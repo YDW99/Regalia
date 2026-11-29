@@ -817,3 +817,22 @@ git 基线 5d7fb4b + round-83 导入提交 e9b1d60）。round-83 是版本号/�
   （apksigner/aapt 传入本会话 build-tools 35.0.0 路径，实测
   APK-V13-GATE OK 全绿）。GitHub check-runs 未读日志不归因。
 - 远端无写操作：未 push、未合并（交付为本地 APK + 源码 zip + 文档）。
+
+---
+
+# Regalia v1.2.4 — round-85 工作日志（2026-11-29 UTC+8）
+
+- 基准：round-84 源码树（= PR #64 受审树；tablebase.js 与 PR head 6a7de3da 抽样逐字节一致）。
+- 输入：CodeRabbit 对 PR #64 的 4 封复审邮件（GitHub API 拉取全部 16 条内联评论原文核对）+ SonarCloud PR #64 OPEN/CONFIRMED 26 项（API 拉取含精确行列）。
+- Major×4 全部落地：
+  1. game-logic.js 陈旧 bestmove 身份闭环——doAIMove() 不再同步 `_currentAiRequestId`（只加 epoch）；新增全局 onEngineGoStarted()（收到 Java 回执才同步）；StockfishNative.engineGoInternal/engineGoTimed 在 stopAndWaitForBestmove 排空旧搜索后、发出新 position+go 前投递该回执。排空窗口内到达的旧 bestmove 一律被 onBestMove 身份守卫拒绝（R77 BUG-01 的 round-84 残余窗口关闭）。
+  2. v11/v13 archive_scan.py——新增 `_verify_member_actual_size()`：定位成员本地头、原始字节独立重解压（deflate 走 max_length 有界、bz2/lzma 走小输入块）、真实输出长度与 declared 双向比对；压缩流必须恰好耗尽 compress_size；stored 成员直读计数。另加 seen==declared 终检并修正「CRC 兜底」失实注释。功能证明：少报 10→3（CRC 伪造截断前缀）、多报 10→20、compress_size 谎报全部被拒；诚实 deflate/stored 通过。
+  3. verifier/v13/eval-persistence-test.js——头部 `#` 注释改 `//`，hashbang 移至第 1 行；node --check 通过，19/19 实跑通过。
+  4. verifier/v11/verify-apk.py——版本元组 10203/1.2.3 → 10204/1.2.4，整体迁移到 v13「当前交付 APK + 当前源 bundle」语义（退役 round-71 字节 pin 与旧 bundle pin，旧值注释留痕）。
+- Minor×12 全部落地：ai-bridge.js Parcel UTF-16 预算（`_parcelStringBytes`=16+2×length，900KB−16KB Intent 余量；`_utf8ByteLength` 退役）；onStatsOpenFailed 复用 `_statsHandoffPGN`；ui.js:1775/5323 _turnStartTime 统一 _monoNow()；getHint() 30s 提示看门狗；EngineProcessManager LinkageError 内层 try 保住纯 Java 回退链；EngineSettingsHelper multiPV/skillLevel/elo 钳制如实上报；EngineService.start/stop 带 owner（旧实例异步 stop 不再杀新引擎前台服务；showFallbackUI/onDestroy 共用 shutdownEngineOffMainThread）；StatsActivity `_statsImportGeneration` + evalJsForImport（UI 线程派发前校验代次；stats.html 粘贴路径调 statsCancelPendingImports）；build-chess.py chmod 尽力而为；BUILDING.md 版本示例 4/124 + gradlew 落库指引；PRIVACY.md 三处残局库双路径披露。
+- 手册 28 项（en 23 + zh 5）全部落地（详见 PATCH-NOTES round-85 段），另同步 zh 简介残局库披露。
+- SonarCloud 26 项全数处置：S2259、S2703×5（v1 挂具抓出 ai-bridge.js:5516 let/var 冲突并统一为 var、复跑 44/44）、S3776×5（五处方法拆分）、S1192×3、S125、S1141、S1144、S3626、S7758、S7718、S3358、S6582×5。
+- v3 triage G4c 断言迁移到 Parcel 预算结构；v11/v13 source-gate 允许集补 stats.html。
+- chess.html 重建：24,785 LF 行（构建器显示 24,786）/ 1,525,449 B / SHA-256 041acb744cd3a1ad31283b8148d91180b44cfdd459188522978746ec64511f98（两次构建逐字节一致；round-84 值 7263c6a1… 留痕）。
+- 沙盒实测：v1 44/44、v2 27/27、v3 51/51、v13 eval-persistence 19/19、v11 negative 32/32、archive_scan 功能证明 4 例、改动 JS 全量 node --check、stats.html 内联脚本 node --check、双门禁 py_compile、两次 build-chess.py 字节一致。未执行（环境缺失/需签名环境）：v11/v13 source-gate 全量、v11 integration、verify-apk、assembleRelease——APK 需重建（Java/JS/assets 均有改动），versionCode 10204/versionName 1.2.4 不变。
+- 交付：Regalia-v1.2.4-round85-patch.zip（按仓库根目录结构；gradlew 以 0755 归档位携带，落库时需 `git add gradlew` 使 index 100755）。LICENSE&NOTICE.zip 未触碰；无密钥/口令入包。

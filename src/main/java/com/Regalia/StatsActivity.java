@@ -93,6 +93,17 @@ public class StatsActivity extends Activity {
     // Cleared to null when MainActivity reads it (one-shot consumption).
     // Static so MainActivity can access it without holding a StatsActivity ref.
     public static volatile String importedPGNOnStats = null;
+    // v1.2.4 round-85 (PR #64 review): stats PGN import generation. PGN file
+    //   reads run on a background thread ("regalia-stats-pgn-read") — a slow
+    //   provider (cloud drive) can keep read A in flight long after the user
+    //   pasted/imported PGN B; A's late onStatsPGNFileRead used to overwrite
+    //   B's payload and _statsImportedPGN. Every import START bumps the
+    //   generation (file-picker result here, paste path via the
+    //   statsCancelPendingImports bridge method); a dispatch is dropped unless
+    //   it still matches the CURRENT generation on the UI thread at evaluate
+    //   time. Single-import flow is unaffected (generation matches itself).
+    private final java.util.concurrent.atomic.AtomicInteger _statsImportGeneration =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     // v1.2.3 round-44 (E4): BACK 键兜底状态。onKeyDown 把返回决策交给 JS
     //   （handleStatsBackPress/returnToGame），若 JS 异常或未定义则 Activity
     //   永远不会 finish，用户以为 BACK 失灵。JS 正常关闭路径会经桥接方法
@@ -394,6 +405,16 @@ public class StatsActivity extends Activity {
             // onStatsRequestImport() handler have all been removed — the entire
             // import flow now stays inside StatsActivity, eliminating the round-trip.
             @JavascriptInterface
+            // v1.2.4 round-85 (PR #64 review): called from stats.html's
+            //   _statsPastePGN when a PASTE import is applied — any in-flight
+            //   PGN file read (slow provider) becomes stale and its late
+            //   onStatsPGNFileRead must not overwrite the pasted payload.
+            //   Bumps the import generation; the guarded dispatch drops it.
+            @JavascriptInterface
+            public void statsCancelPendingImports() {
+                _statsImportGeneration.incrementAndGet();
+            }
+
             public void statsSelectPGNFile() {
                 runOnUiThread(new Runnable() {
                     @Override
@@ -745,6 +766,10 @@ public class StatsActivity extends Activity {
                 return;
             }
             final Uri uri = data.getData();
+            // v1.2.4 round-85 (PR #64 review): this new read bumps the import
+            //   generation — any older in-flight read (slow provider A racing
+            //   this import B) is now stale and its dispatch will be dropped.
+            final int importGeneration = _statsImportGeneration.incrementAndGet();
             // v1.2.4 round-84 (R77 ROB-15/PERF-04): the bounded read (up to
             //   10M chars), the control-char sanitize and the JSON encode used
             //   to run on the UI thread inside onActivityResult — a large PGN
@@ -787,7 +812,7 @@ public class StatsActivity extends Activity {
                             Log.e(TAG, "JSON encoding failed for stats PGN content", je);
                             jsonContent = "{\"content\":\"\"}";
                         }
-                        evalJs("if(typeof onStatsPGNFileRead==='function'){try{var _d=" + jsonContent + ";onStatsPGNFileRead(_d.content);}catch(e){console.error('stats PGN read callback error:',e);}}");
+                        evalJsForImport("if(typeof onStatsPGNFileRead==='function'){try{var _d=" + jsonContent + ";onStatsPGNFileRead(_d.content);}catch(e){console.error('stats PGN read callback error:',e);}}", importGeneration);
                     } catch (Throwable e) {
                         Log.e(TAG, "Stats PGN file read failed", e);
                         // v1.2.3 round-54 (PR56 CR#11): signal the failure explicitly
@@ -795,8 +820,8 @@ public class StatsActivity extends Activity {
                         //   content callback is indistinguishable from a cancelled
                         //   picker in stats.html, so a failed import (e.g. over the
                         //   10M-char cap) previously failed silently.
-                        evalJs("if(typeof onStatsPGNFileError==='function'){onStatsPGNFileError();}"
-                                + "else if(typeof onStatsPGNFileRead==='function'){onStatsPGNFileRead('');}");
+                        evalJsForImport("if(typeof onStatsPGNFileError==='function'){onStatsPGNFileError();}"
+                                + "else if(typeof onStatsPGNFileRead==='function'){onStatsPGNFileRead('');}", importGeneration);
                     }
                 }
             }, "regalia-stats-pgn-read").start();
@@ -807,6 +832,27 @@ public class StatsActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (webView != null) webView.evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    /**
+     * v1.2.4 round-85 (PR #64 review): generation-guarded dispatch for PGN
+     *   import callbacks. The check runs on the UI thread immediately before
+     *   evaluateJavascript — a read that was still current when the worker
+     *   finished can be dropped if a newer import arrived during the
+     *   runOnUiThread hop. Single-import flow: the generation matches itself
+     *   and the callback is delivered normally.
+     */
+    private void evalJsForImport(final String js, final int generation) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (_statsImportGeneration.get() != generation) {
+                    Log.w(TAG, "Dropping stale stats PGN import callback — superseded by a newer import"); // mobsf-ignore: android_logging
+                    return;
+                }
                 if (webView != null) webView.evaluateJavascript(js, null);
             }
         });

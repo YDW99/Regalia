@@ -653,46 +653,11 @@ public class MainActivity extends Activity {
         //   lifetime. All `webView != null` call sites tolerate the null, and
         //   _isFallbackMode already gates BACK dispatch. Each step guarded so
         //   a half-broken WebView cannot block the fallback UI itself.
-        final WebView oldWebView = webView;
-        if (oldWebView != null) {
-            try { oldWebView.stopLoading(); } catch (Throwable t) { Log.w(TAG, "fallback: stopLoading failed", t); }
-            try { oldWebView.loadUrl("about:blank"); } catch (Throwable t) { Log.w(TAG, "fallback: about:blank failed", t); }
-            try { oldWebView.removeJavascriptInterface("AndroidBridge"); } catch (Throwable t) { Log.w(TAG, "fallback: removeJavascriptInterface failed", t); }
-            // v1.2.3 round-46 (PR53 CR#23): detach from the parent view BEFORE
-            //   destroy() — Android requires a WebView to be removed from the
-            //   view hierarchy first; destroying an attached WebView can throw
-            //   or leak the window (same step order as runWebViewTeardown).
-            try {
-                if (oldWebView.getParent() instanceof android.view.ViewGroup) {
-                    ((android.view.ViewGroup) oldWebView.getParent()).removeView(oldWebView);
-                }
-            } catch (Throwable t) { Log.w(TAG, "fallback: removeView failed", t); }
-            try { oldWebView.destroy(); } catch (Throwable t) { Log.w(TAG, "fallback: destroy failed", t); }
-            webView = null;
-        }
+        // v1.2.4 round-85 (SonarCloud S3776, PR #64): the guarded teardown and
+        //   the fallback layout build live in their own helpers now.
+        destroyWebViewForFallback();
         try {
-            LinearLayout layout = new LinearLayout(this);
-            layout.setOrientation(LinearLayout.VERTICAL);
-            layout.setGravity(Gravity.CENTER);
-            layout.setBackgroundColor(COLOR_BG); // v1.2.3 round-44 (B6)
-            layout.setPadding(32, 32, 32, 32);
-
-            TextView titleView = new TextView(this);
-            titleView.setText("Regalia " + VERSION);
-            titleView.setTextColor(COLOR_GOLD); // v1.2.3 round-44 (B6)
-            titleView.setTextSize(24);
-            titleView.setGravity(Gravity.CENTER);
-            titleView.setPadding(0, 0, 0, 24);
-
-            TextView msgView = new TextView(this);
-            msgView.setText(message);
-            msgView.setTextColor(COLOR_CREAM); // v1.2.3 round-44 (B6)
-            msgView.setTextSize(16);
-            msgView.setGravity(Gravity.CENTER);
-
-            layout.addView(titleView);
-            layout.addView(msgView);
-            setContentView(layout);
+            setContentView(buildFallbackLayout(message));
             // v1.2.3 round-31 (PR52 CodeRabbit stability): mark fallback mode
             //   so onKeyDown(BACK) routes to super instead of the now-hidden
             //   WebView. setContentView replaces the WebView as the visible
@@ -710,20 +675,89 @@ public class MainActivity extends Activity {
             //   ROB-04 note). Guarded: the JS bridge is already gone, so a
             //   failed shutdown must not break the fallback UI itself.
             if (stockfishEngine != null) {
-                final StockfishNative engineToStop = stockfishEngine;
-                new Thread(new Runnable() {
-                    public void run() {
-                        try {
-                            engineToStop.shutdown();
-                        } catch (Exception e) {
-                            Log.w(TAG, "Fallback engine shutdown failed", e); // mobsf-ignore: android_logging
-                        }
-                    }
-                }, "regalia-fallback-engine-stop").start();
+                // v1.2.4 round-85: shared off-main-thread shutdown helper
+                //   (SonarCloud S3776 dedup) — EngineService.stop is
+                //   ownership-guarded, see the note in onDestroy.
+                shutdownEngineOffMainThread(stockfishEngine, "regalia-fallback-engine-stop");
             }
         } catch (Throwable e) {
             Log.e(TAG, "Fallback UI failed", e);
         }
+    }
+
+    /**
+     * v1.2.4 round-85 (SonarCloud S3776, PR #64): the guarded old-WebView
+     *   teardown from showFallbackUI (round-44 B3). Each step individually
+     *   guarded so a half-broken WebView cannot block the fallback UI itself.
+     */
+    private void destroyWebViewForFallback() {
+        final WebView oldWebView = webView;
+        if (oldWebView == null) return;
+        try { oldWebView.stopLoading(); } catch (Throwable t) { Log.w(TAG, "fallback: stopLoading failed", t); }
+        try { oldWebView.loadUrl("about:blank"); } catch (Throwable t) { Log.w(TAG, "fallback: about:blank failed", t); }
+        try { oldWebView.removeJavascriptInterface("AndroidBridge"); } catch (Throwable t) { Log.w(TAG, "fallback: removeJavascriptInterface failed", t); }
+        // v1.2.3 round-46 (PR53 CR#23): detach from the parent view BEFORE
+        //   destroy() — Android requires a WebView to be removed from the
+        //   view hierarchy first; destroying an attached WebView can throw
+        //   or leak the window (same step order as runWebViewTeardown).
+        try {
+            if (oldWebView.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) oldWebView.getParent()).removeView(oldWebView);
+            }
+        } catch (Throwable t) { Log.w(TAG, "fallback: removeView failed", t); }
+        try { oldWebView.destroy(); } catch (Throwable t) { Log.w(TAG, "fallback: destroy failed", t); }
+        webView = null;
+    }
+
+    /**
+     * v1.2.4 round-85 (SonarCloud S3776, PR #64): the fallback screen's
+     *   content view (title + message), previously inline in showFallbackUI.
+     */
+    private LinearLayout buildFallbackLayout(String message) {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setGravity(Gravity.CENTER);
+        layout.setBackgroundColor(COLOR_BG); // v1.2.3 round-44 (B6)
+        layout.setPadding(32, 32, 32, 32);
+
+        TextView titleView = new TextView(this);
+        titleView.setText("Regalia " + VERSION);
+        titleView.setTextColor(COLOR_GOLD); // v1.2.3 round-44 (B6)
+        titleView.setTextSize(24);
+        titleView.setGravity(Gravity.CENTER);
+        titleView.setPadding(0, 0, 0, 24);
+
+        TextView msgView = new TextView(this);
+        msgView.setText(message);
+        msgView.setTextColor(COLOR_CREAM); // v1.2.3 round-44 (B6)
+        msgView.setTextSize(16);
+        msgView.setGravity(Gravity.CENTER);
+
+        layout.addView(titleView);
+        layout.addView(msgView);
+        return layout;
+    }
+
+    /**
+     * v1.2.4 round-85 (SonarCloud S3776, PR #64): shared off-main-thread
+     *   engine shutdown — the identical anonymous-thread blocks in
+     *   onDestroy (R77 ROB-04 anti-ANR) and showFallbackUI (R77 ROB-05)
+     *   extracted into one place. The process is dying/falling back anyway,
+     *   shutdown is idempotent, and the OS kills the thread if it outlives
+     *   the process. EngineService.stop() is ownership-guarded (round-85,
+     *   PR #64): a superseded instance's stop cannot kill a newer engine's
+     *   foreground keep-alive.
+     */
+    private void shutdownEngineOffMainThread(final StockfishNative engineToStop, String threadName) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    engineToStop.shutdown();
+                } catch (Exception e) {
+                    Log.w(TAG, "Engine shutdown failed", e); // mobsf-ignore: android_logging
+                }
+            }
+        }, threadName).start();
     }
 
     /**
@@ -1249,44 +1283,48 @@ public class MainActivity extends Activity {
         //   postDelayed fallback forces teardown if the renderer is frozen and
         //   the callback never fires. runWebViewTeardown is idempotent
         //   (AtomicBoolean guard), so both paths may fire safely.
-        final WebView wvToTeardown = webView;
-        if (wvToTeardown != null) {
-            try {
-                wvToTeardown.evaluateJavascript(
-                    "try{if(typeof _cleanupEventListeners==='function')_cleanupEventListeners();}catch(e){}",
-                    new android.webkit.ValueCallback<String>() {
-                        @Override public void onReceiveValue(String value) {
-                            runWebViewTeardown(wvToTeardown);
-                        }
-                    });
-            } catch (Throwable e) {
-                Log.w(TAG, "onDestroy JS cleanup eval failed", e);
-            }
-            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
-                public void run() {
-                    runWebViewTeardown(wvToTeardown);
-                }
-            }, 500);
-        }
+        // v1.2.4 round-85 (SonarCloud S3776, PR #64): the chained JS-cleanup
+        //   teardown and the off-main-thread engine shutdown live in their own
+        //   helpers now — behavior identical.
+        scheduleChainedWebViewTeardown();
         if (stockfishEngine != null) {
-            // v1.2.4 round-84 (R77 ROB-04): engine shutdown drains the executor
-            //   and waits (bounded) for the engine process to die — running that
-            //   on the MAIN thread inside onDestroy janked every app exit and
-            //   could ANR on slow teardowns. Off-load to a short-lived thread:
-            //   the process is dying anyway, shutdown is idempotent, and the OS
-            //   kills the thread if it outlives the process.
-            final StockfishNative engineToStop = stockfishEngine;
-            new Thread(new Runnable() {
-                public void run() {
-                    try {
-                        engineToStop.shutdown();
-                    } catch (Exception e) {
-                        Log.w(TAG, "Engine shutdown failed", e); // mobsf-ignore: android_logging
-                    }
-                }
-            }, "regalia-engine-shutdown").start();
+            // v1.2.4 round-84 (R77 ROB-04) + round-85 (PR #64 review): off-main-
+            //   thread engine shutdown; EngineService.stop() is ownership-
+            //   guarded, so a superseded instance's late stop cannot kill a
+            //   newer engine's foreground keep-alive.
+            shutdownEngineOffMainThread(stockfishEngine, "regalia-engine-shutdown");
         }
         super.onDestroy();
+    }
+
+    /**
+     * v1.2.4 round-85 (SonarCloud S3776, PR #64): the WebView teardown chain
+     *   from onDestroy (round-44 B2). The teardown is CHAINED to the JS
+     *   cleanup evaluateJavascript's value callback so the JS cleanup (and
+     *   the flush above it) actually execute before native destroy; a 500ms
+     *   postDelayed fallback forces teardown if the renderer is frozen and
+     *   the callback never fires. runWebViewTeardown is idempotent
+     *   (AtomicBoolean guard), so both paths may fire safely.
+     */
+    private void scheduleChainedWebViewTeardown() {
+        final WebView wvToTeardown = webView;
+        if (wvToTeardown == null) return;
+        try {
+            wvToTeardown.evaluateJavascript(
+                "try{if(typeof _cleanupEventListeners==='function')_cleanupEventListeners();}catch(e){}",
+                new android.webkit.ValueCallback<String>() {
+                    @Override public void onReceiveValue(String value) {
+                        runWebViewTeardown(wvToTeardown);
+                    }
+                });
+        } catch (Throwable e) {
+            Log.w(TAG, "onDestroy JS cleanup eval failed", e);
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            public void run() {
+                runWebViewTeardown(wvToTeardown);
+            }
+        }, 500);
     }
 
     // v1.2.3 round-44 (B2): one-shot guard — teardown runs from the JS cleanup

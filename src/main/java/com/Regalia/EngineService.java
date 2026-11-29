@@ -71,6 +71,16 @@ public class EngineService extends Service {
     // v1.0.8 PHASE 24 (bug fix): volatile — read from JS binder thread
     //   (updateNotification, start) and service main thread (onCreate/onDestroy).
     private static volatile boolean isRunning = false;
+    // v1.2.4 round-85 (PR #64 review): the engine instance that most recently
+    //   requested the service. MainActivity.onDestroy shut the engine down on a
+    //   background thread (R77 ROB-04 anti-ANR fix), so an OLD instance's
+    //   EngineService.stop() can now execute AFTER a NEW instance already
+    //   started the service — an unconditional stopService would kill the new
+    //   engine's foreground keep-alive. stop() now only stops when the caller
+    //   is still the registered owner; a newer owner's service is left alone.
+    //   volatile — start() runs on the engine executor thread and stop() on
+    //   the regalia-engine-shutdown thread.
+    private static volatile StockfishNative serviceOwner = null;
     // v1.0.7 PHASE 19 (thread safety): lastStatusInfo is written from the JS
     // binder thread (via updateEngineNotification) and read from the service
     // main thread (in buildNotification/onCreate). Without volatile, stale
@@ -350,7 +360,12 @@ public class EngineService extends Service {
      * Start the engine foreground service from the given context.
      * Safe to call multiple times — no-op if already running.
      */
-    public static void start(Context context) {
+    public static void start(Context context, StockfishNative owner) {
+        // v1.2.4 round-85 (PR #64 review): the newest engine instance always
+        //   takes ownership — even when isRunning short-circuits the start
+        //   request, so a stop() from an older instance right after this is
+        //   correctly skipped.
+        serviceOwner = owner;
         // round-60 (F-3 documented non-fix): between stop()'s stopService()
         // call and the async onDestroy() callback, isRunning is still true —
         // a start() landing in that millisecond window would early-return
@@ -377,8 +392,21 @@ public class EngineService extends Service {
 
     /**
      * Stop the engine foreground service.
+     *
+     * v1.2.4 round-85 (PR #64 review): ownership-guarded — the service is
+     *   app-global (stopService acts on the whole process's service), so an
+     *   OLD engine instance shutting down asynchronously after a NEWER
+     *   instance already started the service must NOT stop it (the new
+     *   engine would keep running without its foreground keep-alive and be
+     *   killed in the background). Only the registered owner's stop goes
+     *   through; a superseded owner's stop is logged and skipped.
      */
-    public static void stop(Context context) {
+    public static void stop(Context context, StockfishNative owner) {
+        if (owner != null && serviceOwner != null && owner != serviceOwner) {
+            Log.i(TAG, "Engine service stop skipped — service is now owned by a newer engine instance"); // mobsf-ignore: android_logging
+            return;
+        }
+        serviceOwner = null;
         try {
             Intent intent = new Intent(context, EngineService.class);
             context.stopService(intent);

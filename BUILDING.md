@@ -17,6 +17,12 @@
 - **`gradlew` executable bit restored**: Git index mode 100644 → 100755
   (the unzip upload channel had dropped it; required by the v11/v13
   source gates and by `./gradlew` invocation on a fresh checkout).
+  Round-85 note (PR #64 review): the mode only becomes real once the
+  change is COMMITTED — after applying the round-85 patch (whose zip entry
+  carries 0755 so the working tree is executable), stage it with
+  `git add gradlew` (or `git update-index --chmod=+x gradlew`) and commit,
+  so `git ls-files -s gradlew` reports `100755` and the gates' gradlew-mode
+  check goes green.
 - **Docs synchronized**: README.md (directory tree, Version section,
   manual links), NOTICE (AtomicFileStore.java explicitly listed under
   GPL v3), LICENSES/README.md (config ledger listed),
@@ -1068,8 +1074,8 @@ installs alongside the release build on the same device.
   ```
   VERSION_MAJOR=1
   VERSION_MINOR=2
-  VERSION_PATCH=3
-  VERSION_BUILD=123
+  VERSION_PATCH=4
+  VERSION_BUILD=124
   ```
   It contains no secrets, which is why it is intentionally NOT listed in
   `.gitignore`. `build.gradle` reads the project-root file first, then

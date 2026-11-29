@@ -101,14 +101,17 @@ ok('G4a notification uses per-batch completed count (_reviewAnalyzeStep)',
 ok('G4b cache size no longer feeds the progress notification',
    !/analyzing_progress'\)\+'\('\+\s*_bgCached/.test(ab));
 ok('G4c openStatsPage re-checks payload after annotation drop',
-   // v1.2.4 round-84 (R77 BUG-04): anchor migrated — the re-check now measures
-   //   REAL UTF-8 bytes (_utf8ByteLength) instead of UTF-16 code units
-   //   (payload.length), which under-counted CJK payloads ~3x against the
-   //   Binder transaction cap. Assertion intent unchanged: after the
-   //   annotation drop the payload is re-measured and an over-budget payload
-   //   still falls back to clipboard.
-   /visualAnnotationsTruncated:true\}\);[\s\S]{0,900}?_payloadBytes>900\*1024[\s\S]{0,600}?safeCopyToClipboard\(pgn/.test(ab)
-   && /function _utf8ByteLength\(/.test(ab));
+   // v1.2.4 round-85 (PR #64 review): anchor migrated again — the budget is
+   //   now measured in the ACTUAL Parcel encoding (UTF-16, 2 bytes/code
+   //   unit — _parcelStringBytes) with a 16KB headroom below the 900KB
+   //   figure, replacing round-84's UTF-8 measurement that over-blocked
+   //   legitimate CJK payloads (~400k chars ≈ 800KB on the Parcel but
+   //   ~1.2MB as UTF-8). Assertion intent unchanged: after the annotation
+   //   drop the payload is re-measured and an over-budget payload still
+   //   falls back to clipboard.
+   /visualAnnotationsTruncated:true\}\);[\s\S]{0,1100}?_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES[\s\S]{0,600}?safeCopyToClipboard\(pgn/.test(ab)
+   && /function _parcelStringBytes\(/.test(ab)
+   && /16\+2\*s\.length/.test(ab));
 
 // G5 — stats.html
 const st = read('src/main/assets/stats.html');

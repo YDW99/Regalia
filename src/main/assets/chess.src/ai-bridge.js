@@ -1849,29 +1849,40 @@ function openStatsPage(){
   //   visualAnnotations field (the stats page tolerates its absence — it
   //   falls back to the PGN-text scan, which still finds imported [%csl]/
   //   [%cal] annotations) and set a truncation marker so consumers can tell.
-  // v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05, P1): the 900KB budget is now
-  //   measured in REAL UTF-8 bytes instead of `payload.length` UTF-16 code
-  //   units. The old char-based check under-counted CJK text by ~3x — a
-  //   400,000-CJK-character payload measured 400 "KB" but marshalled to
-  //   ~1.2MB and still crashed the Binder transaction (the exact scenario
-  //   R77 BUG-04 charged). Byte measurement is also what a file/token
-  //   handoff would need, keeping the two paths consistent.
-  let _payloadBytes=_utf8ByteLength(payload);
-  if(_payloadBytes>900*1024){
-    console.warn('openStatsPage: payload exceeds 900KB ('+_payloadBytes+' UTF-8 bytes) — dropping visualAnnotations to stay under the Binder transaction limit');
+  // v1.2.4 round-85 (PR #64 review): the budget is now measured in the
+  //   ACTUAL Parcel encoding. Android marshals the Intent's String extra as
+  //   UTF-16 — 2 bytes per code unit (see _parcelStringBytes) — NOT UTF-8.
+  //   The round-84 UTF-8 measurement over-blocked legitimate CJK payloads:
+  //   ~400,000 Chinese characters marshal to ~800KB of Parcel bytes and FIT
+  //   the Binder transaction, but measured ~1.2MB as UTF-8, so the stats
+  //   page refused to open at all (the inverse of the round-48 char-count
+  //   under-block). The 900KB figure stays, but as Parcel bytes with a
+  //   16KB headroom carved out for the Intent's OTHER contents (component,
+  //   flags, metadata, Parcel per-string headers).
+  const _PARCEL_BUDGET_BYTES=900*1024;
+  const _PARCEL_HEADROOM_BYTES=16*1024;
+  let _payloadBytes=_parcelStringBytes(payload);
+  if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
+    console.warn('openStatsPage: payload exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) — dropping visualAnnotations to stay under the Binder transaction limit');
     payload=JSON.stringify({pgn:pgn,evals:evalData,moveRecords:moveData,playerColor:playerColor,lang:(typeof _lang!=='undefined'?_lang:'zh'),gameVariant:(gameVariant !== undefined?gameVariant:null),visualAnnotationsTruncated:true});
     // v1.2.3 round-54 (PR56 CR#4): a pgn/evals/moveRecords payload can still
     //   exceed the Binder cap after the annotations drop — startActivity would
     //   throw TransactionTooLargeException in Java, the stats page never opens,
     //   and the existing clipboard fallback never fires. Bail out here with the
     //   clipboard fallback instead.
-    _payloadBytes=_utf8ByteLength(payload);
-    if(_payloadBytes>900*1024){
-      console.warn('openStatsPage: payload still exceeds 900KB ('+_payloadBytes+' UTF-8 bytes) after dropping annotations — falling back to clipboard');
+    _payloadBytes=_parcelStringBytes(payload);
+    if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
+      console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — falling back to clipboard');
       safeCopyToClipboard(pgn,T('pgn_copied'));
       return;
     }
   }
+  // v1.2.4 round-85 (PR #64 review): record the PGN selected for THIS
+  //   handoff (including the _cachedOriginalPGN fallback) so the
+  //   onStatsOpenFailed receipt can copy exactly what the user was about to
+  //   see instead of rebuilding from moveRecords (empty records + non-empty
+  //   cached PGN used to degenerate into a no_move_records dead end).
+  _statsHandoffPGN=pgn;
   _bridgeCall(function(bridge){
     if(typeof bridge.openStatsPage==='function'){
       bridge.openStatsPage(payload);
@@ -1898,38 +1909,43 @@ function onStatsHTMLExported(success,fileName){
 //   its clipboard fallback, so the user lost the stats data entirely.
 //   Java now invokes onStatsOpenFailed() via postJsCallback in that catch
 //   block; this handler runs the same clipboard fallback as the JS-side
-//   over-budget branch (copyMoveHistory regenerates the PGN from the
-//   current moveRecords — the same source the payload was built from).
+//   over-budget branch.
+// v1.2.4 round-85 (PR #64 review): the fallback now reuses the PGN that was
+//   ALREADY selected for THIS handoff (_statsHandoffPGN, including the
+//   _cachedOriginalPGN fallback openStatsPage used) via safeCopyToClipboard.
+//   copyMoveHistory/copyReviewPGN rebuild from moveRecords — with empty
+//   moveRecords but a non-empty cached PGN they showed no_move_records and
+//   copied NOTHING. The rebuild paths remain only as last-resort branches
+//   for a receipt that somehow arrives without a JS handoff.
+var _statsHandoffPGN=null;
 function onStatsOpenFailed(){
   console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side — falling back to clipboard copy');
   try{
     if(typeof showToast==='function')showToast(T('stats_open_failed'),2600);
-    if(typeof copyMoveHistory==='function')copyMoveHistory();
+    const _fallbackPGN=(_statsHandoffPGN!=null&&_statsHandoffPGN.length>0)?_statsHandoffPGN:null;
+    if(_fallbackPGN!=null){
+      safeCopyToClipboard(_fallbackPGN,T('pgn_copied'));
+    }else if(typeof copyMoveHistory==='function')copyMoveHistory();
     else if(typeof copyReviewPGN==='function')copyReviewPGN();
   }catch(e){console.error('onStatsOpenFailed fallback error:',e);}
 }
-// v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05): byte-accurate string size for the
-//   Binder transaction budget. TextEncoder measures real UTF-8 bytes (native,
-//   allocation-heavy but exact); if unavailable (ancient WebView) a manual
-//   code-unit walk gives the same number without any allocation. Never use
-//   `String.length` for a byte budget — it counts UTF-16 code units and
-//   under-counts CJK by ~3x.
-function _utf8ByteLength(s){
+// v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05) → round-85 (PR #64 review):
+//   Parcel-side string size for the Binder transaction budget. Android's
+//   Parcel marshals a String extra as UTF-16 — 2 bytes per UTF-16 code unit
+//   plus a small length header — so the true transaction cost is 2*length
+//   bytes: NOT the UTF-8 size (a 400k-CJK-char payload is ~800KB on the
+//   Parcel but ~1.2MB as UTF-8 — the round-84 UTF-8 measurement over-blocked
+//   exactly that payload), and NOT the unconverted character count (the
+//   round-48 bug: under-counted CJK ~3x). ASCII-heavy PGNs also marshal as
+//   2-byte units — that is the physical reality of the Parcel, and it is
+//   what a file/token handoff would have to respect as well. No
+//   code-unit/bmp walks remain: `String.length` IS the UTF-16 code-unit
+//   count, so the estimate is allocation-free and exact.
+function _parcelStringBytes(s){
   if(s==null)return 0;
-  try{
-    if(typeof TextEncoder!=='undefined')return new TextEncoder().encode(s).length;
-  }catch(e){/* fall through to the manual walk below */}
-  let bytes=0;
-  for(let i=0;i<s.length;i++){
-    const c=s.charCodeAt(i);
-    if(c<0x80)bytes+=1;
-    else if(c<0x800)bytes+=2;
-    else if(c>=0xD800&&c<=0xDFFF){
-      // Surrogate pair: 4 bytes total, counted as 2+2 across the two units.
-      bytes+=2;
-    }else bytes+=3;
-  }
-  return bytes;
+  // 16 bytes covers the Parcel string header (length + signature bytes) with
+  // margin; the dominant cost is the 2-byte-per-code-unit payload itself.
+  return 16+2*s.length;
 }
 // v1.2.4 round-84 (R77 FUNC-01): runtime-permission dialog results. Java's
 //   MainActivity.onRequestPermissionsResult now routes the storage (3001) and
@@ -4172,11 +4188,11 @@ function onSettingsImported(result){
       //   bare count never reveals. Guarded: the rejection/exception paths
       //   keep the legacy {success,message} shape without the array.
       if(Array.isArray(r.keys)){
-        const _clampedKeys=r.keys.filter(function(k){return k&&k.clamped&&k.key;}).map(function(k){return k.key;});
+        const _clampedKeys=r.keys.filter(function(k){return k?.clamped&&k?.key;}).map(function(k){return k.key;});
         if(_clampedKeys.length){
           suffix+=' [clamped: '+_clampedKeys.slice(0,6).join(', ')+(_clampedKeys.length>6?'…':'')+']';
         }
-        try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k&&k.key||'?')+(k&&k.clamped?'(clamped)':'');}).join(', '));}catch(e2){}
+        try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k?.key||'?')+(k?.clamped?'(clamped)':'');}).join(', '));}catch(error_){}
       }
       showToast(baseMsg+suffix);
       // v1.0.3: Close the config dialog aggressively and immediately.
@@ -5496,9 +5512,14 @@ function _updateAllEvalDisplays(){_updateEvalDisplay();_updateReviewEvalUI();}
 // Update AI thinking display (AI bar and hint area are INDEPENDENT)
 // AI bar: shows search info when AI is thinking, shows 🔮 ponder info when pondering
 // Hint area: only shows search info when hint is loading
-let _aiBarInfo='';
-let _hintBarInfo='';
-let _ponderBarInfo='';
+// v1.2.4 round-85 (SonarCloud S2703, PR #64): `var` (was `let`) — _hintBarInfo
+//   is assigned from ui-interactions.js/game-logic.js/tablebase.js cross-module
+//   in the concatenated single-script bundle; ui-interactions.js carries a
+//   matching `var` re-declaration (var+var is the legal form; let+var in one
+//   scope is a SyntaxError — caught by the v1 bundle harness at load time).
+var _aiBarInfo='';
+var _hintBarInfo='';
+var _ponderBarInfo='';
 let _pendingPonderMoveUCI=null; // Stored UCI ponder move awaiting first onPonderProgress for deferred SAN conversion
 function _updateAIThinkDisplay(){
   // v1.0.4 Rev36: Engine search info now goes in #ai-search-info (line 2,

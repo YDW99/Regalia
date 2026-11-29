@@ -376,6 +376,11 @@ def main() -> None:
         #   round-84 Java files join the allowed boundary (aligned with v13).
         "src/main/assets/chess.src/ui-interactions.js", "src/main/assets/chess.src/tablebase.js",
         "src/main/assets/chess.src/ui-gameflow.js",
+        # v1.2.4 round-85 (PR #64 review): StatsActivity's import-generation
+        #   guard required one stats.html line — the paste-import handler
+        #   now calls the statsCancelPendingImports bridge method so a late
+        #   file-read callback cannot overwrite freshly pasted content.
+        "src/main/assets/stats.html",
         "src/main/java/com/Regalia/StabilizationHelper.java", "src/main/java/com/Regalia/EngineProcessManager.java",
         "src/main/java/com/Regalia/SafPickerHelper.java", "src/main/java/com/Regalia/JsBridgeGateway.java",
         "src/main/java/com/Regalia/PermissionHelper.java",

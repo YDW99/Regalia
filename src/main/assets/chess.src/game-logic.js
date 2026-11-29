@@ -3304,26 +3304,55 @@ render();
 
 // Safety timeout timer ID for AI move — cancelled when bestmove arrives
 let _aiSafetyTimerId=null;
+// v1.2.4 round-85 (SonarCloud S2703, PR #64): explicit `var` re-declaration
+//   of the tablebase loading flag declared (as `var`, this round) in
+//   tablebase.js — the level-7 auto-probe below assigns it cross-module in
+//   the concatenated single-script bundle; `var`+`var` is the legal
+//   redeclaration form (a `let` on either side would make it a SyntaxError).
+var _tbLoading;
 let _aiRetryCount=0;
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
-// v1.2.4 round-84 (R77 BUG-01/P0): request-identity invalidation. Previously
-//   the ONLY event that changed request identity was doAIMove() itself
-//   (`_currentAiRequestId = ++_aiMoveRequestId`), so a bestmove computed for a
-//   previous game could still pass onBestMove's identity guard
-//   (`_aiMoveRequestId !== _currentAiRequestId`) after a new game, a PGN/FEN
-//   import, an engine crash-restart, entering review, or undo/redo — and be
-//   executed against the NEW position (BUG-01's stale-bestmove-across-games).
-//   Bumping ONLY the epoch counter (never touching _currentAiRequestId, which
-//   must keep pointing at the last REAL request so the comparison stays
-//   meaningful) makes every in-flight bestmove callback stale; the next
-//   doAIMove() re-synchronizes both counters. Mirrors the _ponderGen pattern
-//   used for ponder-progress callbacks. Call sites: _resetGameUIState (new
-//   game / import / setup-commit), enterReview, undoMove, redoMove,
-//   onEngineRestarting, onEngineReady.
+// v1.2.4 round-84 (R77 BUG-01/P0) + round-85 (PR #64 Major): request-identity
+//   invalidation with DEFERRED current-sync. Previously the ONLY event that
+//   changed request identity was doAIMove() itself (`_currentAiRequestId =
+//   ++_aiMoveRequestId`), so a bestmove computed for a previous game could
+//   still pass onBestMove's identity guard (`_aiMoveRequestId !==
+//   _currentAiRequestId`) after a new game, a PGN/FEN import, an engine
+//   crash-restart, entering review, or undo/redo — and be executed against
+//   the NEW position (BUG-01's stale-bestmove-across-games).
+//   Round-84 fixed the invalidation half: bumping ONLY the epoch counter
+//   (never touching _currentAiRequestId) makes every in-flight bestmove
+//   callback stale. Call sites: _resetGameUIState (new game / import /
+//   setup-commit), enterReview, undoMove, redoMove, onEngineRestarting,
+//   onEngineReady.
+//   Round-85 fixed the remaining hole: doAIMove() used to re-sync
+//   `_currentAiRequestId = ++_aiMoveRequestId` IMMEDIATELY — before the new
+//   search actually started. A bestmove from the PREVIOUS search that was
+//   delivered in the window between doAIMove's dispatch and the Java-side
+//   stopAndWaitForBestmove()/latch installation (or a natural completion of
+//   the old search racing the queued task) then passed the identity guard
+//   and executed on the NEW position — the round-84 epoch design alone
+//   could not distinguish it. Now doAIMove only bumps the epoch;
+//   `_currentAiRequestId` is re-synced ONLY by onEngineGoStarted() — the
+//   ack Java posts in engineGoInternal/engineGoTimed AFTER the stale search
+//   is stopped+drained (latch) and immediately BEFORE the new "position+go"
+//   is sent. Invariant: _currentAiRequestId == _aiMoveRequestId ONLY while
+//   the CURRENT search is actually running; any bestmove delivered outside
+//   that window fails the guard and is discarded. Mirrors the _ponderGen
+//   pattern used for ponder-progress callbacks.
 function _invalidateAiRequest(reason){
   _aiMoveRequestId++;
   console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
+}
+// v1.2.4 round-85 (PR #64 Major): ack from Java (StockfishNative
+//   engineGoInternal/engineGoTimed) posted after the previous search has
+//   been stopped and drained and immediately before the NEW go command is
+//   sent. This is the ONLY place _currentAiRequestId re-syncs with
+//   _aiMoveRequestId — see the block comment above for why the sync must
+//   be deferred to this point instead of happening inside doAIMove().
+function onEngineGoStarted(){
+  _currentAiRequestId=_aiMoveRequestId;
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
@@ -3364,7 +3393,14 @@ const _aiSafetyTimer=setTimeout(()=>{
   }
 },360000);
 _aiSafetyTimerId=_aiSafetyTimer;
-_currentAiRequestId=++_aiMoveRequestId;
+// v1.2.4 round-85 (PR #64 Major): bump ONLY the epoch here — do NOT sync
+//   _currentAiRequestId yet. The sync happens in onEngineGoStarted(), the
+//   ack Java posts once the new search is actually starting (old search
+//   stopped+drained, go about to be sent). Syncing here would re-open the
+//   BUG-01 window: a stale bestmove delivered between this line and the
+//   Java-side drain would pass the identity guard and execute on the NEW
+//   position.
+_aiMoveRequestId++;
 setTimeout(()=>{
 // P0 FIX: Validate state freshness — game may have changed during 0ms delay
 if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAIThinking)return;

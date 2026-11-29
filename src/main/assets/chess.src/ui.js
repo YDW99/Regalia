@@ -1751,7 +1751,12 @@ let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
 // are mutually exclusive: activating one clears the other.
 let setupMarkerMode=null;
 // Hint & UI state
-let hintText='',isHintLoading=false,hoveredSquare=null,aiThinkInfo='',
+// v1.2.4 round-85 (SonarCloud S2703, PR #64): `var` (was `let`) — the
+//   hint/UI state is assigned from ui-interactions.js/game-logic.js/
+//   tablebase.js/ai-bridge.js in the concatenated single-script bundle; the
+//   per-module `var` re-declarations there are only legal against a `var`
+//   binding (`let` + `var` in one scope is a SyntaxError).
+var hintText='',isHintLoading=false,hoveredSquare=null,aiThinkInfo='',
     gameOverSoundPlayed=false;
 let soundOn=true;
 // Review & cache state
@@ -1772,7 +1777,15 @@ let _spidEditing=false;
 let _heartbeatIntervalId=null; // Interval ID for engine heartbeat monitor
 let _heartbeatRunning=false; // Flag for engine heartbeat monitor state
 // Dialog state
-let _turnStartTime=Date.now(),dlgPlayerColor='white',dlgOpeningId=null,
+// v1.2.4 round-85 (PR #64 review + SonarCloud S2703): `var` (was `let`,
+//   see the hint/UI note above) and `_monoNow()` (was `Date.now()`) — the
+//   move-execution site in ui-interactions.js resets this with _monoNow();
+//   a Date.now() initialization gave the first move of a game a huge
+//   NEGATIVE elapsed time (monotonic minus wall-clock epoch). _monoNow is a
+//   function declaration in game-logic.js (first module) — hoisted across
+//   the whole concatenated script, so calling it during ui.js's top-level
+//   evaluation is safe.
+var _turnStartTime=_monoNow(),dlgPlayerColor='white',dlgOpeningId=null,
     dlgBookMoves=false;
 // v1.0.4 NEW: Chess960 (Fischer Random Chess) dialog state
 //   dlgChess960      — boolean: is the user starting a Chess960 game?
@@ -5320,7 +5333,11 @@ function _resetGameUIState(){
   //   _turnStartTime is synchronized with the start of the new game, and —
   //   for timed games — with initGameClocks()'s lastMoveTimestamp reset
   //   (which also happens at game start).
-  if(typeof _turnStartTime!=='undefined'){_turnStartTime=Date.now();}
+  // v1.2.4 round-85 (PR #64 review): same clock domain as every other
+  //   _turnStartTime producer — _monoNow(), not Date.now() (a Date.now()
+  //   reset here made the first move of each new game compute a huge
+  //   negative elapsed against the _monoNow()-based execution site).
+  if(typeof _turnStartTime!=='undefined'){_turnStartTime=_monoNow();}
   // v1.1.0 Phase 56 FIX: Null gameClocks for non-dialog entry points.
   //   Previously, _resetGameUIState only stopped the timer interval but did
   //   NOT null the gameClocks object itself. So after FEN/PGN import or
@@ -6717,6 +6734,17 @@ function _pgnCacheRename(oldName){
       status=String(AndroidBridge.renamePGNCache(oldName,newName)||'FAILED');
     }
   }catch(e){status='FAILED';}
+  // v1.2.4 round-85 (SonarCloud S3776, PR #64): the three-outcome handling
+  //   lives in _pgnCacheRenameOutcome — identical behavior, extracted to
+  //   keep this function under the cognitive-complexity ceiling.
+  _pgnCacheRenameOutcome(status,newName);
+  _pgnCacheOpInProgress=false;
+}
+
+// v1.2.4 round-85 (SonarCloud S3776, PR #64): extracted from
+//   _pgnCacheRename — the OK / PARTIAL / FAILED outcome reporting for the
+//   structured rename status (R77 BUG-10/FUNC-04).
+function _pgnCacheRenameOutcome(status,newName){
   if(status==='OK'){
     _refreshPGNCacheList();
     showToast(T('pgn_cache_renamed')+'：'+newName,3000);
@@ -6739,7 +6767,6 @@ function _pgnCacheRename(oldName){
     render();
     showToast(T('pgn_cache_rename_failed'),3750);
   }
-  _pgnCacheOpInProgress=false;
 }
 
 // v1.0.4 Round-5 Rev20: Tag editor for a PGN cache entry.
@@ -7049,8 +7076,13 @@ function _startEngineHeartbeat(){
     //   in-flight request — the UI never received its bestmove and the
     //   360s AI safety timer fired a redundant retry against a healthy,
     //   freshly-restarted engine. Each busy state owns its own watchdog
-    //   (AI safety timer, hint safety timer, eval watchdog, review analyze
-    //   safety timer), so the heartbeat only handles the IDLE-stuck case.
+    //   (AI safety timer, eval watchdog, review analyze safety timer), so
+    //   the heartbeat only handles the IDLE-stuck case.
+    // v1.2.4 round-85 (PR #64 review): the isHintLoading exclusion is now
+    //   bounded — getHint arms _armHintSafetyTimer (ui-interactions.js): a
+    //   hint with a dead engine clears isHintLoading and restarts the
+    //   engine after 30s (6x Java's `go movetime 5000`), so the flag can no
+    //   longer stay true forever with the heartbeat silently skipping it.
     if(elapsed>120000&&!isAIThinking&&!isHintLoading&&!_evalLoading&&!_reviewAnalyzeAllActive){
       console.warn('Engine heartbeat: no response for 120s, attempting restart');
       try{

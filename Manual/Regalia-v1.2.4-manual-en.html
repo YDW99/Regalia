@@ -399,7 +399,7 @@ code {
 .emoji-block { text-align: center; min-width: 80px; padding: 8px 6px; }
 .emoji-block .em { font-size: 20pt; display: block; }
 .emoji-block .em-label { font-size: 9pt; color: #b8a080; display: block; margin-top: 3px; }
-.emoji-block .em-range { font-size: 8pt; color: #6a5a40; display: block; }
+.emoji-block .em-range { font-size: 8pt; color: var(--muted); display: block; } /* round-85 (PR #64): #6a5a40 was ~2.9:1 on #1a0a0a — normal text needs 4.5:1 */
 
 /* Color swatch */
 .color-swatch {
@@ -490,7 +490,7 @@ details summary:hover { color: var(--accent2); }
 <div class="cover" id="top">
   <div class="cover-deco">&#9816; &#9814; &#9812; &#9815; &#9813;</div>
   <div class="cover-crown">&#9812;</div>
-  <div class="cover-title">Regalia</div>
+  <h1 class="cover-title">Regalia</h1><!-- round-85 (PR #64): semantic heading for screen-reader navigation -->
   <div class="cover-version">v1.2.4</div>
   <div class="cover-divider">
     <div class="cover-divider-line"></div>
@@ -537,13 +537,13 @@ details summary:hover { color: var(--accent2); }
 <div class="section" id="sec1">
   <div class="section-header">
     <div class="section-num">Chapter 1</div>
-    <div class="section-title">App Introduction</div>
+    <h2 class="section-title">App Introduction</h2>
   </div>
 
 
   <p>v1.2.3 (version bump, 2026.7.16) is based on the uploaded Round 17 (Issue #48, 24 findings) and Round 18 (Issue #49, 32 findings) multi-skill review reports, plus a user-reported P0 JS error fix, Issue #47 Toast UX optimization, and version bump. P0 fix (user-reported): AI difficulty button "Unexpected end of input" JS error — root cause was <code>ui.js</code> <code>_renderHeader()</code> building the AI-difficulty button with an inline <code>onclick</code> attribute containing <code>console.warn("[AI] syncGameDifficulty failed:",...)</code> whose double quotes collided with the HTML attribute's double-quote delimiter. The HTML parser terminated the attribute at the first inner <code>"</code>, producing a truncated JS expression → <code>Uncaught SyntaxError: Unexpected end of input</code>. Fix: extracted the inline logic into a named global function <code>setDifficultyLevel(level)</code>; onclick is now <code>onclick="setDifficultyLevel('+l.id+')"</code>, eliminating the entire class of HTML/JS quote-nesting bugs. Round 17 P1 fixes (4 of 6 — 2 false positives): cloneS() now copies Chess960 chess960/spid fields via conditional spread (preventing Chess960 identity loss after makeMv clone); sendSetOptionAndWait uses pre-compiled NEWLINE_PATTERN + stripNewlines() helper (avoids per-call regex recompile); saveEvalCacheSync guarantees .tmp cleanup via finally block (prevents legacy-copy path .tmp leak); CMakeLists.txt cxx_std_17 → cxx_std_20 to align with build.gradle's -std=c++20 cppFlag. False positives excluded: P1-4 (EngineConfigManager dead code — already deleted in v1.2.1 round-4); P1-5 (StatsActivity JS Bridge strong Activity ref — onDestroy already cleans up, not a real leak). Round 18 P1 fixes (i18n + analyze-all setoption redundancy): i18n-P1-1 (ℹ️ button aria-label="About" → T('about'), added 'about' i18n key); i18n-P1-2 (formatEval() and _applyGameOver() now branch on _gameOverStatusKey language-independent instead of gameOver.includes('将杀'/'Checkmate') language-dependent); i18n-P1-3 (toggleLang() and startup auto-detect IIFE now sync document.documentElement.lang — previously zh-CN never updated, so TalkBack used Chinese TTS); A-P1-2 (new engineEvalDeepBeginBatch()/EndBatch() Java methods + JS hooks, batch skips 5N redundant setoption calls per step). God Class refactors (A-P1-1/2/3/4) are long-term architecture migration, deferred. Round 17/18 P2 fixes: P2-3 (StabilizationHelper.start() defensive unregisterListener before registerListener); P2-4 (engine_jni.cpp nativeChmod logs errno + strerror on failure); P2-5 (stopAndWaitForBestmove checks isProcessAlive() after timeout and calls markEngineThreadDead for proactive recovery); Issue #47 Toast UX (path 3 staged intent+progress toasts; path 4 new analysis_complete_opening_stats i18n key + completion toast). False positives excluded: P2-1 (UciProtocolHandler dead code — already deleted); P2-2 (RootDetector deprecated API — informational only); i18n-P2-1 (placeholder="0-959" purely numeric, no translation needed). Version bump: versionCode 122→123, versionName "1.2.2"→"1.2.3"; updated version strings in version.properties, strings.xml (app_name), game-logic.js (loading_title), index.html.tpl (title), ui.js (header badge, about dialog, render-error fallback), HTML manuals (cover/footer/title). Java files use BuildConfig.VERSION_NAME (auto-synced from build.gradle). Verification: all 9 JS modules pass <code>node --check</code>; <code>chess.html</code> rebuilt (22,106 lines / 1,328,785 bytes); release APK rebuilt (78,146,685 bytes), v1+v2+v3 signatures all enabled, compatible with Xiaomi HyperOS 3; Stockfish dotprod engine SHA-256 three-way match (8f7116d3...); FGS subtype property present; tar source archive 112 files 0 forbidden entries. <p>v1.2.2 (version bump, 2026.7.14) is based on the uploaded comprehensive audit-report collection (Regalia_v1.2.1_全技能审查报告.zip, 5 sub-reports totaling 4,199 lines) — non-false-positive findings + version number upgrade. Audit-report false positives excluded: RED-1 (getStatsPayload XSS) — stats.html already escapes via _escFEN at the rendering layer; the audit's suggested Java-layer JSON-string escaping would break JSON syntax (" → \" corrupts JSON structure), false positive; RED-2 (javascript: protocol not blocked) — current ChessWebViewClient already blocks all non-file/non-http(s) protocols (including javascript:) via final return true, false positive; RED-3 (_buildPGNString i18n XSS) — i18n strings ("你"/"You"/"AI对手"/"AI Opponent") are static developer-controlled strings with no user input; user names are protected by normalizeTagValue PGN escaping + _escFEN HTML escaping, false positive; YELLOW-2 (sendToEngine UCI whitelist) — JsBridgeGateway.isUciCommandAllowed whitelist already exists, false positive; YELLOW-3 (allowBackup=true) — round-1 already set to false, false positive; YELLOW-5 (ProGuard rules too permissive) — MessageBus.java was deleted in round-4; audit based on stale code, false positive; P0 #4-5 (empty catch blocks) — round-16 already fixed; P1 #12 (HapticHelper dead code) — round-10 already deleted. Non-false-positive defect fix: YELLOW-1 (FEN parsing lacks length limit) — tablebase.js fenToState() now has a 200-character length limit (standard FEN ≤87 chars; 200 allows Chess960 Shredder notation + en passant + extended fields), preventing DoS via pathologically long FEN strings. The audit's suggested character-whitelist regex was rejected — it would break Chess960 (castling rights use a-h file letters) and en passant target squares (e3 etc.); the existing per-character validation (invalid piece chars return null) is the correct whitelist approach. Architectural refactoring suggestions (God Module splitting, Store migration, @JavascriptInterface facade aggregation, etc.) are long-term planning, not appropriate for a patch release. Version bump: versionCode 121→122, versionName "1.2.1"→"1.2.2"; updated 11 version-number locations (version.properties, build.gradle, strings.xml, ChessWebViewClient.java version comment, game-logic.js loading_title, index.html.tpl title, ui.js 3 places, HTML manuals cover/footer/title). v1.2.1 sixteenth-pass refinement (same-version revision, 2026.7.14) fixes 2 user-reported UX-clarity issues + non-false-positive defects from the uploaded audit report (Regalia v1.2.1 剩余优化修复指南.md). Issue 1 (📊 Toast clarity in review mode): when the user clicks 📊 in review mode and a background analysis batch is needed, the 4 Toast sites in <code>openStatsPage()</code> now append the i18n string <code>stats_will_open_after_analysis</code> ("Statistics will open after analysis completes"), separated by an em-dash; the 10-minute safety-timeout Toast previously mixed zh+en and now uses the new i18n key <code>analysis_timed_out_retry</code>. Issue 2 (stats-page visual-annotation wording ambiguity): the <code>visual_annotations_desc</code> in <code>stats.html</code> for green arrows (check-response path) was reordered from "king escape or capture the checker" to "capture the checker or king escape" — the original word order created a parsing ambiguity where "capture the checker" could be misread as having "king" as its subject; the Chinese description is similarly reordered from "王避将或吃将军棋子" to "吃将军棋子或王避将". Audit-report non-false-positive defect fixes: <code>game-logic.js</code> <code>_ecoRestoreFocus</code> empty catch now logs console.warn; <code>ui.js</code> inline catch after <code>AndroidBridge.syncGameDifficulty</code> now logs console.warn; <code>ui.js</code> Chess960 🎲 button removed the unreachable <code>Math.random()</code> fallback (<code>secureRandomInt</code> is always exported by game-logic.js), and 2 SECURITY-AUDIT comments added explaining Math.random() is intentional for audio noise synthesis. Audit-report false positives confirmed (no action taken): SonarCloud L945 (input already has aria-label), SonarCloud L1810 (all 20 InterruptedException occurrences re-interrupt), HapticHelper.java (round-10 already removed). Verification: all 9 JS modules pass <code>node --check</code>; <code>chess.html</code> rebuilt (21,980 lines / 1,321,589 bytes); release APK rebuilt (78,139,573 bytes), v1+v2+v3 signatures all enabled, Xiaomi HyperOS3 compatible. v1.2.1 eleventh-pass refinement (same-version revision, 2026.7.14) fixes 2 user-reported bugs + non-false-positive defects from the round-2 review-report collection (Regalia_v1.2.1_Round2_审查报告合集.zip) + first-principles optimization. Bug #1 (review eval chart not refreshing): after a step's evaluation analysis completes in review mode, the corresponding data point does NOT appear on the line chart unless the user changes the selected move — root cause: the <code>onEngineEval</code> non-stale path (when the user stays on the step being analyzed) only updated text displays via <code>_updateAllEvalDisplays()</code> after caching the eval, without calling <code>_refreshEvalTrendChart()</code>; the chart only refreshed on the stale-callback path or the next full <code>render()</code>; fix: call <code>_refreshEvalTrendChart()</code> immediately after the cache write (no-op when not in review mode or when the chart container doesn't exist). Bug #2 (stats page data completeness varied by selected move): in review mode, selecting different moves and clicking 📊 caused the stats page to show varying levels of completeness — root cause: <code>openStatsPage</code> sent the <code>_reviewEvalCache</code> directly to the stats page, including <code>null</code> entries for unanalyzed steps; the stats page's "move quality" and "eval trend" sections silently skipped null entries; fix: <code>openStatsPage</code> now checks if any step (0..moveRecords.length inclusive) is uncached in review mode; if so, sets <code>window._pendingOpenStats=true</code> and calls <code>reviewAnalyzeAll()</code> to start the batch; the stats page opens automatically when the batch completes (via a new hook in <code>_reviewAnalyzeAdvance</code>'s completion branch); if a batch is already running, defers to its completion; if all steps are cached (or not in review mode), falls through to the normal open-stats flow; <code>exitReview</code> clears the pending flag + 10-minute safety timeout (prevents permanent lockout if the engine hangs). Review-report non-false-positive defects: <code>game-logic.js</code> restores <code>pieceCountLE7</code>'s <code>typeof === 'function'</code> guard (prevents ReferenceError if <code>tablebase.js</code> fails to load); <code>ai-bridge.js</code> <code>onBestMove</code> resets <code>isAIThinking=false</code> on validation failure (prevents "thinking..." forever soft-lock); <code>ai-bridge.js</code> <code>_visualAnnotationsCache</code> iteration switched to <code>forEach</code> with plain-object <code>for...in</code> fallback (prevents TypeError if cache is not a Map); <code>FileIoHelper.java</code> <code>getDefaultPaths</code> uses <code>context.getExternalFilesDir(null)</code> (app-private external storage, always accessible) on API 29+ instead of the deprecated <code>Environment.getExternalStorageDirectory()</code> (which points to inaccessible paths on Android 11+); <code>state-store.js</code> <code>_deepClone</code> adds <code>// nosemgrep</code> comment with justification + Map/Set deep-clone branches. First-principles optimization: Bug #2 fix adds concurrent-batch race-condition guard (does NOT restart a running batch) + double-click guard (subsequent 📊 clicks just show a progress toast) + <code>exitReview</code> pending-flag clear (mirrors the existing <code>_pendingPGNCacheSave</code> pattern). Verification: all 9 JS modules pass <code>node --check</code>; <code>chess.html</code> rebuilt (21,964 lines / 1,320,550 bytes); release APK rebuilt (78,145,566 bytes), v1+v2+v3 signatures all verified, compatible with Xiaomi HyperOS 3. v1.2.1 tenth-pass regression test + first-principles optimization (same-version revision, 2026.7.14) performs a regression test of all review-D/E/F fixes from the initial round-10 and its continuation (all verified intact), followed by first-principles optimization of residual issues — PROCESS_DESTROY_GRACE_MS constant extraction (eliminates 2 Thread.sleep(100) magic numbers), StatsActivity redundant Uri.parse removal, StabilizationHelper comment direction fix, proguard-rules.pro section-3 comment rewrite (same direction-inversion bug as the section-6 fix), build.gradle/settings.gradle/gradle.properties/lint.xml copyright header additions. v1.2.1 tenth-pass refinement continuation (same-version revision, 2026.7.14) addresses the remaining review-E items not in the initial round-10 priority list — 4 secondary fixes: FileIoHelper naming fix (ensureReadExternalStoragePermission → requestReadExternalStoragePermission + extracted named constant REQUEST_CODE_READ_EXTERNAL_STORAGE), PermissionHelper request-code migration (1001/1003 → 3001/3002 disjoint 3000-range, eliminating numeric overlap with SafPickerHelper), ChessApp/MainActivity/StockfishNative version-string unification (3 hardcoded "v1.2.1" literals replaced with BuildConfig.VERSION_NAME for auto-sync with build.gradle), EngineService isRunning timing fix (moved to after startForeground succeeds, preventing isRunning from being left true if startForeground throws), ChessWebViewClient doc-comment update. v1.2.1 tenth-pass refinement (same-version revision, 2026.7.14) deep-fixes the P2/P3 items flagged by round-9's review-D (StockfishNative.java), review-E (16 mid-size Java files), and review-F (build infra + manifest + proguard) — 13 priority fixes in total: StockfishNative concurrency hardening (_restartInProgress lock consistency 14 sites, recoverEngine shutdownRequested checks 2 sites, _discardingPonderBestmove lock unification 3 sites), URL scheme case-insensitivity (3 sites migrated to Uri.parse + equalsIgnoreCase per RFC 3986 §3.1), StatsActivity statsPayload volatile + onPause/onResume, EngineConfigHelper detectBigCoreCount failure no-cache + mid-search comments, StabilizationHelper applyTransform hot-path optimization, TlsSecurityHelper validatePin uses MessageDigest.isEqual constant-time comparison, HapticHelper.java entire dead class removed (README/NOTICE/README.license synchronized), StockfishNative P3 items (magic number extraction MIN_ENGINE_BINARY_SIZE/PONDER_STOP_GRACE_MS, escapeJsString dead-code simplification, isProcessAlive SDK_INT pre-check, _pendingChess960 field relocation, if(ctx==null) dead code removal, misleading comment rewrite), build.gradle pickFirsts removes libfoundation.so + disable list dedup with lint.xml, AndroidManifest removes requestLegacyExternalStorage dead attribute, proguard-rules.pro comment rewrite. v1.2.1 ninth-pass refinement (same-version revision, 2026.7.13) performs a first-principles code review of all ~32K source lines guided by 3 uploaded PDFs (AI code-gen defect guide, Android WebView dev guide, SonarCloud pass guide) — 6 parallel review agents cover all 9 JS files, 19 Java files, build infra, manifest, cpp, tablebase.js, index.html.tpl. P1/P2/P3 fixes applied by priority (bug fix &gt; robustness &gt; features &gt; perf &gt; redundancy &gt; simplification): AndroidManifest FGS subtype property, StockfishNative lock mismatch fix, ai-bridge _attachDivergentPV return check, state-store reset deep-clone, chess960 null guards, pgn-standard escaped-quote regex, CSP hardening, ChmodProvider interface slim, etc. v1.2.1 eighth-pass refinement (same-version revision, 2026.7.13) fixes a state-store.js TDZ (Temporal Dead Zone) white-screen bug introduced in round-7 — root cause: the round-7 `const DEEP_CLONE_MAX_DEPTH = 64` declaration was placed AFTER the IIFE-top `let _state = _deepClone(_initialState)` initialization call, causing a ReferenceError that cascaded to crash the entire chess.html render; fix: moved the const declaration to IIFE-top. Regalia v1.2.1 is a powerful Android chess playing and analysis application. v1.2.1 seventh-pass refinement (same-version revision, 2026.7.13) implements all non-false-positive findings from the comprehensive audit-report collection (Final/SonarCloud/Security/ArchQuality/Guitar/Semgrep reports) plus a first-principles line-by-line re-review of every source file — reverts Phase 62's imported-flag filter (visual annotations now export based solely on the export dialog's includeAnnotations choice), fixes SonarCloud B01-B04 (CSS flex-shrink redundancy, three unreachable typeof checks in ui.js, r!=null simplification), hardens secureRandomInt fail-safe (no longer falls back to Math.random, returns 0 instead), adds structured postJsCallback(String, Object...) overload (JSONArray encoding + eventName regex validation), unifies ELO range 500-3500 (JS setConfigElo from 3200 to 3500 to match Java side), fixes onBestMove terminal-position probe (prevents 18-minute hang), eliminates Semgrep FP (_deepClone uses new RegExp(source, flags) + depth guard), and creates proguard-rules.pro (was missing). v1.2.1 sixth-pass refinement (same-version revision, 2026.7.13) fixes a user-reported bug where the stats page's visual annotations section was silently hidden for newly-played games — root cause: _buildPGNString only exports imported=true annotations (Phase 62 design), so the stats page's PGN-text scan missed auto-generated annotations; fix: openStatsPage now sends a visualAnnotations payload field with all cache entries, and the stats page uses it as the primary data source. v1.2.1 fifth-pass refinement (same-version revision, 2026.7.13) performs a first-principles line-by-line audit of all remaining 19 Java files + 9 JS files, removing 2 unused imports (ChessApp / ChessWebViewClient Build import) and fixing an ELO range inconsistency bug in EngineSettingsHelper.importSettings (1-3200 → 500-3500 to match EngineConfigHelper's canonical range). v1.2.1 fourth-pass refinement (same-version revision, 2026.7.13) is based on a first-principles review conclusion: the third-pass "unused-file activation" refinement has been REVERTED — the 7 activated files (3 Java manager classes + 4 JS modules) all diverged from the inline code in subtle ways, and the activation was "for activation's sake." This pass deletes those 7 files outright and slimms 2 others (EngineHealthMonitor 208→85 lines, EngineProcessManager 489→111 lines), while RETAINING the third-pass TlsSecurityHelper.validatePin actual SPKI SHA-256 pin validation (a genuine security improvement), and fixing the inline extractEngineFromApk ZipEntry.getSize() == -1 divide-by-zero bug. v1.2.1 second-pass refinement (same-version revision, 2026.7.13) is based on a first-principles review of all 32K+ source lines (4 parallel review agents covering Java engine/bridge, Java UI/util, JS core, and JS UI respectively). It implements 16 key fixes: P0 TOCTOU race on _discardingPonderBestmove (residual flag could discard the next legitimate bestmove — "AI never moves"), P1 Chess960 re-apply symmetry (now applies both true AND false based on _pendingChess960), P1 eval-mode option leak fix (engineStop now calls restoreGameplayOptions when interrupting STATE_EVAL), P1 sendSetOptionAndWait newline hardening, P1 _restartInProgress stuck-detection (force-reset after 30s), P1 JsBridgeGateway sandbox path hardening (requires trailing File.separator before startsWith), P1 engine-thread-death detection (ChessApp.markEngineThreadDead + heartbeat Check 0), P1 StatsActivity.onDestroy parity (stopLoading prevents SIGSEGV on HyperOS 3/MIUI), P1 SAF persistable permission grant removal, P1 checkmate WDL inversion fix, P1 formatEvalAnnotation malformed `[%eval #+]` / `[%eval #-]` tag fix, P1 onBestMove validation order fix (prevents unparseable-bestmove deadlock), P1 CSS font-family HTML entity fix (5 occurrences of `&#x27;` inside `&lt;style>` rules replaced with literal `'` — HTML parser does NOT decode entities in raw-text mode), P1 PGN cache name input validation (60-char cap + rejects filesystem-dangerous characters), P2 HapticHelper system-setting respect, P2 EngineProcessManager divide-by-zero guard. v1.2.1 first pass (defect fix release, 2026.7.12) fixed the oppC/flip/cm scoping bug (extracted _computeRenderState to centralize calculation and pass explicitly to all sub-functions), activated JsBridgeGateway sandbox path validation + UCI command whitelist, fixed 20 SonarCloud bugs (InterruptedException re-interrupt at 9 locations, AtomicInteger, await return value check at 2 locations, localeCompare, aria-label, De Morgan's law rewrites at 4 locations), Store immutability (deep clone), SET_LANG payload type fix, layout fixes (portrait .review-top missing opening tag, _renderReviewMode accepts flip parameter, game-over overlay and setup panel moved inside .bwrap), Store.dispatch wiring at toggleLang/toggleSound/enterReview/_resetGameUIState, allowBackup=false, isUrlSafe removed intent: scheme, setOptionAndWait newline cleanup, and created the missing proguard-rules.pro. v1.2.0 Phase 72 (same-version revision) fixes a user-reported bug where review-mode "Analyze All" would falsely report completion after a long-press priority eval (the completion check only scanned forward, not before the prioritized step), re-verifies all Phase 67→70 changes (confirmed all correctly implemented), and improves the manuals' match with the source code (engine config table Phase 69 caps, long-press priority feature, partial-eval coverage dialog, stats-page move-click regression note). v1.2.0 Phase 71 (same-version revision) fixes the user-reported bug where clicking a PGN move in the statistics page did nothing (root cause: CSP blocking inline event handlers), performs a first-principles code review of all ~34,000 source lines, and fixes P1 issues including Chess960 0-distance castling (king nulled from board), concurrency races (readyOkLatchHolder / engineStop TOCTOU), and importSettings cap bypass. v1.2.0 Phase 70 (same-version revision) performs first-principles code review cleanup (edge-case bug + robustness + redundancy cleanup). v1.2.0 Phase 69 (same-version revision) fixes 4 bugs + Web Worker robustness + UCI optimization. v1.2.0 Phase 68 (same-version revision) optimizes the Analyze All feature (render every 10 steps + main-thread yield, solving memory pressure on long games), adds a long-press-to-prioritize feature (long-press an uncached move to evaluate it first), unifies stats nav button widths, and polishes the PGN cache partial-eval dialog (💾 emoji + back-button support). v1.2.0 Phase 67 fixes two user-reported issues (unified emoji-text spacing in window titles + root-cause fix for PGN cache save losing <code>[%eval]</code> annotations), implements reasonable P0/P1/GOV suggestions from the comprehensive code review report (<code>nativeRenice</code> error check, <code>makeMv</code> boundary validation, <code>onHintMove</code> bounds check, <code>Long.parseLong</code> try-catch, WebView destroy <code>stopLoading</code>, standard <code>LICENSE</code> file, cross-platform <code>gradle.properties</code>, <code>build-chess.py</code> error handling), and completes full documentation sync (Chinese/English manuals, README, NOTICE, BUILDING, PRIVACY). v1.1.1 Phase 66 (same-version revision) performs a strict full-codebase audit: fixes a _savePGNYes timing bug (async export dialog could be open when new game starts), removes 2 stale console.log calls, and makes openStatsPage includeAnnotations explicit. v1.1.1 Phase 65 (same-version revision) adds Android back-button support (equivalent to Cancel) and haptic feedback to all buttons in the export annotation dialog, and — following the Phase 64 lesson — audits and fixes similar stale-state bugs: _preReviewSnapshot, setupHistory/setupRedoStack, and 7 dialog visibility flags not cleared in _resetGameUIState(). v1.1.1 Phase 64 (same-version revision) fixes the TRUE root cause of visual annotation pollution — reviewStates (the board state array from a previous game's review session) was not cleared in _resetGameUIState(), causing _computeAndCacheVisualAnnotations to use the old game's board state at the same move index when generating annotations for the new game (identical to the old game's annotations at that step). Fix: _resetGameUIState() now clears reviewStates/reviewMode/reviewStep/reviewBaseState; _computeAndCacheVisualAnnotations gates its reviewStates shortcut on reviewMode===true. Also updates the export dialog text: 💾 emoji in title, "new annotations" → "special annotations". v1.1.1 Phase 63 (same-version revision) completes a full-chain audit of all [%csl]/[%cal] visual annotation code paths (confirming Phase 62's imported flag fix is correct) and adds an export dialog asking whether to include annotations ([%csl]/[%cal]/[%eval] etc.) — the user can choose "Yes, include annotations" or "No, moves only", with the dialog adapted for both Chinese and English. v1.1.1 Phase 62 (same-version revision) fixes the visual annotation ([%csl]/[%cal]) PGN pollution bug from first principles — distinguishes "imported annotations" (human-authored, extracted from imported PGN, should be exported to PGN) from "auto-generated annotations" (UI display aids: arrows/highlights, computed by <code>_computeAndCacheVisualAnnotations</code>, should NOT be exported to PGN) by adding an <code>imported</code> boolean flag to each <code>_visualAnnotationsCache</code> entry; <code>_buildPGNString()</code> only exports entries where <code>imported=true</code>. v1.1.1 Phase 61 (same-version revision) thoroughly fixes the new-game cache pollution bug (<code>_resetGameUIState()</code> now centrally clears all game-related caches: PGN records, undo/redo stack, engine state, UI display, statistics content — all 5 new-game entry points call it uniformly), fixes the imported-PGN-cannot-save-to-PGN-cache-manager bug (pure-import games save the original PGN text, preserving all comments/tags/NAGs), moves the initial-position eval annotation to a separate <code>{}</code> comment BEFORE the first move (instead of after white's first move), and ensures PGN info from the main/review interface is correctly synced to the stats page each time it is opened. v1.1.1 Phase 60 (same-version revision) implements reasonable P0/P1 fixes from the comprehensive architecture audit report (writer lock unification, Integer_bitcount negative-input guard, render-process crash backoff, PGN tag tab-character filtering, render-error page i18n), adds navigation buttons below the statistics board (mainline/variation context-aware), strengthens "Analyze All" engine robustness, and audits all 5 new-game entry points for cache cleanup. v1.1.1 Phase 59 fixes four user-reported bugs and completes a full first-principles code audit: (1) fix duplicate every-5-moves PGN annotation when re-exporting an imported PGN (whitespace-tolerant regex dedup); (2) fix step-0 eval not cached when user navigates before the callback arrives — <code>onEngineEval</code> now caches stale callbacks for the original step, and <code>_refreshEvalTrendChart()</code> updates the chart DOM without a full re-render; (3) add initial-position annotation to the first move's <code>{}</code> comment with an <code>[Initial position]</code> prefix (deduped); (4) fix resignation/timeout comments being hard-coded English — now follow the app's global language via <code>T()</code> with new i18n keys; (5) first-principles rewrite of the "Analyze All" batch logic — batch session decoupled from <code>reviewStep</code> (<code>_reviewAnalyzeStep</code>/<code>_reviewAnalyzeGen</code>/<code>_evalRequestBatchGen</code>), user navigation no longer invalidates in-flight batch callbacks. v1.1.0 Phase 58 adds an every-5-moves PGN <code>{}</code> eval annotation feature (at moves 5, 10, 15, 20, ..., <code>_buildPGNString</code> appends a human-readable eval-bar-mirroring fragment to the PGN <code>{}</code> comment, auto-localized via <code>T()</code> reading the global <code>_lang</code> variable. Format: <code>均势 (-0.10) D22 SD34 (1%W/96%D/3%L)</code> (Chinese) or <code>Equal (-0.10) D22 SD34 (1%W/96%D/3%L)</code> (English). White-perspective — not player-perspective — so the PGN comment is unambiguous regardless of which side the human played. New <code>formatEvalAnnotation</code> function in <code>pgn-standard.js</code>; new <code>pgn_white_*</code>/<code>pgn_black_*</code>/<code>pgn_equal</code>/<code>pgn_mate_white</code>/<code>pgn_mate_black</code> i18n keys in <code>game-logic.js</code>. Missing components (depth, WDL) gracefully omitted; zero-sum WDL guarded against divide-by-zero; mate uses <code>#+N</code>/<code>#-N</code> + "White mates"/"Black mates" label), and fixes two P0 concurrency issues in <code>StockfishNative.java</code>: (1) stopLatch TOCTOU race — the bestmove handler previously read <code>_stopLatch</code> (volatile field) without holding <code>_stopLatchLock</code>, creating a race with <code>stopAndWaitForBestmove</code>'s timeout path: if the bestmove arrived just as the timeout fired, the discard flag could be incorrectly armed, discarding the NEXT legitimate bestmove. Fix: the bestmove handler now atomically captures-and-clears <code>_stopLatch</code> under <code>_stopLatchLock</code>; the timeout path only arms the discard flag if it still owns the latch (<code>_stopLatch == stopLatch</code> under the lock). Exactly one consumer (either the bestmove handler OR the timeout path) "owns" the latch — no race. (2) Heartbeat deadlock — the heartbeat thread's <code>engineWriter.write("quit\n")</code> call (zombie-detection branch) was synchronized on <code>StockfishNative.this</code> — the same monitor used by <code>startHeartbeat()</code> (which is <code>synchronized</code>). This created a deadlock risk: if <code>shutdown()</code> ran while the heartbeat held the <code>this</code> monitor inside the writer I/O call, <code>shutdown</code>'s <code>_heartbeatThread.join(1000)</code> would wait for the heartbeat to release <code>this</code> — but the heartbeat was blocked on I/O. Fix: introduced a dedicated <code>_writerLock</code> (<code>private final Object</code>) for engineWriter access in the heartbeat path. <code>_writerLock</code> is decoupled from the <code>this</code> monitor, so <code>shutdown</code>'s interrupt/join is not blocked by heartbeat's writer access. <code>cleanupEngineResources()</code> and <code>recoverEngine()</code> use their own locks (<code>_restartLock</code>, <code>_stopLatchLock</code>) and do not hold <code>_writerLock</code>. Phase 57+ completes code-review-driven preventive hardening with the version number unchanged: fixes a single-line PGN tag-stripping regex bug in <code>parseStandardPGN</code> within <code>pgn-standard.js</code>, optimizes the king-position lookup in <code>isChess960CastlingLegal</code> in <code>chess960.js</code> (uses the cached <code>s.wk</code>/<code>s.bk</code> fields directly, with a board-scan fallback retained), adds a divide-by-zero guard to the WDL percentage display in <code>ai-bridge.js</code> (adds <code>total &gt; 0</code> check before dividing by the WDL sum), hardens <code>StockfishNative.java</code>'s <code>postJsCallback</code> (skips <code>evaluateJavascript</code> when the host Activity is in <code>isFinishing()</code>/<code>isDestroyed()</code> state — HyperOS 3 and similar OEM ROMs throw <code>IllegalStateException</code> when this method is called on a destroyed WebView, which previously crashed the process during engine-init retries after the user exited the app), changes the <code>EngineService</code> foreground-service wake lock to a 30-minute timeout acquisition (<code>wakeLock.acquire(30 * 60 * 1000)</code>, preventing indefinite CPU wake if the OEM silently kills the service and <code>onDestroy</code> never runs), and corrects the application-name version reference in <code>res/README.license</code> (v1.0.8 → v1.1.0). Also adds a pure-English <code>UBIQUITOUS_LANGUAGE.md</code> at the project root — a domain-terminology glossary covering 80+ chess, engine, PGN, and UI terms, serving as the shared language for developer/domain-expert conversations. Phase 57 fixes a portrait review mode bug where the selected move in the move list was not in view after clicking (the Phase 56 fix only covered landscape — in portrait, <code>offsetTop</code> included the board's full height, causing the jump to be wrong), and fixes a visual-annotation cache residue bug where stale <code>[%csl]</code>/<code>[%cal]</code> annotations from a previous game occasionally rendered on the initial-position board when entering review (<code>_computeInitialPositionAnnotations</code> was reading <code>gameState</code> instead of the initial position, and the <code>'_initial'</code> cache key was not cleared at <code>enterReview</code> entry). v1.1.0 Phase 56 fixes a landscape review mode bug where clicking nav buttons caused the page to scroll back to the top, adds PGN timeout annotations (<code>[Termination "Time forfeit"]</code> tag + <code>{White/Black wins by timeout}</code> last-move comment), fixes the first-move timing to synchronize with the time-control countdown (<code>_turnStartTime</code> + <code>gameClocks</code> reset at all game-start entry points), and refines UCI command ordering for Chess960 + TimeControl games. v1.1.0 Phase 55 fixes a Chess960 castling bug where the rook would silently disappear from the statistics page board after O-O or O-O-O in starting positions where the participating rook's source square IS the king's castling destination. v1.1.0 Phase 54 redefines the green-arrow visual annotation from "escape path" to "check-response path" (including both king escape moves AND legal captures of the checking piece), fixes a v1.0.9 bug where green arrows were drawn even when the king had no legal escape, fixes the stats page's visual-annotation counts to respect the selected-move cutoff, achieves pixel-perfect alignment between the review progress bar and the evaluation trend chart (track ends align with first/last data points), filters out illegal king-move arrows from the control heatmap / "square control info" panel / visual annotations, and center-aligns the review nav button text. v1.0.9 fixes two critical user-reported bugs (PGN single-line parse failure + review/stats "extra kings" board corruption), two visual-annotation accuracy bugs (variation-comment contamination of main-line annotations + missing isCheck/isCastling on imported moves causing check/escape arrows to be absent), and unifies the evaluation chart palette to a blue-vs-red convention in both dark and light modes (with per-mode saturation tuning for background contrast, balancing distinguishability and palette harmony). v1.0.8, following the "Personified Chess Move Animation" and "Personified Chess Sound Effects" reference documents, <strong>completely redesigns</strong> the move animation and sound system (each piece has a unique personified motion characteristic and matching timbre), and adds light mode support following the "Android Dark Theme Design Principles" and "Android Light Theme Design Principles" (light/dark mode switches automatically with the system global setting; the king icon on the loading overlay and main header toolbar switches between ♔/♚ based on theme). This version is built around the world-class open-source engine <strong>Stockfish 19</strong> (arm64-v8a universal build, runtime dotprod-aware) and provides a professional-grade playing, review, and training experience for everyone from beginners to advanced players. v1.0.4 introduces <strong>Fischer Random Chess (Chess960)</strong> mode, <strong>Time Control</strong>, standardized PGN import/export (compliant with the 1994 PGN specification), heatmap-control-based statistics, Seldepth (selective depth) display, visual annotations (NAG &amp; <code>[%csl]</code>/<code>[%cal]</code>), Web Worker parallel computation, a PGN cache manager, player renaming, bilingual Chinese/English UI, resign (🏳️ Resign), and many other improvements. v1.0.5 adds sensor-fusion board anti-shake (OIS principle), high aspect-ratio screen adaptation, notch/cutout/R-corner adaptation, phase analysis precision (opening/middlegame/endgame multi-criteria detection), review arrow shrink optimization, and more. v1.0.6 adds Chess960-mode ECO opening recognition suppression, PGN with FEN header round-trip preservation, per-move selection on the stats page, unified gray-out styling, portrait New Game dialog optimization, scroll-position preservation, engine-eval FEN sanitization, the king-then-rook castling gesture (essential for Chess960), Chess960 castling detection overhaul, and explicit SL skill-level display. v1.0.7 focuses on code-quality and stability maintenance: it fixes several latent bugs uncovered by three independent code reviews (critical-move cache not invalidated on undo, lightweight board update path missing the castling-rook marker, engine-notification throttle cache staleness, stats-page PGN comment XSS risk, cross-game eval-cache pollution, CSP potentially blocking Blob Workers), adds clickable GitHub repository links for DroidFish and Stockfish in the About dialog, further refines portrait full-screen layout and Android back-button handling, and merges the duplicated HTML-escape functions. v1.0.7 Phase 2 adds a main-screen "Quick Toolbar" (moving the Undo/Redo/Flip/AI Hint/Control Range buttons from the top toolbar to below the board), setup-mode 🔁 manual castle-rights marker button and ⚡ manual en-passant marker button (removing the auto-grant behavior in favor of fully manual control, validated against the Fischer Random Chess castling rule), and first-principles root-cause fixes for slim-phone portrait right-edge clipping and dialog-centering issues. v1.0.7 Phase 17 fixes the Chess960 castling "king self-capture" critical bug (when the king's starting position happens to be its castling destination) and the review "Analyze All" button state not auto-refreshing, and adopts 5 reasonable suggestions from the Kimi audit report (<code>_escFEN</code> backtick escaping, <code>_cloneStatsState</code> replacing JSON deep clone, <code>.bgrid</code> gets <code>content-visibility:auto</code>, <code>animateMove</code> honors <code>prefers-reduced-motion</code> on the JS side too, stats board <code>max-width</code> modestly relaxed). v1.0.7 Phase 18 implements the two remaining architectural suggestions from the Kimi audit: <code>_reviewEvalCache</code> LRU eviction (MAX_ENTRIES=2000 soft cap, skips the currently-viewed step, persistence preserves LRU order) and a review move-list virtual list (>80 moves triggers windowed rendering, only the viewport + 10-row overscan is rendered as DOM nodes, with dynamic row-height measurement), plus 11 bug fixes including Chess960 <code>unmakeMv</code> board corruption, <code>makeMvInPlace</code> castling-rights not cleared, and <code>animateMove</code> race condition. v1.0.7 Phase 19 performs the most comprehensive first-principles code review to date: 7 subagents reviewed all 20 source files (28,281 lines) in parallel, implementing 20+ critical fixes including <code>_reviewEvalCache</code> corruption race, cross-mode stale callback race, PGN <code>[%eval]</code> placeholder offset, StockfishNative thread safety (volatile fields), <code>stopAndWaitForBestmove</code> timeout discard, ChessApp <code>Error</code> handling, and stats.html CSP addition. v1.0.7 Phase 3 redesigns the portrait UI from scratch (switching to <code>@media(orientation:portrait)</code> with no width threshold + <code>vw</code>/<code>clamp()</code> auto-scaling font sizes), and fixes multiple first-principles bugs: 🔁/⚡ markers not displaying outside Setup mode, double-stepped pawns not auto-receiving the ⚡ marker, marked pieces not receiving their legal moves, and incorrect FEN reverse-mapping for en-passant targets. It also ensures that FEN/PGN exported from Setup mode automatically switches to Shredder castling notation when pieces are on non-standard squares, guaranteeing lossless round-trip.</p>
 
-  <p>Regalia is an <strong>offline-first</strong> Android chess app: it ships the Stockfish 19 engine (arm64-v8a universal build, runtime dotprod-aware) and offers human-vs-AI play, full review &amp; analysis, Chess960, time controls, an ECO opening library and an optional online tablebase probe, with a bilingual Chinese/English UI. All game data stays on the device; the optional Lichess tablebase probe is the only network egress. The highlights of every release round are summarized below in reverse chronological order; full details live in Appendix A (Version Changelogs).</p>
+  <p>Regalia is an <strong>offline-first</strong> Android chess app: it ships the Stockfish 19 engine (arm64-v8a universal build, runtime dotprod-aware) and offers human-vs-AI play, full review &amp; analysis, Chess960, time controls, an ECO opening library and an optional online tablebase probe, with a bilingual Chinese/English UI. All game data stays on the device — with one exception: when the online tablebase query is used (Chapter 11), the app sends the queried position's FEN to <code>tablebase.lichess.ovh</code> (a cache hit makes no network request; with the AI level at 7 the probe can also run automatically before an AI move for positions of 7 or fewer pieces). That tablebase probe is the only network egress. See the About/Privacy notes and Chapter 11 for details. The highlights of every release round are summarized below in reverse chronological order; full details live in Appendix A (Version Changelogs).</p>
 
   <div class="card-row">
     <div class="stat-card">
@@ -691,30 +691,23 @@ details summary:hover { color: var(--accent2); }
 
     <p>Data flow between modules follows strict unidirectional dependency: <code>ui.js</code> calls pure functions from <code>game-logic.js</code> to obtain game state, communicates with the engine via <code>ai-bridge.js</code>, and <code>ai-bridge.js</code> interacts with the Java-layer Stockfish process through <code>AndroidBridge</code>. PGN import uses the "toast + 50ms paint-yield + synchronous import" path (since v1.0.8 PHASE 49), and the stats-page heatmap is computed in the background by stats.html's page-inline Web Worker — neither blocks UI rendering.</p>
 
+    <!-- v1.2.4 round-85 (PR #64 review): the previous inline Python snippet
+         could NOT run as shown — it read index.html.tpl from the current
+         directory but the JS from chess.src/, so neither run directory
+         worked, and it skipped build-chess.py's real pipeline (module-export
+         validation, AGPL v3 combined-work header swap, unique temp file,
+         fsync + atomic replace, 0644 mode). Replaced with the OFFICIAL
+         command from BUILDING.md; the module list below is kept purely as
+         an illustration of the deterministic concatenation ORDER. -->
     <div class="code-block">
-      <span class="code-label">build-chess.py — Build Script Core Logic</span>
-# Merge JS modules → chess.html
-modules = [
-    "game-logic.js",
-    "chess960.js",       # v1.0.4 NEW
-    "pgn-standard.js",   # v1.0.4 NEW
-    "state-store.js",    # v1.2.0 NEW
-    "ai-bridge.js",
-    "tablebase.js",
-    "eco-data.js",
-    "ui-gameflow.js",    # v1.2.3 round-17 NEW (God Class split)
-    "ui-interactions.js",# v1.2.3 round-17 NEW (God Class split)
-    "ui.js",
-]
-with open("index.html.tpl","r",encoding="utf-8") as f:
-    html = f.read()
-js = "\n".join(
-    open(f"chess.src/{m}","r",encoding="utf-8").read()
-    for m in modules
-)
-html = html.replace("/*__JS__*/", js)
-with open("chess.html","w",encoding="utf-8") as f:
-    f.write(html)</div>
+      <span class="code-label">Official web-bundle build (BUILDING.md) — the list is order illustration only</span>
+# Run from the PROJECT ROOT (see BUILDING.md "Build steps"):
+$ python3 build-chess.py
+# Deterministic concatenation order used by build-chess.py (illustration):
+#   game-logic.js -> chess960.js -> pgn-standard.js -> state-store.js
+#   -> ai-bridge.js -> tablebase.js -> eco-data.js -> ui-gameflow.js
+#   -> ui-interactions.js -> ui.js
+# Two consecutive runs must produce byte-identical chess.html.</div>
   </div>
 </div>
 
@@ -726,7 +719,7 @@ with open("chess.html","w",encoding="utf-8") as f:
 <div class="section" id="sec2">
   <div class="section-header">
     <div class="section-num">Chapter 2</div>
-    <div class="section-title">Legal &amp; Licensing</div>
+    <h2 class="section-title">Legal &amp; Licensing</h2>
   </div>
 
   <p>Regalia is a <strong>combined work</strong> under dual licensing (AGPL v3 + GPL v3). Its development and distribution follow these licenses:</p>
@@ -747,7 +740,7 @@ with open("chess.html","w",encoding="utf-8") as f:
 
   <h3>GPL v3 Files (DroidFish-derived)</h3>
   <ul class="feature-list">
-    <li>12 Java files: <code>EngineConfigHelper.java</code>, <code>EngineHealthMonitor.java</code>, <code>EngineProcessManager.java</code>, <code>EngineSettingsHelper.java</code>, <code>FileIoHelper.java</code>, <code>HapticManager.java</code>, <code>JsBridgeGateway.java</code>, <code>PermissionHelper.java</code>, <code>PgnCacheManager.java</code>, <code>SafPickerHelper.java</code>, <code>StatsActivity.java</code>, <code>StockfishNative.java</code> — engine management and platform-bridge logic</li>
+    <li>13 Java files (round-85, PR #64: AtomicFileStore.java added to match NOTICE): <code>AtomicFileStore.java</code> (round-85), <code>EngineConfigHelper.java</code>, <code>EngineHealthMonitor.java</code>, <code>EngineProcessManager.java</code>, <code>EngineSettingsHelper.java</code>, <code>FileIoHelper.java</code>, <code>HapticManager.java</code>, <code>JsBridgeGateway.java</code>, <code>PermissionHelper.java</code>, <code>PgnCacheManager.java</code>, <code>SafPickerHelper.java</code>, <code>StatsActivity.java</code>, <code>StockfishNative.java</code> — engine management and platform-bridge logic</li>
     <li><code>engine_jni.cpp</code> — Native chmod/renice from DroidFish</li>
     <li><code>game-logic.js</code> — PGN disambiguation and SAN notation</li>
     <li><code>ai-bridge.js</code> — Engine communication patterns</li>
@@ -821,13 +814,14 @@ along with this program. If not, see &lt;https://www.gnu.org/licenses/&gt;.</div
 <div class="section" id="sec3">
   <div class="section-header">
     <div class="section-num">Chapter 3</div>
-    <div class="section-title">Installation &amp; Launch</div>
+    <h2 class="section-title">Installation &amp; Launch</h2>
   </div>
 
   <h3>System Requirements</h3>
   <table>
     <tr><th>Item</th><th>Requirement</th></tr>
     <tr><td>Operating System</td><td>Android 6.0 (API 23) through Android 15 (API 35)</td></tr>
+    <tr><td>Android System WebView</td><td>Chromium 84 or later (MainActivity refuses to load the board below <code>MIN_SUPPORTED_CHROME_MAJOR</code>=84 — the stats page applies the same gate); an Android 6 device can meet the OS and CPU rows yet still ship a Chromium 83 WebView</td></tr>
     <tr><td>CPU Architecture</td><td>arm64-v8a (dotprod instruction set recommended)</td></tr>
     <tr><td>Storage Space</td><td>Approx. 200 MB (excluding PGN cache)</td></tr>
     <tr><td>Compatible Systems</td><td>Xiaomi HyperOS 3 (Android 14 base) verified</td></tr>
@@ -850,7 +844,7 @@ along with this program. If not, see &lt;https://www.gnu.org/licenses/&gt;.</div
   <ol class="step-list">
     <li>Transfer the APK file to your Android device</li>
     <li>Tap the APK file in your file manager</li>
-    <li>If the system prompts "unknown source", go to settings to allow installation</li>
+    <li>If the system prompts about "unknown sources": on <strong>Android 6.0-7.1.1</strong> allow <em>Settings &rarr; Security &rarr; Unknown sources</em>; on <strong>Android 8+</strong> allow the app you are opening the APK from (e.g. your file manager) under <em>Settings &rarr; Apps &rarr; Special app access &rarr; Install unknown apps</em></li>
     <li>Follow the installation wizard to complete installation</li>
     <li>Launch the app — the engine will initialize automatically</li>
   </ol>
@@ -900,7 +894,7 @@ function onEngineReady(){
 <div class="section" id="sec4">
   <div class="section-header">
     <div class="section-num">Chapter 4</div>
-    <div class="section-title">Interface Layout</div>
+    <h2 class="section-title">Interface Layout</h2>
   </div>
 
   <p>The app interface consists of four regions: the top title bar, the toolbar, the board area, and the side panel. The overall design follows a dark-theme color system:</p>
@@ -976,19 +970,22 @@ function onEngineReady(){
 
   <table>
     <tr><th>Parameter</th><th>Formula</th><th>Range</th><th>Effect</th></tr>
-    <tr><td>Hue</td><td>adv≥0: <code>280 − adv×60</code><br>adv&lt;0: <code>280 − adv×80</code></td><td>≈220°~340°</td><td>Purple-blue = balanced; bluer = own advantage; redder = opponent advantage</td></tr>
+    <tr><td>Hue</td><td>adv≥0: <code>280 − adv×60</code><br>adv&lt;0: <code>280 − adv×80</code></td><td>≈220°~360° (360° wraps to 0°)</td><td>280° = balanced; bluer = own advantage; redder = opponent advantage</td></tr>
     <tr><td>Saturation</td><td><code>0.50 + str×0.40</code></td><td>50%~90%</td><td>More control = more vivid</td></tr>
     <tr><td>Lightness</td><td><code>0.48 − str×0.12</code></td><td>36%~48%</td><td>More control = darker</td></tr>
   </table>
 
   <h4>Hue Meaning Reference</h4>
   <table>
+    <!-- v1.2.4 round-85 (PR #64): the hue legend now matches the formula above —
+         adv=0 gives exactly 280° (not 260°), and opponent-only control (adv=−1)
+         gives 280+80=360° which HSL normalizes to 0° (not 340°). -->
     <tr><th>Hue Range</th><th>Color</th><th>Meaning</th><th>Sample</th></tr>
-    <tr><td>H ≈ 220°</td><td>Blue-purple</td><td>Own strong control</td><td><span class="color-swatch" style="background:hsl(220,80%,36%);width:30px"></span> <code>hsl(220,80%,36%)</code></td></tr>
-    <tr><td>H ≈ 260°</td><td>Purple</td><td>Balanced / moderate control</td><td><span class="color-swatch" style="background:hsl(260,65%,42%);width:30px"></span> <code>hsl(260,65%,42%)</code></td></tr>
-    <tr><td>H ≈ 280°</td><td>Purple-red</td><td>Slight advantage / baseline color</td><td><span class="color-swatch" style="background:hsl(280,55%,46%);width:30px"></span> <code>hsl(280,55%,46%)</code></td></tr>
-    <tr><td>H ≈ 320°</td><td>Red-purple</td><td>Opponent moderate control</td><td><span class="color-swatch" style="background:hsl(320,70%,38%);width:30px"></span> <code>hsl(320,70%,38%)</code></td></tr>
-    <tr><td>H ≈ 340°</td><td>Red</td><td>Opponent strong control</td><td><span class="color-swatch" style="background:hsl(340,80%,36%);width:30px"></span> <code>hsl(340,80%,36%)</code></td></tr>
+    <tr><td>H ≈ 220°</td><td>Blue-purple</td><td>Own strong control (adv = +1)</td><td><span class="color-swatch" style="background:hsl(220,80%,36%);width:30px"></span> <code>hsl(220,80%,36%)</code></td></tr>
+    <tr><td>H ≈ 240°–260°</td><td>Purple</td><td>Own moderate advantage (0 &lt; adv &lt; 1)</td><td><span class="color-swatch" style="background:hsl(260,65%,42%);width:30px"></span> <code>hsl(260,65%,42%)</code></td></tr>
+    <tr><td>H = 280°</td><td>Purple-red</td><td><strong>Balanced (adv = 0) — the baseline color</strong></td><td><span class="color-swatch" style="background:hsl(280,55%,46%);width:30px"></span> <code>hsl(280,55%,46%)</code></td></tr>
+    <tr><td>H ≈ 320°</td><td>Red-purple</td><td>Opponent moderate control (−1 &lt; adv &lt; 0)</td><td><span class="color-swatch" style="background:hsl(320,70%,38%);width:30px"></span> <code>hsl(320,70%,38%)</code></td></tr>
+    <tr><td>H = 0° (360°)</td><td>Red</td><td><strong>Opponent-only control (adv = −1; 360° normalizes to 0°)</strong></td><td><span class="color-swatch" style="background:hsl(0,80%,36%);width:30px"></span> <code>hsl(0,80%,36%)</code></td></tr>
     <tr><td>—</td><td>Dark red-brown</td><td>No control from either side</td><td><span class="color-swatch" style="background:#3a2020;width:30px"></span> <code>#3a2020</code></td></tr>
   </table>
 
@@ -1069,7 +1066,7 @@ function _getSqBg(rr,cc,cm,isL,lastMove){
 <div class="section" id="sec5">
   <div class="section-header">
     <div class="section-num">Chapter 5</div>
-    <div class="section-title">Basic Operations</div>
+    <h2 class="section-title">Basic Operations</h2>
   </div>
 
   <h3>New Game</h3>
@@ -1172,7 +1169,7 @@ function _getSqBg(rr,cc,cm,isL,lastMove){
     <tr><td>🔃</td><td>Flip</td><td>Flip the board orientation</td></tr>
     <tr><td>💡</td><td>AI Hint</td><td>Engine analyzes the current position (multi-line display, SAN format)</td></tr>
     <tr><td>🔊/🔇</td><td>Sound</td><td>Toggle move sound effects (hidden in setup mode)</td></tr>
-    <tr><td>🌈/🌗</td><td>Control Range</td><td>🌈 = enable heatmap, 🌗 = disable</td></tr>
+    <tr><td>🌈/🌗</td><td>Control Range</td><td>Tap 🌗 (displayed when OFF) to ENABLE the heatmap; tap 🌈 (displayed when ON) to disable it — see Chapter 4</td></tr>
     <tr><td>📊</td><td>Stats <span class="new-tag">v1.0.4</span></td><td>Located in the move-history card header and the review toolbar; opens the statistics page (<code>StatsActivity</code> + <code>stats.html</code>), full-screen WebView showing in-depth game statistics</td></tr>
     <tr><td>📝</td><td>FEN</td><td>Copy the current position's FEN to the clipboard</td></tr>
     <tr><td>🗃️</td><td>Import</td><td>Import FEN/PGN from clipboard or PGN file to restore a position</td></tr>
@@ -1329,7 +1326,7 @@ function makeMvInPlace(state, move){
 <div class="section" id="sec6">
   <div class="section-header">
     <div class="section-num">Chapter 6</div>
-    <div class="section-title">AI Opponent System</div>
+    <h2 class="section-title">AI Opponent System</h2>
   </div>
 
   <h3>Difficulty Levels</h3>
@@ -1425,15 +1422,23 @@ function makeMvInPlace(state, move){
   <div class="impl-section">
     <h4>Implementation Details: AI Opponent &amp; Engine Communication</h4>
     <p>AI move flow: <code>ui.js</code> calls <code>doAIMove()</code> → sends <code>go depth N</code> via <code>AndroidBridge</code> (or <code>go wtime/btime/winc/binc</code> during time control) → Java <code>StockfishNative</code> manages the UCI process → the engine returns <code>bestmove</code> via stdout → Java calls back JS <code>onBestMove()</code> → <code>ui.js</code> executes the move and updates the UI.</p>
-    <p>Evaluation flow: <code>requestEngineEval()</code> sends <code>go depth 22</code> (first <code>setoption MultiPV=1</code>, <code>setoption Contempt=0</code>) → the engine calls back <code>onEngineProgress()</code> in real time via <code>info</code> lines (with seldepth) → finally calls back <code>onEngineEval()</code> with the full eval (including WDL, depth, seldepth) → restores play options (<code>Contempt=24</code>, original MultiPV).</p>
-    <p>v1.0.4 Rev32 eval-mode optimization: before evaluation search, force <code>Contempt=0</code> (objective eval) + <code>MultiPV=1</code> (max search depth) + <code>UCI_ShowWDL=true</code> (output WDL probability). After eval completes, restore play options.</p>
+    <p>Evaluation flow: <code>requestEngineEval()</code> sends <code>go depth 22</code> (first <code>setoption MultiPV=1</code>) → the engine calls back <code>onEngineProgress()</code> in real time via <code>info</code> lines (with seldepth) → finally calls back <code>onEngineEval()</code> with the full eval (including WDL, depth, seldepth) → restores play options (original MultiPV).</p>
+    <p>v1.0.4 Rev32 eval-mode optimization: before evaluation search, force <code>MultiPV=1</code> (max search depth) + <code>UCI_ShowWDL=true</code> (output WDL probability). After eval completes, restore play options.</p>
+    <div class="tip-box"><span class="tip-label">round-85 (PR #64):</span> the Rev32-era <code>Contempt=0</code> / restore-<code>Contempt=24</code> dance described by older revisions only applied to engines that REGISTER the <code>Contempt</code> UCI option (SF15/SF16-era builds). The bundled <strong>Stockfish 19</strong> does not register <code>Contempt</code>, and the app only sends the option when the engine supports it — with sf_19 no Contempt setoption is sent at all, and the "Aggressive in play (24)" behavior described below does not apply. Historical changelog entries keep their original wording (they describe the engines of their day).</div>
+    <!-- v1.2.4 round-85 (PR #64): the snippet below is the HISTORICAL Rev33-era
+         implementation, kept for architecture illustration. It DISCARDED a
+         late eval for step A when the user had already moved to step B;
+         Chapter 9's current implementation instead stores a result whose fen
+         matches a recent request back under step A WITHOUT overwriting the
+         step B being displayed. -->
     <div class="code-block">
-      <span class="code-label">ai-bridge.js — Engine eval callback (with seldepth)</span>
+      <span class="code-label">ai-bridge.js — Engine eval callback (HISTORICAL Rev33 form; see Chapter 9 for the current late-callback handling)</span>
 function onEngineEval(scoreCp,scoreMate,depth,seldepth,
                        wdlW,wdlD,wdlL){
   _lastEngineCallbackTime=Date.now(); // heartbeat
   if(reviewMode&amp;&amp;_reviewEvalRequestedStep!==reviewStep)
-    return; // discard stale callback
+    return; // HISTORICAL: discard stale callback (current build stores it back
+            // under the MATCHED step instead — see Chapter 9)
   _evalLoading=false;
   _sfDepth=depth||0;
   _sfSeldepth=seldepth||0;  // v1.0.4 Rev33 NEW
@@ -1477,7 +1482,7 @@ let searchInfo = 'D' + _sfDepth + ' ' + seldepthLabel + ':' + _sfSeldepth
 <div class="section" id="sec7">
   <div class="section-header">
     <div class="section-num">Chapter 7</div>
-    <div class="section-title">Engine Configuration</div>
+    <h2 class="section-title">Engine Configuration</h2>
   </div>
 
   <p>Tap the ⚙️ button to enter the engine configuration screen, which uses a <strong>two-tab</strong> design:</p>
@@ -1497,11 +1502,10 @@ let searchInfo = 'D' + _sfDepth + ' ' + seldepthLabel + ':' + _sfSeldepth
     <tr><td>Skill Level</td><td>20</td><td>0-20</td><td>Engine skill (auto-decided when LimitElo is on)</td></tr>
     <tr><td>Limit Elo</td><td>Off</td><td>500-3500</td><td>ELO cap; default 2800</td></tr>
     <tr><td>UCI_Chess960 <span class="new-tag">v1.0.4</span></td><td>false</td><td>true/false</td><td>Auto-set to true in Chess960 mode; re-applied after engine (auto-)restart</td></tr>
-    <tr><td>Contempt <span class="new-tag">v1.0.4 Rev32</span></td><td>24</td><td>-100~100</td><td>Aggressive in play (24); auto-set to 0 in eval search (objective eval)</td></tr>
   </table>
 
   <h3>Configuration Export &amp; Import</h3>
-  <p>Supports exporting/importing key=value text-format configuration files. On export, it first writes to the public Downloads directory; if that fails, it falls back to the app-specific directory, then finally to the clipboard. On import, the config file can be selected in two ways:</p>
+  <p>Supports exporting/importing key=value text-format configuration files. On export, it first opens the system file picker so you choose the save location, and the text is also copied to the clipboard. If the picker interface is unavailable, it writes to the app-specific export directory, then to the public Downloads directory, and finally copies to the clipboard. On import, the config file can be selected in two ways:</p>
   <ul>
     <li><strong>Built-in file browser</strong>: browse the file-system directories; the Android back button navigates up one level, and pressing back at the root closes the browser. Navigation history is recorded for precise back-step traversal.</li>
     <li><strong>System file picker</strong> (recommended): tap "📂 System Picker" to invoke the Android system file picker, which correctly displays all file types (including .txt files). Especially recommended on Android 11+ scoped storage.</li>
@@ -1556,7 +1560,7 @@ function exportEngineSettings(){
 <div class="section" id="sec8">
   <div class="section-header">
     <div class="section-num">Chapter 8</div>
-    <div class="section-title">Variation System</div>
+    <h2 class="section-title">Variation System</h2>
   </div>
 
   <p>The variation system is controlled by the <strong>💬 Variations</strong> toggle and displays engine-predicted continuations and alternative variations in the move record and review.</p>
@@ -1601,7 +1605,7 @@ h+='&lt;/div&gt;&lt;/div&gt;';</div>
 <div class="section" id="sec9">
   <div class="section-header">
     <div class="section-num">Chapter 9</div>
-    <div class="section-title">Review Analysis</div>
+    <h2 class="section-title">Review Analysis</h2>
   </div>
 
   <p>Review mode (since v1.1.0 Phase 53) uses a unified <strong>top/bottom split layout</strong> (identical structure in both portrait and landscape): <code>.review-top</code> (horizontal flex) contains the board (<code>.review-left</code>, ~60% of viewport width) and the move list (<code>.review-moves</code>, independent scroll, height matches the board); <code>.review-bottom</code> (full width) contains the eval bar, progress slider (custom slider, pixel-perfect alignment with the trend chart), eval trend chart, nav buttons (⏮ ◀ ▶ ⏭), and the Analyze All button. When navigating moves, the move list auto-scrolls to center the currently selected move so the current step is always visible (v1.1.0 Phase 57 fixed a portrait-mode bug where the scroll position was incorrect).</p>
@@ -1701,7 +1705,7 @@ function _classifyMove(evalDelta,isMoverWhite){
 <div class="section" id="sec10">
   <div class="section-header">
     <div class="section-num">Chapter 10</div>
-    <div class="section-title">Opening Library</div>
+    <h2 class="section-title">Opening Library</h2>
   </div>
 
   <p>Includes a built-in ECO opening library (A00-E99, 564 variations) with search, family filter, opening identification, and recommendations. <strong>Note: the ECO opening library is not used in Chess960 mode</strong> (no fixed opening theory).</p>
@@ -1758,7 +1762,7 @@ const ECO_BY_FAMILY={
 <div class="section" id="sec11">
   <div class="section-header">
     <div class="section-num">Chapter 11</div>
-    <div class="section-title">Auxiliary Features</div>
+    <h2 class="section-title">Auxiliary Features</h2>
   </div>
 
   <h3>Syzygy Online Endgame Tablebase</h3>
@@ -1857,32 +1861,37 @@ async function queryTablebase(fen){
     <div style="background:#1a0a0a;border:1px solid rgba(212,160,23,.4);border-radius:8px;padding:16px;margin:12px 0;font-family:system-ui,-apple-system,sans-serif;max-width:520px">
       <!-- Modal title -->
       <div style="text-align:center;color:#ffd700;font-size:1rem;font-weight:700;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid rgba(212,160,23,.25)">📚 PGN Cache Manager</div>
-      <!-- v1.0.4 Rev22: Search box (removed redundant 🔍 button — Enter triggers search directly) -->
+      <!-- v1.0.4 Rev22: Search box (removed redundant 🔍 button — Enter triggers search directly).
+           v1.2.4 round-85 (PR #64): the whole mockup below is a STATIC illustration —
+           no element receives keyboard focus (Tab into "Tagged" used to do nothing;
+           the checkbox toggles and "Delete selected (2)" never updated). Controls are
+           drawn with non-focusable spans; the real interactions are documented in the
+           operation table that follows the mockup. -->
       <div style="display:flex;gap:6px;margin:8px 0;align-items:center;flex-wrap:wrap">
-        <input type="search" placeholder="Search name or tag…" enterkeyhint="search" style="flex:1;min-width:120px;background:rgba(42,21,32,.6);color:#f5e6c8;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:5px 8px;font-size:.78rem" />
+        <span role="presentation" style="flex:1;min-width:120px;background:rgba(42,21,32,.6);color:#a08050;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:5px 8px;font-size:.78rem;display:inline-block">Search name or tag…</span>
       </div>
       <!-- v1.0.4 Rev21: Tag chips quick-filter row -->
       <div style="display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px;font-size:.68rem">
-        <button style="background:rgba(212,160,23,.4);color:#1a0a0a;border:1px solid #d4a017;border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">All</button>
-        <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Tagged</button>
-        <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Untagged</button>
-        <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Opening</button>
-        <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Endgame</button>
-        <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Tactics</button>
-        <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Study</button>
-        <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">White Win</button>
+        <span role="presentation" style="background:rgba(212,160,23,.4);color:#1a0a0a;border:1px solid #d4a017;border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">All</span>
+        <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Tagged</span>
+        <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Untagged</span>
+        <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Opening</span>
+        <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Endgame</span>
+        <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Tactics</span>
+        <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">Study</span>
+        <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:2px 8px;font-size:.68rem;cursor:pointer">White Win</span>
       </div>
       <!-- Toolbar -->
       <div style="display:flex;align-items:center;gap:6px;margin:8px 0;font-size:.72rem;color:#a08050;flex-wrap:wrap">
-        <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 10px;font-size:.7rem;cursor:pointer">Select All</button>
-        <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 10px;font-size:.7rem;cursor:pointer">Select None</button>
+        <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 10px;font-size:.7rem;cursor:pointer">Select All</span>
+        <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 10px;font-size:.7rem;cursor:pointer">Select None</span>
         <span style="margin-left:auto">3 entries</span>
       </div>
       <!-- Cache list -->
       <div style="display:flex;flex-direction:column;gap:6px;max-height:320px;overflow-y:auto">
         <!-- Entry 1 (with tags) -->
         <div style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;background:rgba(42,21,32,.5);border:1px solid rgba(212,160,23,.25);border-radius:6px">
-          <input type="checkbox" checked style="cursor:pointer;flex-shrink:0;width:18px;height:18px;margin-top:2px" />
+          <span role="presentation" title="selected" style="flex-shrink:0;width:18px;height:18px;margin-top:2px;border:1px solid #d4a017;border-radius:3px;display:inline-block;text-align:center;font-size:.72rem;color:#d4a017;font-weight:700;background:rgba(212,160,23,.15)">✓</span><span role="presentation" style="font-size:.6rem;color:#a08050;margin-left:2px">selected</span>
           <div style="flex:1;min-width:0">
             <div style="font-weight:600;color:#f5e6c8;font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">My Game</div>
             <div style="font-size:.7rem;color:#a08050;margin-top:2px">1.2 KB · 06-22 15:30</div>
@@ -1892,13 +1901,13 @@ async function queryTablebase(fen){
             </div>
           </div>
           <div style="display:flex;flex-direction:row;gap:4px;flex-shrink:0;align-items:flex-start">
-            <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">✏️</button>
-            <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">🔖</button>
+            <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">✏️</span>
+            <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">🔖</span>
 </div>
         </div>
         <!-- Entry 2 -->
         <div style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;background:rgba(42,21,32,.5);border:1px solid rgba(212,160,23,.25);border-radius:6px">
-          <input type="checkbox" style="cursor:pointer;flex-shrink:0;width:18px;height:18px;margin-top:2px" />
+          <span role="presentation" title="not selected" style="flex-shrink:0;width:18px;height:18px;margin-top:2px;border:1px solid rgba(212,160,23,.3);border-radius:3px;display:inline-block;background:rgba(42,21,32,.6)"></span><span role="presentation" style="font-size:.6rem;color:#a08050;margin-left:2px">not selected</span>
           <div style="flex:1;min-width:0">
             <div style="font-weight:600;color:#f5e6c8;font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Carlsbad Structure</div>
             <div style="font-size:.7rem;color:#a08050;margin-top:2px">2.8 KB · 06-21 14:15</div>
@@ -1909,31 +1918,31 @@ async function queryTablebase(fen){
             </div>
           </div>
           <div style="display:flex;flex-direction:row;gap:4px;flex-shrink:0;align-items:flex-start">
-            <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">✏️</button>
-            <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">🔖</button>
+            <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">✏️</span>
+            <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">🔖</span>
 </div>
         </div>
         <!-- Entry 3 (no tags) -->
         <div style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;background:rgba(42,21,32,.5);border:1px solid rgba(212,160,23,.25);border-radius:6px">
-          <input type="checkbox" checked style="cursor:pointer;flex-shrink:0;width:18px;height:18px;margin-top:2px" />
+          <span role="presentation" title="selected" style="flex-shrink:0;width:18px;height:18px;margin-top:2px;border:1px solid #d4a017;border-radius:3px;display:inline-block;text-align:center;font-size:.72rem;color:#d4a017;font-weight:700;background:rgba(212,160,23,.15)">✓</span><span role="presentation" style="font-size:.6rem;color:#a08050;margin-left:2px">selected</span>
           <div style="flex:1;min-width:0">
             <div style="font-weight:600;color:#f5e6c8;font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Sicilian Defense · Tested</div>
             <div style="font-size:.7rem;color:#a08050;margin-top:2px">3.5 KB · 06-20 09:45</div>
           </div>
           <div style="display:flex;flex-direction:row;gap:4px;flex-shrink:0;align-items:flex-start">
-            <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">✏️</button>
-            <button style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">🔖</button>
+            <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">✏️</span>
+            <span role="presentation" style="background:rgba(212,160,23,.15);color:#d4a017;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:4px 8px;font-size:.7rem;cursor:pointer">🔖</span>
 </div>
         </div>
       </div>
       <!-- Bottom buttons -->
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid rgba(212,160,23,.25)">
-        <button style="background:linear-gradient(145deg,#d4a017,#8b6914);color:#1a0a0a;border:none;border-radius:4px;padding:8px 12px;font-size:.82rem;font-weight:700;cursor:pointer;flex:1">💾 Save current PGN to cache</button>
-        <button style="background:rgba(255,100,100,.15);color:#ff8080;border:1px solid rgba(255,100,100,.4);border-radius:4px;padding:8px 12px;font-size:.82rem;cursor:pointer;flex:1">🗑️ Delete selected (2)</button>
-        <button style="background:rgba(212,160,23,.15);color:#a08050;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:8px 12px;font-size:.82rem;cursor:pointer;flex:1">Close</button>
+        <span role="presentation" style="background:linear-gradient(145deg,#d4a017,#8b6914);color:#1a0a0a;border:none;border-radius:4px;padding:8px 12px;font-size:.82rem;font-weight:700;flex:1">💾 Save current PGN to cache</span>
+        <span role="presentation" style="background:rgba(255,100,100,.15);color:#ff8080;border:1px solid rgba(255,100,100,.4);border-radius:4px;padding:8px 12px;font-size:.82rem;flex:1">🗑️ Delete selected (2)</span>
+        <span role="presentation" style="background:rgba(212,160,23,.15);color:#a08050;border:1px solid rgba(212,160,23,.3);border-radius:4px;padding:8px 12px;font-size:.82rem;flex:1">Close</span>
       </div>
     </div>
-    <p style="font-size:.78rem;color:#a08050;margin-top:8px"><em>Wireframe: cache manager modal in English mode (Rev24 version). <strong>Top search bar + tag-chip quick-filter row</strong> (the row always contains the three fixed chips "All / Tagged / Untagged" since v1.0.8 PHASE 39, followed by one chip per tag) — enter keywords and <strong>tap the soft-keyboard's search key (Enter)</strong> to apply the filter directly (Rev22 removed the redundant 🔍 button), or tap any tag chip to filter by that tag. Tag chips below each entry also trigger filtering when tapped. <strong>Tap an entry's name to import it</strong> (Rev24 removed the redundant 📥 button — directly tapping the entry name imports it). Each entry has two icon buttons <strong>in a single horizontal row</strong> on the right: <strong>✏️ Rename</strong>, <strong>🔖 Add Tag</strong>.</em></p>
+    <p style="font-size:.78rem;color:#a08050;margin-top:8px"><em>Wireframe: cache manager modal in English mode (Rev24 version; v1.2.4 round-85, PR #64: rendered as a STATIC illustration — no element takes keyboard focus). <strong>Top search bar + tag-chip quick-filter row</strong> (the row always contains the three fixed chips "All / Tagged / Untagged" since v1.0.8 PHASE 39, followed by one chip per tag) — enter keywords and <strong>tap the soft-keyboard's search key (Enter)</strong> to apply the filter directly (Rev22 removed the redundant 🔍 button), or tap any tag chip to filter by that tag. Tag chips below each entry also trigger filtering when tapped. <strong>Tap an entry's name to import it</strong> (Rev24 removed the redundant 📥 button — directly tapping the entry name imports it). Each entry has two icon buttons <strong>in a single horizontal row</strong> on the right: <strong>✏️ Rename</strong>, <strong>🔖 Add Tag</strong>.</em></p>
 
     <h4>Review Toolbar Button Layout</h4>
     <div style="background:#1a0a0a;border:1px solid rgba(212,160,23,.4);border-radius:8px;padding:12px;margin:12px 0;font-family:system-ui,-apple-system,sans-serif">
@@ -1956,7 +1965,7 @@ async function queryTablebase(fen){
     <tr><th>Action</th><th>Trigger</th><th>Effect</th></tr>
     <tr><td>Open cache manager</td><td>Tap 📚 button</td><td>Opens modal, loads cache list (with tags)</td></tr>
     <tr><td>Save current PGN</td><td>Tap "💾 Save current PGN to cache"</td><td>Prompts for name, saves to pgn_cache/&lt;name&gt;.pgn. Since v1.2.0 Phase 67: if in review mode with include-annotations enabled but incomplete eval coverage, a <strong>💾 Some steps not yet analyzed</strong> 3-option dialog appears first (see below)</td></tr>
-    <tr><td>Import cache</td><td>Tap entry name or "📥" button</td><td>Syncs both review and main move list</td></tr>
+    <tr><td>Import cache</td><td>Tap the entry's NAME (the 📥 per-entry button was removed in Rev24 — the name tap is the only import trigger)</td><td>Syncs both review and main move list</td></tr>
     <tr><td><strong>Rename</strong> <span class="new-tag">v1.0.4 Rev20</span></td><td>Tap "✏️" button</td><td>Prompts with current name; atomically renames both .pgn and .tags.json</td></tr>
     <tr><td><strong>Add Tags</strong> <span class="new-tag">v1.0.4 Rev20</span></td><td>Tap "🔖" button</td><td>Prompts with existing tags (comma-separated); saves to pgn_cache/&lt;name&gt;.tags.json; max 10 tags, each ≤30 chars</td></tr>
     <tr><td><strong>Text search</strong> <span class="new-tag">v1.0.4 Rev21 + Rev22</span></td><td>Enter keywords in the search box, <strong>tap the soft-keyboard search key (Enter)</strong></td><td>Filters entries matching name (substring) or tags (substring), case-insensitive. Rev22 removed the redundant 🔍 button; Enter directly triggers search</td></tr>
@@ -2024,7 +2033,7 @@ public int deletePGNCaches(String namesJson) {
 <div class="section" id="sec12">
   <div class="section-header">
     <div class="section-num">Chapter 12</div>
-    <div class="section-title">Fischer Random Chess (Chess960)</div>
+    <h2 class="section-title">Fischer Random Chess (Chess960)</h2>
   </div>
 
   <p><strong>Fischer Random Chess</strong> (also called Chess960 / FR Chess) was proposed by former world champion Bobby Fischer in 1996, with the goal of eliminating the advantage of opening-theory memorization and forcing players to demonstrate practical creativity from move one. The core innovation: the back-rank pieces' starting position is randomly chosen from 960 legal arrangements, while preserving symmetry between the two sides and preserving the standard final squares of castling (King ends on g1/c1, Rook ends on f1/d1).</p>
@@ -2095,20 +2104,27 @@ public int deletePGNCaches(String namesJson) {
 
   <h3>PGN Header Tag Specification</h3>
   <p>Chess960 game PGN must include the following header tags to identify the variant:</p>
-  <div class="code-block">
-    <span class="code-label">Chess960 PGN Header Tag Example</span>
+  <!-- v1.2.4 round-85 (PR #64): replaced the old example — its back rank
+     "RNBKRQNQ" had two queens and one bishop, its "HAah" castling rights
+     named h-file QUEENS (not rooks) and "2. Nf3" was illegal from that
+     position. This is now an actually-exportable legal Chess960 start
+     (SP with RKRBBQNN back rank, Shredder rights ACac pointing at the real
+     a/c-file rooks, all moves below legal); the trailing # annotations are
+     gone so the whole block is copy-pasteable as PGN. -->
+<div class="code-block">
+    <span class="code-label">Chess960 PGN Header Tag Example (legal start)</span>
 [Event "Casual Game"]
 [Site "Regalia"]
 [Date "2026.06.25"]
 [Round "1"]
 [White "Player"]
 [Black "AI Opponent Lv.4"]
-[Result "1-0"]
-[Variant "Chess960"]      # Required: identifies Chess960 variant
-[SetUp "1"]               # Required: identifies non-standard start position
-[FEN "rnbkrqnq/pppppppp/8/8/8/8/PPPPPPPP/RNBKRQNQ w HAah - 0 1"]   # Shredder-FEN
+[Result "*"]
+[Variant "Chess960"]
+[SetUp "1"]
+[FEN "rkrbbqnn/pppppppp/8/8/8/8/PPPPPPPP/RKRBBQNN w ACac - 0 1"]
 
-1. d4 d5 2. Nf3 Nf6 ... 1-0</div>
+1. Nf3 Nf6 2. d4 d5 3. e3 e6 4. Be2 Be7 *</div>
   <p>PGN import recognizes all of these Variant aliases: <code>[Variant "Chess960"]</code>, <code>[Variant "Fischerandom"]</code>, <code>[Variant "Fischer Random"]</code>, <code>[Variant "FRC"]</code>, and auto-derives the SP-ID.</p>
 
   <div class="impl-section">
@@ -2173,7 +2189,7 @@ function isChess960CastlingLegal(state, kingFrom, kingTo) {
 <div class="section" id="sec13">
   <div class="section-header">
     <div class="section-num">Chapter 13</div>
-    <div class="section-title">Time Control</div>
+    <h2 class="section-title">Time Control</h2>
   </div>
 
   <p><strong>Time Control</strong> is one of the core features added in v1.0.4. The New Game Settings dialog adds a "Time Control" section with a dropdown for 5 time modes. With time control enabled, the game UI shows both clocks (live countdown); when remaining time &lt; 30 seconds, the clock turns red as a warning; flag-fall loses the game — except per FIDE 6.9: if the winner cannot deliver mate by any series of legal moves, the game is drawn (strictened in v1.2.3 round-40).</p>
@@ -2185,7 +2201,7 @@ function isChess960CastlingLegal(state, kingFrom, kingTo) {
     <tr><td>Sudden Death</td><td>Sudden Death</td><td>Fixed total time; running out loses; per-move actual time is deducted</td><td><code>"1800"</code> (30 minutes)</td></tr>
     <tr><td>Fischer Increment</td><td>Fischer Increment</td><td>Base total time + per-move increment; each move adds the increment seconds after the move</td><td><code>"300+3"</code> (5 minutes + 3 seconds per move)</td></tr>
     <tr><td>Bronstein Delay</td><td>Bronstein Delay</td><td>Per-move delay window; no deduction during delay window; actual time deducted after delay window</td><td><code>"1800+10d"</code> (30 minutes + 10 second delay)</td></tr>
-    <tr><td>US Delay</td><td>US Delay</td><td>Like Bronstein but the delay window is "use-it-or-lose-it" — delay starts being deducted from total time at the start of the move; unused delay time is not refunded</td><td><code>"1800+5D"</code> (30 minutes + 5 second US delay)</td></tr>
+    <tr><td>US Delay</td><td>US Delay</td><td>Like Bronstein but the delay window is "use-it-or-lose-it": the turn's delay window is consumed first and the MAIN clock is untouched while the move fits inside it; only the time beyond the delay window is deducted from the main clock; unused delay is never carried over (round-85, PR #64 — matches the <code>Math.max(0, moveDurationMs − delayMs)</code> deduction below)</td><td><code>"1800+5D"</code> (30 minutes + 5 second US delay)</td></tr>
   </table>
 
   <h3>Clock UI Display</h3>
@@ -2234,8 +2250,16 @@ function applyMoveTimeControl(color, moveDurationMs) {
       clk.remaining -= moveDurationMs;
       break;
     case 'fischer':
-      // Add increment after each move
+      // v1.2.4 round-85 (PR #64): deduct FIRST, then immediately check
+      // flag-fall — a move that exhausted the clock does NOT gain the
+      // increment (the round-23 fix in the appendix); only surviving
+      // moves receive it.
       clk.remaining -= moveDurationMs;
+      if (clk.remaining &lt;= 0) {
+        clk.remaining = 0;
+        _onGameClockExpired(color);
+        return;
+      }
       clk.remaining += incrementMs;
       break;
     case 'bronstein':
@@ -2323,7 +2347,7 @@ function applyMoveTimeControl(color, moveDurationMs) {
 <div class="section" id="sec14">
   <div class="section-header">
     <div class="section-num">Chapter 14</div>
-    <div class="section-title">PGN Import &amp; Export</div>
+    <h2 class="section-title">PGN Import &amp; Export</h2>
   </div>
 
   <p>v1.0.4 introduces the <code>pgn-standard.js</code> module, implementing strict 1994-PGN-spec encoding and tolerant decoding. This chapter details the complete PGN import/export workflow, spec compliance, and tolerance strategy.</p>
@@ -2390,21 +2414,30 @@ const SEVEN_TAG_ROSTER = [
 
   <h3>NAG Numeric Glyph System</h3>
   <p>NAG (Numeric Annotation Glyphs) are numeric annotation symbols defined by the PGN spec, used to mark move quality and position evaluation:</p>
+  <!-- v1.2.4 round-85 (PR #64): the table was corrected per the 1994 PGN
+       standard §10 (and to match the app's own NAG_MAP in pgn-standard.js):
+       $14 is "White has a slight advantage" — the previous rows used the
+       ChessBase-style shift that put ⩲ at $11 and mis-stated $14 as "Black
+       clearly better". The parser accepts $0-$139; the symbol mappings
+       below are exactly the ones pgn-standard.js emits/accepts. -->
   <table>
-    <tr><th>NAG</th><th>Symbol</th><th>Meaning</th><th>Description</th></tr>
+    <tr><th>NAG</th><th>Symbol</th><th>Meaning (1994 PGN standard §10)</th><th>Description</th></tr>
     <tr><td>$1</td><td>!</td><td>Good move</td><td>Good move</td></tr>
-    <tr><td>$2</td><td>?</td><td>Mistake</td><td>Mistake</td></tr>
-    <tr><td>$3</td><td>!!</td><td>Brilliant</td><td>Brilliant move</td></tr>
-    <tr><td>$4</td><td>??</td><td>Blunder</td><td>Blunder</td></tr>
-    <tr><td>$5</td><td>!?</td><td>Interesting</td><td>Interesting move</td></tr>
-    <tr><td>$6</td><td>?!</td><td>Dubious</td><td>Dubious move</td></tr>
-    <tr><td>$10</td><td>=</td><td>Equal</td><td>Equal position</td></tr>
-    <tr><td>$11</td><td>⩲</td><td>White slightly better</td><td>White slightly better</td></tr>
-    <tr><td>$12</td><td>⩱</td><td>Black slightly better</td><td>Black slightly better</td></tr>
-    <tr><td>$13</td><td>±</td><td>White clearly better</td><td>White clearly better</td></tr>
-    <tr><td>$14</td><td>∓</td><td>Black clearly better</td><td>Black clearly better</td></tr>
-    <tr><td>$15</td><td>+−</td><td>White winning</td><td>White winning</td></tr>
-    <tr><td>$16</td><td>−+</td><td>Black winning</td><td>Black winning</td></tr>
+    <tr><td>$2</td><td>?</td><td>Poor move</td><td>Poor move / mistake</td></tr>
+    <tr><td>$3</td><td>!!</td><td>Very good move</td><td>Brilliant move</td></tr>
+    <tr><td>$4</td><td>??</td><td>Very poor move</td><td>Blunder</td></tr>
+    <tr><td>$5</td><td>!?</td><td>Speculative move</td><td>Interesting move</td></tr>
+    <tr><td>$6</td><td>?!</td><td>Questionable move</td><td>Dubious move</td></tr>
+    <tr><td>$10</td><td>=</td><td>Drawish position</td><td>Equal / drawish position</td></tr>
+    <tr><td>$11</td><td>—</td><td>Equal chances, quiet position</td><td>Equal, quiet</td></tr>
+    <tr><td>$12</td><td>—</td><td>Equal chances, active position</td><td>Equal, active</td></tr>
+    <tr><td>$13</td><td>∞</td><td>Unclear position</td><td>Unclear</td></tr>
+    <tr><td>$14</td><td>⩲</td><td><strong>White has a slight advantage</strong></td><td>White slightly better</td></tr>
+    <tr><td>$15</td><td>⩱</td><td><strong>Black has a slight advantage</strong></td><td>Black slightly better</td></tr>
+    <tr><td>$16</td><td>±</td><td>White has a moderate advantage</td><td>White clearly better</td></tr>
+    <tr><td>$17</td><td>∓</td><td>Black has a moderate advantage</td><td>Black clearly better</td></tr>
+    <tr><td>$18</td><td>+−</td><td>White has a decisive advantage</td><td>White winning</td></tr>
+    <tr><td>$19</td><td>−+</td><td>Black has a decisive advantage</td><td>Black winning</td></tr>
   </table>
 
   <h3>Visual Annotations ([%csl] / [%cal])</h3>
@@ -2508,7 +2541,7 @@ const text = pgn.replace(/^\[[^\]]*\]/gm, '');</div>
 <div class="section" id="sec15">
   <div class="section-header">
     <div class="section-num">Chapter 15</div>
-    <div class="section-title">Statistics Page</div>
+    <h2 class="section-title">Statistics Page</h2>
   </div>
 
   <p>The Statistics page (<code>StatsActivity</code> + <code>stats.html</code>) is a full-screen WebView Activity, opened via the <strong>📊</strong> button on the main UI move-record card or the <strong>📊</strong> button on the review toolbar. It is independent of the main-game WebView, ships with a minimal JS bridge, and isolates heavy PGN parsing logic from the main game. Heavy compute tasks (heatmap stats etc.) run in the background thread of stats.html's page-inline Web Worker (<code>_statsWorker</code>).</p>
@@ -2632,10 +2665,14 @@ Navigation button behavior (v1.1.1 Phase 60):
     <li>Append variation moves <code>[0..clickedIdx]</code> (from the variation's first move to the clicked move). Variation moves are re-parsed via <code>applySANMove()</code> (supports castling, promotion, capture, disambiguation, etc.).</li>
     <li>Recompute all statistics modules with the synthetic sequence.</li>
   </ol>
+  <!-- v1.2.4 round-85 (PR #64): the variation's 2. Bc4 REPLACES the main
+       line's 2. Nf3 — the replay keeps only [e4, e5] (the moves BEFORE the
+       replaced one) and appends the variation moves. The old example kept Nf3
+       AND appended Bc4, making White move twice in a row. -->
   <p>For example, in PGN <code>1. e4 e5 2. Nf3 (2. Bc4 Nf6 3. d3) Nc6</code>, clicking variation's <code>3. d3</code>:</p>
   <ul class="feature-list">
-    <li><code>mainIdxBefore = 3</code> (i.e. main-line move 4 <code>Nf3</code> at index 3)</li>
-    <li>Synthetic sequence = first 3 main-line moves [e4, e5, Nf3] + first 3 variation moves [Bc4, Nf6, d3] = <strong>6 moves</strong></li>
+    <li><code>mainIdxBefore = 2</code> (the REPLACED main-line move <code>2. Nf3</code> is the third half-move, index 2; the replay takes only the moves before it)</li>
+    <li>Synthetic sequence = first 2 main-line moves [e4, e5] + first 3 variation moves [Bc4, Nf6, d3] = <strong>5 half-moves</strong></li>
     <li>Stats modules show position stats after <code>3.d3</code></li>
   </ul>
 
@@ -2717,7 +2754,9 @@ function moveRookForCastling(state, kingFrom, kingTo) {
   </div>
 
   <h3>💾HTML Export Changed to Static Snapshot</h3>
-  <p>The 💾HTML button no longer copies the entire page (with JS code); instead it outputs a <strong>pure static HTML file</strong> — containing only the current selected state's UI and statistics data (CSS + content), without any <code>&lt;script&gt;</code> tags, functions, or interfaces. The exported file can be opened in any browser, frozen at the export-time selected state.</p>
+  <!-- v1.2.4 round-85 (PR #64): the button actually opens a TWO-OPTION export
+       dialog first; the table below keeps the two output descriptions. -->
+  <p>The 💾HTML button opens an export dialog with two options. <strong>Export current position stats</strong> outputs a <strong>static HTML file</strong> with no <code>&lt;script&gt;</code> tags, functions or interfaces — it contains only the selected position's UI and statistics data (CSS + content), frozen at the export-time selection. <strong>Export full PGN stats</strong> outputs an interactive HTML file with selectable moves. The exported file can be opened in any browser.</p>
   <p>v1.0.4 Rev43 fixes a critical bug where exported HTML was stuck at "Loading": the original <code>_stripFnBody()</code> used brace-counting that truncated at nested functions. Rev43 changed to a regex approach <code>function name(){...}</code> → <code>function name(){}</code>. Rev44 further simplified via non-greedy match to next line-start <code>\n}</code>.</p>
 </div>
 
@@ -2729,7 +2768,7 @@ function moveRookForCastling(state, kingFrom, kingTo) {
 <div class="section" id="sec16">
   <div class="section-header">
     <div class="section-num">Chapter 16</div>
-    <div class="section-title">Ponder Implementation Mechanism</div>
+    <h2 class="section-title">Ponder Implementation Mechanism</h2>
   </div>
 
   <p>The Ponder feature is implemented based on the <code>go ponder</code> command of the UCI (Universal Chess Interface) protocol. This chapter details the complete data flow, the four-layer protection mechanism, and time-control compliance.</p>
@@ -2757,13 +2796,18 @@ function moveRookForCastling(state, kingFrom, kingTo) {
   <h3>UCI Ponder Interaction Example</h3>
   <div class="code-block">
     <span class="code-label">UCI Ponder Interaction Example</span>
-// AI plays Nf3, engine predicts opponent will play e5
-→ position startpos moves e2e4 e7e5 g1f3
-→ go ponder                              // engine enters infinite search
-← info depth 15 ... pv e7e5 d2d4 ...    // onPonderProgress() updates in real time
-// Player played e5 (matches ponder prediction)
-→ ponderhit                              // engine immediately uses existing analysis
-← bestmove d2d4 ponder b8c6             // nearly zero-latency next-move response
+// AI plays Nf3 after 1. e4 e5; the engine predicts the opponent will reply Nc6
+// (round-85, PR #64: the predicted reply is part of the `position` moves — after
+//  1.e4 e5 2.Nf3 the pawn on e7 is GONE, so e7e5 could no longer be the
+//  prediction; the search starts from the position AFTER the predicted reply
+//  and the PV begins with White's next move.)
+→ position startpos moves e2e4 e7e5 g1f3 b8c6   // predicted reply b8c6 included
+→ go ponder                                      // engine enters infinite search
+← info depth 15 ... pv d2d4 ...                 // PV starts with WHITE's next move; onPonderProgress() updates in real time
+// Player actually played Nc6 (matches ponder prediction)
+→ ponderhit                                      // engine immediately uses existing analysis
+← bestmove d2d4 ponder g7g6                    // nearly zero-latency next-move response
+
 
 // If player plays a different move (mismatch with prediction)
 → stop                                   // engine stops searching
@@ -2807,7 +2851,7 @@ function moveRookForCastling(state, kingFrom, kingTo) {
 <div class="section" id="appendix-changelog">
   <div class="section-header">
     <div class="section-num">Appendix A</div>
-    <div class="section-title">Version Changelogs</div>
+    <h2 class="section-title">Version Changelogs</h2>
   </div>
   <p>This appendix consolidates all Regalia version changelog details in reverse chronological order.</p>
 
@@ -2820,82 +2864,12 @@ function moveRookForCastling(state, kingFrom, kingTo) {
     <div class="changelog-content">
       <p><strong>Version bump</strong>: versionCode 10203→10204, versionName "1.2.3"→"1.2.4" (VERSION_PATCH 3→4, VERSION_BUILD 123→124; versionCode = max(124, 10204) = 10204, strictly monotonic). Baseline: main branch v1.2.3 round-82 (HEAD 5d7fb4b).</p>
       <p><strong>App side (version strings only)</strong>: loading-page title, page <code>&lt;title&gt;</code>, header version badge, About dialog and render-error page updated to v1.2.4. Java <code>VERSION</code>/<code>ENGINE_VERSION</code> derive from <code>BuildConfig.VERSION_NAME</code> and <code>app_name</code> is injected via build.gradle resValue, so both follow the single source of truth (version.properties) automatically. Engine (Stockfish 19 universal), the eight Manifest permissions, network behavior and all gameplay logic are unchanged.</p>
-      <p><strong>Documentation side</strong>: bilingual manuals renamed to <code>Regalia-v1.2.4-manual-{zh,en}.html</code> with this entry added; rounds 69–82 per-round records filled in; changelog ordering fixed (v1.0.9 moved before v1.0.8 — the whole log now runs strictly newest-first); cache-manager mockup gained the "Tagged / Untagged" quick-filter chips (actual UI since v1.0.8 PHASE 39); stat-card engine version corrected 18→19; loading-overlay mockup title now carries the version; footer "Web Worker Pool" corrected to the page-inline Web Worker (worker-pool.js was removed in round-56). README.md directory tree completed (AtomicFileStore.java, config/, verifier v4–v13, new root files) and version references updated; NOTICE now explicitly lists AtomicFileStore.java (GPL v3); LICENSES/README.md lists the config ledger; .github/README.license covers dependabot.yml; BUILDING.md / PRIVACY.md synchronized.</p>
+      <p><strong>Documentation side</strong>: bilingual manuals renamed to <code>Regalia-v1.2.4-manual-{zh,en}.html</code> with this entry added; rounds 69–82 per-round records filled in; changelog ordering fixed (v1.0.9 moved before v1.0.8; round-85/PR #64 additionally moved the v1.2.3 initial-release card and the round-17 record to after the round-82–18 group — the whole log now actually runs strictly newest-first); cache-manager mockup gained the "Tagged / Untagged" quick-filter chips (actual UI since v1.0.8 PHASE 39); stat-card engine version corrected 18→19; loading-overlay mockup title now carries the version; footer "Web Worker Pool" corrected to the page-inline Web Worker (worker-pool.js was removed in round-56). README.md directory tree completed (AtomicFileStore.java, config/, verifier v4–v13, new root files) and version references updated; NOTICE now explicitly lists AtomicFileStore.java (GPL v3); LICENSES/README.md lists the config ledger; .github/README.license covers dependabot.yml; BUILDING.md / PRIVACY.md synchronized.</p>
       <p><strong>Build side</strong>: <code>gradlew</code> executable bit restored (Git index 100644→100755, required by the v11/v13 gates); <code>chess.html</code> rebuilt byte-deterministically (1,500,928 bytes / 24,402 LF lines; two consecutive builds identical); release APK rebuilt and re-signed with the existing release certificate (SHA-256 45bc6d36…05a8d8bc unchanged — in-place upgrade from v1.2.3 works), v1+v2+v3 signatures all present.</p>
       <p><strong>Compatibility</strong>: minSdk 23 / targetSdk 35 / arm64-v8a only; Xiaomi HyperOS 3 compatibility verified statically (SDK / ABI / 16 KB page-aligned native libs / non-debuggable release); no physical-device test was performed.</p>
     </div>
 
-<h3 style="color:#d4a017">v1.2.3 (Round 17/18 review fixes + P0 JS error fix + Toast UX + version bump, 2026.7.16)</h3>
-    <div class="changelog-content">
-      <p><strong>Version bump</strong>: versionCode 122→123, versionName "1.2.2"→"1.2.3".</p>
-      <p><strong>P0 fix (user-reported)</strong>: AI difficulty button "Unexpected end of input" JS error. Root cause: <code>ui.js</code> <code>_renderHeader()</code> built the AI-difficulty button with an inline <code>onclick</code> attribute containing <code>console.warn("[AI] syncGameDifficulty failed:",...)</code> whose double quotes collided with the HTML attribute's double-quote delimiter. The HTML parser terminated the attribute at the first inner <code>"</code>, producing a truncated JS expression. Fix: extracted the inline logic into a named global function <code>setDifficultyLevel(level)</code>; onclick is now <code>onclick="setDifficultyLevel('+l.id+')"</code>, eliminating the entire class of HTML/JS quote-nesting bugs.</p>
-      <p><strong>Round 17 P1 fixes (4 of 6 — 2 false positives excluded)</strong>:</p>
-      <ul>
-        <li><strong>P1-1 (cloneS Chess960 fields)</strong>: <code>game-logic.js</code> <code>cloneS()</code> now copies <code>chess960</code> and <code>spid</code> fields via conditional spread. Previously these were dropped on clone, so any state produced by <code>makeMv()</code> lost its Chess960 identity — Shredder-FEN generation, Chess960 castling rights, and SP-ID round-trip verification silently degraded after the first move.</li>
-        <li><strong>P1-2 (sendSetOptionAndWait Pattern re-compile)</strong>: <code>StockfishNative.java</code> now uses a pre-compiled <code>NEWLINE_PATTERN</code> + <code>stripNewlines()</code> helper instead of <code>String.replaceAll("[\r\n]", "")</code> on every call. Avoids per-call regex compilation overhead.</li>
-        <li><strong>P1-3 (saveEvalCacheSync .tmp leak)</strong>: <code>StockfishNative.java</code> <code>saveEvalCacheSync()</code> now guarantees <code>.tmp</code> cleanup via a <code>finally</code> block. Previously, the legacy-copy fallback path leaked a stale <code>.tmp</code> on every save.</li>
-        <li><strong>P1-6 (C++ standard mismatch)</strong>: <code>CMakeLists.txt</code> <code>cxx_std_17</code> → <code>cxx_std_20</code> to align with <code>build.gradle</code>'s <code>-std=c++20</code> cppFlag.</li>
-      </ul>
-      <p><strong>False positives excluded</strong>: P1-4 (EngineConfigManager dead code — already deleted in v1.2.1 round-4); P1-5 (StatsActivity JS Bridge strong Activity ref — onDestroy already cleans up, not a real leak).</p>
-      <p><strong>Round 18 P1 fixes (i18n + analyze-all setoption redundancy)</strong>:</p>
-      <ul>
-        <li><strong>i18n-P1-1 (aria-label="About" hardcoded English)</strong>: <code>ui.js</code> ℹ️ button now uses <code>aria-label="'+T('about')+'"</code>; added <code>'about'</code> i18n key. About dialog <code>aria-label="About"</code> → <code>aria-label="${T('about_title')}"</code>.</li>
-        <li><strong>i18n-P1-2 (game-over detection hardcoded Chinese)</strong>: <code>formatEval()</code> and <code>_applyGameOver()</code> now branch on <code>_gameOverStatusKey</code> (language-independent) instead of <code>gameOver.includes('将杀')</code>/<code>.includes('Checkmate')</code> (language-dependent). Previously, English-UI users got wrong game-over eval branching.</li>
-        <li><strong>i18n-P1-3 (html lang attribute never updates)</strong>: <code>toggleLang()</code> and the startup auto-detect IIFE now sync <code>document.documentElement.lang</code> to <code>'zh-CN'</code> or <code>'en'</code>. Previously the attribute stayed at <code>zh-CN</code> forever, so TalkBack used Chinese TTS even when the UI was English.</li>
-        <li><strong>A-P1-2 (analyze-all setoption redundancy)</strong>: Added <code>engineEvalDeepBeginBatch()</code> / <code>engineEvalDeepEndBatch()</code> Java methods + JS hooks in <code>reviewAnalyzeAll()</code> / <code>exitReview()</code> / both completion branches. The begin-hook sets <code>forceFullStrength()</code> + <code>applyEvalModeOptions()</code> once; subsequent <code>engineEvalDeep()</code> calls during the batch skip the per-step setoption storm (5 setoptions × N steps = 5N UCI round-trips saved). Feature-detected so older <code>AndroidBridge</code> degrades gracefully.</li>
-      </ul>
-      <p><strong>Deferred (God Class refactors)</strong>: A-P1-1 (StockfishNative 219KB God Class), A-P1-2 (ui.js 468KB God Module), A-P1-3 (implicit JS dependency cycle), A-P1-4 (build-chess.py merges 8 JS files). Require multi-release architecture migration (2-4 weeks each), deferred to future versions.</p>
-      <p><strong>Round 17/18 P2 fixes</strong>:</p>
-      <ul>
-        <li><strong>P2-3 (StabilizationHelper double-register)</strong>: <code>start()</code> now calls <code>unregisterListener(this)</code> before <code>registerListener()</code> as a defensive idempotency guard for OEM ROMs that double-deliver events.</li>
-        <li><strong>P2-4 (engine_jni.cpp errno logging)</strong>: <code>nativeChmod()</code> now logs <code>errno</code> + <code>strerror</code> on failure (was silent <code>JNI_FALSE</code>).</li>
-        <li><strong>P2-5 (stopAndWaitForBestmove process health)</strong>: After a stop-timeout, now checks <code>isProcessAlive()</code> and calls <code>markEngineThreadDead()</code> if the engine process is dead, triggering proactive recovery instead of silent "Engine not ready" on the next call.</li>
-        <li><strong>Issue #47 (Toast UX)</strong>: Path 3 (first 📊 click) split into staged intent toast (1.2s) + progress toast (3s). Path 4 (analysis complete) added <code>'analysis_complete_opening_stats'</code> i18n key + completion toast before deferred <code>openStatsPage()</code>. Applied in both <code>_targetStep</code>-valid and <code>!_targetStep</code> branches of <code>_reviewAnalyzeAdvance()</code>.</li>
-      </ul>
-      <p><strong>False positives excluded</strong>: P2-1 (UciProtocolHandler dead code — already deleted); P2-2 (RootDetector deprecated API — informational only); P2-6 (parseStandardPGN NAGs — current behavior intentional for round-trip safety); i18n-P2-1 (<code>placeholder="0-959"</code> purely numeric, no translation needed).</p>
-      <p><strong>Verification</strong>: All 9 JS modules pass <code>node --check</code>; <code>chess.html</code> rebuilt (22,106 lines / 1,328,785 bytes); release APK rebuilt (78,146,685 bytes), v1+v2+v3 signatures all enabled; APK <code>lib/arm64-v8a/libstockfish.so</code> SHA-256 = <code>8f7116d3f1a7004a6581d4fb0c1ff891ce095bab6d45e52f1578897cf23b61b5</code> three-way match; FGS subtype property present; Version: versionCode=123, versionName="1.2.3".</p>
-    </div>
 
-    <!-- v1.2.0 Phase 72 (current same-version revision) -->                    <!-- v1.2.3 round-17 SonarCloud cleanup + God Class refactor -->
-    <h3 style="color:#d4a017">v1.2.3 round-17 (SonarCloud high-priority cleanup + God Class refactor, 2026.7.17)</h3>
-    <div class="changelog-content">
-      <p><strong>Version</strong>: versionCode=123 and versionName="1.2.3" kept — this is a bug-fix + code-quality round, no version bump.</p>
-      <p><strong>Task source</strong>: pending items recorded in "较高优先级问题汇总.pdf" (SonarCloud scan) and "God Class 重构成果.md". The PDF is AI-generated; all 500+ claimed issues were verified one by one against the actual source — most were false positives, only real issues were fixed (e.g. S2703 claimed 122 implicit globals; only 1 was real, the rest already had let/const declarations or typeof-guarded optional external globals).</p>
-      <p><strong>Real bug fixes</strong>:</p>
-      <ul>
-        <li><strong>_trendH potential ReferenceError (S2703)</strong>: <code>ui.js</code> <code>_refreshEvalTrendChart()</code> referenced <code>_trendH</code> — a local const of <code>_renderReviewMode()</code>, an undeclared global in this scope. A ReferenceError fired when the chart container's layout height was 0 (clientHeight falsy). Fix: extracted the shared height formula into a new top-level function <code>_computeTrendChartHeight()</code> used by both call sites.</li>
-        <li><strong>S1141 nested try (StockfishNative.java)</strong>: new <code>sleepGracefully(long)</code> helper replaces 6 nested-try Thread.sleep patterns (think-stop grace, 3 process-destroy graces, 2 heartbeat-recovery waits); the two heartbeat sites now check <code>Thread.currentThread().isInterrupted()</code> after the helper to decide whether to break — fully equivalent semantics (the interrupt flag is restored inside the helper).</li>
-      </ul>
-      <p><strong>God Class refactor (round-17, pending items from 成果.md)</strong>:</p>
-      <ul>
-        <li><strong>HapticManager.java (new file, 459 lines, GPL v3)</strong>: ~420 lines of haptic-feedback logic extracted from StockfishNative.java (isHapticEnabled / performHaptic / performHapticInternal / tryPwleVibrate / fallbackVibrate); the six piece haptic personalities (pawn's tremble, queen's slam, king's gravitas, knight's leap-drop, bishop's glide, rook's charge) preserved verbatim. StockfishNative keeps @JavascriptInterface delegate wrappers, so the JS-facing API is unchanged. This is the true fully-wired successor of the dead-code HapticHelper deleted in round-10. StockfishNative.java shrank from 4,674 to 4,307 lines (-8%).</li>
-        <li><strong>ui-gameflow.js (new file, 313 lines, GPL v3)</strong>: new-game startup (startGame/_startGameImpl) and the game-clock subsystem (initGameClocks/_tickGameClock/_onGameClockExpired/recordMoveEnd/formatClock/_updateClockDisplay) extracted from ui.js.</li>
-        <li><strong>ui-interactions.js (new file, 1,438 lines, GPL v3)</strong>: board clicks (sqClick/setupClick), move execution and undo/redo (executeMove/undoMove/redoMove), toolbar actions, setup-mode entry/exit, the PGN save-prompt chain, back-key routing, import wrappers, resign, and other interaction handlers extracted from ui.js.</li>
-        <li><strong>ui.js shrank from 8,475 to 6,761 lines (-20%)</strong>. All extractions are pure function-declaration moves (globally hoisted inside the bundle); no top-level executable code moved, no TDZ/load-order changes. build-chess.py's MODULES list now includes the two new modules (before ui.js).</li>
-      </ul>
-      <p><strong>SonarCloud code-quality fixes (all verified semantically equivalent)</strong>:</p>
-      <ul>
-        <li><strong>S7773 (99 sites)</strong>: global isNaN/parseInt/isFinite → Number.isNaN/Number.parseInt/Number.isFinite across ai-bridge.js, game-logic.js, pgn-standard.js, tablebase.js, ui.js, stats.html — every call site individually verified to pass a number-typed argument (no reliance on the globals' string coercion).</li>
-        <li><strong>S7740 (9 sites)</strong>: <code>const self = this</code> closures in ui.js ChessAudioEngine converted to arrow functions (4 onended + 5 forEach).</li>
-        <li><strong>S1181 (Java, 6 converted + 2 intentionally kept)</strong>: all 6 catch (Throwable) → catch (Exception) in ChessWebViewClient.java (guarded calls only throw Exception subclasses; Errors such as OOM must propagate); extracted destroyWebViewSafely() to eliminate two duplicated WebView-destroy blocks. HapticManager's tryPwleVibrate/fallbackVibrate intentionally keep catch (Throwable) with an explanatory comment (reflective calls may throw NoSuchMethodError on OEM ROMs — an Error, not an Exception, and must be tolerated).</li>
-        <li><strong>S7761 (2 sites)</strong>: setAttribute('data-theme') → documentElement.dataset.theme (ai-bridge.js, stats.html).</li>
-        <li><strong>S7767 (3 sites)</strong>: <code>|0</code> truncation → Math.trunc in chess960.js (fully equivalent over spid ∈ [0,959]).</li>
-        <li><strong>S7781 (3 converted + 1 class intentionally kept)</strong>: i18n placeholder replacement (N1/N2/{count}/{total}/{filter}) → replaceAll; stats.html's printf-style sequential %d replacement chain intentionally keeps .replace (replaceAll would replace every %d with the same value — breaking functionality).</li>
-        <li><strong>S8786 (2 sites)</strong>: worker-pool.js move-number regex <code>/\d+\.+(\d+.+)*/g</code> simplified to <code>/\d+\.+/g</code> (both the worker-side template string and the sync-side copy updated), eliminating nested quantifiers; the full pipeline including subsequent \s+ normalization verified semantically equivalent on 7 test inputs (including adversarial ones).</li>
-        <li><strong>S7741 (9 converted + cross-module guards intentionally kept)</strong>: typeof-undefined comparisons converted to direct !== undefined — only for same-module declared variables (reviewMode/reviewStep/moveRecords/gameClockTimerId etc.); cross-module typeof guards intentionally kept (round-11 fault-tolerance design: prevents cascade failure if a single module fails to load), as are typeof guards for externally injected globals (AndroidBridge/gameEvent/gameSite).</li>
-        <li><strong>Verified false positives (unchanged)</strong>: S125 (no commented-out code blocks in ChessWebViewClient), S3626 (StockfishNative auto-recovery return is a legitimate early exit, not a redundant jump).</li>
-      </ul>
-      <p><strong>Robustness hardening</strong>: StockfishNative.postJsCallback now rejects null/blank JS expressions up front (dev-guide §5.1 direction 1 — empty payloads previously evaluated silently as a no-op try{}catch, masking caller bugs).</p>
-      <p><strong>Build verification (round-17)</strong>:</p>
-      <ul>
-        <li>✅ All 11 JS modules pass <code>node --check</code> (including the 2 new modules)</li>
-        <li>✅ Bundle-level eslint no-undef analysis: 0 implicit globals</li>
-        <li>✅ Node-vm browser-stub runtime smoke test: zero TDZ errors at load, 34/34 key functions present, formatClock behaves correctly</li>
-        <li>✅ <code>chess.html</code> rebuilt (22,204 lines / 1,334,211 bytes)</li>
-        <li>✅ release APK rebuilt with v1+v2+v3 signatures, compatible with Xiaomi HyperOS 3</li>
-        <li>✅ Stockfish dotprod engine SHA-256 three-way consistent (8f7116d3...)</li>
-      </ul>
-    </div>
 
   <!-- v1.2.3 round-13 CMake re-enablement + code review -->
   <p style="font-size:.82rem;color:#c8b888;line-height:1.6;margin:10px 0 4px">The following v1.2.3 rounds — eighty-second through eighteenth (2026.7.17 ~ 2026.11.24) — are the per-round, in-version refinement records. They originally sat in Chapter 1 (App Introduction); from round-56b onward they are consolidated here in reverse chronological order, with each round's verification results preserved.</p>
@@ -2964,6 +2938,76 @@ function moveRookForCastling(state, kingFrom, kingTo) {
   <p>v1.2.3 twentieth refinement round (in-version revision, 2026.7.17) thoroughly resolves the four documented known leftovers, processes a third external review report ("PR #51 reliability-affecting code smells"), and relocates the batch-analysis hint per user request. <strong>Leftover 1 — same-side two-rooks castling ambiguity (A-1)</strong>: castling rights now record the DESIGNATED rook file (from the FEN castling letters, the a/h files for standard chess, the actual rook files of a Chess960 start, or the 🔁-marked rook in setup mode); castling move generation, FEN output, and right-clearing on rook moves/captures all prefer the designated file — the closest-rook heuristic is only a fallback, and X-FEN letters now round-trip exactly even with two rooks on the same side of the king. <strong>Leftover 2 — Chess960 detection on FEN import</strong>: importing a FEN directly now auto-detects a non-standard initial arrangement (any surviving castling right whose rook/king sits on a non-standard file), sets Chess960 mode and the variant flag, derives the SP-ID for full starting arrangements, and resets a stale Chess960 mode when a standard FEN is imported. <strong>Leftover 3 — DIRTY_* incremental-render dead code (~200 lines)</strong>: every markDirty call site always routed to a full render, so the granular incremental path was unreachable — the whole DIRTY constants/scheduler/incremental-function set has been removed and call sites now call render() directly (identical behavior); the shared square-rendering primitives remain for the live selection/hover path. <strong>Leftover 4 — HapticManager PWLE reflection (E-3)</strong>: PWLE haptic reflection is now probed once per process and cached — success reuses cached handles; failure (the common case on public SDKs) is marked, reflection is skipped thereafter, the waveform fallback runs directly, and a single diagnostic log is emitted at probe time instead of per call. <strong>New PDF triage</strong>: S8786 super-linear regex — NOT a false positive; the PGN tag-strip regex was rewritten at 5 sites (stats.html ×4, tablebase.js ×1) into an equivalent form with mutually exclusive adjacent quantifier classes (the other 2 flagged sites were already fixed in earlier rounds); S7773 parseFloat→Number.parseFloat (2 sites) fixed; S7781 replace→replaceAll (1 site) fixed; S7758 charCodeAt all false positives (every site parses validated ASCII chess notation, where codePointAt is meaningless). <strong>Feature adjustment</strong>: round-19's standalone "Batch analysis in progress… Long-press a move to prioritize it" hint line is removed; the same text is now shown right-aligned inside the "Analyze All" button itself, only while a batch runs (bilingual), with the button label on the left. Version unchanged (versionCode=123, versionName="1.2.3"); no new permissions, no new network access, no new data collection.</p>
   <p>v1.2.3 nineteenth refinement round (in-version revision, 2026.7.17) adds two user-requested features (both fully bilingual zh/en) and fixes the single non-false-positive item cross-identified by two external review reports (a gitar-bot security report and the PR #51 SonarCloud code-smell summary). <strong>New feature 1 — startup hint Toast</strong>: every time the app is opened and the main board first becomes visible, a one-time Toast appears: "Long-press the board to toggle board stabilization" (Chinese UI: 长按棋盘可开/关棋盘防抖), surfacing the sensor-based board anti-shake long-press toggle that has existed since v1.0.5 (shown once per app launch, never repeatedly). <strong>New feature 2 — batch-analysis hint</strong>: while an "Analyze All" batch is running in review mode, a hint line appears directly under the eval bar: "Batch analysis in progress… Long-press a move to prioritize it" (Chinese UI: 批量分析进行中… 长按走法可设为优先), surfacing the long-press-to-prioritize feature that has existed since v1.1.2; the line disappears automatically when the batch completes, is canceled, or review mode is exited. <strong>Security fix (the only non-false-positive across both reports — gitar-bot / SonarCloud java:S5443 log injection)</strong>: when <code>JsBridgeGateway.isUciCommandAllowed()</code> rejects a UCI command containing CR/LF, the log previously recorded <code>command.trim()</code> — trim() only strips leading/trailing whitespace, so an embedded newline still reached logcat and could forge log lines; CR/LF are now replaced with visible escape text (\r / \n) before logging, keeping the blocked payload on a single line. The remaining 7 code-smell categories in the PR #51 summary were re-verified item by item and are all false positives — their fixes landed in earlier rounds (HapticManager extraction, ui.js split, Number.parseInt standardization, sleepGracefully error handling, nesting simplification, _evalDeepBatchActive cleanup on engine restart, CMake 3.31.6+ pinning). Version unchanged (versionCode=123, versionName="1.2.3"); no new permissions, no new network access, no new data collection.</p>
   <p>v1.2.3 eighteenth refinement round (in-version revision, 2026.7.17) fixes the user-reported Chess960 PGN [FEN] tag bug plus the non-false-positive findings of 7 parallel review agents covering all 11 JS modules, 19 Java files, stats.html, index.html.tpl, AndroidManifest.xml and build-chess.py line by line. User-reported bug (P0): for a new Chess960 game, the exported PGN's [FEN] tag recorded the CURRENT mid-game position instead of the initial starting position — root cause: <code>_startGameImpl()</code>'s Chess960 branch assigned the initial position to <code>_setupFEN</code> BEFORE the centralized <code>_resetGameUIState()</code> reset (the v1.1.1 Phase 61 centralization reordered assignment/reset, silently re-introducing the bug fixed in v1.0.8 PHASE 24; importPGN/_applyImportedFEN had long used the "assign after reset" pattern, only the new-game dialog path was missed), so PGN export fell back to <code>generateFEN(gameState)</code> (current position). Fix: capture the initial FEN into local <code>_newGameInitialFEN</code> and assign it to <code>_setupFEN</code> only AFTER <code>_resetGameUIState()</code> (the PGN spec requires Chess960 games to record [SetUp "1"] + [FEN "initial position"] so the movetext can be reconstructed from the true start); also fixed <code>_buildPGNString</code>'s startFEN fallback (when <code>_setupFEN</code> is absent it now uses the true initial position from <code>stateHistory[0]</code>, not the current position) and <code>PlyCount</code> overcounting by 1 for Black-to-move games (the null placeholder was counted). Non-false-positive review fixes (by priority): (1) <code>_replayMovesToState</code> aborted on the Black-first null placeholder instead of skipping it — every Black-first game previously lost all live visual annotations; (2) <code>_resetGameUIState</code> did not terminate an in-flight analyze-all batch (ghost batch firing toast+render every 60s, and the Java-side _evalDeepBatchActive flag never reset leaving wrong engine options for the next game) — now mirrors exitReview()'s full cleanup and also clears the <code>window._pendingOpenStats</code> flag/timer; (3) <code>onBestMove</code> gained a <code>gameOver</code> guard — an in-flight bestmove arriving after a timeout forfeit/resignation is discarded instead of being applied to the finished game; (4) the validation-failure branches' promised 360s auto-retry could never fire (the timer callback guards on isAIThinking which the branch had just cleared) — now retries immediately (_aiRetryCount caps at 3); (5) render()'s stuck-animation guard was dead code — the 200ms retry callback reset <code>_animRetryCount</code> early so the "&gt;10 retries → force-clear animationInProgress" branch could never fire, fixed by removing the premature reset; (6) review <code>reviewGoTo</code> cache-hit path missed restoring <code>_sfSeldepth</code> (cf. ai-bridge.js restoring all six fields); (7) <code>_parsePGN</code>'s annotation scanner character class lacked <code>0</code> — <code>0-0</code>/<code>0-0-0</code> castling was not counted, misaligning every subsequent [%eval]/[%csl]/[%cal]/comment by one move; (8) engine variation (MultiPV/divergence) move numbers missed the <code>_importedStartMoveNum</code> offset at 3 ai-bridge.js sites (same class as the round-13 tablebase.js fix); (9) worker-pool.js PGN tokenizer header-strip regex missed the closing <code>\]</code> (both the worker template string and its sync mirror); (10) <code>parseStandardPGN</code> tokenizer hung forever on a stray <code>}</code> (defensive fix; the function currently has no call sites); (11) stats.html <code>extractMoveTimes</code> still used the v1.0.9 PHASE 52-deprecated <code>/^\[.*\]$/gm</code> at 2 sites (single-line PGN [FEN] headers survived, their board coordinates were mis-tokenized as pawn moves, shifting every time entry by one slot and swapping White/Black attribution) — now uses parsePGN's tag-format regex; (12) unescaped tablebase API unknown <code>category</code> fallback flowing into innerHTML (ui.js, per the XSS threat model declared in the same function since v1.0.8 PHASE 30); stats.html export-HTML inline PGN JSON now escapes <code>&lt;/</code> as <code>&lt;\/</code> to prevent closing-script truncation; (13) setup validation <code>_validateSetupEpMark</code> now checks en-passant skipped/origin square occupancy (new i18n key <code>setup_ep_err_blocked</code>, zh+en); (14) stale <code>gameSPID</code> cleared when a Chess960 PGN lacks [FEN]; (15) doAIMove tablebase path now requires board reference identity (<code>gameState.board===_tbSavedBoard</code>) so a position change during the async fetch cannot inject a TB move into a different game; (16) MainActivity no longer swallows the BACK key on the fallback error page when WebView creation failed; (17) StockfishNative resets <code>optionsBuilder</code> before UCI handshake retry (preventing duplicated options), PgnCacheManager.save() now fsyncs (consistent with setTags); (18) index.html.tpl invalid CSS <code>contain-intrinsic-size:auto</code> corrected to <code>auto 300px</code> (Chromium was dropping the whole declaration); (19) AndroidManifest drops the unused ACCESS_NETWORK_STATE permission (minimization); two CSP meta tags drop the invalid frame-ancestors directive (honored only as an HTTP header). Feature: the Chess960 SP-ID number input now preserves focus across keystroke-triggered re-renders (id=spidInput + <code>_spidEditing</code> flag + _postRenderFinalize restore, mirroring the ECO search box's _ecoSearchFocused mechanism) — previously every keystroke destroyed the input, losing focus/soft-keyboard and making multi-digit SP-IDs effectively un-typeable. Performance: in review mode with the heatmap enabled, the main-board control map no longer ping-pongs the shared cache key with the review board (two full getCtrlMap() recomputes per render → one). Cleanup: 5 manual clears in <code>_startGameImpl</code> already covered by _resetGameUIState, 5 duplicate resets inside _resetGameUIState, the dead <code>reviewBaseState</code> write moved after the reset, game-logic.js export list sheds 4 foreign symbols (generateFEN/uciToCoords/_esc now exported from ai-bridge.js, posDesc from ui.js, keeping source-module mode link-correct), unused destructured variable in <code>_processDeferredVariations</code>. False positives upheld (round-17 conclusions independently re-verified): S125 (0 commented-out code blocks), S3626 (no redundant returns on auto-recovery paths), S2703 (bundle-level eslint no-undef only hits the intentional ECO_OPENINGS lazy mount / gameEvent / gameSite injected globals), stats.html printf-style .replace chains, worker template-string double backslashes, HapticManager catch (Throwable), the typeof cross-module guard family. Verification: all 11 JS modules + chess.html inline script pass <code>node --check</code>; bundle-level eslint no-undef shows zero new hits; Node vm smoke suite passes 7 scenarios against the built chess.html (Chess960 new game / undo / import round-trip / standard game / FEN import / Black-first PlyCount / Black-first annotation replay); worker header regex verified by template evaluation; <code>chess.html</code> rebuilt; release APK rebuilt with v1+v2+v3 signatures, HyperOS 3 compatible; Stockfish dotprod engine SHA-256 three-way consistent (8f7116d3..., official sf_18); tar source package exclusion spot-check clean. Known leftovers (documented for next round): castling-rights "nearest rook on king's side" heuristic ambiguity with doubled rooks on one side (unreachable in normal play, requires a rights-data-structure redesign); FEN import path lacks Chess960 detection (bypasses the setup-mode detection logic); DIRTY_* incremental-render subsystem dead code (~200 lines, pending safe removal); feature-level clock items (undo does not restore clocks).</p><p>v1.2.3 round-17 (same-version refinement, 2026.7.17) completes the pending tasks recorded in the uploaded High-Priority Issues Summary PDF (SonarCloud scan) and the God Class Refactoring Results document. Since the PDF is AI-generated, every one of its 500+ claimed issues was verified against the actual source before touching code — most were false positives and were left untouched (e.g. S2703: 122 claimed implicit globals → exactly 1 real; S125 commented-out code and S3626 redundant return: verified false). <strong>Real bug fixes</strong>: (1) _trendH latent ReferenceError (S2703) — <code>ui.js</code> <code>_refreshEvalTrendChart()</code> referenced <code>_trendH</code>, a const LOCAL to <code>_renderReviewMode()</code>; on the zero-layout-height path this was an undeclared-global read. Fixed by extracting the shared chart-height formula into a new top-level <code>_computeTrendChartHeight()</code> helper used by both call sites. (2) java:S1141 nested-try — new <code>sleepGracefully(long)</code> helper in StockfishNative.java replaces 6 copies of the nested-try Thread.sleep pattern; the two heartbeat sites now check <code>isInterrupted()</code> after the helper (semantically identical — the flag is restored inside). <strong>God Class refactor (round-17, the document's pending items)</strong>: new <code>HapticManager.java</code> (459 lines, GPL v3) extracts ~420 lines of haptic logic from StockfishNative.java (4,674 → 4,307 lines, -8%) — all six piece haptic personalities preserved verbatim, thin @JavascriptInterface delegates keep the JS API unchanged; new <code>ui-gameflow.js</code> (313 lines, game start + clock subsystem) and <code>ui-interactions.js</code> (1,438 lines, clicks/move-exec/toolbar/dialogs/back-press) extracted from ui.js (8,475 → 6,761 lines, -20%); pure function-declaration moves only (bundle-hoisted, no TDZ/load-order change); build-chess.py MODULES updated. <strong>SonarCloud cleanups (all verified semantics-preserving)</strong>: S7773 — 99 global isNaN/parseInt/isFinite calls → Number.* across 6 files (every argument verified number-typed); S7740 — 9 <code>const self = this</code> closures → arrow functions; S1181 — 6 catch (Throwable) → catch (Exception) in ChessWebViewClient (+ destroyWebViewSafely DRY helper), while HapticManager's reflection paths intentionally keep Throwable with documented NoSuchMethodError rationale; S7761 — 2 setAttribute('data-*') → dataset; S7767 — 3 <code>|0</code> → Math.trunc (spid ∈ [0,959]); S7781 — 3 i18n placeholder replaces → replaceAll (printf-style sequential %d chain intentionally kept as .replace); S8786 — move-number regex <code>/\d+\.+(\d+\.+)*/g</code> → <code>/\d+\.+/g</code> in both worker-pool.js copies (pipeline-level equivalence proven on 7 inputs); S7741 — typeof-undefined → !== undefined only for same-module-declared variables (cross-module guards kept per the round-11 resilience design). <strong>Robustness</strong>: postJsCallback now rejects null/blank JS up front (dev-guide §5.1 direction-1). <strong>Verification</strong>: all 11 JS modules pass <code>node --check</code>; bundle-level eslint no-undef analysis reports 0 implicit globals; Node-vm browser-stub smoke test passes (34/34 key functions, formatClock correct); <code>chess.html</code> rebuilt (22,204 lines / 1,334,211 bytes); release APK rebuilt with v1+v2+v3 signatures (Xiaomi HyperOS 3 compatible); Stockfish dotprod SHA-256 three-way match (8f7116d3...); version unchanged (versionCode=123, versionName="1.2.3").</p>
+    <!-- v1.2.0 Phase 72 (current same-version revision) -->                    <!-- v1.2.3 round-17 SonarCloud cleanup + God Class refactor -->
+    <h3 style="color:#d4a017">v1.2.3 round-17 (SonarCloud high-priority cleanup + God Class refactor, 2026.7.17)</h3>
+    <div class="changelog-content">
+      <p><strong>Version</strong>: versionCode=123 and versionName="1.2.3" kept — this is a bug-fix + code-quality round, no version bump.</p>
+      <p><strong>Task source</strong>: pending items recorded in "较高优先级问题汇总.pdf" (SonarCloud scan) and "God Class 重构成果.md". The PDF is AI-generated; all 500+ claimed issues were verified one by one against the actual source — most were false positives, only real issues were fixed (e.g. S2703 claimed 122 implicit globals; only 1 was real, the rest already had let/const declarations or typeof-guarded optional external globals).</p>
+      <p><strong>Real bug fixes</strong>:</p>
+      <ul>
+        <li><strong>_trendH potential ReferenceError (S2703)</strong>: <code>ui.js</code> <code>_refreshEvalTrendChart()</code> referenced <code>_trendH</code> — a local const of <code>_renderReviewMode()</code>, an undeclared global in this scope. A ReferenceError fired when the chart container's layout height was 0 (clientHeight falsy). Fix: extracted the shared height formula into a new top-level function <code>_computeTrendChartHeight()</code> used by both call sites.</li>
+        <li><strong>S1141 nested try (StockfishNative.java)</strong>: new <code>sleepGracefully(long)</code> helper replaces 6 nested-try Thread.sleep patterns (think-stop grace, 3 process-destroy graces, 2 heartbeat-recovery waits); the two heartbeat sites now check <code>Thread.currentThread().isInterrupted()</code> after the helper to decide whether to break — fully equivalent semantics (the interrupt flag is restored inside the helper).</li>
+      </ul>
+      <p><strong>God Class refactor (round-17, pending items from 成果.md)</strong>:</p>
+      <ul>
+        <li><strong>HapticManager.java (new file, 459 lines, GPL v3)</strong>: ~420 lines of haptic-feedback logic extracted from StockfishNative.java (isHapticEnabled / performHaptic / performHapticInternal / tryPwleVibrate / fallbackVibrate); the six piece haptic personalities (pawn's tremble, queen's slam, king's gravitas, knight's leap-drop, bishop's glide, rook's charge) preserved verbatim. StockfishNative keeps @JavascriptInterface delegate wrappers, so the JS-facing API is unchanged. This is the true fully-wired successor of the dead-code HapticHelper deleted in round-10. StockfishNative.java shrank from 4,674 to 4,307 lines (-8%).</li>
+        <li><strong>ui-gameflow.js (new file, 313 lines, GPL v3)</strong>: new-game startup (startGame/_startGameImpl) and the game-clock subsystem (initGameClocks/_tickGameClock/_onGameClockExpired/recordMoveEnd/formatClock/_updateClockDisplay) extracted from ui.js.</li>
+        <li><strong>ui-interactions.js (new file, 1,438 lines, GPL v3)</strong>: board clicks (sqClick/setupClick), move execution and undo/redo (executeMove/undoMove/redoMove), toolbar actions, setup-mode entry/exit, the PGN save-prompt chain, back-key routing, import wrappers, resign, and other interaction handlers extracted from ui.js.</li>
+        <li><strong>ui.js shrank from 8,475 to 6,761 lines (-20%)</strong>. All extractions are pure function-declaration moves (globally hoisted inside the bundle); no top-level executable code moved, no TDZ/load-order changes. build-chess.py's MODULES list now includes the two new modules (before ui.js).</li>
+      </ul>
+      <p><strong>SonarCloud code-quality fixes (all verified semantically equivalent)</strong>:</p>
+      <ul>
+        <li><strong>S7773 (99 sites)</strong>: global isNaN/parseInt/isFinite → Number.isNaN/Number.parseInt/Number.isFinite across ai-bridge.js, game-logic.js, pgn-standard.js, tablebase.js, ui.js, stats.html — every call site individually verified to pass a number-typed argument (no reliance on the globals' string coercion).</li>
+        <li><strong>S7740 (9 sites)</strong>: <code>const self = this</code> closures in ui.js ChessAudioEngine converted to arrow functions (4 onended + 5 forEach).</li>
+        <li><strong>S1181 (Java, 6 converted + 2 intentionally kept)</strong>: all 6 catch (Throwable) → catch (Exception) in ChessWebViewClient.java (guarded calls only throw Exception subclasses; Errors such as OOM must propagate); extracted destroyWebViewSafely() to eliminate two duplicated WebView-destroy blocks. HapticManager's tryPwleVibrate/fallbackVibrate intentionally keep catch (Throwable) with an explanatory comment (reflective calls may throw NoSuchMethodError on OEM ROMs — an Error, not an Exception, and must be tolerated).</li>
+        <li><strong>S7761 (2 sites)</strong>: setAttribute('data-theme') → documentElement.dataset.theme (ai-bridge.js, stats.html).</li>
+        <li><strong>S7767 (3 sites)</strong>: <code>|0</code> truncation → Math.trunc in chess960.js (fully equivalent over spid ∈ [0,959]).</li>
+        <li><strong>S7781 (3 converted + 1 class intentionally kept)</strong>: i18n placeholder replacement (N1/N2/{count}/{total}/{filter}) → replaceAll; stats.html's printf-style sequential %d replacement chain intentionally keeps .replace (replaceAll would replace every %d with the same value — breaking functionality).</li>
+        <li><strong>S8786 (2 sites)</strong>: worker-pool.js move-number regex <code>/\d+\.+(\d+.+)*/g</code> simplified to <code>/\d+\.+/g</code> (both the worker-side template string and the sync-side copy updated), eliminating nested quantifiers; the full pipeline including subsequent \s+ normalization verified semantically equivalent on 7 test inputs (including adversarial ones).</li>
+        <li><strong>S7741 (9 converted + cross-module guards intentionally kept)</strong>: typeof-undefined comparisons converted to direct !== undefined — only for same-module declared variables (reviewMode/reviewStep/moveRecords/gameClockTimerId etc.); cross-module typeof guards intentionally kept (round-11 fault-tolerance design: prevents cascade failure if a single module fails to load), as are typeof guards for externally injected globals (AndroidBridge/gameEvent/gameSite).</li>
+        <li><strong>Verified false positives (unchanged)</strong>: S125 (no commented-out code blocks in ChessWebViewClient), S3626 (StockfishNative auto-recovery return is a legitimate early exit, not a redundant jump).</li>
+      </ul>
+      <p><strong>Robustness hardening</strong>: StockfishNative.postJsCallback now rejects null/blank JS expressions up front (dev-guide §5.1 direction 1 — empty payloads previously evaluated silently as a no-op try{}catch, masking caller bugs).</p>
+      <p><strong>Build verification (round-17)</strong>:</p>
+      <ul>
+        <li>✅ All 11 JS modules pass <code>node --check</code> (including the 2 new modules)</li>
+        <li>✅ Bundle-level eslint no-undef analysis: 0 implicit globals</li>
+        <li>✅ Node-vm browser-stub runtime smoke test: zero TDZ errors at load, 34/34 key functions present, formatClock behaves correctly</li>
+        <li>✅ <code>chess.html</code> rebuilt (22,204 lines / 1,334,211 bytes)</li>
+        <li>✅ release APK rebuilt with v1+v2+v3 signatures, compatible with Xiaomi HyperOS 3</li>
+        <li>✅ Stockfish dotprod engine SHA-256 three-way consistent (8f7116d3...)</li>
+      </ul>
+    </div>
+<h3 style="color:#d4a017">v1.2.3 (Round 17/18 review fixes + P0 JS error fix + Toast UX + version bump, 2026.7.16)</h3>
+    <div class="changelog-content">
+      <p><strong>Version bump</strong>: versionCode 122→123, versionName "1.2.2"→"1.2.3".</p>
+      <p><strong>P0 fix (user-reported)</strong>: AI difficulty button "Unexpected end of input" JS error. Root cause: <code>ui.js</code> <code>_renderHeader()</code> built the AI-difficulty button with an inline <code>onclick</code> attribute containing <code>console.warn("[AI] syncGameDifficulty failed:",...)</code> whose double quotes collided with the HTML attribute's double-quote delimiter. The HTML parser terminated the attribute at the first inner <code>"</code>, producing a truncated JS expression. Fix: extracted the inline logic into a named global function <code>setDifficultyLevel(level)</code>; onclick is now <code>onclick="setDifficultyLevel('+l.id+')"</code>, eliminating the entire class of HTML/JS quote-nesting bugs.</p>
+      <p><strong>Round 17 P1 fixes (4 of 6 — 2 false positives excluded)</strong>:</p>
+      <ul>
+        <li><strong>P1-1 (cloneS Chess960 fields)</strong>: <code>game-logic.js</code> <code>cloneS()</code> now copies <code>chess960</code> and <code>spid</code> fields via conditional spread. Previously these were dropped on clone, so any state produced by <code>makeMv()</code> lost its Chess960 identity — Shredder-FEN generation, Chess960 castling rights, and SP-ID round-trip verification silently degraded after the first move.</li>
+        <li><strong>P1-2 (sendSetOptionAndWait Pattern re-compile)</strong>: <code>StockfishNative.java</code> now uses a pre-compiled <code>NEWLINE_PATTERN</code> + <code>stripNewlines()</code> helper instead of <code>String.replaceAll("[\r\n]", "")</code> on every call. Avoids per-call regex compilation overhead.</li>
+        <li><strong>P1-3 (saveEvalCacheSync .tmp leak)</strong>: <code>StockfishNative.java</code> <code>saveEvalCacheSync()</code> now guarantees <code>.tmp</code> cleanup via a <code>finally</code> block. Previously, the legacy-copy fallback path leaked a stale <code>.tmp</code> on every save.</li>
+        <li><strong>P1-6 (C++ standard mismatch)</strong>: <code>CMakeLists.txt</code> <code>cxx_std_17</code> → <code>cxx_std_20</code> to align with <code>build.gradle</code>'s <code>-std=c++20</code> cppFlag.</li>
+      </ul>
+      <p><strong>False positives excluded</strong>: P1-4 (EngineConfigManager dead code — already deleted in v1.2.1 round-4); P1-5 (StatsActivity JS Bridge strong Activity ref — onDestroy already cleans up, not a real leak).</p>
+      <p><strong>Round 18 P1 fixes (i18n + analyze-all setoption redundancy)</strong>:</p>
+      <ul>
+        <li><strong>i18n-P1-1 (aria-label="About" hardcoded English)</strong>: <code>ui.js</code> ℹ️ button now uses <code>aria-label="'+T('about')+'"</code>; added <code>'about'</code> i18n key. About dialog <code>aria-label="About"</code> → <code>aria-label="${T('about_title')}"</code>.</li>
+        <li><strong>i18n-P1-2 (game-over detection hardcoded Chinese)</strong>: <code>formatEval()</code> and <code>_applyGameOver()</code> now branch on <code>_gameOverStatusKey</code> (language-independent) instead of <code>gameOver.includes('将杀')</code>/<code>.includes('Checkmate')</code> (language-dependent). Previously, English-UI users got wrong game-over eval branching.</li>
+        <li><strong>i18n-P1-3 (html lang attribute never updates)</strong>: <code>toggleLang()</code> and the startup auto-detect IIFE now sync <code>document.documentElement.lang</code> to <code>'zh-CN'</code> or <code>'en'</code>. Previously the attribute stayed at <code>zh-CN</code> forever, so TalkBack used Chinese TTS even when the UI was English.</li>
+        <li><strong>A-P1-2 (analyze-all setoption redundancy)</strong>: Added <code>engineEvalDeepBeginBatch()</code> / <code>engineEvalDeepEndBatch()</code> Java methods + JS hooks in <code>reviewAnalyzeAll()</code> / <code>exitReview()</code> / both completion branches. The begin-hook sets <code>forceFullStrength()</code> + <code>applyEvalModeOptions()</code> once; subsequent <code>engineEvalDeep()</code> calls during the batch skip the per-step setoption storm (5 setoptions × N steps = 5N UCI round-trips saved). Feature-detected so older <code>AndroidBridge</code> degrades gracefully.</li>
+      </ul>
+      <p><strong>Deferred (God Class refactors)</strong>: A-P1-1 (StockfishNative 219KB God Class), A-P1-2 (ui.js 468KB God Module), A-P1-3 (implicit JS dependency cycle), A-P1-4 (build-chess.py merges 8 JS files). Require multi-release architecture migration (2-4 weeks each), deferred to future versions.</p>
+      <p><strong>Round 17/18 P2 fixes</strong>:</p>
+      <ul>
+        <li><strong>P2-3 (StabilizationHelper double-register)</strong>: <code>start()</code> now calls <code>unregisterListener(this)</code> before <code>registerListener()</code> as a defensive idempotency guard for OEM ROMs that double-deliver events.</li>
+        <li><strong>P2-4 (engine_jni.cpp errno logging)</strong>: <code>nativeChmod()</code> now logs <code>errno</code> + <code>strerror</code> on failure (was silent <code>JNI_FALSE</code>).</li>
+        <li><strong>P2-5 (stopAndWaitForBestmove process health)</strong>: After a stop-timeout, now checks <code>isProcessAlive()</code> and calls <code>markEngineThreadDead()</code> if the engine process is dead, triggering proactive recovery instead of silent "Engine not ready" on the next call.</li>
+        <li><strong>Issue #47 (Toast UX)</strong>: Path 3 (first 📊 click) split into staged intent toast (1.2s) + progress toast (3s). Path 4 (analysis complete) added <code>'analysis_complete_opening_stats'</code> i18n key + completion toast before deferred <code>openStatsPage()</code>. Applied in both <code>_targetStep</code>-valid and <code>!_targetStep</code> branches of <code>_reviewAnalyzeAdvance()</code>.</li>
+      </ul>
+      <p><strong>False positives excluded</strong>: P2-1 (UciProtocolHandler dead code — already deleted); P2-2 (RootDetector deprecated API — informational only); P2-6 (parseStandardPGN NAGs — current behavior intentional for round-trip safety); i18n-P2-1 (<code>placeholder="0-959"</code> purely numeric, no translation needed).</p>
+      <p><strong>Verification</strong>: All 9 JS modules pass <code>node --check</code>; <code>chess.html</code> rebuilt (22,106 lines / 1,328,785 bytes); release APK rebuilt (78,146,685 bytes), v1+v2+v3 signatures all enabled; APK <code>lib/arm64-v8a/libstockfish.so</code> SHA-256 = <code>8f7116d3f1a7004a6581d4fb0c1ff891ce095bab6d45e52f1578897cf23b61b5</code> three-way match; FGS subtype property present; Version: versionCode=123, versionName="1.2.3".</p>
+    </div>
     <h3 style="color:#d4a017">v1.2.3 round-13 (CMake re-enablement + first-principles code review, 2026.7.16)</h3>
     <div class="changelog-content">
       <p><strong>Version</strong>: Stays at versionCode=123, versionName="1.2.3" — this is a bug-fix + robustness round, no version bump.</p>
@@ -3644,8 +3688,57 @@ function moveRookForCastling(state, kingFrom, kingTo) {
       <li><code>NOTICE</code>, <code>README.md</code>, all <code>README.license</code> files (Phase 53 changelog)</li>
     </ul>
     </div>
+  <div class="cl-card" style="border-left:4px solid #d4a017;margin-bottom:18px;padding:12px 16px;background:rgba(212,160,23,.05);border-radius:0 6px 6px 0">
+    <h3 style="color:#d4a017">v1.0.9 (versionCode 109, 2026.7.2)</h3>
+    <p style="font-size:.82rem;color:#c8b888;line-height:1.6">v1.0.9 fixes two critical user-reported bugs (PGN single-line parse failure + review/stats "extra kings" board corruption), two visual-annotation accuracy bugs (variation-comment contamination + missing isCheck/isCastling on imported moves), and unifies the eval-chart palette to a blue-vs-red convention in both dark and light modes. Version bumped to versionCode=109, versionName="1.0.9".</p>
+    <p>v1.0.9 (versionCode 109) Phase 52 fixes two critical user-reported bugs (PGN single-line parse failure + review/stats "extra kings" board corruption), two visual-annotation accuracy bugs, unifies the eval-chart palette to a blue-vs-red convention in both dark and light modes, and hardens stats.html castling-rights clearing.</p>
 
-    <!-- v1.0.9 (previous) -->
+                    <!-- v1.0.9 PHASE 52 (current) -->
+<h4 style="color:#d4a017;margin-top:14px;margin-bottom:6px;font-size:.9rem;border-top:1px dashed rgba(212,160,23,.3);padding-top:10px">v1.0.9 Phase 52 New (PGN single-line parse fix + review "extra kings" fix + visual annotation variation-isolation fix + isCheck/isCastling import fix + chart palette unified, 2026.7.2)</h4>
+    <p style="font-size:.82rem;color:#c8b888;line-height:1.6">This phase fixes two critical user-reported bugs, two visual-annotation accuracy bugs, and unifies the eval-chart palette to a blue-vs-red convention. Version bumped to v1.0.9 (versionCode=109).</p>
+    <h5 style="color:#e74c3c;margin-top:10px;margin-bottom:4px;font-size:.82rem">🐛 Bug fix: PGN single-line parse failure (root cause)</h5>
+    <ul style="font-size:.82rem;color:#c8b888;line-height:1.7;padding-left:20px">
+      <li><strong>[CRITICAL] Tag-stripping regex <code>/^\[[^\]]*\]/gm</code> only stripped the FIRST tag for single-line PGN files</strong> (tablebase.js <code>_parsePGN</code>) — the <code>^</code> multiline anchor only matches at the START of the entire string when all tags + movetext are on one line with no <code>\n</code> between them. Only <code>[Event "..."]</code> was stripped; the remaining tags (<code>[Site "?"]</code>, <code>[Date "..."]</code>, etc.) leaked into movetext as invalid SAN tokens. The tokenizer skipped them all, hit the 5-consecutive-skip safety limit, and aborted the parse — manifesting as "PGN import fails, 0 moves parsed". Fix: replaced with <code>/\[[A-Za-z]\w*\s+[^\]]+\]/g</code> which matches PGN tag format specifically (TagName starts with a letter, followed by whitespace + value) and is NOT anchored to line start. This also avoids stripping <code>[%csl ...]</code> / <code>[%cal ...]</code> / <code>[%eval ...]</code> inside brace comments (since <code>%</code> is not in <code>[A-Za-z]</code>). Verified: <code>PGN 2Kbug.pgn</code> (single-line, 71 half-moves, 11 variations) now imports all 71 moves correctly.</li>
+      <li><strong>[CRITICAL] <code>/\{[^{}]*\}/g</code> replaced brace comments with EMPTY STRING, concatenating adjacent moves</strong> (tablebase.js <code>_parsePGN</code> + stats.html <code>parsePGN</code>) — <code>e4{...}e5</code> (no space between <code>}</code> and the next move — common in single-line PGN) became <code>e4e5</code> — a single bogus token that failed SAN parsing. Fix: replace with a SPACE instead of empty string. The whitespace normalization pass then collapses the double space. Applied to both tablebase.js (main app) and stats.html (stats page parser).</li>
+    </ul>
+    <h5 style="color:#e74c3c;margin-top:10px;margin-bottom:4px;font-size:.82rem">🐛 Bug fix: review/stats "extra kings" board corruption (root cause)</h5>
+    <ul style="font-size:.82rem;color:#c8b888;line-height:1.7;padding-left:20px">
+      <li><strong>[CRITICAL] <code>_castleSide</code> fallback used <code>gameState.board</code> (global final state) instead of <code>s.board</code> (local state being moved)</strong> (game-logic.js) — the fallback castling detection (used when <code>mv.castle</code> and <code>mv.to.castle</code> are both undefined — e.g. for moves reconstructed from <code>moveRecords</code> during review replay) checked <code>gameState.board</code> for destination-emptiness and <code>gameState.castlingRights</code> for castling-rights presence. During PGN replay (<code>enterReview</code> / <code>importPGN</code>), the LOCAL state <code>s</code> being moved differs from <code>gameState</code> (which is the final state after ALL moves). This caused the fallback to use the WRONG board: e.g. if the white king ended on g1 in the final state, the destination-empty check for an EARLIER castling move (O-O to g1) returned false, suppressing castling detection. The king moved to g1 but the rook stayed on h1, corrupting all subsequent move replays (moves involving the misplaced rook were silently skipped, and the board state diverged from the intended game — manifesting to the user as "extra pieces / extra kings on the review board"). Fix: <code>_castleSide</code> now accepts an optional <code>s</code> parameter and uses ITS board and castlingRights for the fallback. <code>makeMv</code>, <code>makeMvInPlace</code>, and <code>moveAlg</code> all pass <code>s</code>. ui.js animation-only callers (which don't have a local state) omit <code>s</code> and fall back to <code>gameState</code> (correct for interactive play).</li>
+      <li><strong>[HIGH] <code>piece.type==='king' &amp;&amp; (move.to.col===6 || move.to.col===2)</code> marked ANY king move to col 6/2 as castling</strong> (stats.html <code>executeMove</code>) — including normal king moves (e.g. Kf1-g1, Kg7-g6) and king captures (Kxg1). This caused: (1) the captured piece to be treated as the "castling rook" and repositioned (silently losing the capture); (2) the actual rook on h1/a1 to be illegally displaced; (3) board-state corruption that manifested as extra pieces / extra kings on the stats board. Fix: castling is now only detected when ALL of the following hold: king on home row, destination col 6/2, king traveled the castling distance (>=2 for standard, >=1 for Chess960), destination empty, and the corresponding castling right is present in the LOCAL state.</li>
+    </ul>
+    <h5 style="color:#e74c3c;margin-top:10px;margin-bottom:4px;font-size:.82rem">🐛 Bug fix: visual annotation variation-comment contamination</h5>
+    <ul style="font-size:.82rem;color:#c8b888;line-height:1.7;padding-left:20px">
+      <li><strong>[HIGH] Comments inside variations <code>(...)</code> contaminated main-line move annotations</strong> (tablebase.js <code>_parsePGN</code>) — the comment-extraction loop (which reads <code>[%eval]</code>/<code>[%csl]</code>/<code>[%cal]</code> tags from <code>{...}</code> blocks) did NOT check the parenthesis depth <code>_depth</code>. Comments inside variations were parsed and their position-specific tags accumulated into the pending per-move payload, which the NEXT main-line move would flush and attach to ITSELF — corrupting that main-line move's annotations with variation-internal data. This manifested as the review board showing wrong squares/arrows/evals for main-line moves that happened to follow a variation with annotations. Fix: only extract <code>[%eval]</code>/<code>[%csl]</code>/<code>[%cal]</code> when <code>_depth===0</code> (main line). Free-text comments are still extracted at all depths (with <code>[var] </code> prefix for variation comments) so variation commentary remains visible in the move-list comment display.</li>
+    </ul>
+    <h5 style="color:#e74c3c;margin-top:10px;margin-bottom:4px;font-size:.82rem">🐛 Bug fix: missing isCheck/isCastling on imported moveRecords</h5>
+    <ul style="font-size:.82rem;color:#c8b888;line-height:1.7;padding-left:20px">
+      <li><strong>[HIGH] Imported PGN moves lacked <code>isCheck</code> and <code>isCastling</code> fields</strong> (tablebase.js <code>importPGN</code>) — the import loop built moveRecords with <code>{notation, from, to, piece, captured, promotion, time, variations}</code> but omitted <code>isCheck</code> and <code>isCastling</code>. This meant: (1) Red check arrows + green escape arrows were never generated for imported PGNs (the annotation generator checks <code>moveRecords[moveIdx].isCheck</code>); (2) Chess960 castling detection in the annotation replay path relied solely on <code>_castleSide</code>'s heuristic fallback. Fix: <code>importPGN</code> now computes <code>isCheck</code> (via <code>inCheck</code> on the post-move state) and <code>isCastling</code> (via <code>_castleSide</code> on the pre-move state + parsed move) for each imported move, matching the live-play <code>executeMove</code> logic. This ensures imported games get the same visual annotation treatment as live-played games — the annotations now correctly reflect each position's actual situation.</li>
+    </ul>
+    <h5 style="color:#3498db;margin-top:10px;margin-bottom:4px;font-size:.82rem">🎨 Feature change: eval-chart palette unified to blue-vs-red (both dark and light modes)</h5>
+    <ul style="font-size:.82rem;color:#c8b888;line-height:1.7;padding-left:20px">
+      <li><strong>Light mode</strong>: the previous colors (<code>--chart-line</code> <code>#4a4a52</code> dark gray, <code>--chart-fill</code> <code>#2c2c34</code> very dark gray) were too similar — users couldn't distinguish white-advantage points/lines from black-advantage ones. Changed to:
+        <ul style="padding-left:20px;margin-top:4px">
+          <li><code>--chart-line: #2c5f8d</code> (steel blue — white advantage, from <code>--blue</code>)</li>
+          <li><code>--chart-fill: #c0392b</code> (deep red — black advantage, similar to <code>--red</code>)</li>
+          <li><code>--chart-critical: #d4a017</code> (gold — current-position marker ring, more visible against blue/red dots)</li>
+        </ul>
+      </li>
+      <li><strong>Dark mode</strong>: the previous colors (<code>--chart-line</code> <code>#E8E8F0</code> near-white, <code>--chart-fill</code> <code>#5dade2</code> light blue) were visible but had similar hues (insufficient differentiation), and the light blue didn't harmonize with the dark mode's warm-brown-gold palette. Changed to the same blue-vs-red design as light mode, with higher saturation for dark-background contrast:
+        <ul style="padding-left:20px;margin-top:4px">
+          <li><code>--chart-line: #5dade2</code> (sky blue — white advantage, brighter and more saturated, clearly visible on the <code>#1a0a0a</code> warm-brown background)</li>
+          <li><code>--chart-fill: #e74c3c</code> (warm red — black advantage, maximally hue-differentiated from <code>--chart-line</code> at opposite ends of the color wheel)</li>
+          <li><code>--chart-grid: #4a3020</code> (dark warm brown — global-mode vertical gridlines, harmonizes with background without competing)</li>
+          <li><code>--chart-axis: #8a6a3a</code> (medium warm brown — zero line + sign-crossing segments, more harmonious than the previous <code>#666</code> medium gray)</li>
+          <li><code>--chart-critical: #ffd700</code> (gold — current-position marker ring, unchanged)</li>
+        </ul>
+      </li>
+      <li><strong>Data point outline</strong> (ui.js <code>_buildEvalTrendSVG</code>): the previously hardcoded <code>rgba(30,15,0,0.85)</code> (positive-eval point dark-brown outline) and <code>rgba(255,230,150,0.85)</code> (negative-eval point light-cream outline) caused the light-cream outline to wash out against the light background. Now uses the <code>--chart-text-stroke</code> variable (dark mode <code>#1a0a0a</code> / light mode <code>#f0f0f3</code>), ensuring the contrast ring is always visible against the surrounding background in both modes.</li>
+      <li>Unified design rationale: (1) blue (positive) and red (negative) are opposite hues on the color wheel, maximizing distinguishability; (2) blue/red is the universal chess-software eval-chart convention; (3) dark mode uses brighter, more saturated shades for visibility on the <code>#1a0a0a</code> warm-brown background; (4) light mode uses deeper, muted shades for contrast on the <code>#f0f0f3</code> silver-gray background, harmonizing with the light-mode palette family.</li>
+    </ul>
+    <p style="font-size:.78rem;color:#887860;margin-top:10px"><strong>Version</strong>: Upgraded to versionCode=109, versionName="1.0.9". <strong>Engine</strong>: Stockfish 18 arm64-v8a-dotprod (unchanged). <strong>APK signature</strong>: v1+v2+v3 triple signing complete, compatible with Xiaomi HyperOS 3. <strong>Source tar</strong>: All engine files excluded. <strong>Build environment</strong>: JDK 21 (Temurin 21.0.5), Android SDK 35, NDK 27.2.12479018, CMake 3.22.1, build-tools 34.0.0.</p>
+  </div>
+
+    <!-- v1.0.8 (previous) -->
 
   <p>v1.0.8 (versionCode 108) went through 30 development phases (Phase 22~51), covering full move-animation and sound redesign, Stockfish 18 dotprod engine integration, Web Worker multithreading, six-piece haptic personality design, comprehensive first-principles code review.</p>
                     <!-- v1.0.8 PHASE 51 (previous) -->
@@ -4620,55 +4713,6 @@ function moveRookForCastling(state, kingFrom, kingTo) {
 
 
     <!-- v1.0.7 (previous) -->
-  <div class="cl-card" style="border-left:4px solid #d4a017;margin-bottom:18px;padding:12px 16px;background:rgba(212,160,23,.05);border-radius:0 6px 6px 0">
-    <h3 style="color:#d4a017">v1.0.9 (versionCode 109, 2026.7.2)</h3>
-    <p style="font-size:.82rem;color:#c8b888;line-height:1.6">v1.0.9 fixes two critical user-reported bugs (PGN single-line parse failure + review/stats "extra kings" board corruption), two visual-annotation accuracy bugs (variation-comment contamination + missing isCheck/isCastling on imported moves), and unifies the eval-chart palette to a blue-vs-red convention in both dark and light modes. Version bumped to versionCode=109, versionName="1.0.9".</p>
-    <p>v1.0.9 (versionCode 109) Phase 52 fixes two critical user-reported bugs (PGN single-line parse failure + review/stats "extra kings" board corruption), two visual-annotation accuracy bugs, unifies the eval-chart palette to a blue-vs-red convention in both dark and light modes, and hardens stats.html castling-rights clearing.</p>
-
-                    <!-- v1.0.9 PHASE 52 (current) -->
-<h4 style="color:#d4a017;margin-top:14px;margin-bottom:6px;font-size:.9rem;border-top:1px dashed rgba(212,160,23,.3);padding-top:10px">v1.0.9 Phase 52 New (PGN single-line parse fix + review "extra kings" fix + visual annotation variation-isolation fix + isCheck/isCastling import fix + chart palette unified, 2026.7.2)</h4>
-    <p style="font-size:.82rem;color:#c8b888;line-height:1.6">This phase fixes two critical user-reported bugs, two visual-annotation accuracy bugs, and unifies the eval-chart palette to a blue-vs-red convention. Version bumped to v1.0.9 (versionCode=109).</p>
-    <h5 style="color:#e74c3c;margin-top:10px;margin-bottom:4px;font-size:.82rem">🐛 Bug fix: PGN single-line parse failure (root cause)</h5>
-    <ul style="font-size:.82rem;color:#c8b888;line-height:1.7;padding-left:20px">
-      <li><strong>[CRITICAL] Tag-stripping regex <code>/^\[[^\]]*\]/gm</code> only stripped the FIRST tag for single-line PGN files</strong> (tablebase.js <code>_parsePGN</code>) — the <code>^</code> multiline anchor only matches at the START of the entire string when all tags + movetext are on one line with no <code>\n</code> between them. Only <code>[Event "..."]</code> was stripped; the remaining tags (<code>[Site "?"]</code>, <code>[Date "..."]</code>, etc.) leaked into movetext as invalid SAN tokens. The tokenizer skipped them all, hit the 5-consecutive-skip safety limit, and aborted the parse — manifesting as "PGN import fails, 0 moves parsed". Fix: replaced with <code>/\[[A-Za-z]\w*\s+[^\]]+\]/g</code> which matches PGN tag format specifically (TagName starts with a letter, followed by whitespace + value) and is NOT anchored to line start. This also avoids stripping <code>[%csl ...]</code> / <code>[%cal ...]</code> / <code>[%eval ...]</code> inside brace comments (since <code>%</code> is not in <code>[A-Za-z]</code>). Verified: <code>PGN 2Kbug.pgn</code> (single-line, 71 half-moves, 11 variations) now imports all 71 moves correctly.</li>
-      <li><strong>[CRITICAL] <code>/\{[^{}]*\}/g</code> replaced brace comments with EMPTY STRING, concatenating adjacent moves</strong> (tablebase.js <code>_parsePGN</code> + stats.html <code>parsePGN</code>) — <code>e4{...}e5</code> (no space between <code>}</code> and the next move — common in single-line PGN) became <code>e4e5</code> — a single bogus token that failed SAN parsing. Fix: replace with a SPACE instead of empty string. The whitespace normalization pass then collapses the double space. Applied to both tablebase.js (main app) and stats.html (stats page parser).</li>
-    </ul>
-    <h5 style="color:#e74c3c;margin-top:10px;margin-bottom:4px;font-size:.82rem">🐛 Bug fix: review/stats "extra kings" board corruption (root cause)</h5>
-    <ul style="font-size:.82rem;color:#c8b888;line-height:1.7;padding-left:20px">
-      <li><strong>[CRITICAL] <code>_castleSide</code> fallback used <code>gameState.board</code> (global final state) instead of <code>s.board</code> (local state being moved)</strong> (game-logic.js) — the fallback castling detection (used when <code>mv.castle</code> and <code>mv.to.castle</code> are both undefined — e.g. for moves reconstructed from <code>moveRecords</code> during review replay) checked <code>gameState.board</code> for destination-emptiness and <code>gameState.castlingRights</code> for castling-rights presence. During PGN replay (<code>enterReview</code> / <code>importPGN</code>), the LOCAL state <code>s</code> being moved differs from <code>gameState</code> (which is the final state after ALL moves). This caused the fallback to use the WRONG board: e.g. if the white king ended on g1 in the final state, the destination-empty check for an EARLIER castling move (O-O to g1) returned false, suppressing castling detection. The king moved to g1 but the rook stayed on h1, corrupting all subsequent move replays (moves involving the misplaced rook were silently skipped, and the board state diverged from the intended game — manifesting to the user as "extra pieces / extra kings on the review board"). Fix: <code>_castleSide</code> now accepts an optional <code>s</code> parameter and uses ITS board and castlingRights for the fallback. <code>makeMv</code>, <code>makeMvInPlace</code>, and <code>moveAlg</code> all pass <code>s</code>. ui.js animation-only callers (which don't have a local state) omit <code>s</code> and fall back to <code>gameState</code> (correct for interactive play).</li>
-      <li><strong>[HIGH] <code>piece.type==='king' &amp;&amp; (move.to.col===6 || move.to.col===2)</code> marked ANY king move to col 6/2 as castling</strong> (stats.html <code>executeMove</code>) — including normal king moves (e.g. Kf1-g1, Kg7-g6) and king captures (Kxg1). This caused: (1) the captured piece to be treated as the "castling rook" and repositioned (silently losing the capture); (2) the actual rook on h1/a1 to be illegally displaced; (3) board-state corruption that manifested as extra pieces / extra kings on the stats board. Fix: castling is now only detected when ALL of the following hold: king on home row, destination col 6/2, king traveled the castling distance (>=2 for standard, >=1 for Chess960), destination empty, and the corresponding castling right is present in the LOCAL state.</li>
-    </ul>
-    <h5 style="color:#e74c3c;margin-top:10px;margin-bottom:4px;font-size:.82rem">🐛 Bug fix: visual annotation variation-comment contamination</h5>
-    <ul style="font-size:.82rem;color:#c8b888;line-height:1.7;padding-left:20px">
-      <li><strong>[HIGH] Comments inside variations <code>(...)</code> contaminated main-line move annotations</strong> (tablebase.js <code>_parsePGN</code>) — the comment-extraction loop (which reads <code>[%eval]</code>/<code>[%csl]</code>/<code>[%cal]</code> tags from <code>{...}</code> blocks) did NOT check the parenthesis depth <code>_depth</code>. Comments inside variations were parsed and their position-specific tags accumulated into the pending per-move payload, which the NEXT main-line move would flush and attach to ITSELF — corrupting that main-line move's annotations with variation-internal data. This manifested as the review board showing wrong squares/arrows/evals for main-line moves that happened to follow a variation with annotations. Fix: only extract <code>[%eval]</code>/<code>[%csl]</code>/<code>[%cal]</code> when <code>_depth===0</code> (main line). Free-text comments are still extracted at all depths (with <code>[var] </code> prefix for variation comments) so variation commentary remains visible in the move-list comment display.</li>
-    </ul>
-    <h5 style="color:#e74c3c;margin-top:10px;margin-bottom:4px;font-size:.82rem">🐛 Bug fix: missing isCheck/isCastling on imported moveRecords</h5>
-    <ul style="font-size:.82rem;color:#c8b888;line-height:1.7;padding-left:20px">
-      <li><strong>[HIGH] Imported PGN moves lacked <code>isCheck</code> and <code>isCastling</code> fields</strong> (tablebase.js <code>importPGN</code>) — the import loop built moveRecords with <code>{notation, from, to, piece, captured, promotion, time, variations}</code> but omitted <code>isCheck</code> and <code>isCastling</code>. This meant: (1) Red check arrows + green escape arrows were never generated for imported PGNs (the annotation generator checks <code>moveRecords[moveIdx].isCheck</code>); (2) Chess960 castling detection in the annotation replay path relied solely on <code>_castleSide</code>'s heuristic fallback. Fix: <code>importPGN</code> now computes <code>isCheck</code> (via <code>inCheck</code> on the post-move state) and <code>isCastling</code> (via <code>_castleSide</code> on the pre-move state + parsed move) for each imported move, matching the live-play <code>executeMove</code> logic. This ensures imported games get the same visual annotation treatment as live-played games — the annotations now correctly reflect each position's actual situation.</li>
-    </ul>
-    <h5 style="color:#3498db;margin-top:10px;margin-bottom:4px;font-size:.82rem">🎨 Feature change: eval-chart palette unified to blue-vs-red (both dark and light modes)</h5>
-    <ul style="font-size:.82rem;color:#c8b888;line-height:1.7;padding-left:20px">
-      <li><strong>Light mode</strong>: the previous colors (<code>--chart-line</code> <code>#4a4a52</code> dark gray, <code>--chart-fill</code> <code>#2c2c34</code> very dark gray) were too similar — users couldn't distinguish white-advantage points/lines from black-advantage ones. Changed to:
-        <ul style="padding-left:20px;margin-top:4px">
-          <li><code>--chart-line: #2c5f8d</code> (steel blue — white advantage, from <code>--blue</code>)</li>
-          <li><code>--chart-fill: #c0392b</code> (deep red — black advantage, similar to <code>--red</code>)</li>
-          <li><code>--chart-critical: #d4a017</code> (gold — current-position marker ring, more visible against blue/red dots)</li>
-        </ul>
-      </li>
-      <li><strong>Dark mode</strong>: the previous colors (<code>--chart-line</code> <code>#E8E8F0</code> near-white, <code>--chart-fill</code> <code>#5dade2</code> light blue) were visible but had similar hues (insufficient differentiation), and the light blue didn't harmonize with the dark mode's warm-brown-gold palette. Changed to the same blue-vs-red design as light mode, with higher saturation for dark-background contrast:
-        <ul style="padding-left:20px;margin-top:4px">
-          <li><code>--chart-line: #5dade2</code> (sky blue — white advantage, brighter and more saturated, clearly visible on the <code>#1a0a0a</code> warm-brown background)</li>
-          <li><code>--chart-fill: #e74c3c</code> (warm red — black advantage, maximally hue-differentiated from <code>--chart-line</code> at opposite ends of the color wheel)</li>
-          <li><code>--chart-grid: #4a3020</code> (dark warm brown — global-mode vertical gridlines, harmonizes with background without competing)</li>
-          <li><code>--chart-axis: #8a6a3a</code> (medium warm brown — zero line + sign-crossing segments, more harmonious than the previous <code>#666</code> medium gray)</li>
-          <li><code>--chart-critical: #ffd700</code> (gold — current-position marker ring, unchanged)</li>
-        </ul>
-      </li>
-      <li><strong>Data point outline</strong> (ui.js <code>_buildEvalTrendSVG</code>): the previously hardcoded <code>rgba(30,15,0,0.85)</code> (positive-eval point dark-brown outline) and <code>rgba(255,230,150,0.85)</code> (negative-eval point light-cream outline) caused the light-cream outline to wash out against the light background. Now uses the <code>--chart-text-stroke</code> variable (dark mode <code>#1a0a0a</code> / light mode <code>#f0f0f3</code>), ensuring the contrast ring is always visible against the surrounding background in both modes.</li>
-      <li>Unified design rationale: (1) blue (positive) and red (negative) are opposite hues on the color wheel, maximizing distinguishability; (2) blue/red is the universal chess-software eval-chart convention; (3) dark mode uses brighter, more saturated shades for visibility on the <code>#1a0a0a</code> warm-brown background; (4) light mode uses deeper, muted shades for contrast on the <code>#f0f0f3</code> silver-gray background, harmonizing with the light-mode palette family.</li>
-    </ul>
-    <p style="font-size:.78rem;color:#887860;margin-top:10px"><strong>Version</strong>: Upgraded to versionCode=109, versionName="1.0.9". <strong>Engine</strong>: Stockfish 18 arm64-v8a-dotprod (unchanged). <strong>APK signature</strong>: v1+v2+v3 triple signing complete, compatible with Xiaomi HyperOS 3. <strong>Source tar</strong>: All engine files excluded. <strong>Build environment</strong>: JDK 21 (Temurin 21.0.5), Android SDK 35, NDK 27.2.12479018, CMake 3.22.1, build-tools 34.0.0.</p>
-  </div>
   <div class="cl-card" style="border-left:4px solid #2980b9;margin-bottom:18px;padding:12px 16px;background:rgba(41,128,187,.05);border-radius:0 6px 6px 0">
     <h3 style="color:#2980b9">v1.0.7 (versionCode 107, 2026.6.28)</h3>
     <p style="font-size:.82rem;color:#c8b888;line-height:1.6">v1.0.7 is a code-quality and stability maintenance release. It verifies and selectively adopts 30+ suggestions from three independent code review reports, introduces no new features, fixes several latent bugs, adds GitHub repository hyperlinks for DroidFish and Stockfish to the About dialog, and further refines portrait full-screen UI and Android back-button handling.</p>
@@ -6556,7 +6600,7 @@ function moveRookForCastling(state, kingFrom, kingTo) {
 </div>
 
 <!-- ===== FOOTER ===== -->
-<div style="text-align: center; padding: 40px 0 20px; color: #6a5a40; font-size: 12px;">
+<div style="text-align: center; padding: 40px 0 20px; color: var(--muted); font-size: 12px;">
   <p style="margin: 4px 0;">Regalia v1.2.4 User Manual</p>
   <p style="margin: 4px 0;">Built with Stockfish 19 &nbsp;|&nbsp; AGPL v3</p>
   <p style="margin: 4px 0;">Compatible with Android 6.0-15 &nbsp;|&nbsp; Xiaomi HyperOS 3</p>

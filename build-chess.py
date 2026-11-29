@@ -191,7 +191,15 @@ def main():
             f.write(result)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp_out, 0o644)
+        # v1.2.4 round-85 (PR #64 review): chmod is strictly best-effort — a
+        #   filesystem may allow write+replace but reject chmod; per the block
+        #   comment above, such a failure must log a warning and never mask an
+        #   otherwise successful build (the old path let it reach the outer
+        #   OSError handler and sys.exit(1)).
+        try:
+            os.chmod(tmp_out, 0o644)
+        except OSError as e:
+            print(f"WARNING: chmod 0644 on temporary output failed (non-fatal): {e}", file=sys.stderr)
         os.replace(tmp_out, OUT)
         tmp_out = None
         try:

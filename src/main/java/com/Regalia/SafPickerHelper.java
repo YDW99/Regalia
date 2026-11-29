@@ -184,17 +184,27 @@ public class SafPickerHelper {
                         Log.e(TAG, "SAF export picker failed on UI thread", t); // mobsf-ignore: android_logging
                         _pendingExportContent = null;
                         _pendingExportType = "settings";
-                        callbacks.postJsCallback("if(typeof showToast==='function')showToast('File picker unavailable')");
+                        showFilePickerUnavailableToast();
                     }
                 }
             });
-            return;
+            // v1.2.4 round-85 (SonarCloud S3626, PR #64): redundant jump
+            //   removed — the try block ends here and the method has no code
+            //   after the try/catch, so control reaches the same endpoint
+            //   without the explicit return.
         } catch (Throwable e) {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
             _pendingExportContent = null;
             _pendingExportType = "settings";
-            callbacks.postJsCallback("if(typeof showToast==='function')showToast('File picker unavailable')");
+            showFilePickerUnavailableToast();
         }
+    }
+
+    // v1.2.4 round-85 (SonarCloud S1192, PR #64): the file-picker-unavailable
+    //   toast was duplicated at four failure sites — one helper is the single
+    //   point of change for the JS contract.
+    private void showFilePickerUnavailableToast() {
+        callbacks.postJsCallback("if(typeof showToast==='function')showToast('File picker unavailable')");
     }
 
     /** 取消挂起的导出（用户取消了 SAF 选择器） */
@@ -342,13 +352,13 @@ public class SafPickerHelper {
                         uiActivity.startActivityForResult(intentToLaunch, requestCodeToUse);
                     } catch (Throwable t) {
                         Log.e(TAG, "SAF import picker failed on UI thread", t); // mobsf-ignore: android_logging
-                        callbacks.postJsCallback("if(typeof showToast==='function')showToast('File picker unavailable')");
+                        showFilePickerUnavailableToast();
                     }
                 }
             });
         } catch (Throwable e) {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
-            callbacks.postJsCallback("if(typeof showToast==='function')showToast('File picker unavailable')");
+            showFilePickerUnavailableToast();
         }
     }
 

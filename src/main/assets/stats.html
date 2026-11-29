@@ -4466,6 +4466,14 @@ function _statsPastePGN(){
   // the paste if the bridge method was absent (which it now is — see the
   // statsSelectPGNFile cleanup).
   if(text){
+    // v1.2.4 round-85 (PR #64): a paste import invalidates any in-flight PGN
+    //   FILE read (slow provider) — without this, that read's late
+    //   onStatsPGNFileRead would overwrite the freshly pasted payload and
+    //   _statsImportedPGN (StatsActivity drops the stale callback via its
+    //   import-generation guard).
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge.statsCancelPendingImports){
+      try{AndroidBridge.statsCancelPendingImports();}catch(e){}
+    }
     // v1.2.3 round-49 (F9): if getStatsPayload() returned empty/invalid,
     //   _payload is still null and `_payload.pgn=text` would throw an
     //   uncaught TypeError inside the onclick handler — the button looked

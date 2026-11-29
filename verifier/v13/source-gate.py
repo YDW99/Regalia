@@ -442,6 +442,11 @@ def main() -> None:
         "src/main/java/com/Regalia/TlsSecurityHelper.java",
         "src/main/assets/chess.html", "src/main/assets/chess.src/ai-bridge.js",
         "verifier/README.md", "verifier/runs/round70-audit.md", "worklog.md",
+        # v1.2.4 round-85 (PR #64 review): aligned with v11 — stats.html
+        #   carries the paste-import invalidation call
+        #   (AndroidBridge.statsCancelPendingImports) for the StatsActivity
+        #   import-generation guard.
+        "src/main/assets/stats.html",
         # v1.2.3 round-81: PATCH-NOTES.md landed in the tree with round-79's
         #   delivery-notes convention (patch rounds append per-round sections;
         #   the fixed f783179 base predates it). Allowed explicitly so the

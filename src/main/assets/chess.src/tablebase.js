@@ -2058,11 +2058,11 @@ if(validRow){
 const opp=turn;const pd=opp==='white'?1:-1;
 const _epTargetEmpty=!board[er][ec];
 const _dmr=er+pd;const _dm=board[_dmr]?board[_dmr][ec]:null;
-const _dmOk=_dm&&_dm.type==='pawn'&&_dm.color===OPP_COLOR[opp];
+const _dmOk=_dm?.type==='pawn'&&_dm?.color===OPP_COLOR[opp]; // round-85 (S6582): optional chain
 const _or=er-pd;const _originEmpty=inB(_or,ec)&&!board[_or][ec];
 let _epHasCap=false;
 if(_epTargetEmpty&&_dmOk&&_originEmpty){
-for(const dc of[-1,1]){const cr=er+pd,cc=ec+dc;if(inB(cr,cc)&&board[cr][cc]&&board[cr][cc].type==='pawn'&&board[cr][cc].color===opp){_epHasCap=true;break;}}
+for(const dc of[-1,1]){const cr=er+pd,cc=ec+dc;if(inB(cr,cc)&&board[cr][cc]?.type==='pawn'&&board[cr][cc]?.color===opp){_epHasCap=true;break;}} // round-85 (S6582)
 if(_epHasCap)enPassantTarget={row:er,col:ec};
 }
 }}
@@ -2088,7 +2088,11 @@ let _tbOffline=false;
 let _tbFailCount=0;
 let _tbOfflineSince=0;
 function isTbOffline(){if(_tbOffline&&Date.now()-_tbOfflineSince>60000){_tbOffline=false;_tbFailCount=0;}return _tbOffline}
-let _tbLoading=false;
+// v1.2.4 round-85 (SonarCloud S2703, PR #64): `var` (was `let`) — the flag
+//   is assigned from game-logic.js (AI level-7 auto-probe) in the
+//   concatenated single-script bundle; game-logic.js carries a matching
+//   `var` re-declaration so per-file analysis sees an explicit binding.
+var _tbLoading=false;
 // v1.2.3 round-69 (CodeRabbit PR#57 Minor): ownership token for the shared
 //   _tbLoading flag. round-68 used the board REFERENCE as the token — but
 //   the AI entry re-arms without a re-entry check, and when an in-flight

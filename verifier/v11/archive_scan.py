@@ -35,13 +35,16 @@ v1.2.3 round-79 (CodeRabbit PR#60 hardening):
 """
 from __future__ import annotations
 
+import bz2
 from dataclasses import dataclass
+import lzma
 import os
 from pathlib import PurePosixPath
 import struct
 import tempfile
 from typing import BinaryIO, Callable, Iterable
 import zipfile
+import zlib
 
 MIB = 1024 * 1024
 
@@ -187,6 +190,110 @@ def _preflight_central_directory(source, limits: ArchiveLimits, label: str) -> N
         raise AssertionError(f"central directory size limit exceeded at {label}")
 
 
+def _verify_member_actual_size(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
+                               limits: "ArchiveLimits", member_label: str) -> None:
+    """v1.2.4 round-85 (PR #64 review, Major): reject members whose TRUE
+    decompressed length disagrees with the declared file_size in EITHER
+    direction, without trusting ZipExtFile.
+
+    CPython's ZipExtFile truncates the decompressed stream at the declared
+    header size before returning data and checking CRC, so the byte count
+    observed by the scan loop is already truncated: an under-declared member
+    (actual output > declared) with a CRC forged over the truncated prefix
+    passes the read loop, the CRC close-check and the equality check. This
+    helper re-decompresses the member's raw compressed bytes — located via
+    the member's own local file header, exactly as ZipExtFile does — and
+    counts the real output, bounded by the declared size so a lying header
+    cannot turn the helper itself into a decompression bomb:
+
+      - actual > declared  → hidden payload smuggling (truncation hid it);
+      - actual < declared  → short stream (also caught by the equality
+        check after the content loop — caught here uniformly);
+      - the compressed stream must consume exactly its declared
+        compress_size (eof reached, no unused trailing data);
+      - stored members: raw bytes are the content — count them directly.
+
+    Runs while the ZipFile context is open (uses archive.fp, the shared
+    underlying seekable stream; both reads seek explicitly so ordering
+    against the later ZipExtFile read is irrelevant).
+    """
+    if info.compress_size == 0 and info.file_size == 0:
+        return
+    method = info.compress_type
+    supported = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA)
+    if method not in supported:
+        raise AssertionError(f"unsupported archive member compression method {method} at {member_label}")
+    # A legitimate compress_size is bounded by the already-reserved declared
+    # file_size (stored: equal; deflate/bzip2/lzma: at most marginally larger
+    # for incompressible data) — anything beyond the member cap + 1 MiB slack
+    # is a lying header trying to make this helper stream forever.
+    if info.compress_size < 0 or info.compress_size > limits.max_member_bytes + MIB:
+        raise AssertionError(f"archive member compressed size limit exceeded at {member_label}")
+    fp = archive.fp
+    if fp is None or not fp.seekable():
+        raise AssertionError(f"archive member raw verification unavailable at {member_label}")
+    fp.seek(info.header_offset)
+    local = fp.read(30)
+    if len(local) != 30 or local[:4] != b"PK\x03\x04":
+        raise AssertionError(f"invalid local archive header at {member_label}")
+    name_len, extra_len = struct.unpack("<HH", local[26:30])
+    fp.seek(info.header_offset + 30 + name_len + extra_len)
+    declared = info.file_size
+    if method == zipfile.ZIP_STORED:
+        remaining = info.compress_size
+        actual = 0
+        while remaining > 0:
+            piece = fp.read(min(remaining, MIB))
+            if not piece:
+                raise AssertionError(f"truncated archive member payload at {member_label}")
+            remaining -= len(piece)
+            actual += len(piece)
+        if actual != declared:
+            raise AssertionError(f"archive member actual size differs from declared header size at {member_label}")
+        return
+    remaining = info.compress_size
+    actual = 0
+    if method == zipfile.ZIP_DEFLATED:
+        decompressor = zlib.decompressobj(-15)
+        while remaining > 0:
+            piece = fp.read(min(remaining, MIB))
+            if not piece:
+                raise AssertionError(f"truncated archive member payload at {member_label}")
+            remaining -= len(piece)
+            out = decompressor.decompress(piece, MIB)
+            while True:
+                actual += len(out)
+                if actual > declared:
+                    raise AssertionError(
+                        f"archive member actual size exceeds declared header size at {member_label}")
+                tail = decompressor.unconsumed_tail
+                if not tail:
+                    break
+                out = decompressor.decompress(tail, MIB)
+    else:
+        # BZ2Decompressor/LZMADecompressor have no max_length parameter; small
+        # input chunks bound the worst single-call output expansion instead.
+        decompressor = bz2.BZ2Decompressor() if method == zipfile.ZIP_BZIP2 else lzma.LZMADecompressor()
+        while remaining > 0:
+            piece = fp.read(min(remaining, 64 * 1024))
+            if not piece:
+                raise AssertionError(f"truncated archive member payload at {member_label}")
+            remaining -= len(piece)
+            if decompressor.eof:
+                raise AssertionError(
+                    f"archive member compressed stream does not consume its declared size at {member_label}")
+            out = decompressor.decompress(piece)
+            actual += len(out)
+            if actual > declared:
+                raise AssertionError(
+                    f"archive member actual size exceeds declared header size at {member_label}")
+    if not decompressor.eof or decompressor.unused_data:
+        raise AssertionError(
+            f"archive member compressed stream does not consume its declared size at {member_label}")
+    if actual != declared:
+        raise AssertionError(f"archive member actual size differs from declared header size at {member_label}")
+
+
 def scan_archive(
     source,
     consume: Callable[[Iterable[bytes], str, str], None],
@@ -240,6 +347,10 @@ def scan_archive(
                 continue
             spool = tempfile.SpooledTemporaryFile(max_size=4 * MIB)
             try:
+                # v1.2.4 round-85 (PR #64, Major): verify the member's TRUE
+                #   decompressed length independently of ZipExtFile BEFORE the
+                #   content read — see _verify_member_actual_size().
+                _verify_member_actual_size(archive, info, limits, member_label)
                 with archive.open(info) as stream:
                     def chunks(stream=stream, spool=spool):
                         while True:
@@ -249,34 +360,64 @@ def scan_archive(
                             spool.write(chunk)
                             yield chunk
 
-                    # v1.2.4 round-84 (R77 ROB-06): verify the ACTUAL
-                    #   decompressed byte count against the DECLARED header
-                    #   file_size while streaming. Budget.reserve() already
-                    #   enforces the per-member/cumulative caps on the
-                    #   declared value — but a crafted ZIP can declare
-                    #   file_size=10 for a member that inflates to gigabytes,
-                    #   sailing past the budget while the scan reads the whole
-                    #   bomb through this loop. Counting here makes any
-                    #   under-declaration fail at the FIRST oversized chunk
-                    #   (worst-case overshoot before detection: one 1 MiB
-                    #   chunk), and independently re-enforces the per-member
-                    #   cap on actual bytes. Over-declaration (actual <
-                    #   declared) is left to zipfile's own CRC check on stream
-                    #   close, which already fails closed.
+                    # v1.2.4 round-84 (R77 ROB-06) + round-85 (PR #64
+                    #   review): verify the ACTUAL decompressed byte count
+                    #   against the DECLARED header file_size while streaming.
+                    #   Budget.reserve() already enforces the per-member /
+                    #   cumulative caps on the declared value — but a crafted
+                    #   ZIP can declare file_size=10 for a member that
+                    #   inflates to gigabytes, sailing past the budget while
+                    #   the scan reads the whole bomb through this loop.
+                    #   Counting here makes any over-run fail at the FIRST
+                    #   oversized chunk (worst-case overshoot before detection:
+                    #   one 1 MiB chunk), and independently re-enforces the
+                    #   per-member cap on actual bytes.
+                    #   round-85 correction 1: the OLD note claimed
+                    #   over-declaration (actual < declared) was "left to
+                    #   zipfile's own CRC check on stream close, which already
+                    #   fails closed" — that was wrong: CRC is computed over
+                    #   the bytes ZipExtFile actually returns, so a member
+                    #   whose stream ends early (actual 10, declared 20)
+                    #   reaches a clean EOF, the CRC over those 10 bytes
+                    #   passes, and close() performs NO length re-check. Only
+                    #   the explicit equality check below rejects it.
+                    #   round-85 correction 2 (Major): CPython's ZipExtFile
+                    #   truncates the decompressed stream at the declared size
+                    #   BEFORE returning data and checking CRC — an
+                    #   under-declared member (actual > declared) with a CRC
+                    #   forged over the truncated prefix sails past both this
+                    #   read loop AND zipfile's CRC close-check (seen == 3 ==
+                    #   declared 3). The independent raw re-decompression in
+                    #   _verify_member_actual_size() — which never goes through
+                    #   ZipExtFile — closes that hole before the scan reads a
+                    #   single content byte.
                     declared_size = info.file_size
+                    seen_total = 0
                     def counted(chunks=chunks):
-                        seen = 0
+                        # round-85: `nonlocal` instead of a local counter so
+                        #   the post-iteration equality check can observe the
+                        #   final total even though consume() drives the
+                        #   generator from outside this scope.
+                        nonlocal seen_total
                         for chunk in chunks():
-                            seen += len(chunk)
-                            if seen > declared_size:
+                            seen_total += len(chunk)
+                            if seen_total > declared_size:
                                 raise AssertionError(
                                     f"archive member actual size exceeds declared header size at {member_label}")
-                            if seen > limits.max_member_bytes:
+                            if seen_total > limits.max_member_bytes:
                                 raise AssertionError(
                                     f"archive member actual size limit exceeded at {member_label}")
                             yield chunk
 
                     consume(counted(), member_label, info.filename)
+                    # round-85 (PR #64, Minor): a short stream is NOT caught
+                    #   by zipfile (clean EOF + CRC over the returned prefix),
+                    #   and NOT caught by the over-run guard above (actual <
+                    #   declared) — reject it here, where the full member has
+                    #   been iterated to EOF. Equal-length members pass.
+                    if seen_total != declared_size:
+                        raise AssertionError(
+                            f"archive member actual size differs from declared header size at {member_label}")
                 # Extensions and PK prefixes are not ZIP proof: a valid ZIP may
                 # carry a shebang or arbitrary leading data. Inspect the whole
                 # bounded member before deciding whether recursion is required.

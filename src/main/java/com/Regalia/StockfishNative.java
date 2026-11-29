@@ -1115,6 +1115,18 @@ public class StockfishNative {
                 synchronized (stateLock) {
                     currentState = STATE_GO;
                 }
+                // v1.2.4 round-85 (PR #64 Major): ack the JS request-identity
+                //   guard — posted AFTER the previous search was stopped and
+                //   drained (stopAndWaitForBestmove above) and immediately
+                //   BEFORE the new position+go is sent below. JS
+                //   (game-logic.js onEngineGoStarted) re-syncs
+                //   _currentAiRequestId only at this point, so a bestmove
+                //   from the PREVIOUS search that is delivered anywhere in
+                //   the enqueue/drain window is discarded by the identity
+                //   guard instead of being executed on the NEW position
+                //   (R77 BUG-01 stale-bestmove-across-games, closing the
+                //   round-84 gap where doAIMove re-synced the id too early).
+                postJsCallback("onEngineGoStarted()");
                 if (needNewGame) {
                     sendUciCommand("ucinewgame");
                     final CountDownLatch newGameLatch = new CountDownLatch(1);
@@ -1203,6 +1215,13 @@ public class StockfishNative {
                 synchronized (stateLock) {
                     currentState = STATE_GO;
                 }
+                // v1.2.4 round-85 (PR #64 Major): same ack as engineGoInternal —
+                //   JS's onEngineGoStarted() re-syncs _currentAiRequestId HERE
+                //   (old search drained, new go about to be sent), never inside
+                //   doAIMove(), so stale pre-drain bestmoves cannot pass the
+                //   identity guard. See game-logic.js's request-epoch block
+                //   comment for the full invariant.
+                postJsCallback("onEngineGoStarted()");
                 if (needNewGame) {
                     sendUciCommand("ucinewgame");
                     final CountDownLatch newGameLatch = new CountDownLatch(1);
@@ -2034,8 +2053,10 @@ public class StockfishNative {
         clearEngineThreadDeadFlag(); // v1.2.1: 引擎成功启动，清除前次死亡标记
         postJsCallback("onEngineReady()");
 
-        // Start the foreground service to keep the engine process alive
-        EngineService.start(context);
+        // Start the foreground service to keep the engine process alive.
+        // v1.2.4 round-85 (PR #64 review): register THIS instance as the
+        //   service owner — see EngineService.stop's ownership guard.
+        EngineService.start(context, this);
 
         // Notify JS with engine info
         notifyEngineInfo();
@@ -2106,20 +2127,32 @@ public class StockfishNative {
 
         if (!isProcessAlive()) {
             Log.e(TAG, "Engine process died immediately after starting from: " + binPath); // mobsf-ignore: android_logging
-            try {
-                int exitCode = engineProcess.exitValue();
-                Log.e(TAG, "Engine exit code: " + exitCode); // mobsf-ignore: android_logging
-                if (exitCode == 127) {
-                    Log.e(TAG, "Exit 127 = command not found or SELinux blocked execution");
-                } else if (exitCode == 126) {
-                    Log.e(TAG, "Exit 126 = permission denied (not executable or SELinux W^X)");
-                } else if (exitCode == 139) {
-                    Log.e(TAG, "Exit 139 = SIGSEGV (wrong ABI or corrupted binary)");
-                }
-            } catch (Throwable ignored) {}
-            try { engineProcess.getInputStream().close(); } catch (Exception ignored) {}
-            try { engineProcess.getOutputStream().close(); } catch (Exception ignored) {}
-            try { engineProcess.getErrorStream().close(); } catch (Exception ignored) {}
+            // v1.2.4 round-85 (SonarCloud S2259, PR #64): engineProcess is a
+            //   mutable field — a concurrent teardown (cleanupEngineResources /
+            //   shutdown on another thread) can null it between the
+            //   isProcessAlive() poll and this dereference, and the old bare
+            //   engineProcess.exitValue() then threw NPE. Capture the reference
+            //   once and null-guard the whole diagnostic/teardown block: a null
+            //   process logs and still returns false.
+            final Process failedProcess = engineProcess;
+            if (failedProcess == null) {
+                Log.e(TAG, "Engine process is null after start attempts — no exit code available"); // mobsf-ignore: android_logging
+            } else {
+                try {
+                    int exitCode = failedProcess.exitValue();
+                    Log.e(TAG, "Engine exit code: " + exitCode); // mobsf-ignore: android_logging
+                    if (exitCode == 127) {
+                        Log.e(TAG, "Exit 127 = command not found or SELinux blocked execution");
+                    } else if (exitCode == 126) {
+                        Log.e(TAG, "Exit 126 = permission denied (not executable or SELinux W^X)");
+                    } else if (exitCode == 139) {
+                        Log.e(TAG, "Exit 139 = SIGSEGV (wrong ABI or corrupted binary)");
+                    }
+                } catch (Throwable ignored) {}
+                try { failedProcess.getInputStream().close(); } catch (Exception ignored) {}
+                try { failedProcess.getOutputStream().close(); } catch (Exception ignored) {}
+                try { failedProcess.getErrorStream().close(); } catch (Exception ignored) {}
+            }
             engineProcess = null;
             return false;
         } // mobsf-ignore: android_logging
@@ -3424,7 +3457,11 @@ public class StockfishNative {
         initStarted = false;
         cachedWebViewRef.clear();
 
-        EngineService.stop(context);
+        // v1.2.4 round-85 (PR #64 review): ownership-guarded stop — when an
+        //   old activity's onDestroy races a newer engine instance that
+        //   already started the service, this instance's stop is skipped
+        //   instead of killing the new engine's foreground keep-alive.
+        EngineService.stop(context, this);
 
         // v18.6.0: Shut down the single-thread executor for UCI commands
         _engineExecutor.shutdownNow();
@@ -5091,6 +5128,12 @@ public class StockfishNative {
         _safPickerHelper.openPGNExportFilePicker(content);
     }
 
+    // v1.2.4 round-85 (SonarCloud S1192, PR #64): the JS failure-receipt
+    //   callback was duplicated at three openStatsPage failure sites — one
+    //   constant is the single point of change for the JS contract.
+    private static final String STATS_OPEN_FAILED_JS =
+            "if(typeof onStatsOpenFailed==='function')onStatsOpenFailed();";
+
     /**
      * v1.0.2 NEW FEATURE: Open the stats page (📊统计) in a new fullscreen WebView activity.
      * The payload contains {pgn, evals, playerColor, lang} — StatsActivity reads it
@@ -5111,7 +5154,7 @@ public class StockfishNative {
                 //   the JS receipt so the web layer can run its clipboard
                 //   fallback (bilingual toast + PGN copy) instead of a bare
                 //   English-only Java toast with no data recovery path.
-                postJsCallback("if(typeof onStatsOpenFailed==='function')onStatsOpenFailed();");
+                postJsCallback(STATS_OPEN_FAILED_JS);
                 return;
             }
             // Pass the payload as an Intent extra so StatsActivity can inject it
@@ -5131,13 +5174,13 @@ public class StockfishNative {
                         Log.i(TAG, "Stats page opened");
                     } catch (Throwable t) {
                         Log.e(TAG, "openStatsPage failed on UI thread", t);
-                        postJsCallback("if(typeof onStatsOpenFailed==='function')onStatsOpenFailed();");
+                        postJsCallback(STATS_OPEN_FAILED_JS);
                     }
                 }
             });
         } catch (Throwable e) {
             Log.e(TAG, "openStatsPage failed", e);
-            postJsCallback("if(typeof onStatsOpenFailed==='function')onStatsOpenFailed();");
+            postJsCallback(STATS_OPEN_FAILED_JS);
         }
     }
 

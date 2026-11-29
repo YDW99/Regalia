@@ -17,7 +17,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Validate the exact inherited round-71 APK delivered for round-72."""
+"""Validate the actual delivered Release APK and its current source bundle."""
 from __future__ import annotations
 
 import argparse
@@ -31,10 +31,17 @@ import tempfile
 import zipfile
 
 EXPECTED_CERT = "45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc"
-EXPECTED_APK_SHA256 = "644919d57c690b54c56b26ed0ce91ec785d67a68e8e58eeaa6aed2946a5533fb"
-EXPECTED_APK_BYTES = 81_552_289
+# v1.2.4 round-85 (PR #64 Major, verify-apk.py:196): migrated from the
+#   round-72 "exact inherited round-71 bytes" pin (APK sha256
+#   644919d5…, 81,552,289 B, bundle cc69b869…/1,500,732 B — all v1.2.3
+#   round-71 identities) to the v13 "actual delivered APK + current source
+#   bundle" semantics: the APK identity is established by the certificate,
+#   version, SDK/ABI, permissions, engine and signing-block checks, and the
+#   bundle is verified against the CURRENT source tree instead of a stale
+#   byte pin. A rebuilt v1.2.4 APK can pass this gate without the pin
+#   chasing every re-sign; the v11 source gate still pins the version
+#   contract (10204/1.2.4) from version.properties.
 EXPECTED_ENGINE = "ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8"
-EXPECTED_BUNDLE = "cc69b869077a72dc1367461c6567a47fea159d292fd5e3d207a2afef84f167b5"
 EXPECTED_NATIVE = {
     "lib/arm64-v8a/libstockfish.so",
     "lib/arm64-v8a/libengine_bridge.so",
@@ -172,13 +179,10 @@ def main() -> None:
         with apk.open("rb") as source_stream, private_apk.open("wb") as target_stream:
             for chunk in iter(lambda: source_stream.read(1024 * 1024), b""):
                 target_stream.write(chunk)
-        # v1.2.3 round-79 (CodeRabbit PR#60 #27): the fixed approved identity is
-        #   checked FIRST — an APK signed with the same certificate and carrying
-        #   the same metadata but different bytes no longer runs two SDK tools,
-        #   a CRC pass and a ~100MB engine digest before being rejected.
-        if (private_apk.stat().st_size, sha256_file(private_apk)) != (
-                EXPECTED_APK_BYTES, EXPECTED_APK_SHA256):
-            raise AssertionError("delivered APK differs from the inherited round-71 approved bytes")
+        # v1.2.4 round-85: the fixed-identity check ran here in the round-72
+        #   era (byte-exact round-71 APK pin). It is intentionally retired with
+        #   the v1.2.4 re-sign — see the constants comment above; every check
+        #   below still runs against the ONE private copy made above.
 
         signed = run(args.apksigner, "verify", "--verbose", "--print-certs", str(private_apk))
         for scheme in (1, 2, 3):
@@ -193,7 +197,10 @@ def main() -> None:
 
         badging = run(args.aapt, "dump", "badging", str(private_apk))
         package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
-        if not package or package.groups() != ("com.Regalia", "10203", "1.2.3"):
+        # v1.2.4 round-85 (PR #64 Major): release pin follows the current
+        #   version (10203/1.2.3 -> 10204/1.2.4), aligned with the v11 source
+        #   gate's version contract and v13's verify-apk migration.
+        if not package or package.groups() != ("com.Regalia", "10204", "1.2.4"):
             raise AssertionError("applicationId/version mismatch")
         if "sdkVersion:'23'" not in badging or "targetSdkVersion:'35'" not in badging:
             raise AssertionError("min/target SDK mismatch")
@@ -235,12 +242,10 @@ def main() -> None:
             if (engine_size, engine_hash) != (100_695_968, EXPECTED_ENGINE):
                 raise AssertionError("embedded Stockfish identity mismatch")
             bundle_size, bundle_hash = sha256_member(archive, "assets/chess.html")
-            if (bundle_size, bundle_hash) != (1_500_732, EXPECTED_BUNDLE):
-                raise AssertionError("embedded chess.html identity mismatch")
             if archive.read("assets/chess.html") != bundle.read_bytes():
                 raise AssertionError("embedded/source chess.html differ")
-            if sha256_file(bundle) != EXPECTED_BUNDLE:
-                raise AssertionError("source bundle hash mismatch")
+            if sha256_file(bundle) != bundle_hash:
+                raise AssertionError("source bundle hash changed during APK verification")
             print(f"zip_entries={len(names)} crc_ok=true duplicate_entries=0")
             print(f"native_libraries={','.join(sorted(native))}")
             print(f"engine_bytes={engine_size}\nengine_sha256={engine_hash}")
@@ -248,7 +253,7 @@ def main() -> None:
         print(f"apk_bytes={private_apk.stat().st_size}")
         apk_hash = sha256_file(private_apk)
         print(f"apk_sha256={apk_hash}")
-        print("APK-V11-GATE OK: exact inherited bytes; release, v1+v2+v3, certificate, version, SDK, ABI, baseline permissions, signing blocks, bundle and engine")
+        print("APK-V11-GATE OK: actual delivered bytes; release, v1+v2+v3, certificate, version, SDK, ABI, baseline permissions, signing blocks, current bundle and exact engine")
         print("HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test was performed")
 
 
