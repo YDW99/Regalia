@@ -394,6 +394,13 @@ public class PgnCacheManager {
      *   never be left behind: an orphan would bind to a nonexistent PGN, or
      *   to the wrong entry when the old name is later reused — losing tags
      *   beats keeping WRONG tags.
+     * v1.2.4 round-85 review-3 (CodeRabbit, Minor): the copy result and the
+     *   old-file cleanup result are recorded SEPARATELY — a copy that
+     *   succeeded while the old-file delete failed is a SUCCESSFUL migration
+     *   (the new-name tags file is complete; the leftover old-name file is an
+     *   orphan that evictIfNeeded eventually reclaims), NOT a lost-tags
+     *   PARTIAL. PARTIAL is reported only when the new-name tags file is
+     *   genuinely unavailable.
      */
     private boolean migrateTagsOnRename(File oldTags, File newTags, String oldSafe) {
         if (oldTags.renameTo(newTags)) {
@@ -401,8 +408,18 @@ public class PgnCacheManager {
         }
         // v1.2.3 round-44 (E1): renameTo 失败 → 复制-删除回退；
         //   仍失败 → 删除原 tags 文件。孤儿防护同上。
-        if (copyAndDelete(oldTags, newTags)) {
-            Log.i(TAG, "rename: tags moved via copy-delete fallback " + oldSafe); // mobsf-ignore: android_logging
+        // v1.2.4 round-85 review-3 (CodeRabbit, Minor): copy 与 cleanup 分别
+        //   记账 —— copy 成功而旧文件删除失败时，新名 tags 已完整可用，属
+        //   正常迁移（返回 false），残留旧文件按孤儿处理；只有新名 tags
+        //   确实不可用才返回 true（PARTIAL）。
+        if (copyTags(oldTags, newTags)) {
+            if (oldTags.delete()) {
+                Log.i(TAG, "rename: tags moved via copy-delete fallback " + oldSafe); // mobsf-ignore: android_logging
+            } else {
+                // v1.2.3 round-79 (ROB-09): 旧名 tags 残留成为孤儿；
+                //   evictIfNeeded 的孤儿候选最终会回收。
+                Log.w(TAG, "rename: tags copied, old-file cleanup failed (orphan retained) " + oldSafe); // mobsf-ignore: android_logging
+            }
             return false;
         }
         Log.w(TAG, "rename: tags copy-delete failed, deleting original tags " + oldSafe); // mobsf-ignore: android_logging
@@ -480,12 +497,16 @@ public class PgnCacheManager {
     }
 
     /**
-     * v1.2.3 round-44 (E1): 复制 src 到 dst（+fsync）成功后删除 src。
+     * v1.2.3 round-44 (E1): 复制 src 到 dst（+fsync），dst 完整写入时返回 true。
+     * v1.2.4 round-85 review-3 (CodeRabbit, Minor): 只报告复制结果——此前
+     * 返回 src.delete()，复制成功但清理失败会被误报为“迁移失败”，
+     * migrateTagsOnRename 随之错报 PARTIAL。旧文件的删除由调用方单独
+     * 决定并分别记录；方法更名 copyAndDelete → copyTags 以反映新契约。
      * v1.2.3 round-46 (PR53 CR#25): 复制中途失败时删除可能已截断的 dst ——
      * 此前异常路径直接 return false，残留的半截 .tags.json 会让 JS 侧
      * JSON.parse 抛异常；源文件仍在，删除残次副本可安全重试。
      */
-    private static boolean copyAndDelete(File src, File dst) {
+    private static boolean copyTags(File src, File dst) {
         try {
             byte[] buf = new byte[8192];
             try (FileInputStream fis = new FileInputStream(src);
@@ -499,15 +520,15 @@ public class PgnCacheManager {
                     // best-effort
                 }
             }
-            return src.delete();
+            return true;
         } catch (Exception e) {
-            Log.w(TAG, "copyAndDelete failed: " + src + " -> " + dst, e);
+            Log.w(TAG, "copyTags failed: " + src + " -> " + dst, e);
             try {
                 if (dst.exists() && !dst.delete()) {
-                    Log.w(TAG, "copyAndDelete: could not remove truncated dst " + dst); // mobsf-ignore: android_logging
+                    Log.w(TAG, "copyTags: could not remove truncated dst " + dst); // mobsf-ignore: android_logging
                 }
             } catch (Throwable e2) {
-                Log.w(TAG, "copyAndDelete: dst cleanup failed", e2);
+                Log.w(TAG, "copyTags: dst cleanup failed", e2);
             }
             return false;
         }

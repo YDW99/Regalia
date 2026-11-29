@@ -2114,6 +2114,14 @@ let _tbLoading=false;
 //   ownership proof. Hoisted to shared scope because two writers (this
 //   manual trigger + game-logic's AI tablebase move) share one flag.
 let _tbLoadingOwner=null;
+// v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): cross-module WRITES go
+//   through accessors — game-logic.js's AI level-7 auto-probe arms/lowers the
+//   shared flag and the ownership token, and per-file analysis flags those
+//   bare assignments in the other file as implicit globals. Reads stay
+//   direct (reads are not flagged; the single-script bundle shares the
+//   binding at runtime — the r85 harnesses load every module).
+function setTbLoading(v){_tbLoading=v;}
+function setTbLoadingOwner(v){_tbLoadingOwner=v;}
 let _tbRetryCount=0;
 let _tbLastRequestTime=0;
 

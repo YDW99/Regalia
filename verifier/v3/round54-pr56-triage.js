@@ -766,9 +766,17 @@ ok('V3-49 tablebase query callbacks ownership-gated (_tbLoadingOwner fresh-objec
      if ((tb.match(new RegExp(gatedLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length !== 2) return false;
      if (!/if\(gameState\.board===_boardAtQuery\)\{\nif\(d\)\{const bm=bestMoveFromTablebase\(d\);if\(bm\)\{autoSelectTablebaseMove\(bm\.uci\);\}\}\n\}/.test(tb)) return false;
      if (/probeTablebase\(gameState\)\.then\(function\(d\)\{\n_tbLoading=false;/.test(tb)) return false;
-     if (!/const _tbOwnerToken=\{\};_tbLoadingOwner=_tbOwnerToken;\n/.test(gl)) return false;
-     const aiLower = "if(_tbLoadingOwner===_tbOwnerToken){_tbLoading=false;_tbLoadingOwner=null;}";
+     // v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): game-logic's
+     //   cross-module writes are routed through tablebase.js's accessors —
+     //   the pinned forms follow (semantics unchanged: fresh-token claim at
+     //   the arm site, only-if-owning lowering on both async arms; the AI
+     //   entry re-arms via setTbLoading(true) + setTbLoadingOwner(token)).
+     if (!/const _tbOwnerToken=\{\};setTbLoadingOwner\(_tbOwnerToken\);\n/.test(gl)) return false;
+     const aiLower = "if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}";
      if ((gl.match(new RegExp(aiLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length !== 2) return false;
+     if (!/setTbLoading\(true\);/.test(gl)) return false;
+     if (!/function setTbLoading\(v\)\{_tbLoading=v;\}/.test(tb)) return false;
+     if (!/function setTbLoadingOwner\(v\)\{_tbLoadingOwner=v;\}/.test(tb)) return false;
      if (/\}\)\.catch\(function\(\)\{\n_tbLoading=false;\n_tbRetryCount\+\+/.test(gl)) return false;
      // round-69: the board-reference token regression form is pinned gone
      if (tb.includes('_tbLoadingBoard') || gl.includes('_tbLoadingBoard')) return false;

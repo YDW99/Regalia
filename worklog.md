@@ -847,3 +847,13 @@ git 基线 5d7fb4b + round-83 导入提交 e9b1d60）。round-83 是版本号/�
 - chess.html 重建：24,873 LF 行 / 1,530,341 B / SHA-256 ba568b36ea9cfedb444576ca09ad366253cedb87f6265f117db87c3cbd402819（两次构建逐字节一致）。
 - 沙盒实测：v1 44/44、v2 27/27、v3 51/51、v13 eval-persistence 19/19、v11 negative 32/32、**v13 source-gate 38/38、v11 source-gate 27/27（f783179 经 git fetch 取回 + 干净目录导出，round-85 未执行项本轮补齐）**、**v11/v13 integration 19/19 + 19/19（隔离 gate 树提交后运行）**、archive_scan 功能证明 7 例 + round-85 原 5 例回归、改动 JS node --check、四验证器 py_compile、build-chess.py 两次字节一致、Java javalang/括号差值核验。未执行：verify-apk、assembleRelease——APK 需重建。
 - 交付：Regalia-v1.2.4-round85-patch2.zip（20 个仓库文件，按仓库根目录结构）。LICENSE&NOTICE.zip 未触碰；无密钥/口令入包。
+
+# Regalia v1.2.4 — round-85（第三轮复审）工作日志（2026-11-30 UTC+8）
+
+- 基准：round-85 patch2 应用后的本地工作树（PR #64 head `b06dca38` + patch2 的 22 文件）。输入：CodeRabbit 2026-11-30 02:02 复审邮件（2 条 actionable：PgnCacheManager copyAndDelete 语义、archive_scan deflate EOF）+ SonarCloud PR #64 剩余 OPEN/CONFIRMED 4 项（S2703@game-logic.js:3441、S7721@ui.js:3305、S3358@ui.js:3324、S2486@ui.js:3310；均经 API 拉取核对行列）。
+- Major 落地：v11/v13 archive_scan deflate 分支——① EOF 后停止回喂 unconsumed_tail（CPython 3.11 在 EOF 处可保留该 tail → 旧循环挂起，actual 不增、长度检查无法终止）；② EOF 立即检查 unused_data/残留 tail/未读声明字节（任一即拒「declared compress_size 覆盖超过真实流」）；③ 空输入排空（zlib 无 needs_input——输出 MIB+1 且压缩流 <MIB 的诚实成员曾被误拒，功能证明抓出）。诚实多块成员仍完成长度检查。
+- Minor 落地：PgnCacheManager copyAndDelete→copyTags + migrateTagsOnRename copy/cleanup 分账——copy 成功而旧文件删除失败 = 正常迁移（OK；残留按孤儿记录），仅新名 tags 不可用才 PARTIAL。
+- SonarCloud 4 项：S2703（game-logic 4 写入点经 tablebase.js setTbLoading/setTbLoadingOwner 访问器；v3 V3-49 钉随迁并加访问器钉）；S7721+S2486（_hdrSlBadgeLevel/_hdrLevelBadge 移至模块作用域；catch 改 comment-only 体、return 20 后置，行为不变）；S3358（diff-selector 与声音按钮提取为 if(!setupMode) 独立语句）。
+- chess.html 重建：24,902 LF 行 / 1,531,992 B / SHA-256 46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a（两次构建逐字节一致）。引脚：v11/v13 source_archive.py BUNDLE_SHA256→46397ee1…；BUILDING.md 构建记录同步。
+- 沙盒实测：v13 source-gate 38/38、v11 source-gate 27/27（f783179 经 git fetch 取回 + 干净目录导出；临时 .git 用后即删）、v11/v13 integration 19/19 + 19/19（V13-I15 以新引脚校验当前树）、v1 44/44、v2 27/27、v3 51/51、v13 eval-persistence 19/19、v11 negative 32/32（history.tsv 恢复原字节）、archive_scan 新 7 例 + CPython 3.11 EOF 模拟（旧 1e6 次迭代不终止；新终止并拒绝）+ review-2 7 例 + 原 5 例回归、JS node --check ×3、py_compile、build-chess.py 两次字节一致、javalang 解析。未执行：verify-apk、assembleRelease——APK 需重建。
+- 交付：Regalia-v1.2.4-round85-patch3.zip（13 个仓库文件，按仓库根目录结构）。LICENSE&NOTICE.zip 未触碰；无密钥/口令入包。

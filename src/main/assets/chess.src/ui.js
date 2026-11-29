@@ -3265,6 +3265,30 @@ const flip=playerColor==='black';
 return {cm, infoSq, infoCtrl, oppC, flip};
 } // end _computeRenderState
 
+// v1.2.4 round-85 review-3 (SonarCloud S7721+S2486, PR #64): extracted from
+//   _renderHeader to module scope — inner functions that reference nothing
+//   from the enclosing scope belong at the outer scope (S7721; _hdrLevelBadge
+//   moves along because after the move it references only globals too), and
+//   the catch is comment-only — the SonarJS-accepted form for a deliberately
+//   ignored exception — with the default level returned after the try/catch.
+//   Still evaluated lazily: only when the SL7 button is actually rendered.
+function _hdrSlBadgeLevel(){
+  try{
+    if(typeof engineSettingsData!=='undefined'&&(engineSettingsData?.skillLevel)!=null){return engineSettingsData.skillLevel;}
+    else if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){return AndroidBridge.getEngineSkillLevel();}
+  }catch(_e){
+    // The badge value is cosmetic — a failing lookup (unavailable bridge,
+    // unexpected type) must not break the header render; the exception is
+    // deliberately ignored and the default level is returned below.
+  }
+  return 20;
+}
+function _hdrLevelBadge(l){
+  if(l.id===8)return '⚙️';
+  if(l.id===7)return 'SL'+_hdrSlBadgeLevel();
+  return l.id;
+}
+
 /**
  * v1.2.0 Phase 82++: Render the header toolbar (app title, eval display, difficulty
  * selector, new game / free play / sound / FEN / import / setup buttons).
@@ -3300,28 +3324,23 @@ let _hdrEvalHtml;
 if(setupMode){_hdrEvalHtml=T('setup_label');}
 else if(isAIThinking){_hdrEvalHtml='<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>';}
 else{_hdrEvalHtml='<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span style="color:var(--muted)">('+scoreStr+')</span>'+_hdrDepthStr+_hdrProgressStr;}
-// SL7 badge skill level — evaluated lazily (only when the SL7 button is
-// actually rendered), mirroring the old inline IIFE's laziness.
-function _hdrSlBadgeLevel(){
-  try{
-    if(typeof engineSettingsData!=='undefined'&&(engineSettingsData?.skillLevel)!=null){return engineSettingsData.skillLevel;}
-    else if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){return AndroidBridge.getEngineSkillLevel();}
-    return 20;
-  }catch(error_){
-    // SonarCloud S2486 (round-85 review-2): the badge value is cosmetic —
-    //   any failure (unavailable bridge, unexpected type) falls back to the
-    //   default level 20 instead of surfacing an error to the user.
-    return 20;
-  }
+// v1.2.4 round-85 review-3 (SonarCloud S3358, PR #64): the diff-selector
+//   and the sound button are extracted into their own statements — their
+//   inner conditionals (per-level active class, sound-on icon) sat nested
+//   inside the setupMode conditional's branches. setupMode renders neither.
+//   The SL7 badge lookup and the level badge now live at module scope (see
+//   above) — still lazily evaluated only when the SL7 button is rendered.
+let _hdrDiffSelHtml='';
+if(!setupMode){
+  _hdrDiffSelHtml='<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>';
 }
-function _hdrLevelBadge(l){
-  if(l.id===8)return '⚙️';
-  if(l.id===7)return 'SL'+_hdrSlBadgeLevel();
-  return l.id;
+let _hdrSoundBtnHtml='';
+if(!setupMode){
+  _hdrSoundBtnHtml='<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>';
 }
 const _hdrKingW='<span style="font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text">♔&#xFE0E;</span>';
 const _hdrKingB='<span style="font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text">♚&#xFE0E;</span>';
-let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+(setupMode?'':'<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>')+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+(setupMode?'':'<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>')+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
+let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
 return h;
 } // end _renderHeader
 

@@ -35,15 +35,16 @@
   100,695,968 bytes, SHA-256
   `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`
   (see round-65 notes below). `chess.html` rebuilt byte-deterministically
-  from the version-bumped modules — current build (round-85 review-2):
-  **1,530,341 bytes; 24,873 LF lines**; SHA-256
-  `ba568b36ea9cfedb444576ca09ad366253cedb87f6265f117db87c3cbd402819`.
+  from the version-bumped modules — current build (round-85 review-3):
+  **1,531,992 bytes; 24,902 LF lines**; SHA-256
+  `46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a`.
   Two consecutive `python3 build-chess.py` runs produce byte-identical
   output. Historical sizes of this file: 1,500,928 bytes / 24,402 LF lines
   was the round-81-era record; 1,516,375 bytes / 24,645 LF lines was the
-  round-84 build; 1,525,449 bytes / 24,785 LF lines was the round-85 build
-  (round-85 review-2 SonarCloud/CodeRabbit fixes grew the bundle by
-  4,892 bytes / 88 lines). Rebuild locally with the documented step:
+  round-84 build; 1,525,449 bytes / 24,785 LF lines was the round-85 build;
+  1,530,341 bytes / 24,873 LF lines was the round-85 review-2 build
+  (round-85 review-3 SonarCloud/CodeRabbit fixes grew the bundle by
+  1,651 bytes / 29 lines). Rebuild locally with the documented step:
   `python3 build-chess.py` (see "Rebuilding chess.html" above/round-65
   notes for the deterministic-build contract).
 - Release APK rebuilt and re-signed with the existing release key

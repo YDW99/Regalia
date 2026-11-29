@@ -266,10 +266,38 @@ def _verify_member_actual_size(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
                 if actual > declared:
                     raise AssertionError(
                         f"archive member actual size exceeds declared header size at {member_label}")
-                tail = decompressor.unconsumed_tail
-                if not tail:
+                # v1.2.4 round-85 review-3 (PR #64, Major): never re-feed the
+                #   tail once the DEFLATE stream has ended — post-EOF re-feeds
+                #   return empty output while unconsumed_tail may still be
+                #   retained (CPython 3.11), so the loop could spin forever and
+                #   neither length check below would ever fire.
+                if decompressor.eof:
                     break
-                out = decompressor.decompress(tail, MIB)
+                # zlib has no needs_input flag: with the piece's input
+                #   exhausted and the per-call output limit hit, the last
+                #   pending bytes only come out through an empty-feed drain.
+                #   Without it an honest member whose output is MIB+n with a
+                #   compressed stream shorter than MIB was falsely rejected
+                #   as "does not consume its declared size".
+                if decompressor.unconsumed_tail:
+                    out = decompressor.decompress(decompressor.unconsumed_tail, MIB)
+                else:
+                    out = decompressor.decompress(b"", MIB)
+                    if not out:
+                        break
+            if decompressor.eof:
+                # v1.2.4 round-85 review-3: the stream ended — check the
+                #   trailing-garbage evidence IMMEDIATELY instead of reading
+                #   the rest of the declared bytes first: unused_data holds
+                #   trailing bytes found inside the already-fed input,
+                #   unconsumed_tail any bytes the EOF quirk retains, and
+                #   remaining the declared-but-unread compressed bytes. Any of
+                #   the three means the declared compress_size over-covers the
+                #   real stream. Honest members (multi-block included) pass
+                #   through to the length checks below.
+                if decompressor.unused_data or decompressor.unconsumed_tail or remaining > 0:
+                    raise AssertionError(
+                        f"archive member compressed stream does not consume its declared size at {member_label}")
     else:
         # v1.2.4 round-85 review-2 (PR #64, Minor): ZIP_LZMA members are NOT
         #   plain .xz/.lzma containers — the method-14 payload starts with a
