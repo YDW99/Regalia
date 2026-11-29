@@ -1,3 +1,81 @@
+# Regalia v1.2.4 — round-85（第三轮复审）发布说明（PR #64 review-3 + SonarCloud 剩余 4 项）
+
+- 生成时间：2026-11-30（Asia/Shanghai）
+- 交付形态：**增量补丁包第 3 版**（`Regalia-v1.2.4-round85-patch3.zip`，13 个仓库文件，按仓库根目录结构组织，可直接解压覆盖工作树——以 round-85 patch2 落库后的 PR head 为基准）
+- 实施基准：round-85 patch2 应用后的本地工作树（= PR #64 head `b06dca38` + patch2 的 22 文件；本轮 12 处修复全部叠加其上）
+- 输入缺陷台账：CodeRabbit 2026-11-30 02:02 复审邮件（2 条 actionable，经 GitHub API 原文核对）+ SonarCloud PR #64 OPEN/CONFIRMED 剩余 **4 项**（API 拉取，含精确行列：S2703@game-logic.js:3441 / S7721@ui.js:3305 / S3358@ui.js:3324 / S2486@ui.js:3310）
+- CodeRabbit 2 条处置：① **Major（EOF 前停止重解 tail）**：v11/v13 archive_scan deflate 分支——EOF 后不再回喂 `unconsumed_tail`（CPython 3.11 在 EOF 处仍可保留该 tail，旧循环向已结束的解压器反复喂同一批字节、输出恒空、actual 不再增长，长度检查永远无法停止循环）；EOF 时**立即**检查 unused_data / 残留 tail / 未读声明压缩字节（三者任一即「declared compress_size 覆盖超过真实流」拒绝），诚实多块成员仍走完整长度检查。修复过程中功能证明另抓出**第 2 个缺陷并同步修复**：`zlib.decompressobj` 无 `needs_input` 旗标——压缩输入耗尽而输出限长命中的诚实成员（输出 MIB+1、压缩流 < MIB）必须靠**空输入排空**取出最后字节，否则被误拒「does not consume its declared size」（v11+v13 同步）。② **Minor（区分复制成功与旧标签删除失败）**：PgnCacheManager `copyAndDelete`→`copyTags`（只报告复制结果，方法更名反映新契约），`migrateTagsOnRename` 对 copy 与 cleanup 分别记账——copy 成功而旧文件删除失败 = **正常迁移**（新名 tags 完整可用 → OK；残留旧文件按孤儿处理并记录日志），只有新名 tags 确实不可用才报 PARTIAL（原实现把 `return src.delete()` 折叠进复制结果，完整迁移被误报为 PARTIAL/「新条目无标签」）。
+- SonarCloud 剩余 4 项处置（4/4）：**S2703 BLOCKER×1**（game-logic.js:3441 `_tbLoading=true` 裸跨模块赋值——AI 残局探测的 4 个写入点改经 tablebase.js 新增 `setTbLoading`/`setTbLoadingOwner` 访问器（round-85 review-2 确立的跨模块写访问器模式）；v3 triage V3-49 回归钉随新形式迁移并新增访问器钉）；**S7721 MAJOR×1**（`_hdrSlBadgeLevel` 移出 `_renderHeader` 至模块作用域——`_hdrLevelBadge` 随行迁移，避免其成为下一个 S7721）；**S2486 MINOR×1**（该 catch 改 **comment-only 体**（SonarJS 认可的「有意忽略」形式——其 changelog 明载「unused catch 仅含注释时不报」），`return 20` 移至 try/catch 之后，行为不变）；**S3358 MAJOR×1**（ui.js:3324 头部模板嵌套三元——diff-selector 与声音按钮片段提取为两个 `if(!setupMode)` 独立语句，模板行变平级拼接）。
+- chess.html 重建：**24,902 LF 行（构建器显示 24,903）/ 1,531,992 B / SHA-256 `46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a`**（两次构建逐字节一致；review-2 `ba568b36…` / review-1 `041acb74…` / round-84 `7263c6a1…` 留痕于本说明与 BUILDING.md）
+- 引脚迁移：v11/v13 `source_archive.py` BUNDLE_SHA256→`46397ee1…`（PREFIX 维持 round85 单轮前缀契约）；BUILDING.md 构建记录同步（历史指纹全部留痕）
+- 本轮沙盒已执行验证：**v13 source-gate 38/38、v11 source-gate 27/27**（f783179 基线经 git fetch 取回 + 干净目录导出；临时 `.git` 用后即删，工作树恢复无 `.git` 状态）；**v11/v13 integration 19/19 + 19/19**（V13-I15 的 pack+verify 即以新引脚校验当前树）；v1 eval-stale 44/44、v2 sonar-triage 27/27、v3 pr56-triage 51/51（V3-49 钉随访问器形式更新后）、v13 eval-persistence 19/19、v11 negative 32/32（v11-history.tsv 试跑追加已恢复原字节）；archive_scan 功能证明：**新 deflate EOF 7 例**（诚实 tiny / **MIB+1 输出** / >MIB 多块通过；trailing-1B、>1MiB+trailing、under-declared、compress_size-lie 全拒）+ **CPython 3.11 EOF-tail-retention 行为模拟**（旧内循环 1e6 次迭代不终止=挂起证明；新循环终止并拒绝）+ review-2 7 例 + round-85 原 5 例回归全过；改动 JS `node --check` ×3；v11/v13 `py_compile`；两次 build-chess.py 字节一致；PgnCacheManager javalang 解析通过（copyTags/migrateTagsOnRename 签名核验）
+- APK：**需重建**（Java/JS/chess.html 均有改动）；版本仍为 versionCode 10204 / versionName 1.2.4；verify-apk 门禁为「当前字节」语义，重建后直接验收
+- 不变约束：v4–v10 历史验证器与 runs 日志 append-only；根 `LICENSE&NOTICE.zip` 未触碰；keystore/口令不入任何交付物
+- 详见 worklog.md round-85（第三轮复审）段
+
+---
+
+# Regalia v1.2.4 — round-85（第二轮复审）发布说明（PR #64 review-2 + SonarCloud 二次扫描）
+
+- 生成时间：2026-11-30（Asia/Shanghai）
+- 交付形态：**增量补丁包第 2 版**（`Regalia-v1.2.4-round85-patch2.zip`，按仓库根目录结构组织，可直接解压覆盖工作树——以 round-85 补丁已落库的 PR head 为基准）
+- 实施基准：PR #64 head `b06dca3831d6ba191331a710a884d34a9f090dc8`（round-85 补丁应用后；本地工作树与其逐字节一致）
+- 输入缺陷台账：CodeRabbit 2026-11-30 00:38 两封复审邮件（9+7 条 actionable，去重后同一批 **10 条**，全部经 GitHub API 拉取原文核对）+ SonarCloud PR #64 OPEN/CONFIRMED **29 项**（API 拉取，含精确行列）
+- CodeRabbit 10 条处置：① **Major**：StockfishNative `onEngineGoStarted` 回执携带请求身份——`engineGo/engineGoNewGame/engineGoTimed` 桥接新增 requestId 参数（JS 派发时传入 `_aiMoveRequestId`），Java 在排空旧搜索后投递 `onEngineGoStarted(<id>)`，JS 仅当该 id 仍是当前请求才同步 `_currentAiRequestId`——排入队列后被新棋局取代的旧任务回执不再污染请求身份，其迟到的 bestmove 被身份守卫拒绝（Java 两调用点 + game-logic.js + chess.html 生成副本同步修改）；② **Major**：StatsActivity 修复 round-85 引入的注解错位——`statsCancelPendingImports` 只保留一个 `@JavascriptInterface`（重复注解是编译错误），`statsSelectPGNFile` 恢复独立注解（桥接曝光与文件选择器恢复可用）；③ **Major**：v11/v13 archive_scan bz2/lzma 输出按 `max_length` 逐调用有界（原「不支持 max_length」注释失实），`needs_input==False` 时空输入排空缓冲、每次输出即检累计长度；④ **Minor**：ZIP_LZMA 成员按 method-14 属性头（4 字节版本+属性长度）解析并以 `FORMAT_RAW`+`lzma._decode_filter_properties` 构建解码器（默认解码器只认 .xz/.lzma 容器、会误拒合法成员）；⑤ **Minor**：EngineService `serviceOwnerLock` 单一监视器覆盖 start() 登记 + stop() 检查/清空/stopService()（volatile 只保证可见性，检查-停止不再可能插在新实例登记之间）；⑥ **Minor**：BUILDING.md chess.html 构建记录同步当前提交（旧 1,500,928 B/24,402 行为 round-81 期数值，历史指纹全部留痕）；⑦ **Minor**：manual-en「Implementation Details」导出示例同步为选择器→应用专属目录→公共 Downloads→剪贴板（与本章导语一致，旧样例标注历史）；⑧ **Minor**：manual-zh US Delay 伪代码注释改为「先消耗延迟窗口，仅扣除超出延迟的用时」（与公式及 2211 行表述一致）；⑨ **Major**：v11/v13 `source_archive.py` BUNDLE_SHA256 迁移（round-85 补丁遗漏的引脚——`7263c6a1…`→当前构建）；⑩ 交付引脚整体随轮次迁移：PREFIX→`Regalia-v1.2.4-round85/`（A12 单轮前缀契约）+ v11/v13 integration-tests 夹具前缀同步。
+- SonarCloud 29 项处置：**S2703 BLOCKER×1**（ui-interactions.js:783 `_engineReady=false` → `setEngineReady(false)` 访问器）；**S3504 CRITICAL×10**（round-85 引入的跨模块 `var` 重声明全部退役——单文件名转 `let`（_statsHandoffPGN/_hintSafetyTimerId/_aiBarInfo/_hintBarInfo/_ponderBarInfo/_tbLoading/hintText/isHintLoading/_turnStartTime 系列），跨模块写改经 ui.js/ai-bridge.js 的 setHintText/setHintLoading/setHintBarInfo/setEngineReady/setTurnStartTime 访问器（per-file 分析只对裸赋值报 S2703、不对读取报——单脚本连接包运行时同一绑定）；**S3776×1**（PgnCacheManager evictOldestPgns 拆 evictOnePgn）；**S3358×3**（ui-interactions:363 兵种方向内层三元提取为 _epDir 局部；ui.js:3284 头部模板两处嵌套三元全部提取）；**S6535×4 + S6660 + S6582 + S2486**（ui.js:3284 头部行整体重构——王冠 span 的 `\"` 多余转义清除、SL7 徽章 else-if 链、可选链 `engineSettingsData?.skillLevel`、catch 注释说明）；**S7741×1**（ui.js:5340 typeof→直接 undefined 比较）；**S1141×1**（EngineProcessManager 嵌套 try 提取为 tryNativeChmod 方法）；**S108×3**（StockfishNative:2152-2154 空块注释说明尽最大努力语义）；**S116×1**（StatsActivity 字段 `_statsImportGeneration`→`statsImportGeneration`）。
+- chess.html 重建：**24,873 LF 行（构建器显示 24,874）/ 1,530,341 B / SHA-256 `ba568b36ea9cfedb444576ca09ad366253cedb87f6265f117db87c3cbd402819`**（两次构建逐字节一致；round-85 041acb74… 与 round-84 7263c6a1… 留痕于本说明与 BUILDING.md）
+- 引脚迁移：v11/v13 `source_archive.py` BUNDLE_SHA256→`ba568b36…`、PREFIX→`Regalia-v1.2.4-round85/`；v11/v13 `integration-tests.py` 夹具前缀→round85（round-85 补丁未更新 source_archive.py 的漏项一并补齐）
+- 本轮沙盒已执行验证（超越 round-85 一轮的覆盖）：v1 44/44、v2 27/27、v3 51/51、v13 eval-persistence 19/19、v11 negative 32/32；**v13 source-gate 38/38 与 v11 source-gate 27/27 全量实跑通过**（f783179 基线经 git fetch 取回，干净目录导出；round-85 一轮标注「未执行」的项本轮补齐）；**v11 integration 19/19、v13 integration 19/19 实跑通过**（隔离 gate 树 + 提交后运行；V13-I15 的 pack+verify 即以新引脚校验当前树）；archive_scan 功能证明 7 例（诚实 deflate/bzip2/**ZIP_LZMA** 通过；bz2/lzma 少报（有界输出）、compress_size 谎报、多报全部被拒）+ round-85 原 5 例回归通过；改动 JS 全量 node --check；四验证器 py_compile；两次 build-chess.py 字节一致；改动 Java javalang 解析/括号差值核验（StockfishNative 的 javalang 失败为该解析器对原文件同样存在的局限，非本轮引入）
+- APK：**需重建**（Java/JS/chess.html 均有改动）；版本仍为 versionCode 10204 / versionName 1.2.4；verify-apk 门禁已为「当前字节」语义，重建后直接验收
+- 不变约束：v4–v10 历史验证器与 runs 日志 append-only（v11-history.tsv 试跑追加已恢复原字节）；根 `LICENSE&NOTICE.zip` 未触碰；keystore/口令不入任何交付物
+- 详见 worklog.md round-85（第二轮复审）段
+
+---
+
+# Regalia v1.2.4 — round-85 发布说明（PR #64 复审 + SonarCloud 清零轮）
+
+- 生成时间：2026-11-29（Asia/Shanghai）
+- 交付形态：**增量补丁包**（`Regalia-v1.2.4-round85-patch.zip`，按仓库根目录结构组织，可直接解压覆盖工作树）
+- 实施基准：round-84 源码树（= PR #64 受审树）
+- 输入缺陷台账：CodeRabbit 对 PR #64 的四批复审邮件（16 条内联 + 29 条 outside-diff，全部经 GitHub API 逐条拉取核对）+ SonarCloud PR #64 OPEN/CONFIRMED 26 项
+- 范围：**PR #64 复审 + SonarCloud 剩余问题修复轮** —— ① Major×4：game-logic 陈旧 bestmove 请求身份闭环（doAIMove 只加 epoch，`_currentAiRequestId` 改由 Java `engineGoInternal`/`engineGoTimed` 在旧搜索排空后、新 go 发出前的 `onEngineGoStarted()` 回执同步——排空窗口内到达的旧 bestmove 一律被身份守卫拒绝）；v11/v13 archive_scan 少报长度成员拒绝（独立原始重解压校验，不信任 ZipExtFile 截断值）+ seen==declared 终检；v13 eval-persistence-test.js `#` 头注释改 `//`（原文件 node 无法解析）；v11 verify-apk 版本元组迁移 10204/1.2.4（整体迁移到 v13「当前字节」语义，退役 round-71 字节 pin 与旧 bundle pin，旧值注释留痕）。② Minor×12：Parcel UTF-16 预算（400k 中文字符≈800KB 过关而非 1.2MB 拒开）、onStatsOpenFailed 复用交接 PGN、_turnStartTime 全部 _monoNow、提示请求 30s 看门狗、EngineProcessManager LinkageError 内层 try 保住纯 Java 回退链、EngineSettingsHelper multiPV/skillLevel/elo 钳制如实上报、MainActivity 异步关闭的所有权守卫（EngineService.start/stop 带 owner，旧实例 stop 不再杀新引擎前台服务）、StatsActivity 导入代次（UI 线程派发前校验；stats.html 粘贴路径经 statsCancelPendingImports 失效旧读取）、build-chess.py chmod 尽力而为、BUILDING.md 版本示例 4/124 + gradlew 落库指引、PRIVACY.md 残局库双路径披露（等级 7 自动探测如实写入三处）。③ 手册 28 项（en 23 + zh 5）：语义化 h1/h2、对比度、静态筛选示意无焦点+文字标注选中态、Chess960 合法起始 PGN（RKRBBQNN/ACac）、US Delay 与 Fischer 先判超时、1994 PGN §10 NAG 表（与应用 NAG_MAP 对齐：$14=白略优）、💾HTML 两选项对话框、变例替换 mainIdxBefore=2、Ponder 示例含预测应手、Contempt 承诺按 SF19 无该选项移除、附录发布记录真正倒序（v1.2.3 基础卡+round-17 移入组后、v1.0.9 移到 v1.0.8 前）、构建示例引用 BUILDING.md 正式命令、AtomicFileStore 补列 GPL v3 清单、系统要求表补 WebView Chromium 84、按 Android 版本说明未知来源安装授权。④ SonarCloud 26 项全数处置：S2259 NPE（failedProcess 空值守卫）、S2703 隐式全局×5（ui.js let→var + 各模块 var 重声明；由 v1 bundle 挂具抓出 let/var 冲突并修正）、S3776×5（MainActivity showFallbackUI/onDestroy、PgnCacheManager renameWithStatus/evictIfNeeded、ui.js _pgnCacheRename 认知复杂度拆分）、S1192×3（STATS_OPEN_FAILED_JS、STATUS_OK/PARTIAL/FAILED、showFilePickerUnavailableToast）、S125/S1141/S1144/S3626/S7758/S7718/S3358/S6582×5 各自机械修复。⑤ v3 triage G4c 断言随 Parcel 预算迁移；v11/v13 source-gate 允许集补 `src/main/assets/stats.html`（带 round-85 注释）。
+- chess.html 重建：**24,785 LF 行（构建器显示 24,786）/ 1,525,449 B / SHA-256 `041acb744cd3a1ad31283b8148d91180b44cfdd459188522978746ec64511f98`**（两次构建逐字节一致；round-84 pin `7263c6a1…` 注释留痕于本说明）
+- `gradlew`：补丁包内以 0755 归档位携带（解压即得可执行工作树）；**落库时须 `git add gradlew`（或 `git update-index --chmod=+x gradlew`）并提交**，使 `git ls-files -s gradlew` 报 100755——BUILDING.md 的「已恢复」表述届时与树一致
+- APK：**需重建**（JS/Java/chess.html 均有改动）；版本仍为 versionCode 10204 / versionName 1.2.4；v11/v13 verify-apk 已迁移到「当前字节」语义，重建后按证书/版本/SDK/ABI/权限/引擎/当前 bundle 一致性验收
+- 不变约束：v4–v10 历史验证器与 runs 日志 append-only；根 `LICENSE&NOTICE.zip`（`88b9bc20…` 当前字节保留，未回退）；keystore/口令不入任何交付物；`upload` 分支已删除，点文件与全部文件落库目标为 `main`
+- 本轮沙盒已执行验证：v1 44/44、v2 27/27、v3 51/51（含新 G4c）、v13 eval-persistence 19/19、v11 negative 32/32、archive_scan 长度谎报功能证明 4 例（诚实 deflate/stored 通过；少报 10→3 被拦截、多报 10→20 被拦截、compress_size 谎报被拦截）、全部改动 JS node --check、stats.html 内联脚本 node --check、双门禁 py_compile、两次 build-chess.py 字节一致
+- 详见 worklog.md round-85 段与《Regalia-v1.2.4-round85-交付报告.md》
+
+---
+
+# Regalia v1.2.4 — round-84 发布说明（R77 残留修复轮）
+
+- 生成时间：2026-11-29（Asia/Shanghai）
+- 交付形态：**完整版本发布**（重签 release APK + 无引擎源码 zip + 交付报告/进度恢复指南）
+- 实施基准：用户上传的 round-83 源码 zip（v1.2.4 版本号轮，536 文件；git 基线 5d7fb4b + round-83 导入提交）
+- 输入缺陷台账：R77 一审 41 项 + UP0 17 项 + round-82 残留核查/R77 复查报告（三份报告的全部「仍残留」判定经本轮在 v1.2.4 树上逐一复核成立后方才动手）
+- 范围：**R77/UP0 残留缺陷修复轮** —— P0×1（BUG-01 请求身份失效机制）、P1×5（BUG-02/03/04/06/08）、P2×8（BUG-09/10/11/12/13 + ROB-09/10/11）、ROB×8（03/04/05/06/08/13/14/15）、FUNC×4（01/02/03/04）、PERF-03、RED-01⑦ + RED-02 死代码清除、round-82 v2 yml 落地（exec 位恢复 + .hprof/.gradle-dumps 结构化跳过）、门禁引脚/允许集精确迁移。versionCode 10204 / versionName 1.2.4 不变（v1.2.4 尚未发布过 APK，首个 v1.2.4 安装包即含本批修复）
+- chess.html 重建：24,645 LF 行（构建器显示 24,646）/ 1,516,375 B / SHA-256 `7263c6a1…`（两次构建逐字节一致；round-83 pin `c14fc006…` 注释留痕）
+- APK：原发布证书 45bc6d36… 重签（覆盖升级链不变），v1+v2+v3 齐全；引擎 `ffd8fc20…` 字节不变；八项权限/minSdk 23/target 35/arm64-v8a only 全部不变
+- 不变约束：v4–v10 历史验证器与 runs 日志 append-only；根 `LICENSE&NOTICE.zip`（`88b9bc20…` 当前字节保留，未回退）；keystore/口令不入任何交付物
+- 详见 worklog.md round-84 段与《Regalia-v1.2.4-round84-交付报告.md》
+
+---
+
+# Regalia v1.2.4 — round-83 发布说明
+
+- 生成时间：2026-11-29（Asia/Shanghai）
+- 交付形态：**完整版本发布**（release APK + 无引擎源码 zip），非增量补丁包
+- 实施基准：`main` HEAD `5d7fb4b`（v1.2.3 round-82）
+- 版本：versionCode **10204** / versionName **1.2.4**（version.properties 单一真源；PATCH 3→4、BUILD 123→124）
+- 范围：版本字符串升级 + 文档/许可台账/双语说明书全面同步；**零引擎/权限/网络/对弈逻辑改动**；`gradlew` Git index 100755 恢复
+- APK：以原发布证书重签（SHA-256 `45bc6d36…05a8d8bc` 不变，支持自 v1.2.3 覆盖升级），v1+v2+v3 签名齐全；内部 chess.html SHA-256 `c14fc006…`
+- 说明书：`Manual/Regalia-v1.2.4-manual-{zh,en}.html`（更新日志严格倒序，v1.2.4 条目置顶，round-69～82 补齐，示意图与现行 UI 核对）
+- 不变约束：八项权限、minSdk 23 / target 35 / compile 35、arm64-v8a only、Stockfish 19 引擎身份（`ffd8fc20…`）、根 `LICENSE&NOTICE.zip`（当前人工更新版保留，未回退）、v4–v10 历史验证器与 runs 日志 append-only
+- 详见 worklog.md round-83 段与 BUILDING.md「v1.2.4 build notes」
+
+---
+
 # Regalia v1.2.3 — round-82 补丁包说明
 
 - 生成时间：2026-11-24（Asia/Shanghai）

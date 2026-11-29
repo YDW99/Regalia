@@ -237,6 +237,13 @@ public class EngineSettingsHelper {
             public void run() {
                 boolean success = false;
                 String message = "";
+                // v1.2.4 round-84 (R77 FUNC-03): per-key structured results. The
+                //   summary message ("Imported N settings …") hides WHICH keys
+                //   were applied/clamped; the JS layer gets the exact list now
+                //   ({success, message, keys:[{key,applied,clamped}]}) so it can
+                //   surface per-key detail (e.g. which values were clamped)
+                //   instead of a bare count.
+                org.json.JSONArray perKeyResults = null;
 
                 try {
                     if (txtContent == null || txtContent.trim().isEmpty()) {
@@ -255,12 +262,16 @@ public class EngineSettingsHelper {
                         int appliedCount = 0;
                         int clampedCount = 0;
                         Set<String> explicitlySet = new HashSet<>();
+                        org.json.JSONArray perKey = new org.json.JSONArray();
                         for (PendingSetting setting : pending) {
                             applySetting(setting, explicitlySet);
                             appliedCount++;
                             if (setting.clamped) {
                                 clampedCount++;
                             }
+                            // v1.2.4 round-85 (SonarCloud S1141): the per-key JSON
+                            //   build lives in its own method (was a nested try).
+                            appendPerKeyResult(perKey, setting);
                         }
 
                         // 若显式导入 threads/hash 且 autoConfig 开启，禁用 autoConfig
@@ -281,6 +292,7 @@ public class EngineSettingsHelper {
 
                         success = true;
                         message = buildImportMessage(appliedCount, skippedAutoConfigCount, clampedCount);
+                        perKeyResults = perKey;
                         Log.i(TAG, message); // mobsf-ignore: android_logging
                     }
                 } catch (ImportRejectException e) {
@@ -292,9 +304,28 @@ public class EngineSettingsHelper {
                     message = e.getMessage() != null ? e.getMessage() : "Import failed";
                 } // mobsf-ignore: android_logging
 
-                notifyImportResult(success, message);
+                notifyImportResult(success, message, perKeyResults);
             }
         }, "importSettings");
+    }
+
+    /**
+     * v1.2.4 round-85 (SonarCloud S1141, PR #64): extracted from the import
+     *   loop (was a try nested inside the outer import try). The per-key
+     *   JSON detail is best-effort — a failure drops just that entry; the
+     *   summary message and counters remain authoritative.
+     */
+    private void appendPerKeyResult(org.json.JSONArray perKey, PendingSetting setting) {
+        try {
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("key", setting.key);
+            entry.put("applied", true);
+            entry.put("clamped", setting.clamped);
+            perKey.put(entry);
+        } catch (Throwable ignored) {
+            // Per-key detail is best-effort; the summary message and
+            // counters remain authoritative.
+        }
     }
 
     /**
@@ -392,19 +423,46 @@ public class EngineSettingsHelper {
                 } // mobsf-ignore: android_logging
                 return new PendingSetting(KEY_MOVE_OVERHEAD, ms, clamped);
             }
-            case KEY_MULTI_PV:
-                return new PendingSetting(KEY_MULTI_PV,
-                        Math.max(1, Math.min(8, parseInteger(key, value, lineNumber))), false);
-            case KEY_SKILL_LEVEL:
-                return new PendingSetting(KEY_SKILL_LEVEL,
-                        Math.max(0, Math.min(20, parseInteger(key, value, lineNumber))), false);
-            case KEY_ELO:
+            case KEY_MULTI_PV: {
+                // v1.2.4 round-85 (PR #64 review): report the clamp — the old form
+                //   passed `false` unconditionally, so engine.multiPV=99
+                //   (clamped to 8) told the user "applied, not clamped".
+                int v = parseInteger(key, value, lineNumber);
+                int clampedValue = Math.max(1, Math.min(8, v));
+                boolean clamped = clampedValue != v;
+                if (clamped) {
+                    Log.w(TAG, IMPORT_LOG_PREFIX + KEY_MULTI_PV + "=" + v + " outside 1-8, clamping to " + clampedValue); // mobsf-ignore: android_logging
+                } // mobsf-ignore: android_logging
+                return new PendingSetting(KEY_MULTI_PV, clampedValue, clamped);
+            }
+            case KEY_SKILL_LEVEL: {
+                // v1.2.4 round-85 (PR #64 review): same clamp reporting as
+                //   multiPV — engine.skillLevel=-1 clamped to 0 must report
+                //   clamped:true, in-range values keep false.
+                int v = parseInteger(key, value, lineNumber);
+                int clampedValue = Math.max(0, Math.min(20, v));
+                boolean clamped = clampedValue != v;
+                if (clamped) {
+                    Log.w(TAG, IMPORT_LOG_PREFIX + KEY_SKILL_LEVEL + "=" + v + " outside 0-20, clamping to " + clampedValue); // mobsf-ignore: android_logging
+                } // mobsf-ignore: android_logging
+                return new PendingSetting(KEY_SKILL_LEVEL, clampedValue, clamped);
+            }
+            case KEY_ELO: {
                 // v1.2.1 (round-5 review): align with EngineConfigHelper's 500-3500 range
                 // (previously 1-3200 — inconsistent with the canonical setter, allowing
                 // out-of-range values to slip through import and later be silently
                 // re-clamped on the next setEngineLimitElo call).
-                return new PendingSetting(KEY_ELO,
-                        Math.max(500, Math.min(3500, parseInteger(key, value, lineNumber))), false);
+                // v1.2.4 round-85 (PR #64 review): same clamp reporting as
+                //   multiPV — engine.elo=400 clamped to 500 must report
+                //   clamped:true, in-range values keep false.
+                int v = parseInteger(key, value, lineNumber);
+                int clampedValue = Math.max(500, Math.min(3500, v));
+                boolean clamped = clampedValue != v;
+                if (clamped) {
+                    Log.w(TAG, IMPORT_LOG_PREFIX + KEY_ELO + "=" + v + " outside 500-3500, clamping to " + clampedValue); // mobsf-ignore: android_logging
+                } // mobsf-ignore: android_logging
+                return new PendingSetting(KEY_ELO, clampedValue, clamped);
+            }
             case KEY_PONDER:
                 return new PendingSetting(KEY_PONDER, parseBoolean(key, value, lineNumber), false);
             case KEY_SHOW_WDL:
@@ -527,10 +585,26 @@ public class EngineSettingsHelper {
 
     /** 通知 JS 导入结果 */
     private void notifyImportResult(boolean success, String message) {
+        // v1.2.4 round-84 (R77 FUNC-03): legacy two-arg form (rejection /
+        //   exception paths — no per-key detail to report).
+        notifyImportResult(success, message, null);
+    }
+
+    /**
+     * v1.2.4 round-84 (R77 FUNC-03): notify with STRUCTURED per-key results.
+     *   The JS callback payload becomes
+     *   {success, message, keys:[{key,applied,clamped},…]} — the per-key
+     *   array is present only on the success path (rejection/exception
+     *   paths keep the legacy shape, and JS guards with Array.isArray).
+     */
+    private void notifyImportResult(boolean success, String message, org.json.JSONArray perKey) {
         try {
             JSONObject result = new JSONObject();
             result.put("success", success);
             result.put("message", message);
+            if (perKey != null && perKey.length() > 0) {
+                result.put("keys", perKey);
+            }
             callbacks.postJsCallback("onSettingsImported(" + result.toString() + ")");
         } catch (Throwable e) {
             Log.w(TAG, "Error posting settings imported callback", e);

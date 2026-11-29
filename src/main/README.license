@@ -1,3 +1,17 @@
+v1.2.4 (2026.11.29): version bump + documentation sync (baseline: main round-82, HEAD 5d7fb4b).
+  - Version: versionCode=10203->10204, versionName="1.2.3"->"1.2.4"
+    (version.properties VERSION_PATCH 3->4 / VERSION_BUILD 123->124;
+    build.gradle fallback defaults raised in lockstep, round-48 SEC-1 policy).
+  - java/com/Regalia: MainActivity + ChessWebViewClient version headers
+    bumped (see per-file ledger). assets/chess.src: loading_title, <title>
+    and three ui.js version displays bumped; chess.html rebuilt
+    (SHA-256 c14fc006...; 1,500,928 bytes, deterministic).
+  - gradlew Git index mode restored 100644 -> 100755 (v11/v13 source-gate
+    requirement; the unzip upload channel had dropped the exec bit).
+  - No engine lifecycle, UI logic, Binder transport, permission or dependency
+    changes. The eight Manifest permissions are byte-identical to the
+    v1.2.3 baseline.
+
 v1.2.3 round-77 (2026.11.23): durable cache writes and failure propagation.
   - Version: versionCode=10203, versionName="1.2.3" (unchanged).
   - java/com/Regalia/AtomicFileStore.java NEW (GPL v3): one shared atomic UTF-8

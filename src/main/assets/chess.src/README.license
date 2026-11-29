@@ -1,3 +1,16 @@
+v1.2.4 (2026.11.29): version strings bumped to v1.2.4 (no logic changes).
+  - Version: versionCode=10204, versionName="1.2.4".
+  - game-logic.js (GPL v3): i18n loading_title zh/en "Regalia v1.2.3" ->
+    "Regalia v1.2.4".
+  - index.html.tpl (GPL v3): <title> bumped to "Regalia v1.2.4".
+  - ui.js (GPL v3): three hardcoded version displays bumped — render-error
+    page h2, About dialog app row, header .ver badge.
+  - License classification: unchanged (per-file headers authoritative).
+  - assets/chess.html: rebuilt deterministically (24,403 builder-displayed
+    lines / 24,402 LF lines / 1,500,928 bytes; two consecutive builds
+    byte-identical; SHA-256
+    c14fc0065d942e5bf87348eceab3d3ff5976d62fef75e07ef783ba1bbb5db26c).
+
 v1.2.3 round-80 (2026.11.23): engine-config bridge queries extracted (SonarCloud S3776).
   - Version: versionCode=10203, versionName="1.2.3" (unchanged).
   - ai-bridge.js (GPL v3): openEngineConfig's two best-effort bridge reads

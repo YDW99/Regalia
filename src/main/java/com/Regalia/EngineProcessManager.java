@@ -84,7 +84,20 @@ public class EngineProcessManager {
      */
     public void makeExecutable(File file) {
         try {
-            boolean nativeOk = chmodProvider.nativeChmod(file.getAbsolutePath());
+            // v1.2.4 round-85 (PR #64 review): the round-84 form caught
+            //   LinkageError only at THIS outer level while nativeChmod was
+            //   the first statement of the try — an UnsatisfiedLinkError from
+            //   the JNI call jumped straight to the outer catch and RETURNED,
+            //   skipping the pure-Java fallbacks (setExecutable,
+            //   /system/bin/chmod, sh -c) that the block below promises. Only
+            //   the JNI call is guarded now: a LinkageError there means
+            //   "native chmod unavailable" — log it and fall through so the
+            //   file still gets its executable bit via the remaining
+            //   pure-Java strategies.
+            // v1.2.4 round-85 review-2 (SonarCloud S1141): the native-chmod
+            //   guard lives in its own method (tryNativeChmod) instead of a
+            //   try block nested inside this one.
+            boolean nativeOk = tryNativeChmod(file.getAbsolutePath());
             if (nativeOk && file.canExecute()) {
                 return;
             }
@@ -138,8 +151,32 @@ public class EngineProcessManager {
                     closeProcessStreams(p);
                 }
             }
-        } catch (Exception e) {
+        } catch (Exception | LinkageError e) {
+            // v1.2.4 round-84 (R77 BUG-13/P2) + round-85 (PR #64 review):
+            //   LinkageError remains in the outer signature as a defensive net
+            //   for the remaining strategies on hostile ROMs, but the
+            //   nativeChmod path no longer routes here — its LinkageError is
+            //   consumed by the inner guard above so the pure-Java fallbacks
+            //   always run before any give-up. waitForBounded's javadoc
+            //   documents the same class of problem (NoSuchMethodError on
+            //   API 23-25) on the waitFor path.
             Log.w(TAG, "Failed to make executable: " + file.getAbsolutePath(), e); // mobsf-ignore: android_logging
+        }
+    }
+
+    /**
+     * v1.2.4 round-85 review-2 (SonarCloud S1141): the native-chmod step
+     *   extracted from makeExecutable's outer try — guards ONLY the JNI call
+     *   so an UnsatisfiedLinkError/LinkageError ("native chmod unavailable")
+     *   logs and returns false, letting makeExecutable's pure-Java fallback
+     *   chain (setExecutable / /system/bin/chmod / sh -c) always run.
+     */
+    private boolean tryNativeChmod(String path) {
+        try {
+            return chmodProvider.nativeChmod(path);
+        } catch (LinkageError e) {
+            Log.w(TAG, "Native chmod unavailable, using fallbacks: " + path, e); // mobsf-ignore: android_logging
+            return false;
         }
     }
 

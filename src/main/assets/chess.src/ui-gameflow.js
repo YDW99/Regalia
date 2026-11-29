@@ -263,9 +263,12 @@ function initGameClocks(){
     return;
   }
   const base=dlgTimeControl.baseSec||300;
+  // v1.2.4 round-84 (R77 ROB-08): game-clock timestamps are monotonic
+  //   (_monoNow) — see the accessor's rationale in game-logic.js.
+  const _initTs=_monoNow();
   gameClocks={
-    white:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:Date.now()},
-    black:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:Date.now()},
+    white:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:_initTs},
+    black:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:_initTs},
     type:dlgTimeControl.type,
     baseSec:base, // v1.0.4 FIX (this round): store baseSec on gameClocks so PGN export can emit the correct [TimeControl] header without relying on dlgTimeControl (which may be stale after import).
     incrementSec:dlgTimeControl.incrementSec||0,
@@ -286,7 +289,9 @@ function _tickGameClock(){
   const color=gameState.currentTurn;
   const clock=gameClocks[color];
   if(!clock)return;
-  const now=Date.now();
+  // v1.2.4 round-84 (R77 ROB-08): monotonic now — a wall-clock jump must
+  //   never invent or erase elapsed clock time.
+  const now=_monoNow();
   const elapsedMs=now-clock.lastMoveTimestamp;
   const elapsedSec=elapsedMs/1000;
   // For US delay / Bronstein: subtract delay first
@@ -330,7 +335,7 @@ function _tickGameClock(){
 function _pauseGameClock(){
   if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired
      &&(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null)){
-    window._clockPauseStart=Date.now();
+    window._clockPauseStart=_monoNow();
   }
 }
 
@@ -363,7 +368,7 @@ function _resumeGameClock(){
   window._clockPauseStart=null;
   if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired&&!gameOver
      &&typeof gameState!=='undefined'&&gameState&&gameClocks[gameState.currentTurn]){
-    gameClocks[gameState.currentTurn].lastMoveTimestamp=Date.now();
+    gameClocks[gameState.currentTurn].lastMoveTimestamp=_monoNow();
   }
 }
 
@@ -458,7 +463,9 @@ function recordMoveEnd(color){
   if(!gameClocks||gameClockExpired)return;
   const clock=gameClocks[color];
   if(!clock)return;
-  const now=Date.now();
+  // v1.2.4 round-84 (R77 ROB-08): monotonic now — flag-fall and per-move
+  //   deductions are computed from the same clock that armed them.
+  const now=_monoNow();
   const elapsedSec=(now-clock.lastMoveTimestamp)/1000;
   let deductSec=elapsedSec;
   if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){

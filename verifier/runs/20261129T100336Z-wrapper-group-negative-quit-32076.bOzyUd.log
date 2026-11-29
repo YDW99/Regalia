@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T10:03:36Z
+timestamp_end=2026-11-29T10:03:39Z
+cwd=/root/userdata/workspace/projects/4d0310a0e9a447958d9489c7dbf37e02/repo
+command=sh -c printf\ \'child-before-QUIT\\n\'\;\ printf\ \'%s\'\ \"\$\$\"\ \>\ \"\$1\"\;\ printf\ ready\ \>\ \"\$2\"\;\ exec\ sleep\ 30 sh /tmp/v11-group-quit-9ekwuua4/child.pid /tmp/v11-group-quit-9ekwuua4/ready 
+exit_code=131
+interrupted_by=QUIT
+--- output ---
+child-before-QUIT

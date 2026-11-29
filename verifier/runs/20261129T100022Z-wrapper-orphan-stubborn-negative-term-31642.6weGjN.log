@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T10:00:22Z
+timestamp_end=2026-11-29T10:00:24Z
+cwd=/root/userdata/workspace/projects/4d0310a0e9a447958d9489c7dbf37e02/repo
+command=/usr/local/bin/python3 /tmp/v11-orphan-stubborn-term-97tpd8ay/parent.py /tmp/v11-orphan-stubborn-term-97tpd8ay/stubborn.py /tmp/v11-orphan-stubborn-term-97tpd8ay/child.pid /tmp/v11-orphan-stubborn-term-97tpd8ay/descendant.pid /tmp/v11-orphan-stubborn-term-97tpd8ay/ready 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

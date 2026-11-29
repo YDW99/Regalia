@@ -26,7 +26,17 @@
 
 
 // Stockfish evaluation state (declared first to avoid TDZ issues)
-let _sfEval=0,_sfEvalReady=false,_evalLoading=false,_engineReady=false;
+let _sfEval=0,_sfEvalReady=false,_evalLoading=false;
+// v1.2.4 round-85 review-2 (SonarCloud S2703+S3504, PR #64): _engineReady is
+//   read AND assigned from every module (game-logic.js, ui-interactions.js,
+//   ui.js) — a top-level `let` binding IS shared across the concatenated
+//   single-script bundle at runtime, but per-file static analysis sees the
+//   other files' bare ASSIGNMENTS as implicit globals (S2703 BLOCKER).
+//   Cross-module assignments now go through this accessor; reads stay bare
+//   (legal in the single-script scope and not flagged). var was NOT an
+//   option — S3504 rejects var outright.
+let _engineReady=false;
+function setEngineReady(v){_engineReady=v;}
 // Actual search depth reached by Stockfish (0 = not yet computed)
 let _sfDepth=0;
 // v1.0.4 Rev33: seldepth (selective search depth / tactical depth) from Stockfish.
@@ -1849,21 +1859,40 @@ function openStatsPage(){
   //   visualAnnotations field (the stats page tolerates its absence — it
   //   falls back to the PGN-text scan, which still finds imported [%csl]/
   //   [%cal] annotations) and set a truncation marker so consumers can tell.
-  //   (900KB in UTF-16 code units is conservative for mostly-ASCII payloads.)
-  if(payload.length>900*1024){
-    console.warn('openStatsPage: payload exceeds 900KB ('+payload.length+' chars) — dropping visualAnnotations to stay under the Binder transaction limit');
+  // v1.2.4 round-85 (PR #64 review): the budget is now measured in the
+  //   ACTUAL Parcel encoding. Android marshals the Intent's String extra as
+  //   UTF-16 — 2 bytes per code unit (see _parcelStringBytes) — NOT UTF-8.
+  //   The round-84 UTF-8 measurement over-blocked legitimate CJK payloads:
+  //   ~400,000 Chinese characters marshal to ~800KB of Parcel bytes and FIT
+  //   the Binder transaction, but measured ~1.2MB as UTF-8, so the stats
+  //   page refused to open at all (the inverse of the round-48 char-count
+  //   under-block). The 900KB figure stays, but as Parcel bytes with a
+  //   16KB headroom carved out for the Intent's OTHER contents (component,
+  //   flags, metadata, Parcel per-string headers).
+  const _PARCEL_BUDGET_BYTES=900*1024;
+  const _PARCEL_HEADROOM_BYTES=16*1024;
+  let _payloadBytes=_parcelStringBytes(payload);
+  if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
+    console.warn('openStatsPage: payload exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) — dropping visualAnnotations to stay under the Binder transaction limit');
     payload=JSON.stringify({pgn:pgn,evals:evalData,moveRecords:moveData,playerColor:playerColor,lang:(typeof _lang!=='undefined'?_lang:'zh'),gameVariant:(gameVariant !== undefined?gameVariant:null),visualAnnotationsTruncated:true});
     // v1.2.3 round-54 (PR56 CR#4): a pgn/evals/moveRecords payload can still
     //   exceed the Binder cap after the annotations drop — startActivity would
     //   throw TransactionTooLargeException in Java, the stats page never opens,
     //   and the existing clipboard fallback never fires. Bail out here with the
     //   clipboard fallback instead.
-    if(payload.length>900*1024){
-      console.warn('openStatsPage: payload still exceeds 900KB after dropping annotations — falling back to clipboard');
+    _payloadBytes=_parcelStringBytes(payload);
+    if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
+      console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — falling back to clipboard');
       safeCopyToClipboard(pgn,T('pgn_copied'));
       return;
     }
   }
+  // v1.2.4 round-85 (PR #64 review): record the PGN selected for THIS
+  //   handoff (including the _cachedOriginalPGN fallback) so the
+  //   onStatsOpenFailed receipt can copy exactly what the user was about to
+  //   see instead of rebuilding from moveRecords (empty records + non-empty
+  //   cached PGN used to degenerate into a no_move_records dead end).
+  _statsHandoffPGN=pgn;
   _bridgeCall(function(bridge){
     if(typeof bridge.openStatsPage==='function'){
       bridge.openStatsPage(payload);
@@ -1880,6 +1909,72 @@ function onStatsHTMLExported(success,fileName){
   }else{
     showToast(T('settings_clipboard_fallback'));
   }
+}
+// v1.2.4 round-84 (R77 FUNC-02/BUG-04, P1): Java-side receipt for a FAILED
+//   stats-page handoff. StockfishNative.openStatsPage's startActivity can
+//   still throw after the JS-side byte budget passes (TransactionTooLarge-
+//   Exception on devices with tighter async-transaction limits, ActivityNot-
+//   FoundException, security-policy changes) — previously the failure only
+//   produced a Java-side Toast, leaving the JS side with no signal to run
+//   its clipboard fallback, so the user lost the stats data entirely.
+//   Java now invokes onStatsOpenFailed() via postJsCallback in that catch
+//   block; this handler runs the same clipboard fallback as the JS-side
+//   over-budget branch.
+// v1.2.4 round-85 (PR #64 review): the fallback now reuses the PGN that was
+//   ALREADY selected for THIS handoff (_statsHandoffPGN, including the
+//   _cachedOriginalPGN fallback openStatsPage used) via safeCopyToClipboard.
+//   copyMoveHistory/copyReviewPGN rebuild from moveRecords — with empty
+//   moveRecords but a non-empty cached PGN they showed no_move_records and
+//   copied NOTHING. The rebuild paths remain only as last-resort branches
+//   for a receipt that somehow arrives without a JS handoff.
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): `let` (was `var`) —
+//   single-file binding, assigned and read only inside ai-bridge.js.
+let _statsHandoffPGN=null;
+function onStatsOpenFailed(){
+  console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side — falling back to clipboard copy');
+  try{
+    if(typeof showToast==='function')showToast(T('stats_open_failed'),2600);
+    const _fallbackPGN=(_statsHandoffPGN!=null&&_statsHandoffPGN.length>0)?_statsHandoffPGN:null;
+    if(_fallbackPGN!=null){
+      safeCopyToClipboard(_fallbackPGN,T('pgn_copied'));
+    }else if(typeof copyMoveHistory==='function')copyMoveHistory();
+    else if(typeof copyReviewPGN==='function')copyReviewPGN();
+  }catch(e){console.error('onStatsOpenFailed fallback error:',e);}
+}
+// v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05) → round-85 (PR #64 review):
+//   Parcel-side string size for the Binder transaction budget. Android's
+//   Parcel marshals a String extra as UTF-16 — 2 bytes per UTF-16 code unit
+//   plus a small length header — so the true transaction cost is 2*length
+//   bytes: NOT the UTF-8 size (a 400k-CJK-char payload is ~800KB on the
+//   Parcel but ~1.2MB as UTF-8 — the round-84 UTF-8 measurement over-blocked
+//   exactly that payload), and NOT the unconverted character count (the
+//   round-48 bug: under-counted CJK ~3x). ASCII-heavy PGNs also marshal as
+//   2-byte units — that is the physical reality of the Parcel, and it is
+//   what a file/token handoff would have to respect as well. No
+//   code-unit/bmp walks remain: `String.length` IS the UTF-16 code-unit
+//   count, so the estimate is allocation-free and exact.
+function _parcelStringBytes(s){
+  if(s==null)return 0;
+  // 16 bytes covers the Parcel string header (length + signature bytes) with
+  // margin; the dominant cost is the 2-byte-per-code-unit payload itself.
+  return 16+2*s.length;
+}
+// v1.2.4 round-84 (R77 FUNC-01): runtime-permission dialog results. Java's
+//   MainActivity.onRequestPermissionsResult now routes the storage (3001) and
+//   notification (3002) request outcomes here instead of dropping them. The
+//   pending-operation auto-retry stays with the original caller (it knows
+//   what to re-run); this handler guarantees the user gets bilingual
+//   feedback the moment the dialog closes instead of silence.
+function onPermissionResult(granted,kind){
+  const _k=String(kind||'');
+  console.log('[AIBridge] onPermissionResult: kind='+_k+' granted='+!!granted);
+  try{
+    if(_k==='notification'){
+      showToast(granted?T('notification_permission_granted'):T('notification_permission_denied'));
+    }else{
+      showToast(granted?T('permission_granted_retry'):T('permission_denied'));
+    }
+  }catch(e){console.warn('[AIBridge]',e?.message??e);}
 }
 // v1.0.2 NEW FEATURE: Stats page requests to enter review mode.
 // (onStatsRequestImport removed in v1.0.2 — stats page now opens SAF picker directly via statsSelectPGNFile.)
@@ -2574,6 +2669,10 @@ function onInitProgress(pct, msg){
 function onEngineRestarting(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=false;
+  // v1.2.4 round-84 (R77 BUG-01/P0): the pre-crash engine's in-flight
+  //   bestmove must never land on the post-restart state — invalidate the
+  //   request epoch (onBestMove's identity guard then discards it).
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-restarting');
   if(isAIThinking){isAIThinking=false;_aiBarInfo='';}
   if(isHintLoading){isHintLoading=false;_hintBarInfo='';}
   if(_evalLoading){_evalLoading=false;_sfEvalReady=false;}
@@ -2610,6 +2709,9 @@ function onEngineRestarting(){
 function onEngineReady(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=true;
+  // v1.2.4 round-84 (R77 BUG-01/P0): a ready engine is a new epoch — any
+  //   request dispatched to the pre-crash engine instance is void.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-ready');
   // v1.2.3 round-44 (G5): removed the cumulative _engineRestartCount reset —
   //   the retry budget is now a 5-minute sliding window (_engineErrorTimestamps
   //   in onEngineError), so a recovered engine no longer regains infinite
@@ -4092,6 +4194,18 @@ function onSettingsImported(result){
         const m=r.message.match(/\(([^)]+)\)\s*$/);
         if(m)suffix=' ('+m[1]+')';
       }
+      // v1.2.4 round-84 (R77 FUNC-03): structured per-key results from Java
+      //   ({keys:[{key,applied,clamped},…]}). Surface the clamped key names —
+      //   the actionable detail ("which of my values were changed?") that a
+      //   bare count never reveals. Guarded: the rejection/exception paths
+      //   keep the legacy {success,message} shape without the array.
+      if(Array.isArray(r.keys)){
+        const _clampedKeys=r.keys.filter(function(k){return k?.clamped&&k?.key;}).map(function(k){return k.key;});
+        if(_clampedKeys.length){
+          suffix+=' [clamped: '+_clampedKeys.slice(0,6).join(', ')+(_clampedKeys.length>6?'…':'')+']';
+        }
+        try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k?.key||'?')+(k?.clamped?'(clamped)':'');}).join(', '));}catch(error_){}
+      }
       showToast(baseMsg+suffix);
       // v1.0.3: Close the config dialog aggressively and immediately.
       // Set state, remove dialog from DOM directly, then render.
@@ -5410,9 +5524,19 @@ function _updateAllEvalDisplays(){_updateEvalDisplay();_updateReviewEvalUI();}
 // Update AI thinking display (AI bar and hint area are INDEPENDENT)
 // AI bar: shows search info when AI is thinking, shows 🔮 ponder info when pondering
 // Hint area: only shows search info when hint is loading
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — these three bars are assigned from ui.js/ui-interactions.js/
+//   game-logic.js cross-module. A top-level `let` binding IS shared across
+//   the concatenated single-script bundle at runtime, and per-file static
+//   analysis flags only bare ASSIGNMENTS to undeclared names (S2703), not
+//   reads — so the pre-round-85 per-module `var` re-declarations are gone
+//   (var triggered S3504) and cross-module WRITES that are new code route
+//   through setHintBarInfo() below; older untouched assignment lines keep
+//   resolving to these same bindings.
 let _aiBarInfo='';
 let _hintBarInfo='';
 let _ponderBarInfo='';
+function setHintBarInfo(v){_hintBarInfo=v;}
 let _pendingPonderMoveUCI=null; // Stored UCI ponder move awaiting first onPonderProgress for deferred SAN conversion
 function _updateAIThinkDisplay(){
   // v1.0.4 Rev36: Engine search info now goes in #ai-search-info (line 2,

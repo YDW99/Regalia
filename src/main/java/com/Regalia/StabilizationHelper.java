@@ -160,7 +160,17 @@ public class StabilizationHelper implements SensorEventListener {
             //   success and the caller would think stabilization is on, but no
             //   onSensorChanged events would ever fire — leaving the user with
             //   a silently-broken feature.
-            boolean registered = sensorManager.registerListener(this, linAccelSensor, rate);
+            // v1.2.4 round-84 (R77 BUG-12/P2): use the Handler overload so
+            //   onSensorChanged is delivered on the MAIN looper, not on
+            //   SensorManager's internal thread. The transform pipeline below
+            //   is already main-thread (transformRunnable posts through
+            //   mainHandler) — the old thread-crossing delivery meant the
+            //   sensor state fields (velX/dispX/lastJsCallbackTime) were
+            //   written from the sensor thread while applyTransform read them
+            //   on main, with no synchronization (visibility/torn-state risk,
+            //   the exact contract R77 charged). Same handler for both sides
+            //   closes the cross-thread contract.
+            boolean registered = sensorManager.registerListener(this, linAccelSensor, rate, mainHandler);
             if (registered) {
                 anyRegistered = true;
             } else {

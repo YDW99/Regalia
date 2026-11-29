@@ -164,14 +164,47 @@ public class SafPickerHelper {
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType(mimeType);
             intent.putExtra(Intent.EXTRA_TITLE, suggestedName);
-            activity.startActivityForResult(intent, requestCode);
-            Log.i(TAG, "SAF export file picker opened: " + exportType); // mobsf-ignore: android_logging
+            // v1.2.4 round-84 (R77 BUG-11/P2): startActivityForResult must run
+            //   on the UI thread — SafPickerHelper bridge methods are invoked
+            //   on the WebView's JavaBridge background thread, and an
+            //   off-UI-thread startActivityForResult can throw or misbehave
+            //   depending on ROM (same contract as StockfishNative.
+            //   openStatsPage's runOnUiThread wrapper).
+            final Activity uiActivity = activity;
+            final Intent intentToLaunch = intent;
+            final int requestCodeToUse = requestCode;
+            final String exportTypeForLog = exportType;
+            uiActivity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        uiActivity.startActivityForResult(intentToLaunch, requestCodeToUse);
+                        Log.i(TAG, "SAF export file picker opened: " + exportTypeForLog); // mobsf-ignore: android_logging
+                    } catch (Throwable t) {
+                        Log.e(TAG, "SAF export picker failed on UI thread", t); // mobsf-ignore: android_logging
+                        _pendingExportContent = null;
+                        _pendingExportType = "settings";
+                        showFilePickerUnavailableToast();
+                    }
+                }
+            });
+            // v1.2.4 round-85 (SonarCloud S3626, PR #64): redundant jump
+            //   removed — the try block ends here and the method has no code
+            //   after the try/catch, so control reaches the same endpoint
+            //   without the explicit return.
         } catch (Throwable e) {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
             _pendingExportContent = null;
             _pendingExportType = "settings";
-            callbacks.postJsCallback("if(typeof showToast==='function')showToast('File picker unavailable')");
+            showFilePickerUnavailableToast();
         }
+    }
+
+    // v1.2.4 round-85 (SonarCloud S1192, PR #64): the file-picker-unavailable
+    //   toast was duplicated at four failure sites — one helper is the single
+    //   point of change for the JS contract.
+    private void showFilePickerUnavailableToast() {
+        callbacks.postJsCallback("if(typeof showToast==='function')showToast('File picker unavailable')");
     }
 
     /** 取消挂起的导出（用户取消了 SAF 选择器） */
@@ -306,10 +339,26 @@ public class SafPickerHelper {
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
             intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
-            activity.startActivityForResult(intent, requestCode);
+            // v1.2.4 round-84 (R77 BUG-11/P2): same UI-thread contract as the
+            //   export picker above — startActivityForResult off the main
+            //   thread is not a valid call site on strict ROMs.
+            final Activity uiActivity = activity;
+            final Intent intentToLaunch = intent;
+            final int requestCodeToUse = requestCode;
+            uiActivity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        uiActivity.startActivityForResult(intentToLaunch, requestCodeToUse);
+                    } catch (Throwable t) {
+                        Log.e(TAG, "SAF import picker failed on UI thread", t); // mobsf-ignore: android_logging
+                        showFilePickerUnavailableToast();
+                    }
+                }
+            });
         } catch (Throwable e) {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
-            callbacks.postJsCallback("if(typeof showToast==='function')showToast('File picker unavailable')");
+            showFilePickerUnavailableToast();
         }
     }
 

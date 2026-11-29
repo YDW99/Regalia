@@ -71,6 +71,24 @@ function secureRandomInt(max){
 }
 
 function T(key){return _i18n[key]?.[_lang]||_i18n[key]?.zh||key;}
+// v1.2.4 round-84 (R77 ROB-08): monotonic timestamp source for the game-clock
+//   domain (initGameClocks / _tickGameClock / _pauseGameClock /
+//   _resumeGameClock / recordMoveEnd / _restoreClocks / _turnStartTime).
+//   Date.now() jumps on system-clock changes (NTP sync, manual adjustment,
+//   timezone travel): a backward jump inflated the elapsed time and false-
+//   flagged a player; a forward jump froze the displayed clock. The engine
+//   callback heartbeat already switched to performance.now() (round-56 B1)
+//   — this extends the same treatment to the game clock. Every consumer of
+//   lastMoveTimestamp / _clockPauseStart / _turnStartTime must use THIS
+//   accessor so the whole domain stays in one clock (mixing Date.now() and
+//   performance.now() against the same timestamp corrupts the delta).
+//   Fallback to Date.now() only when the Web Performance API is absent
+//   (pre-2015 WebView), where monotonic time simply does not exist.
+function _monoNow(){
+  return (typeof performance!=='undefined'&&performance&&typeof performance.now==='function')
+    ?performance.now()
+    :Date.now();
+}
 function toggleLang(){_lang=(_lang==='zh')?'en':'zh';
   try{if(typeof Store!=='undefined'&&Store&&typeof Store.dispatch==='function')Store.dispatch('SET_LANG',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{localStorage.setItem('Regalia_lang',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveLangPref)AndroidBridge.saveLangPref(_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_lang',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof HapticManager!=='undefined'&&HapticManager.fire)HapticManager.fire('TOGGLE_ON');}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof playSound==='function')playSound('select');}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
   // v1.2.3 P1 (Round 18 i18n-P1-3): Sync <html lang> so TalkBack uses the
@@ -105,6 +123,12 @@ const _i18n={
 'stats':{zh:'统计',en:'Stats'},
 'stats_title':{zh:'📊 统计数据',en:'📊 Statistics'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
+'stats_open_failed':{zh:'统计页打开失败，已将PGN复制到剪贴板',en:'Stats page failed to open — PGN copied to clipboard'},
+'permission_granted_retry':{zh:'存储权限已授予，请重试刚才的操作',en:'Storage permission granted — please retry the action'},
+'permission_denied':{zh:'未授予存储权限',en:'Storage permission not granted'},
+'pgn_cache_renamed_without_tags':{zh:'已重命名，但标签未能迁移（新条目无标签）',en:'Renamed, but tags could not be migrated (entry has no tags)'},
+'notification_permission_granted':{zh:'通知权限已授予',en:'Notification permission granted'},
+'notification_permission_denied':{zh:'未授予通知权限，引擎通知可能不可见',en:'Notification permission not granted — engine notifications may be hidden'},
 'save_pgn_prompt':{zh:'💾 是否保存PGN文件？',en:'💾 Save PGN file?'},
 'save_pgn_yes':{zh:'是',en:'Yes'},
 'save_pgn_no':{zh:'否',en:'No'},
@@ -439,7 +463,7 @@ const _i18n={
 'elo_target':{zh:'Elo目标',en:'ELO Target'},
 'export_settings_btn':{zh:'📤 导出设置',en:'📤 Export'},
 'import_settings_btn':{zh:'📥 导入设置',en:'📥 Import'},
-'loading_title':{zh:'Regalia v1.2.3',en:'Regalia v1.2.3'},
+'loading_title':{zh:'Regalia v1.2.4',en:'Regalia v1.2.4'},
 'click_skip_loading':{zh:'点击跳过加载',en:'Click to skip loading'},
 'brilliant':{zh:'妙着',en:'Brilliant'},
 'blunder':{zh:'漏着',en:'Blunder'},
@@ -3200,6 +3224,12 @@ if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='fun
 // v1.0.6: Sanitize the FEN before sending to the engine to strip
 // inconsistent castling rights that can cause the engine to hang.
 const fen=(typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState);
+// v1.2.4 round-85 review-2 (PR #64 Major): capture the CURRENT request id at
+//   dispatch — Java's onEngineGoStarted ack carries it so JS can reject
+//   acks (and their bestmoves) from tasks superseded between enqueue and
+//   execution. Captured once, before any dispatch below, so every bridge
+//   call from THIS dispatch names the same request doAIMove armed.
+const _goRequestId=_aiMoveRequestId;
 // v1.0.4 LATEST: if the game is timed, use engineGoTimed() so Stockfish 19
 // manages its own time allocation via UCI wtime/btime/winc/binc parameters.
 // This is the correct way to play timed games — the engine will think longer
@@ -3212,9 +3242,9 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
   try{
     if(_needNewGameForEngine){
       _needNewGameForEngine=false;
-      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs);
+      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
     }else{
-      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs);
+      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs,_goRequestId);
     }
   }catch(e){
     console.error('engineGoTimed error:',e);
@@ -3225,7 +3255,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
     //   hung (isAIThinking stayed true with no retry) when even the fallback
     //   dispatch threw. Now: report, reset thinking state, retry via doAIMove
     //   (max 3), then surface ai_timeout.
-    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel);}catch(error){
+    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(error){
       console.error('engineGoNewGame fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
@@ -3234,7 +3264,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
       //   branch below). Just reschedule; doAIMove's own cap decides give-up.
       setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);
     }}
-    else{try{AndroidBridge.engineGo(fen,aiLevel);}catch(error){
+    else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(error){
       // v1.2.3 round-46 (PR53 CR#6): mirror the engineGoNewGame branch —
       //   both fallbacks failing means the engine never received the search
       //   command; silence left the user staring at a hung AI with no toast.
@@ -3269,8 +3299,8 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
 //   retry disarms the safety timer's guard and strands the game on the AI's
 //   turn. Same retry contract as the timed branches (round-55: no catch-side
 //   increment — doAIMove() owns the counter and the ai_timeout give-up).
-if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
-else{try{AndroidBridge.engineGo(fen,aiLevel);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
 }
 console.warn('_requestStockfishMove: engine not available, _engineReady=',_engineReady);
 showToast(T('engine_unavailable_hint'));
@@ -3280,9 +3310,71 @@ render();
 
 // Safety timeout timer ID for AI move — cancelled when bestmove arrives
 let _aiSafetyTimerId=null;
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): the round-85 `var`
+//   re-declaration of tablebase.js's _tbLoading flag is REMOVED — the
+//   single `let` binding in tablebase.js is shared across the concatenated
+//   single-script bundle at runtime; the level-7 auto-probe's writes below
+//   keep resolving to it, and per-file analysis flags only bare
+//   ASSIGNMENTS in this file as implicit globals (S2703) — those are old,
+//   untouched lines and stay unflagged; reads are never flagged.
 let _aiRetryCount=0;
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
+// v1.2.4 round-84 (R77 BUG-01/P0) + round-85 (PR #64 Major): request-identity
+//   invalidation with DEFERRED current-sync. Previously the ONLY event that
+//   changed request identity was doAIMove() itself (`_currentAiRequestId =
+//   ++_aiMoveRequestId`), so a bestmove computed for a previous game could
+//   still pass onBestMove's identity guard (`_aiMoveRequestId !==
+//   _currentAiRequestId`) after a new game, a PGN/FEN import, an engine
+//   crash-restart, entering review, or undo/redo — and be executed against
+//   the NEW position (BUG-01's stale-bestmove-across-games).
+//   Round-84 fixed the invalidation half: bumping ONLY the epoch counter
+//   (never touching _currentAiRequestId) makes every in-flight bestmove
+//   callback stale. Call sites: _resetGameUIState (new game / import /
+//   setup-commit), enterReview, undoMove, redoMove, onEngineRestarting,
+//   onEngineReady.
+//   Round-85 fixed the remaining hole: doAIMove() used to re-sync
+//   `_currentAiRequestId = ++_aiMoveRequestId` IMMEDIATELY — before the new
+//   search actually started. A bestmove from the PREVIOUS search that was
+//   delivered in the window between doAIMove's dispatch and the Java-side
+//   stopAndWaitForBestmove()/latch installation (or a natural completion of
+//   the old search racing the queued task) then passed the identity guard
+//   and executed on the NEW position — the round-84 epoch design alone
+//   could not distinguish it. Now doAIMove only bumps the epoch;
+//   `_currentAiRequestId` is re-synced ONLY by onEngineGoStarted() — the
+//   ack Java posts in engineGoInternal/engineGoTimed AFTER the stale search
+//   is stopped+drained (latch) and immediately BEFORE the new "position+go"
+//   is sent. Invariant: _currentAiRequestId == _aiMoveRequestId ONLY while
+//   the CURRENT search is actually running; any bestmove delivered outside
+//   that window fails the guard and is discarded. Mirrors the _ponderGen
+//   pattern used for ponder-progress callbacks.
+//   Round-85 review-2 (PR #64 Major) closed the LAST hole: the round-85 ack
+//   carried no identity, so a QUEUED task from game A that executed after
+//   the user switched to game B blindly re-synced to B's request id — then
+//   A's position+go was sent, and A's bestmove passed the guard and
+//   executed on B's position. The ack now carries the dispatch-time request
+//   id (JS passes it into engineGo/engineGoNewGame/engineGoTimed; Java
+//   posts onEngineGoStarted(<id>) after the drain) and JS re-syncs ONLY
+//   when the ack's id is STILL the current request — a superseded task's
+//   ack is ignored and its late bestmove fails the guard.
+function _invalidateAiRequest(reason){
+  _aiMoveRequestId++;
+  console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
+}
+// v1.2.4 round-85 (PR #64 Major) + round-85 review-2 (PR #64 Major): ack
+//   from Java (StockfishNative engineGoInternal/engineGoTimed) posted after
+//   the previous search has been stopped and drained and immediately before
+//   the NEW go command is sent, carrying the DISPATCH-TIME request id passed
+//   to the engineGo* bridge. This is the ONLY place _currentAiRequestId
+//   re-syncs with _aiMoveRequestId — and only when the ack still belongs to
+//   the CURRENT request. See the block comment above for the full
+//   invariant and why the sync must be deferred to this point instead of
+//   happening inside doAIMove().
+function onEngineGoStarted(requestId){
+  if(requestId===_aiMoveRequestId){
+    _currentAiRequestId=requestId;
+  }
+}
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
 if(gameState.currentTurn===playerColor)return;
@@ -3322,7 +3414,14 @@ const _aiSafetyTimer=setTimeout(()=>{
   }
 },360000);
 _aiSafetyTimerId=_aiSafetyTimer;
-_currentAiRequestId=++_aiMoveRequestId;
+// v1.2.4 round-85 (PR #64 Major): bump ONLY the epoch here — do NOT sync
+//   _currentAiRequestId yet. The sync happens in onEngineGoStarted(), the
+//   ack Java posts once the new search is actually starting (old search
+//   stopped+drained, go about to be sent). Syncing here would re-open the
+//   BUG-01 window: a stale bestmove delivered between this line and the
+//   Java-side drain would pass the identity guard and execute on the NEW
+//   position.
+_aiMoveRequestId++;
 setTimeout(()=>{
 // P0 FIX: Validate state freshness — game may have changed during 0ms delay
 if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAIThinking)return;
@@ -3339,7 +3438,9 @@ if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAITh
 //   the tablebase probe and fall through to Stockfish (which is always
 //   available once the engine is ready).
 if(aiLevel===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
-_tbLoading=true;
+// v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): bare cross-module
+//   assignment routed through tablebase.js's accessor.
+setTbLoading(true);
 // v1.2.3 round-68 (T5) → round-69 (CodeRabbit PR#57 Minor): claim the
 //   shared _tbLoading ownership token (see tablebase.js). round-68 pointed
 //   the token at gameState.board — NOT unique: a manual query still in
@@ -3347,7 +3448,7 @@ _tbLoading=true;
 //   lower THIS probe's flag (or vice versa). A fresh object per arm is
 //   unique by construction; each path lowers the flag only while it still
 //   owns the CURRENT token.
-const _tbOwnerToken={};_tbLoadingOwner=_tbOwnerToken;
+const _tbOwnerToken={};setTbLoadingOwner(_tbOwnerToken);
 _aiBarInfo='⏳ '+T('tb_querying');_updateAIThinkDisplay();render();
 // Save board reference BEFORE async call to prevent race condition
 // (gameState may change while tablebase query is in-flight)
@@ -3357,7 +3458,7 @@ probeTablebase(gameState).then(function(tbData){
 //   this probe still owns it — the token still being OURS proves no NEWER
 //   query re-armed the flag while this one was in flight (see tablebase.js
 //   for the ownership protocol).
-if(_tbLoadingOwner===_tbOwnerToken){_tbLoading=false;_tbLoadingOwner=null;}
+if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}
 _tbRetryCount=0;
 if(tbData){
 const tbMove=bestMoveFromTablebase(tbData);
@@ -3382,7 +3483,7 @@ return;
 // TB data arrived but no valid move — fall back to Stockfish
 _requestStockfishMove();
 }).catch(function(){
-if(_tbLoadingOwner===_tbOwnerToken){_tbLoading=false;_tbLoadingOwner=null;}
+if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}
 _tbRetryCount++;
 if(_tbRetryCount<=2){
 isAIThinking=false;_aiBarInfo='';doAIMove();

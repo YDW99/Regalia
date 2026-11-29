@@ -894,14 +894,20 @@ public class StockfishNative {
         } catch (Exception ignored) {}
     }
 
+    // v1.2.4 round-85 review-2 (PR #64 Major): engineGo/engineGoNewGame/
+    //   engineGoTimed now carry the JS-side request identity (_aiMoveRequestId
+    //   at dispatch time) so the onEngineGoStarted ack posted by the executor
+    //   task names the request it belongs to — JS only re-syncs
+    //   _currentAiRequestId for a task that is STILL the current request. See
+    //   the engineGoInternal comment below for the closed stale-ack window.
     @JavascriptInterface
-    public void engineGo(final String fen, final int level) {
-        engineGoInternal(fen, level, false);
+    public void engineGo(final String fen, final int level, final long requestId) {
+        engineGoInternal(fen, level, false, requestId);
     }
 
     @JavascriptInterface
-    public void engineGoNewGame(final String fen, final int level) {
-        engineGoInternal(fen, level, true);
+    public void engineGoNewGame(final String fen, final int level, final long requestId) {
+        engineGoInternal(fen, level, true, requestId);
     }
 
     /**
@@ -1100,7 +1106,8 @@ public class StockfishNative {
         //   flag is the real signal consumers check).
     }
 
-    private void engineGoInternal(final String fen, final int level, final boolean needNewGame) {
+    private void engineGoInternal(final String fen, final int level, final boolean needNewGame,
+                                  final long requestId) {
         // v1.0.2 FIX (audit): use safeExecute to catch RejectedExecutionException
         final long enqSeq = _cmdSeq.incrementAndGet(); // v1.2.3 round-44 (A3/A4)
         safeExecute(new Runnable() { // tag: engineGoInternal
@@ -1115,6 +1122,20 @@ public class StockfishNative {
                 synchronized (stateLock) {
                     currentState = STATE_GO;
                 }
+                // v1.2.4 round-85 review-2 (PR #64 Major): ack the JS request-identity
+                //   guard WITH the dispatch-time request id — posted AFTER the previous
+                //   search was stopped and drained (stopAndWaitForBestmove above) and
+                //   immediately BEFORE the new position+go is sent below. JS
+                //   (game-logic.js onEngineGoStarted) re-syncs
+                //   _currentAiRequestId ONLY when the ack's id still equals
+                //   _aiMoveRequestId — the round-85 ack carried no identity, so a
+                //   task from game A that executed after the user switched to
+                //   game B blindly re-synced to B's request id and A's bestmove
+                //   then passed onBestMove's identity guard and executed on B's
+                //   position (R77 BUG-01 stale-bestmove-across-games residual
+                //   window). A superseded task's ack is now ignored by JS and
+                //   its late bestmove fails the guard and is discarded.
+                postJsCallback("onEngineGoStarted(" + requestId + ")");
                 if (needNewGame) {
                     sendUciCommand("ucinewgame");
                     final CountDownLatch newGameLatch = new CountDownLatch(1);
@@ -1164,11 +1185,15 @@ public class StockfishNative {
      * @param btimeMs Black's remaining clock time in milliseconds
      * @param wincMs White's increment per move in milliseconds (Fischer only)
      * @param bincMs Black's increment per move in milliseconds (Fischer only)
+     * @param requestId JS-side AI request id at dispatch time — carried into the
+     *          onEngineGoStarted ack so JS can reject acks from superseded
+     *          queued tasks (round-85 review-2, PR #64 Major)
      */
     @JavascriptInterface
     public void engineGoTimed(final String fen, final int level, final boolean needNewGame,
                                final long wtimeMs, final long btimeMs,
-                               final long wincMs, final long bincMs) {
+                               final long wincMs, final long bincMs,
+                               final long requestId) {
         // v1.2.3 round-33 (PR52 v3 #4.1.2): capture the call timestamp BEFORE
         //   safeExecute so the queue wait is INCLUDED in setupElapsedMs. The
         //   previous code captured _callTimeMs inside the executor runnable,
@@ -1203,6 +1228,15 @@ public class StockfishNative {
                 synchronized (stateLock) {
                     currentState = STATE_GO;
                 }
+                // v1.2.4 round-85 review-2 (PR #64 Major): same identity-carrying
+                //   ack as engineGoInternal — JS's onEngineGoStarted(requestId)
+                //   re-syncs _currentAiRequestId HERE (old search drained, new go
+                //   about to be sent) ONLY when requestId is still the current
+                //   request, never inside doAIMove() and never for a superseded
+                //   queued task, so stale pre-drain bestmoves cannot pass the
+                //   identity guard. See game-logic.js's request-epoch block
+                //   comment for the full invariant.
+                postJsCallback("onEngineGoStarted(" + requestId + ")");
                 if (needNewGame) {
                     sendUciCommand("ucinewgame");
                     final CountDownLatch newGameLatch = new CountDownLatch(1);
@@ -2034,8 +2068,10 @@ public class StockfishNative {
         clearEngineThreadDeadFlag(); // v1.2.1: 引擎成功启动，清除前次死亡标记
         postJsCallback("onEngineReady()");
 
-        // Start the foreground service to keep the engine process alive
-        EngineService.start(context);
+        // Start the foreground service to keep the engine process alive.
+        // v1.2.4 round-85 (PR #64 review): register THIS instance as the
+        //   service owner — see EngineService.stop's ownership guard.
+        EngineService.start(context, this);
 
         // Notify JS with engine info
         notifyEngineInfo();
@@ -2106,20 +2142,40 @@ public class StockfishNative {
 
         if (!isProcessAlive()) {
             Log.e(TAG, "Engine process died immediately after starting from: " + binPath); // mobsf-ignore: android_logging
-            try {
-                int exitCode = engineProcess.exitValue();
-                Log.e(TAG, "Engine exit code: " + exitCode); // mobsf-ignore: android_logging
-                if (exitCode == 127) {
-                    Log.e(TAG, "Exit 127 = command not found or SELinux blocked execution");
-                } else if (exitCode == 126) {
-                    Log.e(TAG, "Exit 126 = permission denied (not executable or SELinux W^X)");
-                } else if (exitCode == 139) {
-                    Log.e(TAG, "Exit 139 = SIGSEGV (wrong ABI or corrupted binary)");
+            // v1.2.4 round-85 (SonarCloud S2259, PR #64): engineProcess is a
+            //   mutable field — a concurrent teardown (cleanupEngineResources /
+            //   shutdown on another thread) can null it between the
+            //   isProcessAlive() poll and this dereference, and the old bare
+            //   engineProcess.exitValue() then threw NPE. Capture the reference
+            //   once and null-guard the whole diagnostic/teardown block: a null
+            //   process logs and still returns false.
+            final Process failedProcess = engineProcess;
+            if (failedProcess == null) {
+                Log.e(TAG, "Engine process is null after start attempts — no exit code available"); // mobsf-ignore: android_logging
+            } else {
+                try {
+                    int exitCode = failedProcess.exitValue();
+                    Log.e(TAG, "Engine exit code: " + exitCode); // mobsf-ignore: android_logging
+                    if (exitCode == 127) {
+                        Log.e(TAG, "Exit 127 = command not found or SELinux blocked execution");
+                    } else if (exitCode == 126) {
+                        Log.e(TAG, "Exit 126 = permission denied (not executable or SELinux W^X)");
+                    } else if (exitCode == 139) {
+                        Log.e(TAG, "Exit 139 = SIGSEGV (wrong ABI or corrupted binary)");
+                    }
+                } catch (Throwable ignored) {
+                    // SonarCloud S108 (round-85 review-2): exitValue() throws
+                    //   when the process is already dead/reaped — the exit code
+                    //   is a best-effort diagnostic; the teardown below runs
+                    //   regardless of which sub-step observed the death.
                 }
-            } catch (Throwable ignored) {}
-            try { engineProcess.getInputStream().close(); } catch (Exception ignored) {}
-            try { engineProcess.getOutputStream().close(); } catch (Exception ignored) {}
-            try { engineProcess.getErrorStream().close(); } catch (Exception ignored) {}
+                // SonarCloud S108 (round-85 review-2): best-effort stream closes —
+                //   the process is being torn down and its streams may already
+                //   be dead; a failed close must not mask the teardown.
+                try { failedProcess.getInputStream().close(); } catch (Exception ignored) { /* best-effort close */ }
+                try { failedProcess.getOutputStream().close(); } catch (Exception ignored) { /* best-effort close */ }
+                try { failedProcess.getErrorStream().close(); } catch (Exception ignored) { /* best-effort close */ }
+            }
             engineProcess = null;
             return false;
         } // mobsf-ignore: android_logging
@@ -3424,7 +3480,11 @@ public class StockfishNative {
         initStarted = false;
         cachedWebViewRef.clear();
 
-        EngineService.stop(context);
+        // v1.2.4 round-85 (PR #64 review): ownership-guarded stop — when an
+        //   old activity's onDestroy races a newer engine instance that
+        //   already started the service, this instance's stop is skipped
+        //   instead of killing the new engine's foreground keep-alive.
+        EngineService.stop(context, this);
 
         // v18.6.0: Shut down the single-thread executor for UCI commands
         _engineExecutor.shutdownNow();
@@ -4067,11 +4127,19 @@ public class StockfishNative {
 
     @JavascriptInterface
     public void stopPonder() {
+        // v1.2.4 round-84 (R77 BUG-08/P2): snapshot the stop sequence BEFORE the
+        //   _isPondering guard. A startPonder task can still sit in the executor
+        //   queue (enqueued, not yet executed → _isPondering=false); with the
+        //   old order this early return skipped the _lastStopSeq snapshot, so
+        //   the queued startPonder never saw _lastStopSeq >= its enqueue seq
+        //   and started a ponder nobody asked to stop — burning CPU and
+        //   desynchronizing ponder state until the next player move.
+        //   Recording the snapshot first makes the queued startPonder skip
+        //   itself (see the _cmdSeq contract above compensateRacedStop); for
+        //   an already-idle engine a compensating "stop" is a UCI no-op.
+        _lastStopSeq = _cmdSeq.get();
         if (!_isPondering) return;
         Log.i(TAG, "Stopping ponder — opponent played unexpected move");
-        // v1.2.3 round-44 (A3/A4): snapshot the submission counter before the
-        //   direct "stop" below (same race as engineStop — see _cmdSeq).
-        _lastStopSeq = _cmdSeq.get();
         _isPondering = false;
         // v1.2.1 round-10 (review-D P2): set under _discardFlagLock — see
         //   stopAndWaitForBestmove for the rationale.
@@ -4323,15 +4391,21 @@ public class StockfishNative {
      * Flush any pending apply() writes to disk synchronously.
      * Call from onPause/onStop/onUserLeaveHint to ensure all queued writes
      * hit disk before the OS can kill the app.
+     *
+     * v1.2.4 round-84 (R77 ROB-11): returns the underlying commit() result so
+     *   the JS layer can distinguish a flushed write queue from a failed one
+     *   (previously the boolean was silently discarded, making every flush
+     *   "look" successful even when SharedPreferences reported failure).
      */
     @JavascriptInterface
-    public void persistentFlush() {
+    public boolean persistentFlush() {
         try {
             // An empty commit() forces SharedPreferences to flush its in-memory
             // write queue (any pending apply() calls) to disk before returning.
-            prefs.edit().commit();
+            return prefs.edit().commit();
         } catch (Throwable e) {
             Log.w(TAG, "persistentFlush failed", e);
+            return false;
         }
     }
 
@@ -4391,7 +4465,12 @@ public class StockfishNative {
 
     /**
      * Synchronously replace the eval cache through the shared atomic writer.
-     * Returns true only after the complete write, fsync and rename succeed.
+     * Returns true only after the complete write, fsync and rename succeed —
+     * v1.2.4 round-84 (R77 ROB-03/RED-01⑦): now literally true. AtomicFileStore
+     *   fsyncs the file data before the rename AND fsyncs the parent directory
+     *   after it (best-effort), so the durability this comment always promised
+     *   ("complete write, fsync and rename succeed") actually holds instead of
+     *   contradicting the implementation.
      *
      * v1.2.3 round-79 (ROB-03): 写入上限 —— 写前检查 UTF-8 字节数，超限拒绝
      *   （旧正式缓存保持原样）。JS 侧 2000-entry 上限之外的纵深防御。
@@ -4461,8 +4540,14 @@ public class StockfishNative {
     }
 
     @JavascriptInterface
-    public boolean renamePGNCache(String oldName, String newName) {
-        return _pgnCacheManager.rename(oldName, newName);
+    public String renamePGNCache(String oldName, String newName) {
+        // v1.2.4 round-84 (R77 BUG-10/FUNC-04): structured status —
+        //   "OK" | "PARTIAL" (renamed but tags lost) | "FAILED". The old
+        //   boolean collapsed PARTIAL into the same false as a total failure,
+        //   so JS could only show "rename failed" while the NEW name was
+        //   already on disk. The JS side (_pgnCacheRename in ui.js) matches
+        //   on the exact strings; treat anything else as failure.
+        return _pgnCacheManager.renameWithStatus(oldName, newName);
     }
 
     @JavascriptInterface
@@ -5066,6 +5151,12 @@ public class StockfishNative {
         _safPickerHelper.openPGNExportFilePicker(content);
     }
 
+    // v1.2.4 round-85 (SonarCloud S1192, PR #64): the JS failure-receipt
+    //   callback was duplicated at three openStatsPage failure sites — one
+    //   constant is the single point of change for the JS contract.
+    private static final String STATS_OPEN_FAILED_JS =
+            "if(typeof onStatsOpenFailed==='function')onStatsOpenFailed();";
+
     /**
      * v1.0.2 NEW FEATURE: Open the stats page (📊统计) in a new fullscreen WebView activity.
      * The payload contains {pgn, evals, playerColor, lang} — StatsActivity reads it
@@ -5082,18 +5173,37 @@ public class StockfishNative {
             Activity activity = activityRef.get();
             if (activity == null) {
                 Log.w(TAG, "openStatsPage: no valid Activity reference");
-                postJsCallback("if(typeof showToast==='function')showToast('Activity unavailable')");
+                // v1.2.4 round-84 (R77 FUNC-02/BUG-04): route failures through
+                //   the JS receipt so the web layer can run its clipboard
+                //   fallback (bilingual toast + PGN copy) instead of a bare
+                //   English-only Java toast with no data recovery path.
+                postJsCallback(STATS_OPEN_FAILED_JS);
                 return;
             }
             // Pass the payload as an Intent extra so StatsActivity can inject it
             // into its own WebView without needing a reference to this engine instance.
             android.content.Intent intent = new android.content.Intent(activity, com.Regalia.StatsActivity.class);
             intent.putExtra("statsPayload", payload);
-            activity.startActivity(intent);
-            Log.i(TAG, "Stats page opened");
+            // v1.2.4 round-84 (R77 BUG-11/P2): startActivity must run on the UI
+            //   thread — StockfishNative bridge methods are invoked on the
+            //   WebView's JavaBridge background thread, and an off-UI-thread
+            //   startActivity can throw or misbehave depending on ROM.
+            final Activity uiActivity = activity;
+            uiActivity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        uiActivity.startActivity(intent);
+                        Log.i(TAG, "Stats page opened");
+                    } catch (Throwable t) {
+                        Log.e(TAG, "openStatsPage failed on UI thread", t);
+                        postJsCallback(STATS_OPEN_FAILED_JS);
+                    }
+                }
+            });
         } catch (Throwable e) {
             Log.e(TAG, "openStatsPage failed", e);
-            postJsCallback("if(typeof showToast==='function')showToast('Stats unavailable')");
+            postJsCallback(STATS_OPEN_FAILED_JS);
         }
     }
 

@@ -72,7 +72,7 @@ const bg = read('build.gradle');
 ok('G1a requiredVersionKeys present', bg.includes("requiredVersionKeys"));
 ok('G1b missing/blank key treated as fallback',
    /usingFallbackVersion\s*=\s*requiredVersionKeys\.any/.test(bg));
-ok('G1c versionCode/Name derivation untouched (10203 contract)',
+ok('G1c versionCode/Name derivation untouched (10204 contract)',
    bg.includes('Math.max(versionBuild, versionMajor * 10000 + versionMinor * 100 + versionPatch)'));
 
 // G2 — game-logic.js AI retry
@@ -101,7 +101,17 @@ ok('G4a notification uses per-batch completed count (_reviewAnalyzeStep)',
 ok('G4b cache size no longer feeds the progress notification',
    !/analyzing_progress'\)\+'\('\+\s*_bgCached/.test(ab));
 ok('G4c openStatsPage re-checks payload after annotation drop',
-   /visualAnnotationsTruncated:true\}\);[\s\S]{0,700}?payload\.length>900\*1024[\s\S]{0,400}?safeCopyToClipboard\(pgn/.test(ab));
+   // v1.2.4 round-85 (PR #64 review): anchor migrated again — the budget is
+   //   now measured in the ACTUAL Parcel encoding (UTF-16, 2 bytes/code
+   //   unit — _parcelStringBytes) with a 16KB headroom below the 900KB
+   //   figure, replacing round-84's UTF-8 measurement that over-blocked
+   //   legitimate CJK payloads (~400k chars ≈ 800KB on the Parcel but
+   //   ~1.2MB as UTF-8). Assertion intent unchanged: after the annotation
+   //   drop the payload is re-measured and an over-budget payload still
+   //   falls back to clipboard.
+   /visualAnnotationsTruncated:true\}\);[\s\S]{0,1100}?_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES[\s\S]{0,600}?safeCopyToClipboard\(pgn/.test(ab)
+   && /function _parcelStringBytes\(/.test(ab)
+   && /16\+2\*s\.length/.test(ab));
 
 // G5 — stats.html
 const st = read('src/main/assets/stats.html');
@@ -407,8 +417,8 @@ ok('V3-40b engine identity live-doc sweep (BUILDING live guide digest+size, rele
      const building = read('BUILDING.md');
      const rh = read('.github/workflows/release-helper.yml');
      const pv = read('PRIVACY.md');
-     const men = read('Manual/Regalia-v1.2.3-manual-en.html');
-     const mzh = read('Manual/Regalia-v1.2.3-manual-zh.html');
+     const men = read('Manual/Regalia-v1.2.4-manual-en.html');
+     const mzh = read('Manual/Regalia-v1.2.4-manual-zh.html');
      const rm = read('README.md');
      if (!sn || !building || !rh || !pv || !men || !mzh || !rm) return false;
      const jdm = sn.match(/EXPECTED_ENGINE_SHA256 =\s*\n?\s*"([0-9a-f]{64})"/);
@@ -417,9 +427,9 @@ ok('V3-40b engine identity live-doc sweep (BUILDING live guide digest+size, rele
      const jd = jdm[1];
      const jsz = Number(jszm[1].replace(/_/g, ''));
      // (a) live build guide section
-     const g0 = building.indexOf('# Building Regalia v1.2.3 from source');
+     const g0 = building.indexOf('# Building Regalia v1.2.4 from source');
      if (g0 < 0) return false;
-     const gm = building.slice(g0).match(/^## (?:v1\.2\.3 )?[Rr]ound/m);
+     const gm = building.slice(g0).match(/^## (?:v1\.2\.[34] )?[Rr]ound/m);
      const guide = gm ? building.slice(g0, building.indexOf(gm[0], g0)) : building.slice(g0);
      if (!guide.includes(jd)) return false;
      const gsz = guide.match(/# (\d{9})/);
@@ -756,9 +766,17 @@ ok('V3-49 tablebase query callbacks ownership-gated (_tbLoadingOwner fresh-objec
      if ((tb.match(new RegExp(gatedLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length !== 2) return false;
      if (!/if\(gameState\.board===_boardAtQuery\)\{\nif\(d\)\{const bm=bestMoveFromTablebase\(d\);if\(bm\)\{autoSelectTablebaseMove\(bm\.uci\);\}\}\n\}/.test(tb)) return false;
      if (/probeTablebase\(gameState\)\.then\(function\(d\)\{\n_tbLoading=false;/.test(tb)) return false;
-     if (!/const _tbOwnerToken=\{\};_tbLoadingOwner=_tbOwnerToken;\n/.test(gl)) return false;
-     const aiLower = "if(_tbLoadingOwner===_tbOwnerToken){_tbLoading=false;_tbLoadingOwner=null;}";
+     // v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): game-logic's
+     //   cross-module writes are routed through tablebase.js's accessors —
+     //   the pinned forms follow (semantics unchanged: fresh-token claim at
+     //   the arm site, only-if-owning lowering on both async arms; the AI
+     //   entry re-arms via setTbLoading(true) + setTbLoadingOwner(token)).
+     if (!/const _tbOwnerToken=\{\};setTbLoadingOwner\(_tbOwnerToken\);\n/.test(gl)) return false;
+     const aiLower = "if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}";
      if ((gl.match(new RegExp(aiLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length !== 2) return false;
+     if (!/setTbLoading\(true\);/.test(gl)) return false;
+     if (!/function setTbLoading\(v\)\{_tbLoading=v;\}/.test(tb)) return false;
+     if (!/function setTbLoadingOwner\(v\)\{_tbLoadingOwner=v;\}/.test(tb)) return false;
      if (/\}\)\.catch\(function\(\)\{\n_tbLoading=false;\n_tbRetryCount\+\+/.test(gl)) return false;
      // round-69: the board-reference token regression form is pinned gone
      if (tb.includes('_tbLoadingBoard') || gl.includes('_tbLoadingBoard')) return false;

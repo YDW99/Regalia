@@ -60,12 +60,14 @@ public class PermissionHelper {
     //   overlap caused no functional bug because (a) requestPermissions and
     //   startActivityForResult dispatch through different Activity callbacks
     //   (onRequestPermissionsResult vs onActivityResult), and (b) MainActivity
-    //   has no onRequestPermissionsResult handler — the permission dialog
-    //   result is silently dropped. However, the overlap was confusing for
-    //   maintenance. Migrated to a disjoint 3000-range so the two code spaces
-    //   are visually distinct and never share a numeric value.
-    private static final int REQUEST_CODE_STORAGE_PERMISSION = 3001;
-    private static final int REQUEST_CODE_NOTIFICATION_PERMISSION = 3002;
+    //   had no onRequestPermissionsResult handler — the permission dialog
+    //   result was silently dropped (fixed in v1.2.4 round-84 / R77 FUNC-01:
+    //   MainActivity now routes these codes to the JS layer). The disjoint
+    //   3000-range is kept so the two code spaces stay visually distinct.
+    // v1.2.4 round-84 (FUNC-01): package-visible so MainActivity's handler can
+    //   match exactly these two codes without magic-number duplication.
+    static final int REQUEST_CODE_STORAGE_PERMISSION = 3001;
+    static final int REQUEST_CODE_NOTIFICATION_PERMISSION = 3002;
 
     private final Context context;
     private final WeakReference<Activity> activityRef;
@@ -80,11 +82,30 @@ public class PermissionHelper {
      * Android 13+: 无需运行时存储权限，SAF 处理所有文件访问。
      * Android 10-12: scoped storage 下应用私有目录无需权限，但 File API 访问公共目录需 READ_EXTERNAL_STORAGE。
      * Android 6-9: 需要 WRITE_EXTERNAL_STORAGE。
+     *
+     * v1.2.4 round-84 (R77 ROB-14/FUNC-05): 私有外部目录免权限优先。本应用所有
+     *   真实文件写入都落在应用私有外部目录（getExternalFilesDir —— 任意 API
+     *   级别都无需运行时权限，见 FileIoHelper 的路径表），读取一律走 SAF；
+     *   旧的 READ/WRITE_EXTERNAL_STORAGE 检查只对“公共目录 File API 直写”有意义，
+     *   而本应用从不执行该操作。私有目录可用即返回 true，不再向调用方虚报
+     *   “无权限”并诱发不必要的权限弹窗（R77 指控点）。私有目录不可用（外部
+     *   存储被移除等）时回落到旧权限检查结果，仅作诊断信号。
      */
     public boolean hasStoragePermission() {
         if (Build.VERSION.SDK_INT >= 33) {
             // Android 13+: 无需运行时存储权限——SAF 处理一切
             return true;
+        }
+        // v1.2.4 round-84 (ROB-14): app-private external dir needs NO runtime
+        //   permission on ANY API level — its availability means every real
+        //   save/load path in this app works.
+        try {
+            java.io.File privateDir = context.getExternalFilesDir(null);
+            if (privateDir != null) {
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "getExternalFilesDir probe failed", t); // mobsf-ignore: android_logging
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // Android 10-12: READ_EXTERNAL_STORAGE 对 File API 仍有效

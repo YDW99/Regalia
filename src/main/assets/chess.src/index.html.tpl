@@ -40,7 +40,7 @@
      'none' now also covers workers. stats.html keeps its own worker-src blob:
      for its inline heatmap worker — separate file, separate policy. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; connect-src https://tablebase.lichess.ovh; img-src data: blob:; base-uri 'self'; form-action 'none'; object-src 'none'">
-<title>Regalia v1.2.3</title>
+<title>Regalia v1.2.4</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 /* v1.0.8 PHASE 22: Light/Dark theme system following Material Design

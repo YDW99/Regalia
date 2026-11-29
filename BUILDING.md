@@ -1,7 +1,55 @@
-# Regalia v1.2.3 — Build Instructions
+# Regalia v1.2.4 — Build Instructions
 
-> Build guide for the Regalia Android chess app (versionCode=10203, versionName="1.2.3").
+> Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
+
+## v1.2.4 build notes (2026-11-29) — version bump + documentation sync
+
+- **Version bumped v1.2.3 → v1.2.4**: `version.properties`
+  VERSION_PATCH 3→4, VERSION_BUILD 123→124; effective versionCode
+  `max(124, 10204)` = **10204** (monotonic over the published 10203).
+  `build.gradle` fallback defaults raised to 1.2.4/124 in lockstep
+  (round-48 SEC-1 policy). Java `VERSION` / `ENGINE_VERSION` constants
+  derive from `BuildConfig.VERSION_NAME` and follow automatically;
+  `app_name` is injected via `resValue`. Hardcoded JS version strings
+  updated: `game-logic.js` loading_title, `index.html.tpl` <title>,
+  `ui.js` (render-error page, About dialog, header badge).
+- **`gradlew` executable bit restored**: Git index mode 100644 → 100755
+  (the unzip upload channel had dropped it; required by the v11/v13
+  source gates and by `./gradlew` invocation on a fresh checkout).
+  Round-85 note (PR #64 review): the mode only becomes real once the
+  change is COMMITTED — after applying the round-85 patch (whose zip entry
+  carries 0755 so the working tree is executable), stage it with
+  `git add gradlew` (or `git update-index --chmod=+x gradlew`) and commit,
+  so `git ls-files -s gradlew` reports `100755` and the gates' gradlew-mode
+  check goes green.
+- **Docs synchronized**: README.md (directory tree, Version section,
+  manual links), NOTICE (AtomicFileStore.java explicitly listed under
+  GPL v3), LICENSES/README.md (config ledger listed),
+  .github/README.license (dependabot.yml coverage), bilingual HTML
+  manuals renamed to `Regalia-v1.2.4-manual-{zh,en}.html` with a v1.2.4
+  changelog entry and newest-first ordering fixes, per-directory
+  license ledgers, worklog.md and PATCH-NOTES.md.
+- **No engine / dependency / SDK / NDK / ABI / permission changes.**
+  Engine identity remains Stockfish 19 arm64-universal,
+  100,695,968 bytes, SHA-256
+  `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`
+  (see round-65 notes below). `chess.html` rebuilt byte-deterministically
+  from the version-bumped modules — current build (round-85 review-3):
+  **1,531,992 bytes; 24,902 LF lines**; SHA-256
+  `46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a`.
+  Two consecutive `python3 build-chess.py` runs produce byte-identical
+  output. Historical sizes of this file: 1,500,928 bytes / 24,402 LF lines
+  was the round-81-era record; 1,516,375 bytes / 24,645 LF lines was the
+  round-84 build; 1,525,449 bytes / 24,785 LF lines was the round-85 build;
+  1,530,341 bytes / 24,873 LF lines was the round-85 review-2 build
+  (round-85 review-3 SonarCloud/CodeRabbit fixes grew the bundle by
+  1,651 bytes / 29 lines). Rebuild locally with the documented step:
+  `python3 build-chess.py` (see "Rebuilding chess.html" above/round-65
+  notes for the deterministic-build contract).
+- Release APK rebuilt and re-signed with the existing release key
+  (certificate SHA-256 `45bc6d36…05a8d8bc` unchanged — in-place upgrade
+  from v1.2.3 works); v1+v2+v3 signatures.
 
 ## Round-65 build notes (2026-11-21) — ENGINE UPGRADE sf_18 → sf_19
 
@@ -917,7 +965,7 @@
     not source-code issues. The SonarCloud CRITICAL findings
     (cognitive complexity + `|0`) ARE addressed in this round.
 
-# Building Regalia v1.2.3 from source
+# Building Regalia v1.2.4 from source
 
 <!-- AI-GEN: AI assisted
      This document was AI-assisted and has been reviewed for AGPL v3 compliance. -->
@@ -1037,19 +1085,20 @@ installs alongside the release build on the same device.
   ```
   VERSION_MAJOR=1
   VERSION_MINOR=2
-  VERSION_PATCH=3
-  VERSION_BUILD=123
+  VERSION_PATCH=4
+  VERSION_BUILD=124
   ```
   It contains no secrets, which is why it is intentionally NOT listed in
   `.gitignore`. `build.gradle` reads the project-root file first, then
   falls back to `../version.properties` (one level above the project
   dir); a RELEASE build fails fast with a GradleException when neither
-  exists (round-56) — debug builds fall back to 1.2.3/123 with a loud
-  "USING FALLBACK VERSION" warning (round-48, SEC-1). Do not ship a
+  exists (round-56) — debug builds fall back to 1.2.4/124 with a loud
+  "USING FALLBACK VERSION" warning (round-48, SEC-1; defaults raised to
+  the current release with each version bump). Do not ship a
   fallback build; restore version.properties.
   Since v1.2.3 round-44 (F11) the effective versionCode is
   `max(VERSION_BUILD, VERSION_MAJOR*10000 + VERSION_MINOR*100 + VERSION_PATCH)`
-  — for v1.2.3 that is `max(123, 10203)` = **10203**, so versionCode can never
+  — for v1.2.4 that is `max(124, 10204)` = **10204**, so versionCode can never
   regress even if VERSION_BUILD is reset.
 - Configure `../keystore.properties` (one level above the project dir) for
   release signing, or use environment variables `RELEASE_KEYSTORE_PATH` /

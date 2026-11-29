@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Regalia
+#
+# AI-GEN: AI assisted
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 """Create or verify the engine-free Round-77 source archive.
 
 The archive is compared against the complete expected payload, not a small
@@ -21,10 +39,30 @@ from archive_scan import ArchiveLimits, Budget, safe_member_name, scan_archive
 
 # v1.2.3 round-81: delivery prefix follows the current round; the pack/verify
 #   contract (A12) requires a single-round root prefix on the final source ZIP.
-PREFIX = "Regalia-v1.2.3-round81/"
+# v1.2.4 round-83: delivery prefix follows the current round
+#   (previous: "Regalia-v1.2.3-round81/").
+# v1.2.4 round-84: delivery prefix follows the current round
+#   (v1.2.4 round-83 pin: "Regalia-v1.2.4-round83/").
+# v1.2.4 round-85: delivery prefix follows the current round
+#   (v1.2.4 round-84 pin: "Regalia-v1.2.4-round84/").
+PREFIX = "Regalia-v1.2.4-round85/"
 ENGINE_SHA256 = "ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8"
 KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522ccc"
-BUNDLE_SHA256 = "ff7036920da6e33f7502464dfd5372f5500f8408f1c499d8279913560ae01cf2"
+# v1.2.4 round-83: bundle pin follows the version-bumped chess.html
+#   (v1.2.3 round-80/81/82 pin: ff7036920da6e33f7502464dfd5372f5500f8408f1c499d8279913560ae01cf2).
+# v1.2.4 round-84: bundle pin follows the round-84 rebuilt chess.html
+#   (v1.2.4 round-83 pin: c14fc0065d942e5bf87348eceab3d3ff5976d62fef75e07ef783ba1bbb5db26c).
+# v1.2.4 round-85: bundle pin follows the round-85-review-2 rebuilt chess.html
+#   (v1.2.4 round-84 pin: 7263c6a1d3204b343c409d7799ed5839e115c2be8b719ae630a6e88886304c6c;
+#    the interim round-85 build
+#    041acb744cd3a1ad31283b8148d91180b44cfdd459188522978746ec64511f98 was
+#    never pinned — CodeRabbit PR #64 review-2 flagged the stale pin, which
+#    would have failed "source bundle hash mismatch" on the round-85 zip).
+# v1.2.4 round-85 review-3: bundle pin follows the round-85-review-3 rebuilt
+#   chess.html (review-2 pin: ba568b36ea9cfedb444576ca09ad366253cedb87f626
+# 5f117db87c3cbd402819; the interim round-85 build 041acb74… and the round-84
+#   build 7263c6a1… remain documented in PATCH-NOTES.md / BUILDING.md).
+BUNDLE_SHA256 = "46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

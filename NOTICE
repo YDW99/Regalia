@@ -51,6 +51,13 @@ GPL v3 (DroidFish-derived or Stockfish):
       Original code with DroidFish-derived patterns.
   - src/main/java/com/Regalia/PgnCacheManager.java
       PGN cache CRUD operations. Derived from DroidFish cache patterns.
+  - src/main/java/com/Regalia/AtomicFileStore.java
+      Shared atomic UTF-8 file writer (unique same-directory temp file,
+      write/flush/fsync/Os.rename). Project-original code, classified
+      GPL v3 to match its GPL v3 persistence callers (StockfishNative,
+      PgnCacheManager) — same rationale as StatsActivity. Added in
+      v1.2.3 round-77; explicitly listed here since v1.2.4 (previously
+      only covered by the catch-all clause).
   - src/main/java/com/Regalia/EngineHealthMonitor.java
       Heartbeat monitoring, zombie detection, auto-recovery backoff.
       Derived from DroidFish engine health patterns.

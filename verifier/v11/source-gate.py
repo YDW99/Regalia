@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Regalia
+#
+# AI-GEN: AI assisted
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 """Round-72 source gate with an independent pre-round-71 comparison baseline."""
 from __future__ import annotations
 
@@ -213,6 +231,19 @@ def base_text(base: str, rel: str) -> str:
     return subprocess.check_output(["git", "show", f"{base}:{rel}"], cwd=ROOT).decode("utf-8")
 
 
+def v124_bump_normalize(effective: str) -> str:
+    """v1.2.4 round-83: the ONLY sanctioned effective-form difference against
+    the fixed base is the release version bump itself — the two fallback
+    literals (VERSION_PATCH ?: "4", VERSION_BUILD ?: "124") and the fallback
+    warning string. Mapping exactly these three edits back to their base
+    forms keeps every dependency, task and other configuration line guarded;
+    any other effective change still fails the comparison."""
+    return (effective
+            .replace('?: "4").toInteger()', '?: "3").toInteger()')
+            .replace('?: "124").toInteger()', '?: "123").toInteger()')
+            .replace('USING FALLBACK VERSION 1.2.4', 'USING FALLBACK VERSION 1.2.3'))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default=os.environ.get("REGALIA_R71_BASE", DEFAULT_BASE),
@@ -239,7 +270,7 @@ def main() -> None:
     byte_files = ("settings.gradle", "gradle/wrapper/gradle-wrapper.properties")
     check("unchanged build dependencies and configuration",
           all(text(rel) == base_text(base, rel) for rel in byte_files)
-          and effective_gradle_script(text("build.gradle")) == effective_gradle_script(base_text(base, "build.gradle"))
+          and v124_bump_normalize(effective_gradle_script(text("build.gradle"))) == effective_gradle_script(base_text(base, "build.gradle"))
           and effective_properties(text("gradle.properties")) == effective_properties(base_text(base, "gradle.properties")))
     build = text("build.gradle")
     check("SDK/NDK contract", all(s in build for s in ('compileSdk 35', 'minSdk 23', 'targetSdk 35', 'ndkVersion "27.2.12479018"')))
@@ -247,7 +278,8 @@ def main() -> None:
     components = {k: int(v) for k, v in re.findall(r"(?m)^(VERSION_(?:MAJOR|MINOR|PATCH|BUILD))=(\d+)$", version)}
     computed_code = max(components.get("VERSION_BUILD", 0), components.get("VERSION_MAJOR", 0) * 10000 + components.get("VERSION_MINOR", 0) * 100 + components.get("VERSION_PATCH", 0))
     version_name = f"{components.get('VERSION_MAJOR')}.{components.get('VERSION_MINOR')}.{components.get('VERSION_PATCH')}"
-    check("version contract", computed_code == 10203 and version_name == "1.2.3")
+    # v1.2.4 round-83: release pin follows the current version (10203/1.2.3 -> 10204/1.2.4).
+    check("version contract", computed_code == 10204 and version_name == "1.2.4")
     check("arm64-only ABI", build.count("abiFilters 'arm64-v8a'") == 1 and "armeabi-v7a" not in re.sub(r"//.*", "", build))
     check("permissions unchanged from fixed base",
           manifest_permissions(text("src/main/AndroidManifest.xml"))
@@ -294,6 +326,18 @@ def main() -> None:
         "src/main/java/com/Regalia/AtomicFileStore.java", "src/main/java/com/Regalia/PgnCacheManager.java",
         "src/main/java/com/Regalia/EngineSettingsHelper.java", "src/main/java/com/Regalia/FileIoHelper.java",
         "src/main/java/com/Regalia/TlsSecurityHelper.java", "src/main/java/com/Regalia/ChessApp.java",
+        # v1.2.4 round-83: version-header comment bumps only (no behavior change).
+        "src/main/java/com/Regalia/MainActivity.java",
+        "src/main/java/com/Regalia/ChessWebViewClient.java",
+        # v1.2.4 round-84 (R77 residual-fix round): BUG-08/11/12/13,
+        #   ROB-09/14, RED-02 fixes — thread contracts, JNI containment,
+        #   UCI whitelist narrowing, dead-validator removal, private-dir
+        #   permission semantics (see the aligned v13 gate for the full map).
+        "src/main/java/com/Regalia/StabilizationHelper.java",
+        "src/main/java/com/Regalia/EngineProcessManager.java",
+        "src/main/java/com/Regalia/SafPickerHelper.java",
+        "src/main/java/com/Regalia/JsBridgeGateway.java",
+        "src/main/java/com/Regalia/PermissionHelper.java",
     }
     check("Java changes are an allowed subset, not an exact working-tree set", (java_diff | java_untracked) <= allowed_java)
 
@@ -317,6 +361,29 @@ def main() -> None:
         "src/main/java/com/Regalia/ChessApp.java", "src/main/java/com/Regalia/EngineSettingsHelper.java",
         "src/main/java/com/Regalia/FileIoHelper.java", "src/main/java/com/Regalia/TlsSecurityHelper.java",
         "PATCH-NOTES.md", "assets/README.license",
+        # v1.2.4 round-83: version bump + documentation sync — the reviewed
+        #   v1.2.4 change set joins the allowed boundary (version single source
+        #   of truth, root docs, JS version strings, Java version headers,
+        #   renamed manuals, v3 sentinel anchor migration).
+        "version.properties", "README.md", "BUILDING.md", "PRIVACY.md",
+        "NOTICE", "LICENSES/README.md",
+        "src/main/assets/chess.src/game-logic.js", "src/main/assets/chess.src/index.html.tpl",
+        "src/main/java/com/Regalia/MainActivity.java", "src/main/java/com/Regalia/ChessWebViewClient.java",
+        "Manual/Regalia-v1.2.4-manual-en.html", "Manual/Regalia-v1.2.4-manual-zh.html",
+        "verifier/v3/round54-pr56-triage.js",
+        # v1.2.4 round-84 (R77 residual-fix round): the BUG-01/02/03/04/09,
+        #   ROB-08/BUG-06/10, FUNC-02/03/04 JS-side fixes and the five
+        #   round-84 Java files join the allowed boundary (aligned with v13).
+        "src/main/assets/chess.src/ui-interactions.js", "src/main/assets/chess.src/tablebase.js",
+        "src/main/assets/chess.src/ui-gameflow.js",
+        # v1.2.4 round-85 (PR #64 review): StatsActivity's import-generation
+        #   guard required one stats.html line — the paste-import handler
+        #   now calls the statsCancelPendingImports bridge method so a late
+        #   file-read callback cannot overwrite freshly pasted content.
+        "src/main/assets/stats.html",
+        "src/main/java/com/Regalia/StabilizationHelper.java", "src/main/java/com/Regalia/EngineProcessManager.java",
+        "src/main/java/com/Regalia/SafPickerHelper.java", "src/main/java/com/Regalia/JsBridgeGateway.java",
+        "src/main/java/com/Regalia/PermissionHelper.java",
     }
     allowed_prefixes = ("verifier/v11/", "verifier/runs/round72", "verifier/runs/recovery-round72", "verifier/runs/v11-", "verifier/runs/2026",
                         # v1.2.3 round-81: every verifier version is a living tool;

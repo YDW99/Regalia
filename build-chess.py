@@ -173,6 +173,15 @@ def main():
 
     # Write to a unique same-directory temporary file, then atomically replace
     #   the output. Concurrent builders never share or clean up each other's file.
+    # v1.2.4 round-84 (R77 PERF-03): the temporary file is created by
+    #   tempfile.mkstemp with mode 0600 — after os.replace the delivered
+    #   chess.html inherited that restrictive mode (0644 was only obtained
+    #   via umask luck on the caller's shell). Normalize to 0644 explicitly,
+    #   and fsync the OUTPUT DIRECTORY after the rename so the rename itself
+    #   is crash-durable (same contract as AtomicFileStore's directory fsync
+    #   on the Java side — the data was fsynced, but the directory entry
+    #   pointing at it was not). Both are best-effort-hardened: failures log
+    #   to stderr and never mask a successful build.
     tmp_out = None
     try:
         fd, tmp_out = tempfile.mkstemp(
@@ -182,8 +191,25 @@ def main():
             f.write(result)
             f.flush()
             os.fsync(f.fileno())
+        # v1.2.4 round-85 (PR #64 review): chmod is strictly best-effort — a
+        #   filesystem may allow write+replace but reject chmod; per the block
+        #   comment above, such a failure must log a warning and never mask an
+        #   otherwise successful build (the old path let it reach the outer
+        #   OSError handler and sys.exit(1)).
+        try:
+            os.chmod(tmp_out, 0o644)
+        except OSError as e:
+            print(f"WARNING: chmod 0644 on temporary output failed (non-fatal): {e}", file=sys.stderr)
         os.replace(tmp_out, OUT)
         tmp_out = None
+        try:
+            dir_fd = os.open(os.path.dirname(OUT) or '.', os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError as e:
+            print(f"WARNING: output-directory fsync failed (non-fatal): {e}", file=sys.stderr)
     except OSError as e:
         print(f"ERROR: cannot write output {OUT}: {e}", file=sys.stderr)
         sys.exit(1)

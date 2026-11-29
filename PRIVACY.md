@@ -1,5 +1,23 @@
 # Privacy Policy — Regalia
 
+## v1.2.4 changes (2026-11-29)
+
+**No new permissions, no new network endpoints, no new data collection.**
+v1.2.4 is a version-bump + documentation-sync release on top of v1.2.3
+round-82: version strings updated across the app and docs, bilingual
+HTML manuals refreshed (newest-first changelog, diagrams matched to the
+current UI), README directory tree corrected, NOTICE/README.license
+ledgers completed (AtomicFileStore.java GPL v3 listing, dependabot.yml
+coverage), `gradlew` executable bit restored. The eight Manifest
+permissions are byte-identical to the v1.2.3 baseline; the only network
+access remains the optional, certificate-pinned Lichess tablebase probe
+(see Network Access below for BOTH trigger paths: the explicit manual
+query button, and the automatic AI-level-7 endgame probe that sends the
+current position's FEN when 7 or fewer pieces remain and the position is
+not already in the local tablebase cache — a cache hit makes no network
+request; round-85 documents this auto-probe accurately). No
+privacy-relevant behavior changed.
+
 ## Round-56 changes (2026-10-05)
 
 **No new permissions, no new network endpoints, no new data collection.**
@@ -13,11 +31,15 @@ robustness, dead-code removal, documentation). Privacy-relevant notes:
   a statistics-page payload exceeds the Binder transfer budget (the PGN
   text is copied so nothing is lost). Clipboard content never leaves the
   device and is never read in the background.
-- **Tablebase FEN (unchanged, restated):** the only network access
-  remains the optional Lichess tablebase probe
-  (`tablebase.lichess.ovh`, certificate-pinned); on explicit user request
-  it sends only the queried board position (FEN string) — no account, no
-  identifiers, no game metadata. See Network Access below.
+- **Tablebase FEN (unchanged, restated; round-85 accuracy note):** the
+  only network access remains the optional Lichess tablebase probe
+  (`tablebase.lichess.ovh`, certificate-pinned). It is triggered in TWO
+  ways: (a) the explicit user request (the tablebase query button), and
+  (b) automatically before an AI move when the AI difficulty level is 7,
+  the position has 7 or fewer pieces and the position is NOT already in
+  the local tablebase cache (a cache hit makes no network request). In
+  both paths only the board position (FEN string) is sent — no account,
+  no identifiers, no game metadata. See Network Access below.
 - Settings-file reads are now capped at 1 MB with an explicit
   `too_large` error (robustness; the file browser's path gates are
   unchanged from round-54).
@@ -558,7 +580,7 @@ v1.0.4). All other features remain fully offline.
 -->
 # Privacy Policy — Regalia
 
-Regalia is a fully offline chess application. This policy applies to the Regalia Android application (current version: **v1.2.3**, versionCode 123).
+Regalia is a fully offline chess application. This policy applies to the Regalia Android application (current version: **v1.2.4**, versionCode 10204).
 
 ## Data Collection
 
@@ -573,7 +595,7 @@ Regalia is a fully offline chess application. This policy applies to the Regalia
 
 Regalia's core features work entirely offline. The only network-dependent features are:
 
-- **Syzygy Endgame Tablebase**: Queries the public Lichess Tablebase API (`tablebase.lichess.ovh`) for positions with 7 or fewer pieces. This is optional and automatically disabled when offline. No personal data is sent in these queries — only chess position data (FEN
+- **Syzygy Endgame Tablebase**: Queries the public Lichess Tablebase API (`tablebase.lichess.ovh`) for positions with 7 or fewer pieces. This is optional and automatically disabled when offline. Two trigger paths (v1.2.4 round-85, PR #64 review): (a) the explicit tablebase query button — sent only on user request; (b) the automatic endgame probe that runs before an AI move when the AI difficulty level is 7, the position has 7 or fewer pieces and the position is not already in the local tablebase cache — this path sends the current position's FEN without a separate user action (a cache hit makes no network request; entering the endgame with level 7 effectively opts into it). No personal data is sent in these queries — only chess position data (FEN
   strings). All network traffic is forced over HTTPS by
   `network_security_config.xml` (cleartext traffic blocked entirely;
   `usesCleartextTraffic="false"` covers API 23), and the tablebase domain

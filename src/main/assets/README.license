@@ -1,3 +1,16 @@
+v1.2.4 (2026.11.29): chess.html rebuilt from the version-bumped modules (24,403 lines / 1,500,928 bytes).
+  - Version: versionCode=10204, versionName="1.2.4".
+  - chess.html (AGPL v3 combined work): rebuilt byte-deterministically by
+    build-chess.py from the chess.src modules carrying only the v1.2.4
+    version-string bumps (see the chess.src ledger). 1,500,928 bytes
+    (size unchanged — the "3"->"4" substitutions are length-preserving);
+    two consecutive builds byte-identical. SHA-256
+    c14fc0065d942e5bf87348eceab3d3ff5976d62fef75e07ef783ba1bbb5db26c
+    (round-80/81/82: ff703692...).
+  - screenshot.png / screenshot.jpg / stats.html / AGPLv3_Logo.svg /
+    GPLv3_Logo.svg: unchanged.
+  - License classification: all files unchanged.
+
 v1.2.3 round-80 (2026.11.23): chess.html rebuilt from the round-80 modules (24,403 lines / 1,500,928 bytes).
   - Version: versionCode=10203, versionName="1.2.3" (unchanged).
   - chess.html (AGPL v3 combined work): rebuilt byte-deterministically by

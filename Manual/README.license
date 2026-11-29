@@ -1,3 +1,20 @@
+v1.2.4 (2026.11.29): manuals renamed to v1.2.4 and refreshed for the current app.
+  - Version: versionCode=10204, versionName="1.2.4" (bumped from 10203/1.2.3).
+  - Regalia-v1.2.3-manual-zh.html / -en.html -> Regalia-v1.2.4-manual-zh.html /
+    -en.html (git mv; AGPL v3 project documentation, classification unchanged).
+  - Content: v1.2.4 changelog entry prepended; rounds 69-82 paragraphs added
+    to the Appendix A chain (intro line now "第八十二轮"/"eighty-second",
+    date range 2026.7.17 ~ 2026.11.24); zh-only ordering fix — the v1.0.9
+    card moved before the v1.0.8 block so the whole log runs newest-first;
+    cover/title/AGPL-block/footer/wireframe-badge version identifiers bumped;
+    stat-card engine version 18->19; loading-overlay mockup title now
+    "Regalia v1.2.4"; cache-manager mockup gained the Tagged/Untagged fixed
+    chips (actual UI since v1.0.8 PHASE 39); footer "Web Worker Pool" ->
+    page-inline Web Worker (worker-pool.js removed in round-56).
+  - Review-toolbar / header-toolbar / difficulty-selector wireframes verified
+    against current ui.js rendering (unchanged, already accurate).
+  - div balance re-verified unchanged vs the pre-edit manuals; strict UTF-8.
+
 v1.2.3 round-61 (2026.11.21): manuals carry the round-61 changelog entry.
   - Version: versionCode=10203, versionName="1.2.3" (unchanged).
   - Regalia-v1.2.3-manual-zh.html / -en.html: round-61 paragraph prepended

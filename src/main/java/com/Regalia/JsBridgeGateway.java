@@ -57,6 +57,18 @@ public class JsBridgeGateway {
     private final Context context;
 
     /** UCI 命令白名单前缀（防止恶意命令注入） */
+    // v1.2.4 round-84 (R77 ROB-09): whitelist narrowed — "quit", "compiler",
+    //   "perft" and "bench" removed. None of them is ever issued by the JS
+    //   layer (verified: zero send sites in chess.src for any of the four),
+    //   and each one is a risk multiplier for a JS-reachable surface:
+    //   "quit" kills the engine process from a script-injection payload
+    //   (the whole crash-recovery machinery then runs on attacker schedule);
+    //   "perft"/"bench" are unbounded full-tree searches that peg a CPU core
+    //   for minutes ("bench" alone runs the standard benchmark ~1M nodes);
+    //   "compiler" is a no-op info dump. Java-internal commands (stop/
+    //   position/go/ucinewgame/isready/…) do NOT pass through this gateway —
+    //   they are built in StockfishNative and reach sendUciCommand directly,
+    //   so engine control flow is unaffected.
     private static final Set<String> UCI_COMMAND_WHITELIST = new HashSet<>();
     static {
         UCI_COMMAND_WHITELIST.add("uci");
@@ -67,13 +79,12 @@ public class JsBridgeGateway {
         UCI_COMMAND_WHITELIST.add("go");
         UCI_COMMAND_WHITELIST.add("stop");
         UCI_COMMAND_WHITELIST.add("ponderhit");
-        UCI_COMMAND_WHITELIST.add("quit");
+        // v1.2.4 round-84 (ROB-09): "quit" removed — see class comment above.
         UCI_COMMAND_WHITELIST.add("d");
         UCI_COMMAND_WHITELIST.add("flip");
-        UCI_COMMAND_WHITELIST.add("compiler");
+        // v1.2.4 round-84 (ROB-09): "compiler" removed.
         UCI_COMMAND_WHITELIST.add("eval");
-        UCI_COMMAND_WHITELIST.add("perft");
-        UCI_COMMAND_WHITELIST.add("bench");
+        // v1.2.4 round-84 (ROB-09): "perft" and "bench" removed.
         UCI_COMMAND_WHITELIST.add("stockfish");
     }
 
@@ -204,80 +215,13 @@ public class JsBridgeGateway {
         return allowed;
     }
 
-    /**
-     * 验证文件名是否安全（不含路径分隔符、控制字符）。
-     * 用于 savePGNCache / setPGNCacheTags 等接受文件名的接口。
-     *
-     * @param name 待验证的文件名
-     * @return true 表示文件名安全
-     */
-    public boolean isSafeFileName(String name) {
-        if (name == null || name.isEmpty()) return false;
-        // 禁止路径分隔符 —— 本接口只接受单个文件名（不含目录），因此分隔符
-        //   一律拒绝，名字自身即唯一路径段。
-        if (name.contains("/") || name.contains("\\")) return false;
-        // v1.2.3 round-56: 与 FileIoHelper.loadAssetAsBase64 的段级语义对齐 ——
-        //   单段名字只需精确拒绝 "." / ".."（File(dir, "..") 会解析到父目录）。
-        //   旧 contains("..") 子串匹配会误伤 "a..b" 这类合法名字。
-        if (name.equals(".") || name.equals("..")) return false;
-        // 禁止控制字符
-        for (int i = 0; i < name.length(); i++) {
-            char c = name.charAt(i);
-            if (c < 0x20 || c == 0x7F) return false;
-        }
-        // 限制长度
-        return name.length() <= 200;
-    }
-
-    /**
-     * 验证 URL 是否使用允许的协议（http/https/mailto）。
-     * 用于 openUrlInBrowser 接口。
-     *
-     * @param url 待验证的 URL
-     * @return true 表示 URL 安全
-     */
-    public boolean isUrlSafe(String url) {
-        if (url == null || url.isEmpty()) return false;
-        String lower = url.toLowerCase();
-        return lower.startsWith("http://")
-                || lower.startsWith("https://")
-                || lower.startsWith("mailto:");
-    }
-
-    /**
-     * 验证 FEN 字符串格式是否合法。
-     * 简单检查：6 段空格分隔，非空。
-     *
-     * @param fen 待验证的 FEN
-     * @return true 表示格式基本合法
-     */
-    public boolean isValidFen(String fen) {
-        if (fen == null || fen.trim().isEmpty()) return false;
-        String[] parts = fen.trim().split("\\s+");
-        // 标准 FEN 有 6 段，Chess960 FEN 也可能有 6 段
-        return parts.length >= 4 && parts.length <= 6;
-    }
-
-    /**
-     * 验证 JSON 字符串是否合法。
-     *
-     * @param json 待验证的 JSON
-     * @return true 表示 JSON 合法
-     */
-    public boolean isValidJson(String json) {
-        if (json == null || json.trim().isEmpty()) return false;
-        try {
-            new org.json.JSONObject(json);
-            return true;
-        } catch (Throwable notObj) {
-            try {
-                new org.json.JSONArray(json);
-                return true;
-            } catch (Throwable notArr) {
-                return false;
-            }
-        }
-    }
+    // v1.2.4 round-84 (R77 RED-02): isSafeFileName / isUrlSafe / isValidFen /
+    //   isValidJson removed — verified zero call sites across the whole tree
+    //   (Java and JS). They were public API surface that LOOKED like active
+    //   validation (misleading reviewers into believing those bridges were
+    //   guarded) while every real bridge method validates its own inputs at
+    //   the point of use. Dead validators that suggest non-existent
+    //   protection are worse than no validators at all.
 
     /** 获取沙箱根目录（filesDir） */
     public File getSandboxRoot() {

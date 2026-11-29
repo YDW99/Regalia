@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Regalia
+#
+# AI-GEN: AI assisted
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 """Round-77 archive integration and direct fixed-baseline source-gate tests."""
 from __future__ import annotations
 
@@ -16,7 +34,11 @@ import source_archive
 from source_archive import pack, payload_files, verify
 
 ROOT = Path(__file__).resolve().parents[2]
-PREFIX = "Regalia-v1.2.3-round77/"
+# v1.2.4 round-84: fixture prefix follows the current delivery prefix
+#   (v1.2.4 round-83 pin: "Regalia-v1.2.4-round83/").
+# v1.2.4 round-85: fixture prefix follows the current delivery prefix
+#   (v1.2.4 round-84 pin: "Regalia-v1.2.4-round84/").
+PREFIX = "Regalia-v1.2.4-round85/"
 checks = 0
 
 
@@ -205,17 +227,20 @@ def test_source_gate() -> None:
             shutil.copy2(source, target)
 
         clean = run_source_gate(worktree)
-        if clean.returncode != 0 or "SOURCE-V13-GATE OK (31 checks)" not in clean.stdout:
+        if clean.returncode != 0 or "SOURCE-V13-GATE OK (38 checks)" not in clean.stdout:
             raise AssertionError("current complete source copy failed fixed-base source gate\n" + clean.stdout)
         passed("complete current source copy passes with a direct external baseline")
 
-        main_activity = worktree / "src/main/java/com/Regalia/MainActivity.java"
+        # v1.2.4 round-83: the out-of-scope Java probe moves from MainActivity
+        #   (legitimately allowed for the version-header bump) to RootDetector,
+        #   which remains outside the allowed-java set.
+        main_activity = worktree / "src/main/java/com/Regalia/RootDetector.java"
         original = main_activity.read_bytes()
         main_activity.write_bytes(original + b"\n// unapproved integration-test edit\n")
         changed = run_source_gate(worktree)
         if changed.returncode == 0 or "Java changes are an allowed subset" not in changed.stdout:
             raise AssertionError("uncommitted extra Java edit was accepted")
-        subprocess.run(["git", "add", "src/main/java/com/Regalia/MainActivity.java"], cwd=worktree, check=True)
+        subprocess.run(["git", "add", "src/main/java/com/Regalia/RootDetector.java"], cwd=worktree, check=True)
         subprocess.run(["git", "-c", "user.name=V13 Negative Test", "-c", "user.email=negative@localhost",
                         "commit", "-m", "negative test committed extra edit"],
                        cwd=worktree, check=True, stdout=subprocess.DEVNULL)
@@ -227,12 +252,22 @@ def test_source_gate() -> None:
 
         build = worktree / "build.gradle"
         original_build = build.read_bytes()
-        build.write_bytes(original_build + b"\n// protected configuration negative test\n")
+        # v1.2.4 round-83: aligned with the round-80 effective-form semantics
+        #   (mirrors v11 integration I17/I18): an independent comment-only line
+        #   is legal, while an ACTIVE configuration change must still fail. The
+        #   round-77 byte-comparison expectation (comment-only edit must fail)
+        #   had been stale since round-80 and was never re-run until now.
+        build.write_bytes(original_build + b"\n// comment-only edit must pass the effective-form gate\n")
+        comment_only = run_source_gate(worktree)
+        if comment_only.returncode != 0 or "SOURCE-V13-GATE OK (38 checks)" not in comment_only.stdout:
+            raise AssertionError("comment-only build edit was rejected by the effective-form comparison")
+        passed("comment-only build edit passes the effective-form gate")
+        build.write_bytes(original_build.replace(b"minSdk 23", b"minSdk 24"))
         protected = run_source_gate(worktree)
-        if protected.returncode == 0 or "unchanged build dependencies and configuration" not in protected.stdout:
+        if protected.returncode == 0 or "build.gradle effective dependencies and configuration unchanged" not in protected.stdout:
             raise AssertionError("protected build configuration edit was accepted")
         build.write_bytes(original_build)
-        passed("protected build configuration edit fails against fixed base")
+        passed("active build configuration edit fails against fixed base")
 
         license_path = worktree / "LICENSE&NOTICE.zip"
         original_license = license_path.read_bytes()
@@ -247,7 +282,9 @@ def test_source_gate() -> None:
 def main() -> None:
     test_archives()
     test_source_gate()
-    assert checks == 18, checks
+    # v1.2.4 round-83: 18 -> 19 — the stale round-77 comment-only-negative
+    #   block became a comment-only positive + active-edit negative pair.
+    assert checks == 19, checks
     print(f"V13-INTEGRATION OK: {checks}/{checks}")
 
 

@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T12:45:15Z
+timestamp_end=2026-11-29T12:45:17Z
+cwd=/home/z/my-project/work/r84
+command=sh -c printf\ \'child-before-TERM\\n\'\;\ printf\ ready\ \>\ \"\$1\"\;\ sleep\ 30 sh /tmp/v11-term-faks7b3m/ready 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

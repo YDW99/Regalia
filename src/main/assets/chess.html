@@ -41,7 +41,7 @@
      'none' now also covers workers. stats.html keeps its own worker-src blob:
      for its inline heatmap worker — separate file, separate policy. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; connect-src https://tablebase.lichess.ovh; img-src data: blob:; base-uri 'self'; form-action 'none'; object-src 'none'">
-<title>Regalia v1.2.3</title>
+<title>Regalia v1.2.4</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 /* v1.0.8 PHASE 22: Light/Dark theme system following Material Design
@@ -1368,6 +1368,24 @@ function secureRandomInt(max){
 }
 
 function T(key){return _i18n[key]?.[_lang]||_i18n[key]?.zh||key;}
+// v1.2.4 round-84 (R77 ROB-08): monotonic timestamp source for the game-clock
+//   domain (initGameClocks / _tickGameClock / _pauseGameClock /
+//   _resumeGameClock / recordMoveEnd / _restoreClocks / _turnStartTime).
+//   Date.now() jumps on system-clock changes (NTP sync, manual adjustment,
+//   timezone travel): a backward jump inflated the elapsed time and false-
+//   flagged a player; a forward jump froze the displayed clock. The engine
+//   callback heartbeat already switched to performance.now() (round-56 B1)
+//   — this extends the same treatment to the game clock. Every consumer of
+//   lastMoveTimestamp / _clockPauseStart / _turnStartTime must use THIS
+//   accessor so the whole domain stays in one clock (mixing Date.now() and
+//   performance.now() against the same timestamp corrupts the delta).
+//   Fallback to Date.now() only when the Web Performance API is absent
+//   (pre-2015 WebView), where monotonic time simply does not exist.
+function _monoNow(){
+  return (typeof performance!=='undefined'&&performance&&typeof performance.now==='function')
+    ?performance.now()
+    :Date.now();
+}
 function toggleLang(){_lang=(_lang==='zh')?'en':'zh';
   try{if(typeof Store!=='undefined'&&Store&&typeof Store.dispatch==='function')Store.dispatch('SET_LANG',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{localStorage.setItem('Regalia_lang',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveLangPref)AndroidBridge.saveLangPref(_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_lang',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof HapticManager!=='undefined'&&HapticManager.fire)HapticManager.fire('TOGGLE_ON');}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof playSound==='function')playSound('select');}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
   // v1.2.3 P1 (Round 18 i18n-P1-3): Sync <html lang> so TalkBack uses the
@@ -1402,6 +1420,12 @@ const _i18n={
 'stats':{zh:'统计',en:'Stats'},
 'stats_title':{zh:'📊 统计数据',en:'📊 Statistics'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
+'stats_open_failed':{zh:'统计页打开失败，已将PGN复制到剪贴板',en:'Stats page failed to open — PGN copied to clipboard'},
+'permission_granted_retry':{zh:'存储权限已授予，请重试刚才的操作',en:'Storage permission granted — please retry the action'},
+'permission_denied':{zh:'未授予存储权限',en:'Storage permission not granted'},
+'pgn_cache_renamed_without_tags':{zh:'已重命名，但标签未能迁移（新条目无标签）',en:'Renamed, but tags could not be migrated (entry has no tags)'},
+'notification_permission_granted':{zh:'通知权限已授予',en:'Notification permission granted'},
+'notification_permission_denied':{zh:'未授予通知权限，引擎通知可能不可见',en:'Notification permission not granted — engine notifications may be hidden'},
 'save_pgn_prompt':{zh:'💾 是否保存PGN文件？',en:'💾 Save PGN file?'},
 'save_pgn_yes':{zh:'是',en:'Yes'},
 'save_pgn_no':{zh:'否',en:'No'},
@@ -1736,7 +1760,7 @@ const _i18n={
 'elo_target':{zh:'Elo目标',en:'ELO Target'},
 'export_settings_btn':{zh:'📤 导出设置',en:'📤 Export'},
 'import_settings_btn':{zh:'📥 导入设置',en:'📥 Import'},
-'loading_title':{zh:'Regalia v1.2.3',en:'Regalia v1.2.3'},
+'loading_title':{zh:'Regalia v1.2.4',en:'Regalia v1.2.4'},
 'click_skip_loading':{zh:'点击跳过加载',en:'Click to skip loading'},
 'brilliant':{zh:'妙着',en:'Brilliant'},
 'blunder':{zh:'漏着',en:'Blunder'},
@@ -4497,6 +4521,12 @@ if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='fun
 // v1.0.6: Sanitize the FEN before sending to the engine to strip
 // inconsistent castling rights that can cause the engine to hang.
 const fen=(typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState);
+// v1.2.4 round-85 review-2 (PR #64 Major): capture the CURRENT request id at
+//   dispatch — Java's onEngineGoStarted ack carries it so JS can reject
+//   acks (and their bestmoves) from tasks superseded between enqueue and
+//   execution. Captured once, before any dispatch below, so every bridge
+//   call from THIS dispatch names the same request doAIMove armed.
+const _goRequestId=_aiMoveRequestId;
 // v1.0.4 LATEST: if the game is timed, use engineGoTimed() so Stockfish 19
 // manages its own time allocation via UCI wtime/btime/winc/binc parameters.
 // This is the correct way to play timed games — the engine will think longer
@@ -4509,9 +4539,9 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
   try{
     if(_needNewGameForEngine){
       _needNewGameForEngine=false;
-      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs);
+      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
     }else{
-      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs);
+      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs,_goRequestId);
     }
   }catch(e){
     console.error('engineGoTimed error:',e);
@@ -4522,7 +4552,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
     //   hung (isAIThinking stayed true with no retry) when even the fallback
     //   dispatch threw. Now: report, reset thinking state, retry via doAIMove
     //   (max 3), then surface ai_timeout.
-    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel);}catch(error){
+    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(error){
       console.error('engineGoNewGame fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
@@ -4531,7 +4561,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
       //   branch below). Just reschedule; doAIMove's own cap decides give-up.
       setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);
     }}
-    else{try{AndroidBridge.engineGo(fen,aiLevel);}catch(error){
+    else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(error){
       // v1.2.3 round-46 (PR53 CR#6): mirror the engineGoNewGame branch —
       //   both fallbacks failing means the engine never received the search
       //   command; silence left the user staring at a hung AI with no toast.
@@ -4566,8 +4596,8 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
 //   retry disarms the safety timer's guard and strands the game on the AI's
 //   turn. Same retry contract as the timed branches (round-55: no catch-side
 //   increment — doAIMove() owns the counter and the ai_timeout give-up).
-if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
-else{try{AndroidBridge.engineGo(fen,aiLevel);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
 }
 console.warn('_requestStockfishMove: engine not available, _engineReady=',_engineReady);
 showToast(T('engine_unavailable_hint'));
@@ -4577,9 +4607,71 @@ render();
 
 // Safety timeout timer ID for AI move — cancelled when bestmove arrives
 let _aiSafetyTimerId=null;
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): the round-85 `var`
+//   re-declaration of tablebase.js's _tbLoading flag is REMOVED — the
+//   single `let` binding in tablebase.js is shared across the concatenated
+//   single-script bundle at runtime; the level-7 auto-probe's writes below
+//   keep resolving to it, and per-file analysis flags only bare
+//   ASSIGNMENTS in this file as implicit globals (S2703) — those are old,
+//   untouched lines and stay unflagged; reads are never flagged.
 let _aiRetryCount=0;
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
+// v1.2.4 round-84 (R77 BUG-01/P0) + round-85 (PR #64 Major): request-identity
+//   invalidation with DEFERRED current-sync. Previously the ONLY event that
+//   changed request identity was doAIMove() itself (`_currentAiRequestId =
+//   ++_aiMoveRequestId`), so a bestmove computed for a previous game could
+//   still pass onBestMove's identity guard (`_aiMoveRequestId !==
+//   _currentAiRequestId`) after a new game, a PGN/FEN import, an engine
+//   crash-restart, entering review, or undo/redo — and be executed against
+//   the NEW position (BUG-01's stale-bestmove-across-games).
+//   Round-84 fixed the invalidation half: bumping ONLY the epoch counter
+//   (never touching _currentAiRequestId) makes every in-flight bestmove
+//   callback stale. Call sites: _resetGameUIState (new game / import /
+//   setup-commit), enterReview, undoMove, redoMove, onEngineRestarting,
+//   onEngineReady.
+//   Round-85 fixed the remaining hole: doAIMove() used to re-sync
+//   `_currentAiRequestId = ++_aiMoveRequestId` IMMEDIATELY — before the new
+//   search actually started. A bestmove from the PREVIOUS search that was
+//   delivered in the window between doAIMove's dispatch and the Java-side
+//   stopAndWaitForBestmove()/latch installation (or a natural completion of
+//   the old search racing the queued task) then passed the identity guard
+//   and executed on the NEW position — the round-84 epoch design alone
+//   could not distinguish it. Now doAIMove only bumps the epoch;
+//   `_currentAiRequestId` is re-synced ONLY by onEngineGoStarted() — the
+//   ack Java posts in engineGoInternal/engineGoTimed AFTER the stale search
+//   is stopped+drained (latch) and immediately BEFORE the new "position+go"
+//   is sent. Invariant: _currentAiRequestId == _aiMoveRequestId ONLY while
+//   the CURRENT search is actually running; any bestmove delivered outside
+//   that window fails the guard and is discarded. Mirrors the _ponderGen
+//   pattern used for ponder-progress callbacks.
+//   Round-85 review-2 (PR #64 Major) closed the LAST hole: the round-85 ack
+//   carried no identity, so a QUEUED task from game A that executed after
+//   the user switched to game B blindly re-synced to B's request id — then
+//   A's position+go was sent, and A's bestmove passed the guard and
+//   executed on B's position. The ack now carries the dispatch-time request
+//   id (JS passes it into engineGo/engineGoNewGame/engineGoTimed; Java
+//   posts onEngineGoStarted(<id>) after the drain) and JS re-syncs ONLY
+//   when the ack's id is STILL the current request — a superseded task's
+//   ack is ignored and its late bestmove fails the guard.
+function _invalidateAiRequest(reason){
+  _aiMoveRequestId++;
+  console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
+}
+// v1.2.4 round-85 (PR #64 Major) + round-85 review-2 (PR #64 Major): ack
+//   from Java (StockfishNative engineGoInternal/engineGoTimed) posted after
+//   the previous search has been stopped and drained and immediately before
+//   the NEW go command is sent, carrying the DISPATCH-TIME request id passed
+//   to the engineGo* bridge. This is the ONLY place _currentAiRequestId
+//   re-syncs with _aiMoveRequestId — and only when the ack still belongs to
+//   the CURRENT request. See the block comment above for the full
+//   invariant and why the sync must be deferred to this point instead of
+//   happening inside doAIMove().
+function onEngineGoStarted(requestId){
+  if(requestId===_aiMoveRequestId){
+    _currentAiRequestId=requestId;
+  }
+}
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
 if(gameState.currentTurn===playerColor)return;
@@ -4619,7 +4711,14 @@ const _aiSafetyTimer=setTimeout(()=>{
   }
 },360000);
 _aiSafetyTimerId=_aiSafetyTimer;
-_currentAiRequestId=++_aiMoveRequestId;
+// v1.2.4 round-85 (PR #64 Major): bump ONLY the epoch here — do NOT sync
+//   _currentAiRequestId yet. The sync happens in onEngineGoStarted(), the
+//   ack Java posts once the new search is actually starting (old search
+//   stopped+drained, go about to be sent). Syncing here would re-open the
+//   BUG-01 window: a stale bestmove delivered between this line and the
+//   Java-side drain would pass the identity guard and execute on the NEW
+//   position.
+_aiMoveRequestId++;
 setTimeout(()=>{
 // P0 FIX: Validate state freshness — game may have changed during 0ms delay
 if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAIThinking)return;
@@ -4636,7 +4735,9 @@ if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAITh
 //   the tablebase probe and fall through to Stockfish (which is always
 //   available once the engine is ready).
 if(aiLevel===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
-_tbLoading=true;
+// v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): bare cross-module
+//   assignment routed through tablebase.js's accessor.
+setTbLoading(true);
 // v1.2.3 round-68 (T5) → round-69 (CodeRabbit PR#57 Minor): claim the
 //   shared _tbLoading ownership token (see tablebase.js). round-68 pointed
 //   the token at gameState.board — NOT unique: a manual query still in
@@ -4644,7 +4745,7 @@ _tbLoading=true;
 //   lower THIS probe's flag (or vice versa). A fresh object per arm is
 //   unique by construction; each path lowers the flag only while it still
 //   owns the CURRENT token.
-const _tbOwnerToken={};_tbLoadingOwner=_tbOwnerToken;
+const _tbOwnerToken={};setTbLoadingOwner(_tbOwnerToken);
 _aiBarInfo='⏳ '+T('tb_querying');_updateAIThinkDisplay();render();
 // Save board reference BEFORE async call to prevent race condition
 // (gameState may change while tablebase query is in-flight)
@@ -4654,7 +4755,7 @@ probeTablebase(gameState).then(function(tbData){
 //   this probe still owns it — the token still being OURS proves no NEWER
 //   query re-armed the flag while this one was in flight (see tablebase.js
 //   for the ownership protocol).
-if(_tbLoadingOwner===_tbOwnerToken){_tbLoading=false;_tbLoadingOwner=null;}
+if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}
 _tbRetryCount=0;
 if(tbData){
 const tbMove=bestMoveFromTablebase(tbData);
@@ -4679,7 +4780,7 @@ return;
 // TB data arrived but no valid move — fall back to Stockfish
 _requestStockfishMove();
 }).catch(function(){
-if(_tbLoadingOwner===_tbOwnerToken){_tbLoading=false;_tbLoadingOwner=null;}
+if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}
 _tbRetryCount++;
 if(_tbRetryCount<=2){
 isAIThinking=false;_aiBarInfo='';doAIMove();
@@ -6894,7 +6995,17 @@ if (typeof window !== 'undefined') {
 
 
 // Stockfish evaluation state (declared first to avoid TDZ issues)
-let _sfEval=0,_sfEvalReady=false,_evalLoading=false,_engineReady=false;
+let _sfEval=0,_sfEvalReady=false,_evalLoading=false;
+// v1.2.4 round-85 review-2 (SonarCloud S2703+S3504, PR #64): _engineReady is
+//   read AND assigned from every module (game-logic.js, ui-interactions.js,
+//   ui.js) — a top-level `let` binding IS shared across the concatenated
+//   single-script bundle at runtime, but per-file static analysis sees the
+//   other files' bare ASSIGNMENTS as implicit globals (S2703 BLOCKER).
+//   Cross-module assignments now go through this accessor; reads stay bare
+//   (legal in the single-script scope and not flagged). var was NOT an
+//   option — S3504 rejects var outright.
+let _engineReady=false;
+function setEngineReady(v){_engineReady=v;}
 // Actual search depth reached by Stockfish (0 = not yet computed)
 let _sfDepth=0;
 // v1.0.4 Rev33: seldepth (selective search depth / tactical depth) from Stockfish.
@@ -8717,21 +8828,40 @@ function openStatsPage(){
   //   visualAnnotations field (the stats page tolerates its absence — it
   //   falls back to the PGN-text scan, which still finds imported [%csl]/
   //   [%cal] annotations) and set a truncation marker so consumers can tell.
-  //   (900KB in UTF-16 code units is conservative for mostly-ASCII payloads.)
-  if(payload.length>900*1024){
-    console.warn('openStatsPage: payload exceeds 900KB ('+payload.length+' chars) — dropping visualAnnotations to stay under the Binder transaction limit');
+  // v1.2.4 round-85 (PR #64 review): the budget is now measured in the
+  //   ACTUAL Parcel encoding. Android marshals the Intent's String extra as
+  //   UTF-16 — 2 bytes per code unit (see _parcelStringBytes) — NOT UTF-8.
+  //   The round-84 UTF-8 measurement over-blocked legitimate CJK payloads:
+  //   ~400,000 Chinese characters marshal to ~800KB of Parcel bytes and FIT
+  //   the Binder transaction, but measured ~1.2MB as UTF-8, so the stats
+  //   page refused to open at all (the inverse of the round-48 char-count
+  //   under-block). The 900KB figure stays, but as Parcel bytes with a
+  //   16KB headroom carved out for the Intent's OTHER contents (component,
+  //   flags, metadata, Parcel per-string headers).
+  const _PARCEL_BUDGET_BYTES=900*1024;
+  const _PARCEL_HEADROOM_BYTES=16*1024;
+  let _payloadBytes=_parcelStringBytes(payload);
+  if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
+    console.warn('openStatsPage: payload exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) — dropping visualAnnotations to stay under the Binder transaction limit');
     payload=JSON.stringify({pgn:pgn,evals:evalData,moveRecords:moveData,playerColor:playerColor,lang:(typeof _lang!=='undefined'?_lang:'zh'),gameVariant:(gameVariant !== undefined?gameVariant:null),visualAnnotationsTruncated:true});
     // v1.2.3 round-54 (PR56 CR#4): a pgn/evals/moveRecords payload can still
     //   exceed the Binder cap after the annotations drop — startActivity would
     //   throw TransactionTooLargeException in Java, the stats page never opens,
     //   and the existing clipboard fallback never fires. Bail out here with the
     //   clipboard fallback instead.
-    if(payload.length>900*1024){
-      console.warn('openStatsPage: payload still exceeds 900KB after dropping annotations — falling back to clipboard');
+    _payloadBytes=_parcelStringBytes(payload);
+    if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
+      console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — falling back to clipboard');
       safeCopyToClipboard(pgn,T('pgn_copied'));
       return;
     }
   }
+  // v1.2.4 round-85 (PR #64 review): record the PGN selected for THIS
+  //   handoff (including the _cachedOriginalPGN fallback) so the
+  //   onStatsOpenFailed receipt can copy exactly what the user was about to
+  //   see instead of rebuilding from moveRecords (empty records + non-empty
+  //   cached PGN used to degenerate into a no_move_records dead end).
+  _statsHandoffPGN=pgn;
   _bridgeCall(function(bridge){
     if(typeof bridge.openStatsPage==='function'){
       bridge.openStatsPage(payload);
@@ -8748,6 +8878,72 @@ function onStatsHTMLExported(success,fileName){
   }else{
     showToast(T('settings_clipboard_fallback'));
   }
+}
+// v1.2.4 round-84 (R77 FUNC-02/BUG-04, P1): Java-side receipt for a FAILED
+//   stats-page handoff. StockfishNative.openStatsPage's startActivity can
+//   still throw after the JS-side byte budget passes (TransactionTooLarge-
+//   Exception on devices with tighter async-transaction limits, ActivityNot-
+//   FoundException, security-policy changes) — previously the failure only
+//   produced a Java-side Toast, leaving the JS side with no signal to run
+//   its clipboard fallback, so the user lost the stats data entirely.
+//   Java now invokes onStatsOpenFailed() via postJsCallback in that catch
+//   block; this handler runs the same clipboard fallback as the JS-side
+//   over-budget branch.
+// v1.2.4 round-85 (PR #64 review): the fallback now reuses the PGN that was
+//   ALREADY selected for THIS handoff (_statsHandoffPGN, including the
+//   _cachedOriginalPGN fallback openStatsPage used) via safeCopyToClipboard.
+//   copyMoveHistory/copyReviewPGN rebuild from moveRecords — with empty
+//   moveRecords but a non-empty cached PGN they showed no_move_records and
+//   copied NOTHING. The rebuild paths remain only as last-resort branches
+//   for a receipt that somehow arrives without a JS handoff.
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): `let` (was `var`) —
+//   single-file binding, assigned and read only inside ai-bridge.js.
+let _statsHandoffPGN=null;
+function onStatsOpenFailed(){
+  console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side — falling back to clipboard copy');
+  try{
+    if(typeof showToast==='function')showToast(T('stats_open_failed'),2600);
+    const _fallbackPGN=(_statsHandoffPGN!=null&&_statsHandoffPGN.length>0)?_statsHandoffPGN:null;
+    if(_fallbackPGN!=null){
+      safeCopyToClipboard(_fallbackPGN,T('pgn_copied'));
+    }else if(typeof copyMoveHistory==='function')copyMoveHistory();
+    else if(typeof copyReviewPGN==='function')copyReviewPGN();
+  }catch(e){console.error('onStatsOpenFailed fallback error:',e);}
+}
+// v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05) → round-85 (PR #64 review):
+//   Parcel-side string size for the Binder transaction budget. Android's
+//   Parcel marshals a String extra as UTF-16 — 2 bytes per UTF-16 code unit
+//   plus a small length header — so the true transaction cost is 2*length
+//   bytes: NOT the UTF-8 size (a 400k-CJK-char payload is ~800KB on the
+//   Parcel but ~1.2MB as UTF-8 — the round-84 UTF-8 measurement over-blocked
+//   exactly that payload), and NOT the unconverted character count (the
+//   round-48 bug: under-counted CJK ~3x). ASCII-heavy PGNs also marshal as
+//   2-byte units — that is the physical reality of the Parcel, and it is
+//   what a file/token handoff would have to respect as well. No
+//   code-unit/bmp walks remain: `String.length` IS the UTF-16 code-unit
+//   count, so the estimate is allocation-free and exact.
+function _parcelStringBytes(s){
+  if(s==null)return 0;
+  // 16 bytes covers the Parcel string header (length + signature bytes) with
+  // margin; the dominant cost is the 2-byte-per-code-unit payload itself.
+  return 16+2*s.length;
+}
+// v1.2.4 round-84 (R77 FUNC-01): runtime-permission dialog results. Java's
+//   MainActivity.onRequestPermissionsResult now routes the storage (3001) and
+//   notification (3002) request outcomes here instead of dropping them. The
+//   pending-operation auto-retry stays with the original caller (it knows
+//   what to re-run); this handler guarantees the user gets bilingual
+//   feedback the moment the dialog closes instead of silence.
+function onPermissionResult(granted,kind){
+  const _k=String(kind||'');
+  console.log('[AIBridge] onPermissionResult: kind='+_k+' granted='+!!granted);
+  try{
+    if(_k==='notification'){
+      showToast(granted?T('notification_permission_granted'):T('notification_permission_denied'));
+    }else{
+      showToast(granted?T('permission_granted_retry'):T('permission_denied'));
+    }
+  }catch(e){console.warn('[AIBridge]',e?.message??e);}
 }
 // v1.0.2 NEW FEATURE: Stats page requests to enter review mode.
 // (onStatsRequestImport removed in v1.0.2 — stats page now opens SAF picker directly via statsSelectPGNFile.)
@@ -9442,6 +9638,10 @@ function onInitProgress(pct, msg){
 function onEngineRestarting(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=false;
+  // v1.2.4 round-84 (R77 BUG-01/P0): the pre-crash engine's in-flight
+  //   bestmove must never land on the post-restart state — invalidate the
+  //   request epoch (onBestMove's identity guard then discards it).
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-restarting');
   if(isAIThinking){isAIThinking=false;_aiBarInfo='';}
   if(isHintLoading){isHintLoading=false;_hintBarInfo='';}
   if(_evalLoading){_evalLoading=false;_sfEvalReady=false;}
@@ -9478,6 +9678,9 @@ function onEngineRestarting(){
 function onEngineReady(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=true;
+  // v1.2.4 round-84 (R77 BUG-01/P0): a ready engine is a new epoch — any
+  //   request dispatched to the pre-crash engine instance is void.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-ready');
   // v1.2.3 round-44 (G5): removed the cumulative _engineRestartCount reset —
   //   the retry budget is now a 5-minute sliding window (_engineErrorTimestamps
   //   in onEngineError), so a recovered engine no longer regains infinite
@@ -10960,6 +11163,18 @@ function onSettingsImported(result){
         const m=r.message.match(/\(([^)]+)\)\s*$/);
         if(m)suffix=' ('+m[1]+')';
       }
+      // v1.2.4 round-84 (R77 FUNC-03): structured per-key results from Java
+      //   ({keys:[{key,applied,clamped},…]}). Surface the clamped key names —
+      //   the actionable detail ("which of my values were changed?") that a
+      //   bare count never reveals. Guarded: the rejection/exception paths
+      //   keep the legacy {success,message} shape without the array.
+      if(Array.isArray(r.keys)){
+        const _clampedKeys=r.keys.filter(function(k){return k?.clamped&&k?.key;}).map(function(k){return k.key;});
+        if(_clampedKeys.length){
+          suffix+=' [clamped: '+_clampedKeys.slice(0,6).join(', ')+(_clampedKeys.length>6?'…':'')+']';
+        }
+        try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k?.key||'?')+(k?.clamped?'(clamped)':'');}).join(', '));}catch(error_){}
+      }
       showToast(baseMsg+suffix);
       // v1.0.3: Close the config dialog aggressively and immediately.
       // Set state, remove dialog from DOM directly, then render.
@@ -12278,9 +12493,19 @@ function _updateAllEvalDisplays(){_updateEvalDisplay();_updateReviewEvalUI();}
 // Update AI thinking display (AI bar and hint area are INDEPENDENT)
 // AI bar: shows search info when AI is thinking, shows 🔮 ponder info when pondering
 // Hint area: only shows search info when hint is loading
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — these three bars are assigned from ui.js/ui-interactions.js/
+//   game-logic.js cross-module. A top-level `let` binding IS shared across
+//   the concatenated single-script bundle at runtime, and per-file static
+//   analysis flags only bare ASSIGNMENTS to undeclared names (S2703), not
+//   reads — so the pre-round-85 per-module `var` re-declarations are gone
+//   (var triggered S3504) and cross-module WRITES that are new code route
+//   through setHintBarInfo() below; older untouched assignment lines keep
+//   resolving to these same bindings.
 let _aiBarInfo='';
 let _hintBarInfo='';
 let _ponderBarInfo='';
+function setHintBarInfo(v){_hintBarInfo=v;}
 let _pendingPonderMoveUCI=null; // Stored UCI ponder move awaiting first onPonderProgress for deferred SAN conversion
 function _updateAIThinkDisplay(){
   // v1.0.4 Rev36: Engine search info now goes in #ai-search-info (line 2,
@@ -14375,11 +14600,34 @@ if(parts[3]&&parts[3]!=='-'){const ec=parts[3].charCodeAt(0)-97;const er=8-Numbe
 // Validate: en passant row must be rank 6 (er=2) for white's turn or rank 3 (er=5) for black's turn
 const validRow=(turn==='white'&&er===2)||(turn==='black'&&er===5);
 if(validRow){
-// Validate: an enemy pawn must be able to capture en passant
-const opp=turn;const pd=opp==='white'?1:-1;let _epHasCap=false;for(const dc of[-1,1]){const cr=er+pd,cc=ec+dc;if(inB(cr,cc)&&board[cr][cc]&&board[cr][cc].type==='pawn'&&board[cr][cc].color===opp){_epHasCap=true;break;}}
+// v1.2.4 round-84 (R77 BUG-09/P2): FULL en-passant validation. The previous
+//   check verified only the ep rank plus the presence of an adjacent
+//   capturing pawn — a FEN could claim an ep square whose target square is
+//   occupied, whose double-moved pawn is missing (or the wrong color), or
+//   whose double-step origin square is still occupied — all physically
+//   impossible after a legal double step. A poisoned enPassantTarget then
+//   lets the rules engine offer a phantom ep capture and desynchronizes the
+//   JS board from Stockfish's own (stricter) FEN parse. Checks:
+//   (a) the ep TARGET square (er,ec) itself must be empty;
+//   (b) the just-double-moved OPPONENT pawn must be on the SAME file, one
+//       rank beyond the target ((er+pd,ec) — rank 5 after d7-d5, rank 4
+//       after d2-d4);
+//   (c) the double-step ORIGIN square ((er-pd,ec) — rank 7 / rank 2) must
+//       be empty (the pawn vacated it and nothing else may have moved);
+//   (d) an adjacent pawn of the side to move can actually capture
+//       (the pre-existing check, kept as the final gate).
+const opp=turn;const pd=opp==='white'?1:-1;
+const _epTargetEmpty=!board[er][ec];
+const _dmr=er+pd;const _dm=board[_dmr]?board[_dmr][ec]:null;
+const _dmOk=_dm?.type==='pawn'&&_dm?.color===OPP_COLOR[opp]; // round-85 (S6582): optional chain
+const _or=er-pd;const _originEmpty=inB(_or,ec)&&!board[_or][ec];
+let _epHasCap=false;
+if(_epTargetEmpty&&_dmOk&&_originEmpty){
+for(const dc of[-1,1]){const cr=er+pd,cc=ec+dc;if(inB(cr,cc)&&board[cr][cc]?.type==='pawn'&&board[cr][cc]?.color===opp){_epHasCap=true;break;}} // round-85 (S6582)
 if(_epHasCap)enPassantTarget={row:er,col:ec};
 }
 }}
+}
 // v1.2.3 round-40: strict clock validation — halfMoveClock must be a
 //   non-negative integer, fullMoveNumber a positive integer. The previous
 //   `parseInt()||fallback` silently coerced garbage ("12x" → 12, "-5" → 0/1),
@@ -14401,6 +14649,14 @@ let _tbOffline=false;
 let _tbFailCount=0;
 let _tbOfflineSince=0;
 function isTbOffline(){if(_tbOffline&&Date.now()-_tbOfflineSince>60000){_tbOffline=false;_tbFailCount=0;}return _tbOffline}
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — the flag is still assigned from game-logic.js (AI level-7
+//   auto-probe) cross-module, but a top-level `let` binding IS shared across
+//   the concatenated single-script bundle at runtime and per-file analysis
+//   flags only bare ASSIGNMENTS in the other file (S2703), not reads — so
+//   the round-85 game-logic.js `var` re-declaration is gone (var triggered
+//   S3504) and game-logic's writes (old lines) keep resolving to this
+//   binding unchanged.
 let _tbLoading=false;
 // v1.2.3 round-69 (CodeRabbit PR#57 Minor): ownership token for the shared
 //   _tbLoading flag. round-68 used the board REFERENCE as the token — but
@@ -14419,6 +14675,14 @@ let _tbLoading=false;
 //   ownership proof. Hoisted to shared scope because two writers (this
 //   manual trigger + game-logic's AI tablebase move) share one flag.
 let _tbLoadingOwner=null;
+// v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): cross-module WRITES go
+//   through accessors — game-logic.js's AI level-7 auto-probe arms/lowers the
+//   shared flag and the ownership token, and per-file analysis flags those
+//   bare assignments in the other file as implicit globals. Reads stay
+//   direct (reads are not flagged; the single-script bundle shares the
+//   binding at runtime — the r85 harnesses load every module).
+function setTbLoading(v){_tbLoading=v;}
+function setTbLoadingOwner(v){_tbLoadingOwner=v;}
 let _tbRetryCount=0;
 let _tbLastRequestTime=0;
 
@@ -15106,9 +15370,12 @@ function initGameClocks(){
     return;
   }
   const base=dlgTimeControl.baseSec||300;
+  // v1.2.4 round-84 (R77 ROB-08): game-clock timestamps are monotonic
+  //   (_monoNow) — see the accessor's rationale in game-logic.js.
+  const _initTs=_monoNow();
   gameClocks={
-    white:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:Date.now()},
-    black:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:Date.now()},
+    white:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:_initTs},
+    black:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:_initTs},
     type:dlgTimeControl.type,
     baseSec:base, // v1.0.4 FIX (this round): store baseSec on gameClocks so PGN export can emit the correct [TimeControl] header without relying on dlgTimeControl (which may be stale after import).
     incrementSec:dlgTimeControl.incrementSec||0,
@@ -15129,7 +15396,9 @@ function _tickGameClock(){
   const color=gameState.currentTurn;
   const clock=gameClocks[color];
   if(!clock)return;
-  const now=Date.now();
+  // v1.2.4 round-84 (R77 ROB-08): monotonic now — a wall-clock jump must
+  //   never invent or erase elapsed clock time.
+  const now=_monoNow();
   const elapsedMs=now-clock.lastMoveTimestamp;
   const elapsedSec=elapsedMs/1000;
   // For US delay / Bronstein: subtract delay first
@@ -15173,7 +15442,7 @@ function _tickGameClock(){
 function _pauseGameClock(){
   if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired
      &&(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null)){
-    window._clockPauseStart=Date.now();
+    window._clockPauseStart=_monoNow();
   }
 }
 
@@ -15206,7 +15475,7 @@ function _resumeGameClock(){
   window._clockPauseStart=null;
   if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired&&!gameOver
      &&typeof gameState!=='undefined'&&gameState&&gameClocks[gameState.currentTurn]){
-    gameClocks[gameState.currentTurn].lastMoveTimestamp=Date.now();
+    gameClocks[gameState.currentTurn].lastMoveTimestamp=_monoNow();
   }
 }
 
@@ -15301,7 +15570,9 @@ function recordMoveEnd(color){
   if(!gameClocks||gameClockExpired)return;
   const clock=gameClocks[color];
   if(!clock)return;
-  const now=Date.now();
+  // v1.2.4 round-84 (R77 ROB-08): monotonic now — flag-fall and per-move
+  //   deductions are computed from the same clock that armed them.
+  const now=_monoNow();
   const elapsedSec=(now-clock.lastMoveTimestamp)/1000;
   let deductSec=elapsedSec;
   if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
@@ -15442,12 +15713,14 @@ function _snapshotClocks(){
     }
   };
 }
-// Restore clocks from a snapshot, rebasing lastMoveTimestamp to Date.now()
-//   so the resumed clock doesn't immediately deduct the elapsed wall-clock
-//   time between snapshot and restore. Also clears gameClockExpired and
-//   restarts the tick interval (we clear any prior interval before starting
-//   a new one — see the round-29 PR52 fix note inside the function body for
-//   why we no longer delegate to initGameClocks).
+// Restore clocks from a snapshot, rebasing lastMoveTimestamp to the monotonic
+//   now (_monoNow, v1.2.4 round-84 / R77 ROB-08 — same clock domain as the
+//   snapshot's timestamps) so the resumed clock doesn't immediately deduct
+//   the elapsed time between snapshot and restore. Also clears
+//   gameClockExpired and restarts the tick interval (we clear any prior
+//   interval before starting a new one — see the round-29 PR52 fix note
+//   inside the function body for why we no longer delegate to
+//   initGameClocks).
 function _restoreClocks(snap){
   if(!snap){
     // No snapshot (pre-round-23 history entry or no clock game) — leave
@@ -15458,7 +15731,7 @@ function _restoreClocks(snap){
     // Clocks were torn down (e.g. between games); don't reinitialize.
     return;
   }
-  const now=Date.now();
+  const now=_monoNow();
   gameClocks.type=snap.type;
   if(snap.baseSec!==undefined)gameClocks.baseSec=snap.baseSec;
   gameClocks.incrementSec=snap.incrementSec||0;
@@ -15655,6 +15928,38 @@ if(!piece)return;
 // Defense-in-depth: only pawns can be promoted — discard spurious promotion
 // from any source (e.g., corrupted UCI parsing, tablebase, etc.)
 if(promotion&&piece.type!=='pawn')promotion=null;
+// v1.2.4 round-84 (R77 BUG-02/P1): executeMove is the single funnel for every
+//   move-application path (UI click, king-then-rook castling gesture,
+//   promotion prompt, AI bestmove, ECO book move, tablebase move). It
+//   previously trusted its callers completely: no turn-ownership check, no
+//   legality check, no promotion-consistency check. A stale or corrupted
+//   source (a late bestmove across a game reset — BUG-01's window — a
+//   malformed bridge payload, or a tablebase hit for the wrong position)
+//   could push an ILLEGAL move into moveRecords while makeMv() silently
+//   no-opped (returning the unchanged state clone), corrupting the PGN, the
+//   clock accounting and the game-over detection.
+//   Validation runs against the CURRENT gameState via a fresh legalMoves()
+//   call — the module-global legalMvs is the UI selection cache and is
+//   cleared after every move (see below), so it can never be relied on here.
+if(piece.color!==gameState.currentTurn){
+  console.warn('[executeMove] rejected: piece color does not match the side to move');
+  return;
+}
+const _vLegal=legalMoves(gameState,{row:from.row,col:from.col});
+let _vHit=null;
+for(const _vlm of _vLegal){
+  if(_vlm.row===to.row&&_vlm.col===to.col&&(_vlm.promotion||null)===(promotion||null)){_vHit=_vlm;break;}
+}
+if(!_vHit){
+  console.warn('[executeMove] rejected: move not in the legal move list for the current position');
+  return;
+}
+// Promotion consistency: adopt the legal entry's own promotion field. A
+//   legal non-promotion target never carries .promotion, so a spurious
+//   promotion argument for a non-promotion pawn move (which makeMv would
+//   otherwise honor unconditionally — it writes {type:promotion} whenever
+//   the field is truthy) is normalized away here.
+promotion=_vHit.promotion||null;
 stateHistory.push({state:cloneS(gameState),selectedSquare:selectedSquare?{...selectedSquare}:null,legalMvs:[...legalMvs],moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,gameOver,clocks:_snapshotClocks()});
 // v1.2.3 round-56 (A4): splice(1,1) not shift() — see ui-gameflow.js for the
 //   full rationale (stateHistory[0] must always remain the initial position).
@@ -15678,6 +15983,11 @@ if(piece.type==='king'){
   // `to` is a plain {row,col} object without the castle flag.
   if(to?.castle){
     mv.castle=to.castle;
+  }else if(_vHit?.castle){
+    // v1.2.4 round-84 (BUG-02 companion): the fresh legal hit carries the
+    //   authoritative castle flag for Chess960 — checked BEFORE the stale
+    //   UI-selection legalMvs fallback below.
+    mv.castle=_vHit.castle;
   }else{
     for(const _lm of (legalMvs||[])){
       if(_lm?.castle&&_lm.row===to.row&&_lm.col===to.col){
@@ -15691,7 +16001,14 @@ const ns=makeMv(gameState,mv);const notation=moveAlg(gameState,mv,ns);
 // v1.0.6: Use _castleSide() for Chess960 correctness (king may move 1 col).
 const opp=OPP_COLOR[piece.color];const ic=inCheck(ns.board,opp,opp==='white'?ns.wk:ns.bk);const cast=!!(typeof _castleSide==='function'&&_castleSide(mv));
 const epCap=piece.type==='pawn'&&gameState.enPassantTarget&&to.row===gameState.enPassantTarget.row&&to.col===gameState.enPassantTarget.col;
-const _elapsed=((Date.now()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:gameState.board[to.row][to.col]||(epCap?gameState.board[piece.color==='white'?to.row+1:to.row-1][to.col]:undefined),isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});_turnStartTime=Date.now();
+// v1.2.4 round-85 review-2 (SonarCloud S3358, PR #64): the remaining inner
+//   ternary (the white/black en-passant direction) is extracted too — the
+//   en-passant capture square (if any) is resolved from a direction local,
+//   then the ordinary capture-or-ep expression is a single ||.
+const _epDir=piece.color==='white'?1:-1;
+const _epCapSq=epCap?gameState.board[to.row+_epDir][to.col]:undefined;
+const _capturedSq=gameState.board[to.row][to.col]||_epCapSq;
+const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:_capturedSq,isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});setTurnStartTime(_monoNow());
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
@@ -15810,6 +16127,14 @@ function _clearAnimationState(){
 
 function undoMove(){
 if(isAIThinking&&!setupMode)return;
+// v1.2.4 round-84 (R77 BUG-01): undo rewinds the position, so any in-flight
+//   engine request for the pre-undo position is void — invalidate the epoch
+//   (a bestmove can sit in the Java postJsCallback queue even though the AI
+//   is no longer thinking), and retire a pending hint: its result was
+//   computed for the pre-undo position and onHintMove's isHintLoading guard
+//   would otherwise still accept it as current.
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
+if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
 // feedback instead of the normal undo (PIECE_SELECT) feedback.
 if(stateHistory.length===0){
@@ -15942,6 +16267,11 @@ render();requestEngineEval();if(!gameOver&&!setupMode&&gameState.currentTurn!==p
 
 function redoMove(){
 if(isAIThinking)return;
+// v1.2.4 round-84 (R77 BUG-01): redo advances the position from the redo
+//   stack — same invalidation contract as undoMove (void in-flight engine
+//   requests computed for the pre-redo position, retire a pending hint).
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
+if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.2 FIX: When redo is at the end (empty redo stack), give BUTTON_PRESS
 // feedback instead of the normal redo feedback — consistent with undo behavior.
 if(_redoStack.length===0){
@@ -16070,12 +16400,57 @@ function toggleSound(){
 
 function doPromotion(type){if(pendingPromotion){try{executeMove(pendingPromotion.from,pendingPromotion.to,type);}finally{pendingPromotion=null;render();}}}
 
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): the round-85 `var`
+//   re-declarations are REMOVED — ui.js declares the hint/UI state with a
+//   single top-level `let` per name (shared across the concatenated
+//   single-script bundle at runtime), and cross-module WRITES that are new
+//   code route through ui.js's setHintText/setHintLoading and ai-bridge.js's
+//   setHintBarInfo accessors instead of bare assignments (per-file analysis
+//   flags a bare assignment to a name declared in another file as an
+//   implicit global — S2703). Older untouched assignment lines in this file
+//   still resolve to the same ui.js/ai-bridge.js `let` bindings.
+// v1.2.4 round-85 (PR #64 review): hint safety timer — Java's engineHint uses
+//   `go movetime 5000`; a dead engine means onHintMove never fires and
+//   isHintLoading would stay true forever (the round-84 heartbeat excludes
+//   busy states from restart, so nothing recovered it). 30s bound: 6x the
+//   movetime, generous for slow devices. On timeout: clear the hint state and
+//   restart the engine (the pre-round-84 heartbeat behavior for this case).
+// The handler self-disarms via the isHintLoading check when the hint
+//   resolved normally.
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): `let` (was `var`) —
+//   single-file binding (assigned and read only in this module).
+let _hintSafetyTimerId=null;
+function _armHintSafetyTimer(){
+  if(_hintSafetyTimerId){clearTimeout(_hintSafetyTimerId);}
+  _hintSafetyTimerId=setTimeout(function(){
+    _hintSafetyTimerId=null;
+    if(!isHintLoading)return;
+    console.warn('Hint safety timer fired (30s) — clearing hint state and restarting engine');
+    setHintLoading(false);setHintBarInfo('');setHintText('');
+    try{
+      if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.restartEngine==='function'){
+        AndroidBridge.restartEngine();
+        setEngineReady(false);
+      }
+    }catch(e){console.error('Hint timeout restart failed:',e);}
+    _updateAIThinkDisplay();
+    render();
+  },30000);
+}
+function _clearHintSafetyTimer(){
+  if(_hintSafetyTimerId){clearTimeout(_hintSafetyTimerId);_hintSafetyTimerId=null;}
+}
+
 function getHint(){
   if(gameOver||isAIThinking||reviewMode||gameState.currentTurn!==playerColor)return;
   if(!_engineReady){showToast(T('engine_not_ready'));return;}
   // v1.0.8 PHASE 22 supplement: hint sound (柔和三角波) — requesting AI hint
   try{if(typeof playSound==='function')playSound('hint');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   isHintLoading=true;hintText='';_aiBarInfo='';aiThinkInfo=T('thinking');_hintBarInfo=T('thinking');
+  // v1.2.4 round-85 (PR #64 review): arm the hint watchdog (see
+  //   _armHintSafetyTimer above). Cleared on normal completion paths by its
+  //   own isHintLoading re-check.
+  _armHintSafetyTimer();
   // Clear stale ponder info when starting a new hint search
   _ponderGen++;_ponderBarInfo='';_ponderMoveSAN='';_pendingPonderMoveUCI=null;
   // Clear previous MultiPV data
@@ -16084,9 +16459,10 @@ function getHint(){
   render();
   setTimeout(()=>{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
-      try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);isHintLoading=false;_hintBarInfo='';hintText=T('hint_request_failed');render();}
+      try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);_clearHintSafetyTimer();setHintLoading(false);setHintBarInfo('');setHintText(T('hint_request_failed'));render();}
       return;
     }
+    _clearHintSafetyTimer();
     isHintLoading=false;hintText=T('engine_unavailable_hint');
     render();
   },10);
@@ -17584,7 +17960,7 @@ function _onMlistScroll(e){
       if (app) {
         app.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:var(--bg);color:var(--text);padding:20px;text-align:center;font-family:system-ui,sans-serif">' +
           '<div style="font-size:3rem;margin-bottom:16px">♔</div>' +
-          '<h2 style="color:var(--accent2);margin-bottom:12px">'+T('app_name')+' v1.2.3</h2>' +
+          '<h2 style="color:var(--accent2);margin-bottom:12px">'+T('app_name')+' v1.2.4</h2>' +
           '<p style="color:#a08050;margin-bottom:20px;max-width:300px">'+T('render_error')+'</p>' +
           '<button onclick="location.reload()" style="padding:12px 24px;background:var(--btn-a-bg);color:var(--bg);border:none;border-radius:6px;font-size:1rem;font-weight:700;cursor:pointer">'+T('refresh_page')+'</button>' +
           '</div>';
@@ -19066,8 +19442,17 @@ let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
 // are mutually exclusive: activating one clears the other.
 let setupMarkerMode=null;
 // Hint & UI state
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — a top-level let binding IS shared across the concatenated
+//   single-script bundle at runtime; per-file static analysis flags only the
+//   OTHER files' bare assignments (S2703), not reads, so the round-85
+//   per-module `var` re-declarations are gone (var triggered S3504) and the
+//   cross-module writes that are new code (ui-interactions.js's hint-state
+//   resets) route through the setHintText/setHintLoading accessors below.
 let hintText='',isHintLoading=false,hoveredSquare=null,aiThinkInfo='',
     gameOverSoundPlayed=false;
+function setHintText(v){hintText=v;}
+function setHintLoading(v){isHintLoading=v;}
 let soundOn=true;
 // Review & cache state
 let reviewBaseState=null,_cachedStatus=null,_cachedStatusKey='';
@@ -19087,8 +19472,21 @@ let _spidEditing=false;
 let _heartbeatIntervalId=null; // Interval ID for engine heartbeat monitor
 let _heartbeatRunning=false; // Flag for engine heartbeat monitor state
 // Dialog state
-let _turnStartTime=Date.now(),dlgPlayerColor='white',dlgOpeningId=null,
+// v1.2.4 round-85 (PR #64 review + SonarCloud S2703) + round-85 review-2
+//   (S3504): `let` (back from the var interlude — see the hint/UI note
+//   above) and `_monoNow()` (was `Date.now()`) — the move-execution site in
+//   ui-interactions.js resets this with _monoNow(); a Date.now()
+//   initialization gave the first move of a game a huge NEGATIVE elapsed
+//   time (monotonic minus wall-clock epoch). _monoNow is a function
+//   declaration in game-logic.js (first module) — hoisted across the whole
+//   concatenated script, so calling it during ui.js's top-level evaluation
+//   is safe.
+let _turnStartTime=_monoNow(),dlgPlayerColor='white',dlgOpeningId=null,
     dlgBookMoves=false;
+// v1.2.4 round-85 review-2 (SonarCloud S2703): cross-module writes (the
+//   move-execution site in ui-interactions.js) go through this accessor;
+//   reads stay bare (see the hint/UI note above for the full rationale).
+function setTurnStartTime(v){_turnStartTime=v;}
 // v1.0.4 NEW: Chess960 (Fischer Random Chess) dialog state
 //   dlgChess960      — boolean: is the user starting a Chess960 game?
 //   dlgChess960SPID  — integer 0..959: the user-selected SP-ID, or -1 for random
@@ -19567,7 +19965,7 @@ return h;
 function _renderAboutDialog(h){
 let _gplSvgSrc='';
 try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.loadAssetAsBase64){const b64=AndroidBridge.loadAssetAsBase64('AGPLv3_Logo.svg');if(b64)_gplSvgSrc='data:image/svg+xml;base64,'+b64;}}catch(e){console.warn('[About] AGPL SVG load failed:',e.message);_gplSvgSrc='';}
-h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('about_title')}"><div class="dlg" style="max-width:460px"><h2>${T('about_title')}</h2><div class="dlg-sec"><div class="crow"><span class="lb">${T('about_app')}</span><span class="vl">${T("app_name")} v1.2.3</span></div><div class="crow"><span class="lb">${T('about_engine')}</span><span class="vl">Stockfish 19 (arm64-v8a universal)</span></div><div class="crow"><span class="lb">${T('about_platform')}</span><span class="vl">Android arm64-v8a</span></div></div><div class="dlg-sec"><h3>${T('copyright_license')}</h3>`+(_gplSvgSrc?`<div style="text-align:center;margin-bottom:10px"><img src="${_gplSvgSrc}" alt="AGPL v3 Logo" style="width:120px;height:auto;opacity:.9" /></div>`:'')+`<div style="font-size:.75rem;color:var(--text);line-height:1.6"><p style="margin-bottom:8px">${T('about_copyright')}</p><p style="margin-bottom:8px">${T('about_source_code_prefix')}<a href="${T('about_source_code_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_source_code_url')}</a></p><p style="margin-bottom:8px">${T('about_agpl')} <a href="https://www.gnu.org/licenses/agpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GNU AGPL v3</a>${T('about_agpl_desc')}</p><p style="margin-bottom:8px">${T('about_droidfish')}<a href="https://github.com/peterosterlund2/droidfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">DroidFish</a>${T('about_droidfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a>${T('about_droidfish_tail')}</p><p style="margin-bottom:8px">${T('about_stockfish')}<a href="https://github.com/official-stockfish/Stockfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">Stockfish</a>${T('about_stockfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a> ${T('about_gplv3')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_disclaimer')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_ai')}</p></div></div><div class="dlg-btns"><button type="button" class="btn btn-p" onclick="showAboutPage=false;render()" style="flex:1;justify-content:center">${T('close')}</button></div></div></div>`;
+h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('about_title')}"><div class="dlg" style="max-width:460px"><h2>${T('about_title')}</h2><div class="dlg-sec"><div class="crow"><span class="lb">${T('about_app')}</span><span class="vl">${T("app_name")} v1.2.4</span></div><div class="crow"><span class="lb">${T('about_engine')}</span><span class="vl">Stockfish 19 (arm64-v8a universal)</span></div><div class="crow"><span class="lb">${T('about_platform')}</span><span class="vl">Android arm64-v8a</span></div></div><div class="dlg-sec"><h3>${T('copyright_license')}</h3>`+(_gplSvgSrc?`<div style="text-align:center;margin-bottom:10px"><img src="${_gplSvgSrc}" alt="AGPL v3 Logo" style="width:120px;height:auto;opacity:.9" /></div>`:'')+`<div style="font-size:.75rem;color:var(--text);line-height:1.6"><p style="margin-bottom:8px">${T('about_copyright')}</p><p style="margin-bottom:8px">${T('about_source_code_prefix')}<a href="${T('about_source_code_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_source_code_url')}</a></p><p style="margin-bottom:8px">${T('about_agpl')} <a href="https://www.gnu.org/licenses/agpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GNU AGPL v3</a>${T('about_agpl_desc')}</p><p style="margin-bottom:8px">${T('about_droidfish')}<a href="https://github.com/peterosterlund2/droidfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">DroidFish</a>${T('about_droidfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a>${T('about_droidfish_tail')}</p><p style="margin-bottom:8px">${T('about_stockfish')}<a href="https://github.com/official-stockfish/Stockfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">Stockfish</a>${T('about_stockfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a> ${T('about_gplv3')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_disclaimer')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_ai')}</p></div></div><div class="dlg-btns"><button type="button" class="btn btn-p" onclick="showAboutPage=false;render()" style="flex:1;justify-content:center">${T('close')}</button></div></div></div>`;
 return h;
 }
 
@@ -20558,6 +20956,30 @@ const flip=playerColor==='black';
 return {cm, infoSq, infoCtrl, oppC, flip};
 } // end _computeRenderState
 
+// v1.2.4 round-85 review-3 (SonarCloud S7721+S2486, PR #64): extracted from
+//   _renderHeader to module scope — inner functions that reference nothing
+//   from the enclosing scope belong at the outer scope (S7721; _hdrLevelBadge
+//   moves along because after the move it references only globals too), and
+//   the catch is comment-only — the SonarJS-accepted form for a deliberately
+//   ignored exception — with the default level returned after the try/catch.
+//   Still evaluated lazily: only when the SL7 button is actually rendered.
+function _hdrSlBadgeLevel(){
+  try{
+    if(typeof engineSettingsData!=='undefined'&&(engineSettingsData?.skillLevel)!=null){return engineSettingsData.skillLevel;}
+    else if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){return AndroidBridge.getEngineSkillLevel();}
+  }catch(_e){
+    // The badge value is cosmetic — a failing lookup (unavailable bridge,
+    // unexpected type) must not break the header render; the exception is
+    // deliberately ignored and the default level is returned below.
+  }
+  return 20;
+}
+function _hdrLevelBadge(l){
+  if(l.id===8)return '⚙️';
+  if(l.id===7)return 'SL'+_hdrSlBadgeLevel();
+  return l.id;
+}
+
 /**
  * v1.2.0 Phase 82++: Render the header toolbar (app title, eval display, difficulty
  * selector, new game / free play / sound / FEN / import / setup buttons).
@@ -20583,7 +21005,33 @@ let _hdrProgressStr='';if(_evalLoading&&_sfDepth>0){let _hpp=[];if(_lastProgress
 // v1.2.1: Defensive checks, _applyGameOver, and cm/infoSq/infoCtrl/oppC/flip computation
 // moved to _computeRenderState() to fix critical scoping bug.
 
-let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.3</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+(setupMode?T('setup_label'):(isAIThinking?'<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>':'<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span style="color:var(--muted)">('+scoreStr+')</span>'+_hdrDepthStr+_hdrProgressStr))+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+(setupMode?'':'<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+(l.id===8?'⚙️':l.id===7?('SL'+(function(){try{let _sl=20;if(typeof engineSettingsData!=='undefined'&&engineSettingsData&&engineSettingsData.skillLevel!=null){_sl=engineSettingsData.skillLevel;}else{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){_sl=AndroidBridge.getEngineSkillLevel();}}return _sl;}catch(e){return 20;}})()):l.id)+'</button>').join('')+'</div>')+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?'<span style=\"font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text\">♔&#xFE0E;</span>':'<span style=\"font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text\">♚&#xFE0E;</span>')+' '+T('free_opening')+'</button>'+(setupMode?'':'<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>')+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
+// v1.2.4 round-85 review-2 (SonarCloud S3358+S6535+S6660+S6582+S2486,
+//   PR #64): the header template's nested ternaries (the eval display and
+//   the level badge), the unnecessary quote-backslash escapes in the king
+//   spans, the nested else-if and the silent catch in the SL7 badge lookup
+//   are extracted into named locals/helpers — the template below is now a
+//   flat concat of single-level ternaries only.
+let _hdrEvalHtml;
+if(setupMode){_hdrEvalHtml=T('setup_label');}
+else if(isAIThinking){_hdrEvalHtml='<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>';}
+else{_hdrEvalHtml='<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span style="color:var(--muted)">('+scoreStr+')</span>'+_hdrDepthStr+_hdrProgressStr;}
+// v1.2.4 round-85 review-3 (SonarCloud S3358, PR #64): the diff-selector
+//   and the sound button are extracted into their own statements — their
+//   inner conditionals (per-level active class, sound-on icon) sat nested
+//   inside the setupMode conditional's branches. setupMode renders neither.
+//   The SL7 badge lookup and the level badge now live at module scope (see
+//   above) — still lazily evaluated only when the SL7 button is rendered.
+let _hdrDiffSelHtml='';
+if(!setupMode){
+  _hdrDiffSelHtml='<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>';
+}
+let _hdrSoundBtnHtml='';
+if(!setupMode){
+  _hdrSoundBtnHtml='<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>';
+}
+const _hdrKingW='<span style="font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text">♔&#xFE0E;</span>';
+const _hdrKingB='<span style="font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text">♚&#xFE0E;</span>';
+let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
 return h;
 } // end _renderHeader
 
@@ -21610,6 +22058,11 @@ let _redoStack=[]; // Stack for redo (stores states pushed by undoMove)
  * @side-effect Sets reviewMode=true, populates reviewStates, requests engine eval
  */
 function enterReview(){_cachedStatus=null;_cachedStatusKey='';
+// v1.2.4 round-84 (R77 BUG-01): entering review swaps the board to the
+//   review position — any in-flight engine request for the live position is
+//   void. (exitReview restores the live position and re-triggers doAIMove
+//   when it is the AI's turn, which re-synchronizes the request identity.)
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('enter-review');
 // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation so the overlay
 //   doesn't persist into review mode.
 _clearAnimationState();
@@ -22475,6 +22928,11 @@ function _resetGameUIState(){
   // left isAIThinking=true (blocking new doAIMove calls) and kept the old
   // safety timer running (which could fire on the new gameState).
   isAIThinking=false;
+  // v1.2.4 round-84 (R77 BUG-01/P0): a new game / PGN-FEN import / setup
+  //   commit is a new epoch — invalidate any in-flight engine request so a
+  //   late bestmove for the OLD game is discarded by onBestMove's identity
+  //   guard instead of being applied to the new position.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('game-reset');
   if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   if(typeof _aiRetryCount!=='undefined')_aiRetryCount=0;
   if(typeof _evalLoading!=='undefined')_evalLoading=false;
@@ -22625,7 +23083,11 @@ function _resetGameUIState(){
   //   _turnStartTime is synchronized with the start of the new game, and —
   //   for timed games — with initGameClocks()'s lastMoveTimestamp reset
   //   (which also happens at game start).
-  if(typeof _turnStartTime!=='undefined'){_turnStartTime=Date.now();}
+  // v1.2.4 round-85 (PR #64 review): same clock domain as every other
+  //   _turnStartTime producer — _monoNow(), not Date.now() (a Date.now()
+  //   reset here made the first move of each new game compute a huge
+  //   negative elapsed against the _monoNow()-based execution site).
+  if(_turnStartTime!==undefined){_turnStartTime=_monoNow();}
   // v1.1.0 Phase 56 FIX: Null gameClocks for non-dialog entry points.
   //   Previously, _resetGameUIState only stopped the timer interval but did
   //   NOT null the gameClocks object itself. So after FEN/PGN import or
@@ -24011,17 +24473,40 @@ function _pgnCacheRename(oldName){
   newName=newName.trim();
   if(!newName||newName===oldName)return;
   _pgnCacheOpInProgress=true;
-  let ok=false;
+  // v1.2.4 round-84 (R77 BUG-10/FUNC-04): Java's renamePGNCache now returns a
+  //   structured status — "OK" | "PARTIAL" (renamed but tags lost) | "FAILED".
+  //   The old boolean folded PARTIAL into false, so this UI could only say
+  //   "rename failed" even when the new name was already on disk. Match the
+  //   exact strings; anything else (old bridge, exception) falls to failure.
+  let status='FAILED';
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.renamePGNCache){
-      ok=!!AndroidBridge.renamePGNCache(oldName,newName);
+      status=String(AndroidBridge.renamePGNCache(oldName,newName)||'FAILED');
     }
-  }catch(e){ok=false;}
-  if(ok){
+  }catch(e){status='FAILED';}
+  // v1.2.4 round-85 (SonarCloud S3776, PR #64): the three-outcome handling
+  //   lives in _pgnCacheRenameOutcome — identical behavior, extracted to
+  //   keep this function under the cognitive-complexity ceiling.
+  _pgnCacheRenameOutcome(status,newName);
+  _pgnCacheOpInProgress=false;
+}
+
+// v1.2.4 round-85 (SonarCloud S3776, PR #64): extracted from
+//   _pgnCacheRename — the OK / PARTIAL / FAILED outcome reporting for the
+//   structured rename status (R77 BUG-10/FUNC-04).
+function _pgnCacheRenameOutcome(status,newName){
+  if(status==='OK'){
     _refreshPGNCacheList();
     showToast(T('pgn_cache_renamed')+'：'+newName,3000);
     try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
+  }else if(status==='PARTIAL'){
+    // RENAMED_WITHOUT_TAGS: the entry EXISTS under the new name (tags lost) —
+    //   refresh the list and tell the user the truthful partial outcome.
+    _refreshPGNCacheList();
+    render();
+    showToast(T('pgn_cache_renamed_without_tags')+'：'+newName,3750);
+    try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }else{
     // v1.2.3 round-79 (ROB-09, CodeRabbit PR#60): rename may be a PARTIAL
     //   success — the Java side renames the PGN but loses the tags and then
@@ -24032,7 +24517,6 @@ function _pgnCacheRename(oldName){
     render();
     showToast(T('pgn_cache_rename_failed'),3750);
   }
-  _pgnCacheOpInProgress=false;
 }
 
 // v1.0.4 Round-5 Rev20: Tag editor for a PGN cache entry.
@@ -24333,7 +24817,23 @@ function _startEngineHeartbeat(){
   _heartbeatIntervalId=setInterval(function(){
     if(!_heartbeatRunning)return;
     const elapsed=performance.now()-_lastEngineCallbackTime;
-    if(elapsed>120000){
+    // v1.2.4 round-84 (R77 BUG-03/P1): a legitimately busy engine is not a
+    //   stuck engine. Long AI thinks, hint searches, eval batches and
+    //   review analyze-all sessions can legitimately produce no
+    //   engine→JS callback for minutes (info lines are suppressed in batch
+    //   mode and the heartbeat only counts bestmove/hintmove/engine-info/
+    //   ponder-progress callbacks). Restarting mid-search used to kill the
+    //   in-flight request — the UI never received its bestmove and the
+    //   360s AI safety timer fired a redundant retry against a healthy,
+    //   freshly-restarted engine. Each busy state owns its own watchdog
+    //   (AI safety timer, eval watchdog, review analyze safety timer), so
+    //   the heartbeat only handles the IDLE-stuck case.
+    // v1.2.4 round-85 (PR #64 review): the isHintLoading exclusion is now
+    //   bounded — getHint arms _armHintSafetyTimer (ui-interactions.js): a
+    //   hint with a dead engine clears isHintLoading and restarts the
+    //   engine after 30s (6x Java's `go movetime 5000`), so the flag can no
+    //   longer stay true forever with the heartbeat silently skipping it.
+    if(elapsed>120000&&!isAIThinking&&!isHintLoading&&!_evalLoading&&!_reviewAnalyzeAllActive){
       console.warn('Engine heartbeat: no response for 120s, attempting restart');
       try{
         if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.restartEngine==='function'){

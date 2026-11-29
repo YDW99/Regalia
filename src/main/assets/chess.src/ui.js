@@ -269,7 +269,7 @@ function _onMlistScroll(e){
       if (app) {
         app.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:var(--bg);color:var(--text);padding:20px;text-align:center;font-family:system-ui,sans-serif">' +
           '<div style="font-size:3rem;margin-bottom:16px">♔</div>' +
-          '<h2 style="color:var(--accent2);margin-bottom:12px">'+T('app_name')+' v1.2.3</h2>' +
+          '<h2 style="color:var(--accent2);margin-bottom:12px">'+T('app_name')+' v1.2.4</h2>' +
           '<p style="color:#a08050;margin-bottom:20px;max-width:300px">'+T('render_error')+'</p>' +
           '<button onclick="location.reload()" style="padding:12px 24px;background:var(--btn-a-bg);color:var(--bg);border:none;border-radius:6px;font-size:1rem;font-weight:700;cursor:pointer">'+T('refresh_page')+'</button>' +
           '</div>';
@@ -1751,8 +1751,17 @@ let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
 // are mutually exclusive: activating one clears the other.
 let setupMarkerMode=null;
 // Hint & UI state
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — a top-level let binding IS shared across the concatenated
+//   single-script bundle at runtime; per-file static analysis flags only the
+//   OTHER files' bare assignments (S2703), not reads, so the round-85
+//   per-module `var` re-declarations are gone (var triggered S3504) and the
+//   cross-module writes that are new code (ui-interactions.js's hint-state
+//   resets) route through the setHintText/setHintLoading accessors below.
 let hintText='',isHintLoading=false,hoveredSquare=null,aiThinkInfo='',
     gameOverSoundPlayed=false;
+function setHintText(v){hintText=v;}
+function setHintLoading(v){isHintLoading=v;}
 let soundOn=true;
 // Review & cache state
 let reviewBaseState=null,_cachedStatus=null,_cachedStatusKey='';
@@ -1772,8 +1781,21 @@ let _spidEditing=false;
 let _heartbeatIntervalId=null; // Interval ID for engine heartbeat monitor
 let _heartbeatRunning=false; // Flag for engine heartbeat monitor state
 // Dialog state
-let _turnStartTime=Date.now(),dlgPlayerColor='white',dlgOpeningId=null,
+// v1.2.4 round-85 (PR #64 review + SonarCloud S2703) + round-85 review-2
+//   (S3504): `let` (back from the var interlude — see the hint/UI note
+//   above) and `_monoNow()` (was `Date.now()`) — the move-execution site in
+//   ui-interactions.js resets this with _monoNow(); a Date.now()
+//   initialization gave the first move of a game a huge NEGATIVE elapsed
+//   time (monotonic minus wall-clock epoch). _monoNow is a function
+//   declaration in game-logic.js (first module) — hoisted across the whole
+//   concatenated script, so calling it during ui.js's top-level evaluation
+//   is safe.
+let _turnStartTime=_monoNow(),dlgPlayerColor='white',dlgOpeningId=null,
     dlgBookMoves=false;
+// v1.2.4 round-85 review-2 (SonarCloud S2703): cross-module writes (the
+//   move-execution site in ui-interactions.js) go through this accessor;
+//   reads stay bare (see the hint/UI note above for the full rationale).
+function setTurnStartTime(v){_turnStartTime=v;}
 // v1.0.4 NEW: Chess960 (Fischer Random Chess) dialog state
 //   dlgChess960      — boolean: is the user starting a Chess960 game?
 //   dlgChess960SPID  — integer 0..959: the user-selected SP-ID, or -1 for random
@@ -2252,7 +2274,7 @@ return h;
 function _renderAboutDialog(h){
 let _gplSvgSrc='';
 try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.loadAssetAsBase64){const b64=AndroidBridge.loadAssetAsBase64('AGPLv3_Logo.svg');if(b64)_gplSvgSrc='data:image/svg+xml;base64,'+b64;}}catch(e){console.warn('[About] AGPL SVG load failed:',e.message);_gplSvgSrc='';}
-h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('about_title')}"><div class="dlg" style="max-width:460px"><h2>${T('about_title')}</h2><div class="dlg-sec"><div class="crow"><span class="lb">${T('about_app')}</span><span class="vl">${T("app_name")} v1.2.3</span></div><div class="crow"><span class="lb">${T('about_engine')}</span><span class="vl">Stockfish 19 (arm64-v8a universal)</span></div><div class="crow"><span class="lb">${T('about_platform')}</span><span class="vl">Android arm64-v8a</span></div></div><div class="dlg-sec"><h3>${T('copyright_license')}</h3>`+(_gplSvgSrc?`<div style="text-align:center;margin-bottom:10px"><img src="${_gplSvgSrc}" alt="AGPL v3 Logo" style="width:120px;height:auto;opacity:.9" /></div>`:'')+`<div style="font-size:.75rem;color:var(--text);line-height:1.6"><p style="margin-bottom:8px">${T('about_copyright')}</p><p style="margin-bottom:8px">${T('about_source_code_prefix')}<a href="${T('about_source_code_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_source_code_url')}</a></p><p style="margin-bottom:8px">${T('about_agpl')} <a href="https://www.gnu.org/licenses/agpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GNU AGPL v3</a>${T('about_agpl_desc')}</p><p style="margin-bottom:8px">${T('about_droidfish')}<a href="https://github.com/peterosterlund2/droidfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">DroidFish</a>${T('about_droidfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a>${T('about_droidfish_tail')}</p><p style="margin-bottom:8px">${T('about_stockfish')}<a href="https://github.com/official-stockfish/Stockfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">Stockfish</a>${T('about_stockfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a> ${T('about_gplv3')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_disclaimer')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_ai')}</p></div></div><div class="dlg-btns"><button type="button" class="btn btn-p" onclick="showAboutPage=false;render()" style="flex:1;justify-content:center">${T('close')}</button></div></div></div>`;
+h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('about_title')}"><div class="dlg" style="max-width:460px"><h2>${T('about_title')}</h2><div class="dlg-sec"><div class="crow"><span class="lb">${T('about_app')}</span><span class="vl">${T("app_name")} v1.2.4</span></div><div class="crow"><span class="lb">${T('about_engine')}</span><span class="vl">Stockfish 19 (arm64-v8a universal)</span></div><div class="crow"><span class="lb">${T('about_platform')}</span><span class="vl">Android arm64-v8a</span></div></div><div class="dlg-sec"><h3>${T('copyright_license')}</h3>`+(_gplSvgSrc?`<div style="text-align:center;margin-bottom:10px"><img src="${_gplSvgSrc}" alt="AGPL v3 Logo" style="width:120px;height:auto;opacity:.9" /></div>`:'')+`<div style="font-size:.75rem;color:var(--text);line-height:1.6"><p style="margin-bottom:8px">${T('about_copyright')}</p><p style="margin-bottom:8px">${T('about_source_code_prefix')}<a href="${T('about_source_code_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_source_code_url')}</a></p><p style="margin-bottom:8px">${T('about_agpl')} <a href="https://www.gnu.org/licenses/agpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GNU AGPL v3</a>${T('about_agpl_desc')}</p><p style="margin-bottom:8px">${T('about_droidfish')}<a href="https://github.com/peterosterlund2/droidfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">DroidFish</a>${T('about_droidfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a>${T('about_droidfish_tail')}</p><p style="margin-bottom:8px">${T('about_stockfish')}<a href="https://github.com/official-stockfish/Stockfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">Stockfish</a>${T('about_stockfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a> ${T('about_gplv3')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_disclaimer')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_ai')}</p></div></div><div class="dlg-btns"><button type="button" class="btn btn-p" onclick="showAboutPage=false;render()" style="flex:1;justify-content:center">${T('close')}</button></div></div></div>`;
 return h;
 }
 
@@ -3243,6 +3265,30 @@ const flip=playerColor==='black';
 return {cm, infoSq, infoCtrl, oppC, flip};
 } // end _computeRenderState
 
+// v1.2.4 round-85 review-3 (SonarCloud S7721+S2486, PR #64): extracted from
+//   _renderHeader to module scope — inner functions that reference nothing
+//   from the enclosing scope belong at the outer scope (S7721; _hdrLevelBadge
+//   moves along because after the move it references only globals too), and
+//   the catch is comment-only — the SonarJS-accepted form for a deliberately
+//   ignored exception — with the default level returned after the try/catch.
+//   Still evaluated lazily: only when the SL7 button is actually rendered.
+function _hdrSlBadgeLevel(){
+  try{
+    if(typeof engineSettingsData!=='undefined'&&(engineSettingsData?.skillLevel)!=null){return engineSettingsData.skillLevel;}
+    else if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){return AndroidBridge.getEngineSkillLevel();}
+  }catch(_e){
+    // The badge value is cosmetic — a failing lookup (unavailable bridge,
+    // unexpected type) must not break the header render; the exception is
+    // deliberately ignored and the default level is returned below.
+  }
+  return 20;
+}
+function _hdrLevelBadge(l){
+  if(l.id===8)return '⚙️';
+  if(l.id===7)return 'SL'+_hdrSlBadgeLevel();
+  return l.id;
+}
+
 /**
  * v1.2.0 Phase 82++: Render the header toolbar (app title, eval display, difficulty
  * selector, new game / free play / sound / FEN / import / setup buttons).
@@ -3268,7 +3314,33 @@ let _hdrProgressStr='';if(_evalLoading&&_sfDepth>0){let _hpp=[];if(_lastProgress
 // v1.2.1: Defensive checks, _applyGameOver, and cm/infoSq/infoCtrl/oppC/flip computation
 // moved to _computeRenderState() to fix critical scoping bug.
 
-let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.3</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+(setupMode?T('setup_label'):(isAIThinking?'<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>':'<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span style="color:var(--muted)">('+scoreStr+')</span>'+_hdrDepthStr+_hdrProgressStr))+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+(setupMode?'':'<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+(l.id===8?'⚙️':l.id===7?('SL'+(function(){try{let _sl=20;if(typeof engineSettingsData!=='undefined'&&engineSettingsData&&engineSettingsData.skillLevel!=null){_sl=engineSettingsData.skillLevel;}else{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){_sl=AndroidBridge.getEngineSkillLevel();}}return _sl;}catch(e){return 20;}})()):l.id)+'</button>').join('')+'</div>')+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?'<span style=\"font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text\">♔&#xFE0E;</span>':'<span style=\"font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text\">♚&#xFE0E;</span>')+' '+T('free_opening')+'</button>'+(setupMode?'':'<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>')+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
+// v1.2.4 round-85 review-2 (SonarCloud S3358+S6535+S6660+S6582+S2486,
+//   PR #64): the header template's nested ternaries (the eval display and
+//   the level badge), the unnecessary quote-backslash escapes in the king
+//   spans, the nested else-if and the silent catch in the SL7 badge lookup
+//   are extracted into named locals/helpers — the template below is now a
+//   flat concat of single-level ternaries only.
+let _hdrEvalHtml;
+if(setupMode){_hdrEvalHtml=T('setup_label');}
+else if(isAIThinking){_hdrEvalHtml='<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>';}
+else{_hdrEvalHtml='<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span style="color:var(--muted)">('+scoreStr+')</span>'+_hdrDepthStr+_hdrProgressStr;}
+// v1.2.4 round-85 review-3 (SonarCloud S3358, PR #64): the diff-selector
+//   and the sound button are extracted into their own statements — their
+//   inner conditionals (per-level active class, sound-on icon) sat nested
+//   inside the setupMode conditional's branches. setupMode renders neither.
+//   The SL7 badge lookup and the level badge now live at module scope (see
+//   above) — still lazily evaluated only when the SL7 button is rendered.
+let _hdrDiffSelHtml='';
+if(!setupMode){
+  _hdrDiffSelHtml='<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>';
+}
+let _hdrSoundBtnHtml='';
+if(!setupMode){
+  _hdrSoundBtnHtml='<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>';
+}
+const _hdrKingW='<span style="font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text">♔&#xFE0E;</span>';
+const _hdrKingB='<span style="font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text">♚&#xFE0E;</span>';
+let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
 return h;
 } // end _renderHeader
 
@@ -4295,6 +4367,11 @@ let _redoStack=[]; // Stack for redo (stores states pushed by undoMove)
  * @side-effect Sets reviewMode=true, populates reviewStates, requests engine eval
  */
 function enterReview(){_cachedStatus=null;_cachedStatusKey='';
+// v1.2.4 round-84 (R77 BUG-01): entering review swaps the board to the
+//   review position — any in-flight engine request for the live position is
+//   void. (exitReview restores the live position and re-triggers doAIMove
+//   when it is the AI's turn, which re-synchronizes the request identity.)
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('enter-review');
 // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation so the overlay
 //   doesn't persist into review mode.
 _clearAnimationState();
@@ -5160,6 +5237,11 @@ function _resetGameUIState(){
   // left isAIThinking=true (blocking new doAIMove calls) and kept the old
   // safety timer running (which could fire on the new gameState).
   isAIThinking=false;
+  // v1.2.4 round-84 (R77 BUG-01/P0): a new game / PGN-FEN import / setup
+  //   commit is a new epoch — invalidate any in-flight engine request so a
+  //   late bestmove for the OLD game is discarded by onBestMove's identity
+  //   guard instead of being applied to the new position.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('game-reset');
   if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   if(typeof _aiRetryCount!=='undefined')_aiRetryCount=0;
   if(typeof _evalLoading!=='undefined')_evalLoading=false;
@@ -5310,7 +5392,11 @@ function _resetGameUIState(){
   //   _turnStartTime is synchronized with the start of the new game, and —
   //   for timed games — with initGameClocks()'s lastMoveTimestamp reset
   //   (which also happens at game start).
-  if(typeof _turnStartTime!=='undefined'){_turnStartTime=Date.now();}
+  // v1.2.4 round-85 (PR #64 review): same clock domain as every other
+  //   _turnStartTime producer — _monoNow(), not Date.now() (a Date.now()
+  //   reset here made the first move of each new game compute a huge
+  //   negative elapsed against the _monoNow()-based execution site).
+  if(_turnStartTime!==undefined){_turnStartTime=_monoNow();}
   // v1.1.0 Phase 56 FIX: Null gameClocks for non-dialog entry points.
   //   Previously, _resetGameUIState only stopped the timer interval but did
   //   NOT null the gameClocks object itself. So after FEN/PGN import or
@@ -6696,17 +6782,40 @@ function _pgnCacheRename(oldName){
   newName=newName.trim();
   if(!newName||newName===oldName)return;
   _pgnCacheOpInProgress=true;
-  let ok=false;
+  // v1.2.4 round-84 (R77 BUG-10/FUNC-04): Java's renamePGNCache now returns a
+  //   structured status — "OK" | "PARTIAL" (renamed but tags lost) | "FAILED".
+  //   The old boolean folded PARTIAL into false, so this UI could only say
+  //   "rename failed" even when the new name was already on disk. Match the
+  //   exact strings; anything else (old bridge, exception) falls to failure.
+  let status='FAILED';
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.renamePGNCache){
-      ok=!!AndroidBridge.renamePGNCache(oldName,newName);
+      status=String(AndroidBridge.renamePGNCache(oldName,newName)||'FAILED');
     }
-  }catch(e){ok=false;}
-  if(ok){
+  }catch(e){status='FAILED';}
+  // v1.2.4 round-85 (SonarCloud S3776, PR #64): the three-outcome handling
+  //   lives in _pgnCacheRenameOutcome — identical behavior, extracted to
+  //   keep this function under the cognitive-complexity ceiling.
+  _pgnCacheRenameOutcome(status,newName);
+  _pgnCacheOpInProgress=false;
+}
+
+// v1.2.4 round-85 (SonarCloud S3776, PR #64): extracted from
+//   _pgnCacheRename — the OK / PARTIAL / FAILED outcome reporting for the
+//   structured rename status (R77 BUG-10/FUNC-04).
+function _pgnCacheRenameOutcome(status,newName){
+  if(status==='OK'){
     _refreshPGNCacheList();
     showToast(T('pgn_cache_renamed')+'：'+newName,3000);
     try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
+  }else if(status==='PARTIAL'){
+    // RENAMED_WITHOUT_TAGS: the entry EXISTS under the new name (tags lost) —
+    //   refresh the list and tell the user the truthful partial outcome.
+    _refreshPGNCacheList();
+    render();
+    showToast(T('pgn_cache_renamed_without_tags')+'：'+newName,3750);
+    try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }else{
     // v1.2.3 round-79 (ROB-09, CodeRabbit PR#60): rename may be a PARTIAL
     //   success — the Java side renames the PGN but loses the tags and then
@@ -6717,7 +6826,6 @@ function _pgnCacheRename(oldName){
     render();
     showToast(T('pgn_cache_rename_failed'),3750);
   }
-  _pgnCacheOpInProgress=false;
 }
 
 // v1.0.4 Round-5 Rev20: Tag editor for a PGN cache entry.
@@ -7018,7 +7126,23 @@ function _startEngineHeartbeat(){
   _heartbeatIntervalId=setInterval(function(){
     if(!_heartbeatRunning)return;
     const elapsed=performance.now()-_lastEngineCallbackTime;
-    if(elapsed>120000){
+    // v1.2.4 round-84 (R77 BUG-03/P1): a legitimately busy engine is not a
+    //   stuck engine. Long AI thinks, hint searches, eval batches and
+    //   review analyze-all sessions can legitimately produce no
+    //   engine→JS callback for minutes (info lines are suppressed in batch
+    //   mode and the heartbeat only counts bestmove/hintmove/engine-info/
+    //   ponder-progress callbacks). Restarting mid-search used to kill the
+    //   in-flight request — the UI never received its bestmove and the
+    //   360s AI safety timer fired a redundant retry against a healthy,
+    //   freshly-restarted engine. Each busy state owns its own watchdog
+    //   (AI safety timer, eval watchdog, review analyze safety timer), so
+    //   the heartbeat only handles the IDLE-stuck case.
+    // v1.2.4 round-85 (PR #64 review): the isHintLoading exclusion is now
+    //   bounded — getHint arms _armHintSafetyTimer (ui-interactions.js): a
+    //   hint with a dead engine clears isHintLoading and restarts the
+    //   engine after 30s (6x Java's `go movetime 5000`), so the flag can no
+    //   longer stay true forever with the heartbeat silently skipping it.
+    if(elapsed>120000&&!isAIThinking&&!isHintLoading&&!_evalLoading&&!_reviewAnalyzeAllActive){
       console.warn('Engine heartbeat: no response for 120s, attempting restart');
       try{
         if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.restartEngine==='function'){
