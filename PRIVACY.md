@@ -1,5 +1,18 @@
 # Privacy Policy — Regalia
 
+## v1.2.4 changes (2026-11-29)
+
+**No new permissions, no new network endpoints, no new data collection.**
+v1.2.4 is a version-bump + documentation-sync release on top of v1.2.3
+round-82: version strings updated across the app and docs, bilingual
+HTML manuals refreshed (newest-first changelog, diagrams matched to the
+current UI), README directory tree corrected, NOTICE/README.license
+ledgers completed (AtomicFileStore.java GPL v3 listing, dependabot.yml
+coverage), `gradlew` executable bit restored. The eight Manifest
+permissions are byte-identical to the v1.2.3 baseline; the only network
+access remains the optional, certificate-pinned Lichess tablebase probe
+on explicit user request. No privacy-relevant behavior changed.
+
 ## Round-56 changes (2026-10-05)
 
 **No new permissions, no new network endpoints, no new data collection.**
@@ -558,7 +571,7 @@ v1.0.4). All other features remain fully offline.
 -->
 # Privacy Policy — Regalia
 
-Regalia is a fully offline chess application. This policy applies to the Regalia Android application (current version: **v1.2.3**, versionCode 123).
+Regalia is a fully offline chess application. This policy applies to the Regalia Android application (current version: **v1.2.4**, versionCode 10204).
 
 ## Data Collection
 

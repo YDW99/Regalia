@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Regalia
+#
+# AI-GEN: AI assisted
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 """Isolated integration tests for round-72 source archives and Git baselines."""
 from __future__ import annotations
 
@@ -16,7 +34,9 @@ import source_archive
 from source_archive import pack, payload_files, verify
 
 ROOT = Path(__file__).resolve().parents[2]
-PREFIX = "Regalia-v1.2.3-round72/"
+# v1.2.4 round-83: fixture prefix follows the current delivery prefix
+#   (previous: "Regalia-v1.2.3-round72/").
+PREFIX = "Regalia-v1.2.4-round83/"
 checks = 0
 
 
@@ -201,13 +221,16 @@ def test_git_baseline() -> None:
                 raise AssertionError("clean committed checkout failed fixed-base source gate")
             passed("clean committed checkout passes with a base independent of HEAD")
 
-            main_activity = worktree / "src/main/java/com/Regalia/MainActivity.java"
+            # v1.2.4 round-83: the out-of-scope Java probe moves from MainActivity
+            #   (legitimately allowed for the version-header bump) to RootDetector,
+            #   which remains outside the allowed-java set.
+            main_activity = worktree / "src/main/java/com/Regalia/RootDetector.java"
             original = main_activity.read_bytes()
             main_activity.write_bytes(original + b"\n// unapproved integration-test edit\n")
             changed = run_source_gate(worktree)
             if changed.returncode == 0 or "Java changes are an allowed subset" not in changed.stdout:
                 raise AssertionError("uncommitted extra Java edit was accepted")
-            subprocess.run(["git", "add", "src/main/java/com/Regalia/MainActivity.java"], cwd=worktree, check=True)
+            subprocess.run(["git", "add", "src/main/java/com/Regalia/RootDetector.java"], cwd=worktree, check=True)
             subprocess.run(["git", "-c", "user.name=V11 Negative Test", "-c", "user.email=negative@localhost",
                             "commit", "-m", "negative test committed extra edit"],
                            cwd=worktree, check=True, stdout=subprocess.DEVNULL)

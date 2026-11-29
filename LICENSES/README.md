@@ -40,6 +40,7 @@ and a newest-first change ledger (per round/phase):
 - `Manual/README.license`
 - `verifier/README.license`
 - `.github/README.license`
+- `config/README.license`
 
 ## Notes
 

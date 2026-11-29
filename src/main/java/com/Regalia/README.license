@@ -1,3 +1,16 @@
+v1.2.4 (2026.11.29): version header comments bumped; no code-behavior changes.
+  - Version: versionCode=10204, versionName="1.2.4".
+  - MainActivity.java (AGPL v3): file-header "Version: v1.2.3" -> v1.2.4;
+    the VERSION-constant comment's example title updated to match. The
+    constant itself derives from BuildConfig.VERSION_NAME (mechanism
+    unchanged).
+  - ChessWebViewClient.java (AGPL v3): file-header "Version:" bumped to
+    v1.2.4 (the round-10 historical note preserved).
+  - All other Java files unchanged: StockfishNative ENGINE_VERSION and the
+    ChessApp init log derive from BuildConfig.VERSION_NAME; app_name is
+    injected by build.gradle resValue — no edits needed for the bump.
+  - License classification: unchanged — AGPL v3 (7) / GPL v3 (13).
+
 v1.2.3 round-81 (2026.11.23): API-23 sort compatibility restored in PgnCacheManager.
   - Version: versionCode=10203, versionName="1.2.3" (unchanged).
   - PgnCacheManager.java (GPL v3): evictIfNeeded's two round-80 List.sort()

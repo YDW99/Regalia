@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T10:03:27Z
+timestamp_end=2026-11-29T10:03:29Z
+cwd=/root/userdata/workspace/projects/4d0310a0e9a447958d9489c7dbf37e02/repo
+command=bash -c printf\ \'child-before-TERM\\n\'\;\ printf\ \'%s\'\ \"\$\$\"\ \>\ \"\$1\"\;\ sleep\ 30\ \&\ descendant=\$\!\;\ printf\ \'%s\'\ \"\$descendant\"\ \>\ \"\$2\"\;\ printf\ ready\ \>\ \"\$3\"\;\ wait bash /tmp/v11-descendant-term-y13vm3sv/child.pid /tmp/v11-descendant-term-y13vm3sv/descendant.pid /tmp/v11-descendant-term-y13vm3sv/ready 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Regalia
+#
+# AI-GEN: AI assisted
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 """Create or verify an engine-free round-72 source archive.
 
 The archive is compared against the complete expected payload, not a small
@@ -19,14 +37,18 @@ import zipfile
 
 from archive_scan import ArchiveLimits, Budget, safe_member_name, scan_archive
 
-PREFIX = "Regalia-v1.2.3-round72/"
+# v1.2.4 round-83: delivery prefix follows the current round
+#   (previous: "Regalia-v1.2.3-round72/").
+PREFIX = "Regalia-v1.2.4-round83/"
 ENGINE_SHA256 = "ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8"
 KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522ccc"
 # v1.2.3 round-81: bundle pin realigned with the current chess.html — the
 #   round-80 tree rebuild left the v11 copy on the round-71 pin (cc69b869...)
 #   while v13 already carried ff703692..., so every v11 verify since failed
 #   "source bundle hash mismatch". Same bytes as verifier/v13.
-BUNDLE_SHA256 = "ff7036920da6e33f7502464dfd5372f5500f8408f1c499d8279913560ae01cf2"
+# v1.2.4 round-83: bundle pin follows the version-bumped chess.html
+#   (v1.2.3 round-80/81/82 pin: ff7036920da6e33f7502464dfd5372f5500f8408f1c499d8279913560ae01cf2).
+BUNDLE_SHA256 = "c14fc0065d942e5bf87348eceab3d3ff5976d62fef75e07ef783ba1bbb5db26c"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

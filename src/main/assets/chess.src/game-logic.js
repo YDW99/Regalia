@@ -439,7 +439,7 @@ const _i18n={
 'elo_target':{zh:'Elo目标',en:'ELO Target'},
 'export_settings_btn':{zh:'📤 导出设置',en:'📤 Export'},
 'import_settings_btn':{zh:'📥 导入设置',en:'📥 Import'},
-'loading_title':{zh:'Regalia v1.2.3',en:'Regalia v1.2.3'},
+'loading_title':{zh:'Regalia v1.2.4',en:'Regalia v1.2.4'},
 'click_skip_loading':{zh:'点击跳过加载',en:'Click to skip loading'},
 'brilliant':{zh:'妙着',en:'Brilliant'},
 'blunder':{zh:'漏着',en:'Blunder'},

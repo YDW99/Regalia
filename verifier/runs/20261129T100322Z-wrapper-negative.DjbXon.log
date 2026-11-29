@@ -1,0 +1,6 @@
+timestamp_start=2026-11-29T10:03:22Z
+timestamp_end=2026-11-29T10:03:22Z
+cwd=/root/userdata/workspace/projects/4d0310a0e9a447958d9489c7dbf37e02/repo
+command=sh -c exit\ 7 
+exit_code=7
+--- output ---

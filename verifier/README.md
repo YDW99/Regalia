@@ -153,3 +153,20 @@ and direct final-APK/source-ZIP inspection. Release signing requires v1+v2+v3, t
 approved certificate and unchanged package/SDK/ABI/permission contracts. HyperOS 3
 coverage is explicitly static only; no physical-device result is claimed. Final
 post-package evidence is redirected outside the verified source archive.
+
+v1.2.4 round-83 migrates the living gates for the version-bump release without
+weakening them: the v11/v13 version-contract pins follow the current release
+(10203/1.2.3 → 10204/1.2.4); the build.gradle effective-form comparison gains a
+strictly-scoped normalization mapping ONLY the three sanctioned bump literals
+(VERSION_PATCH/VERSION_BUILD fallbacks and the fallback warning string) back to
+their base forms — every other effective configuration change still fails; the
+allowed-change boundary admits exactly the reviewed v1.2.4 file set; the v11/v13
+source-archive BUNDLE pin follows the rebuilt chess.html (c14fc006…) and the
+delivery prefix advances to Regalia-v1.2.4-round83/ (old values kept as comments).
+The v11/v13 integration out-of-scope Java probe moves from MainActivity (now
+legitimately allowed for its version-header bump) to RootDetector. The stale
+round-77 v13 integration expectations are migrated to the round-80 effective-form
+semantics (comment-only edit passes, active edit fails; 38-check anchor; 19
+checks). All 23 v11/v13 script files gain the project-standard Copyright/AI-GEN/
+AGPL v3 headers they previously lacked. Earlier acceptance and evidence remain
+untouched (append-only).

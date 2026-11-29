@@ -72,7 +72,7 @@ const bg = read('build.gradle');
 ok('G1a requiredVersionKeys present', bg.includes("requiredVersionKeys"));
 ok('G1b missing/blank key treated as fallback',
    /usingFallbackVersion\s*=\s*requiredVersionKeys\.any/.test(bg));
-ok('G1c versionCode/Name derivation untouched (10203 contract)',
+ok('G1c versionCode/Name derivation untouched (10204 contract)',
    bg.includes('Math.max(versionBuild, versionMajor * 10000 + versionMinor * 100 + versionPatch)'));
 
 // G2 — game-logic.js AI retry
@@ -407,8 +407,8 @@ ok('V3-40b engine identity live-doc sweep (BUILDING live guide digest+size, rele
      const building = read('BUILDING.md');
      const rh = read('.github/workflows/release-helper.yml');
      const pv = read('PRIVACY.md');
-     const men = read('Manual/Regalia-v1.2.3-manual-en.html');
-     const mzh = read('Manual/Regalia-v1.2.3-manual-zh.html');
+     const men = read('Manual/Regalia-v1.2.4-manual-en.html');
+     const mzh = read('Manual/Regalia-v1.2.4-manual-zh.html');
      const rm = read('README.md');
      if (!sn || !building || !rh || !pv || !men || !mzh || !rm) return false;
      const jdm = sn.match(/EXPECTED_ENGINE_SHA256 =\s*\n?\s*"([0-9a-f]{64})"/);
@@ -417,9 +417,9 @@ ok('V3-40b engine identity live-doc sweep (BUILDING live guide digest+size, rele
      const jd = jdm[1];
      const jsz = Number(jszm[1].replace(/_/g, ''));
      // (a) live build guide section
-     const g0 = building.indexOf('# Building Regalia v1.2.3 from source');
+     const g0 = building.indexOf('# Building Regalia v1.2.4 from source');
      if (g0 < 0) return false;
-     const gm = building.slice(g0).match(/^## (?:v1\.2\.3 )?[Rr]ound/m);
+     const gm = building.slice(g0).match(/^## (?:v1\.2\.[34] )?[Rr]ound/m);
      const guide = gm ? building.slice(g0, building.indexOf(gm[0], g0)) : building.slice(g0);
      if (!guide.includes(jd)) return false;
      const gsz = guide.match(/# (\d{9})/);

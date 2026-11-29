@@ -13,7 +13,7 @@ A standalone, open-source chess app for Android — play offline against Stockfi
   <img src="assets/screenshot.jpg" alt="Regalia gameplay screenshot" width="280">
 </p>
 
-Portrait mode — evaluation bar, move history, AI opponent display with ponder info, and Control heatmap. See the user manual (`Manual/Regalia-v1.2.3-manual-{zh,en}.html`) for wireframe diagrams of every screen.
+Portrait mode — evaluation bar, move history, AI opponent display with ponder info, and Control heatmap. See the user manual (`Manual/Regalia-v1.2.4-manual-{zh,en}.html`) for wireframe diagrams of every screen.
 
 **Control Heatmap** — Tap the 🌗/🌈 button on the toolbar to toggle the control heatmap. Each square is dynamically colored by HSL to indicate which side controls it: blue-purple = your control, red = opponent's control, purple = contested. Hovering a square shows SVG arrows from each controlling piece to that square (warm gold for your pieces, cool silver-blue for opponent's). The info card below the board shows per-piece control contributions with position labels.
 
@@ -59,7 +59,9 @@ Download the latest APK from [GitHub Releases](https://github.com/YDW99/Regalia/
 >   certificates — **uninstall any older build first**, then install.
 > - **ABI:** arm64-v8a is the only supported ABI
 >   (`abiFilters 'arm64-v8a'` in `build.gradle`).
-> - **Verified on:** Xiaomi HyperOS 3 (Android 15); APKs are v1+v2+v3 signed.
+> - **Compatibility:** targets Android 15 (API 35); Xiaomi HyperOS 3
+>   compatibility verified statically (SDK / arm64-v8a ABI / 16 KB page-aligned
+>   native libs / non-debuggable release). APKs are v1+v2+v3 signed.
 
 ## Requirements
 
@@ -71,8 +73,8 @@ Download the latest APK from [GitHub Releases](https://github.com/YDW99/Regalia/
 
 Bilingual, self-contained HTML manuals (open in any browser):
 
-- 中文说明书：[Manual/Regalia-v1.2.3-manual-zh.html](Manual/Regalia-v1.2.3-manual-zh.html)
-- English manual: [Manual/Regalia-v1.2.3-manual-en.html](Manual/Regalia-v1.2.3-manual-en.html)
+- 中文说明书：[Manual/Regalia-v1.2.4-manual-zh.html](Manual/Regalia-v1.2.4-manual-zh.html)
+- English manual: [Manual/Regalia-v1.2.4-manual-en.html](Manual/Regalia-v1.2.4-manual-en.html)
 
 ## Building
 
@@ -128,7 +130,7 @@ Regalia/
 │   │   │   ├── eco-data.js     # ECO opening classification data
 │   │   │   ├── ui-gameflow.js  # Game start + game-clock subsystem (v1.2.3 round-17 God-Class split NEW)
 │   │   │   ├── ui-interactions.js # Click handling, move execution, toolbar, setup, dialogs, back-press (v1.2.3 round-17 NEW)
-│   │   │   ├── ui.js           # Core rendering, review mode, ChessAudioEngine, eval bar (round-24 God Function split: 10 helpers extracted; round-30 _updateCtrlInfoPanel optimized + dead lastRenderRequest removed; round-36 posDesc→evalBucket dedup, ~6,900 lines)
+│   │   │   ├── ui.js           # Core rendering, review mode, ChessAudioEngine, eval bar (round-24 God Function split: 10 helpers extracted; round-30 _updateCtrlInfoPanel optimized + dead lastRenderRequest removed; round-36 posDesc→evalBucket dedup, ~7,100 lines)
 │   │   │   ├── index.html.tpl  # CSS template (theme variables, responsive layout, animation keyframes)
 │   │   │   └── README.license  # Per-file license classification for this directory
 │   │   ├── chess.html          # Built output (combined JS+CSS+HTML)
@@ -142,6 +144,7 @@ Regalia/
 │   │   ├── EngineProcessManager.java # makeExecutable chmod helper (v1.2.0 Phase 73 NEW; v1.2.1 round-4 slimmed to 111 lines; round-9 ChmodProvider interface slimmed to 1 method, 118 lines; round-44 hardening, 171 lines)
 │   │   ├── JsBridgeGateway.java      # Sandbox path validation & UCI whitelist (v1.2.0 Phase 73 NEW)
 │   │   ├── PgnCacheManager.java      # PGN cache CRUD (v1.2.0 Phase 73 NEW)
+│   │   ├── AtomicFileStore.java      # Shared atomic UTF-8 file writer: unique tmp → write → fsync → Os.rename (v1.2.3 round-77 NEW)
 │   │   ├── EngineHealthMonitor.java  # Engine response-time + recovery-count state holder (v1.2.0 Phase 73 NEW; v1.2.1 slimmed to 85 lines; round-32 SystemClock.elapsedRealtime for monotonic timestamps, 97 lines; round-44 recovery-count moved into task execution (A8), 126 lines)
 │   │   ├── FileIoHelper.java         # File I/O operations (v1.2.0 Phase 73+ NEW)
 │   │   ├── PermissionHelper.java     # Runtime permission checks (v1.2.0 Phase 73+ NEW)
@@ -175,8 +178,8 @@ Regalia/
                                 #   small and avoid redistributing the ~100MB engine binary
                                 #   with the source.
 ├── Manual/                     # User manuals (HTML, self-contained)
-│   ├── Regalia-v1.2.3-manual-zh.html  # Chinese user manual (current v1.2.3)
-│   ├── Regalia-v1.2.3-manual-en.html  # English user manual (current v1.2.3)
+│   ├── Regalia-v1.2.4-manual-zh.html  # Chinese user manual (current v1.2.4)
+│   ├── Regalia-v1.2.4-manual-en.html  # English user manual (current v1.2.4)
 │   └── README.license          # Manual license classification
 ├── assets/                     # README assets (not packaged into APK)
 │   ├── screenshot.jpg          # Gameplay screenshot (referenced by README.md)
@@ -189,15 +192,21 @@ Regalia/
 │   └── README.license          # License classification: libstockfish.so / libengine_bridge.so (GPL v3), libc++_shared.so (Apache v2.0 + LLVM Exception)
 ├── LICENSES/                   # License-file index (round-56 NEW)
 │   └── README.md               # Index of every LICENSE/NOTICE/README.license file in the tree
+├── config/                     # PMD acceptance config (v1.2.3 round-68 NEW)
+│   ├── pmd-ruleset.xml           # Project PMD ruleset (quickstart minus ControlStatementBraces)
+│   └── README.license            # License classification for this directory
 ├── verifier/                   # Acceptance verifier (round-52 NEW)
 │   ├── README.md               # Append-only index of verifier versions
 │   ├── README.license          # License classification for this directory (AGPL v3 harness)
 │   ├── v1/                     # v1 acceptance criteria + harness (eval-stale race)
-│   │   └── eval-stale-harness.js # Node vm harness: 29 stale-eval assertions over the 10-module bundle (round-54: +D3a batch-completion; round-56: module list mirrors build-chess.py after worker-pool.js removal)
+│   │   └── eval-stale-harness.js # Node vm harness: 44 stale-eval assertions over the 10-module bundle (round-54: +D3a batch-completion; round-56: module list mirrors build-chess.py after worker-pool.js removal)
 │   ├── v2/                     # v2 acceptance criteria (round-53 SonarCloud triage)
-│   │   └── round53-sonar-triage.js # 19 structural assertions (F1-F6; round-54: F2d/F4b tightened)
+│   │   └── round53-sonar-triage.js # 27 structural assertions (F1-F6; round-54: F2d/F4b tightened)
 │   ├── v3/                     # v3 acceptance criteria (round-54 PR #56 AI-review triage)
-│   │   └── round54-pr56-triage.js # 37 structural assertions (G1-G9 + H; round-55: __dirname paths, single-counter G2c/G2d, H1a/H2a/H2b/H2c/H2d/H2e/H3)
+│   │   └── round54-pr56-triage.js # 51 structural assertions (G1-G9 + H; round-55: __dirname paths, single-counter G2c/G2d, H1a/H2a/H2b/H2c/H2d/H2e/H3)
+│   ├── v4/ … v10/              # Historical acceptance verifiers (append-only; v9 verify-apk superseded by v13)
+│   ├── v11/                    # Authoritative source gate since round-72: fixed baseline, recursive archive scan, full manifest, negative + integration tests
+│   ├── v13/                    # Round-77+ gate: atomic writes, NDK/engine identity, license pin, APK + source-zip direct verification
 │   └── runs/                   # Timestamped run artifacts (append-only logs + RESULT.md)
 ├── NOTICE                      # Third-party component notices (round-56 rewrite as a true notices document; the former English dev-log content is archived verbatim in worklog.md)
 ├── NOTICE-DroidFish            # Original DroidFish notice
@@ -207,20 +216,25 @@ Regalia/
 ├── LICENSE-AGPL v3             # AGPL v3 full text (application)
 ├── LICENSE-GPL v3              # GPL v3 full text (engine + DroidFish-derived components)
 ├── LICENSE-Apache v2.0         # Apache v2.0 full text + LLVM Exception appendix (Gradle; libc++_shared.so)
+├── LICENSE&NOTICE.zip          # Combined license/notice archive (maintainer-updated; never auto-reverted)
 ├── PRIVACY.md                  # Privacy policy
 ├── BUILDING.md                 # Build instructions
+├── PATCH-NOTES.md              # Delivery/patch notes (newest round first)
 ├── UBIQUITOUS_LANGUAGE.md      # Domain terminology glossary (English) — 80+ chess/engine/PGN/UI terms
-├── build.gradle                # Gradle build config (reads version.properties at project root, then ../version.properties fallback; release fails fast when missing; versionCode=max(VERSION_BUILD, major*10000+minor*100+patch)=10203, v1/v2/v3 signing, NDK 27.2, cmake 3.31.6+)
+├── Regalia-bug-hunting-methodology.md # Hidden-bug discovery & repair methodology
+├── About_v18.x.x_.md           # Historical v18.x.x versioning note
+├── build.gradle                # Gradle build config (reads version.properties at project root, then ../version.properties fallback; release fails fast when missing; versionCode=max(VERSION_BUILD, major*10000+minor*100+patch)=10204, v1/v2/v3 signing, NDK 27.2, cmake 3.31.6+)
 ├── settings.gradle             # Gradle settings (plugin/repo config)
 ├── gradle.properties           # Gradle properties (JDK 21, Xmx4096m; heap dumps → .gradle-dumps/, round-56)
-├── version.properties          # Version single-source-of-truth (round-56 NEW, committed: 1/2/3/123 → versionCode 10203; no secrets)
+├── version.properties          # Version single-source-of-truth (round-56 NEW, committed: 1/2/4/124 → versionCode 10204; no secrets)
 ├── build-chess.py              # Python build script (merges JS modules → chess.html)
 ├── proguard-rules.pro          # ProGuard/R8 rules (JS bridge keep, JNI keep, log stripping)
 ├── lint.xml                    # Lint severity config (security=error, i18n/icon=ignore)
+├── lint-baseline.xml           # Lint baseline (accepted historical findings)
 ├── gradlew / gradlew.bat       # Gradle wrapper scripts
 ├── CONTRIBUTING-zh.md / CONTRIBUTING-en.md # Contributing guidelines (zh/en)
 ├── SECURITY_FIXES.md           # Security hardening changelog (MobSF findings)
-├── worklog.md                  # Development work log (newest round first)
+├── worklog.md                  # Development work log (round-70+ chronological; historical-locations index at top)
 └── README.md
 ```
 
@@ -271,6 +285,7 @@ Per GPL v3 Section 13, these licenses are compatible for combination. Each compo
 - `FileIoHelper.java` — File I/O helper (text read/write, MediaStore)
 - `PermissionHelper.java` — Storage permission check/request helper
 - `PgnCacheManager.java` — PGN cache CRUD manager
+- `AtomicFileStore.java` — Shared atomic UTF-8 file writer (project-original; GPL v3 to match its persistence callers, round-77; explicitly listed since v1.2.4)
 - `SafPickerHelper.java` — SAF file picker helper (export/import)
 - `engine_jni.cpp` — Native chmod/renice from DroidFish
 - `game-logic.js` — PGN disambiguation and SAN notation
@@ -325,7 +340,22 @@ See [NOTICE](NOTICE) for full attribution details. More declaration documents ar
 
 During the development stage, the version number used was: **v18.x.x**. For future versions, once the version number exceeds **v17.x.x**, <span style="color:red; font-weight:bold;">**v18.x.x** should be skipped</span> and the next version should be **v19.x.x**.
 
-**v1.2.3** (versionCode 10203) — current release
+**v1.2.4** (versionCode 10204) — current release
+
+The v1.2.4 release is a **version-bump + documentation-sync release** on top of
+v1.2.3 round-82 (VERSION_PATCH 3→4, VERSION_BUILD 123→124; versionCode =
+max(124, 10204) = 10204). App-side changes are limited to version strings
+(loading title, page title, header badge, About dialog, render-error page,
+Java version headers); engine, permissions, network behavior and all
+gameplay logic are unchanged from v1.2.3 round-82. Documentation side:
+bilingual HTML manuals refreshed for the current UI (newest-first
+changelog, v1.2.4 entry added), README directory tree corrected, NOTICE
+gained the explicit AtomicFileStore.java GPL v3 listing, license ledgers
+completed (dependabot.yml, config/), BUILDING.md / PRIVACY.md updated,
+and the `gradlew` executable bit restored (Git index 100755). Release APK
+rebuilt and re-signed with the existing release certificate (v1+v2+v3).
+
+**v1.2.3** (versionCode 10203)
 
 The v1.2.3 release is a **bug-fix + review-response release** on top of v1.2.2, driven by a user-reported P0 JS error and two multi-skill review reports (Round 17 — Issue #48, 24 findings; Round 18 — Issue #49, 32 findings). After rigorous false-positive verification, the actionable findings were fixed and the version was bumped v1.2.2→v1.2.3 (VERSION_BUILD 122→123; since round-44 versionCode = max(VERSION_BUILD, major*10000+minor*100+patch) = 10203).
 

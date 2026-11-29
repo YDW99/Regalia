@@ -1,3 +1,17 @@
+# Regalia v1.2.4 — round-83 发布说明
+
+- 生成时间：2026-11-29（Asia/Shanghai）
+- 交付形态：**完整版本发布**（release APK + 无引擎源码 zip），非增量补丁包
+- 实施基准：`main` HEAD `5d7fb4b`（v1.2.3 round-82）
+- 版本：versionCode **10204** / versionName **1.2.4**（version.properties 单一真源；PATCH 3→4、BUILD 123→124）
+- 范围：版本字符串升级 + 文档/许可台账/双语说明书全面同步；**零引擎/权限/网络/对弈逻辑改动**；`gradlew` Git index 100755 恢复
+- APK：以原发布证书重签（SHA-256 `45bc6d36…05a8d8bc` 不变，支持自 v1.2.3 覆盖升级），v1+v2+v3 签名齐全；内部 chess.html SHA-256 `c14fc006…`
+- 说明书：`Manual/Regalia-v1.2.4-manual-{zh,en}.html`（更新日志严格倒序，v1.2.4 条目置顶，round-69～82 补齐，示意图与现行 UI 核对）
+- 不变约束：八项权限、minSdk 23 / target 35 / compile 35、arm64-v8a only、Stockfish 19 引擎身份（`ffd8fc20…`）、根 `LICENSE&NOTICE.zip`（当前人工更新版保留，未回退）、v4–v10 历史验证器与 runs 日志 append-only
+- 详见 worklog.md round-83 段与 BUILDING.md「v1.2.4 build notes」
+
+---
+
 # Regalia v1.2.3 — round-82 补丁包说明
 
 - 生成时间：2026-11-24（Asia/Shanghai）

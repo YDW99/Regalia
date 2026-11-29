@@ -81,11 +81,12 @@ if (versionPropsFile.exists()) {
 }
 
 // v1.2.3 round-48 (SEC-1): fallback defaults raised to the CURRENT release
-//   (1.2.3 / BUILD=123). Previously "1"/"1"/"1"/"111" silently produced
+//   (v1.2.4 bump: now 1.2.4 / BUILD=124; originally 1.2.3 / BUILD=123).
+//   Previously "1"/"1"/"1"/"111" silently produced
 //   versionCode = max(111, 10101) = 10101 < the already-published 10203 —
 //   installing such a build over the release fails with
 //   INSTALL_FAILED_VERSION_DOWNGRADE, with no warning anywhere. The new
-//   fallbacks keep computedVersionCode at 10203 (max(123, 10203)), and a
+//   fallbacks keep computedVersionCode at 10204 (max(124, 10204)), and a
 //   loud USING FALLBACK VERSION warning is printed below.
 def usingFallbackVersion = !versionPropsFile.exists()
 // v1.2.3 round-54 (PR56 CR#1): a PRESENT but INCOMPLETE version.properties is
@@ -101,8 +102,8 @@ if (!usingFallbackVersion) {
 }
 def versionMajor = (versionProps['VERSION_MAJOR'] ?: "1").toInteger()
 def versionMinor = (versionProps['VERSION_MINOR'] ?: "2").toInteger()
-def versionPatch = (versionProps['VERSION_PATCH'] ?: "3").toInteger()
-def versionBuild = (versionProps['VERSION_BUILD'] ?: "123").toInteger()
+def versionPatch = (versionProps['VERSION_PATCH'] ?: "4").toInteger()
+def versionBuild = (versionProps['VERSION_BUILD'] ?: "124").toInteger()
 
 def computedVersionName = "${versionMajor}.${versionMinor}.${versionPatch}"
 // v1.2.3 round-44 (F11): versionCode derived from the semantic version
@@ -115,7 +116,7 @@ def computedVersionCode = Math.max(versionBuild, versionMajor * 10000 + versionM
 // v1.2.3 round-48 (SEC-1): never let a fallback version slip through silently.
 if (usingFallbackVersion) {
     println "=========================================================="
-    println "  WARNING: USING FALLBACK VERSION 1.2.3 (versionCode ${computedVersionCode})"
+    println "  WARNING: USING FALLBACK VERSION 1.2.4 (versionCode ${computedVersionCode})"
     println "  ../version.properties NOT FOUND — this build does NOT carry"
     println "  the real version. Do not ship it; restore version.properties."
     println "=========================================================="

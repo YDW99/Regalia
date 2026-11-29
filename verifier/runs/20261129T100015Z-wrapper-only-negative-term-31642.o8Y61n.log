@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T10:00:15Z
+timestamp_end=2026-11-29T10:00:17Z
+cwd=/root/userdata/workspace/projects/4d0310a0e9a447958d9489c7dbf37e02/repo
+command=sh -c printf\ \'child-before-TERM\\n\'\;\ printf\ \'%s\'\ \"\$\$\"\ \>\ \"\$1\"\;\ printf\ ready\ \>\ \"\$2\"\;\ exec\ sleep\ 30 sh /tmp/v11-wrapper-only-term-vmx5ae_z/child.pid /tmp/v11-wrapper-only-term-vmx5ae_z/ready 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

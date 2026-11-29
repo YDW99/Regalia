@@ -546,3 +546,114 @@ v13/source-gate.py 一条 Major（EXPECTED_LICENSE_SHA256 固定 f5dc2788… 而
   b77fb2f5… 继续有效），无需 assembleRelease。
 - push/merge 前须取得用户确认；`LICENSE&NOTICE.zip` 永不回退（本轮即
   “远端当前字节”语义的执行）。
+
+
+# Regalia v1.2.4 — round-83 工作日志（2026-11-29 UTC+8）
+
+## 任务与基线
+
+用户指令：以 main 分支 v1.2.3 round-82（HEAD `5d7fb4b`）为基线完成 v1.2.4；
+全量检查文件名含 README/LICENSE/NOTICE 的每个文件、中英文 HTML 说明书与
+源代码的匹配度（尤其示意图）、更新日志自上而下由新到旧、新增文件头部权利
+与 AI-GEN 声明、README 目录树、BUILDING.md 与 PRIVACY.md；交付 release APK
+（v1/v2/v3 签名齐全、澎湃 OS 3 兼容）与无引擎源码 zip。
+
+## 实施纪要
+
+- **版本升级**：version.properties PATCH 3→4 / BUILD 123→124（versionCode
+  max(124,10204)=10204）；build.gradle fallback 默认值与告警文案同步；
+  Java 侧 VERSION/ENGINE_VERSION/app_name 均由 BuildConfig/resValue 自动
+  派生（机制不变，无需改）；JS 侧 5 处硬编码版本串更新（game-logic.js
+  loading_title、index.html.tpl <title>、ui.js 渲染错误页/关于对话框/
+  标题栏徽章）；MainActivity/ChessWebViewClient 文件头版本注释更新。
+  历史 round 注释一律保留。
+- **chess.html 确定性重建**：1,500,928 B / 24,402 LF 行（构建器显示
+  24,403），SHA-256 `c14fc006…`，两次构建逐字节一致。
+- **gradlew**：Git index 100644→100755（`git update-index --chmod=+x`），
+  工作树 0755；v11/v13 门禁前提恢复。
+- **许可/声明核查**：NOTICE §1 显式补列 AtomicFileStore.java（GPL v3，
+  round-77 新增时仅落入 catch-all 条款，属真实缺口）；.github/README.license
+  补 dependabot.yml 覆盖；LICENSES/README.md 台账清单补 config/README.license；
+  全部 12 个 README.license 逐目录覆盖核查（含 glob 口径）无其他缺口；
+  本轮新增/修改文件的头部权利声明与 AI-GEN 声明风格与旧文件一致。
+- **说明书**：git mv 更名为 Regalia-v1.2.4-manual-{zh,en}.html；封面/标题/
+  AGPL 块/页脚/线框徽章版本更新；v1.2.4 更新日志条目置顶；补齐 round-69～82
+  逐轮段落（链首引言更新为第八十二轮，日期范围至 2026.11.24）；zh 版
+  v1.0.9 卡片移至 v1.0.8 之前（en 版本已正确，全日志严格倒序）；统计卡
+  引擎版本 18→19；加载页线框标题补版本号；缓存管理器示意图补「有标签/
+  无标签」固定胶囊（v1.0.8 PHASE 39 起实际 UI，示意图此前缺失）；页脚
+  Web Worker Pool→页内联 Web Worker。复盘工具栏（💬→🌗/🌈→📝PGN→💾→📚→
+  📝FEN→🗃️→📊→返回对局）、头部工具栏、难度选择器（1-6+SL+⚙️）线框与
+  ui.js 现行渲染逐一核对一致。div 平衡与编辑前一致（增量 0）。
+- **README.md**：目录树补齐（AtomicFileStore.java、config/、verifier
+  v4–v13、LICENSE&NOTICE.zip、PATCH-NOTES.md、方法论文档、About_v18.x.x_.md、
+  lint-baseline.xml），ui.js 行数注释 ~6,900→~7,100，v1/v2/v3 断言数
+  29/19/37→44/27/51，版本引用 10203→10204；Version 节新增 v1.2.4 条目；
+  说明书链接更名；HyperOS 3 表述改为静态兼容性核验口径（无真机测试）。
+- **BUILDING.md**：标题/副标题 v1.2.4，置顶 v1.2.4 build notes，fallback
+  描述与 versionCode 公式示例更新（历史 round 笔记保留）；**PRIVACY.md**：
+  置顶 v1.2.4 changes（无新权限/网络/数据收集），政策正文当前版本
+  v1.2.4/10204（原文 versionCode 123 为过时口径，一并更正）。
+- **台账**：Manual / chess.src / assets / java / src/main 五个
+  README.license 置顶 v1.2.4 条目；PATCH-NOTES.md 置顶 round-83 说明。
+
+## 验证
+
+- `node --check`：ui.js / game-logic.js 通过。
+- `build-chess.py` 两次重建字节一致（c14fc006…）。
+- 说明书 div 平衡增量 0；当前版本徽章残留 0。
+- **全量门禁（本会话实测，本地磁盘副本 /root/regalia-build，OSS 挂载
+  chmod 不生效故构建/打包/集成均在本地副本进行）**：v1 44/44、v2 27/27、
+  v3 51/51、r62 十三门全绿、r67-bench PASS；v13 source-gate 38/38、
+  v11 source-gate 27/27、v11 negative 32/32、v11 integration 19/19、
+  v13 integration 19/19。
+- **门禁迁移（v1.2.4 版本升级的必然配套，全部精确断言而非放松）**：
+  v11/v13 version contract pin 10203/1.2.3→10204/1.2.4；build.gradle
+  有效形态比较新增 v124_bump_normalize（仅映射三个版本升级字面量，
+  其余任何有效配置变化仍拒）；allowed_exact/allowed_java 精确纳入本轮
+  变更文件集；v11/v13 source_archive BUNDLE pin ff703692→c14fc006、
+  PREFIX→Regalia-v1.2.4-round83/（旧值注释留痕）；v11/v13 集成测试
+  越界 Java 探针 MainActivity→RootDetector（前者已合法进入允许集）；
+  v13 集成过时锚点迁移：31 checks→38 checks、round-77 字节比较时代的
+  「注释编辑必须拒」负例改为 round-80 有效形态语义（注释正控 + 活动
+  配置负例，与 v11 I17/I18 对齐），计数 18→19。
+- **验证器头部声明补齐**：verifier/v11 与 v13 全部 23 个脚本文件
+  （.py/.sh/.js）原缺 Copyright/AI-GEN/许可头部，按 build-chess.py 与
+  v1 harness 的既有风格补齐（AGPL v3）。
+- v3 哨兵锚点迁移：manual 文件名×2、BUILDING 标题、round 前缀正则、
+  G1c 标签（断言本体不变，51/51 保持）。
+- **APK 重建与签名（本会话实测）**：构建环境全新安装（cmdline-tools +
+  platform-35 + build-tools 34.0.0/35.0.0 + NDK 27.2.12479018 + CMake
+  3.31.6，本地磁盘 /root/android-sdk；OSS 工作区挂载不支持符号链接与
+  chmod，故构建/集成/打包均在本地磁盘副本进行）；Gradle 8.11.1 发行包
+  经镜像下载并校验官方 SHA-256 f397b287…；引擎经镜像分块下载，tar
+  SHA-256 ebb24051… 与官方一致，ELF 本体 ffd8fc20… / 100,695,968 B
+  与 pin 逐字节一致；assembleRelease 退出码 0。签名用用户提供的原发布
+  密钥库（keystore SHA-256 6a44f660… 与门禁 pin 一致），证书
+  45bc6d36… 不变，支持自 v1.2.3 覆盖升级。
+- **APK 验收（v13 verify-apk，本会话实测全绿）**：
+  Regalia-v1.2.4-round83-release.apk，81,555,238 B，SHA-256
+  011028ed6b17507bc188ba7b55aaec3f26f15a27a31c3437faf459a97a91dce9；
+  versionCode 10204 / versionName 1.2.4 / com.Regalia；v1+v2+v3 全 true
+  （apksigner 密码学校验）；签名块 0x7109871a（v2）/0xf05368c0（v3）；
+  34 条目 CRC 全过；native 库恰为 libstockfish.so / libengine_bridge.so /
+  libc++_shared.so（仅 arm64-v8a）；内部 chess.html c14fc006… 与源码
+  逐字节一致；八项权限与基线一致；minSdk 23 / target 35；Release 非
+  debuggable。澎湃 OS 3 仅静态兼容性核验（HYPEROS3-STATIC-ONLY）。
+- **源码 zip（v13 pack + v13/v11 双 verify，本会话实测全绿）**：
+  Regalia-v1.2.4-round83-源代码.zip，536 条目，根前缀
+  Regalia-v1.2.4-round83/；完整 manifest 精确、gradlew 0755、许可包
+  88b9bc20… 当前字节保留、无引擎/ELF/APK/密钥库/构建缓存/__pycache__；
+  递归二进制与口令扫描零命中。post-package 证据外置（本日志与交付
+  报告不入包）；按自引用纪律，最终 zip 的字节数与 SHA-256 记录在
+  包外的《Regalia-v1.2.4-round83-交付报告.md》，包内不记录自身哈希。
+
+## 未实施项（诚实清单）
+
+- R77 一审残留缺陷（BUG-01/02 两个 P0 等）不在本轮范围（用户指令为版本
+  升级 + 文档完善），维持 round-82 残留口径；真机故障注入仍未做。
+- round-82 v2 的 unzip-folder-optimized.yml 补丁包本体未随本轮材料提供，
+  未重放其 8+6 例夹具；该点文件落库仍待维护者按 PATCH-NOTES §0 方式 A/B
+  补投（gradlew 模式位本轮已恢复）。
+- 澎湃 OS 3 仅静态兼容性核验，无物理设备安装/运行测试。
+- 远端无写操作：未 push、未合并 PR（交付为本地 APK + 源码 zip）。
