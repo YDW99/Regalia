@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T12:45:27Z
+timestamp_end=2026-11-29T12:45:29Z
+cwd=/home/z/my-project/work/r84
+command=sh -c printf\ \'child-before-QUIT\\n\'\;\ printf\ \'%s\'\ \"\$\$\"\ \>\ \"\$1\"\;\ printf\ ready\ \>\ \"\$2\"\;\ exec\ sleep\ 30 sh /tmp/v11-group-quit-rwma19ia/child.pid /tmp/v11-group-quit-rwma19ia/ready 
+exit_code=131
+interrupted_by=QUIT
+--- output ---
+child-before-QUIT

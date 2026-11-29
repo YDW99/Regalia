@@ -62,6 +62,16 @@ final class AtomicFileStore {
             } catch (ErrnoException e) {
                 throw new IOException("Atomic file replacement failed", e);
             }
+            // v1.2.4 round-84 (R77 ROB-03/RED-01⑦): fsync the PARENT DIRECTORY
+            //   after the rename so the rename itself is durable. The file's
+            //   data was fsynced before the rename, but without a directory
+            //   fsync a crash right after writeUtf8() returns could still lose
+            //   the directory entry — the temp name reappears and the target
+            //   vanishes ("write reported success, file missing after crash").
+            //   This also makes the durability contract comment at
+            //   StockfishNative.saveEvalCacheSync ("complete write, fsync and
+            //   rename succeed") literally true again.
+            fsyncDirectoryBestEffort(parent);
             replaced = true;
         } finally {
             if (!replaced) {
@@ -78,6 +88,41 @@ final class AtomicFileStore {
                     }
                 } catch (SecurityException ignored) {
                     // Preserve the original write/rename failure.
+                }
+            }
+        }
+    }
+
+    /**
+     * v1.2.4 round-84 (R77 ROB-03): best-effort directory fsync. Opens the
+     * directory read-only with O_DIRECTORY and fsyncs its FileDescriptor —
+     * the POSIX way to flush a rename. Never throws: the write and rename
+     * have already succeeded at every call site, so a filesystem that
+     * refuses directory fsync only costs the rename's crash-durability, not
+     * the operation's result. The diagnostic deliberately prints only the
+     * directory NAME, never its path (log-hygiene contract).
+     */
+    private static void fsyncDirectoryBestEffort(File dir) {
+        java.io.FileDescriptor fd = null;
+        boolean opened = false;
+        try {
+            // O_RDONLY on a directory path is valid on Linux and yields a
+            // fsync-able directory fd. The public android.system.OsConstants
+            // does not export O_DIRECTORY (0200000), so the type check relies
+            // on writeUtf8's isDirectory() precondition instead — this helper
+            // only ever receives the parent File of a target being replaced.
+            fd = Os.open(dir.getAbsolutePath(), android.system.OsConstants.O_RDONLY, 0);
+            opened = true;
+            Os.fsync(fd);
+        } catch (Throwable t) {
+            // Best-effort durability: log and continue (see javadoc).
+            Log.w(TAG, "Directory fsync best-effort failed for: " + dir.getName(), t); // mobsf-ignore: android_logging
+        } finally {
+            if (opened && fd != null) {
+                try {
+                    Os.close(fd);
+                } catch (Throwable ignored) {
+                    // Closing is cleanup; an already-invalid fd is harmless here.
                 }
             }
         }

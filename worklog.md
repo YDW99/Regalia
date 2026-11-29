@@ -657,3 +657,163 @@ v13/source-gate.py 一条 Major（EXPECTED_LICENSE_SHA256 固定 f5dc2788… 而
   补投（gradlew 模式位本轮已恢复）。
 - 澎湃 OS 3 仅静态兼容性核验，无物理设备安装/运行测试。
 - 远端无写操作：未 push、未合并 PR（交付为本地 APK + 源码 zip）。
+
+# Regalia v1.2.4 — round-84 工作日志（2026-11-29 UTC+8）
+
+## 任务与基线
+
+用户指令：参照三份缺陷报告（R77 一审原文、round-82 残留核查、R77 复查闭环）
+对 v1.2.4 源代码逐文件逐行核查、理解设计意图、按优先级（bug 修复 >
+健壮性 > 功能完善 > 性能 > 冗余清理 > 简化）实施一切值得实施的措施；
+交付完善后的 APK 与源码 zip。基线 = 用户上传的 round-83 源码 zip
+（`Regalia-v1.2.4-round83-源代码.zip`，SHA-256 `3a8d29ae…`，536 文件，
+git 基线 5d7fb4b + round-83 导入提交 e9b1d60）。round-83 是版本号/文档轮，
+**R77/UP0 全部残留缺陷原样带入**，本轮即为修复轮（round-84）。
+
+## 实施纪要（按缺陷台账逐项落地）
+
+- **BUG-01/P0（旧 bestmove 跨新局）**：game-logic.js 新增
+  `_invalidateAiRequest(reason)`（只递增 `_aiMoveRequestId`，保持
+  `_currentAiRequestId` 指向最后一个真实请求，onBestMove 的
+  `_aiMoveRequestId!==_currentAiRequestId` 守卫即失效在飞回调）。接入点：
+  `_resetGameUIState`（新局/导入/摆局确认）、`enterReview`、`undoMove`、
+  `redoMove`、`onEngineRestarting`、`onEngineReady`。undo/redo 顺带退役
+  在飞提示（isHintLoading 清偿）。
+- **BUG-02/P1（executeMove 不校验）**：ui-interactions.js executeMove 在
+  stateHistory.push 之前新增三重校验：轮次归属（piece.color ===
+  gameState.currentTurn）、合法性（对当前局面新鲜 `legalMoves()` 精确
+  匹配 row/col/promotion）、升变归一（采纳合法命中的 promotion 字段，
+  杜绝 makeMv 对非升变兵步写入 {type:promotion}）。castle 标志回退链
+  升级：to.castle > 新鲜合法命中 _vHit.castle > 旧 legalMvs 全局。
+- **BUG-03/P1（心跳空闲误重启）**：ui.js `_startEngineHeartbeat` 的
+  120s 阈值加忙态守卫 `!isAIThinking&&!isHintLoading&&!_evalLoading&&
+  !_reviewAnalyzeAllActive`——各忙态自有看门狗，心跳只管闲死。
+- **BUG-04/UP0-ROB-05/P1（Binder 字符阈值）**：ai-bridge.js 载荷预算改
+  为**真实 UTF-8 字节**（TextEncoder 优先，无 API 时手工码点遍历；
+  `_utf8ByteLength`）——旧 `payload.length`（UTF-16 码元）对中文载荷
+  低估约 3 倍。Java 侧 StockfishNative.openStatsPage 失败回执
+  `onStatsOpenFailed()`（runOnUiThread 内 startActivity + catch 双路），
+  JS 侧回执处理器执行剪贴板回退（copyMoveHistory + 双语 toast）。
+- **BUG-06/P1（淘汰删刚保存文件）**：PgnCacheManager.evictIfNeeded 增加
+  justSaved 豁免参数；save() 传入刚写入文件——保存 API 永不删除它刚写
+  的文件；超预算末段警告如实报告。
+- **BUG-08/P2（stopPonder 丢停止）**：`_lastStopSeq = _cmdSeq.get()`
+  移到 `_isPondering` 早退守卫**之前**——入队未执行的 startPonder 由
+  seq 契约自行跳过（compensateRacedStop 既有机制）。
+- **BUG-09/P2（ep FEN 校验不全）**：tablebase.js ep 校验补全：目标格空、
+  刚双步对方兵同文件存在（(er+pd,ec)）、双步起点格空（(er-pd,ec)）、
+  原相邻捕获兵检查保留为最终门槛。
+- **BUG-10/UP0-ROB-09 + FUNC-04/P2（重命名部分成功不可见）**：
+  PgnCacheManager 新增 `renameWithStatus`（"OK"/"PARTIAL"=
+  RENAMED_WITHOUT_TAGS/"FAILED"），rename 布尔语义保持（PARTIAL→false）；
+  桥 renamePGNCache 改返回结构化字符串；ui.js `_pgnCacheRename` 三分支
+  （OK/PARTIAL/FAILED）+ 新 i18n `pgn_cache_renamed_without_tags`。
+- **BUG-11/P2（SAF/统计页线程）**：SafPickerHelper 两处
+  startActivityForResult、StockfishNative.openStatsPage 的 startActivity
+  全部改 runOnUiThread 包装（桥线程调用契约）。
+- **BUG-12/P2（防抖 Looper）**：StabilizationHelper 传感器注册改
+  `registerListener(this,sensor,rate,mainHandler)` 四参重载——
+  onSensorChanged 与变换管线同在主线程，跨线程字段可见性契约闭合。
+- **BUG-13/P2（JNI LinkageError）**：EngineProcessManager.makeExecutable
+  外层 catch 扩为 `Exception | LinkageError`（nativeChmod 的
+  UnsatisfiedLinkError 不再炸掉引擎启动路径）。
+- **ROB-03 + RED-01⑦（父目录 fsync + 矛盾注释）**：AtomicFileStore 新增
+  `fsyncDirectoryBestEffort`（Os.open O_DIRECTORY + Os.fsync + close，
+  尽力而为不抛错、日志只打目录名）；saveEvalCacheSync 的 durability
+  注释改为如实（"now literally true"）。
+- **ROB-04（onDestroy 主线程 shutdown）**：MainActivity.onDestroy 引擎
+  shutdown 移至短命后台线程 `regalia-engine-shutdown`。
+- **ROB-05（showFallbackUI 不停引擎）**：fallback 落地后同样后台线程
+  shutdown（引擎进程/执行器/前台通知随 render 路径死亡而终止）。
+- **ROB-08（Date.now 棋钟）**：game-logic.js 新增 `_monoNow()`
+  （performance.now 回退 Date.now）；棋钟全域切换（initGameClocks/
+  _tickGameClock/_pauseGameClock/_resumeGameClock/recordMoveEnd/
+  _restoreClocks + _turnStartTime 三处）——单一时钟域，墙钟跳变不再
+  虚构/抹除用时。
+- **ROB-09（UCI 白名单过宽）**：JsBridgeGateway 白名单移除
+  quit/compiler/perft/bench（JS 零调用点实证；Java 内部命令不经网关）。
+- **ROB-10（onPageFinished 任意 URL）**：ChessWebViewClient 仅
+  `file:///android_asset/chess.html` 允许触发 initEngineAfterPermissions。
+- **ROB-11（persistentFlush 丢结果）**：返回 `commit()` 布尔（Java 语句式
+  调用兼容）。
+- **ROB-13（eval 异步 flush 无回执）**：flushAllState 的 evaluateJavascript
+  加 ValueCallback 回执并**链式**执行 persistentFlush（真实顺序），保留
+  无条件直呼作为回调永不触发路径的安全网（空 commit 幂等）；注释中
+  "synchronously via the bridge" 失实表述更正。
+- **ROB-14/FUNC-05（私有目录误要求权限）**：PermissionHelper.
+  hasStoragePermission 以 `getExternalFilesDir(null)` 可用为主信号
+  （私有外部目录任意 API 级免权限，本应用真实写路径全部在此/SAF）。
+- **ROB-15/PERF-04（统计页主线程 10MB 读）**：StatsActivity PGN 导入
+  读取+清洗+JSON 编码移入 `regalia-stats-pgn-read` 后台线程，evalJs
+  自带回 UI 线程；失败回执逐字保留。
+- **FUNC-01（权限结果回调缺失）**：MainActivity 新增
+  onRequestPermissionsResult（3001/3002 转发 JS `onPermissionResult`，
+  ai-bridge.js 双语 toast 处理器 + 5 条 i18n 词条）；PermissionHelper
+  请求码改包内可见。
+- **FUNC-03（导入 per-key 结果）**：EngineSettingsHelper 导入成功路径
+  携带结构化 `keys:[{key,applied,clamped}]`（notifyImportResult 三参
+  重载）；ai-bridge.js onSettingsImported 展示被钳制键名。
+- **RED-02（死代码）**：JsBridgeGateway 四个永真校验器
+  （isSafeFileName/isUrlSafe/isValidFen/isValidJson）删除（全树零调用
+  点实证，注释留痕）；state-store.js 复核为活跃模块（Store.dispatch
+  多处调用）——保留。
+- **round-82 v2 yml 落地**：unzip-folder-optimized.yml 保护集并入
+  `.hprof`（后缀）/`.gradle-dumps`（目录分量，任意深度大小写不敏感）；
+  解包步骤新增 exec 位恢复（`external_attr>>16 & 0o777` 屏蔽
+  setuid/setgid/sticky 与 S_IFMT；`create_system==3` 且权限位非零才信；
+  DOS 制式 `.sh` 回退 0755；逐项打印）；staging 注释同步（git add -f
+  不再可能绕过 .gitignore 的 ROB-08 规则）。PyYAML safe_load 5 步骤
+  解析通过，两段内嵌 Python 块独立编译通过。
+- **ROB-06（v13/v11 zip bomb 残留）**：archive_scan.py 的 scan_archive
+  流式消费改为**实际字节计数**校验：任何成员实际解压字节数超过其
+  声明 file_size（撒谎头）或 max_member_bytes 即刻拒绝（首个 1MiB 块
+  即失败）；v11/v13 同步（两文件原本逐字节相同）。
+- **PERF-03（构建输出 0644/目录 fsync）**：build-chess.py 写出前
+  `os.chmod(tmp,0o644)`（mkstemp 默认 0600），rename 后父目录
+  os.fsync（尽力而为，不掩盖构建成功）。
+- **门禁迁移（全部精确断言，无放松）**：v11/v13 source-gate
+  allowed_java/allowed_exact 纳入 round-84 五个 Java 文件与三个 JS
+  模块；v11/v13 source_archive PREFIX → `Regalia-v1.2.4-round84/`、
+  BUNDLE pin → `7263c6a1…`（round-83 旧值注释留痕）；v3 G4c 锚点迁移
+  （字节预算语义升级，断言意图不变并新增 `_utf8ByteLength` 存在性）。
+
+## 验证
+
+- `node --check`：六个改动 JS 模块全部通过。
+- `build-chess.py` 两次重建字节一致：**1,516,375 B / 24,645 LF 行
+  （构建器显示 24,646）/ SHA-256
+  `7263c6a1d3204b343c409d7799ed5839e115c2be8b719ae630a6e88886304c6c`**，
+  输出模式 0644。
+- 基础回归（本会话实测）：v1 44/44；v2 27/27；v3 51/51（G4c 锚点迁移
+  后）；r62 十三门负例全绿；r67-bench PASS。
+- 门禁（本会话实测，gradlew index 100755 已恢复）：v13 source-gate
+  38/38、v11 source-gate 27/27、v11 negative 32/32、v11 integration
+  19/19、v13 integration 19/19（详见交付报告）。
+- 构建链：Gradle 8.11.1（腾讯镜像，官方 SHA-256 f397b287… 校验一致）；
+  cmdline-tools+platform-35+build-tools 35.0.0+NDK 27.2.12479018+
+  CMake 3.31.6；JDK Temurin 21.0.13（清华 Adoptium 镜像）；引擎官方
+  sf_19 资产 `ebb24051…` 校验一致，ELF `ffd8fc20…`/100,695,968 B 与
+  pin 逐字节一致；keystore SHA-256 与门禁 pin `6a44f660…` 一致。
+- **APK 重建重签（本会话实测）**：Regalia-v1.2.4-round84-release.apk，
+  证书 45bc6d36…（原发布证书，覆盖升级链不变），v1+v2+v3 齐全
+  （apksigner 密码学校验），34 条目 CRC 全过，内部 chess.html
+  `7263c6a1…` 与源码逐字节一致，八项权限不变（详见交付报告）。
+- 源码 zip：v13 pack + v11/v13 双 verify（详见交付报告）。
+
+## 未实施项（诚实清单）
+
+- 真机故障注入仍未做：BUG-01/03/04/08/11/12 的动态复现、Binder 中文
+  大载荷实测、ROM 线程契约实测、传感器 Looper 实测均未在物理设备上
+  验证（静态控制流证据 + 门禁回归是本轮证据形态）。
+- 澎湃 OS 3 仍为静态兼容性核验（SDK/ABI/16KB 页对齐/非 debuggable），
+  无真机安装/运行。
+- RED-04（历史叙事注释体量）：round 注释是本项目的审计史载体，按
+  append-only 纪律保留；仅更正与实现矛盾的注释（:4394 已随 ROB-03
+  闭合、MainActivity :988 已随 ROB-13 闭合）。
+- RED-03（双份截图）：保留策略决策，未动。
+- v11 verify-apk 为历史轮验收器（docstring 即「Validate the exact inherited
+  round-71 APK」，字节 pin 自 round-81 重建重签起即不适配任何新 APK）——按
+  append-only 纪律保留历史脚本不改。本轮 APK 的权威验收 = v13 verify-apk
+  （apksigner/aapt 传入本会话 build-tools 35.0.0 路径，实测
+  APK-V13-GATE OK 全绿）。GitHub check-runs 未读日志不归因。
+- 远端无写操作：未 push、未合并（交付为本地 APK + 源码 zip + 文档）。

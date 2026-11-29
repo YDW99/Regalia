@@ -211,7 +211,17 @@ public class PgnCacheManager {
             File file = new File(getCacheDir(), safe + ".pgn");
             AtomicFileStore.writeUtf8(file, pgn);
             Log.i(TAG, "PGN cache saved: " + safe + " (" + pgn.length() + " chars)"); // mobsf-ignore: android_logging
-            evictIfNeeded(); // v1.2.3 round-44 (E9): 保存成功后做 LRU 淘汰
+            // v1.2.4 round-84 (R77 BUG-06/P1): pass the JUST-SAVED file into the
+            //   LRU eviction so it can never be the file this save deletes.
+            //   Previously a fresh entry could be evicted in the same call when
+            //   the budget was already exhausted (or the entry itself exceeded
+            //   it): the API reported success and the file the user JUST saved
+            //   vanished from disk — the exact "successful save, missing file"
+            //   R77 charged. The over-budget warning at the end of
+            //   evictIfNeeded is the honest outcome for an oversized fresh
+            //   entry (the old comment already promised this behavior; the
+            //   LRU order only delivered it by luck).
+            evictIfNeeded(file); // v1.2.3 round-44 (E9): 保存成功后做 LRU 淘汰
             return true;
         } catch (Throwable e) {
             Log.w(TAG, "save failed for name=" + safe, e); // mobsf-ignore: android_logging
@@ -313,21 +323,41 @@ public class PgnCacheManager {
      *   刷新缓存列表（JS 侧 chess.src/ui.js 与 chess.html 的失败分支已同步
      *   刷新），否则列表保留旧名导致打开失败。完全成功（或条目本无标签）
      *   仍返回 true。
+     *
+     * v1.2.4 round-84 (R77 BUG-10/FUNC-04): 新增结构化变体
+     *   {@link #renameWithStatus}，返回 "OK" / "PARTIAL"
+     *   （RENAMED_WITHOUT_TAGS）/ "FAILED"；本方法保持严格布尔语义
+     *   （PARTIAL 也返回 false），供旧调用方与严格断言使用。
      */
     public boolean rename(String oldName, String newName) {
-        if (oldName == null || newName == null) return false;
+        return "OK".equals(renameWithStatus(oldName, newName));
+    }
+
+    /**
+     * v1.2.4 round-84 (R77 BUG-10/FUNC-04): rename with a STRUCTURED status —
+     *   "OK"            完全成功（PGN + 标签均已迁移，或条目本无标签）；
+     *   "PARTIAL"       PGN 已改名但标签丢失/迁移失败（RENAMED_WITHOUT_
+     *                   TAGS：新名条目可用但无标签，旧名条目已不存在）；
+     *   "FAILED"        未发生任何改名（名字非法/旧名不存在/新名冲突/
+     *                   renameTo 失败/异常）。
+     *   旧布尔返回把 PARTIAL 与 FAILED 折叠为同一个 false，JS 只能报
+     *   “重命名失败”——而此时新名字其实已经在磁盘上。结构化状态让
+     *   UI 能准确告知“已改名但标签丢失”并刷新列表。
+     */
+    public String renameWithStatus(String oldName, String newName) {
+        if (oldName == null || newName == null) return "FAILED";
         String oldSafe = sanitizeName(oldName);
         String newSafe = sanitizeName(newName);
-        if (oldSafe == null || newSafe == null) return false;
-        if (oldSafe.equals(newSafe)) return true; // 空操作
+        if (oldSafe == null || newSafe == null) return "FAILED";
+        if (oldSafe.equals(newSafe)) return "OK"; // 空操作
         try {
             File oldFile = new File(getCacheDir(), oldSafe + ".pgn");
             File newFile = new File(getCacheDir(), newSafe + ".pgn");
-            if (!oldFile.exists()) return false;
-            if (newFile.exists()) return false; // 拒绝覆盖
+            if (!oldFile.exists()) return "FAILED";
+            if (newFile.exists()) return "FAILED"; // 拒绝覆盖
             if (!oldFile.renameTo(newFile)) {
                 Log.w(TAG, "rename: renameTo failed " + oldSafe + " -> " + newSafe);
-                return false;
+                return "FAILED";
             }
             // 同时重命名标签文件
             File oldTags = new File(getCacheDir(), oldSafe + ".tags.json");
@@ -348,21 +378,21 @@ public class PgnCacheManager {
                             //   evictIfNeeded 的孤儿候选最终会回收。
                             Log.w(TAG, "rename: failed to delete original tags file (orphan retained) " + oldSafe); // mobsf-ignore: android_logging
                         }
-                        // v1.2.3 round-79 (ROB-09): PGN 已改名、标签丢失/迁移失败
-                        //   —— 部分成功报 false，调用方须刷新缓存列表。
+                        // v1.2.3 round-79 (ROB-09) → v1.2.4 round-84 (BUG-10):
+                        //   PGN 已改名、标签丢失 —— 结构化 PARTIAL。
                         tagsLost = true;
                     }
                 }
             }
             if (tagsLost) {
                 Log.w(TAG, "PGN renamed but tags lost/failed: " + oldSafe + " -> " + newSafe); // mobsf-ignore: android_logging
-                return false;
+                return "PARTIAL";
             }
             Log.i(TAG, "PGN cache renamed: " + oldSafe + " -> " + newSafe);
-            return true;
+            return "OK";
         } catch (Throwable e) {
             Log.w(TAG, "rename failed: " + oldSafe + " -> " + newSafe, e);
-            return false;
+            return "FAILED";
         } // mobsf-ignore: android_logging
     }
 
@@ -478,6 +508,23 @@ public class PgnCacheManager {
      *   后仍超限（单个受管文件超过预算自身）输出警告。
      */
     private void evictIfNeeded() {
+        // v1.2.4 round-84 (R77 BUG-06): no exclusion — legacy signature kept
+        //   for any internal caller without a just-saved file to protect.
+        evictIfNeeded(null);
+    }
+
+    /**
+     * v1.2.4 round-84 (R77 BUG-06/P1): LRU eviction with an EXEMPTION for the
+     *   file that was just saved by the caller. A fresh entry has the newest
+     *   lastModified, so plain LRU order only deletes it LAST — but when the
+     *   budget is already exhausted (or the new entry alone exceeds it), the
+     *   loop would still reach it within the same save() call: the API
+     *   reported success and the file the user JUST saved vanished from disk.
+     *   With the exemption, an oversized fresh entry survives over budget
+     *   and the trailing warning tells the truth (the old comment already
+     *   promised exactly this outcome — the code just never guaranteed it).
+     */
+    private void evictIfNeeded(File justSaved) {
         try {
             File dir = getCacheDir();
             File[] files = dir.listFiles();
@@ -526,6 +573,12 @@ public class PgnCacheManager {
             Collections.sort(pgns, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
             for (File f : pgns) {
                 if (total <= MAX_CACHE_BYTES) break;
+                // v1.2.4 round-84 (R77 BUG-06): the just-saved entry is exempt —
+                //   a save() must never delete the very file it just wrote.
+                if (justSaved != null && f.getAbsolutePath().equals(justSaved.getAbsolutePath())) {
+                    Log.w(TAG, "evictIfNeeded: just-saved entry exempt from LRU eviction (kept over budget): " + f.getName()); // mobsf-ignore: android_logging
+                    continue;
+                }
                 String fn = f.getName();
                 String base = fn.substring(0, fn.length() - 4);
                 long len = f.length();

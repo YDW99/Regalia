@@ -4067,11 +4067,19 @@ public class StockfishNative {
 
     @JavascriptInterface
     public void stopPonder() {
+        // v1.2.4 round-84 (R77 BUG-08/P2): snapshot the stop sequence BEFORE the
+        //   _isPondering guard. A startPonder task can still sit in the executor
+        //   queue (enqueued, not yet executed → _isPondering=false); with the
+        //   old order this early return skipped the _lastStopSeq snapshot, so
+        //   the queued startPonder never saw _lastStopSeq >= its enqueue seq
+        //   and started a ponder nobody asked to stop — burning CPU and
+        //   desynchronizing ponder state until the next player move.
+        //   Recording the snapshot first makes the queued startPonder skip
+        //   itself (see the _cmdSeq contract above compensateRacedStop); for
+        //   an already-idle engine a compensating "stop" is a UCI no-op.
+        _lastStopSeq = _cmdSeq.get();
         if (!_isPondering) return;
         Log.i(TAG, "Stopping ponder — opponent played unexpected move");
-        // v1.2.3 round-44 (A3/A4): snapshot the submission counter before the
-        //   direct "stop" below (same race as engineStop — see _cmdSeq).
-        _lastStopSeq = _cmdSeq.get();
         _isPondering = false;
         // v1.2.1 round-10 (review-D P2): set under _discardFlagLock — see
         //   stopAndWaitForBestmove for the rationale.
@@ -4323,15 +4331,21 @@ public class StockfishNative {
      * Flush any pending apply() writes to disk synchronously.
      * Call from onPause/onStop/onUserLeaveHint to ensure all queued writes
      * hit disk before the OS can kill the app.
+     *
+     * v1.2.4 round-84 (R77 ROB-11): returns the underlying commit() result so
+     *   the JS layer can distinguish a flushed write queue from a failed one
+     *   (previously the boolean was silently discarded, making every flush
+     *   "look" successful even when SharedPreferences reported failure).
      */
     @JavascriptInterface
-    public void persistentFlush() {
+    public boolean persistentFlush() {
         try {
             // An empty commit() forces SharedPreferences to flush its in-memory
             // write queue (any pending apply() calls) to disk before returning.
-            prefs.edit().commit();
+            return prefs.edit().commit();
         } catch (Throwable e) {
             Log.w(TAG, "persistentFlush failed", e);
+            return false;
         }
     }
 
@@ -4391,7 +4405,12 @@ public class StockfishNative {
 
     /**
      * Synchronously replace the eval cache through the shared atomic writer.
-     * Returns true only after the complete write, fsync and rename succeed.
+     * Returns true only after the complete write, fsync and rename succeed —
+     * v1.2.4 round-84 (R77 ROB-03/RED-01⑦): now literally true. AtomicFileStore
+     *   fsyncs the file data before the rename AND fsyncs the parent directory
+     *   after it (best-effort), so the durability this comment always promised
+     *   ("complete write, fsync and rename succeed") actually holds instead of
+     *   contradicting the implementation.
      *
      * v1.2.3 round-79 (ROB-03): 写入上限 —— 写前检查 UTF-8 字节数，超限拒绝
      *   （旧正式缓存保持原样）。JS 侧 2000-entry 上限之外的纵深防御。
@@ -4461,8 +4480,14 @@ public class StockfishNative {
     }
 
     @JavascriptInterface
-    public boolean renamePGNCache(String oldName, String newName) {
-        return _pgnCacheManager.rename(oldName, newName);
+    public String renamePGNCache(String oldName, String newName) {
+        // v1.2.4 round-84 (R77 BUG-10/FUNC-04): structured status —
+        //   "OK" | "PARTIAL" (renamed but tags lost) | "FAILED". The old
+        //   boolean collapsed PARTIAL into the same false as a total failure,
+        //   so JS could only show "rename failed" while the NEW name was
+        //   already on disk. The JS side (_pgnCacheRename in ui.js) matches
+        //   on the exact strings; treat anything else as failure.
+        return _pgnCacheManager.renameWithStatus(oldName, newName);
     }
 
     @JavascriptInterface
@@ -5082,18 +5107,37 @@ public class StockfishNative {
             Activity activity = activityRef.get();
             if (activity == null) {
                 Log.w(TAG, "openStatsPage: no valid Activity reference");
-                postJsCallback("if(typeof showToast==='function')showToast('Activity unavailable')");
+                // v1.2.4 round-84 (R77 FUNC-02/BUG-04): route failures through
+                //   the JS receipt so the web layer can run its clipboard
+                //   fallback (bilingual toast + PGN copy) instead of a bare
+                //   English-only Java toast with no data recovery path.
+                postJsCallback("if(typeof onStatsOpenFailed==='function')onStatsOpenFailed();");
                 return;
             }
             // Pass the payload as an Intent extra so StatsActivity can inject it
             // into its own WebView without needing a reference to this engine instance.
             android.content.Intent intent = new android.content.Intent(activity, com.Regalia.StatsActivity.class);
             intent.putExtra("statsPayload", payload);
-            activity.startActivity(intent);
-            Log.i(TAG, "Stats page opened");
+            // v1.2.4 round-84 (R77 BUG-11/P2): startActivity must run on the UI
+            //   thread — StockfishNative bridge methods are invoked on the
+            //   WebView's JavaBridge background thread, and an off-UI-thread
+            //   startActivity can throw or misbehave depending on ROM.
+            final Activity uiActivity = activity;
+            uiActivity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        uiActivity.startActivity(intent);
+                        Log.i(TAG, "Stats page opened");
+                    } catch (Throwable t) {
+                        Log.e(TAG, "openStatsPage failed on UI thread", t);
+                        postJsCallback("if(typeof onStatsOpenFailed==='function')onStatsOpenFailed();");
+                    }
+                }
+            });
         } catch (Throwable e) {
             Log.e(TAG, "openStatsPage failed", e);
-            postJsCallback("if(typeof showToast==='function')showToast('Stats unavailable')");
+            postJsCallback("if(typeof onStatsOpenFailed==='function')onStatsOpenFailed();");
         }
     }
 

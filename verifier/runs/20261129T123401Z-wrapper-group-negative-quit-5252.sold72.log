@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T12:34:01Z
+timestamp_end=2026-11-29T12:34:03Z
+cwd=/home/z/my-project/work/r84
+command=sh -c printf\ \'child-before-QUIT\\n\'\;\ printf\ \'%s\'\ \"\$\$\"\ \>\ \"\$1\"\;\ printf\ ready\ \>\ \"\$2\"\;\ exec\ sleep\ 30 sh /tmp/v11-group-quit-_inhlc0d/child.pid /tmp/v11-group-quit-_inhlc0d/ready 
+exit_code=131
+interrupted_by=QUIT
+--- output ---
+child-before-QUIT

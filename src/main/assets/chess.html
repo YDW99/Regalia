@@ -1368,6 +1368,24 @@ function secureRandomInt(max){
 }
 
 function T(key){return _i18n[key]?.[_lang]||_i18n[key]?.zh||key;}
+// v1.2.4 round-84 (R77 ROB-08): monotonic timestamp source for the game-clock
+//   domain (initGameClocks / _tickGameClock / _pauseGameClock /
+//   _resumeGameClock / recordMoveEnd / _restoreClocks / _turnStartTime).
+//   Date.now() jumps on system-clock changes (NTP sync, manual adjustment,
+//   timezone travel): a backward jump inflated the elapsed time and false-
+//   flagged a player; a forward jump froze the displayed clock. The engine
+//   callback heartbeat already switched to performance.now() (round-56 B1)
+//   — this extends the same treatment to the game clock. Every consumer of
+//   lastMoveTimestamp / _clockPauseStart / _turnStartTime must use THIS
+//   accessor so the whole domain stays in one clock (mixing Date.now() and
+//   performance.now() against the same timestamp corrupts the delta).
+//   Fallback to Date.now() only when the Web Performance API is absent
+//   (pre-2015 WebView), where monotonic time simply does not exist.
+function _monoNow(){
+  return (typeof performance!=='undefined'&&performance&&typeof performance.now==='function')
+    ?performance.now()
+    :Date.now();
+}
 function toggleLang(){_lang=(_lang==='zh')?'en':'zh';
   try{if(typeof Store!=='undefined'&&Store&&typeof Store.dispatch==='function')Store.dispatch('SET_LANG',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{localStorage.setItem('Regalia_lang',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveLangPref)AndroidBridge.saveLangPref(_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_lang',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof HapticManager!=='undefined'&&HapticManager.fire)HapticManager.fire('TOGGLE_ON');}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof playSound==='function')playSound('select');}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
   // v1.2.3 P1 (Round 18 i18n-P1-3): Sync <html lang> so TalkBack uses the
@@ -1402,6 +1420,12 @@ const _i18n={
 'stats':{zh:'统计',en:'Stats'},
 'stats_title':{zh:'📊 统计数据',en:'📊 Statistics'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
+'stats_open_failed':{zh:'统计页打开失败，已将PGN复制到剪贴板',en:'Stats page failed to open — PGN copied to clipboard'},
+'permission_granted_retry':{zh:'存储权限已授予，请重试刚才的操作',en:'Storage permission granted — please retry the action'},
+'permission_denied':{zh:'未授予存储权限',en:'Storage permission not granted'},
+'pgn_cache_renamed_without_tags':{zh:'已重命名，但标签未能迁移（新条目无标签）',en:'Renamed, but tags could not be migrated (entry has no tags)'},
+'notification_permission_granted':{zh:'通知权限已授予',en:'Notification permission granted'},
+'notification_permission_denied':{zh:'未授予通知权限，引擎通知可能不可见',en:'Notification permission not granted — engine notifications may be hidden'},
 'save_pgn_prompt':{zh:'💾 是否保存PGN文件？',en:'💾 Save PGN file?'},
 'save_pgn_yes':{zh:'是',en:'Yes'},
 'save_pgn_no':{zh:'否',en:'No'},
@@ -4580,6 +4604,24 @@ let _aiSafetyTimerId=null;
 let _aiRetryCount=0;
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
+// v1.2.4 round-84 (R77 BUG-01/P0): request-identity invalidation. Previously
+//   the ONLY event that changed request identity was doAIMove() itself
+//   (`_currentAiRequestId = ++_aiMoveRequestId`), so a bestmove computed for a
+//   previous game could still pass onBestMove's identity guard
+//   (`_aiMoveRequestId !== _currentAiRequestId`) after a new game, a PGN/FEN
+//   import, an engine crash-restart, entering review, or undo/redo — and be
+//   executed against the NEW position (BUG-01's stale-bestmove-across-games).
+//   Bumping ONLY the epoch counter (never touching _currentAiRequestId, which
+//   must keep pointing at the last REAL request so the comparison stays
+//   meaningful) makes every in-flight bestmove callback stale; the next
+//   doAIMove() re-synchronizes both counters. Mirrors the _ponderGen pattern
+//   used for ponder-progress callbacks. Call sites: _resetGameUIState (new
+//   game / import / setup-commit), enterReview, undoMove, redoMove,
+//   onEngineRestarting, onEngineReady.
+function _invalidateAiRequest(reason){
+  _aiMoveRequestId++;
+  console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
+}
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
 if(gameState.currentTurn===playerColor)return;
@@ -8717,17 +8759,25 @@ function openStatsPage(){
   //   visualAnnotations field (the stats page tolerates its absence — it
   //   falls back to the PGN-text scan, which still finds imported [%csl]/
   //   [%cal] annotations) and set a truncation marker so consumers can tell.
-  //   (900KB in UTF-16 code units is conservative for mostly-ASCII payloads.)
-  if(payload.length>900*1024){
-    console.warn('openStatsPage: payload exceeds 900KB ('+payload.length+' chars) — dropping visualAnnotations to stay under the Binder transaction limit');
+  // v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05, P1): the 900KB budget is now
+  //   measured in REAL UTF-8 bytes instead of `payload.length` UTF-16 code
+  //   units. The old char-based check under-counted CJK text by ~3x — a
+  //   400,000-CJK-character payload measured 400 "KB" but marshalled to
+  //   ~1.2MB and still crashed the Binder transaction (the exact scenario
+  //   R77 BUG-04 charged). Byte measurement is also what a file/token
+  //   handoff would need, keeping the two paths consistent.
+  let _payloadBytes=_utf8ByteLength(payload);
+  if(_payloadBytes>900*1024){
+    console.warn('openStatsPage: payload exceeds 900KB ('+_payloadBytes+' UTF-8 bytes) — dropping visualAnnotations to stay under the Binder transaction limit');
     payload=JSON.stringify({pgn:pgn,evals:evalData,moveRecords:moveData,playerColor:playerColor,lang:(typeof _lang!=='undefined'?_lang:'zh'),gameVariant:(gameVariant !== undefined?gameVariant:null),visualAnnotationsTruncated:true});
     // v1.2.3 round-54 (PR56 CR#4): a pgn/evals/moveRecords payload can still
     //   exceed the Binder cap after the annotations drop — startActivity would
     //   throw TransactionTooLargeException in Java, the stats page never opens,
     //   and the existing clipboard fallback never fires. Bail out here with the
     //   clipboard fallback instead.
-    if(payload.length>900*1024){
-      console.warn('openStatsPage: payload still exceeds 900KB after dropping annotations — falling back to clipboard');
+    _payloadBytes=_utf8ByteLength(payload);
+    if(_payloadBytes>900*1024){
+      console.warn('openStatsPage: payload still exceeds 900KB ('+_payloadBytes+' UTF-8 bytes) after dropping annotations — falling back to clipboard');
       safeCopyToClipboard(pgn,T('pgn_copied'));
       return;
     }
@@ -8748,6 +8798,65 @@ function onStatsHTMLExported(success,fileName){
   }else{
     showToast(T('settings_clipboard_fallback'));
   }
+}
+// v1.2.4 round-84 (R77 FUNC-02/BUG-04, P1): Java-side receipt for a FAILED
+//   stats-page handoff. StockfishNative.openStatsPage's startActivity can
+//   still throw after the JS-side byte budget passes (TransactionTooLarge-
+//   Exception on devices with tighter async-transaction limits, ActivityNot-
+//   FoundException, security-policy changes) — previously the failure only
+//   produced a Java-side Toast, leaving the JS side with no signal to run
+//   its clipboard fallback, so the user lost the stats data entirely.
+//   Java now invokes onStatsOpenFailed() via postJsCallback in that catch
+//   block; this handler runs the same clipboard fallback as the JS-side
+//   over-budget branch (copyMoveHistory regenerates the PGN from the
+//   current moveRecords — the same source the payload was built from).
+function onStatsOpenFailed(){
+  console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side — falling back to clipboard copy');
+  try{
+    if(typeof showToast==='function')showToast(T('stats_open_failed'),2600);
+    if(typeof copyMoveHistory==='function')copyMoveHistory();
+    else if(typeof copyReviewPGN==='function')copyReviewPGN();
+  }catch(e){console.error('onStatsOpenFailed fallback error:',e);}
+}
+// v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05): byte-accurate string size for the
+//   Binder transaction budget. TextEncoder measures real UTF-8 bytes (native,
+//   allocation-heavy but exact); if unavailable (ancient WebView) a manual
+//   code-unit walk gives the same number without any allocation. Never use
+//   `String.length` for a byte budget — it counts UTF-16 code units and
+//   under-counts CJK by ~3x.
+function _utf8ByteLength(s){
+  if(s==null)return 0;
+  try{
+    if(typeof TextEncoder!=='undefined')return new TextEncoder().encode(s).length;
+  }catch(e){/* fall through to the manual walk below */}
+  let bytes=0;
+  for(let i=0;i<s.length;i++){
+    const c=s.charCodeAt(i);
+    if(c<0x80)bytes+=1;
+    else if(c<0x800)bytes+=2;
+    else if(c>=0xD800&&c<=0xDFFF){
+      // Surrogate pair: 4 bytes total, counted as 2+2 across the two units.
+      bytes+=2;
+    }else bytes+=3;
+  }
+  return bytes;
+}
+// v1.2.4 round-84 (R77 FUNC-01): runtime-permission dialog results. Java's
+//   MainActivity.onRequestPermissionsResult now routes the storage (3001) and
+//   notification (3002) request outcomes here instead of dropping them. The
+//   pending-operation auto-retry stays with the original caller (it knows
+//   what to re-run); this handler guarantees the user gets bilingual
+//   feedback the moment the dialog closes instead of silence.
+function onPermissionResult(granted,kind){
+  const _k=String(kind||'');
+  console.log('[AIBridge] onPermissionResult: kind='+_k+' granted='+!!granted);
+  try{
+    if(_k==='notification'){
+      showToast(granted?T('notification_permission_granted'):T('notification_permission_denied'));
+    }else{
+      showToast(granted?T('permission_granted_retry'):T('permission_denied'));
+    }
+  }catch(e){console.warn('[AIBridge]',e?.message??e);}
 }
 // v1.0.2 NEW FEATURE: Stats page requests to enter review mode.
 // (onStatsRequestImport removed in v1.0.2 — stats page now opens SAF picker directly via statsSelectPGNFile.)
@@ -9442,6 +9551,10 @@ function onInitProgress(pct, msg){
 function onEngineRestarting(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=false;
+  // v1.2.4 round-84 (R77 BUG-01/P0): the pre-crash engine's in-flight
+  //   bestmove must never land on the post-restart state — invalidate the
+  //   request epoch (onBestMove's identity guard then discards it).
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-restarting');
   if(isAIThinking){isAIThinking=false;_aiBarInfo='';}
   if(isHintLoading){isHintLoading=false;_hintBarInfo='';}
   if(_evalLoading){_evalLoading=false;_sfEvalReady=false;}
@@ -9478,6 +9591,9 @@ function onEngineRestarting(){
 function onEngineReady(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=true;
+  // v1.2.4 round-84 (R77 BUG-01/P0): a ready engine is a new epoch — any
+  //   request dispatched to the pre-crash engine instance is void.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-ready');
   // v1.2.3 round-44 (G5): removed the cumulative _engineRestartCount reset —
   //   the retry budget is now a 5-minute sliding window (_engineErrorTimestamps
   //   in onEngineError), so a recovered engine no longer regains infinite
@@ -10959,6 +11075,18 @@ function onSettingsImported(result){
       if(r.message){
         const m=r.message.match(/\(([^)]+)\)\s*$/);
         if(m)suffix=' ('+m[1]+')';
+      }
+      // v1.2.4 round-84 (R77 FUNC-03): structured per-key results from Java
+      //   ({keys:[{key,applied,clamped},…]}). Surface the clamped key names —
+      //   the actionable detail ("which of my values were changed?") that a
+      //   bare count never reveals. Guarded: the rejection/exception paths
+      //   keep the legacy {success,message} shape without the array.
+      if(Array.isArray(r.keys)){
+        const _clampedKeys=r.keys.filter(function(k){return k&&k.clamped&&k.key;}).map(function(k){return k.key;});
+        if(_clampedKeys.length){
+          suffix+=' [clamped: '+_clampedKeys.slice(0,6).join(', ')+(_clampedKeys.length>6?'…':'')+']';
+        }
+        try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k&&k.key||'?')+(k&&k.clamped?'(clamped)':'');}).join(', '));}catch(e2){}
       }
       showToast(baseMsg+suffix);
       // v1.0.3: Close the config dialog aggressively and immediately.
@@ -14375,11 +14503,34 @@ if(parts[3]&&parts[3]!=='-'){const ec=parts[3].charCodeAt(0)-97;const er=8-Numbe
 // Validate: en passant row must be rank 6 (er=2) for white's turn or rank 3 (er=5) for black's turn
 const validRow=(turn==='white'&&er===2)||(turn==='black'&&er===5);
 if(validRow){
-// Validate: an enemy pawn must be able to capture en passant
-const opp=turn;const pd=opp==='white'?1:-1;let _epHasCap=false;for(const dc of[-1,1]){const cr=er+pd,cc=ec+dc;if(inB(cr,cc)&&board[cr][cc]&&board[cr][cc].type==='pawn'&&board[cr][cc].color===opp){_epHasCap=true;break;}}
+// v1.2.4 round-84 (R77 BUG-09/P2): FULL en-passant validation. The previous
+//   check verified only the ep rank plus the presence of an adjacent
+//   capturing pawn — a FEN could claim an ep square whose target square is
+//   occupied, whose double-moved pawn is missing (or the wrong color), or
+//   whose double-step origin square is still occupied — all physically
+//   impossible after a legal double step. A poisoned enPassantTarget then
+//   lets the rules engine offer a phantom ep capture and desynchronizes the
+//   JS board from Stockfish's own (stricter) FEN parse. Checks:
+//   (a) the ep TARGET square (er,ec) itself must be empty;
+//   (b) the just-double-moved OPPONENT pawn must be on the SAME file, one
+//       rank beyond the target ((er+pd,ec) — rank 5 after d7-d5, rank 4
+//       after d2-d4);
+//   (c) the double-step ORIGIN square ((er-pd,ec) — rank 7 / rank 2) must
+//       be empty (the pawn vacated it and nothing else may have moved);
+//   (d) an adjacent pawn of the side to move can actually capture
+//       (the pre-existing check, kept as the final gate).
+const opp=turn;const pd=opp==='white'?1:-1;
+const _epTargetEmpty=!board[er][ec];
+const _dmr=er+pd;const _dm=board[_dmr]?board[_dmr][ec]:null;
+const _dmOk=_dm&&_dm.type==='pawn'&&_dm.color===OPP_COLOR[opp];
+const _or=er-pd;const _originEmpty=inB(_or,ec)&&!board[_or][ec];
+let _epHasCap=false;
+if(_epTargetEmpty&&_dmOk&&_originEmpty){
+for(const dc of[-1,1]){const cr=er+pd,cc=ec+dc;if(inB(cr,cc)&&board[cr][cc]&&board[cr][cc].type==='pawn'&&board[cr][cc].color===opp){_epHasCap=true;break;}}
 if(_epHasCap)enPassantTarget={row:er,col:ec};
 }
 }}
+}
 // v1.2.3 round-40: strict clock validation — halfMoveClock must be a
 //   non-negative integer, fullMoveNumber a positive integer. The previous
 //   `parseInt()||fallback` silently coerced garbage ("12x" → 12, "-5" → 0/1),
@@ -15106,9 +15257,12 @@ function initGameClocks(){
     return;
   }
   const base=dlgTimeControl.baseSec||300;
+  // v1.2.4 round-84 (R77 ROB-08): game-clock timestamps are monotonic
+  //   (_monoNow) — see the accessor's rationale in game-logic.js.
+  const _initTs=_monoNow();
   gameClocks={
-    white:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:Date.now()},
-    black:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:Date.now()},
+    white:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:_initTs},
+    black:{remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:_initTs},
     type:dlgTimeControl.type,
     baseSec:base, // v1.0.4 FIX (this round): store baseSec on gameClocks so PGN export can emit the correct [TimeControl] header without relying on dlgTimeControl (which may be stale after import).
     incrementSec:dlgTimeControl.incrementSec||0,
@@ -15129,7 +15283,9 @@ function _tickGameClock(){
   const color=gameState.currentTurn;
   const clock=gameClocks[color];
   if(!clock)return;
-  const now=Date.now();
+  // v1.2.4 round-84 (R77 ROB-08): monotonic now — a wall-clock jump must
+  //   never invent or erase elapsed clock time.
+  const now=_monoNow();
   const elapsedMs=now-clock.lastMoveTimestamp;
   const elapsedSec=elapsedMs/1000;
   // For US delay / Bronstein: subtract delay first
@@ -15173,7 +15329,7 @@ function _tickGameClock(){
 function _pauseGameClock(){
   if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired
      &&(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null)){
-    window._clockPauseStart=Date.now();
+    window._clockPauseStart=_monoNow();
   }
 }
 
@@ -15206,7 +15362,7 @@ function _resumeGameClock(){
   window._clockPauseStart=null;
   if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired&&!gameOver
      &&typeof gameState!=='undefined'&&gameState&&gameClocks[gameState.currentTurn]){
-    gameClocks[gameState.currentTurn].lastMoveTimestamp=Date.now();
+    gameClocks[gameState.currentTurn].lastMoveTimestamp=_monoNow();
   }
 }
 
@@ -15301,7 +15457,9 @@ function recordMoveEnd(color){
   if(!gameClocks||gameClockExpired)return;
   const clock=gameClocks[color];
   if(!clock)return;
-  const now=Date.now();
+  // v1.2.4 round-84 (R77 ROB-08): monotonic now — flag-fall and per-move
+  //   deductions are computed from the same clock that armed them.
+  const now=_monoNow();
   const elapsedSec=(now-clock.lastMoveTimestamp)/1000;
   let deductSec=elapsedSec;
   if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
@@ -15442,12 +15600,14 @@ function _snapshotClocks(){
     }
   };
 }
-// Restore clocks from a snapshot, rebasing lastMoveTimestamp to Date.now()
-//   so the resumed clock doesn't immediately deduct the elapsed wall-clock
-//   time between snapshot and restore. Also clears gameClockExpired and
-//   restarts the tick interval (we clear any prior interval before starting
-//   a new one — see the round-29 PR52 fix note inside the function body for
-//   why we no longer delegate to initGameClocks).
+// Restore clocks from a snapshot, rebasing lastMoveTimestamp to the monotonic
+//   now (_monoNow, v1.2.4 round-84 / R77 ROB-08 — same clock domain as the
+//   snapshot's timestamps) so the resumed clock doesn't immediately deduct
+//   the elapsed time between snapshot and restore. Also clears
+//   gameClockExpired and restarts the tick interval (we clear any prior
+//   interval before starting a new one — see the round-29 PR52 fix note
+//   inside the function body for why we no longer delegate to
+//   initGameClocks).
 function _restoreClocks(snap){
   if(!snap){
     // No snapshot (pre-round-23 history entry or no clock game) — leave
@@ -15458,7 +15618,7 @@ function _restoreClocks(snap){
     // Clocks were torn down (e.g. between games); don't reinitialize.
     return;
   }
-  const now=Date.now();
+  const now=_monoNow();
   gameClocks.type=snap.type;
   if(snap.baseSec!==undefined)gameClocks.baseSec=snap.baseSec;
   gameClocks.incrementSec=snap.incrementSec||0;
@@ -15655,6 +15815,38 @@ if(!piece)return;
 // Defense-in-depth: only pawns can be promoted — discard spurious promotion
 // from any source (e.g., corrupted UCI parsing, tablebase, etc.)
 if(promotion&&piece.type!=='pawn')promotion=null;
+// v1.2.4 round-84 (R77 BUG-02/P1): executeMove is the single funnel for every
+//   move-application path (UI click, king-then-rook castling gesture,
+//   promotion prompt, AI bestmove, ECO book move, tablebase move). It
+//   previously trusted its callers completely: no turn-ownership check, no
+//   legality check, no promotion-consistency check. A stale or corrupted
+//   source (a late bestmove across a game reset — BUG-01's window — a
+//   malformed bridge payload, or a tablebase hit for the wrong position)
+//   could push an ILLEGAL move into moveRecords while makeMv() silently
+//   no-opped (returning the unchanged state clone), corrupting the PGN, the
+//   clock accounting and the game-over detection.
+//   Validation runs against the CURRENT gameState via a fresh legalMoves()
+//   call — the module-global legalMvs is the UI selection cache and is
+//   cleared after every move (see below), so it can never be relied on here.
+if(piece.color!==gameState.currentTurn){
+  console.warn('[executeMove] rejected: piece color does not match the side to move');
+  return;
+}
+const _vLegal=legalMoves(gameState,{row:from.row,col:from.col});
+let _vHit=null;
+for(const _vlm of _vLegal){
+  if(_vlm.row===to.row&&_vlm.col===to.col&&(_vlm.promotion||null)===(promotion||null)){_vHit=_vlm;break;}
+}
+if(!_vHit){
+  console.warn('[executeMove] rejected: move not in the legal move list for the current position');
+  return;
+}
+// Promotion consistency: adopt the legal entry's own promotion field. A
+//   legal non-promotion target never carries .promotion, so a spurious
+//   promotion argument for a non-promotion pawn move (which makeMv would
+//   otherwise honor unconditionally — it writes {type:promotion} whenever
+//   the field is truthy) is normalized away here.
+promotion=_vHit.promotion||null;
 stateHistory.push({state:cloneS(gameState),selectedSquare:selectedSquare?{...selectedSquare}:null,legalMvs:[...legalMvs],moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,gameOver,clocks:_snapshotClocks()});
 // v1.2.3 round-56 (A4): splice(1,1) not shift() — see ui-gameflow.js for the
 //   full rationale (stateHistory[0] must always remain the initial position).
@@ -15678,6 +15870,11 @@ if(piece.type==='king'){
   // `to` is a plain {row,col} object without the castle flag.
   if(to?.castle){
     mv.castle=to.castle;
+  }else if(_vHit?.castle){
+    // v1.2.4 round-84 (BUG-02 companion): the fresh legal hit carries the
+    //   authoritative castle flag for Chess960 — checked BEFORE the stale
+    //   UI-selection legalMvs fallback below.
+    mv.castle=_vHit.castle;
   }else{
     for(const _lm of (legalMvs||[])){
       if(_lm?.castle&&_lm.row===to.row&&_lm.col===to.col){
@@ -15691,7 +15888,7 @@ const ns=makeMv(gameState,mv);const notation=moveAlg(gameState,mv,ns);
 // v1.0.6: Use _castleSide() for Chess960 correctness (king may move 1 col).
 const opp=OPP_COLOR[piece.color];const ic=inCheck(ns.board,opp,opp==='white'?ns.wk:ns.bk);const cast=!!(typeof _castleSide==='function'&&_castleSide(mv));
 const epCap=piece.type==='pawn'&&gameState.enPassantTarget&&to.row===gameState.enPassantTarget.row&&to.col===gameState.enPassantTarget.col;
-const _elapsed=((Date.now()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:gameState.board[to.row][to.col]||(epCap?gameState.board[piece.color==='white'?to.row+1:to.row-1][to.col]:undefined),isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});_turnStartTime=Date.now();
+const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:gameState.board[to.row][to.col]||(epCap?gameState.board[piece.color==='white'?to.row+1:to.row-1][to.col]:undefined),isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});_turnStartTime=_monoNow();
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
@@ -15810,6 +16007,14 @@ function _clearAnimationState(){
 
 function undoMove(){
 if(isAIThinking&&!setupMode)return;
+// v1.2.4 round-84 (R77 BUG-01): undo rewinds the position, so any in-flight
+//   engine request for the pre-undo position is void — invalidate the epoch
+//   (a bestmove can sit in the Java postJsCallback queue even though the AI
+//   is no longer thinking), and retire a pending hint: its result was
+//   computed for the pre-undo position and onHintMove's isHintLoading guard
+//   would otherwise still accept it as current.
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
+if(isHintLoading){isHintLoading=false;_hintBarInfo='';hintText='';}
 // v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
 // feedback instead of the normal undo (PIECE_SELECT) feedback.
 if(stateHistory.length===0){
@@ -15942,6 +16147,11 @@ render();requestEngineEval();if(!gameOver&&!setupMode&&gameState.currentTurn!==p
 
 function redoMove(){
 if(isAIThinking)return;
+// v1.2.4 round-84 (R77 BUG-01): redo advances the position from the redo
+//   stack — same invalidation contract as undoMove (void in-flight engine
+//   requests computed for the pre-redo position, retire a pending hint).
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
+if(isHintLoading){isHintLoading=false;_hintBarInfo='';hintText='';}
 // v1.0.2 FIX: When redo is at the end (empty redo stack), give BUTTON_PRESS
 // feedback instead of the normal redo feedback — consistent with undo behavior.
 if(_redoStack.length===0){
@@ -21610,6 +21820,11 @@ let _redoStack=[]; // Stack for redo (stores states pushed by undoMove)
  * @side-effect Sets reviewMode=true, populates reviewStates, requests engine eval
  */
 function enterReview(){_cachedStatus=null;_cachedStatusKey='';
+// v1.2.4 round-84 (R77 BUG-01): entering review swaps the board to the
+//   review position — any in-flight engine request for the live position is
+//   void. (exitReview restores the live position and re-triggers doAIMove
+//   when it is the AI's turn, which re-synchronizes the request identity.)
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('enter-review');
 // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation so the overlay
 //   doesn't persist into review mode.
 _clearAnimationState();
@@ -22475,6 +22690,11 @@ function _resetGameUIState(){
   // left isAIThinking=true (blocking new doAIMove calls) and kept the old
   // safety timer running (which could fire on the new gameState).
   isAIThinking=false;
+  // v1.2.4 round-84 (R77 BUG-01/P0): a new game / PGN-FEN import / setup
+  //   commit is a new epoch — invalidate any in-flight engine request so a
+  //   late bestmove for the OLD game is discarded by onBestMove's identity
+  //   guard instead of being applied to the new position.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('game-reset');
   if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   if(typeof _aiRetryCount!=='undefined')_aiRetryCount=0;
   if(typeof _evalLoading!=='undefined')_evalLoading=false;
@@ -24011,17 +24231,29 @@ function _pgnCacheRename(oldName){
   newName=newName.trim();
   if(!newName||newName===oldName)return;
   _pgnCacheOpInProgress=true;
-  let ok=false;
+  // v1.2.4 round-84 (R77 BUG-10/FUNC-04): Java's renamePGNCache now returns a
+  //   structured status — "OK" | "PARTIAL" (renamed but tags lost) | "FAILED".
+  //   The old boolean folded PARTIAL into false, so this UI could only say
+  //   "rename failed" even when the new name was already on disk. Match the
+  //   exact strings; anything else (old bridge, exception) falls to failure.
+  let status='FAILED';
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.renamePGNCache){
-      ok=!!AndroidBridge.renamePGNCache(oldName,newName);
+      status=String(AndroidBridge.renamePGNCache(oldName,newName)||'FAILED');
     }
-  }catch(e){ok=false;}
-  if(ok){
+  }catch(e){status='FAILED';}
+  if(status==='OK'){
     _refreshPGNCacheList();
     showToast(T('pgn_cache_renamed')+'：'+newName,3000);
     try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
+  }else if(status==='PARTIAL'){
+    // RENAMED_WITHOUT_TAGS: the entry EXISTS under the new name (tags lost) —
+    //   refresh the list and tell the user the truthful partial outcome.
+    _refreshPGNCacheList();
+    render();
+    showToast(T('pgn_cache_renamed_without_tags')+'：'+newName,3750);
+    try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }else{
     // v1.2.3 round-79 (ROB-09, CodeRabbit PR#60): rename may be a PARTIAL
     //   success — the Java side renames the PGN but loses the tags and then
@@ -24333,7 +24565,18 @@ function _startEngineHeartbeat(){
   _heartbeatIntervalId=setInterval(function(){
     if(!_heartbeatRunning)return;
     const elapsed=performance.now()-_lastEngineCallbackTime;
-    if(elapsed>120000){
+    // v1.2.4 round-84 (R77 BUG-03/P1): a legitimately busy engine is not a
+    //   stuck engine. Long AI thinks, hint searches, eval batches and
+    //   review analyze-all sessions can legitimately produce no
+    //   engine→JS callback for minutes (info lines are suppressed in batch
+    //   mode and the heartbeat only counts bestmove/hintmove/engine-info/
+    //   ponder-progress callbacks). Restarting mid-search used to kill the
+    //   in-flight request — the UI never received its bestmove and the
+    //   360s AI safety timer fired a redundant retry against a healthy,
+    //   freshly-restarted engine. Each busy state owns its own watchdog
+    //   (AI safety timer, hint safety timer, eval watchdog, review analyze
+    //   safety timer), so the heartbeat only handles the IDLE-stuck case.
+    if(elapsed>120000&&!isAIThinking&&!isHintLoading&&!_evalLoading&&!_reviewAnalyzeAllActive){
       console.warn('Engine heartbeat: no response for 120s, attempting restart');
       try{
         if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.restartEngine==='function'){

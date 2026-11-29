@@ -249,7 +249,34 @@ def scan_archive(
                             spool.write(chunk)
                             yield chunk
 
-                    consume(chunks(), member_label, info.filename)
+                    # v1.2.4 round-84 (R77 ROB-06): verify the ACTUAL
+                    #   decompressed byte count against the DECLARED header
+                    #   file_size while streaming. Budget.reserve() already
+                    #   enforces the per-member/cumulative caps on the
+                    #   declared value — but a crafted ZIP can declare
+                    #   file_size=10 for a member that inflates to gigabytes,
+                    #   sailing past the budget while the scan reads the whole
+                    #   bomb through this loop. Counting here makes any
+                    #   under-declaration fail at the FIRST oversized chunk
+                    #   (worst-case overshoot before detection: one 1 MiB
+                    #   chunk), and independently re-enforces the per-member
+                    #   cap on actual bytes. Over-declaration (actual <
+                    #   declared) is left to zipfile's own CRC check on stream
+                    #   close, which already fails closed.
+                    declared_size = info.file_size
+                    def counted(chunks=chunks):
+                        seen = 0
+                        for chunk in chunks():
+                            seen += len(chunk)
+                            if seen > declared_size:
+                                raise AssertionError(
+                                    f"archive member actual size exceeds declared header size at {member_label}")
+                            if seen > limits.max_member_bytes:
+                                raise AssertionError(
+                                    f"archive member actual size limit exceeded at {member_label}")
+                            yield chunk
+
+                    consume(counted(), member_label, info.filename)
                 # Extensions and PK prefixes are not ZIP proof: a valid ZIP may
                 # carry a shebang or arbitrary leading data. Inspect the whole
                 # bounded member before deciding whether recursion is required.

@@ -145,6 +145,19 @@ public class ChessWebViewClient extends WebViewClient {
     public void onPageFinished(WebView view, String url) {
         super.onPageFinished(view, url);
         Log.i(TAG, "Page loaded: " + url); // mobsf-ignore: android_logging
+        // v1.2.4 round-84 (R77 ROB-10): only OUR chess.html page may trigger
+        //   engine init. onPageFinished also fires for about:blank (the
+        //   fallback/teardown paths load it right before destroy()), for
+        //   error pages and for subframe navigations — running
+        //   initEngineAfterPermissions() for those starts Stockfish with no
+        //   JS bridge attached, or re-arms init retries on a WebView that is
+        //   being destroyed. The gate mirrors shouldOverrideUrlLoading's
+        //   file:///android_asset/ allow-list (line 67) and additionally
+        //   requires the chess.html document itself.
+        if (url == null || !url.startsWith("file:///android_asset/chess.html")) {
+            Log.d(TAG, "onPageFinished: non-app page — skipping engine init"); // mobsf-ignore: android_logging
+            return;
+        }
         // v18.6.0: Use WeakReference to avoid leaking the Activity
         MainActivity activity = activityRef.get();
         if (activity != null) {

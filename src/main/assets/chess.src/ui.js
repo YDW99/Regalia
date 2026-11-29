@@ -4295,6 +4295,11 @@ let _redoStack=[]; // Stack for redo (stores states pushed by undoMove)
  * @side-effect Sets reviewMode=true, populates reviewStates, requests engine eval
  */
 function enterReview(){_cachedStatus=null;_cachedStatusKey='';
+// v1.2.4 round-84 (R77 BUG-01): entering review swaps the board to the
+//   review position — any in-flight engine request for the live position is
+//   void. (exitReview restores the live position and re-triggers doAIMove
+//   when it is the AI's turn, which re-synchronizes the request identity.)
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('enter-review');
 // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation so the overlay
 //   doesn't persist into review mode.
 _clearAnimationState();
@@ -5160,6 +5165,11 @@ function _resetGameUIState(){
   // left isAIThinking=true (blocking new doAIMove calls) and kept the old
   // safety timer running (which could fire on the new gameState).
   isAIThinking=false;
+  // v1.2.4 round-84 (R77 BUG-01/P0): a new game / PGN-FEN import / setup
+  //   commit is a new epoch — invalidate any in-flight engine request so a
+  //   late bestmove for the OLD game is discarded by onBestMove's identity
+  //   guard instead of being applied to the new position.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('game-reset');
   if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   if(typeof _aiRetryCount!=='undefined')_aiRetryCount=0;
   if(typeof _evalLoading!=='undefined')_evalLoading=false;
@@ -6696,17 +6706,29 @@ function _pgnCacheRename(oldName){
   newName=newName.trim();
   if(!newName||newName===oldName)return;
   _pgnCacheOpInProgress=true;
-  let ok=false;
+  // v1.2.4 round-84 (R77 BUG-10/FUNC-04): Java's renamePGNCache now returns a
+  //   structured status — "OK" | "PARTIAL" (renamed but tags lost) | "FAILED".
+  //   The old boolean folded PARTIAL into false, so this UI could only say
+  //   "rename failed" even when the new name was already on disk. Match the
+  //   exact strings; anything else (old bridge, exception) falls to failure.
+  let status='FAILED';
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.renamePGNCache){
-      ok=!!AndroidBridge.renamePGNCache(oldName,newName);
+      status=String(AndroidBridge.renamePGNCache(oldName,newName)||'FAILED');
     }
-  }catch(e){ok=false;}
-  if(ok){
+  }catch(e){status='FAILED';}
+  if(status==='OK'){
     _refreshPGNCacheList();
     showToast(T('pgn_cache_renamed')+'：'+newName,3000);
     try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
+  }else if(status==='PARTIAL'){
+    // RENAMED_WITHOUT_TAGS: the entry EXISTS under the new name (tags lost) —
+    //   refresh the list and tell the user the truthful partial outcome.
+    _refreshPGNCacheList();
+    render();
+    showToast(T('pgn_cache_renamed_without_tags')+'：'+newName,3750);
+    try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }else{
     // v1.2.3 round-79 (ROB-09, CodeRabbit PR#60): rename may be a PARTIAL
     //   success — the Java side renames the PGN but loses the tags and then
@@ -7018,7 +7040,18 @@ function _startEngineHeartbeat(){
   _heartbeatIntervalId=setInterval(function(){
     if(!_heartbeatRunning)return;
     const elapsed=performance.now()-_lastEngineCallbackTime;
-    if(elapsed>120000){
+    // v1.2.4 round-84 (R77 BUG-03/P1): a legitimately busy engine is not a
+    //   stuck engine. Long AI thinks, hint searches, eval batches and
+    //   review analyze-all sessions can legitimately produce no
+    //   engine→JS callback for minutes (info lines are suppressed in batch
+    //   mode and the heartbeat only counts bestmove/hintmove/engine-info/
+    //   ponder-progress callbacks). Restarting mid-search used to kill the
+    //   in-flight request — the UI never received its bestmove and the
+    //   360s AI safety timer fired a redundant retry against a healthy,
+    //   freshly-restarted engine. Each busy state owns its own watchdog
+    //   (AI safety timer, hint safety timer, eval watchdog, review analyze
+    //   safety timer), so the heartbeat only handles the IDLE-stuck case.
+    if(elapsed>120000&&!isAIThinking&&!isHintLoading&&!_evalLoading&&!_reviewAnalyzeAllActive){
       console.warn('Engine heartbeat: no response for 120s, attempting restart');
       try{
         if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.restartEngine==='function'){

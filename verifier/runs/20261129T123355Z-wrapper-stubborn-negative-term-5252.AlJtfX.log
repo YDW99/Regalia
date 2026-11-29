@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T12:33:55Z
+timestamp_end=2026-11-29T12:33:57Z
+cwd=/home/z/my-project/work/r84
+command=bash -c trap\ \'\'\ TERM\;\ printf\ \'child-before-TERM\\n\'\;\ printf\ \'%s\'\ \"\$\$\"\ \>\ \"\$1\"\;\ printf\ ready\ \>\ \"\$2\"\;\ while\ :\;\ do\ sleep\ 1\;\ done bash /tmp/v11-stubborn-term-95zsrg3b/child.pid /tmp/v11-stubborn-term-95zsrg3b/ready 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

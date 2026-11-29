@@ -1,3 +1,17 @@
+# Regalia v1.2.4 — round-84 发布说明（R77 残留修复轮）
+
+- 生成时间：2026-11-29（Asia/Shanghai）
+- 交付形态：**完整版本发布**（重签 release APK + 无引擎源码 zip + 交付报告/进度恢复指南）
+- 实施基准：用户上传的 round-83 源码 zip（v1.2.4 版本号轮，536 文件；git 基线 5d7fb4b + round-83 导入提交）
+- 输入缺陷台账：R77 一审 41 项 + UP0 17 项 + round-82 残留核查/R77 复查报告（三份报告的全部「仍残留」判定经本轮在 v1.2.4 树上逐一复核成立后方才动手）
+- 范围：**R77/UP0 残留缺陷修复轮** —— P0×1（BUG-01 请求身份失效机制）、P1×5（BUG-02/03/04/06/08）、P2×8（BUG-09/10/11/12/13 + ROB-09/10/11）、ROB×8（03/04/05/06/08/13/14/15）、FUNC×4（01/02/03/04）、PERF-03、RED-01⑦ + RED-02 死代码清除、round-82 v2 yml 落地（exec 位恢复 + .hprof/.gradle-dumps 结构化跳过）、门禁引脚/允许集精确迁移。versionCode 10204 / versionName 1.2.4 不变（v1.2.4 尚未发布过 APK，首个 v1.2.4 安装包即含本批修复）
+- chess.html 重建：24,645 LF 行（构建器显示 24,646）/ 1,516,375 B / SHA-256 `7263c6a1…`（两次构建逐字节一致；round-83 pin `c14fc006…` 注释留痕）
+- APK：原发布证书 45bc6d36… 重签（覆盖升级链不变），v1+v2+v3 齐全；引擎 `ffd8fc20…` 字节不变；八项权限/minSdk 23/target 35/arm64-v8a only 全部不变
+- 不变约束：v4–v10 历史验证器与 runs 日志 append-only；根 `LICENSE&NOTICE.zip`（`88b9bc20…` 当前字节保留，未回退）；keystore/口令不入任何交付物
+- 详见 worklog.md round-84 段与《Regalia-v1.2.4-round84-交付报告.md》
+
+---
+
 # Regalia v1.2.4 — round-83 发布说明
 
 - 生成时间：2026-11-29（Asia/Shanghai）

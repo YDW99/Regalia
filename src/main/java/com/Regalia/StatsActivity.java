@@ -744,50 +744,62 @@ public class StatsActivity extends Activity {
                 evalJs("if(typeof onStatsPGNFileRead==='function')onStatsPGNFileRead('')");
                 return;
             }
-            try {
-                Uri uri = data.getData();
-                // v1.2.1: 不再 takePersistableUriPermission —— 一次性读取不需要持久授权，
-                //   且会无谓占用 SAF 512 上限。transient FLAG_GRANT_READ_URI_PERMISSION
-                //   from ACTION_OPEN_DOCUMENT 已足够读取本次内容。
-                // v1.2.3 round-62 (dedup, guide §5.1 item 3): the bounded chunked
-                //   read loop (8KB chunks, hard char cap, readLine()-compatible
-                //   line counting with CRLF folding) moved to
-                //   FileIoHelper.readCappedText — this was the third
-                //   line-for-line copy (after SafPickerHelper.readTextFromUri /
-                //   readPgnFromUri). Caps and truncation-warning semantics
-                //   preserved verbatim: MAX_LINES=5000 (StockfishNative's limit),
-                //   MAX_CHARS=10_000_000, truncation appends the same warning
-                //   comment the old inline loop appended.
-                final int MAX_LINES = 5000; // Match StockfishNative's limit
-                final int MAX_CHARS = 10_000_000;
-                boolean[] truncated = new boolean[1];
-                String content = FileIoHelper.readCappedText(getContentResolver(), uri,
-                        MAX_CHARS, MAX_LINES, "PGN file", truncated);
-                if (truncated[0]) {
-                    Log.w(TAG, "PGN file truncated at " + MAX_LINES + " lines");
-                    content += "\n{ Warning: file truncated at " + MAX_LINES + " lines by Regalia import guard }\n";
-                } // mobsf-ignore: android_logging
-                // Sanitize control characters (keep \n, \t, \r)
-                content = content.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", "");
-                // JSON-encode for safe JS string passing
-                String jsonContent;
-                try {
-                    jsonContent = new org.json.JSONObject().put("content", content).toString();
-                } catch (Throwable je) {
-                    Log.e(TAG, "JSON encoding failed for stats PGN content", je);
-                    jsonContent = "{\"content\":\"\"}";
+            final Uri uri = data.getData();
+            // v1.2.4 round-84 (R77 ROB-15/PERF-04): the bounded read (up to
+            //   10M chars), the control-char sanitize and the JSON encode used
+            //   to run on the UI thread inside onActivityResult — a large PGN
+            //   froze the whole stats page for the duration of read + regex
+            //   replace + JSON-quote of a 10M-char string. Do the heavy work
+            //   off the main thread; evalJs() already hops back to the UI
+            //   thread for the WebView dispatch, and the failure callback is
+            //   preserved verbatim.
+            new Thread(new Runnable() {
+                public void run() {
+                    // v1.2.1: 不再 takePersistableUriPermission —— 一次性读取不需要持久授权，
+                    //   且会无谓占用 SAF 512 上限。transient FLAG_GRANT_READ_URI_PERMISSION
+                    //   from ACTION_OPEN_DOCUMENT 已足够读取本次内容。
+                    // v1.2.3 round-62 (dedup, guide §5.1 item 3): the bounded chunked
+                    //   read loop (8KB chunks, hard char cap, readLine()-compatible
+                    //   line counting with CRLF folding) moved to
+                    //   FileIoHelper.readCappedText — this was the third
+                    //   line-for-line copy (after SafPickerHelper.readTextFromUri /
+                    //   readPgnFromUri). Caps and truncation-warning semantics
+                    //   preserved verbatim: MAX_LINES=5000 (StockfishNative's limit),
+                    //   MAX_CHARS=10_000_000, truncation appends the same warning
+                    //   comment the old inline loop appended.
+                    final int MAX_LINES = 5000; // Match StockfishNative's limit
+                    final int MAX_CHARS = 10_000_000;
+                    boolean[] truncated = new boolean[1];
+                    try {
+                        String content = FileIoHelper.readCappedText(getContentResolver(), uri,
+                                MAX_CHARS, MAX_LINES, "PGN file", truncated);
+                        if (truncated[0]) {
+                            Log.w(TAG, "PGN file truncated at " + MAX_LINES + " lines");
+                            content += "\n{ Warning: file truncated at " + MAX_LINES + " lines by Regalia import guard }\n";
+                        } // mobsf-ignore: android_logging
+                        // Sanitize control characters (keep \n, \t, \r)
+                        content = content.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", "");
+                        // JSON-encode for safe JS string passing
+                        String jsonContent;
+                        try {
+                            jsonContent = new org.json.JSONObject().put("content", content).toString();
+                        } catch (Throwable je) {
+                            Log.e(TAG, "JSON encoding failed for stats PGN content", je);
+                            jsonContent = "{\"content\":\"\"}";
+                        }
+                        evalJs("if(typeof onStatsPGNFileRead==='function'){try{var _d=" + jsonContent + ";onStatsPGNFileRead(_d.content);}catch(e){console.error('stats PGN read callback error:',e);}}");
+                    } catch (Throwable e) {
+                        Log.e(TAG, "Stats PGN file read failed", e);
+                        // v1.2.3 round-54 (PR56 CR#11): signal the failure explicitly
+                        //   instead of calling onStatsPGNFileRead('') — an empty
+                        //   content callback is indistinguishable from a cancelled
+                        //   picker in stats.html, so a failed import (e.g. over the
+                        //   10M-char cap) previously failed silently.
+                        evalJs("if(typeof onStatsPGNFileError==='function'){onStatsPGNFileError();}"
+                                + "else if(typeof onStatsPGNFileRead==='function'){onStatsPGNFileRead('');}");
+                    }
                 }
-                evalJs("if(typeof onStatsPGNFileRead==='function'){try{var _d=" + jsonContent + ";onStatsPGNFileRead(_d.content);}catch(e){console.error('stats PGN read callback error:',e);}}");
-            } catch (Throwable e) {
-                Log.e(TAG, "Stats PGN file read failed", e);
-                // v1.2.3 round-54 (PR56 CR#11): signal the failure explicitly
-                //   instead of calling onStatsPGNFileRead('') — an empty
-                //   content callback is indistinguishable from a cancelled
-                //   picker in stats.html, so a failed import (e.g. over the
-                //   10M-char cap) previously failed silently.
-                evalJs("if(typeof onStatsPGNFileError==='function'){onStatsPGNFileError();}"
-                        + "else if(typeof onStatsPGNFileRead==='function'){onStatsPGNFileRead('');}");
-            }
+            }, "regalia-stats-pgn-read").start();
         }
     }
 

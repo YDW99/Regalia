@@ -342,18 +342,33 @@ During the development stage, the version number used was: **v18.x.x**. For futu
 
 **v1.2.4** (versionCode 10204) — current release
 
-The v1.2.4 release is a **version-bump + documentation-sync release** on top of
-v1.2.3 round-82 (VERSION_PATCH 3→4, VERSION_BUILD 123→124; versionCode =
-max(124, 10204) = 10204). App-side changes are limited to version strings
-(loading title, page title, header badge, About dialog, render-error page,
-Java version headers); engine, permissions, network behavior and all
-gameplay logic are unchanged from v1.2.3 round-82. Documentation side:
-bilingual HTML manuals refreshed for the current UI (newest-first
-changelog, v1.2.4 entry added), README directory tree corrected, NOTICE
-gained the explicit AtomicFileStore.java GPL v3 listing, license ledgers
-completed (dependabot.yml, config/), BUILDING.md / PRIVACY.md updated,
-and the `gradlew` executable bit restored (Git index 100755). Release APK
-rebuilt and re-signed with the existing release certificate (v1+v2+v3).
+The v1.2.4 line ships in two rounds. **Round-83** was the version-bump +
+documentation-sync release on top of v1.2.3 round-82 (VERSION_PATCH 3→4,
+VERSION_BUILD 123→124; versionCode = max(124, 10204) = 10204; app-side
+changes limited to version strings, engine/permissions/gameplay unchanged).
+**Round-84** (current) is the **R77/UP0 residual-defect fix round**: the
+stale-bestmove request-identity invalidation (BUG-01/P0), executeMove
+turn/legality/promotion validation (BUG-02), heartbeat busy-guard (BUG-03),
+UTF-8 byte-accurate stats payload budget with a Java failure receipt
+(BUG-04/ROB-05), just-saved LRU eviction exemption (BUG-06), stopPonder
+sequence-before-guard (BUG-08), full en-passant FEN validation (BUG-09),
+structured rename status OK/PARTIAL/FAILED (BUG-10/FUNC-04), UI-thread
+contracts for SAF pickers/stats page (BUG-11), sensor main-looper
+registration (BUG-12), LinkageError containment (BUG-13), parent-directory
+fsync (ROB-03/RED-01⑦), off-main-thread engine shutdown (ROB-04/05),
+monotonic game clock (ROB-08), narrowed UCI whitelist (ROB-09),
+URL-gated onPageFinished (ROB-10), persistentFlush result (ROB-11),
+chained eval-flush receipt (ROB-13), private-dir storage semantics
+(ROB-14/FUNC-05), background stats-file read (ROB-15/PERF-04), permission
+result routing (FUNC-01), per-key import results (FUNC-03), dead-validator
+removal (RED-02), the round-82-v2 unzip-workflow hardening (exec-bit
+restoration + `.hprof`/`.gradle-dumps` structural skips), actual-byte
+zip-bomb budgeting in the verifiers (ROB-06), and 0644+directory-fsync
+build output (PERF-03). chess.html rebuilt deterministically
+(24,645 LF lines, 1,516,375 B, SHA-256 `7263c6a1…`). Release APK re-signed
+with the existing release certificate (v1+v2+v3). The v1.2.4 manual set,
+NOTICE AtomicFileStore listing and license ledgers from round-83 carry
+over unchanged.
 
 **v1.2.3** (versionCode 10203)
 

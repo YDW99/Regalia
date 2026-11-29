@@ -69,12 +69,14 @@ function _snapshotClocks(){
     }
   };
 }
-// Restore clocks from a snapshot, rebasing lastMoveTimestamp to Date.now()
-//   so the resumed clock doesn't immediately deduct the elapsed wall-clock
-//   time between snapshot and restore. Also clears gameClockExpired and
-//   restarts the tick interval (we clear any prior interval before starting
-//   a new one — see the round-29 PR52 fix note inside the function body for
-//   why we no longer delegate to initGameClocks).
+// Restore clocks from a snapshot, rebasing lastMoveTimestamp to the monotonic
+//   now (_monoNow, v1.2.4 round-84 / R77 ROB-08 — same clock domain as the
+//   snapshot's timestamps) so the resumed clock doesn't immediately deduct
+//   the elapsed time between snapshot and restore. Also clears
+//   gameClockExpired and restarts the tick interval (we clear any prior
+//   interval before starting a new one — see the round-29 PR52 fix note
+//   inside the function body for why we no longer delegate to
+//   initGameClocks).
 function _restoreClocks(snap){
   if(!snap){
     // No snapshot (pre-round-23 history entry or no clock game) — leave
@@ -85,7 +87,7 @@ function _restoreClocks(snap){
     // Clocks were torn down (e.g. between games); don't reinitialize.
     return;
   }
-  const now=Date.now();
+  const now=_monoNow();
   gameClocks.type=snap.type;
   if(snap.baseSec!==undefined)gameClocks.baseSec=snap.baseSec;
   gameClocks.incrementSec=snap.incrementSec||0;
@@ -282,6 +284,38 @@ if(!piece)return;
 // Defense-in-depth: only pawns can be promoted — discard spurious promotion
 // from any source (e.g., corrupted UCI parsing, tablebase, etc.)
 if(promotion&&piece.type!=='pawn')promotion=null;
+// v1.2.4 round-84 (R77 BUG-02/P1): executeMove is the single funnel for every
+//   move-application path (UI click, king-then-rook castling gesture,
+//   promotion prompt, AI bestmove, ECO book move, tablebase move). It
+//   previously trusted its callers completely: no turn-ownership check, no
+//   legality check, no promotion-consistency check. A stale or corrupted
+//   source (a late bestmove across a game reset — BUG-01's window — a
+//   malformed bridge payload, or a tablebase hit for the wrong position)
+//   could push an ILLEGAL move into moveRecords while makeMv() silently
+//   no-opped (returning the unchanged state clone), corrupting the PGN, the
+//   clock accounting and the game-over detection.
+//   Validation runs against the CURRENT gameState via a fresh legalMoves()
+//   call — the module-global legalMvs is the UI selection cache and is
+//   cleared after every move (see below), so it can never be relied on here.
+if(piece.color!==gameState.currentTurn){
+  console.warn('[executeMove] rejected: piece color does not match the side to move');
+  return;
+}
+const _vLegal=legalMoves(gameState,{row:from.row,col:from.col});
+let _vHit=null;
+for(const _vlm of _vLegal){
+  if(_vlm.row===to.row&&_vlm.col===to.col&&(_vlm.promotion||null)===(promotion||null)){_vHit=_vlm;break;}
+}
+if(!_vHit){
+  console.warn('[executeMove] rejected: move not in the legal move list for the current position');
+  return;
+}
+// Promotion consistency: adopt the legal entry's own promotion field. A
+//   legal non-promotion target never carries .promotion, so a spurious
+//   promotion argument for a non-promotion pawn move (which makeMv would
+//   otherwise honor unconditionally — it writes {type:promotion} whenever
+//   the field is truthy) is normalized away here.
+promotion=_vHit.promotion||null;
 stateHistory.push({state:cloneS(gameState),selectedSquare:selectedSquare?{...selectedSquare}:null,legalMvs:[...legalMvs],moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,gameOver,clocks:_snapshotClocks()});
 // v1.2.3 round-56 (A4): splice(1,1) not shift() — see ui-gameflow.js for the
 //   full rationale (stateHistory[0] must always remain the initial position).
@@ -305,6 +339,11 @@ if(piece.type==='king'){
   // `to` is a plain {row,col} object without the castle flag.
   if(to?.castle){
     mv.castle=to.castle;
+  }else if(_vHit?.castle){
+    // v1.2.4 round-84 (BUG-02 companion): the fresh legal hit carries the
+    //   authoritative castle flag for Chess960 — checked BEFORE the stale
+    //   UI-selection legalMvs fallback below.
+    mv.castle=_vHit.castle;
   }else{
     for(const _lm of (legalMvs||[])){
       if(_lm?.castle&&_lm.row===to.row&&_lm.col===to.col){
@@ -318,7 +357,7 @@ const ns=makeMv(gameState,mv);const notation=moveAlg(gameState,mv,ns);
 // v1.0.6: Use _castleSide() for Chess960 correctness (king may move 1 col).
 const opp=OPP_COLOR[piece.color];const ic=inCheck(ns.board,opp,opp==='white'?ns.wk:ns.bk);const cast=!!(typeof _castleSide==='function'&&_castleSide(mv));
 const epCap=piece.type==='pawn'&&gameState.enPassantTarget&&to.row===gameState.enPassantTarget.row&&to.col===gameState.enPassantTarget.col;
-const _elapsed=((Date.now()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:gameState.board[to.row][to.col]||(epCap?gameState.board[piece.color==='white'?to.row+1:to.row-1][to.col]:undefined),isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});_turnStartTime=Date.now();
+const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:gameState.board[to.row][to.col]||(epCap?gameState.board[piece.color==='white'?to.row+1:to.row-1][to.col]:undefined),isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});_turnStartTime=_monoNow();
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
@@ -437,6 +476,14 @@ function _clearAnimationState(){
 
 function undoMove(){
 if(isAIThinking&&!setupMode)return;
+// v1.2.4 round-84 (R77 BUG-01): undo rewinds the position, so any in-flight
+//   engine request for the pre-undo position is void — invalidate the epoch
+//   (a bestmove can sit in the Java postJsCallback queue even though the AI
+//   is no longer thinking), and retire a pending hint: its result was
+//   computed for the pre-undo position and onHintMove's isHintLoading guard
+//   would otherwise still accept it as current.
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
+if(isHintLoading){isHintLoading=false;_hintBarInfo='';hintText='';}
 // v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
 // feedback instead of the normal undo (PIECE_SELECT) feedback.
 if(stateHistory.length===0){
@@ -569,6 +616,11 @@ render();requestEngineEval();if(!gameOver&&!setupMode&&gameState.currentTurn!==p
 
 function redoMove(){
 if(isAIThinking)return;
+// v1.2.4 round-84 (R77 BUG-01): redo advances the position from the redo
+//   stack — same invalidation contract as undoMove (void in-flight engine
+//   requests computed for the pre-redo position, retire a pending hint).
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
+if(isHintLoading){isHintLoading=false;_hintBarInfo='';hintText='';}
 // v1.0.2 FIX: When redo is at the end (empty redo stack), give BUTTON_PRESS
 // feedback instead of the normal redo feedback — consistent with undo behavior.
 if(_redoStack.length===0){

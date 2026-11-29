@@ -101,7 +101,14 @@ ok('G4a notification uses per-batch completed count (_reviewAnalyzeStep)',
 ok('G4b cache size no longer feeds the progress notification',
    !/analyzing_progress'\)\+'\('\+\s*_bgCached/.test(ab));
 ok('G4c openStatsPage re-checks payload after annotation drop',
-   /visualAnnotationsTruncated:true\}\);[\s\S]{0,700}?payload\.length>900\*1024[\s\S]{0,400}?safeCopyToClipboard\(pgn/.test(ab));
+   // v1.2.4 round-84 (R77 BUG-04): anchor migrated — the re-check now measures
+   //   REAL UTF-8 bytes (_utf8ByteLength) instead of UTF-16 code units
+   //   (payload.length), which under-counted CJK payloads ~3x against the
+   //   Binder transaction cap. Assertion intent unchanged: after the
+   //   annotation drop the payload is re-measured and an over-budget payload
+   //   still falls back to clipboard.
+   /visualAnnotationsTruncated:true\}\);[\s\S]{0,900}?_payloadBytes>900\*1024[\s\S]{0,600}?safeCopyToClipboard\(pgn/.test(ab)
+   && /function _utf8ByteLength\(/.test(ab));
 
 // G5 — stats.html
 const st = read('src/main/assets/stats.html');

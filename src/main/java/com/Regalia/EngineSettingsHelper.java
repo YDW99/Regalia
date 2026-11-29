@@ -237,6 +237,13 @@ public class EngineSettingsHelper {
             public void run() {
                 boolean success = false;
                 String message = "";
+                // v1.2.4 round-84 (R77 FUNC-03): per-key structured results. The
+                //   summary message ("Imported N settings …") hides WHICH keys
+                //   were applied/clamped; the JS layer gets the exact list now
+                //   ({success, message, keys:[{key,applied,clamped}]}) so it can
+                //   surface per-key detail (e.g. which values were clamped)
+                //   instead of a bare count.
+                org.json.JSONArray perKeyResults = null;
 
                 try {
                     if (txtContent == null || txtContent.trim().isEmpty()) {
@@ -255,11 +262,22 @@ public class EngineSettingsHelper {
                         int appliedCount = 0;
                         int clampedCount = 0;
                         Set<String> explicitlySet = new HashSet<>();
+                        org.json.JSONArray perKey = new org.json.JSONArray();
                         for (PendingSetting setting : pending) {
                             applySetting(setting, explicitlySet);
                             appliedCount++;
                             if (setting.clamped) {
                                 clampedCount++;
+                            }
+                            try {
+                                org.json.JSONObject entry = new org.json.JSONObject();
+                                entry.put("key", setting.key);
+                                entry.put("applied", true);
+                                entry.put("clamped", setting.clamped);
+                                perKey.put(entry);
+                            } catch (Throwable ignored) {
+                                // Per-key detail is best-effort; the summary
+                                // message and counters remain authoritative.
                             }
                         }
 
@@ -281,6 +299,7 @@ public class EngineSettingsHelper {
 
                         success = true;
                         message = buildImportMessage(appliedCount, skippedAutoConfigCount, clampedCount);
+                        perKeyResults = perKey;
                         Log.i(TAG, message); // mobsf-ignore: android_logging
                     }
                 } catch (ImportRejectException e) {
@@ -292,7 +311,7 @@ public class EngineSettingsHelper {
                     message = e.getMessage() != null ? e.getMessage() : "Import failed";
                 } // mobsf-ignore: android_logging
 
-                notifyImportResult(success, message);
+                notifyImportResult(success, message, perKeyResults);
             }
         }, "importSettings");
     }
@@ -527,10 +546,26 @@ public class EngineSettingsHelper {
 
     /** 通知 JS 导入结果 */
     private void notifyImportResult(boolean success, String message) {
+        // v1.2.4 round-84 (R77 FUNC-03): legacy two-arg form (rejection /
+        //   exception paths — no per-key detail to report).
+        notifyImportResult(success, message, null);
+    }
+
+    /**
+     * v1.2.4 round-84 (R77 FUNC-03): notify with STRUCTURED per-key results.
+     *   The JS callback payload becomes
+     *   {success, message, keys:[{key,applied,clamped},…]} — the per-key
+     *   array is present only on the success path (rejection/exception
+     *   paths keep the legacy shape, and JS guards with Array.isArray).
+     */
+    private void notifyImportResult(boolean success, String message, org.json.JSONArray perKey) {
         try {
             JSONObject result = new JSONObject();
             result.put("success", success);
             result.put("message", message);
+            if (perKey != null && perKey.length() > 0) {
+                result.put("keys", perKey);
+            }
             callbacks.postJsCallback("onSettingsImported(" + result.toString() + ")");
         } catch (Throwable e) {
             Log.w(TAG, "Error posting settings imported callback", e);

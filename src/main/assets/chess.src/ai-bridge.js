@@ -1849,17 +1849,25 @@ function openStatsPage(){
   //   visualAnnotations field (the stats page tolerates its absence — it
   //   falls back to the PGN-text scan, which still finds imported [%csl]/
   //   [%cal] annotations) and set a truncation marker so consumers can tell.
-  //   (900KB in UTF-16 code units is conservative for mostly-ASCII payloads.)
-  if(payload.length>900*1024){
-    console.warn('openStatsPage: payload exceeds 900KB ('+payload.length+' chars) — dropping visualAnnotations to stay under the Binder transaction limit');
+  // v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05, P1): the 900KB budget is now
+  //   measured in REAL UTF-8 bytes instead of `payload.length` UTF-16 code
+  //   units. The old char-based check under-counted CJK text by ~3x — a
+  //   400,000-CJK-character payload measured 400 "KB" but marshalled to
+  //   ~1.2MB and still crashed the Binder transaction (the exact scenario
+  //   R77 BUG-04 charged). Byte measurement is also what a file/token
+  //   handoff would need, keeping the two paths consistent.
+  let _payloadBytes=_utf8ByteLength(payload);
+  if(_payloadBytes>900*1024){
+    console.warn('openStatsPage: payload exceeds 900KB ('+_payloadBytes+' UTF-8 bytes) — dropping visualAnnotations to stay under the Binder transaction limit');
     payload=JSON.stringify({pgn:pgn,evals:evalData,moveRecords:moveData,playerColor:playerColor,lang:(typeof _lang!=='undefined'?_lang:'zh'),gameVariant:(gameVariant !== undefined?gameVariant:null),visualAnnotationsTruncated:true});
     // v1.2.3 round-54 (PR56 CR#4): a pgn/evals/moveRecords payload can still
     //   exceed the Binder cap after the annotations drop — startActivity would
     //   throw TransactionTooLargeException in Java, the stats page never opens,
     //   and the existing clipboard fallback never fires. Bail out here with the
     //   clipboard fallback instead.
-    if(payload.length>900*1024){
-      console.warn('openStatsPage: payload still exceeds 900KB after dropping annotations — falling back to clipboard');
+    _payloadBytes=_utf8ByteLength(payload);
+    if(_payloadBytes>900*1024){
+      console.warn('openStatsPage: payload still exceeds 900KB ('+_payloadBytes+' UTF-8 bytes) after dropping annotations — falling back to clipboard');
       safeCopyToClipboard(pgn,T('pgn_copied'));
       return;
     }
@@ -1880,6 +1888,65 @@ function onStatsHTMLExported(success,fileName){
   }else{
     showToast(T('settings_clipboard_fallback'));
   }
+}
+// v1.2.4 round-84 (R77 FUNC-02/BUG-04, P1): Java-side receipt for a FAILED
+//   stats-page handoff. StockfishNative.openStatsPage's startActivity can
+//   still throw after the JS-side byte budget passes (TransactionTooLarge-
+//   Exception on devices with tighter async-transaction limits, ActivityNot-
+//   FoundException, security-policy changes) — previously the failure only
+//   produced a Java-side Toast, leaving the JS side with no signal to run
+//   its clipboard fallback, so the user lost the stats data entirely.
+//   Java now invokes onStatsOpenFailed() via postJsCallback in that catch
+//   block; this handler runs the same clipboard fallback as the JS-side
+//   over-budget branch (copyMoveHistory regenerates the PGN from the
+//   current moveRecords — the same source the payload was built from).
+function onStatsOpenFailed(){
+  console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side — falling back to clipboard copy');
+  try{
+    if(typeof showToast==='function')showToast(T('stats_open_failed'),2600);
+    if(typeof copyMoveHistory==='function')copyMoveHistory();
+    else if(typeof copyReviewPGN==='function')copyReviewPGN();
+  }catch(e){console.error('onStatsOpenFailed fallback error:',e);}
+}
+// v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05): byte-accurate string size for the
+//   Binder transaction budget. TextEncoder measures real UTF-8 bytes (native,
+//   allocation-heavy but exact); if unavailable (ancient WebView) a manual
+//   code-unit walk gives the same number without any allocation. Never use
+//   `String.length` for a byte budget — it counts UTF-16 code units and
+//   under-counts CJK by ~3x.
+function _utf8ByteLength(s){
+  if(s==null)return 0;
+  try{
+    if(typeof TextEncoder!=='undefined')return new TextEncoder().encode(s).length;
+  }catch(e){/* fall through to the manual walk below */}
+  let bytes=0;
+  for(let i=0;i<s.length;i++){
+    const c=s.charCodeAt(i);
+    if(c<0x80)bytes+=1;
+    else if(c<0x800)bytes+=2;
+    else if(c>=0xD800&&c<=0xDFFF){
+      // Surrogate pair: 4 bytes total, counted as 2+2 across the two units.
+      bytes+=2;
+    }else bytes+=3;
+  }
+  return bytes;
+}
+// v1.2.4 round-84 (R77 FUNC-01): runtime-permission dialog results. Java's
+//   MainActivity.onRequestPermissionsResult now routes the storage (3001) and
+//   notification (3002) request outcomes here instead of dropping them. The
+//   pending-operation auto-retry stays with the original caller (it knows
+//   what to re-run); this handler guarantees the user gets bilingual
+//   feedback the moment the dialog closes instead of silence.
+function onPermissionResult(granted,kind){
+  const _k=String(kind||'');
+  console.log('[AIBridge] onPermissionResult: kind='+_k+' granted='+!!granted);
+  try{
+    if(_k==='notification'){
+      showToast(granted?T('notification_permission_granted'):T('notification_permission_denied'));
+    }else{
+      showToast(granted?T('permission_granted_retry'):T('permission_denied'));
+    }
+  }catch(e){console.warn('[AIBridge]',e?.message??e);}
 }
 // v1.0.2 NEW FEATURE: Stats page requests to enter review mode.
 // (onStatsRequestImport removed in v1.0.2 — stats page now opens SAF picker directly via statsSelectPGNFile.)
@@ -2574,6 +2641,10 @@ function onInitProgress(pct, msg){
 function onEngineRestarting(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=false;
+  // v1.2.4 round-84 (R77 BUG-01/P0): the pre-crash engine's in-flight
+  //   bestmove must never land on the post-restart state — invalidate the
+  //   request epoch (onBestMove's identity guard then discards it).
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-restarting');
   if(isAIThinking){isAIThinking=false;_aiBarInfo='';}
   if(isHintLoading){isHintLoading=false;_hintBarInfo='';}
   if(_evalLoading){_evalLoading=false;_sfEvalReady=false;}
@@ -2610,6 +2681,9 @@ function onEngineRestarting(){
 function onEngineReady(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=true;
+  // v1.2.4 round-84 (R77 BUG-01/P0): a ready engine is a new epoch — any
+  //   request dispatched to the pre-crash engine instance is void.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-ready');
   // v1.2.3 round-44 (G5): removed the cumulative _engineRestartCount reset —
   //   the retry budget is now a 5-minute sliding window (_engineErrorTimestamps
   //   in onEngineError), so a recovered engine no longer regains infinite
@@ -4091,6 +4165,18 @@ function onSettingsImported(result){
       if(r.message){
         const m=r.message.match(/\(([^)]+)\)\s*$/);
         if(m)suffix=' ('+m[1]+')';
+      }
+      // v1.2.4 round-84 (R77 FUNC-03): structured per-key results from Java
+      //   ({keys:[{key,applied,clamped},…]}). Surface the clamped key names —
+      //   the actionable detail ("which of my values were changed?") that a
+      //   bare count never reveals. Guarded: the rejection/exception paths
+      //   keep the legacy {success,message} shape without the array.
+      if(Array.isArray(r.keys)){
+        const _clampedKeys=r.keys.filter(function(k){return k&&k.clamped&&k.key;}).map(function(k){return k.key;});
+        if(_clampedKeys.length){
+          suffix+=' [clamped: '+_clampedKeys.slice(0,6).join(', ')+(_clampedKeys.length>6?'…':'')+']';
+        }
+        try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k&&k.key||'?')+(k&&k.clamped?'(clamped)':'');}).join(', '));}catch(e2){}
       }
       showToast(baseMsg+suffix);
       // v1.0.3: Close the config dialog aggressively and immediately.

@@ -2039,11 +2039,34 @@ if(parts[3]&&parts[3]!=='-'){const ec=parts[3].charCodeAt(0)-97;const er=8-Numbe
 // Validate: en passant row must be rank 6 (er=2) for white's turn or rank 3 (er=5) for black's turn
 const validRow=(turn==='white'&&er===2)||(turn==='black'&&er===5);
 if(validRow){
-// Validate: an enemy pawn must be able to capture en passant
-const opp=turn;const pd=opp==='white'?1:-1;let _epHasCap=false;for(const dc of[-1,1]){const cr=er+pd,cc=ec+dc;if(inB(cr,cc)&&board[cr][cc]&&board[cr][cc].type==='pawn'&&board[cr][cc].color===opp){_epHasCap=true;break;}}
+// v1.2.4 round-84 (R77 BUG-09/P2): FULL en-passant validation. The previous
+//   check verified only the ep rank plus the presence of an adjacent
+//   capturing pawn — a FEN could claim an ep square whose target square is
+//   occupied, whose double-moved pawn is missing (or the wrong color), or
+//   whose double-step origin square is still occupied — all physically
+//   impossible after a legal double step. A poisoned enPassantTarget then
+//   lets the rules engine offer a phantom ep capture and desynchronizes the
+//   JS board from Stockfish's own (stricter) FEN parse. Checks:
+//   (a) the ep TARGET square (er,ec) itself must be empty;
+//   (b) the just-double-moved OPPONENT pawn must be on the SAME file, one
+//       rank beyond the target ((er+pd,ec) — rank 5 after d7-d5, rank 4
+//       after d2-d4);
+//   (c) the double-step ORIGIN square ((er-pd,ec) — rank 7 / rank 2) must
+//       be empty (the pawn vacated it and nothing else may have moved);
+//   (d) an adjacent pawn of the side to move can actually capture
+//       (the pre-existing check, kept as the final gate).
+const opp=turn;const pd=opp==='white'?1:-1;
+const _epTargetEmpty=!board[er][ec];
+const _dmr=er+pd;const _dm=board[_dmr]?board[_dmr][ec]:null;
+const _dmOk=_dm&&_dm.type==='pawn'&&_dm.color===OPP_COLOR[opp];
+const _or=er-pd;const _originEmpty=inB(_or,ec)&&!board[_or][ec];
+let _epHasCap=false;
+if(_epTargetEmpty&&_dmOk&&_originEmpty){
+for(const dc of[-1,1]){const cr=er+pd,cc=ec+dc;if(inB(cr,cc)&&board[cr][cc]&&board[cr][cc].type==='pawn'&&board[cr][cc].color===opp){_epHasCap=true;break;}}
 if(_epHasCap)enPassantTarget={row:er,col:ec};
 }
 }}
+}
 // v1.2.3 round-40: strict clock validation — halfMoveClock must be a
 //   non-negative integer, fullMoveNumber a positive integer. The previous
 //   `parseInt()||fallback` silently coerced garbage ("12x" → 12, "-5" → 0/1),

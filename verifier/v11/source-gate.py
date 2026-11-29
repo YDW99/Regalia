@@ -329,6 +329,15 @@ def main() -> None:
         # v1.2.4 round-83: version-header comment bumps only (no behavior change).
         "src/main/java/com/Regalia/MainActivity.java",
         "src/main/java/com/Regalia/ChessWebViewClient.java",
+        # v1.2.4 round-84 (R77 residual-fix round): BUG-08/11/12/13,
+        #   ROB-09/14, RED-02 fixes — thread contracts, JNI containment,
+        #   UCI whitelist narrowing, dead-validator removal, private-dir
+        #   permission semantics (see the aligned v13 gate for the full map).
+        "src/main/java/com/Regalia/StabilizationHelper.java",
+        "src/main/java/com/Regalia/EngineProcessManager.java",
+        "src/main/java/com/Regalia/SafPickerHelper.java",
+        "src/main/java/com/Regalia/JsBridgeGateway.java",
+        "src/main/java/com/Regalia/PermissionHelper.java",
     }
     check("Java changes are an allowed subset, not an exact working-tree set", (java_diff | java_untracked) <= allowed_java)
 
@@ -362,6 +371,14 @@ def main() -> None:
         "src/main/java/com/Regalia/MainActivity.java", "src/main/java/com/Regalia/ChessWebViewClient.java",
         "Manual/Regalia-v1.2.4-manual-en.html", "Manual/Regalia-v1.2.4-manual-zh.html",
         "verifier/v3/round54-pr56-triage.js",
+        # v1.2.4 round-84 (R77 residual-fix round): the BUG-01/02/03/04/09,
+        #   ROB-08/BUG-06/10, FUNC-02/03/04 JS-side fixes and the five
+        #   round-84 Java files join the allowed boundary (aligned with v13).
+        "src/main/assets/chess.src/ui-interactions.js", "src/main/assets/chess.src/tablebase.js",
+        "src/main/assets/chess.src/ui-gameflow.js",
+        "src/main/java/com/Regalia/StabilizationHelper.java", "src/main/java/com/Regalia/EngineProcessManager.java",
+        "src/main/java/com/Regalia/SafPickerHelper.java", "src/main/java/com/Regalia/JsBridgeGateway.java",
+        "src/main/java/com/Regalia/PermissionHelper.java",
     }
     allowed_prefixes = ("verifier/v11/", "verifier/runs/round72", "verifier/runs/recovery-round72", "verifier/runs/v11-", "verifier/runs/2026",
                         # v1.2.3 round-81: every verifier version is a living tool;

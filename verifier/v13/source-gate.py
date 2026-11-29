@@ -388,6 +388,18 @@ def main() -> None:
         # v1.2.4 round-83: version-header comment bumps only (no behavior change).
         "src/main/java/com/Regalia/MainActivity.java",
         "src/main/java/com/Regalia/ChessWebViewClient.java",
+        # v1.2.4 round-84 (R77 residual-fix round): the BUG-08/11/12/13,
+        #   ROB-04/05/09/10/11/14/15, FUNC-01/02/03/04, RED-01⑦/RED-02 and
+        #   BUG-06/10 fix batch touches five more Java files — thread
+        #   contracts (SafPickerHelper/StabilizationHelper), JNI failure
+        #   containment (EngineProcessManager), dead-validator removal and
+        #   UCI whitelist narrowing (JsBridgeGateway), private-dir permission
+        #   semantics + package-visible request codes (PermissionHelper).
+        "src/main/java/com/Regalia/StabilizationHelper.java",
+        "src/main/java/com/Regalia/EngineProcessManager.java",
+        "src/main/java/com/Regalia/SafPickerHelper.java",
+        "src/main/java/com/Regalia/JsBridgeGateway.java",
+        "src/main/java/com/Regalia/PermissionHelper.java",
     }
     check("Java changes are an allowed subset", java_changed <= allowed_java)
 
@@ -451,6 +463,17 @@ def main() -> None:
         "src/main/java/com/Regalia/MainActivity.java", "src/main/java/com/Regalia/ChessWebViewClient.java",
         "Manual/Regalia-v1.2.4-manual-en.html", "Manual/Regalia-v1.2.4-manual-zh.html",
         "verifier/v3/round54-pr56-triage.js",
+        # v1.2.4 round-84 (R77 residual-fix round): the JS modules carrying the
+        #   BUG-01 request-epoch invalidation, BUG-02 executeMove validation,
+        #   BUG-03 heartbeat guard, BUG-04 byte budget, BUG-09 ep validation
+        #   and ROB-08 monotonic clock join the allowed boundary. All five
+        #   round-84 Java files are listed in allowed_java above and here so
+        #   the out-of-scope boundary keeps covering them.
+        "src/main/assets/chess.src/ui-interactions.js", "src/main/assets/chess.src/tablebase.js",
+        "src/main/assets/chess.src/ui-gameflow.js",
+        "src/main/java/com/Regalia/StabilizationHelper.java", "src/main/java/com/Regalia/EngineProcessManager.java",
+        "src/main/java/com/Regalia/SafPickerHelper.java", "src/main/java/com/Regalia/JsBridgeGateway.java",
+        "src/main/java/com/Regalia/PermissionHelper.java",
     }
     # v1.2.3 round-79 (ROB-08 / CodeRabbit PR#60): the heap-dump exclusions
     #   claimed since round-56 actually land in .gitignore this round.

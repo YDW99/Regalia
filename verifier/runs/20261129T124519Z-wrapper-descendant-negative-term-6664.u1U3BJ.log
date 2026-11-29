@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T12:45:19Z
+timestamp_end=2026-11-29T12:45:21Z
+cwd=/home/z/my-project/work/r84
+command=bash -c printf\ \'child-before-TERM\\n\'\;\ printf\ \'%s\'\ \"\$\$\"\ \>\ \"\$1\"\;\ sleep\ 30\ \&\ descendant=\$\!\;\ printf\ \'%s\'\ \"\$descendant\"\ \>\ \"\$2\"\;\ printf\ ready\ \>\ \"\$3\"\;\ wait bash /tmp/v11-descendant-term-tpwexctp/child.pid /tmp/v11-descendant-term-tpwexctp/descendant.pid /tmp/v11-descendant-term-tpwexctp/ready 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

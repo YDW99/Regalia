@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T12:45:23Z
+timestamp_end=2026-11-29T12:45:25Z
+cwd=/home/z/my-project/work/r84
+command=/home/z/.venv/bin/python3 /tmp/v11-orphan-stubborn-term-d_49g_pp/parent.py /tmp/v11-orphan-stubborn-term-d_49g_pp/stubborn.py /tmp/v11-orphan-stubborn-term-d_49g_pp/child.pid /tmp/v11-orphan-stubborn-term-d_49g_pp/descendant.pid /tmp/v11-orphan-stubborn-term-d_49g_pp/ready 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

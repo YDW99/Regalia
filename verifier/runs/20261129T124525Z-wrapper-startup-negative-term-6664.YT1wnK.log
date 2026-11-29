@@ -1,0 +1,8 @@
+timestamp_start=2026-11-29T12:45:25Z
+timestamp_end=2026-11-29T12:45:27Z
+cwd=/home/z/my-project/work/r84
+command=bash -c exec\ sleep\ 30 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

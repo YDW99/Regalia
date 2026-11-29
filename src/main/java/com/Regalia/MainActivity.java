@@ -23,6 +23,7 @@ package com.Regalia;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
@@ -700,6 +701,26 @@ public class MainActivity extends Activity {
             //   to webView.evaluateJavascript("handleBackPress()"), trapping
             //   the user in the fallback screen.
             _isFallbackMode = true;
+            // v1.2.4 round-84 (R77 ROB-05): the fallback UI means the WebView
+            //   render path is dead — but the engine process, executors and
+            //   the EngineService foreground notification kept running for
+            //   the rest of the process lifetime (native memory + wake lock +
+            //   a visible "engine running" notification with no consumer).
+            //   Stop the engine now (off the main thread — see onDestroy's
+            //   ROB-04 note). Guarded: the JS bridge is already gone, so a
+            //   failed shutdown must not break the fallback UI itself.
+            if (stockfishEngine != null) {
+                final StockfishNative engineToStop = stockfishEngine;
+                new Thread(new Runnable() {
+                    public void run() {
+                        try {
+                            engineToStop.shutdown();
+                        } catch (Exception e) {
+                            Log.w(TAG, "Fallback engine shutdown failed", e); // mobsf-ignore: android_logging
+                        }
+                    }
+                }, "regalia-fallback-engine-stop").start();
+            }
         } catch (Throwable e) {
             Log.e(TAG, "Fallback UI failed", e);
         }
@@ -985,15 +1006,26 @@ public class MainActivity extends Activity {
     /**
      * v1.2.3 round-44 (B1/B7): unified lifecycle state flush, delegating target
      *   for onPause/onStop/onUserLeaveHint/onDestroy. Order: JS first
-     *   (_flushReviewEvalCache writes eval_cache.json synchronously via the
-     *   bridge), then SharedPreferences pending writes (persistentFlush).
+     *   (_flushReviewEvalCache writes eval_cache.json through the synchronous
+     *   Java bridge method inside the evaluateJavascript dispatch), then
+     *   SharedPreferences pending writes (persistentFlush).
+     *
+     * v1.2.4 round-84 (R77 ROB-13): evaluateJavascript is ASYNC — the old code
+     *   called persistentFlush() immediately after QUEUEING the JS flush, so
+     *   the SharedPreferences flush could complete BEFORE the JS eval-cache
+     *   write it was supposed to follow, and a failed/never-dispatched JS
+     *   flush was invisible (no receipt). The flush is now chained into the
+     *   evaluateJavascript callback (correct order + receipt logging); the
+     *   direct persistentFlush() call remains as an unconditional safety net
+     *   for the paths where the callback never fires (WebView being torn
+     *   down, renderer gone) — an extra empty commit() is idempotent.
      *
      * @param reason caller tag for logging
      * @param force  when true (onDestroy only), flush even if already flushed
      *               since resume — the destroy flush is the last chance before
      *               process death and must not be deduped away.
      */
-    private void flushAllState(String reason, boolean force) {
+    private void flushAllState(final String reason, boolean force) {
         if (!force && flushedSinceResume) {
             Log.d(TAG, "flushAllState(" + reason + ") skipped — already flushed since resume"); // mobsf-ignore: android_logging
             return;
@@ -1001,9 +1033,29 @@ public class MainActivity extends Activity {
         flushedSinceResume = true;
         if (webView != null) {
             try {
-                webView.evaluateJavascript("try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){}", null);
+                webView.evaluateJavascript(
+                        "try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){}",
+                        new android.webkit.ValueCallback<String>() {
+                            @Override
+                            public void onReceiveValue(String value) {
+                                // v1.2.4 round-84 (R77 ROB-13): receipt — the JS flush
+                                //   dispatch completed; chain the SharedPreferences flush
+                                //   AFTER it so the queue ordering actually holds.
+                                Log.d(TAG, "flushAllState(" + reason + "): JS eval-cache flush dispatched"); // mobsf-ignore: android_logging
+                                flushSharedPreferencesQueue(reason);
+                            }
+                        });
             } catch (Throwable ignored) {}
         }
+        flushSharedPreferencesQueue(reason);
+    }
+
+    /**
+     * v1.2.4 round-84 (R77 ROB-13): flush the SharedPreferences write queue;
+     *   extracted so both the direct path and the JS-flush receipt path share
+     *   one guarded implementation.
+     */
+    private void flushSharedPreferencesQueue(String reason) {
         if (stockfishEngine != null) {
             try {
                 stockfishEngine.persistentFlush();
@@ -1015,6 +1067,45 @@ public class MainActivity extends Activity {
 
     private void flushAllState(String reason) {
         flushAllState(reason, false);
+    }
+
+    /**
+     * v1.2.4 round-84 (R77 FUNC-01/P2): the runtime-permission dialog's result
+     *   was previously dropped silently — PermissionHelper's own header comment
+     *   documented "MainActivity has no onRequestPermissionsResult handler —
+     *   the permission dialog result is silently dropped", so a user who just
+     *   GRANTED a permission got no feedback until they manually re-triggered
+     *   the operation (FileIoHelper documented the retry-on-next-use behavior
+     *   as a design limitation). Route the result to the JS layer as a
+     *   structured event so the web side can toast a bilingual confirmation
+     *   and re-run its pending action. Only the PermissionHelper request codes
+     *   are forwarded — SafPickerHelper's startActivityForResult codes arrive
+     *   through onActivityResult, a different channel (their historic 1001/
+     *   1003 overlap with the permission codes was resolved to the disjoint
+     *   3000-range in v1.2.1 round-10).
+     */
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != PermissionHelper.REQUEST_CODE_STORAGE_PERMISSION
+                && requestCode != PermissionHelper.REQUEST_CODE_NOTIFICATION_PERMISSION) {
+            return;
+        }
+        boolean granted = grantResults != null && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        boolean isNotification = requestCode == PermissionHelper.REQUEST_CODE_NOTIFICATION_PERMISSION;
+        String kind = isNotification ? "notification" : "storage";
+        Log.i(TAG, "onPermissionPermissionsResult: " + kind + " granted=" + granted); // mobsf-ignore: android_logging
+        try {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "try{if(typeof onPermissionResult==='function')onPermissionResult("
+                                + granted + ",'" + kind + "');}catch(e){}",
+                        null);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "onPermissionResult dispatch failed", t); // mobsf-ignore: android_logging
+        }
     }
 
     @Override
@@ -1178,11 +1269,22 @@ public class MainActivity extends Activity {
             }, 500);
         }
         if (stockfishEngine != null) {
-            try {
-                stockfishEngine.shutdown();
-            } catch (Exception e) {
-                Log.w(TAG, "Engine shutdown failed", e);
-            }
+            // v1.2.4 round-84 (R77 ROB-04): engine shutdown drains the executor
+            //   and waits (bounded) for the engine process to die — running that
+            //   on the MAIN thread inside onDestroy janked every app exit and
+            //   could ANR on slow teardowns. Off-load to a short-lived thread:
+            //   the process is dying anyway, shutdown is idempotent, and the OS
+            //   kills the thread if it outlives the process.
+            final StockfishNative engineToStop = stockfishEngine;
+            new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        engineToStop.shutdown();
+                    } catch (Exception e) {
+                        Log.w(TAG, "Engine shutdown failed", e); // mobsf-ignore: android_logging
+                    }
+                }
+            }, "regalia-engine-shutdown").start();
         }
         super.onDestroy();
     }

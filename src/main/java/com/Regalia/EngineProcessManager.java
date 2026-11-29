@@ -138,7 +138,20 @@ public class EngineProcessManager {
                     closeProcessStreams(p);
                 }
             }
-        } catch (Exception e) {
+        } catch (Exception | LinkageError e) {
+            // v1.2.4 round-84 (R77 BUG-13/P2): LinkageError (and its subclass
+            //   UnsatisfiedLinkError) must be caught here. chmodProvider.nativeChmod
+            //   is a JNI method: if the native library failed to load or the
+            //   symbol is missing, the call throws an Error, NOT an Exception —
+            //   the old catch (Exception) let it propagate into
+            //   startEngineViaProcessBuilder and crash the whole engine start.
+            //   The :147-152 javadoc on waitForBounded documents the same
+            //   class of problem (NoSuchMethodError) and only fixed the
+            //   waitFor path; this closes the remaining nativeChmod path.
+            //   Catching LinkageError is bounded and safe here: the failure
+            //   means "native chmod unavailable", and the file-executable
+            //   fallbacks below (setExecutable + /system/bin/chmod + sh -c)
+            //   are pure-Java.
             Log.w(TAG, "Failed to make executable: " + file.getAbsolutePath(), e); // mobsf-ignore: android_logging
         }
     }

@@ -71,6 +71,24 @@ function secureRandomInt(max){
 }
 
 function T(key){return _i18n[key]?.[_lang]||_i18n[key]?.zh||key;}
+// v1.2.4 round-84 (R77 ROB-08): monotonic timestamp source for the game-clock
+//   domain (initGameClocks / _tickGameClock / _pauseGameClock /
+//   _resumeGameClock / recordMoveEnd / _restoreClocks / _turnStartTime).
+//   Date.now() jumps on system-clock changes (NTP sync, manual adjustment,
+//   timezone travel): a backward jump inflated the elapsed time and false-
+//   flagged a player; a forward jump froze the displayed clock. The engine
+//   callback heartbeat already switched to performance.now() (round-56 B1)
+//   — this extends the same treatment to the game clock. Every consumer of
+//   lastMoveTimestamp / _clockPauseStart / _turnStartTime must use THIS
+//   accessor so the whole domain stays in one clock (mixing Date.now() and
+//   performance.now() against the same timestamp corrupts the delta).
+//   Fallback to Date.now() only when the Web Performance API is absent
+//   (pre-2015 WebView), where monotonic time simply does not exist.
+function _monoNow(){
+  return (typeof performance!=='undefined'&&performance&&typeof performance.now==='function')
+    ?performance.now()
+    :Date.now();
+}
 function toggleLang(){_lang=(_lang==='zh')?'en':'zh';
   try{if(typeof Store!=='undefined'&&Store&&typeof Store.dispatch==='function')Store.dispatch('SET_LANG',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{localStorage.setItem('Regalia_lang',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveLangPref)AndroidBridge.saveLangPref(_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_lang',_lang);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof HapticManager!=='undefined'&&HapticManager.fire)HapticManager.fire('TOGGLE_ON');}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}try{if(typeof playSound==='function')playSound('select');}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
   // v1.2.3 P1 (Round 18 i18n-P1-3): Sync <html lang> so TalkBack uses the
@@ -105,6 +123,12 @@ const _i18n={
 'stats':{zh:'统计',en:'Stats'},
 'stats_title':{zh:'📊 统计数据',en:'📊 Statistics'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
+'stats_open_failed':{zh:'统计页打开失败，已将PGN复制到剪贴板',en:'Stats page failed to open — PGN copied to clipboard'},
+'permission_granted_retry':{zh:'存储权限已授予，请重试刚才的操作',en:'Storage permission granted — please retry the action'},
+'permission_denied':{zh:'未授予存储权限',en:'Storage permission not granted'},
+'pgn_cache_renamed_without_tags':{zh:'已重命名，但标签未能迁移（新条目无标签）',en:'Renamed, but tags could not be migrated (entry has no tags)'},
+'notification_permission_granted':{zh:'通知权限已授予',en:'Notification permission granted'},
+'notification_permission_denied':{zh:'未授予通知权限，引擎通知可能不可见',en:'Notification permission not granted — engine notifications may be hidden'},
 'save_pgn_prompt':{zh:'💾 是否保存PGN文件？',en:'💾 Save PGN file?'},
 'save_pgn_yes':{zh:'是',en:'Yes'},
 'save_pgn_no':{zh:'否',en:'No'},
@@ -3283,6 +3307,24 @@ let _aiSafetyTimerId=null;
 let _aiRetryCount=0;
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
+// v1.2.4 round-84 (R77 BUG-01/P0): request-identity invalidation. Previously
+//   the ONLY event that changed request identity was doAIMove() itself
+//   (`_currentAiRequestId = ++_aiMoveRequestId`), so a bestmove computed for a
+//   previous game could still pass onBestMove's identity guard
+//   (`_aiMoveRequestId !== _currentAiRequestId`) after a new game, a PGN/FEN
+//   import, an engine crash-restart, entering review, or undo/redo — and be
+//   executed against the NEW position (BUG-01's stale-bestmove-across-games).
+//   Bumping ONLY the epoch counter (never touching _currentAiRequestId, which
+//   must keep pointing at the last REAL request so the comparison stays
+//   meaningful) makes every in-flight bestmove callback stale; the next
+//   doAIMove() re-synchronizes both counters. Mirrors the _ponderGen pattern
+//   used for ponder-progress callbacks. Call sites: _resetGameUIState (new
+//   game / import / setup-commit), enterReview, undoMove, redoMove,
+//   onEngineRestarting, onEngineReady.
+function _invalidateAiRequest(reason){
+  _aiMoveRequestId++;
+  console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
+}
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
 if(gameState.currentTurn===playerColor)return;
