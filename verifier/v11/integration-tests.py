@@ -36,7 +36,9 @@ from source_archive import pack, payload_files, verify
 ROOT = Path(__file__).resolve().parents[2]
 # v1.2.4 round-84: fixture prefix follows the current delivery prefix
 #   (v1.2.4 round-83 pin: "Regalia-v1.2.4-round83/").
-PREFIX = "Regalia-v1.2.4-round84/"
+# v1.2.4 round-85: fixture prefix follows the current delivery prefix
+#   (v1.2.4 round-84 pin: "Regalia-v1.2.4-round84/").
+PREFIX = "Regalia-v1.2.4-round85/"
 checks = 0
 
 

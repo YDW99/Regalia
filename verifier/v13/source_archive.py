@@ -43,14 +43,22 @@ from archive_scan import ArchiveLimits, Budget, safe_member_name, scan_archive
 #   (previous: "Regalia-v1.2.3-round81/").
 # v1.2.4 round-84: delivery prefix follows the current round
 #   (v1.2.4 round-83 pin: "Regalia-v1.2.4-round83/").
-PREFIX = "Regalia-v1.2.4-round84/"
+# v1.2.4 round-85: delivery prefix follows the current round
+#   (v1.2.4 round-84 pin: "Regalia-v1.2.4-round84/").
+PREFIX = "Regalia-v1.2.4-round85/"
 ENGINE_SHA256 = "ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8"
 KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522ccc"
 # v1.2.4 round-83: bundle pin follows the version-bumped chess.html
 #   (v1.2.3 round-80/81/82 pin: ff7036920da6e33f7502464dfd5372f5500f8408f1c499d8279913560ae01cf2).
 # v1.2.4 round-84: bundle pin follows the round-84 rebuilt chess.html
 #   (v1.2.4 round-83 pin: c14fc0065d942e5bf87348eceab3d3ff5976d62fef75e07ef783ba1bbb5db26c).
-BUNDLE_SHA256 = "7263c6a1d3204b343c409d7799ed5839e115c2be8b719ae630a6e88886304c6c"
+# v1.2.4 round-85: bundle pin follows the round-85-review-2 rebuilt chess.html
+#   (v1.2.4 round-84 pin: 7263c6a1d3204b343c409d7799ed5839e115c2be8b719ae630a6e88886304c6c;
+#    the interim round-85 build
+#    041acb744cd3a1ad31283b8148d91180b44cfdd459188522978746ec64511f98 was
+#    never pinned — CodeRabbit PR #64 review-2 flagged the stale pin, which
+#    would have failed "source bundle hash mismatch" on the round-85 zip).
+BUNDLE_SHA256 = "ba568b36ea9cfedb444576ca09ad366253cedb87f6265f117db87c3cbd402819"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

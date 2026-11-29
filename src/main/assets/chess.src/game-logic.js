@@ -3224,6 +3224,12 @@ if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='fun
 // v1.0.6: Sanitize the FEN before sending to the engine to strip
 // inconsistent castling rights that can cause the engine to hang.
 const fen=(typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState);
+// v1.2.4 round-85 review-2 (PR #64 Major): capture the CURRENT request id at
+//   dispatch — Java's onEngineGoStarted ack carries it so JS can reject
+//   acks (and their bestmoves) from tasks superseded between enqueue and
+//   execution. Captured once, before any dispatch below, so every bridge
+//   call from THIS dispatch names the same request doAIMove armed.
+const _goRequestId=_aiMoveRequestId;
 // v1.0.4 LATEST: if the game is timed, use engineGoTimed() so Stockfish 19
 // manages its own time allocation via UCI wtime/btime/winc/binc parameters.
 // This is the correct way to play timed games — the engine will think longer
@@ -3236,9 +3242,9 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
   try{
     if(_needNewGameForEngine){
       _needNewGameForEngine=false;
-      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs);
+      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
     }else{
-      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs);
+      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs,_goRequestId);
     }
   }catch(e){
     console.error('engineGoTimed error:',e);
@@ -3249,7 +3255,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
     //   hung (isAIThinking stayed true with no retry) when even the fallback
     //   dispatch threw. Now: report, reset thinking state, retry via doAIMove
     //   (max 3), then surface ai_timeout.
-    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel);}catch(error){
+    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(error){
       console.error('engineGoNewGame fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
@@ -3258,7 +3264,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
       //   branch below). Just reschedule; doAIMove's own cap decides give-up.
       setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);
     }}
-    else{try{AndroidBridge.engineGo(fen,aiLevel);}catch(error){
+    else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(error){
       // v1.2.3 round-46 (PR53 CR#6): mirror the engineGoNewGame branch —
       //   both fallbacks failing means the engine never received the search
       //   command; silence left the user staring at a hung AI with no toast.
@@ -3293,8 +3299,8 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
 //   retry disarms the safety timer's guard and strands the game on the AI's
 //   turn. Same retry contract as the timed branches (round-55: no catch-side
 //   increment — doAIMove() owns the counter and the ai_timeout give-up).
-if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
-else{try{AndroidBridge.engineGo(fen,aiLevel);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
 }
 console.warn('_requestStockfishMove: engine not available, _engineReady=',_engineReady);
 showToast(T('engine_unavailable_hint'));
@@ -3304,12 +3310,13 @@ render();
 
 // Safety timeout timer ID for AI move — cancelled when bestmove arrives
 let _aiSafetyTimerId=null;
-// v1.2.4 round-85 (SonarCloud S2703, PR #64): explicit `var` re-declaration
-//   of the tablebase loading flag declared (as `var`, this round) in
-//   tablebase.js — the level-7 auto-probe below assigns it cross-module in
-//   the concatenated single-script bundle; `var`+`var` is the legal
-//   redeclaration form (a `let` on either side would make it a SyntaxError).
-var _tbLoading;
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): the round-85 `var`
+//   re-declaration of tablebase.js's _tbLoading flag is REMOVED — the
+//   single `let` binding in tablebase.js is shared across the concatenated
+//   single-script bundle at runtime; the level-7 auto-probe's writes below
+//   keep resolving to it, and per-file analysis flags only bare
+//   ASSIGNMENTS in this file as implicit globals (S2703) — those are old,
+//   untouched lines and stay unflagged; reads are never flagged.
 let _aiRetryCount=0;
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
@@ -3341,18 +3348,32 @@ let _currentAiRequestId=0;
 //   the CURRENT search is actually running; any bestmove delivered outside
 //   that window fails the guard and is discarded. Mirrors the _ponderGen
 //   pattern used for ponder-progress callbacks.
+//   Round-85 review-2 (PR #64 Major) closed the LAST hole: the round-85 ack
+//   carried no identity, so a QUEUED task from game A that executed after
+//   the user switched to game B blindly re-synced to B's request id — then
+//   A's position+go was sent, and A's bestmove passed the guard and
+//   executed on B's position. The ack now carries the dispatch-time request
+//   id (JS passes it into engineGo/engineGoNewGame/engineGoTimed; Java
+//   posts onEngineGoStarted(<id>) after the drain) and JS re-syncs ONLY
+//   when the ack's id is STILL the current request — a superseded task's
+//   ack is ignored and its late bestmove fails the guard.
 function _invalidateAiRequest(reason){
   _aiMoveRequestId++;
   console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
 }
-// v1.2.4 round-85 (PR #64 Major): ack from Java (StockfishNative
-//   engineGoInternal/engineGoTimed) posted after the previous search has
-//   been stopped and drained and immediately before the NEW go command is
-//   sent. This is the ONLY place _currentAiRequestId re-syncs with
-//   _aiMoveRequestId — see the block comment above for why the sync must
-//   be deferred to this point instead of happening inside doAIMove().
-function onEngineGoStarted(){
-  _currentAiRequestId=_aiMoveRequestId;
+// v1.2.4 round-85 (PR #64 Major) + round-85 review-2 (PR #64 Major): ack
+//   from Java (StockfishNative engineGoInternal/engineGoTimed) posted after
+//   the previous search has been stopped and drained and immediately before
+//   the NEW go command is sent, carrying the DISPATCH-TIME request id passed
+//   to the engineGo* bridge. This is the ONLY place _currentAiRequestId
+//   re-syncs with _aiMoveRequestId — and only when the ack still belongs to
+//   the CURRENT request. See the block comment above for the full
+//   invariant and why the sync must be deferred to this point instead of
+//   happening inside doAIMove().
+function onEngineGoStarted(requestId){
+  if(requestId===_aiMoveRequestId){
+    _currentAiRequestId=requestId;
+  }
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;

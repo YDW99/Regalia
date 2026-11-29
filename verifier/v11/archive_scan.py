@@ -271,9 +271,41 @@ def _verify_member_actual_size(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
                     break
                 out = decompressor.decompress(tail, MIB)
     else:
-        # BZ2Decompressor/LZMADecompressor have no max_length parameter; small
-        # input chunks bound the worst single-call output expansion instead.
-        decompressor = bz2.BZ2Decompressor() if method == zipfile.ZIP_BZIP2 else lzma.LZMADecompressor()
+        # v1.2.4 round-85 review-2 (PR #64, Minor): ZIP_LZMA members are NOT
+        #   plain .xz/.lzma containers — the method-14 payload starts with a
+        #   4-byte property header (2-byte version, 2-byte property size)
+        #   followed by RAW LZMA1 data. The default lzma.LZMADecompressor()
+        #   only recognizes .xz/.lzma containers and would reject legal
+        #   members that ZipExtFile (archive.open) accepts. Parse the property
+        #   header and build a FORMAT_RAW decoder with the encoded filter —
+        #   the same construction CPython's zipfile uses internally.
+        if method == zipfile.ZIP_LZMA:
+            props_hdr = fp.read(4)
+            if len(props_hdr) != 4:
+                raise AssertionError(f"truncated archive member payload at {member_label}")
+            remaining -= len(props_hdr)
+            psize, = struct.unpack("<H", props_hdr[2:4])
+            if psize == 0 or psize > remaining:
+                raise AssertionError(
+                    f"archive member compressed stream does not consume its declared size at {member_label}")
+            props = fp.read(psize)
+            if len(props) != psize:
+                raise AssertionError(f"truncated archive member payload at {member_label}")
+            remaining -= len(props)
+            decompressor = lzma.LZMADecompressor(
+                format=lzma.FORMAT_RAW,
+                filters=[lzma._decode_filter_properties(lzma.FILTER_LZMA1, props)])
+        else:
+            decompressor = bz2.BZ2Decompressor()
+        # v1.2.4 round-85 review-2 (PR #64, Major): BZ2Decompressor and
+        #   LZMADecompressor DO support the max_length parameter (the previous
+        #   comment claiming otherwise was wrong) — bound EVERY call's output
+        #   to MIB and keep draining with empty input while needs_input is
+        #   False, checking the cumulative length after each output, so a
+        #   member that under-reports file_size cannot balloon the decompressed
+        #   output in the verifier's memory before the rejection fires. Normal
+        #   members still decode to EOF and the trailing compressed-data
+        #   check below still applies.
         while remaining > 0:
             piece = fp.read(min(remaining, 64 * 1024))
             if not piece:
@@ -282,11 +314,15 @@ def _verify_member_actual_size(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
             if decompressor.eof:
                 raise AssertionError(
                     f"archive member compressed stream does not consume its declared size at {member_label}")
-            out = decompressor.decompress(piece)
-            actual += len(out)
-            if actual > declared:
-                raise AssertionError(
-                    f"archive member actual size exceeds declared header size at {member_label}")
+            out = decompressor.decompress(piece, MIB)
+            while True:
+                actual += len(out)
+                if actual > declared:
+                    raise AssertionError(
+                        f"archive member actual size exceeds declared header size at {member_label}")
+                if decompressor.eof or decompressor.needs_input:
+                    break
+                out = decompressor.decompress(b"", MIB)
     if not decompressor.eof or decompressor.unused_data:
         raise AssertionError(
             f"archive member compressed stream does not consume its declared size at {member_label}")

@@ -81,6 +81,19 @@ public class EngineService extends Service {
     //   volatile — start() runs on the engine executor thread and stop() on
     //   the regalia-engine-shutdown thread.
     private static volatile StockfishNative serviceOwner = null;
+    // v1.2.4 round-85 review-2 (PR #64 Minor): ONE monitor guards the whole
+    //   owner lifecycle — start()'s registration AND stop()'s check+clear+
+    //   stopService() are mutually atomic. volatile alone only gave
+    //   visibility: an old instance that had already passed the ownership
+    //   check could still clear the owner and stop the app-global service
+    //   after a newer instance registered (start()'s isRunning early-return
+    //   would then leave the new engine running without its foreground
+    //   keep-alive). Under the lock, either the new instance registers BEFORE
+    //   the old instance's check (stop is skipped as superseded) or the old
+    //   instance stops first and start() re-requests the service — the
+    //   interleaving that killed the new instance's service is no longer
+    //   reachable.
+    private static final Object serviceOwnerLock = new Object();
     // v1.0.7 PHASE 19 (thread safety): lastStatusInfo is written from the JS
     // binder thread (via updateEngineNotification) and read from the service
     // main thread (in buildNotification/onCreate). Without volatile, stale
@@ -365,7 +378,12 @@ public class EngineService extends Service {
         //   takes ownership — even when isRunning short-circuits the start
         //   request, so a stop() from an older instance right after this is
         //   correctly skipped.
-        serviceOwner = owner;
+        // v1.2.4 round-85 review-2 (PR #64 Minor): the registration joins the
+        //   same synchronized boundary as stop()'s check+clear+stopService —
+        //   see serviceOwnerLock above for the closed race.
+        synchronized (serviceOwnerLock) {
+            serviceOwner = owner;
+        }
         // round-60 (F-3 documented non-fix): between stop()'s stopService()
         // call and the async onDestroy() callback, isRunning is still true —
         // a start() landing in that millisecond window would early-return
@@ -402,17 +420,23 @@ public class EngineService extends Service {
      *   through; a superseded owner's stop is logged and skipped.
      */
     public static void stop(Context context, StockfishNative owner) {
-        if (owner != null && serviceOwner != null && owner != serviceOwner) {
-            Log.i(TAG, "Engine service stop skipped — service is now owned by a newer engine instance"); // mobsf-ignore: android_logging
-            return;
-        }
-        serviceOwner = null;
-        try {
-            Intent intent = new Intent(context, EngineService.class);
-            context.stopService(intent);
-            Log.i(TAG, "Engine service stop requested");
-        } catch (Throwable e) {
-            Log.w(TAG, "Failed to stop engine service", e);
+        // v1.2.4 round-85 review-2 (PR #64 Minor): owner check, owner clear and
+        //   stopService() share ONE synchronized boundary with start()'s
+        //   registration (see serviceOwnerLock) — the check can no longer pass
+        //   just before a newer instance registers.
+        synchronized (serviceOwnerLock) {
+            if (owner != null && serviceOwner != null && owner != serviceOwner) {
+                Log.i(TAG, "Engine service stop skipped — service is now owned by a newer engine instance"); // mobsf-ignore: android_logging
+                return;
+            }
+            serviceOwner = null;
+            try {
+                Intent intent = new Intent(context, EngineService.class);
+                context.stopService(intent);
+                Log.i(TAG, "Engine service stop requested");
+            } catch (Throwable e) {
+                Log.w(TAG, "Failed to stop engine service", e);
+            }
         }
     }
 

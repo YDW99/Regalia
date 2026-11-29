@@ -102,7 +102,10 @@ public class StatsActivity extends Activity {
     //   statsCancelPendingImports bridge method); a dispatch is dropped unless
     //   it still matches the CURRENT generation on the UI thread at evaluate
     //   time. Single-import flow is unaffected (generation matches itself).
-    private final java.util.concurrent.atomic.AtomicInteger _statsImportGeneration =
+    //   v1.2.4 round-85 review-2 (SonarCloud S116): field renamed from
+    //   _statsImportGeneration to match ^[a-z][a-zA-Z0-9]*$ (private field,
+    //   no underscore prefix).
+    private final java.util.concurrent.atomic.AtomicInteger statsImportGeneration =
             new java.util.concurrent.atomic.AtomicInteger(0);
     // v1.2.3 round-44 (E4): BACK 键兜底状态。onKeyDown 把返回决策交给 JS
     //   （handleStatsBackPress/returnToGame），若 JS 异常或未定义则 Activity
@@ -404,7 +407,13 @@ public class StatsActivity extends Activity {
             // MainActivity.pendingStatsImportRequest flag, and the main-WebView
             // onStatsRequestImport() handler have all been removed — the entire
             // import flow now stays inside StatsActivity, eliminating the round-trip.
-            @JavascriptInterface
+            // v1.2.4 round-85 review-2 (PR #64 Major): the @JavascriptInterface
+            //   that originally belonged to statsSelectPGNFile() was left in
+            //   front of the new method's comment block, so BOTH annotations
+            //   attached to statsCancelPendingImports() (a non-repeatable
+            //   annotation — compile error) and statsSelectPGNFile() lost its
+            //   bridge exposure. Each method again carries exactly one.
+            //
             // v1.2.4 round-85 (PR #64 review): called from stats.html's
             //   _statsPastePGN when a PASTE import is applied — any in-flight
             //   PGN file read (slow provider) becomes stale and its late
@@ -412,9 +421,10 @@ public class StatsActivity extends Activity {
             //   Bumps the import generation; the guarded dispatch drops it.
             @JavascriptInterface
             public void statsCancelPendingImports() {
-                _statsImportGeneration.incrementAndGet();
+                statsImportGeneration.incrementAndGet();
             }
 
+            @JavascriptInterface
             public void statsSelectPGNFile() {
                 runOnUiThread(new Runnable() {
                     @Override
@@ -769,7 +779,7 @@ public class StatsActivity extends Activity {
             // v1.2.4 round-85 (PR #64 review): this new read bumps the import
             //   generation — any older in-flight read (slow provider A racing
             //   this import B) is now stale and its dispatch will be dropped.
-            final int importGeneration = _statsImportGeneration.incrementAndGet();
+            final int importGeneration = statsImportGeneration.incrementAndGet();
             // v1.2.4 round-84 (R77 ROB-15/PERF-04): the bounded read (up to
             //   10M chars), the control-char sanitize and the JSON encode used
             //   to run on the UI thread inside onActivityResult — a large PGN
@@ -849,7 +859,7 @@ public class StatsActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (_statsImportGeneration.get() != generation) {
+                if (statsImportGeneration.get() != generation) {
                     Log.w(TAG, "Dropping stale stats PGN import callback — superseded by a newer import"); // mobsf-ignore: android_logging
                     return;
                 }

@@ -836,3 +836,14 @@ git 基线 5d7fb4b + round-83 导入提交 e9b1d60）。round-83 是版本号/�
 - chess.html 重建：24,785 LF 行（构建器显示 24,786）/ 1,525,449 B / SHA-256 041acb744cd3a1ad31283b8148d91180b44cfdd459188522978746ec64511f98（两次构建逐字节一致；round-84 值 7263c6a1… 留痕）。
 - 沙盒实测：v1 44/44、v2 27/27、v3 51/51、v13 eval-persistence 19/19、v11 negative 32/32、archive_scan 功能证明 4 例、改动 JS 全量 node --check、stats.html 内联脚本 node --check、双门禁 py_compile、两次 build-chess.py 字节一致。未执行（环境缺失/需签名环境）：v11/v13 source-gate 全量、v11 integration、verify-apk、assembleRelease——APK 需重建（Java/JS/assets 均有改动），versionCode 10204/versionName 1.2.4 不变。
 - 交付：Regalia-v1.2.4-round85-patch.zip（按仓库根目录结构；gradlew 以 0755 归档位携带，落库时需 `git add gradlew` 使 index 100755）。LICENSE&NOTICE.zip 未触碰；无密钥/口令入包。
+
+# Regalia v1.2.4 — round-85（第二轮复审）工作日志（2026-11-30 UTC+8）
+
+- 基准：PR #64 head b06dca3831d6ba191331a710a884d34a9f090dc8（round-85 补丁已由维护者应用；本地工作树与之逐字节一致——12 个关键文件 cmp 核对）。
+- 输入：CodeRabbit 2026-11-30 00:38 两封复审邮件（9+7 actionable，去重 10 条；GitHub API 拉取评论原文核对）+ SonarCloud PR #64 OPEN/CONFIRMED 29 项（API，含行列）。
+- Major×3 落地：① onEngineGoStarted 携带请求身份（engineGo/engineGoNewGame/engineGoTimed +engineGoInternal 增 requestId 参数；_requestStockfishMove 捕获 _goRequestId 传 6 个调用点；JS onEngineGoStarted(id) 仅当 id===_aiMoveRequestId 才同步——被取代任务的回执被忽略，其 bestmove 被守卫拒绝）；② StatsActivity 注解错位修复（statsCancelPendingImports 单注解 + statsSelectPGNFile 恢复注解）；③ archive_scan bz2/lzma 每次 decompress 限 MIB 输出 + needs_input=False 时空输入排空 + 逐次累计检查（原「无 max_length」注释失实一并修正）。
+- Minor×7 落地：ZIP_LZMA FORMAT_RAW 解码（属性头解析 + lzma._decode_filter_properties）；EngineService serviceOwnerLock 单监视器；BUILDING.md 构建记录同步（历史指纹留痕）；manual-en 导出示例同步选择器优先；manual-zh US Delay 注释与公式一致；v11/v13 source_archive.py BUNDLE_SHA256→ba568b36…（round-85 漏项）；PREFIX/integration 夹具→round85。
+- SonarCloud 29 项全数处置：S2703×1（setEngineReady 访问器）、S3504×10（var 重声明退役/单文件转 let/跨模块写经 setHintText/setHintLoading/setHintBarInfo/setEngineReady/setTurnStartTime 访问器）、S3776×1（evictOnePgn 拆分）、S3358×3（_epDir 提取 + ui.js:3284 两处）、S6535×4/S6660/S6582/S2486（ui.js:3284 头部行整体重构：王冠 span 转义清除、SL7 徽章 else-if、可选链、catch 注释）、S7741×1、S1141×1（tryNativeChmod）、S108×3（空块注释）、S116×1（statsImportGeneration 重命名）。
+- chess.html 重建：24,873 LF 行 / 1,530,341 B / SHA-256 ba568b36ea9cfedb444576ca09ad366253cedb87f6265f117db87c3cbd402819（两次构建逐字节一致）。
+- 沙盒实测：v1 44/44、v2 27/27、v3 51/51、v13 eval-persistence 19/19、v11 negative 32/32、**v13 source-gate 38/38、v11 source-gate 27/27（f783179 经 git fetch 取回 + 干净目录导出，round-85 未执行项本轮补齐）**、**v11/v13 integration 19/19 + 19/19（隔离 gate 树提交后运行）**、archive_scan 功能证明 7 例 + round-85 原 5 例回归、改动 JS node --check、四验证器 py_compile、build-chess.py 两次字节一致、Java javalang/括号差值核验。未执行：verify-apk、assembleRelease——APK 需重建。
+- 交付：Regalia-v1.2.4-round85-patch2.zip（20 个仓库文件，按仓库根目录结构）。LICENSE&NOTICE.zip 未触碰；无密钥/口令入包。

@@ -641,26 +641,41 @@ public class PgnCacheManager {
                 Log.w(TAG, "evictIfNeeded: just-saved entry exempt from LRU eviction (kept over budget): " + f.getName()); // mobsf-ignore: android_logging
                 continue;
             }
-            String fn = f.getName();
-            String base = fn.substring(0, fn.length() - 4);
-            long len = f.length();
-            File tags = new File(dir, base + ".tags.json");
-            long tagsLen = tags.exists() ? tags.length() : 0;
-            if (f.delete()) {
-                total -= len;
-            } else {
-                Log.w(TAG, "evictIfNeeded: failed to delete " + fn); // mobsf-ignore: android_logging
-                continue;
-            } // mobsf-ignore: android_logging
-            if (tags.exists()) {
-                if (tags.delete()) {
-                    total -= tagsLen;
-                } else {
-                    Log.w(TAG, "evictIfNeeded: failed to delete tags " + base); // mobsf-ignore: android_logging
-                }
-            } // mobsf-ignore: android_logging
-            Log.i(TAG, "evictIfNeeded: evicted LRU cache entry " + base); // mobsf-ignore: android_logging
+            // v1.2.4 round-85 review-2 (SonarCloud S3776): the per-entry
+            //   delete+companion-tags accounting moved to evictOnePgn so this
+            //   loop only walks the LRU list and guards budget/exemption —
+            //   both methods stay under the cognitive-complexity cap.
+            total = evictOnePgn(dir, f, total);
         }
+        return total;
+    }
+
+    /**
+     * v1.2.4 round-85 review-2 (SonarCloud S3776): evicts ONE managed .pgn
+     *   entry plus its companion .tags.json (best-effort; a failed delete of
+     *   the tags companion only skips its byte accounting). Returns the
+     *   updated running total.
+     */
+    private long evictOnePgn(File dir, File f, long total) {
+        String fn = f.getName();
+        String base = fn.substring(0, fn.length() - 4);
+        long len = f.length();
+        File tags = new File(dir, base + ".tags.json");
+        long tagsLen = tags.exists() ? tags.length() : 0;
+        if (f.delete()) {
+            total -= len;
+        } else {
+            Log.w(TAG, "evictIfNeeded: failed to delete " + fn); // mobsf-ignore: android_logging
+            return total;
+        } // mobsf-ignore: android_logging
+        if (tags.exists()) {
+            if (tags.delete()) {
+                total -= tagsLen;
+            } else {
+                Log.w(TAG, "evictIfNeeded: failed to delete tags " + base); // mobsf-ignore: android_logging
+            }
+        } // mobsf-ignore: android_logging
+        Log.i(TAG, "evictIfNeeded: evicted LRU cache entry " + base); // mobsf-ignore: android_logging
         return total;
     }
 

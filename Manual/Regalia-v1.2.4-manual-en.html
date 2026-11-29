@@ -1526,27 +1526,37 @@ engine.autoConfig=true</div>
 
   <div class="impl-section">
     <h4>Implementation Details: Engine Configuration Management</h4>
-    <p><code>ai-bridge.js</code> maintains the <code>engineSettingsData</code> object holding the current config; each parameter change is immediately synced to the engine process via <code>AndroidBridge</code>. On export, it calls <code>bridge.exportSettings()</code> to get the key=value text, writes it preferentially to the public Downloads directory, falls back to the app-specific directory, and finally to the clipboard.</p>
+    <p><code>ai-bridge.js</code> maintains the <code>engineSettingsData</code> object holding the current config; each parameter change is immediately synced to the engine process via <code>AndroidBridge</code>. On export, it calls <code>bridge.exportSettings()</code> to get the key=value text, hands it to the system file picker (<code>openExportFilePicker</code>, <code>ACTION_CREATE_DOCUMENT</code>) while also copying it to the clipboard; if the picker interface is unavailable, it writes to the app-specific export directory, then to the public Downloads directory, and finally falls back to the clipboard alone — the same order the chapter intro describes (round-85 review-2 sync; the old sample showed the historical picker-less order).</p>
     <div class="code-block">
       <span class="code-label">ai-bridge.js — export settings (simplified)</span>
 function exportEngineSettings(){
   _bridgeCall(function(bridge){
     const txt=bridge.exportSettings();
+    // Try 1: system file picker (ACTION_CREATE_DOCUMENT) — user picks the location
+    if(typeof bridge.openExportFilePicker==='function'){
+      bridge.openExportFilePicker(txt);
+      safeCopyToClipboard(txt);
+      return;
+    }
+    // Try 2: App-specific export directory (no permissions needed)
     let saved=false, savedPath='';
-    // Try 1: Public Downloads directory
     try{
-      saved=bridge.writeTextFile('/storage/emulated/0/Download/Regalia_engine_settings.txt',txt);
-      if(saved) savedPath='/storage/emulated/0/Download/...';
+      const exportDir=bridge.getExportPath();
+      if(exportDir){
+        savedPath=exportDir+'/Regalia_engine_settings.txt';
+        saved=bridge.writeTextFile(savedPath,txt);
+      }
     }catch(e){}
-    // Try 2: App-specific export directory (always works)
+    // Try 3: Public Downloads directory
     if(!saved){
       try{
-        savedPath=bridge.getExportPath()+'/Regalia_engine_settings.txt';
-        saved=bridge.writeTextFile(savedPath,txt);
+        const downloadsPath='/storage/emulated/0/Download/Regalia_engine_settings.txt';
+        saved=bridge.writeTextFile(downloadsPath,txt);
+        if(saved) savedPath=downloadsPath;
       }catch(e){}
     }
-    // Try 3: Clipboard fallback
-    if(!saved){ try{navigator.clipboard.writeText(txt);}catch(e){} }
+    // Try 4: Clipboard fallback
+    if(!saved){ try{safeCopyToClipboard(txt);}catch(e){} }
   },null,false);
 }</div>
   </div>

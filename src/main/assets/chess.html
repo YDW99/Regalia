@@ -4521,6 +4521,12 @@ if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='fun
 // v1.0.6: Sanitize the FEN before sending to the engine to strip
 // inconsistent castling rights that can cause the engine to hang.
 const fen=(typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState);
+// v1.2.4 round-85 review-2 (PR #64 Major): capture the CURRENT request id at
+//   dispatch — Java's onEngineGoStarted ack carries it so JS can reject
+//   acks (and their bestmoves) from tasks superseded between enqueue and
+//   execution. Captured once, before any dispatch below, so every bridge
+//   call from THIS dispatch names the same request doAIMove armed.
+const _goRequestId=_aiMoveRequestId;
 // v1.0.4 LATEST: if the game is timed, use engineGoTimed() so Stockfish 19
 // manages its own time allocation via UCI wtime/btime/winc/binc parameters.
 // This is the correct way to play timed games — the engine will think longer
@@ -4533,9 +4539,9 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
   try{
     if(_needNewGameForEngine){
       _needNewGameForEngine=false;
-      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs);
+      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
     }else{
-      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs);
+      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs,_goRequestId);
     }
   }catch(e){
     console.error('engineGoTimed error:',e);
@@ -4546,7 +4552,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
     //   hung (isAIThinking stayed true with no retry) when even the fallback
     //   dispatch threw. Now: report, reset thinking state, retry via doAIMove
     //   (max 3), then surface ai_timeout.
-    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel);}catch(error){
+    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(error){
       console.error('engineGoNewGame fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
@@ -4555,7 +4561,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
       //   branch below). Just reschedule; doAIMove's own cap decides give-up.
       setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);
     }}
-    else{try{AndroidBridge.engineGo(fen,aiLevel);}catch(error){
+    else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(error){
       // v1.2.3 round-46 (PR53 CR#6): mirror the engineGoNewGame branch —
       //   both fallbacks failing means the engine never received the search
       //   command; silence left the user staring at a hung AI with no toast.
@@ -4590,8 +4596,8 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
 //   retry disarms the safety timer's guard and strands the game on the AI's
 //   turn. Same retry contract as the timed branches (round-55: no catch-side
 //   increment — doAIMove() owns the counter and the ai_timeout give-up).
-if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
-else{try{AndroidBridge.engineGo(fen,aiLevel);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
 }
 console.warn('_requestStockfishMove: engine not available, _engineReady=',_engineReady);
 showToast(T('engine_unavailable_hint'));
@@ -4601,12 +4607,13 @@ render();
 
 // Safety timeout timer ID for AI move — cancelled when bestmove arrives
 let _aiSafetyTimerId=null;
-// v1.2.4 round-85 (SonarCloud S2703, PR #64): explicit `var` re-declaration
-//   of the tablebase loading flag declared (as `var`, this round) in
-//   tablebase.js — the level-7 auto-probe below assigns it cross-module in
-//   the concatenated single-script bundle; `var`+`var` is the legal
-//   redeclaration form (a `let` on either side would make it a SyntaxError).
-var _tbLoading;
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): the round-85 `var`
+//   re-declaration of tablebase.js's _tbLoading flag is REMOVED — the
+//   single `let` binding in tablebase.js is shared across the concatenated
+//   single-script bundle at runtime; the level-7 auto-probe's writes below
+//   keep resolving to it, and per-file analysis flags only bare
+//   ASSIGNMENTS in this file as implicit globals (S2703) — those are old,
+//   untouched lines and stay unflagged; reads are never flagged.
 let _aiRetryCount=0;
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
@@ -4638,18 +4645,32 @@ let _currentAiRequestId=0;
 //   the CURRENT search is actually running; any bestmove delivered outside
 //   that window fails the guard and is discarded. Mirrors the _ponderGen
 //   pattern used for ponder-progress callbacks.
+//   Round-85 review-2 (PR #64 Major) closed the LAST hole: the round-85 ack
+//   carried no identity, so a QUEUED task from game A that executed after
+//   the user switched to game B blindly re-synced to B's request id — then
+//   A's position+go was sent, and A's bestmove passed the guard and
+//   executed on B's position. The ack now carries the dispatch-time request
+//   id (JS passes it into engineGo/engineGoNewGame/engineGoTimed; Java
+//   posts onEngineGoStarted(<id>) after the drain) and JS re-syncs ONLY
+//   when the ack's id is STILL the current request — a superseded task's
+//   ack is ignored and its late bestmove fails the guard.
 function _invalidateAiRequest(reason){
   _aiMoveRequestId++;
   console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
 }
-// v1.2.4 round-85 (PR #64 Major): ack from Java (StockfishNative
-//   engineGoInternal/engineGoTimed) posted after the previous search has
-//   been stopped and drained and immediately before the NEW go command is
-//   sent. This is the ONLY place _currentAiRequestId re-syncs with
-//   _aiMoveRequestId — see the block comment above for why the sync must
-//   be deferred to this point instead of happening inside doAIMove().
-function onEngineGoStarted(){
-  _currentAiRequestId=_aiMoveRequestId;
+// v1.2.4 round-85 (PR #64 Major) + round-85 review-2 (PR #64 Major): ack
+//   from Java (StockfishNative engineGoInternal/engineGoTimed) posted after
+//   the previous search has been stopped and drained and immediately before
+//   the NEW go command is sent, carrying the DISPATCH-TIME request id passed
+//   to the engineGo* bridge. This is the ONLY place _currentAiRequestId
+//   re-syncs with _aiMoveRequestId — and only when the ack still belongs to
+//   the CURRENT request. See the block comment above for the full
+//   invariant and why the sync must be deferred to this point instead of
+//   happening inside doAIMove().
+function onEngineGoStarted(requestId){
+  if(requestId===_aiMoveRequestId){
+    _currentAiRequestId=requestId;
+  }
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
@@ -6972,7 +6993,17 @@ if (typeof window !== 'undefined') {
 
 
 // Stockfish evaluation state (declared first to avoid TDZ issues)
-let _sfEval=0,_sfEvalReady=false,_evalLoading=false,_engineReady=false;
+let _sfEval=0,_sfEvalReady=false,_evalLoading=false;
+// v1.2.4 round-85 review-2 (SonarCloud S2703+S3504, PR #64): _engineReady is
+//   read AND assigned from every module (game-logic.js, ui-interactions.js,
+//   ui.js) — a top-level `let` binding IS shared across the concatenated
+//   single-script bundle at runtime, but per-file static analysis sees the
+//   other files' bare ASSIGNMENTS as implicit globals (S2703 BLOCKER).
+//   Cross-module assignments now go through this accessor; reads stay bare
+//   (legal in the single-script scope and not flagged). var was NOT an
+//   option — S3504 rejects var outright.
+let _engineReady=false;
+function setEngineReady(v){_engineReady=v;}
 // Actual search depth reached by Stockfish (0 = not yet computed)
 let _sfDepth=0;
 // v1.0.4 Rev33: seldepth (selective search depth / tactical depth) from Stockfish.
@@ -8863,7 +8894,9 @@ function onStatsHTMLExported(success,fileName){
 //   moveRecords but a non-empty cached PGN they showed no_move_records and
 //   copied NOTHING. The rebuild paths remain only as last-resort branches
 //   for a receipt that somehow arrives without a JS handoff.
-var _statsHandoffPGN=null;
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): `let` (was `var`) —
+//   single-file binding, assigned and read only inside ai-bridge.js.
+let _statsHandoffPGN=null;
 function onStatsOpenFailed(){
   console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side — falling back to clipboard copy');
   try{
@@ -12458,14 +12491,19 @@ function _updateAllEvalDisplays(){_updateEvalDisplay();_updateReviewEvalUI();}
 // Update AI thinking display (AI bar and hint area are INDEPENDENT)
 // AI bar: shows search info when AI is thinking, shows 🔮 ponder info when pondering
 // Hint area: only shows search info when hint is loading
-// v1.2.4 round-85 (SonarCloud S2703, PR #64): `var` (was `let`) — _hintBarInfo
-//   is assigned from ui-interactions.js/game-logic.js/tablebase.js cross-module
-//   in the concatenated single-script bundle; ui-interactions.js carries a
-//   matching `var` re-declaration (var+var is the legal form; let+var in one
-//   scope is a SyntaxError — caught by the v1 bundle harness at load time).
-var _aiBarInfo='';
-var _hintBarInfo='';
-var _ponderBarInfo='';
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — these three bars are assigned from ui.js/ui-interactions.js/
+//   game-logic.js cross-module. A top-level `let` binding IS shared across
+//   the concatenated single-script bundle at runtime, and per-file static
+//   analysis flags only bare ASSIGNMENTS to undeclared names (S2703), not
+//   reads — so the pre-round-85 per-module `var` re-declarations are gone
+//   (var triggered S3504) and cross-module WRITES that are new code route
+//   through setHintBarInfo() below; older untouched assignment lines keep
+//   resolving to these same bindings.
+let _aiBarInfo='';
+let _hintBarInfo='';
+let _ponderBarInfo='';
+function setHintBarInfo(v){_hintBarInfo=v;}
 let _pendingPonderMoveUCI=null; // Stored UCI ponder move awaiting first onPonderProgress for deferred SAN conversion
 function _updateAIThinkDisplay(){
   // v1.0.4 Rev36: Engine search info now goes in #ai-search-info (line 2,
@@ -14609,11 +14647,15 @@ let _tbOffline=false;
 let _tbFailCount=0;
 let _tbOfflineSince=0;
 function isTbOffline(){if(_tbOffline&&Date.now()-_tbOfflineSince>60000){_tbOffline=false;_tbFailCount=0;}return _tbOffline}
-// v1.2.4 round-85 (SonarCloud S2703, PR #64): `var` (was `let`) — the flag
-//   is assigned from game-logic.js (AI level-7 auto-probe) in the
-//   concatenated single-script bundle; game-logic.js carries a matching
-//   `var` re-declaration so per-file analysis sees an explicit binding.
-var _tbLoading=false;
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — the flag is still assigned from game-logic.js (AI level-7
+//   auto-probe) cross-module, but a top-level `let` binding IS shared across
+//   the concatenated single-script bundle at runtime and per-file analysis
+//   flags only bare ASSIGNMENTS in the other file (S2703), not reads — so
+//   the round-85 game-logic.js `var` re-declaration is gone (var triggered
+//   S3504) and game-logic's writes (old lines) keep resolving to this
+//   binding unchanged.
+let _tbLoading=false;
 // v1.2.3 round-69 (CodeRabbit PR#57 Minor): ownership token for the shared
 //   _tbLoading flag. round-68 used the board REFERENCE as the token — but
 //   the AI entry re-arms without a re-entry check, and when an in-flight
@@ -15949,12 +15991,14 @@ const ns=makeMv(gameState,mv);const notation=moveAlg(gameState,mv,ns);
 // v1.0.6: Use _castleSide() for Chess960 correctness (king may move 1 col).
 const opp=OPP_COLOR[piece.color];const ic=inCheck(ns.board,opp,opp==='white'?ns.wk:ns.bk);const cast=!!(typeof _castleSide==='function'&&_castleSide(mv));
 const epCap=piece.type==='pawn'&&gameState.enPassantTarget&&to.row===gameState.enPassantTarget.row&&to.col===gameState.enPassantTarget.col;
-// v1.2.4 round-85 (SonarCloud S3358, PR #64): the nested ternary is
-  //   extracted — the en-passant capture square (if any) is resolved first,
-  //   then the ordinary capture-or-ep expression is a single ||.
-const _epCapSq=epCap?gameState.board[piece.color==='white'?to.row+1:to.row-1][to.col]:undefined;
+// v1.2.4 round-85 review-2 (SonarCloud S3358, PR #64): the remaining inner
+//   ternary (the white/black en-passant direction) is extracted too — the
+//   en-passant capture square (if any) is resolved from a direction local,
+//   then the ordinary capture-or-ep expression is a single ||.
+const _epDir=piece.color==='white'?1:-1;
+const _epCapSq=epCap?gameState.board[to.row+_epDir][to.col]:undefined;
 const _capturedSq=gameState.board[to.row][to.col]||_epCapSq;
-const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:_capturedSq,isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});_turnStartTime=_monoNow();
+const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:_capturedSq,isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});setTurnStartTime(_monoNow());
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
@@ -16080,7 +16124,7 @@ if(isAIThinking&&!setupMode)return;
 //   computed for the pre-undo position and onHintMove's isHintLoading guard
 //   would otherwise still accept it as current.
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
-if(isHintLoading){isHintLoading=false;_hintBarInfo='';hintText='';}
+if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
 // feedback instead of the normal undo (PIECE_SELECT) feedback.
 if(stateHistory.length===0){
@@ -16217,7 +16261,7 @@ if(isAIThinking)return;
 //   stack — same invalidation contract as undoMove (void in-flight engine
 //   requests computed for the pre-redo position, retire a pending hint).
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
-if(isHintLoading){isHintLoading=false;_hintBarInfo='';hintText='';}
+if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.2 FIX: When redo is at the end (empty redo stack), give BUTTON_PRESS
 // feedback instead of the normal redo feedback — consistent with undo behavior.
 if(_redoStack.length===0){
@@ -16346,13 +16390,15 @@ function toggleSound(){
 
 function doPromotion(type){if(pendingPromotion){try{executeMove(pendingPromotion.from,pendingPromotion.to,type);}finally{pendingPromotion=null;render();}}}
 
-// v1.2.4 round-85 (SonarCloud S2703, PR #64): explicit `var` re-declarations
-//   of the hint/UI state shared with ui.js's declaration site (the modules
-//   are concatenated into ONE script scope by build-chess.py — `var` merges
-//   with the same binding; ui.js's side was switched from `let` to `var` to
-//   make the redeclaration legal). Per-file analysis no longer sees these
-//   cross-module assignments as implicit globals.
-var hintText,isHintLoading,_hintBarInfo,_turnStartTime;
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): the round-85 `var`
+//   re-declarations are REMOVED — ui.js declares the hint/UI state with a
+//   single top-level `let` per name (shared across the concatenated
+//   single-script bundle at runtime), and cross-module WRITES that are new
+//   code route through ui.js's setHintText/setHintLoading and ai-bridge.js's
+//   setHintBarInfo accessors instead of bare assignments (per-file analysis
+//   flags a bare assignment to a name declared in another file as an
+//   implicit global — S2703). Older untouched assignment lines in this file
+//   still resolve to the same ui.js/ai-bridge.js `let` bindings.
 // v1.2.4 round-85 (PR #64 review): hint safety timer — Java's engineHint uses
 //   `go movetime 5000`; a dead engine means onHintMove never fires and
 //   isHintLoading would stay true forever (the round-84 heartbeat excludes
@@ -16361,18 +16407,20 @@ var hintText,isHintLoading,_hintBarInfo,_turnStartTime;
 //   restart the engine (the pre-round-84 heartbeat behavior for this case).
 // The handler self-disarms via the isHintLoading check when the hint
 //   resolved normally.
-var _hintSafetyTimerId=null;
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): `let` (was `var`) —
+//   single-file binding (assigned and read only in this module).
+let _hintSafetyTimerId=null;
 function _armHintSafetyTimer(){
   if(_hintSafetyTimerId){clearTimeout(_hintSafetyTimerId);}
   _hintSafetyTimerId=setTimeout(function(){
     _hintSafetyTimerId=null;
     if(!isHintLoading)return;
     console.warn('Hint safety timer fired (30s) — clearing hint state and restarting engine');
-    isHintLoading=false;_hintBarInfo='';hintText='';
+    setHintLoading(false);setHintBarInfo('');setHintText('');
     try{
       if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.restartEngine==='function'){
         AndroidBridge.restartEngine();
-        _engineReady=false;
+        setEngineReady(false);
       }
     }catch(e){console.error('Hint timeout restart failed:',e);}
     _updateAIThinkDisplay();
@@ -16401,7 +16449,7 @@ function getHint(){
   render();
   setTimeout(()=>{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
-      try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);_clearHintSafetyTimer();isHintLoading=false;_hintBarInfo='';hintText=T('hint_request_failed');render();}
+      try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);_clearHintSafetyTimer();setHintLoading(false);setHintBarInfo('');setHintText(T('hint_request_failed'));render();}
       return;
     }
     _clearHintSafetyTimer();
@@ -19384,13 +19432,17 @@ let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
 // are mutually exclusive: activating one clears the other.
 let setupMarkerMode=null;
 // Hint & UI state
-// v1.2.4 round-85 (SonarCloud S2703, PR #64): `var` (was `let`) — the
-//   hint/UI state is assigned from ui-interactions.js/game-logic.js/
-//   tablebase.js/ai-bridge.js in the concatenated single-script bundle; the
-//   per-module `var` re-declarations there are only legal against a `var`
-//   binding (`let` + `var` in one scope is a SyntaxError).
-var hintText='',isHintLoading=false,hoveredSquare=null,aiThinkInfo='',
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — a top-level let binding IS shared across the concatenated
+//   single-script bundle at runtime; per-file static analysis flags only the
+//   OTHER files' bare assignments (S2703), not reads, so the round-85
+//   per-module `var` re-declarations are gone (var triggered S3504) and the
+//   cross-module writes that are new code (ui-interactions.js's hint-state
+//   resets) route through the setHintText/setHintLoading accessors below.
+let hintText='',isHintLoading=false,hoveredSquare=null,aiThinkInfo='',
     gameOverSoundPlayed=false;
+function setHintText(v){hintText=v;}
+function setHintLoading(v){isHintLoading=v;}
 let soundOn=true;
 // Review & cache state
 let reviewBaseState=null,_cachedStatus=null,_cachedStatusKey='';
@@ -19410,16 +19462,21 @@ let _spidEditing=false;
 let _heartbeatIntervalId=null; // Interval ID for engine heartbeat monitor
 let _heartbeatRunning=false; // Flag for engine heartbeat monitor state
 // Dialog state
-// v1.2.4 round-85 (PR #64 review + SonarCloud S2703): `var` (was `let`,
-//   see the hint/UI note above) and `_monoNow()` (was `Date.now()`) — the
-//   move-execution site in ui-interactions.js resets this with _monoNow();
-//   a Date.now() initialization gave the first move of a game a huge
-//   NEGATIVE elapsed time (monotonic minus wall-clock epoch). _monoNow is a
-//   function declaration in game-logic.js (first module) — hoisted across
-//   the whole concatenated script, so calling it during ui.js's top-level
-//   evaluation is safe.
-var _turnStartTime=_monoNow(),dlgPlayerColor='white',dlgOpeningId=null,
+// v1.2.4 round-85 (PR #64 review + SonarCloud S2703) + round-85 review-2
+//   (S3504): `let` (back from the var interlude — see the hint/UI note
+//   above) and `_monoNow()` (was `Date.now()`) — the move-execution site in
+//   ui-interactions.js resets this with _monoNow(); a Date.now()
+//   initialization gave the first move of a game a huge NEGATIVE elapsed
+//   time (monotonic minus wall-clock epoch). _monoNow is a function
+//   declaration in game-logic.js (first module) — hoisted across the whole
+//   concatenated script, so calling it during ui.js's top-level evaluation
+//   is safe.
+let _turnStartTime=_monoNow(),dlgPlayerColor='white',dlgOpeningId=null,
     dlgBookMoves=false;
+// v1.2.4 round-85 review-2 (SonarCloud S2703): cross-module writes (the
+//   move-execution site in ui-interactions.js) go through this accessor;
+//   reads stay bare (see the hint/UI note above for the full rationale).
+function setTurnStartTime(v){_turnStartTime=v;}
 // v1.0.4 NEW: Chess960 (Fischer Random Chess) dialog state
 //   dlgChess960      — boolean: is the user starting a Chess960 game?
 //   dlgChess960SPID  — integer 0..959: the user-selected SP-ID, or -1 for random
@@ -20914,7 +20971,38 @@ let _hdrProgressStr='';if(_evalLoading&&_sfDepth>0){let _hpp=[];if(_lastProgress
 // v1.2.1: Defensive checks, _applyGameOver, and cm/infoSq/infoCtrl/oppC/flip computation
 // moved to _computeRenderState() to fix critical scoping bug.
 
-let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+(setupMode?T('setup_label'):(isAIThinking?'<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>':'<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span style="color:var(--muted)">('+scoreStr+')</span>'+_hdrDepthStr+_hdrProgressStr))+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+(setupMode?'':'<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+(l.id===8?'⚙️':l.id===7?('SL'+(function(){try{let _sl=20;if(typeof engineSettingsData!=='undefined'&&engineSettingsData&&engineSettingsData.skillLevel!=null){_sl=engineSettingsData.skillLevel;}else{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){_sl=AndroidBridge.getEngineSkillLevel();}}return _sl;}catch(e){return 20;}})()):l.id)+'</button>').join('')+'</div>')+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?'<span style=\"font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text\">♔&#xFE0E;</span>':'<span style=\"font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text\">♚&#xFE0E;</span>')+' '+T('free_opening')+'</button>'+(setupMode?'':'<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>')+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
+// v1.2.4 round-85 review-2 (SonarCloud S3358+S6535+S6660+S6582+S2486,
+//   PR #64): the header template's nested ternaries (the eval display and
+//   the level badge), the unnecessary quote-backslash escapes in the king
+//   spans, the nested else-if and the silent catch in the SL7 badge lookup
+//   are extracted into named locals/helpers — the template below is now a
+//   flat concat of single-level ternaries only.
+let _hdrEvalHtml;
+if(setupMode){_hdrEvalHtml=T('setup_label');}
+else if(isAIThinking){_hdrEvalHtml='<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>';}
+else{_hdrEvalHtml='<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span style="color:var(--muted)">('+scoreStr+')</span>'+_hdrDepthStr+_hdrProgressStr;}
+// SL7 badge skill level — evaluated lazily (only when the SL7 button is
+// actually rendered), mirroring the old inline IIFE's laziness.
+function _hdrSlBadgeLevel(){
+  try{
+    if(typeof engineSettingsData!=='undefined'&&(engineSettingsData?.skillLevel)!=null){return engineSettingsData.skillLevel;}
+    else if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){return AndroidBridge.getEngineSkillLevel();}
+    return 20;
+  }catch(error_){
+    // SonarCloud S2486 (round-85 review-2): the badge value is cosmetic —
+    //   any failure (unavailable bridge, unexpected type) falls back to the
+    //   default level 20 instead of surfacing an error to the user.
+    return 20;
+  }
+}
+function _hdrLevelBadge(l){
+  if(l.id===8)return '⚙️';
+  if(l.id===7)return 'SL'+_hdrSlBadgeLevel();
+  return l.id;
+}
+const _hdrKingW='<span style="font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text">♔&#xFE0E;</span>';
+const _hdrKingB='<span style="font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text">♚&#xFE0E;</span>';
+let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+(setupMode?'':'<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>')+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+(setupMode?'':'<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>')+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
 return h;
 } // end _renderHeader
 
@@ -22970,7 +23058,7 @@ function _resetGameUIState(){
   //   _turnStartTime producer — _monoNow(), not Date.now() (a Date.now()
   //   reset here made the first move of each new game compute a huge
   //   negative elapsed against the _monoNow()-based execution site).
-  if(typeof _turnStartTime!=='undefined'){_turnStartTime=_monoNow();}
+  if(_turnStartTime!==undefined){_turnStartTime=_monoNow();}
   // v1.1.0 Phase 56 FIX: Null gameClocks for non-dialog entry points.
   //   Previously, _resetGameUIState only stopped the timer interval but did
   //   NOT null the gameClocks object itself. So after FEN/PGN import or

@@ -894,14 +894,20 @@ public class StockfishNative {
         } catch (Exception ignored) {}
     }
 
+    // v1.2.4 round-85 review-2 (PR #64 Major): engineGo/engineGoNewGame/
+    //   engineGoTimed now carry the JS-side request identity (_aiMoveRequestId
+    //   at dispatch time) so the onEngineGoStarted ack posted by the executor
+    //   task names the request it belongs to — JS only re-syncs
+    //   _currentAiRequestId for a task that is STILL the current request. See
+    //   the engineGoInternal comment below for the closed stale-ack window.
     @JavascriptInterface
-    public void engineGo(final String fen, final int level) {
-        engineGoInternal(fen, level, false);
+    public void engineGo(final String fen, final int level, final long requestId) {
+        engineGoInternal(fen, level, false, requestId);
     }
 
     @JavascriptInterface
-    public void engineGoNewGame(final String fen, final int level) {
-        engineGoInternal(fen, level, true);
+    public void engineGoNewGame(final String fen, final int level, final long requestId) {
+        engineGoInternal(fen, level, true, requestId);
     }
 
     /**
@@ -1100,7 +1106,8 @@ public class StockfishNative {
         //   flag is the real signal consumers check).
     }
 
-    private void engineGoInternal(final String fen, final int level, final boolean needNewGame) {
+    private void engineGoInternal(final String fen, final int level, final boolean needNewGame,
+                                  final long requestId) {
         // v1.0.2 FIX (audit): use safeExecute to catch RejectedExecutionException
         final long enqSeq = _cmdSeq.incrementAndGet(); // v1.2.3 round-44 (A3/A4)
         safeExecute(new Runnable() { // tag: engineGoInternal
@@ -1115,18 +1122,20 @@ public class StockfishNative {
                 synchronized (stateLock) {
                     currentState = STATE_GO;
                 }
-                // v1.2.4 round-85 (PR #64 Major): ack the JS request-identity
-                //   guard — posted AFTER the previous search was stopped and
-                //   drained (stopAndWaitForBestmove above) and immediately
-                //   BEFORE the new position+go is sent below. JS
+                // v1.2.4 round-85 review-2 (PR #64 Major): ack the JS request-identity
+                //   guard WITH the dispatch-time request id — posted AFTER the previous
+                //   search was stopped and drained (stopAndWaitForBestmove above) and
+                //   immediately BEFORE the new position+go is sent below. JS
                 //   (game-logic.js onEngineGoStarted) re-syncs
-                //   _currentAiRequestId only at this point, so a bestmove
-                //   from the PREVIOUS search that is delivered anywhere in
-                //   the enqueue/drain window is discarded by the identity
-                //   guard instead of being executed on the NEW position
-                //   (R77 BUG-01 stale-bestmove-across-games, closing the
-                //   round-84 gap where doAIMove re-synced the id too early).
-                postJsCallback("onEngineGoStarted()");
+                //   _currentAiRequestId ONLY when the ack's id still equals
+                //   _aiMoveRequestId — the round-85 ack carried no identity, so a
+                //   task from game A that executed after the user switched to
+                //   game B blindly re-synced to B's request id and A's bestmove
+                //   then passed onBestMove's identity guard and executed on B's
+                //   position (R77 BUG-01 stale-bestmove-across-games residual
+                //   window). A superseded task's ack is now ignored by JS and
+                //   its late bestmove fails the guard and is discarded.
+                postJsCallback("onEngineGoStarted(" + requestId + ")");
                 if (needNewGame) {
                     sendUciCommand("ucinewgame");
                     final CountDownLatch newGameLatch = new CountDownLatch(1);
@@ -1176,11 +1185,15 @@ public class StockfishNative {
      * @param btimeMs Black's remaining clock time in milliseconds
      * @param wincMs White's increment per move in milliseconds (Fischer only)
      * @param bincMs Black's increment per move in milliseconds (Fischer only)
+     * @param requestId JS-side AI request id at dispatch time — carried into the
+     *          onEngineGoStarted ack so JS can reject acks from superseded
+     *          queued tasks (round-85 review-2, PR #64 Major)
      */
     @JavascriptInterface
     public void engineGoTimed(final String fen, final int level, final boolean needNewGame,
                                final long wtimeMs, final long btimeMs,
-                               final long wincMs, final long bincMs) {
+                               final long wincMs, final long bincMs,
+                               final long requestId) {
         // v1.2.3 round-33 (PR52 v3 #4.1.2): capture the call timestamp BEFORE
         //   safeExecute so the queue wait is INCLUDED in setupElapsedMs. The
         //   previous code captured _callTimeMs inside the executor runnable,
@@ -1215,13 +1228,15 @@ public class StockfishNative {
                 synchronized (stateLock) {
                     currentState = STATE_GO;
                 }
-                // v1.2.4 round-85 (PR #64 Major): same ack as engineGoInternal —
-                //   JS's onEngineGoStarted() re-syncs _currentAiRequestId HERE
-                //   (old search drained, new go about to be sent), never inside
-                //   doAIMove(), so stale pre-drain bestmoves cannot pass the
+                // v1.2.4 round-85 review-2 (PR #64 Major): same identity-carrying
+                //   ack as engineGoInternal — JS's onEngineGoStarted(requestId)
+                //   re-syncs _currentAiRequestId HERE (old search drained, new go
+                //   about to be sent) ONLY when requestId is still the current
+                //   request, never inside doAIMove() and never for a superseded
+                //   queued task, so stale pre-drain bestmoves cannot pass the
                 //   identity guard. See game-logic.js's request-epoch block
                 //   comment for the full invariant.
-                postJsCallback("onEngineGoStarted()");
+                postJsCallback("onEngineGoStarted(" + requestId + ")");
                 if (needNewGame) {
                     sendUciCommand("ucinewgame");
                     final CountDownLatch newGameLatch = new CountDownLatch(1);
@@ -2148,10 +2163,18 @@ public class StockfishNative {
                     } else if (exitCode == 139) {
                         Log.e(TAG, "Exit 139 = SIGSEGV (wrong ABI or corrupted binary)");
                     }
-                } catch (Throwable ignored) {}
-                try { failedProcess.getInputStream().close(); } catch (Exception ignored) {}
-                try { failedProcess.getOutputStream().close(); } catch (Exception ignored) {}
-                try { failedProcess.getErrorStream().close(); } catch (Exception ignored) {}
+                } catch (Throwable ignored) {
+                    // SonarCloud S108 (round-85 review-2): exitValue() throws
+                    //   when the process is already dead/reaped — the exit code
+                    //   is a best-effort diagnostic; the teardown below runs
+                    //   regardless of which sub-step observed the death.
+                }
+                // SonarCloud S108 (round-85 review-2): best-effort stream closes —
+                //   the process is being torn down and its streams may already
+                //   be dead; a failed close must not mask the teardown.
+                try { failedProcess.getInputStream().close(); } catch (Exception ignored) { /* best-effort close */ }
+                try { failedProcess.getOutputStream().close(); } catch (Exception ignored) { /* best-effort close */ }
+                try { failedProcess.getErrorStream().close(); } catch (Exception ignored) { /* best-effort close */ }
             }
             engineProcess = null;
             return false;

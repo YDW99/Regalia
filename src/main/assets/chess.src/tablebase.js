@@ -2088,11 +2088,15 @@ let _tbOffline=false;
 let _tbFailCount=0;
 let _tbOfflineSince=0;
 function isTbOffline(){if(_tbOffline&&Date.now()-_tbOfflineSince>60000){_tbOffline=false;_tbFailCount=0;}return _tbOffline}
-// v1.2.4 round-85 (SonarCloud S2703, PR #64): `var` (was `let`) — the flag
-//   is assigned from game-logic.js (AI level-7 auto-probe) in the
-//   concatenated single-script bundle; game-logic.js carries a matching
-//   `var` re-declaration so per-file analysis sees an explicit binding.
-var _tbLoading=false;
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — the flag is still assigned from game-logic.js (AI level-7
+//   auto-probe) cross-module, but a top-level `let` binding IS shared across
+//   the concatenated single-script bundle at runtime and per-file analysis
+//   flags only bare ASSIGNMENTS in the other file (S2703), not reads — so
+//   the round-85 game-logic.js `var` re-declaration is gone (var triggered
+//   S3504) and game-logic's writes (old lines) keep resolving to this
+//   binding unchanged.
+let _tbLoading=false;
 // v1.2.3 round-69 (CodeRabbit PR#57 Minor): ownership token for the shared
 //   _tbLoading flag. round-68 used the board REFERENCE as the token — but
 //   the AI entry re-arms without a re-entry check, and when an in-flight

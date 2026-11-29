@@ -1751,13 +1751,17 @@ let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
 // are mutually exclusive: activating one clears the other.
 let setupMarkerMode=null;
 // Hint & UI state
-// v1.2.4 round-85 (SonarCloud S2703, PR #64): `var` (was `let`) — the
-//   hint/UI state is assigned from ui-interactions.js/game-logic.js/
-//   tablebase.js/ai-bridge.js in the concatenated single-script bundle; the
-//   per-module `var` re-declarations there are only legal against a `var`
-//   binding (`let` + `var` in one scope is a SyntaxError).
-var hintText='',isHintLoading=false,hoveredSquare=null,aiThinkInfo='',
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — a top-level let binding IS shared across the concatenated
+//   single-script bundle at runtime; per-file static analysis flags only the
+//   OTHER files' bare assignments (S2703), not reads, so the round-85
+//   per-module `var` re-declarations are gone (var triggered S3504) and the
+//   cross-module writes that are new code (ui-interactions.js's hint-state
+//   resets) route through the setHintText/setHintLoading accessors below.
+let hintText='',isHintLoading=false,hoveredSquare=null,aiThinkInfo='',
     gameOverSoundPlayed=false;
+function setHintText(v){hintText=v;}
+function setHintLoading(v){isHintLoading=v;}
 let soundOn=true;
 // Review & cache state
 let reviewBaseState=null,_cachedStatus=null,_cachedStatusKey='';
@@ -1777,16 +1781,21 @@ let _spidEditing=false;
 let _heartbeatIntervalId=null; // Interval ID for engine heartbeat monitor
 let _heartbeatRunning=false; // Flag for engine heartbeat monitor state
 // Dialog state
-// v1.2.4 round-85 (PR #64 review + SonarCloud S2703): `var` (was `let`,
-//   see the hint/UI note above) and `_monoNow()` (was `Date.now()`) — the
-//   move-execution site in ui-interactions.js resets this with _monoNow();
-//   a Date.now() initialization gave the first move of a game a huge
-//   NEGATIVE elapsed time (monotonic minus wall-clock epoch). _monoNow is a
-//   function declaration in game-logic.js (first module) — hoisted across
-//   the whole concatenated script, so calling it during ui.js's top-level
-//   evaluation is safe.
-var _turnStartTime=_monoNow(),dlgPlayerColor='white',dlgOpeningId=null,
+// v1.2.4 round-85 (PR #64 review + SonarCloud S2703) + round-85 review-2
+//   (S3504): `let` (back from the var interlude — see the hint/UI note
+//   above) and `_monoNow()` (was `Date.now()`) — the move-execution site in
+//   ui-interactions.js resets this with _monoNow(); a Date.now()
+//   initialization gave the first move of a game a huge NEGATIVE elapsed
+//   time (monotonic minus wall-clock epoch). _monoNow is a function
+//   declaration in game-logic.js (first module) — hoisted across the whole
+//   concatenated script, so calling it during ui.js's top-level evaluation
+//   is safe.
+let _turnStartTime=_monoNow(),dlgPlayerColor='white',dlgOpeningId=null,
     dlgBookMoves=false;
+// v1.2.4 round-85 review-2 (SonarCloud S2703): cross-module writes (the
+//   move-execution site in ui-interactions.js) go through this accessor;
+//   reads stay bare (see the hint/UI note above for the full rationale).
+function setTurnStartTime(v){_turnStartTime=v;}
 // v1.0.4 NEW: Chess960 (Fischer Random Chess) dialog state
 //   dlgChess960      — boolean: is the user starting a Chess960 game?
 //   dlgChess960SPID  — integer 0..959: the user-selected SP-ID, or -1 for random
@@ -3281,7 +3290,38 @@ let _hdrProgressStr='';if(_evalLoading&&_sfDepth>0){let _hpp=[];if(_lastProgress
 // v1.2.1: Defensive checks, _applyGameOver, and cm/infoSq/infoCtrl/oppC/flip computation
 // moved to _computeRenderState() to fix critical scoping bug.
 
-let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+(setupMode?T('setup_label'):(isAIThinking?'<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>':'<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span style="color:var(--muted)">('+scoreStr+')</span>'+_hdrDepthStr+_hdrProgressStr))+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+(setupMode?'':'<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+(l.id===8?'⚙️':l.id===7?('SL'+(function(){try{let _sl=20;if(typeof engineSettingsData!=='undefined'&&engineSettingsData&&engineSettingsData.skillLevel!=null){_sl=engineSettingsData.skillLevel;}else{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){_sl=AndroidBridge.getEngineSkillLevel();}}return _sl;}catch(e){return 20;}})()):l.id)+'</button>').join('')+'</div>')+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?'<span style=\"font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text\">♔&#xFE0E;</span>':'<span style=\"font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text\">♚&#xFE0E;</span>')+' '+T('free_opening')+'</button>'+(setupMode?'':'<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>')+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
+// v1.2.4 round-85 review-2 (SonarCloud S3358+S6535+S6660+S6582+S2486,
+//   PR #64): the header template's nested ternaries (the eval display and
+//   the level badge), the unnecessary quote-backslash escapes in the king
+//   spans, the nested else-if and the silent catch in the SL7 badge lookup
+//   are extracted into named locals/helpers — the template below is now a
+//   flat concat of single-level ternaries only.
+let _hdrEvalHtml;
+if(setupMode){_hdrEvalHtml=T('setup_label');}
+else if(isAIThinking){_hdrEvalHtml='<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>';}
+else{_hdrEvalHtml='<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span style="color:var(--muted)">('+scoreStr+')</span>'+_hdrDepthStr+_hdrProgressStr;}
+// SL7 badge skill level — evaluated lazily (only when the SL7 button is
+// actually rendered), mirroring the old inline IIFE's laziness.
+function _hdrSlBadgeLevel(){
+  try{
+    if(typeof engineSettingsData!=='undefined'&&(engineSettingsData?.skillLevel)!=null){return engineSettingsData.skillLevel;}
+    else if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){return AndroidBridge.getEngineSkillLevel();}
+    return 20;
+  }catch(error_){
+    // SonarCloud S2486 (round-85 review-2): the badge value is cosmetic —
+    //   any failure (unavailable bridge, unexpected type) falls back to the
+    //   default level 20 instead of surfacing an error to the user.
+    return 20;
+  }
+}
+function _hdrLevelBadge(l){
+  if(l.id===8)return '⚙️';
+  if(l.id===7)return 'SL'+_hdrSlBadgeLevel();
+  return l.id;
+}
+const _hdrKingW='<span style="font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text">♔&#xFE0E;</span>';
+const _hdrKingB='<span style="font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text">♚&#xFE0E;</span>';
+let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+(setupMode?'':'<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>')+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+(setupMode?'':'<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>')+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
 return h;
 } // end _renderHeader
 
@@ -5337,7 +5377,7 @@ function _resetGameUIState(){
   //   _turnStartTime producer — _monoNow(), not Date.now() (a Date.now()
   //   reset here made the first move of each new game compute a huge
   //   negative elapsed against the _monoNow()-based execution site).
-  if(typeof _turnStartTime!=='undefined'){_turnStartTime=_monoNow();}
+  if(_turnStartTime!==undefined){_turnStartTime=_monoNow();}
   // v1.1.0 Phase 56 FIX: Null gameClocks for non-dialog entry points.
   //   Previously, _resetGameUIState only stopped the timer interval but did
   //   NOT null the gameClocks object itself. So after FEN/PGN import or

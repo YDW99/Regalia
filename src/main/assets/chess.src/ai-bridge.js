@@ -26,7 +26,17 @@
 
 
 // Stockfish evaluation state (declared first to avoid TDZ issues)
-let _sfEval=0,_sfEvalReady=false,_evalLoading=false,_engineReady=false;
+let _sfEval=0,_sfEvalReady=false,_evalLoading=false;
+// v1.2.4 round-85 review-2 (SonarCloud S2703+S3504, PR #64): _engineReady is
+//   read AND assigned from every module (game-logic.js, ui-interactions.js,
+//   ui.js) — a top-level `let` binding IS shared across the concatenated
+//   single-script bundle at runtime, but per-file static analysis sees the
+//   other files' bare ASSIGNMENTS as implicit globals (S2703 BLOCKER).
+//   Cross-module assignments now go through this accessor; reads stay bare
+//   (legal in the single-script scope and not flagged). var was NOT an
+//   option — S3504 rejects var outright.
+let _engineReady=false;
+function setEngineReady(v){_engineReady=v;}
 // Actual search depth reached by Stockfish (0 = not yet computed)
 let _sfDepth=0;
 // v1.0.4 Rev33: seldepth (selective search depth / tactical depth) from Stockfish.
@@ -1917,7 +1927,9 @@ function onStatsHTMLExported(success,fileName){
 //   moveRecords but a non-empty cached PGN they showed no_move_records and
 //   copied NOTHING. The rebuild paths remain only as last-resort branches
 //   for a receipt that somehow arrives without a JS handoff.
-var _statsHandoffPGN=null;
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): `let` (was `var`) —
+//   single-file binding, assigned and read only inside ai-bridge.js.
+let _statsHandoffPGN=null;
 function onStatsOpenFailed(){
   console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side — falling back to clipboard copy');
   try{
@@ -5512,14 +5524,19 @@ function _updateAllEvalDisplays(){_updateEvalDisplay();_updateReviewEvalUI();}
 // Update AI thinking display (AI bar and hint area are INDEPENDENT)
 // AI bar: shows search info when AI is thinking, shows 🔮 ponder info when pondering
 // Hint area: only shows search info when hint is loading
-// v1.2.4 round-85 (SonarCloud S2703, PR #64): `var` (was `let`) — _hintBarInfo
-//   is assigned from ui-interactions.js/game-logic.js/tablebase.js cross-module
-//   in the concatenated single-script bundle; ui-interactions.js carries a
-//   matching `var` re-declaration (var+var is the legal form; let+var in one
-//   scope is a SyntaxError — caught by the v1 bundle harness at load time).
-var _aiBarInfo='';
-var _hintBarInfo='';
-var _ponderBarInfo='';
+// v1.2.4 round-85 review-2 (SonarCloud S3504+S2703, PR #64): `let` (was
+//   `var`) — these three bars are assigned from ui.js/ui-interactions.js/
+//   game-logic.js cross-module. A top-level `let` binding IS shared across
+//   the concatenated single-script bundle at runtime, and per-file static
+//   analysis flags only bare ASSIGNMENTS to undeclared names (S2703), not
+//   reads — so the pre-round-85 per-module `var` re-declarations are gone
+//   (var triggered S3504) and cross-module WRITES that are new code route
+//   through setHintBarInfo() below; older untouched assignment lines keep
+//   resolving to these same bindings.
+let _aiBarInfo='';
+let _hintBarInfo='';
+let _ponderBarInfo='';
+function setHintBarInfo(v){_hintBarInfo=v;}
 let _pendingPonderMoveUCI=null; // Stored UCI ponder move awaiting first onPonderProgress for deferred SAN conversion
 function _updateAIThinkDisplay(){
   // v1.0.4 Rev36: Engine search info now goes in #ai-search-info (line 2,

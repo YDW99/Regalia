@@ -357,12 +357,14 @@ const ns=makeMv(gameState,mv);const notation=moveAlg(gameState,mv,ns);
 // v1.0.6: Use _castleSide() for Chess960 correctness (king may move 1 col).
 const opp=OPP_COLOR[piece.color];const ic=inCheck(ns.board,opp,opp==='white'?ns.wk:ns.bk);const cast=!!(typeof _castleSide==='function'&&_castleSide(mv));
 const epCap=piece.type==='pawn'&&gameState.enPassantTarget&&to.row===gameState.enPassantTarget.row&&to.col===gameState.enPassantTarget.col;
-// v1.2.4 round-85 (SonarCloud S3358, PR #64): the nested ternary is
-  //   extracted — the en-passant capture square (if any) is resolved first,
-  //   then the ordinary capture-or-ep expression is a single ||.
-const _epCapSq=epCap?gameState.board[piece.color==='white'?to.row+1:to.row-1][to.col]:undefined;
+// v1.2.4 round-85 review-2 (SonarCloud S3358, PR #64): the remaining inner
+//   ternary (the white/black en-passant direction) is extracted too — the
+//   en-passant capture square (if any) is resolved from a direction local,
+//   then the ordinary capture-or-ep expression is a single ||.
+const _epDir=piece.color==='white'?1:-1;
+const _epCapSq=epCap?gameState.board[to.row+_epDir][to.col]:undefined;
 const _capturedSq=gameState.board[to.row][to.col]||_epCapSq;
-const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:_capturedSq,isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});_turnStartTime=_monoNow();
+const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:_capturedSq,isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});setTurnStartTime(_monoNow());
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
@@ -488,7 +490,7 @@ if(isAIThinking&&!setupMode)return;
 //   computed for the pre-undo position and onHintMove's isHintLoading guard
 //   would otherwise still accept it as current.
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
-if(isHintLoading){isHintLoading=false;_hintBarInfo='';hintText='';}
+if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
 // feedback instead of the normal undo (PIECE_SELECT) feedback.
 if(stateHistory.length===0){
@@ -625,7 +627,7 @@ if(isAIThinking)return;
 //   stack — same invalidation contract as undoMove (void in-flight engine
 //   requests computed for the pre-redo position, retire a pending hint).
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
-if(isHintLoading){isHintLoading=false;_hintBarInfo='';hintText='';}
+if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.2 FIX: When redo is at the end (empty redo stack), give BUTTON_PRESS
 // feedback instead of the normal redo feedback — consistent with undo behavior.
 if(_redoStack.length===0){
@@ -754,13 +756,15 @@ function toggleSound(){
 
 function doPromotion(type){if(pendingPromotion){try{executeMove(pendingPromotion.from,pendingPromotion.to,type);}finally{pendingPromotion=null;render();}}}
 
-// v1.2.4 round-85 (SonarCloud S2703, PR #64): explicit `var` re-declarations
-//   of the hint/UI state shared with ui.js's declaration site (the modules
-//   are concatenated into ONE script scope by build-chess.py — `var` merges
-//   with the same binding; ui.js's side was switched from `let` to `var` to
-//   make the redeclaration legal). Per-file analysis no longer sees these
-//   cross-module assignments as implicit globals.
-var hintText,isHintLoading,_hintBarInfo,_turnStartTime;
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): the round-85 `var`
+//   re-declarations are REMOVED — ui.js declares the hint/UI state with a
+//   single top-level `let` per name (shared across the concatenated
+//   single-script bundle at runtime), and cross-module WRITES that are new
+//   code route through ui.js's setHintText/setHintLoading and ai-bridge.js's
+//   setHintBarInfo accessors instead of bare assignments (per-file analysis
+//   flags a bare assignment to a name declared in another file as an
+//   implicit global — S2703). Older untouched assignment lines in this file
+//   still resolve to the same ui.js/ai-bridge.js `let` bindings.
 // v1.2.4 round-85 (PR #64 review): hint safety timer — Java's engineHint uses
 //   `go movetime 5000`; a dead engine means onHintMove never fires and
 //   isHintLoading would stay true forever (the round-84 heartbeat excludes
@@ -769,18 +773,20 @@ var hintText,isHintLoading,_hintBarInfo,_turnStartTime;
 //   restart the engine (the pre-round-84 heartbeat behavior for this case).
 // The handler self-disarms via the isHintLoading check when the hint
 //   resolved normally.
-var _hintSafetyTimerId=null;
+// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): `let` (was `var`) —
+//   single-file binding (assigned and read only in this module).
+let _hintSafetyTimerId=null;
 function _armHintSafetyTimer(){
   if(_hintSafetyTimerId){clearTimeout(_hintSafetyTimerId);}
   _hintSafetyTimerId=setTimeout(function(){
     _hintSafetyTimerId=null;
     if(!isHintLoading)return;
     console.warn('Hint safety timer fired (30s) — clearing hint state and restarting engine');
-    isHintLoading=false;_hintBarInfo='';hintText='';
+    setHintLoading(false);setHintBarInfo('');setHintText('');
     try{
       if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.restartEngine==='function'){
         AndroidBridge.restartEngine();
-        _engineReady=false;
+        setEngineReady(false);
       }
     }catch(e){console.error('Hint timeout restart failed:',e);}
     _updateAIThinkDisplay();
@@ -809,7 +815,7 @@ function getHint(){
   render();
   setTimeout(()=>{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
-      try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);_clearHintSafetyTimer();isHintLoading=false;_hintBarInfo='';hintText=T('hint_request_failed');render();}
+      try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);_clearHintSafetyTimer();setHintLoading(false);setHintBarInfo('');setHintText(T('hint_request_failed'));render();}
       return;
     }
     _clearHintSafetyTimer();

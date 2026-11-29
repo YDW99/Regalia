@@ -2270,8 +2270,10 @@ function applyMoveTimeControl(color, moveDurationMs) {
       }
       break;
     case 'us_delay':
-      // 延迟期"使用即扣"——延迟期开始即从总时长扣除，
-      // 未用完的延迟时间不返还
+      // 先消耗延迟窗口——走棋用时未超过延迟时不扣主时钟，
+      // 仅扣除超出延迟窗口的用时（未用完的延迟时间不返还；
+      // 与上方 Math.max(0, moveDurationMs-delayMs) 公式及
+      // 第 2211 行“未超过延迟不扣主时钟”的表述一致）
       const effective = Math.max(0, moveDurationMs - delayMs);
       clk.remaining -= effective;
       break;

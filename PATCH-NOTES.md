@@ -1,3 +1,20 @@
+# Regalia v1.2.4 — round-85（第二轮复审）发布说明（PR #64 review-2 + SonarCloud 二次扫描）
+
+- 生成时间：2026-11-30（Asia/Shanghai）
+- 交付形态：**增量补丁包第 2 版**（`Regalia-v1.2.4-round85-patch2.zip`，按仓库根目录结构组织，可直接解压覆盖工作树——以 round-85 补丁已落库的 PR head 为基准）
+- 实施基准：PR #64 head `b06dca3831d6ba191331a710a884d34a9f090dc8`（round-85 补丁应用后；本地工作树与其逐字节一致）
+- 输入缺陷台账：CodeRabbit 2026-11-30 00:38 两封复审邮件（9+7 条 actionable，去重后同一批 **10 条**，全部经 GitHub API 拉取原文核对）+ SonarCloud PR #64 OPEN/CONFIRMED **29 项**（API 拉取，含精确行列）
+- CodeRabbit 10 条处置：① **Major**：StockfishNative `onEngineGoStarted` 回执携带请求身份——`engineGo/engineGoNewGame/engineGoTimed` 桥接新增 requestId 参数（JS 派发时传入 `_aiMoveRequestId`），Java 在排空旧搜索后投递 `onEngineGoStarted(<id>)`，JS 仅当该 id 仍是当前请求才同步 `_currentAiRequestId`——排入队列后被新棋局取代的旧任务回执不再污染请求身份，其迟到的 bestmove 被身份守卫拒绝（Java 两调用点 + game-logic.js + chess.html 生成副本同步修改）；② **Major**：StatsActivity 修复 round-85 引入的注解错位——`statsCancelPendingImports` 只保留一个 `@JavascriptInterface`（重复注解是编译错误），`statsSelectPGNFile` 恢复独立注解（桥接曝光与文件选择器恢复可用）；③ **Major**：v11/v13 archive_scan bz2/lzma 输出按 `max_length` 逐调用有界（原「不支持 max_length」注释失实），`needs_input==False` 时空输入排空缓冲、每次输出即检累计长度；④ **Minor**：ZIP_LZMA 成员按 method-14 属性头（4 字节版本+属性长度）解析并以 `FORMAT_RAW`+`lzma._decode_filter_properties` 构建解码器（默认解码器只认 .xz/.lzma 容器、会误拒合法成员）；⑤ **Minor**：EngineService `serviceOwnerLock` 单一监视器覆盖 start() 登记 + stop() 检查/清空/stopService()（volatile 只保证可见性，检查-停止不再可能插在新实例登记之间）；⑥ **Minor**：BUILDING.md chess.html 构建记录同步当前提交（旧 1,500,928 B/24,402 行为 round-81 期数值，历史指纹全部留痕）；⑦ **Minor**：manual-en「Implementation Details」导出示例同步为选择器→应用专属目录→公共 Downloads→剪贴板（与本章导语一致，旧样例标注历史）；⑧ **Minor**：manual-zh US Delay 伪代码注释改为「先消耗延迟窗口，仅扣除超出延迟的用时」（与公式及 2211 行表述一致）；⑨ **Major**：v11/v13 `source_archive.py` BUNDLE_SHA256 迁移（round-85 补丁遗漏的引脚——`7263c6a1…`→当前构建）；⑩ 交付引脚整体随轮次迁移：PREFIX→`Regalia-v1.2.4-round85/`（A12 单轮前缀契约）+ v11/v13 integration-tests 夹具前缀同步。
+- SonarCloud 29 项处置：**S2703 BLOCKER×1**（ui-interactions.js:783 `_engineReady=false` → `setEngineReady(false)` 访问器）；**S3504 CRITICAL×10**（round-85 引入的跨模块 `var` 重声明全部退役——单文件名转 `let`（_statsHandoffPGN/_hintSafetyTimerId/_aiBarInfo/_hintBarInfo/_ponderBarInfo/_tbLoading/hintText/isHintLoading/_turnStartTime 系列），跨模块写改经 ui.js/ai-bridge.js 的 setHintText/setHintLoading/setHintBarInfo/setEngineReady/setTurnStartTime 访问器（per-file 分析只对裸赋值报 S2703、不对读取报——单脚本连接包运行时同一绑定）；**S3776×1**（PgnCacheManager evictOldestPgns 拆 evictOnePgn）；**S3358×3**（ui-interactions:363 兵种方向内层三元提取为 _epDir 局部；ui.js:3284 头部模板两处嵌套三元全部提取）；**S6535×4 + S6660 + S6582 + S2486**（ui.js:3284 头部行整体重构——王冠 span 的 `\"` 多余转义清除、SL7 徽章 else-if 链、可选链 `engineSettingsData?.skillLevel`、catch 注释说明）；**S7741×1**（ui.js:5340 typeof→直接 undefined 比较）；**S1141×1**（EngineProcessManager 嵌套 try 提取为 tryNativeChmod 方法）；**S108×3**（StockfishNative:2152-2154 空块注释说明尽最大努力语义）；**S116×1**（StatsActivity 字段 `_statsImportGeneration`→`statsImportGeneration`）。
+- chess.html 重建：**24,873 LF 行（构建器显示 24,874）/ 1,530,341 B / SHA-256 `ba568b36ea9cfedb444576ca09ad366253cedb87f6265f117db87c3cbd402819`**（两次构建逐字节一致；round-85 041acb74… 与 round-84 7263c6a1… 留痕于本说明与 BUILDING.md）
+- 引脚迁移：v11/v13 `source_archive.py` BUNDLE_SHA256→`ba568b36…`、PREFIX→`Regalia-v1.2.4-round85/`；v11/v13 `integration-tests.py` 夹具前缀→round85（round-85 补丁未更新 source_archive.py 的漏项一并补齐）
+- 本轮沙盒已执行验证（超越 round-85 一轮的覆盖）：v1 44/44、v2 27/27、v3 51/51、v13 eval-persistence 19/19、v11 negative 32/32；**v13 source-gate 38/38 与 v11 source-gate 27/27 全量实跑通过**（f783179 基线经 git fetch 取回，干净目录导出；round-85 一轮标注「未执行」的项本轮补齐）；**v11 integration 19/19、v13 integration 19/19 实跑通过**（隔离 gate 树 + 提交后运行；V13-I15 的 pack+verify 即以新引脚校验当前树）；archive_scan 功能证明 7 例（诚实 deflate/bzip2/**ZIP_LZMA** 通过；bz2/lzma 少报（有界输出）、compress_size 谎报、多报全部被拒）+ round-85 原 5 例回归通过；改动 JS 全量 node --check；四验证器 py_compile；两次 build-chess.py 字节一致；改动 Java javalang 解析/括号差值核验（StockfishNative 的 javalang 失败为该解析器对原文件同样存在的局限，非本轮引入）
+- APK：**需重建**（Java/JS/chess.html 均有改动）；版本仍为 versionCode 10204 / versionName 1.2.4；verify-apk 门禁已为「当前字节」语义，重建后直接验收
+- 不变约束：v4–v10 历史验证器与 runs 日志 append-only（v11-history.tsv 试跑追加已恢复原字节）；根 `LICENSE&NOTICE.zip` 未触碰；keystore/口令不入任何交付物
+- 详见 worklog.md round-85（第二轮复审）段
+
+---
+
 # Regalia v1.2.4 — round-85 发布说明（PR #64 复审 + SonarCloud 清零轮）
 
 - 生成时间：2026-11-29（Asia/Shanghai）
