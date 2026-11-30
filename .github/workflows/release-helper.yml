@@ -71,10 +71,18 @@ jobs:
               'Other': [],
             };
 
-            const featurePatterns = ['feat', 'feature', 'add', 'implement', 'new'];
-            const fixPatterns = ['fix', 'bug', 'repair', 'correct', 'resolve'];
+            // v1.2.4 round-87 (T-34, IN-29): the WORD-BOUNDARY match is
+            //   correct, but a boundary also means the DERIVED forms are no
+            //   longer covered by their stem: "fixes" does not match "fix",
+            //   "fixed" does not match "fix", "docs" does not match "doc" and
+            //   "added" does not match "add" — those commits used to be
+            //   classified under "Other" once the boundary check landed.
+            //   The explicit forms are added here; the boundary check stays
+            //   (that is what keeps "prefix" and "fixture" out of Bug Fixes).
+            const featurePatterns = ['feat', 'feature', 'add', 'added', 'implement', 'new'];
+            const fixPatterns = ['fix', 'fixes', 'fixed', 'bug', 'bugs', 'repair', 'correct', 'resolve'];
             const improvePatterns = ['improve', 'enhance', 'optimize', 'refactor', 'perf', 'performance'];
-            const docPatterns = ['doc', 'readme', 'comment', 'wiki'];
+            const docPatterns = ['doc', 'docs', 'readme', 'comment', 'wiki'];
             const buildPatterns = ['build', 'ci', 'gradle', 'workflow', 'dependabot'];
 
             for (const item of commitsData) {
@@ -148,24 +156,56 @@ jobs:
             //   carry a marker; the body is only written when it is EMPTY or
             //   is exactly the previously generated notes (i.e. still ours).
             //   A body a human has touched is left alone, and the job says so.
-            const AUTO_MARKER = '<!-- AUTO-RELEASE-NOTES:v1 -->';
-            const existingBody = (release.body || '').trim();
-            const bodyIsEmpty = existingBody.length === 0;
-            const bodyIsOurs = existingBody.startsWith(AUTO_MARKER);
+            // v1.2.4 round-87 (T-35, IN-30): the round-86 protection only
+            //   asked whether the body STARTED with our marker. A maintainer
+            //   who EDITED the generated notes kept the marker at the top, so
+            //   the next run overwrote their edit -- the manual text was
+            //   silently lost again. The body now carries a DIGEST of the
+            //   generated notes; the next run recomputes the digest of the
+            //   notes that are actually in the body and regenerates only when
+            //   it still matches, i.e. only when the body is untouched.
+            const crypto = require('crypto');
+            const AUTO_MARKER = '<!-- AUTO-RELEASE-NOTES:v2 -->';
+            const DIGEST_LINE_PREFIX = '<!-- AUTO-RELEASE-NOTES-DIGEST:';
+            // The digest is taken over the TRAILING-WHITESPACE-NORMALIZED
+            // notes, so a platform that trims the stored body still matches.
+            const normalizeNotes = (text) => text.replace(/\s+$/, '');
+            const digestOf = (text) =>
+              crypto.createHash('sha256').update(normalizeNotes(text), 'utf8').digest('hex');
+            const buildBody = (text) =>
+              AUTO_MARKER + '\n' + DIGEST_LINE_PREFIX + digestOf(text) + ' -->\n\n' + text;
+            // True when the body still carries exactly the notes we generated
+            // (the digest in the body matches the notes below it).
+            const bodyIsUnmodified = (body) => {
+              if (!body.startsWith(AUTO_MARKER)) {
+                // A v1 body (marker only, no digest) is ours by the legacy
+                // rule -- it is regenerated once and upgraded to v2.
+                return body.startsWith('<!-- AUTO-RELEASE-NOTES:v1 -->');
+              }
+              const match = body.match(/<!-- AUTO-RELEASE-NOTES-DIGEST:([0-9a-f]{64}) -->/);
+              if (!match) return false;
+              const notesStart = body.indexOf('-->', body.indexOf(DIGEST_LINE_PREFIX)) + 3;
+              const notes = body.slice(notesStart).replace(/^\n\n/, '');
+              return digestOf(notes) === match[1];
+            };
+            const existingBody = release.body || '';
+            const bodyIsEmpty = existingBody.trim().length === 0;
+            // NOT trimmed: the digest covers the exact notes text.
+            const bodyIsOurs = bodyIsUnmodified(existingBody);
 
             if (bodyIsEmpty || bodyIsOurs) {
               await github.rest.repos.updateRelease({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 release_id: release.id,
-                body: AUTO_MARKER + '\n\n' + notes,
+                body: buildBody(notes),
               });
               console.log(`Release notes updated for ${release.tag_name}`);
             } else {
               console.log(
                 `::notice::Release body for ${release.tag_name} was written by someone else ` +
-                `(not empty and not the auto-generated marker) -- keeping it untouched. ` +
-                `The generated summary was NOT written.`);
+                `(not empty, and its content digest does not match the generated notes) ` +
+                `-- keeping it untouched. The generated summary was NOT written.`);
             }
 
   verify-release-assets:

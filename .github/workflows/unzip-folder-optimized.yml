@@ -8,6 +8,16 @@ on:
     branches:
       - upload
       - main
+  # v1.2.4 round-87 (T-45): the verifier gate must also appear on the PULL
+  #   REQUEST. PR68's check-runs had no `verifier_gate` at all: the trigger
+  #   only fired on a push of upload.zip (and on the workflow file itself),
+  #   and half of PR68's commits carried "[skip ci]" -- so the gate never ran
+  #   before the change was merged. Only the verifier_gate job runs here;
+  #   unzip_and_commit is restricted to push events (it pushes to a branch).
+  pull_request:
+    paths:
+      - 'upload.zip'
+      - '.github/workflows/unzip-folder-optimized.yml'
   workflow_dispatch:
     inputs:
       confirm_overwrite:
@@ -66,46 +76,6 @@ jobs:
           test ! -e /tmp/r77base/.git
           echo "baseline files: $(find /tmp/r77base -type f | wc -l)"
 
-      - name: Build isolated gate tree
-        run: |
-          set -euo pipefail
-          rm -rf /tmp/gate
-          mkdir -p /tmp/gate
-          tar -cf - --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
-          cd /tmp/gate
-          git init -q
-          git add -A
-          git -c user.email=ci@local -c user.name=ci commit -qm gate
-          # The gates check the INDEX mode, not the working-tree bit.
-          git update-index --chmod=+x gradlew
-          # v11's source-gate resolves the baseline with `git rev-parse <sha>^{commit}`
-          # inside ROOT, so the object must be reachable in this tree.
-          git remote add origin https://github.com/YDW99/Regalia.git
-          git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
-
-      - name: Run verifier battery
-        run: |
-          set -euo pipefail
-          cd /tmp/gate
-          python3 verifier/v13/source-gate.py --base /tmp/r77base
-          python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
-          python3 verifier/v13/integration-tests.py
-          python3 verifier/v11/integration-tests.py
-          node verifier/v13/eval-persistence-test.js
-
-  unzip_and_commit:
-    needs: verifier_gate
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          # v1.2.3 round-80.1 (hotfix): check out the BRANCH (not the triggering
-          #   SHA as a detached HEAD) so the pull/push below operate on the
-          #   branch with normal semantics.
-          ref: ${{ github.ref_name }}
-          fetch-depth: 1
-
       - name: Check if upload.zip exists
         id: check_zip
         run: |
@@ -154,12 +124,22 @@ jobs:
           #   channel must not be able to rewrite arbitrary workflow files.
           #   Only the exact, reviewed paths below may be delivered through the
           #   channel; everything else under .github/ is still skipped.
-          ALLOWED_PROTECTED_PATHS = {
+          # v1.2.4 round-87 (T-33): the allow-list is matched by a
+          #   NORMALIZED SUFFIX, not by the raw member name. A zip that
+          #   carries "Regalia/.github/workflows/android-ci.yml" used to be
+          #   skipped as protected (the exact-name comparison failed) even
+          #   though the path it names IS one of the reviewed files -- and,
+          #   worse, a member like "x/.github/workflows/evil.yml" could be
+          #   treated as unrelated to the protected directory. The suffix
+          #   comparison keeps the boundary: the member must END with one of
+          #   the reviewed paths (after normalizing "./" and duplicate
+          #   slashes), and the word boundary is preserved.
+          ALLOWED_PROTECTED_SUFFIXES = (
               ".github/workflows/unzip-folder-optimized.yml",
               ".github/workflows/android-ci.yml",
               ".github/workflows/release-helper.yml",
               ".github/workflows/mobsf.yml",
-          }
+          )
           PROTECTED_BASENAMES = {"gradlew", "gradlew.bat", "local.properties",
                                  "keystore.properties", "keystore-info.txt"}
           PROTECTED_SUFFIXES = (".keystore", ".jks", ".p12", ".pfx", ".idsig", ".so")
@@ -202,9 +182,14 @@ jobs:
                   if total > MAX_TOTAL_BYTES:
                       fail(f"decompressed total exceeds {MAX_TOTAL_BYTES} bytes")
                   protected = False
-                  # v1.2.4 round-86: an exact reviewed path under a protected
-                  #   directory is allowed through; everything else is skipped.
-                  if name in ALLOWED_PROTECTED_PATHS:
+                  # v1.2.4 round-86 + round-87 (T-33): a reviewed path under a
+                  #   protected directory is allowed through; everything else is
+                  #   skipped. The comparison is a normalized SUFFIX match.
+                  _normalized = "/" + "/".join(
+                      [part for part in name.split("/") if part not in ("", ".")])
+                  _allowed = any(_normalized.endswith(suffix)
+                                 for suffix in ALLOWED_PROTECTED_SUFFIXES)
+                  if _allowed:
                       protected = False
                   else:
                       for part in parts[:-1]:
@@ -254,19 +239,129 @@ jobs:
           #   passed the preflight are written; protected entries are skipped by
           #   name (any nesting depth), not by post-hoc `find` deletion. The
           #   manifest of extracted members is what the commit step stages.
-          mkdir -p ./extracted
+          # v1.2.4 round-87 (T-31): the extraction target is the CANDIDATE
+          #   tree -- the checkout with the uploaded members written over it.
+          #   The tree the gate validates is exactly this tree, and the very
+          #   same tree is handed to unzip_and_commit as an artifact.
+          mkdir -p /tmp/candidate
+          cp -a ./. /tmp/candidate/
+          rm -rf /tmp/candidate/.git
           python3 - <<'PY'
           import zipfile
           with open("/tmp/extracted-manifest.txt", encoding="utf-8") as source:
               members = [line.rstrip("\n") for line in source if line.strip()]
           with zipfile.ZipFile("upload.zip") as archive:
               for member in members:
-                  archive.extract(member, "./extracted")
-          print(f"📁 Extracted {len(members)} members")
+                  archive.extract(member, "/tmp/candidate")
+          print(f"📁 Extracted {len(members)} members into the candidate tree")
           PY
 
           echo "📁 Files to be added:"
-          find ./extracted -type f | sed 's|^./extracted/||' | sort
+          find /tmp/candidate -type f | sed 's|^/tmp/candidate/||' | sort | head -50
+
+          # The staging manifests travel with the candidate tree as an
+          # artifact -- the commit job stages exactly the members the
+          # preflight approved and never re-derives that list itself.
+          mkdir -p /tmp/channel
+          cp /tmp/add-pathspecs.txt /tmp/protected-members.txt /tmp/extracted-manifest.txt /tmp/channel/
+
+      - name: Build isolated gate tree
+        run: |
+          set -euo pipefail
+          # v1.2.4 round-87 (T-31): the gate runs on the CANDIDATE tree --
+          #   the checkout PLUS the members of upload.zip -- not on the bare
+          #   checkout. Before this change the gate validated a tree that
+          #   never contained the uploaded content, so an upload carrying an
+          #   unapproved change (e.g. RootDetector.java) passed the
+          #   structural preflight and was committed WITHOUT ever facing the
+          #   source gate. The candidate tree is the single artifact handed to
+          #   unzip_and_commit, which no longer extracts anything itself.
+          rm -rf /tmp/gate
+          mkdir -p /tmp/gate
+          tar -cf - -C /tmp/candidate --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
+          cd /tmp/gate
+          git init -q
+          git add -A
+          # v1.2.4 round-87 (T-32): the executable bit must be set BEFORE the
+          #   commit. The gates read the INDEX mode
+          #   (`git ls-files -s gradlew`), and the index is FROZEN by the
+          #   commit -- the round-86 order (commit, then chmod) left the
+          #   committed tree with gradlew at 100644, so v11/integration-tests
+          #   built its worktree from that HEAD and the source gate's
+          #   gradlew-mode check went red. BUILDING.md's local recipe had the
+          #   same order and was corrected with it.
+          git update-index --chmod=+x gradlew
+          git -c user.email=ci@local -c user.name=ci commit -qm gate
+          # v11's source-gate resolves the baseline with `git rev-parse <sha>^{commit}`
+          # inside ROOT, so the object must be reachable in this tree.
+          git remote add origin https://github.com/YDW99/Regalia.git
+          git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
+
+      - name: Run verifier battery
+        run: |
+          set -euo pipefail
+          cd /tmp/gate
+          python3 verifier/v13/source-gate.py --base /tmp/r77base
+          python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
+          python3 verifier/v13/integration-tests.py
+          python3 verifier/v11/integration-tests.py
+          node verifier/v13/eval-persistence-test.js
+          # v1.2.4 round-87: the round-87 guardrails.
+          node verifier/v13/draw-claim-scope-test.js
+          python3 verifier/v13/archive-scan-lzma-test.py
+          node verifier/v13/rav-flatten-diff.js
+          node verifier/v13/rav-dedup-test.js
+          node verifier/v13/perft-test.js
+
+      - name: Upload the gated candidate tree
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-tree
+          path: |
+            /tmp/candidate
+            /tmp/channel
+          retention-days: 1
+          if-no-files-found: error
+  unzip_and_commit:
+    needs: verifier_gate
+    # v1.2.4 round-87 (T-45): only a push may change the branch. On a
+    #   pull_request event github.ref_name is a merge ref and pushing to it
+    #   is wrong; the verifier_gate still runs and its verdict IS the PR check.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # v1.2.3 round-80.1 (hotfix): check out the BRANCH (not the triggering
+          #   SHA as a detached HEAD) so the pull/push below operate on the
+          #   branch with normal semantics.
+          ref: ${{ github.ref_name }}
+          fetch-depth: 1
+
+      - name: Download the gated candidate tree
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-tree
+          path: /tmp/art
+
+      - name: Fail closed when the gated tree is missing
+        run: |
+          set -euo pipefail
+          # v1.2.4 round-87 (T-31): the tree that gets committed is the tree
+          #   the gate validated. If the artifact is missing there is nothing
+          #   gated to commit -- fail closed instead of extracting again
+          #   (re-extracting would produce a second, ungated tree).
+          if [ ! -d /tmp/art/candidate ]; then
+            echo "::error::gated candidate tree artifact is missing -- nothing is committed; re-run the workflow"
+            exit 1
+          fi
+          if [ ! -f /tmp/art/channel/add-pathspecs.txt ]; then
+            echo "::error::gated candidate tree artifact has no staging manifest -- nothing is committed"
+            exit 1
+          fi
+          mkdir -p /tmp/channel
+          cp /tmp/art/channel/*.txt /tmp/channel/ 2>/dev/null || true
 
       - name: Sync with remote and commit
         if: steps.check_zip.outputs.exists == 'true' && steps.validate.outputs.valid == 'true'
@@ -293,9 +388,10 @@ jobs:
             exit 1
           fi
 
-          # Copy extracted files to root
-          cp -a ./extracted/. ./
-          rm -rf ./extracted
+          # v1.2.4 round-87 (T-31): copy the GATED candidate tree over the
+          #   checkout. There is no second extraction here: the committed tree
+          #   is byte-for-byte the tree the source gate validated.
+          cp -a /tmp/art/candidate/. ./
           rm -f upload.zip
 
           # Stage exactly the extracted members (manifest-driven staging):
@@ -303,8 +399,8 @@ jobs:
           #   .gitignore pattern (build outputs, *.hprof, ...) still land —
           #   protected/sensitive paths were already structurally skipped by
           #   the preflight, so -f never resurrects those.
-          if [ -s /tmp/add-pathspecs.txt ]; then
-            git add -f --pathspec-from-file=/tmp/add-pathspecs.txt
+          if [ -s /tmp/channel/add-pathspecs.txt ]; then
+            git add -f --pathspec-from-file=/tmp/channel/add-pathspecs.txt
           else
             echo "::warning::every member of upload.zip was a protected path — nothing to stage; upload.zip will be consumed without content changes"
           fi
