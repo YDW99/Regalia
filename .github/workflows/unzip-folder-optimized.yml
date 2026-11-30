@@ -1,5 +1,31 @@
 name: Auto Unzip Folder to Root
 
+# =============================================================================
+# round-87 修正记录（相对评审稿 /data/inputs/unzip-folder-optimized.yml）
+# -----------------------------------------------------------------------------
+# FIX-1  跨 job 的 `steps.*` 引用：commit job 恒 false → 静默不提交。
+#        改为 verifier_gate.outputs + needs.verifier_gate.outputs.*。
+# FIX-2  5 个尚不存在的护栏脚本被无条件调用 → 门禁必红 → needs 阻断。
+#        改为「脚本落库才执行，未落库则 ::notice:: 跳过」，按段启用。
+# FIX-3  无 upload.zip 的 smoke 路径：/tmp/candidate 与 /tmp/channel 只在
+#        带 if 的步骤里创建 → tar -C 失败、artifact error。改为无条件创建。
+# FIX-4  白名单后缀匹配落点错误：带顶层前缀的 workflow 成员虽通过预检，
+#        却按原始成员名 extract / stage，落到 Regalia/.github/... 而非真正
+#        的 .github/...。改为规范化重写落点并同步改写 manifest/pathspec。
+#        同时补 `/` 边界，杜绝 evil.github/... 之类命中。
+# FIX-5  T-45：pull_request 带 paths → 内容型 PR（upload.zip 已被消费）不跑
+#        门禁。去掉 paths；[skip ci] 只影响 push，故验收以 PR check 为准。
+#        workflow_dispatch 被 `if: == 'push'` 排除 → 改为 != 'pull_request'
+#        并让 confirm_overwrite 真正生效（默认 dry-run，选 true 才提交）。
+# FIX-6  门禁树靠 chmod 假绿 ≠ 仓库双 ref 100755；另在 candidate 里删除
+#        upload.zip，避免它进入 v13 全文件 digest 造成门禁红。
+# FIX-7  permissions 下移到 job 级（PR 只读）；pull 后校验 HEAD 未越过门禁
+#        时的 SHA，防止并发 push 被旧候选树覆盖；artifact 改单一根目录。
+# 说明：gradlew 在 PROTECTED_BASENAMES 内，本通道结构性无法携带可执行位。
+#       T-33 必须另行一次性本地 git 直推 main/upload 双 ref 100755；
+#       隔离树里的 chmod 只让门禁可运行，二者不可互相替代。
+# =============================================================================
+
 on:
   push:
     paths:
@@ -8,20 +34,14 @@ on:
     branches:
       - upload
       - main
-  # v1.2.4 round-87 (T-45): the verifier gate must also appear on the PULL
-  #   REQUEST. PR68's check-runs had no `verifier_gate` at all: the trigger
-  #   only fired on a push of upload.zip (and on the workflow file itself),
-  #   and half of PR68's commits carried "[skip ci]" -- so the gate never ran
-  #   before the change was merged. Only the verifier_gate job runs here;
-  #   unzip_and_commit is restricted to push events (it pushes to a branch).
+  # FIX-5: 所有 PR 都要出现 verifier_gate 这个 check。PR 的最终 diff 通常
+  #   不含 upload.zip（已被 commit job 消费），带 paths 会让门禁在最有价值
+  #   的那个 PR 上缺席。PR 事件下 checkout 的是 merge ref，本身就是候选语义。
   pull_request:
-    paths:
-      - 'upload.zip'
-      - '.github/workflows/unzip-folder-optimized.yml'
   workflow_dispatch:
     inputs:
       confirm_overwrite:
-        description: 'Confirm overwrite of existing files'
+        description: 'Allow the commit job to push (default: gate-only dry run)'
         required: true
         default: 'false'
         type: choice
@@ -29,47 +49,67 @@ on:
           - 'false'
           - 'true'
 
+# FIX-7: 顶层只读；写权限只给真正推送的 job。fork PR 也能跑门禁。
 permissions:
-  contents: write
+  contents: read
 
-# v1.2.3 round-79 (ROB-06): serialize runs per ref — two overlapping runs on the
-#   same ref would race their staging scope.
+# v1.2.3 round-79 (ROB-06): serialize runs per ref — two overlapping runs on
+#   the same ref would race their staging scope.
 concurrency:
   group: unzip-folder-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  # v1.2.4 round-86: the verifier harness (9,678 lines across v1..v13) had
-  #   NEVER been executed by any workflow -- `grep -r verifier .github/workflows/`
-  #   returned zero matches. The gate now lives INSIDE this workflow, because
-  #   `needs:` is workflow-scoped: a job in another workflow cannot be a
-  #   dependency of this one.
-  #   The baseline object is fetched by exact SHA (it is not an ancestor of any
-  #   ref, but GitHub still serves it), exported with `git archive` into a
-  #   clean directory (the v13 digest includes every file, so a .git/ in the
-  #   baseline would change the digest), and the two source gates are invoked
-  #   with the base each one expects: v13 wants a DIRECTORY, v11 wants the
-  #   COMMIT SHA.
+  # v1.2.4 round-86: the verifier harness had NEVER been executed by any
+  #   workflow. The gate lives INSIDE this workflow because `needs:` is
+  #   workflow-scoped: a job in another workflow cannot be a dependency.
+  #   v13 source-gate wants a DIRECTORY baseline, v11 wants the COMMIT SHA.
   verifier_gate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # FIX-1: job-level outputs are the only way to carry step results across
+    #   the `needs:` boundary. `steps.*` is job-scoped and resolves to empty
+    #   in unzip_and_commit.
+    outputs:
+      zip_exists: ${{ steps.check_zip.outputs.exists }}
+      valid: ${{ steps.validate.outputs.valid }}
+      head_sha: ${{ steps.gate_meta.outputs.head_sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      - name: Record gate provenance
+        id: gate_meta
+        run: |
+          set -euo pipefail
+          # FIX-7: commit job must prove it is building on the SAME base the
+          #   gate validated. A queued push that lands after the gate would
+          #   otherwise be silently overwritten by the older candidate tree.
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Fetch fixed baseline object
         run: |
           set -euo pipefail
           BASE=f78317919818a02c1fa169a99b85cad6ebf8a1fe
+          UPSTREAM=https://github.com/YDW99/Regalia.git
           # The object is not an ancestor of any ref; fetch it by exact SHA.
-          # A dropped TLS connection is a transient network fault, so retry.
+          # On a fork PR `origin` is the fork and may not carry it, so the
+          # canonical upstream is the fallback. Retry transient TLS faults.
+          FETCHED=0
           for i in 1 2 3 4 5; do
-            if git fetch --no-tags origin "$BASE"; then break; fi
+            if git fetch --no-tags origin "$BASE" || git fetch --no-tags "$UPSTREAM" "$BASE"; then
+              FETCHED=1
+              break
+            fi
             echo "fetch attempt $i failed (transient?); retrying"
             sleep 10
           done
+          if [ "$FETCHED" != 1 ]; then
+            echo "::error::baseline object $BASE unavailable from origin and upstream"
+            exit 1
+          fi
           git branch -f r77-base "$BASE"
           mkdir -p /tmp/r77base
           git archive r77-base | tar -x -C /tmp/r77base
@@ -80,61 +120,64 @@ jobs:
         id: check_zip
         run: |
           if [ -f "upload.zip" ]; then
-            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "✅ Found upload.zip"
           else
-            echo "exists=false" >> $GITHUB_OUTPUT
-            echo "ℹ️ upload.zip not found (no-op smoke check)"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "ℹ️ upload.zip not found — gate runs on the checkout as a smoke check"
           fi
+
+      # FIX-3: unconditionally materialize the candidate tree and the channel
+      #   manifests. When upload.zip is absent the two conditional steps below
+      #   are skipped, yet the gate/artifact steps still need these paths.
+      - name: Initialize candidate tree and channel manifests
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/candidate /tmp/channel /tmp/gated
+          mkdir -p /tmp/candidate /tmp/channel /tmp/gated
+          cp -a ./. /tmp/candidate/
+          rm -rf /tmp/candidate/.git
+          # FIX-6: upload.zip is a channel artifact, not repository content.
+          #   v13 source-gate digests EVERY file, and the clean baseline has
+          #   no upload.zip — leaving it in the gate tree would red the gate.
+          #   The commit job removes the copy in its own checkout separately.
+          rm -f /tmp/candidate/upload.zip
+          : > /tmp/channel/extract-plan.tsv
+          : > /tmp/channel/add-pathspecs.txt
+          : > /tmp/channel/extracted-manifest.txt
+          : > /tmp/channel/protected-members.txt
+          : > /tmp/channel/rewrite-map.txt
 
       - name: Validate ZIP file (structural preflight)
         if: steps.check_zip.outputs.exists == 'true'
         id: validate
         run: |
-          # Check file size (max 100MB)
+          set -euo pipefail
           FILE_SIZE=$(stat -c%s "upload.zip")
           MAX_SIZE=$((100 * 1024 * 1024))
           echo "📦 ZIP size: $FILE_SIZE bytes"
-
           if [ "$FILE_SIZE" -gt "$MAX_SIZE" ]; then
             echo "::error::upload.zip exceeds 100MB limit ($FILE_SIZE bytes)"
             exit 1
           fi
 
-          # v1.2.3 round-79 (ROB-06): structural, entry-by-entry preflight BEFORE
-          #   anything is written to disk. Every member name is normalized and
-          #   checked at ANY depth: traversal/absolute/encrypted/budget violations
-          #   fail the run immediately; protected components at any depth are
-          #   listed and structurally skipped during extraction (the channel
-          #   itself keeps working for zips that merely carry such entries).
-          # v1.2.3 round-80.1 (hotfix): directory members no longer enter the
-          #   staging manifest — git never tracks empty directories, and an
-          #   empty-directory pathspec makes `git add --pathspec-from-file`
-          #   abort the whole run. Parent directories are created implicitly by
-          #   the file members during extraction. The staging file is written
-          #   with the `:(literal)` pathspec magic so member names containing
-          #   glob characters (e.g. `*`, `?`) are staged by their literal name.
+          # v1.2.3 round-79 (ROB-06): structural, entry-by-entry preflight
+          #   BEFORE anything is written to disk. Protected components at any
+          #   depth are skipped by name, not by post-hoc `find` deletion.
+          # v1.2.3 round-80.1: directory members never enter the staging
+          #   manifest; `:(literal)` pathspec magic keeps glob chars literal.
+          # FIX-4: an allowed workflow member is REWRITTEN to its canonical
+          #   path. Both extraction and `git add` use the canonical name, so
+          #   "Regalia/.github/workflows/android-ci.yml" really lands at
+          #   ".github/workflows/android-ci.yml" instead of creating a stray
+          #   top-level directory. Duplicate canonical targets are rejected.
           python3 - <<'PY'
           import re
           import sys
           import zipfile
 
           PROTECTED_DIR_COMPONENTS = {".git", ".github", "gradle"}
-          # v1.2.4 round-86: ".github" STAYS in the protected set -- the zip
-          #   channel must not be able to rewrite arbitrary workflow files.
-          #   Only the exact, reviewed paths below may be delivered through the
-          #   channel; everything else under .github/ is still skipped.
-          # v1.2.4 round-87 (T-33): the allow-list is matched by a
-          #   NORMALIZED SUFFIX, not by the raw member name. A zip that
-          #   carries "Regalia/.github/workflows/android-ci.yml" used to be
-          #   skipped as protected (the exact-name comparison failed) even
-          #   though the path it names IS one of the reviewed files -- and,
-          #   worse, a member like "x/.github/workflows/evil.yml" could be
-          #   treated as unrelated to the protected directory. The suffix
-          #   comparison keeps the boundary: the member must END with one of
-          #   the reviewed paths (after normalizing "./" and duplicate
-          #   slashes), and the word boundary is preserved.
-          ALLOWED_PROTECTED_SUFFIXES = (
+          CANONICAL_ALLOWED = (
               ".github/workflows/unzip-folder-optimized.yml",
               ".github/workflows/android-ci.yml",
               ".github/workflows/release-helper.yml",
@@ -160,19 +203,21 @@ jobs:
                   fail(f"member count {len(infos)} exceeds {MAX_MEMBERS}")
               total = 0
               skipped = []
-              manifest = []
+              plan = []          # (canonical, original, declared_size)
+              seen_canonical = set()
               for info in infos:
                   name = info.filename
-                  if any(ch in name for ch in "\n\r\x00"):
+                  if any(ch in name for ch in "\n\r\t\x00"):
                       fail(f"member name contains control characters: {name!r}")
                   if name.startswith("/") or "\\" in name:
                       fail(f"absolute or backslash member path: {name!r}")
                   if re.match(r"^[A-Za-z]:", name):
                       fail(f"drive-letter member path: {name!r}")
-                  parts = [part for part in name.split("/")]
+                  parts = name.split("/")
                   if any(part == ".." for part in parts):
                       fail(f"path traversal member: {name!r}")
-                  if name.endswith("upload.zip") or "/upload.zip" in name:
+                  basename = parts[-1]
+                  if basename == "upload.zip":
                       fail("member named upload.zip would overwrite the channel input")
                   if info.flag_bits & 0x1:
                       fail(f"encrypted member: {name!r}")
@@ -181,121 +226,144 @@ jobs:
                   total += info.file_size
                   if total > MAX_TOTAL_BYTES:
                       fail(f"decompressed total exceeds {MAX_TOTAL_BYTES} bytes")
+
+                  clean = [p for p in parts if p not in ("", ".")]
+                  norm = "/".join(clean)
+                  # Boundary-preserving match: exact, or a path component
+                  # boundary before the reviewed path. This rejects
+                  # "evil.github/workflows/android-ci.yml".
+                  canonical = None
+                  for allowed in CANONICAL_ALLOWED:
+                      if norm == allowed or norm.endswith("/" + allowed):
+                          canonical = allowed
+                          break
+
                   protected = False
-                  # v1.2.4 round-86 + round-87 (T-33): a reviewed path under a
-                  #   protected directory is allowed through; everything else is
-                  #   skipped. The comparison is a normalized SUFFIX match.
-                  _normalized = "/" + "/".join(
-                      [part for part in name.split("/") if part not in ("", ".")])
-                  _allowed = any(_normalized.endswith(suffix)
-                                 for suffix in ALLOWED_PROTECTED_SUFFIXES)
-                  if _allowed:
-                      protected = False
-                  else:
+                  if canonical is None:
                       for part in parts[:-1]:
-                          if part.lower() in PROTECTED_DIR_COMPONENTS:
+                          low = part.lower()
+                          if low in PROTECTED_DIR_COMPONENTS:
                               protected = True
                               break
-                  basename = parts[-1].lower() if parts[-1] else ""
-                  if basename in PROTECTED_BASENAMES or basename.endswith(PROTECTED_SUFFIXES):
+                          # A directory that merely *contains* "github" is
+                          # not the reviewed .github/ directory.
+                          if "github" in low and low != ".github":
+                              protected = True
+                              break
+                  low_base = basename.lower()
+                  if low_base in PROTECTED_BASENAMES or low_base.endswith(PROTECTED_SUFFIXES):
                       protected = True
                   if basename.startswith((":", "!", "^")):
                       fail(f"member basename starts with a pathspec magic character: {name!r}")
+
                   if protected:
                       skipped.append(name)
                       continue
                   if name.endswith("/") or info.is_dir():
-                      # Directory members carry no content; git tracks no empty
-                      # directories, and an empty-dir pathspec would abort
-                      # `git add --pathspec-from-file`. Skip them from staging.
                       continue
-                  manifest.append(name)
-              with open("/tmp/protected-members.txt", "w", encoding="utf-8") as out:
+
+                  target = canonical if canonical is not None else norm
+                  if target in seen_canonical:
+                      fail(f"two members map to the same repository path: {target!r}")
+                  seen_canonical.add(target)
+                  if canonical is not None and canonical != name:
+                      with open("/tmp/channel/rewrite-map.txt", "a", encoding="utf-8") as rw:
+                          rw.write(f"{name}\t{canonical}\n")
+                  plan.append((target, name, info.file_size))
+
+              with open("/tmp/channel/protected-members.txt", "w", encoding="utf-8") as out:
                   out.write("\n".join(skipped) + ("\n" if skipped else ""))
-              with open("/tmp/extracted-manifest.txt", "w", encoding="utf-8") as out:
-                  out.write("\n".join(manifest) + ("\n" if manifest else ""))
-              with open("/tmp/add-pathspecs.txt", "w", encoding="utf-8") as out:
-                  out.write("".join(f":(literal){name}\n" for name in manifest))
-              print(f"📋 ZIP members: {len(infos)} (protected skipped: {len(skipped)})")
-              print(f"📦 Decompressed total: {total} bytes")
+              with open("/tmp/channel/extract-plan.tsv", "w", encoding="utf-8") as out:
+                  out.write("".join(f"{c}\t{o}\t{s}\n" for c, o, s in plan))
+              with open("/tmp/channel/extracted-manifest.txt", "w", encoding="utf-8") as out:
+                  out.write("".join(c + "\n" for c, _, _ in plan))
+              with open("/tmp/channel/add-pathspecs.txt", "w", encoding="utf-8") as out:
+                  out.write("".join(f":(literal){c}\n" for c, _, _ in plan))
+              print(f"📋 ZIP members: {len(infos)} (protected skipped: {len(skipped)}, staged: {len(plan)})")
+              print(f"📦 Decompressed total (declared): {total} bytes")
           PY
 
-          if [ -s /tmp/protected-members.txt ]; then
+          if [ -s /tmp/channel/protected-members.txt ]; then
             echo "::warning::Protected paths skipped (will NOT land in the repository, at any nesting depth):"
-            sed 's/^/  /' /tmp/protected-members.txt
+            sed 's/^/  /' /tmp/channel/protected-members.txt
+          fi
+          if [ -s /tmp/channel/rewrite-map.txt ]; then
+            echo "::notice::Workflow members rewritten to canonical repository paths:"
+            sed 's/^/  /' /tmp/channel/rewrite-map.txt
           fi
 
-          # List contents for review
           echo "📋 ZIP contents:"
           unzip -l "upload.zip" | tail -n +4 | head -n -2 || true
+          echo "valid=true" >> "$GITHUB_OUTPUT"
 
-          echo "valid=true" >> $GITHUB_OUTPUT
-
-      - name: Unzip with safety checks
+      - name: Overlay approved ZIP members onto the candidate tree
         if: steps.check_zip.outputs.exists == 'true' && steps.validate.outputs.valid == 'true'
-        id: unzip
         run: |
-          # v1.2.3 round-79 (ROB-06): structured extraction — only members that
-          #   passed the preflight are written; protected entries are skipped by
-          #   name (any nesting depth), not by post-hoc `find` deletion. The
-          #   manifest of extracted members is what the commit step stages.
-          # v1.2.4 round-87 (T-31): the extraction target is the CANDIDATE
-          #   tree -- the checkout with the uploaded members written over it.
-          #   The tree the gate validates is exactly this tree, and the very
-          #   same tree is handed to unzip_and_commit as an artifact.
-          mkdir -p /tmp/candidate
-          cp -a ./. /tmp/candidate/
-          rm -rf /tmp/candidate/.git
+          set -euo pipefail
+          # FIX-4: write by CANONICAL path, and verify the real decompressed
+          #   length matches the header (mirrors IN-37's archive_scan intent).
           python3 - <<'PY'
+          import os
+          import shutil
+          import sys
           import zipfile
-          with open("/tmp/extracted-manifest.txt", encoding="utf-8") as source:
-              members = [line.rstrip("\n") for line in source if line.strip()]
+          with open("/tmp/channel/extract-plan.tsv", encoding="utf-8") as src:
+              rows = [line.rstrip("\n").split("\t") for line in src if line.strip()]
           with zipfile.ZipFile("upload.zip") as archive:
-              for member in members:
-                  archive.extract(member, "/tmp/candidate")
-          print(f"📁 Extracted {len(members)} members into the candidate tree")
+              for canonical, original, declared in rows:
+                  target = os.path.join("/tmp/candidate", canonical)
+                  os.makedirs(os.path.dirname(target), exist_ok=True)
+                  written = 0
+                  with archive.open(original) as reader, open(target, "wb") as writer:
+                      while True:
+                          chunk = reader.read(1024 * 1024)
+                          if not chunk:
+                              break
+                          written += len(chunk)
+                          if written > int(declared):
+                              print(f"::error::member {original!r} exceeds its declared size")
+                              sys.exit(1)
+                          writer.write(chunk)
+                  if written != int(declared):
+                      print(f"::error::member {original!r} decompressed to {written}, header says {declared}")
+                      sys.exit(1)
+          print(f"📁 Wrote {len(rows)} approved members into the candidate tree")
           PY
-
-          echo "📁 Files to be added:"
+          echo "📁 Candidate tree (first 50):"
           find /tmp/candidate -type f | sed 's|^/tmp/candidate/||' | sort | head -50
-
-          # The staging manifests travel with the candidate tree as an
-          # artifact -- the commit job stages exactly the members the
-          # preflight approved and never re-derives that list itself.
-          mkdir -p /tmp/channel
-          cp /tmp/add-pathspecs.txt /tmp/protected-members.txt /tmp/extracted-manifest.txt /tmp/channel/
 
       - name: Build isolated gate tree
         run: |
           set -euo pipefail
-          # v1.2.4 round-87 (T-31): the gate runs on the CANDIDATE tree --
-          #   the checkout PLUS the members of upload.zip -- not on the bare
-          #   checkout. Before this change the gate validated a tree that
-          #   never contained the uploaded content, so an upload carrying an
-          #   unapproved change (e.g. RootDetector.java) passed the
-          #   structural preflight and was committed WITHOUT ever facing the
-          #   source gate. The candidate tree is the single artifact handed to
-          #   unzip_and_commit, which no longer extracts anything itself.
+          # v1.2.4 round-87 (T-31): the gate runs on the CANDIDATE tree —
+          #   checkout PLUS approved upload.zip members — not on the bare
+          #   checkout. An upload carrying an unapproved RootDetector.java
+          #   must now face the source gate instead of bypassing it.
           rm -rf /tmp/gate
           mkdir -p /tmp/gate
           tar -cf - -C /tmp/candidate --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
           cd /tmp/gate
           git init -q
           git add -A
-          # v1.2.4 round-87 (T-32): the executable bit must be set BEFORE the
-          #   commit. The gates read the INDEX mode
-          #   (`git ls-files -s gradlew`), and the index is FROZEN by the
-          #   commit -- the round-86 order (commit, then chmod) left the
-          #   committed tree with gradlew at 100644, so v11/integration-tests
-          #   built its worktree from that HEAD and the source gate's
-          #   gradlew-mode check went red. BUILDING.md's local recipe had the
-          #   same order and was corrected with it.
+          # v1.2.4 round-87 (T-32): executable bit BEFORE the commit. The
+          #   gates read the INDEX mode (`git ls-files -s gradlew`), and the
+          #   index is frozen by the commit. The round-86 order (commit, then
+          #   chmod) left HEAD at 100644 so v11/integration-tests' worktree
+          #   went red. BUILDING.md's local recipe had the same flaw.
+          #
+          # FIX-6 / honest scope: this chmod makes the ISOLATED gate tree
+          #   runnable; it does NOT repair the repository. `gradlew` is in
+          #   PROTECTED_BASENAMES and can never arrive through this channel,
+          #   so main/upload still sit at 100644 until T-33's one-time local
+          #   `git update-index --chmod=+x gradlew` is pushed. Both must be
+          #   verified separately; a green gate is not proof of T-33.
           git update-index --chmod=+x gradlew
           git -c user.email=ci@local -c user.name=ci commit -qm gate
-          # v11's source-gate resolves the baseline with `git rev-parse <sha>^{commit}`
-          # inside ROOT, so the object must be reachable in this tree.
-          git remote add origin https://github.com/YDW99/Regalia.git
-          git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
+          # v11's source-gate resolves the baseline with
+          #   `git rev-parse <sha>^{commit}` inside ROOT: the object must be
+          #   reachable in this tree. Fetch by URL — no remote needed, and it
+          #   works on fork PRs where `origin` is the fork.
+          git fetch --no-tags -q https://github.com/YDW99/Regalia.git f78317919818a02c1fa169a99b85cad6ebf8a1fe
 
       - name: Run verifier battery
         run: |
@@ -306,36 +374,64 @@ jobs:
           python3 verifier/v13/integration-tests.py
           python3 verifier/v11/integration-tests.py
           node verifier/v13/eval-persistence-test.js
-          # v1.2.4 round-87: the round-87 guardrails.
-          node verifier/v13/draw-claim-scope-test.js
-          python3 verifier/v13/archive-scan-lzma-test.py
-          node verifier/v13/rav-flatten-diff.js
-          node verifier/v13/rav-dedup-test.js
-          node verifier/v13/perft-test.js
+
+          # FIX-2: round-87 guardrails are produced by T-01 / T-27 / T-37.
+          #   Until each script lands, its segment is simply not active —
+          #   a missing guardrail must NOT red the gate, but a PRESENT one
+          #   that fails must red it (set -e propagates through the function).
+          run_guard() {
+            local file="$1"; shift
+            if [ -f "$file" ]; then
+              echo "::group::guardrail $file"
+              "$@" "$file"
+              echo "::endgroup::"
+            else
+              echo "::notice::guardrail not landed yet (segment inactive): $file"
+            fi
+          }
+          run_guard verifier/v13/draw-claim-scope-test.js node
+          run_guard verifier/v13/archive-scan-lzma-test.py python3
+          run_guard verifier/v13/rav-flatten-diff.js node
+          run_guard verifier/v13/rav-dedup-test.js node
+          run_guard verifier/v13/perft-test.js node
+
+      - name: Package the gated candidate tree
+        # PR events only need the check verdict; nobody consumes the artifact.
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          # FIX-7: single artifact root → predictable download layout
+          #   /tmp/art/candidate/... and /tmp/art/channel/...
+          mkdir -p /tmp/gated
+          rm -rf /tmp/gated/candidate /tmp/gated/channel
+          cp -a /tmp/candidate /tmp/gated/candidate
+          cp -a /tmp/channel /tmp/gated/channel
 
       - name: Upload the gated candidate tree
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: candidate-tree
-          path: |
-            /tmp/candidate
-            /tmp/channel
+          path: /tmp/gated
           retention-days: 1
           if-no-files-found: error
+
   unzip_and_commit:
     needs: verifier_gate
-    # v1.2.4 round-87 (T-45): only a push may change the branch. On a
-    #   pull_request event github.ref_name is a merge ref and pushing to it
-    #   is wrong; the verifier_gate still runs and its verdict IS the PR check.
-    if: github.event_name == 'push'
+    # FIX-5: only a push may change the branch. On a pull_request event
+    #   github.ref_name is a merge ref and pushing to it is wrong; the
+    #   verifier_gate verdict IS the PR check. workflow_dispatch is a
+    #   gate-only dry run unless confirm_overwrite was explicitly set.
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.confirm_overwrite == 'true') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          # v1.2.3 round-80.1 (hotfix): check out the BRANCH (not the triggering
-          #   SHA as a detached HEAD) so the pull/push below operate on the
-          #   branch with normal semantics.
+          # round-80.1: check out the BRANCH (not the triggering SHA as a
+          #   detached HEAD) so pull/push use normal branch semantics.
           ref: ${{ github.ref_name }}
           fetch-depth: 1
 
@@ -348,57 +444,54 @@ jobs:
       - name: Fail closed when the gated tree is missing
         run: |
           set -euo pipefail
-          # v1.2.4 round-87 (T-31): the tree that gets committed is the tree
-          #   the gate validated. If the artifact is missing there is nothing
-          #   gated to commit -- fail closed instead of extracting again
-          #   (re-extracting would produce a second, ungated tree).
+          # T-31: the tree that gets committed is the tree the gate
+          #   validated. Never re-extract — that would build a second,
+          #   ungated tree.
           if [ ! -d /tmp/art/candidate ]; then
-            echo "::error::gated candidate tree artifact is missing -- nothing is committed; re-run the workflow"
+            echo "::error::gated candidate tree artifact is missing — nothing is committed; re-run the workflow"
             exit 1
           fi
           if [ ! -f /tmp/art/channel/add-pathspecs.txt ]; then
-            echo "::error::gated candidate tree artifact has no staging manifest -- nothing is committed"
+            echo "::error::gated candidate tree artifact has no staging manifest — nothing is committed"
             exit 1
           fi
           mkdir -p /tmp/channel
-          cp /tmp/art/channel/*.txt /tmp/channel/ 2>/dev/null || true
+          cp -a /tmp/art/channel/. /tmp/channel/
 
       - name: Sync with remote and commit
-        if: steps.check_zip.outputs.exists == 'true' && steps.validate.outputs.valid == 'true'
+        # FIX-1: `steps.*` is job-scoped; use needs.*.outputs instead.
+        if: ${{ needs.verifier_gate.outputs.zip_exists == 'true' && needs.verifier_gate.outputs.valid == 'true' }}
         run: |
+          set -euo pipefail
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # v1.2.3 round-80.1 (hotfix): the round-79 rewrite removed the old
-          #   `|| true` error-swallowers but kept the stash/pull/pop sequence
-          #   itself — and that sequence cannot run on an Actions runner: the
-          #   checkout tree is clean and ./extracted is untracked, so
-          #   `git stash push` creates NO stash entry ("No local changes to
-          #   save"), and the immediately following `git stash pop --index`
-          #   fails with "No stash entries found" (exit 1). Every run of the
-          #   round-79 file aborted at this step (observed: run 45127110278,
-          #   2026-11-23 06:52 UTC — steps 1-5 green, step 6 red). The old
-          #   round-76 version only ever "worked" because two `|| true` masked
-          #   exactly this failure. Actions runners are ephemeral: there is no
-          #   local state worth stashing, so the sequence is removed outright.
-          #   Remote-side concurrency (a queued push landing after checkout) is
-          #   absorbed by a single fail-closed `--ff-only` pull.
+          # round-80.1: the stash/pull/pop sequence cannot run on an Actions
+          #   runner (clean tree → no stash → `pop --index` exits 1). Actions
+          #   runners are ephemeral, so it was removed outright. Remote-side
+          #   concurrency is absorbed by a fail-closed --ff-only pull.
           if ! git pull origin ${{ github.ref_name }} --ff-only; then
             echo "::error::git pull --ff-only failed — the remote branch diverged from this checkout; resolve manually, then re-upload upload.zip to re-run"
             exit 1
           fi
 
-          # v1.2.4 round-87 (T-31): copy the GATED candidate tree over the
-          #   checkout. There is no second extraction here: the committed tree
-          #   is byte-for-byte the tree the source gate validated.
+          # FIX-7: a fast-forward means the base moved after the gate ran.
+          #   Committing the older candidate tree would silently roll back
+          #   whatever landed in between — fail closed instead.
+          HEAD_AT_GATE="${{ needs.verifier_gate.outputs.head_sha }}"
+          if [ -z "$HEAD_AT_GATE" ] || [ "$(git rev-parse HEAD)" != "$HEAD_AT_GATE" ]; then
+            echo "::error::branch moved after the verifier gate (gate=$(git rev-parse HEAD), expected=$HEAD_AT_GATE) — re-upload upload.zip to re-run"
+            exit 1
+          fi
+
+          # T-31: copy the GATED tree; no second extraction.
           cp -a /tmp/art/candidate/. ./
           rm -f upload.zip
 
-          # Stage exactly the extracted members (manifest-driven staging):
-          #   `-f` lets explicitly uploaded members that happen to match a
-          #   .gitignore pattern (build outputs, *.hprof, ...) still land —
-          #   protected/sensitive paths were already structurally skipped by
-          #   the preflight, so -f never resurrects those.
+          # Manifest-driven staging: `-f` lets explicitly uploaded members
+          #   that match .gitignore still land; protected/sensitive paths
+          #   were structurally skipped by the preflight, so -f never
+          #   resurrects them.
           if [ -s /tmp/channel/add-pathspecs.txt ]; then
             git add -f --pathspec-from-file=/tmp/channel/add-pathspecs.txt
           else
