@@ -31,31 +31,26 @@ from source_archive import protected_license_metadata
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_BASE_TREE_SHA256 = "be6778e492a799129fc4c36f603de80f7b69fda23749e6d33456f7f632e6a4c5"
-# v1.2.3 round-82 (CodeRabbit PR#60 Major): the protected license archive pin
-#   follows the CURRENT remote bytes (the A02 contract: "remains the current
-#   remote bytes"). The remote copy advanced again from f5dc2788... (the
-#   round-81 pin, matching the round-80/81 trees) to 88b9bc20... — the owner
-#   uploaded the new archive to the upload branch (commit 9afb87c), so the
-#   archive itself is authoritative and THIS PIN moves to it: keeping the
-#   old constant would fail the identity check on a clean checkout. Verified
-#   this round against the upload branch and the GitHub contents API
-#   (56,011 bytes, SHA-256 below). Older values kept for provenance
-#   (f5dc2788... round-80/81; d4bd3cd4... round-79).
-# v1.2.4 round-86: the protected license archive advanced again. The bundled
-#   NOTICE inside the archive was stale relative to the repository-root NOTICE
-#   (10,230 B vs 10,679 B): it was missing the "AtomicFileStore.java"
-#   attribution paragraph that the root NOTICE gained in v1.2.3 round-77, so
-#   the archive under-declared a source file that the distribution actually
-#   ships. The archive was therefore rebuilt from the repository-root license
-#   set — same 9 members, same order, same timestamps, same deflate stream for
-#   every member except NOTICE, and the ORIGINAL general-purpose flag bits
-#   (0x0806 / 0x0800) restored byte-exactly, so the only payload delta is the
-#   NOTICE member. The archive itself remains authoritative (A02 semantics);
-#   THIS PIN moves to the new bytes rather than rolling the archive back.
-#   Older values kept for provenance: 88b9bc20... (round-82 pin, 56,011 B;
-#   the owner's manual upload), f5dc2788... (round-80/81), d4bd3cd4...
-#   (round-79).
-EXPECTED_LICENSE_SHA256 = "e2ad32ab22e590ba582d288d5b39851cfd5e9f3f7af96d551fb93e26caa4cd1b"
+# A02: LICENSE&NOTICE.zip is MANUALLY maintained and is authoritative. When
+#   the owner updates it, THIS PIN follows the new bytes — never roll the
+#   archive back to satisfy the gate. v11/source-gate.py deliberately has no
+#   size/hash lock (bounded scan + CRC only); do not add one there.
+#
+# v1.2.4 round-87 (CodeRabbit PR#68 outside-diff Major): the archive was
+#   rebuilt again to add the AtomicFileStore.java attribution to the bundled
+#   NOTICE (10,230 -> 10,679 B). Measured on the PR68 head tree:
+#     56,536 B, SHA-256 6deebe3a..., 10 ZIP entries
+#     (9 file members + 1 directory entry), all flag bits 0x0800,
+#     compress types {0, 8}. The previous round's note claiming
+#     "0x0806 / 0x0800 restored byte-exactly" and "same 9 members" was
+#     inaccurate: 0x0806 belonged to the earlier main copy (88b9bc20...).
+#   The old pin e2ad32ab... (56,193 B) no longer matches ANY committed tree.
+#
+# Provenance only (never restore these bytes):
+#   e2ad32ab... 56,193 B  round-86 pin, superseded by a further manual update
+#   88b9bc20... 56,011 B  main @ a3446ea, pre-merge
+#   f5dc2788...           round-80/81   |   d4bd3cd4...  round-79
+EXPECTED_LICENSE_SHA256 = "6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1"
 checks = 0
 
 
@@ -370,10 +365,14 @@ def main() -> None:
     try:
         license_size, license_digest = protected_license_metadata(ROOT)
         license_ok = license_digest == EXPECTED_LICENSE_SHA256
-    except Exception:
+    except Exception as exc:
         license_size, license_digest, license_ok = 0, "unavailable", False
+        print(f"LICENSE_ARCHIVE_SCAN_ERROR {type(exc).__name__}: {exc}")
     check("current remote license archive bounded scan, CRC and identity", license_ok)
+    # Diagnostic for the NEXT manual archive update: print both values so the
+    #   owner updates EXPECTED_LICENSE_SHA256 instead of restoring old bytes.
     print(f"CURRENT_LICENSE bytes={license_size} sha256={license_digest}")
+    print(f"EXPECTED_LICENSE sha256={EXPECTED_LICENSE_SHA256}")
 
     mobsf = text("src/main/java/.mobsf")
     active = [line for line in mobsf.splitlines() if line.strip() and not line.lstrip().startswith("#")]
