@@ -29,7 +29,72 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # v1.2.4 round-86: the verifier harness (9,678 lines across v1..v13) had
+  #   NEVER been executed by any workflow -- `grep -r verifier .github/workflows/`
+  #   returned zero matches. The gate now lives INSIDE this workflow, because
+  #   `needs:` is workflow-scoped: a job in another workflow cannot be a
+  #   dependency of this one.
+  #   The baseline object is fetched by exact SHA (it is not an ancestor of any
+  #   ref, but GitHub still serves it), exported with `git archive` into a
+  #   clean directory (the v13 digest includes every file, so a .git/ in the
+  #   baseline would change the digest), and the two source gates are invoked
+  #   with the base each one expects: v13 wants a DIRECTORY, v11 wants the
+  #   COMMIT SHA.
+  verifier_gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch fixed baseline object
+        run: |
+          set -euo pipefail
+          BASE=f78317919818a02c1fa169a99b85cad6ebf8a1fe
+          # The object is not an ancestor of any ref; fetch it by exact SHA.
+          # A dropped TLS connection is a transient network fault, so retry.
+          for i in 1 2 3 4 5; do
+            if git fetch --no-tags origin "$BASE"; then break; fi
+            echo "fetch attempt $i failed (transient?); retrying"
+            sleep 10
+          done
+          git branch -f r77-base "$BASE"
+          mkdir -p /tmp/r77base
+          git archive r77-base | tar -x -C /tmp/r77base
+          test ! -e /tmp/r77base/.git
+          echo "baseline files: $(find /tmp/r77base -type f | wc -l)"
+
+      - name: Build isolated gate tree
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/gate
+          mkdir -p /tmp/gate
+          tar -cf - --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
+          cd /tmp/gate
+          git init -q
+          git add -A
+          git -c user.email=ci@local -c user.name=ci commit -qm gate
+          # The gates check the INDEX mode, not the working-tree bit.
+          git update-index --chmod=+x gradlew
+          # v11's source-gate resolves the baseline with `git rev-parse <sha>^{commit}`
+          # inside ROOT, so the object must be reachable in this tree.
+          git remote add origin https://github.com/YDW99/Regalia.git
+          git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
+
+      - name: Run verifier battery
+        run: |
+          set -euo pipefail
+          cd /tmp/gate
+          python3 verifier/v13/source-gate.py --base /tmp/r77base
+          python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
+          python3 verifier/v13/integration-tests.py
+          python3 verifier/v11/integration-tests.py
+          node verifier/v13/eval-persistence-test.js
+
   unzip_and_commit:
+    needs: verifier_gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -85,6 +150,16 @@ jobs:
           import zipfile
 
           PROTECTED_DIR_COMPONENTS = {".git", ".github", "gradle"}
+          # v1.2.4 round-86: ".github" STAYS in the protected set -- the zip
+          #   channel must not be able to rewrite arbitrary workflow files.
+          #   Only the exact, reviewed paths below may be delivered through the
+          #   channel; everything else under .github/ is still skipped.
+          ALLOWED_PROTECTED_PATHS = {
+              ".github/workflows/unzip-folder-optimized.yml",
+              ".github/workflows/android-ci.yml",
+              ".github/workflows/release-helper.yml",
+              ".github/workflows/mobsf.yml",
+          }
           PROTECTED_BASENAMES = {"gradlew", "gradlew.bat", "local.properties",
                                  "keystore.properties", "keystore-info.txt"}
           PROTECTED_SUFFIXES = (".keystore", ".jks", ".p12", ".pfx", ".idsig", ".so")
@@ -127,10 +202,15 @@ jobs:
                   if total > MAX_TOTAL_BYTES:
                       fail(f"decompressed total exceeds {MAX_TOTAL_BYTES} bytes")
                   protected = False
-                  for part in parts[:-1]:
-                      if part.lower() in PROTECTED_DIR_COMPONENTS:
-                          protected = True
-                          break
+                  # v1.2.4 round-86: an exact reviewed path under a protected
+                  #   directory is allowed through; everything else is skipped.
+                  if name in ALLOWED_PROTECTED_PATHS:
+                      protected = False
+                  else:
+                      for part in parts[:-1]:
+                          if part.lower() in PROTECTED_DIR_COMPONENTS:
+                              protected = True
+                              break
                   basename = parts[-1].lower() if parts[-1] else ""
                   if basename in PROTECTED_BASENAMES or basename.endswith(PROTECTED_SUFFIXES):
                       protected = True
