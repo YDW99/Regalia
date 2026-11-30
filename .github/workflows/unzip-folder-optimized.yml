@@ -111,7 +111,58 @@ name: Auto Unzip Folder to Root
 # #         有 ZIP 时保留修复（commit job 会把 100755 真正落库）。
 # #         gate 树里冗余的 chmod/update-index 一并删除，只留双断言。
 # # -----------------------------------------------------------------------------
-# 说明：gradlew 的 100755 现在由本 workflow 在提交时落库（FIX-16），但
+# -----------------------------------------------------------------------------
+# # -----------------------------------------------------------------------------
+# # CodeRabbit PR#68 复审 (2026-12-01 01:50, 3 actionable, all Major)
+# # FIX-31  Data Integrity: a ZIP member like src/main/jniLibs/README.txt passed
+# #         preflight (only .so / basenames were protected), entered the tar,
+# #         stage-sha256.tsv and add-pathspecs.txt, but the gate tree excluded
+# #         the WHOLE src/main/jniLibs directory. v13 source-gate's
+# #         "no engine or signing material tracked" check covers EVERY tracked
+# #         file under that prefix (not just .so), so it could never see the
+# #         file -- while the commit job still `git add -f` staged it.
+# #         Fix: refuse ALL members whose path contains the triplet
+# #         (src, main, jniLibs) at ANY depth (so a top-level folder prefix
+# #         cannot sneak one in), plus generated __pycache__ components.
+# # FIX-32  Defence in depth: the gate tree must contain EXACTLY the staged
+# #         members, byte-for-byte. Remove the jniLibs tar exclusion and assert
+# #         every add-pathspecs.txt path exists in /tmp/gate with the digest
+# #         recorded in stage-sha256.tsv. Any future --exclude / overlay drift
+# #         becomes a readable fail-closed instead of a silent bypass.
+# # FIX-33  Functional Correctness: unzip_and_commit's job-level `if` lacked
+# #         zip_exists/valid. On a no-zip push the verifier_gate passed, the
+# #         Upload step was skipped, but the job STILL started and the
+# #         Download step failed for a missing candidate-tree artifact. The
+# #         guard at the Sync step is too late. Add both outputs to the JOB
+# #         condition, keeping the existing event/confirm restrictions.
+# # -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+# CodeRabbit PR#68 复审 (2026-12-01 01:50, comment #2) 续 — FIX-34
+#   source-gate.py 现在自行读取「commit job 将要 git add -f」的精确清单
+#   （从冻结的 gated.tar 解出，行内 env 传入），并把 forbidden 检查的输入
+#   扩展为 gate index ∪ staged。门禁程序本身不再只自证清白：即使日后有人
+#   把 --exclude 改回来，v13 也会因 STAGED_NOT_IN_GATE_INDEX 而 fail-closed。
+#   jniLibs 判定改为任意深度 (src, main, jniLibs) 三元组，新增通用 .so 后缀，
+#   与 FIX-31 的 preflight 规则对齐。断言数与输出字符串保持不变。
+# -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+# GitHub Workflow 审查报告 (2026-12-01) + CodeRabbit PR#68 复审 (02:01)
+#   采纳：#1 (PR coverage 缺口) -> FIX-35
+#         #3 ("github" 子串过宽) -> FIX-36
+#         #7 (__pycache__ 仅查目录) -> FIX-37
+#         #4 (dispatch 从 tag 触发) -> FIX-38
+#   剔除误报 / 不实施：
+#     #2 "gradle 目录保护过宽" —— 误报。gradle-wrapper.properties 被 v11/v13
+#         逐字节钉到固定基线，jar 为二进制；放宽会让 zip 静默换工具链（PR#61
+#         即因此被拒）。保留保护，仅补注释说明契约。
+#     #5 "浅克隆 pull 诊断" —— 报告自述已 fail-closed 且现有 ::error:: 可读；
+#         属后续加固项，本轮不改以免扩大改动面。
+#     #6 是 #1 的衍生，修 #1 后自动覆盖（preflight 已拒绝 __pycache__ 成员）。
+#     #8/#9/#10 报告自评 OK / 可接受，无需改动。
+#   source-gate.py 另修 02:01 三条 Minor -> FIX-39/40/41（转义 $、输出方法、
+#     重复诊断 def）；release-helper.yml 两份文档均无新 actionable，本轮不改。
+# -----------------------------------------------------------------------------
+# gradlew 的 100755 现在由本 workflow 在提交时落库（FIX-16），但
 #       main 分支仍需单独同步；zip 通道仍不接收 gradlew 内容（受保护）。
 # =============================================================================
 
@@ -267,7 +318,8 @@ jobs:
             if [ "$ORIG_MODE" != "100755" ]; then
               echo "::error::smoke check failed: checkout gradlew index mode is ${ORIG_MODE:-MISSING}, expected 100755."
               echo "::error::A no-zip run must not repair the mode: PRs skip the commit job, so the real tree would stay ${ORIG_MODE:-missing}."
-              echo "::error::Fix gradlew to 100755 in the repository (T-33 local git push), or upload upload.zip so the commit path persists 100755."
+              echo "::error::Fix gradlew to 100755 in the repository (T-33 local git push, see fix-gradlew-mode.sh), or upload upload.zip once so FIX-16 persists 100755 through the commit path."
+              echo "::error::Do NOT chmod the candidate tree to bypass this check: that leaves the real repository at 100644 and hides the regression."
               exit 1
             fi
             echo "✅ smoke check: checkout gradlew index mode=$ORIG_MODE, left untouched (no repair)"
@@ -317,10 +369,22 @@ jobs:
           import sys
           import zipfile
 
+          # 审查报告 #2 是误报（已复核，保留保护，仅补注释）：
+          #   v11/source-gate.py 的 byte_files 与 v13 的 build_files 把
+          #   gradle/wrapper/gradle-wrapper.properties 逐字节钉到固定基线
+          #   f783179（gradle-8.11.1）；gradle-wrapper.jar 是二进制。允许 zip
+          #   通道改这个目录会静默破坏工具链契约（PR#61 正因此被拒）。
+          #   若将来确需升级 wrapper，应走「依赖升级轮」并同时更新门禁契约，
+          #   而不是放宽这里的保护。gradlew / gradlew.bat 另由 basename 保护。
           PROTECTED_DIR_COMPONENTS = {".git", ".github", "gradle"}
           # FIX-19: verifier/v11 and verifier/v13 hold the gate programs.
           #   They must be committed directly, never arrive in upload.zip.
           TRUSTED_VERIFIER_PREFIXES = ("verifier/v11/", "verifier/v13/")
+          # FIX-31: v13 source-gate forbids EVERY tracked file under
+          #   src/main/jniLibs/ (not only *.so). Refuse the whole directory
+          #   in preflight, at ANY nesting depth, case-insensitively.
+          PROTECTED_PATH_TRIPLES = (("src", "main", "jnilibs"),)
+          PROTECTED_SKIP_COMPONENTS = {"__pycache__", ".pytest_cache", ".gradle"}
           PROTECTED_BASENAMES = {"gradlew", "gradlew.bat", "local.properties",
                                  "keystore.properties", "keystore-info.txt"}
           PROTECTED_SUFFIXES = (".keystore", ".jks", ".p12", ".pfx", ".idsig", ".so")
@@ -391,6 +455,20 @@ jobs:
                   if target.startswith(TRUSTED_VERIFIER_PREFIXES):
                       skipped.append(name)
                       continue
+                  # FIX-31: the gate tree used to --exclude this directory,
+                  #   so anything staged here would be committed without ever
+                  #   facing v13's tracked-file prohibition. Refuse instead.
+                  low_clean = [p.lower() for p in clean]
+                  if any(tuple(low_clean[k:k + 3]) in PROTECTED_PATH_TRIPLES
+                         for k in range(max(0, len(low_clean) - 2))):
+                      skipped.append(name)
+                      continue
+                  # FIX-37 (审查报告 #7): check EVERY segment, not only the
+                  #   directory part, so a member that is itself a file named
+                  #   `__pycache__` / `.gradle` cannot be staged either.
+                  if any(p in PROTECTED_SKIP_COMPONENTS for p in low_clean):
+                      skipped.append(name)
+                      continue
                   if target_base.startswith((":", "!", "^")):
                       fail(f"target basename starts with a pathspec magic character: {target!r}")
                   if target_base in PROTECTED_BASENAMES or target_base.endswith(PROTECTED_SUFFIXES):
@@ -399,16 +477,23 @@ jobs:
 
                   # FIX-17: unconditional. Any .git/.github/gradle directory
                   #   component protects the member, with no allow-list.
-                  #   A directory that merely *contains* "github" is also
-                  #   refused, so "evil.github/workflows/x.yml" cannot sneak
-                  #   a workflow into the repository.
+                  #
+                  # FIX-36 (审查报告 #3): the old `"github" in low` rule also
+                  #   rejected ordinary names like `github-actions/` or
+                  #   `my-github-workflows/`. A path component ending in
+                  #   `.github` (e.g. `evil.github`) is kept as a narrow
+                  #   defence-in-depth guard, but GitHub only loads workflows
+                  #   from the repo-root `.github/workflows/`, which the
+                  #   EXACT `.github` component rule above already covers.
+                  #   Gradle wrapper protection is intentional -- see the
+                  #   note on PROTECTED_DIR_COMPONENTS (审查报告 #2, 误报).
                   protected = False
                   for part in parts[:-1]:
                       low = part.lower()
                       if low in PROTECTED_DIR_COMPONENTS:
                           protected = True
                           break
-                      if "github" in low and low != ".github":
+                      if low.endswith(".github") and low != ".github":
                           protected = True
                           break
                   if protected:
@@ -491,7 +576,14 @@ jobs:
         # FIX-19: packaging runs BEFORE any verifier program. The tar is
         #   the final artifact; immediately afterwards everything it was
         #   built from is frozen, so a verifier cannot mutate the tree.
-        if: github.event_name != 'pull_request' && steps.check_zip.outputs.exists == 'true'
+        # FIX-35 (审查报告 #1): build the SAME gated.tar on pull_request too.
+        #   Package used to be event-gated, so on a PR carrying upload.zip the
+        #   tar was absent: GATE_COVERAGE exited via its "no-zip path" and the
+        #   battery had no manifest to feed REGALIA_STAGE_MANIFEST. The PR gate
+        #   then stopped rehearsing the exact staged byte set. Only the Upload
+        #   and commit steps stay event-gated; producing the tar locally is
+        #   read-only and cannot push anything.
+        if: steps.check_zip.outputs.exists == 'true' && steps.validate.outputs.valid == 'true'
         run: |
           set -euo pipefail
           # FIX-13: ONE plain-named tar, never a directory tree. The tar's
@@ -559,9 +651,77 @@ jobs:
           #   must now face the source gate instead of bypassing it.
           rm -rf /tmp/gate
           mkdir -p /tmp/gate
-          tar -cf - -C /tmp/frozen/candidate --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
+          # FIX-32: do NOT exclude src/main/jniLibs any more. If a member of
+          #   that directory ever reached the candidate tree, v13's
+          #   "no engine or signing material tracked" check MUST see it.
+          #   FIX-31 already refuses such ZIP members at preflight.
+          tar -cf - -C /tmp/frozen/candidate --exclude=.git --exclude=__pycache__ . | tar -xf - -C /tmp/gate
           chmod -R u+w /tmp/gate
           cd /tmp/gate
+          # FIX-32: the gate must validate EXACTLY the set of paths that the
+          #   commit job will `git add -f`. A path excluded from the gate
+          #   tree (any --exclude drift, any future overlay mismatch) would
+          #   otherwise be committed unverified. Fail closed, with a readable
+          #   diagnostic, instead of silently bypassing the source gate.
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import sys
+          import tarfile
+
+          # FIX-32 / FIX-32b: read the staging manifests from the FINAL
+          #   artifact (gated.tar), exactly the bytes the commit job will
+          #   restore. /tmp/frozen/channel is only a copy of the pre-package
+          #   channel dir and does NOT contain stage-sha256.tsv (that file is
+          #   written into /tmp/bundle/channel and then tarred).
+          bundle = "/tmp/frozen/gated.tar"
+          root = "/tmp/gate"
+
+          if not os.path.isfile(bundle):
+              # No ZIP (smoke / read-only dispatch / PR): nothing is staged,
+              #   and FIX-33 skips the whole commit job.
+              print("GATE_COVERAGE OK: 0 staged members (no-zip path)")
+              sys.exit(0)
+
+          with tarfile.open(bundle) as tf:
+              names = set(tf.getnames())
+              if "channel/add-pathspecs.txt" not in names:
+                  sys.exit("::error::gated.tar has no channel/add-pathspecs.txt")
+              raw = [line for line in
+                     tf.extractfile("channel/add-pathspecs.txt")
+                       .read().decode("utf-8").splitlines() if line.strip()]
+              digests = {}
+              if "channel/stage-sha256.tsv" in names:
+                  for line in (tf.extractfile("channel/stage-sha256.tsv")
+                               .read().decode("utf-8").splitlines()):
+                      if line.strip():
+                          digest, rel = line.split("\t", 1)
+                          digests[rel] = digest
+
+          if any(not line.startswith(":(literal)") for line in raw):
+              sys.exit("::error::add-pathspecs.txt has an unexpected pathspec format")
+          paths = [line[len(":(literal)"):] for line in raw]
+
+          if not paths:
+              print("GATE_COVERAGE OK: 0 staged members")
+          else:
+              if not digests:
+                  sys.exit("::error::staged members exist but stage-sha256.tsv "
+                           "is missing from gated.tar")
+              problems = []
+              for rel in paths:
+                  full = os.path.join(root, rel)
+                  if not os.path.isfile(full):
+                      problems.append(rel + " absent from gate tree (excluded by tar?)")
+                      continue
+                  got = hashlib.sha256(open(full, "rb").read()).hexdigest()
+                  if digests.get(rel) != got:
+                      problems.append(rel + " digest mismatch / not in stage manifest")
+              if problems:
+                  sys.exit("::error::gate tree does not cover staged members: "
+                           + "; ".join(problems))
+              print(f"GATE_COVERAGE OK: {len(paths)} staged members verified byte-for-byte")
+          PY
           # FIX-19: replace the EXECUTABLE gate programs with the trusted
           #   snapshot taken BEFORE the zip overlay. Business sources in
           #   the gate tree remain the checked DATA.
@@ -619,7 +779,32 @@ jobs:
           #   archive directory so every consumer uses one fixed baseline.
           export REGALIA_R77_BASE=/tmp/r77base
           cd /tmp/gate
-          python3 verifier/v13/source-gate.py --base "$REGALIA_R77_BASE"
+          # FIX-34: give the gate program the EXACT staged path set from the frozen
+          #   gated.tar (the SAME manifest the commit job restores). This makes the
+          #   v13 forbidden-material check independent of the workflow's own
+          #   GATE_COVERAGE assertion: even a future --exclude drift cannot blind it.
+          #   FIX-35: Package now also runs on pull_request, so this tar
+          #   (and therefore GATE_COVERAGE + the staged union) is present
+          #   on PR gates too -- the PR check rehearses the exact bytes
+          #   that a push would commit.
+          #   The env var is LINE-SCOPED on purpose: v13/integration-tests.py runs
+          #   source-gate.py in its OWN temporary worktree, which legitimately has no
+          #   staged members, so it must NOT inherit this variable.
+          STAGE_MANIFEST=""
+          if [ -f /tmp/frozen/gated.tar ]; then
+            if [ -d /tmp/stage-manifest ]; then chmod -R u+w /tmp/stage-manifest; fi
+            rm -rf /tmp/stage-manifest
+            mkdir -p /tmp/stage-manifest
+            tar -xf /tmp/frozen/gated.tar -C /tmp/stage-manifest channel/add-pathspecs.txt
+            if [ -s /tmp/stage-manifest/channel/add-pathspecs.txt ]; then
+              STAGE_MANIFEST=/tmp/stage-manifest/channel/add-pathspecs.txt
+            fi
+          fi
+          if [ -n "$STAGE_MANIFEST" ]; then
+            REGALIA_STAGE_MANIFEST="$STAGE_MANIFEST" python3 verifier/v13/source-gate.py --base "$REGALIA_R77_BASE"
+          else
+            python3 verifier/v13/source-gate.py --base "$REGALIA_R77_BASE"
+          fi
           python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
           python3 verifier/v13/integration-tests.py
           python3 verifier/v11/integration-tests.py
@@ -662,7 +847,18 @@ jobs:
     #   github.ref_name is a merge ref and pushing to it is wrong; the
     #   verifier_gate verdict IS the PR check. workflow_dispatch is a
     #   gate-only dry run unless confirm_overwrite was explicitly set.
-    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.confirm_overwrite == 'true') }}
+    # FIX-33: a no-zip push used to start this job even though the Upload
+    #   step was skipped; the Download step then failed on a missing
+    #   candidate-tree artifact. The Sync-step guard was too late. Gate the
+    #   WHOLE job on a present, valid ZIP, keeping the event/confirm rules.
+    if: >-
+      ${{
+        (github.event_name == 'push' ||
+          (github.event_name == 'workflow_dispatch' && inputs.confirm_overwrite == 'true')) &&
+        github.ref_type == 'branch' &&
+        needs.verifier_gate.outputs.zip_exists == 'true' &&
+        needs.verifier_gate.outputs.valid == 'true'
+      }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
