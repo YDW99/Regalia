@@ -1,11 +1,45 @@
 name: Release Helper
 
+# =============================================================================
+# round-87 完善记录（相对 PR68 head 4ada306 的 .github/workflows/release-helper.yml）
+# -----------------------------------------------------------------------------
+# CR-087-A  CodeRabbit IN-29 (Minor, :92)：hasWord 只匹配裸词形，
+#           "docs: update manual" / "fixed: crash" / "fixes: ..." 落入 Other。
+#           补完整词形表，保留 a-z0-9 边界，确保 "fixture" / "prefix" 不会
+#           重新误判为 Bug Fixes。正则预编译，去掉多余的 toLowerCase。
+# CR-087-B  CodeRabbit IN-30 (Minor, :154)：bodyIsOurs 仅 startsWith(marker)。
+#           维护者保留 marker 头但编辑正文（或追加几行）时，published 二次
+#           触发照样覆盖。改为把「本次生成正文」的 SHA-256 埋进 marker，
+#           运行时比对正文实际哈希；只有字节未变才允许重写。
+# CR-087-C  注释失真：旧注释宣称 "is exactly the previously generated notes"，
+#           实现却只是 startsWith。重写为与哈希契约一致的说明；v1 旧标记
+#           （无哈希）保守视为未知/人工，不自动迁移、不覆盖。
+# CR-087-D  findIndex 返回 -1 时 releases[0] 会把当前 release 自己当成
+#           previous，造成 compareCommits(tag...tag) 空对比。补兜底。
+# CR-087-E  created 事件里 tag 可能尚未就绪，compareCommits 会 404 让整个
+#           job 崩。失败时兜底到 listCommits；真·零 commit 仍保持空列表。
+# CR-087-F  created + published 会并发起两个 run 写同一个 body。按 release.id
+#           串行化，避免与哈希判定交错。
+# CR-087-G  资产校验只认小写 ".apk" 且只列 APK。补大小写不敏感与完整清单；
+#           仍保持 warning（本 workflow 不构建/不上传 APK，发布链真值以
+#           round87 段 5 的 APK 六连验为准），不擅自改成 fail-closed。
+# 未改：github-script@v7 / checkout@v4 / 触发 types（§7.3 依赖锁定）；
+#       versionCode、引擎、归档、证书均不在本文件职责内。
+# =============================================================================
+
 on:
   release:
     types: [created, published]
 
 permissions:
   contents: write
+
+# CR-087-F: one release can fire `created` and `published` back to back.
+#   Serialize them so the second run reads the body the first one actually
+#   wrote. `cancel-in-progress: false` — never drop a release event.
+concurrency:
+  group: release-helper-${{ github.event.release.id }}
+  cancel-in-progress: false
 
 jobs:
   generate-release-notes:
@@ -24,34 +58,62 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
+            const crypto = require('crypto');
+            const sha256 = (value) =>
+              crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+            const normalize = (value) => (value || '').replace(/\r\n/g, '\n');
+
             const { data: release } = await github.rest.repos.getRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
               release_id: context.payload.release.id,
             });
 
-            // Get the previous release for comparison
             const { data: releases } = await github.rest.repos.listReleases({
               owner: context.repo.owner,
               repo: context.repo.repo,
               per_page: 10,
             });
 
+            // CR-087-D: a freshly created release may not be in the first
+            //   page yet. Without this guard findIndex() returns -1 and
+            //   releases[0] is used as "previous" -- which can be the current
+            //   release itself, producing an empty tag...tag comparison.
             const currentIndex = releases.findIndex(r => r.id === release.id);
-            const previousRelease = releases[currentIndex + 1]; // Next in list is older
+            let previousRelease = null;
+            if (currentIndex >= 0) {
+              previousRelease = releases[currentIndex + 1] || null;
+            } else {
+              previousRelease = releases
+                .filter(r => r.id !== release.id &&
+                  Date.parse(r.created_at) <= Date.parse(release.created_at))
+                .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] || null;
+            }
 
             let commitsData = [];
+            let compareFailed = false;
             if (previousRelease) {
-              // Get commits between previous and current release
-              const { data: comparison } = await github.rest.repos.compareCommits({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                base: previousRelease.tag_name,
-                head: release.tag_name,
-              });
-              commitsData = comparison.commits;
-            } else {
-              // First release - get last 30 commits
+              try {
+                // CR-087-E: on `created` the tag may not resolve yet.
+                const { data: comparison } = await github.rest.repos.compareCommits({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  base: previousRelease.tag_name,
+                  head: release.tag_name,
+                });
+                commitsData = comparison.commits || [];
+              } catch (err) {
+                compareFailed = true;
+                console.log(
+                  `::warning::compareCommits(${previousRelease.tag_name}...${release.tag_name}) ` +
+                  `failed (${err.message}); falling back to recent commits`);
+              }
+            }
+
+            // Only fall back when there was NO baseline or the comparison
+            //   genuinely failed -- a legitimate zero-commit range must stay
+            //   empty rather than pulling in unrelated history.
+            if (!previousRelease || compareFailed) {
               const { data: commits } = await github.rest.repos.listCommits({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -61,7 +123,6 @@ jobs:
               commitsData = commits.map(c => ({ ...c, commit: c.commit }));
             }
 
-            // Categorize commits
             const categories = {
               'Features': [],
               'Bug Fixes': [],
@@ -71,141 +132,107 @@ jobs:
               'Other': [],
             };
 
-            // v1.2.4 round-87 (T-34, IN-29): the WORD-BOUNDARY match is
-            //   correct, but a boundary also means the DERIVED forms are no
-            //   longer covered by their stem: "fixes" does not match "fix",
-            //   "fixed" does not match "fix", "docs" does not match "doc" and
-            //   "added" does not match "add" — those commits used to be
-            //   classified under "Other" once the boundary check landed.
-            //   The explicit forms are added here; the boundary check stays
-            //   (that is what keeps "prefix" and "fixture" out of Bug Fixes).
-            const featurePatterns = ['feat', 'feature', 'add', 'added', 'implement', 'new'];
-            const fixPatterns = ['fix', 'fixes', 'fixed', 'bug', 'bugs', 'repair', 'correct', 'resolve'];
-            const improvePatterns = ['improve', 'enhance', 'optimize', 'refactor', 'perf', 'performance'];
-            const docPatterns = ['doc', 'docs', 'readme', 'comment', 'wiki'];
-            const buildPatterns = ['build', 'ci', 'gradle', 'workflow', 'dependabot'];
+            // CR-087-A: explicit inflections. The N-1 word-boundary fix
+            //   stopped "fixture"/"prefix" false positives but also dropped
+            //   "docs:", "fixed:", "fixes:", "added:" from their buckets.
+            //   Every form is still anchored on non-alphanumeric boundaries,
+            //   so substring matches remain impossible. Compiled once.
+            const CATEGORY_FORMS = [
+              ['Features', ['feat', 'feats', 'feature', 'features', 'add', 'adds',
+                            'added', 'implement', 'implements', 'implemented', 'new']],
+              ['Bug Fixes', ['fix', 'fixes', 'fixed', 'bug', 'bugs', 'repair',
+                             'repairs', 'repaired', 'correct', 'corrects',
+                             'corrected', 'resolve', 'resolves', 'resolved']],
+              ['Improvements', ['improve', 'improves', 'improved', 'enhance',
+                                'enhances', 'enhanced', 'optimize', 'optimizes',
+                                'optimized', 'refactor', 'refactors', 'refactored',
+                                'perf', 'performance']],
+              ['Documentation', ['doc', 'docs', 'readme', 'comment', 'comments',
+                                 'wiki', 'documentation']],
+              ['Build / CI', ['build', 'builds', 'ci', 'gradle', 'workflow',
+                              'workflows', 'dependabot']],
+            ];
+            const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const matchers = CATEGORY_FORMS.map(([category, forms]) => [
+              category,
+              new RegExp('(^|[^a-z0-9])(?:' + forms.map(escapeRegExp).join('|') +
+                        ')([^a-z0-9]|$)', 'i'),
+            ]);
 
             for (const item of commitsData) {
-              const message = item.commit.message.split('\n')[0].toLowerCase();
+              const subject = item.commit.message.split('\n')[0];
               const sha = item.sha.substring(0, 7);
               const author = item.author?.login || item.commit.author?.name || 'unknown';
-              const line = `- ${item.commit.message.split('\n')[0]} (@${author}) \`${sha}\``;
+              const line = `- ${subject} (@${author}) \`${sha}\``;
 
-              // v1.2.4 round-86 (N-1): the keyword test was a bare
-              //   `message.includes(p)`, which matches INSIDE words: a commit
-              //   titled "refactor prefix handling" contains "fix" (pre-FIX) and
-              //   was filed under "Bug Fixes"; "fixture" likewise. The match is
-              //   now on WORD BOUNDARIES and case-insensitive ("Fix:" /
-              //   "FIX:" must still count).
-              const hasWord = (kw) => new RegExp('(^|[^a-z0-9])' + kw + '([^a-z0-9]|$)', 'i').test(message);
-              if (featurePatterns.some(hasWord)) {
-                categories['Features'].push(line);
-              } else if (fixPatterns.some(hasWord)) {
-                categories['Bug Fixes'].push(line);
-              } else if (improvePatterns.some(hasWord)) {
-                categories['Improvements'].push(line);
-              } else if (docPatterns.some(hasWord)) {
-                categories['Documentation'].push(line);
-              } else if (buildPatterns.some(hasWord)) {
-                categories['Build / CI'].push(line);
-              } else {
-                categories['Other'].push(line);
+              let bucket = 'Other';
+              for (const [category, re] of matchers) {
+                if (re.test(subject)) { bucket = category; break; }
               }
+              categories[bucket].push(line);
             }
 
-            // Build release notes
             let notes = `## What's New in ${release.tag_name}\n\n`;
-
             if (previousRelease) {
               notes += `**Full Changelog**: https://github.com/${context.repo.owner}/${context.repo.repo}/compare/${previousRelease.tag_name}...${release.tag_name}\n\n`;
             }
 
-            // Add contributor list
             const contributors = [...new Set(commitsData.map(c => c.author?.login).filter(Boolean))];
             if (contributors.length > 0) {
               notes += `### Contributors\n`;
-              for (const contributor of contributors) {
-                notes += `- @${contributor}\n`;
-              }
+              for (const contributor of contributors) notes += `- @${contributor}\n`;
               notes += `\n`;
             }
 
-            // Add categorized changes
             for (const [category, items] of Object.entries(categories)) {
               if (items.length > 0) {
                 notes += `### ${category}\n`;
-                for (const item of items) {
-                  notes += `${item}\n`;
-                }
+                for (const item of items) notes += `${item}\n`;
                 notes += `\n`;
               }
             }
 
-            // Add installation note
             notes += `---\n\n`;
             notes += `### Installation\n`;
             notes += `Download the APK from the assets below and install it on your Android device.\n`;
             notes += `Note: This app bundles the official prebuilt Stockfish 19 engine binary (arm64-universal build) (\`libstockfish.so\`, downloaded from the official Stockfish release into \`src/main/jniLibs/\`); the NDK is only used to build the \`libengine_bridge.so\` JNI shim from \`engine_jni.cpp\`.\n\n`;
             notes += `> ⚠️ **Note**: If you encounter any issues, please [report them here](https://github.com/${context.repo.owner}/${context.repo.repo}/issues).\n`;
 
-            // v1.2.4 round-86 (N-1): the notes were written UNCONDITIONALLY.
-            //   The trigger is "created, published", so a maintainer who
-            //   wrote the body by hand and then published the release had
-            //   that text replaced by the generated summary -- silently and
-            //   irreversibly (the draft is gone). The generated notes now
-            //   carry a marker; the body is only written when it is EMPTY or
-            //   is exactly the previously generated notes (i.e. still ours).
-            //   A body a human has touched is left alone, and the job says so.
-            // v1.2.4 round-87 (T-35, IN-30): the round-86 protection only
-            //   asked whether the body STARTED with our marker. A maintainer
-            //   who EDITED the generated notes kept the marker at the top, so
-            //   the next run overwrote their edit -- the manual text was
-            //   silently lost again. The body now carries a DIGEST of the
-            //   generated notes; the next run recomputes the digest of the
-            //   notes that are actually in the body and regenerates only when
-            //   it still matches, i.e. only when the body is untouched.
-            const crypto = require('crypto');
-            const AUTO_MARKER = '<!-- AUTO-RELEASE-NOTES:v2 -->';
-            const DIGEST_LINE_PREFIX = '<!-- AUTO-RELEASE-NOTES-DIGEST:';
-            // The digest is taken over the TRAILING-WHITESPACE-NORMALIZED
-            // notes, so a platform that trims the stored body still matches.
-            const normalizeNotes = (text) => text.replace(/\s+$/, '');
-            const digestOf = (text) =>
-              crypto.createHash('sha256').update(normalizeNotes(text), 'utf8').digest('hex');
-            const buildBody = (text) =>
-              AUTO_MARKER + '\n' + DIGEST_LINE_PREFIX + digestOf(text) + ' -->\n\n' + text;
-            // True when the body still carries exactly the notes we generated
-            // (the digest in the body matches the notes below it).
-            const bodyIsUnmodified = (body) => {
-              if (!body.startsWith(AUTO_MARKER)) {
-                // A v1 body (marker only, no digest) is ours by the legacy
-                // rule -- it is regenerated once and upgraded to v2.
-                return body.startsWith('<!-- AUTO-RELEASE-NOTES:v1 -->');
-              }
-              const match = body.match(/<!-- AUTO-RELEASE-NOTES-DIGEST:([0-9a-f]{64}) -->/);
-              if (!match) return false;
-              const notesStart = body.indexOf('-->', body.indexOf(DIGEST_LINE_PREFIX)) + 3;
-              const notes = body.slice(notesStart).replace(/^\n\n/, '');
-              return digestOf(notes) === match[1];
-            };
-            const existingBody = release.body || '';
-            const bodyIsEmpty = existingBody.trim().length === 0;
-            // NOT trimmed: the digest covers the exact notes text.
-            const bodyIsOurs = bodyIsUnmodified(existingBody);
+            // CR-087-B / C: the body we write carries a digest of the notes
+            //   it contains. On the next run (e.g. `published`) we recompute
+            //   that digest from the ACTUAL body. A maintainer who kept the
+            //   marker but edited or appended anything changes the digest,
+            //   so the generated summary is NOT written over their text.
+            //   A v1 legacy marker has no digest -> treated as unknown/human
+            //   and deliberately left alone (no silent migration, no overwrite).
+            //   We deliberately do NOT trim: any byte change, including a
+            //   trailing blank line, must block the rewrite.
+            const GENERATED = normalize(notes).replace(/\n+$/, '');
+            const NOTES_SHA = sha256(GENERATED);
+            const AUTO_MARKER = `<!-- AUTO-RELEASE-NOTES:v2 sha256=${NOTES_SHA} -->`;
+            const desiredBody = AUTO_MARKER + '\n\n' + GENERATED;
+            const MARKER_RE = /^<!-- AUTO-RELEASE-NOTES:v2 sha256=([0-9a-f]{64}) -->\n\n([\s\S]*)$/;
 
-            if (bodyIsEmpty || bodyIsOurs) {
+            const existingBody = normalize(release.body);
+            const bodyIsEmpty = existingBody.trim().length === 0;
+            const match = MARKER_RE.exec(existingBody);
+            const bodyIsUntouchedOurs = !!match && match[1] === sha256(match[2]);
+
+            if (bodyIsEmpty || bodyIsUntouchedOurs) {
               await github.rest.repos.updateRelease({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 release_id: release.id,
-                body: buildBody(notes),
+                body: desiredBody,
               });
-              console.log(`Release notes updated for ${release.tag_name}`);
+              console.log(`Release notes updated for ${release.tag_name} (sha256=${NOTES_SHA})`);
             } else {
+              const why = match
+                ? 'the auto-generated body was edited after it was written'
+                : 'the body is neither empty nor a digest-bearing auto body';
               console.log(
-                `::notice::Release body for ${release.tag_name} was written by someone else ` +
-                `(not empty, and its content digest does not match the generated notes) ` +
-                `-- keeping it untouched. The generated summary was NOT written.`);
+                `::notice::Release body for ${release.tag_name} kept untouched: ${why}. ` +
+                `The generated summary was NOT written.`);
             }
 
   verify-release-assets:
@@ -227,7 +254,13 @@ jobs:
             });
 
             const assets = release.assets || [];
-            const apkAssets = assets.filter(a => a.name.endsWith('.apk'));
+            // CR-087-G: case-insensitive suffix, and report the complete
+            //   asset list so a missing checksum / signature block is visible.
+            //   This job stays advisory on purpose: the workflow neither
+            //   builds nor uploads an APK. The authoritative APK six-point
+            //   check happens in the round-87 release step. Do not turn this
+            //   into a hard failure without that pipeline in place.
+            const apkAssets = assets.filter(a => /\.apk$/i.test(a.name));
 
             if (apkAssets.length === 0) {
               console.log('::warning::No APK assets found in this release.');
@@ -240,7 +273,9 @@ jobs:
               }
             }
 
-            // List all assets
             if (assets.length > 0) {
               console.log(`\nTotal assets: ${assets.length}`);
+              for (const asset of assets) {
+                console.log(`  - ${asset.name} (${asset.size} bytes)`);
+              }
             }

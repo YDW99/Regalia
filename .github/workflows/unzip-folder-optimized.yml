@@ -14,13 +14,30 @@ name: Auto Unzip Folder to Root
 #        的 .github/...。改为规范化重写落点并同步改写 manifest/pathspec。
 #        同时补 `/` 边界，杜绝 evil.github/... 之类命中。
 # FIX-5  T-45：pull_request 带 paths → 内容型 PR（upload.zip 已被消费）不跑
-#        门禁。去掉 paths；[skip ci] 只影响 push，故验收以 PR check 为准。
+#        门禁。去掉 paths；验收以「PR check-runs 出现 verifier_gate 且绿」为准。
 #        workflow_dispatch 被 `if: == 'push'` 排除 → 改为 != 'pull_request'
 #        并让 confirm_overwrite 真正生效（默认 dry-run，选 true 才提交）。
+#        FIX-11 已移除自动提交的 [skip ci]，push/PR 两类 check 都不再被抑制。
 # FIX-6  门禁树靠 chmod 假绿 ≠ 仓库双 ref 100755；另在 candidate 里删除
 #        upload.zip，避免它进入 v13 全文件 digest 造成门禁红。
 # FIX-7  permissions 下移到 job 级（PR 只读）；pull 后校验 HEAD 未越过门禁
 #        时的 SHA，防止并发 push 被旧候选树覆盖；artifact 改单一根目录。
+# -----------------------------------------------------------------------------
+# CodeRabbit PR#68 复审（2026-11-30 23:19，3 actionable + 2 outside-diff）
+# FIX-8  CR-087-01 Major：`gradlew/.` 规范化成 `gradlew`，但保护检查用的是
+#        原始末段 "."，受保护文件进入覆盖计划。改为按最终 target 取 basename，
+#        并把尾随 "." / 空段一并视为目录成员。
+# FIX-9  CR-087-02 Major：`set -o pipefail` 下 `sort | head -50` 会 SIGPIPE(141)
+#        使合法 ZIP 在门禁前失败。预览改为读完整输入（sed / awk）。
+# FIX-10 CR-087-03 Major：v13/integration-tests.py::run_source_gate() 自行读
+#        REGALIA_R77_BASE，直接调用 source-gate 的 `--base` 不会为子进程设置
+#        它。battery 开头 export 同一基线目录。
+# FIX-11 CR-087-04 Major（outside-diff）：自动生成的 commit 带 [skip ci]，会
+#        抑制 T-45 需要的 PR/push checks。移除标记；第二次触发只走 no-zip
+#        smoke path，且 commit step 由 zip_exists=='true' 守卫，不会循环。
+#        另一条 outside-diff（v13 EXPECTED_LICENSE_SHA256）在交付的
+#        source-gate.py 中修：pin 追随人工更新版 6deebe3a... / 56,536 B。
+# -----------------------------------------------------------------------------
 # 说明：gradlew 在 PROTECTED_BASENAMES 内，本通道结构性无法携带可执行位。
 #       T-33 必须另行一次性本地 git 直推 main/upload 双 ref 100755；
 #       隔离树里的 chmod 只让门禁可运行，二者不可互相替代。
@@ -216,9 +233,6 @@ jobs:
                   parts = name.split("/")
                   if any(part == ".." for part in parts):
                       fail(f"path traversal member: {name!r}")
-                  basename = parts[-1]
-                  if basename == "upload.zip":
-                      fail("member named upload.zip would overwrite the channel input")
                   if info.flag_bits & 0x1:
                       fail(f"encrypted member: {name!r}")
                   if info.file_size < 0 or info.file_size > MAX_MEMBER_BYTES:
@@ -227,7 +241,16 @@ jobs:
                   if total > MAX_TOTAL_BYTES:
                       fail(f"decompressed total exceeds {MAX_TOTAL_BYTES} bytes")
 
+                  # CR-087-01 (Major): derive the FINAL repository target
+                  #   BEFORE any basename-based protection. A member named
+                  #   "gradlew/." normalizes to "gradlew"; checking the raw
+                  #   last component (".") would miss PROTECTED_BASENAMES
+                  #   and let arbitrary bytes overwrite the wrapper. Both
+                  #   source gates permit gradlew CONTENT changes -- they
+                  #   only pin its index mode -- so this is a real bypass.
                   clean = [p for p in parts if p not in ("", ".")]
+                  if not clean:
+                      fail(f"member has no usable path components: {name!r}")
                   norm = "/".join(clean)
                   # Boundary-preserving match: exact, or a path component
                   # boundary before the reviewed path. This rejects
@@ -237,6 +260,18 @@ jobs:
                       if norm == allowed or norm.endswith("/" + allowed):
                           canonical = allowed
                           break
+                  target = canonical if canonical is not None else norm
+                  target_base = target.rsplit("/", 1)[-1].lower()
+
+                  if target_base == "upload.zip":
+                      fail("member would overwrite the channel input upload.zip")
+                  if "upload.zip" in clean[:-1]:
+                      fail(f"member path contains an upload.zip directory component: {name!r}")
+                  if target_base.startswith((":", "!", "^")):
+                      fail(f"target basename starts with a pathspec magic character: {target!r}")
+                  if target_base in PROTECTED_BASENAMES or target_base.endswith(PROTECTED_SUFFIXES):
+                      skipped.append(name)
+                      continue
 
                   protected = False
                   if canonical is None:
@@ -250,19 +285,16 @@ jobs:
                           if "github" in low and low != ".github":
                               protected = True
                               break
-                  low_base = basename.lower()
-                  if low_base in PROTECTED_BASENAMES or low_base.endswith(PROTECTED_SUFFIXES):
-                      protected = True
-                  if basename.startswith((":", "!", "^")):
-                      fail(f"member basename starts with a pathspec magic character: {name!r}")
-
                   if protected:
                       skipped.append(name)
                       continue
-                  if name.endswith("/") or info.is_dir():
+
+                  # zipfile.is_dir() only checks a trailing "/". A trailing
+                  # "." or empty component is also a directory entry and
+                  # carries no file content -- skip it from staging.
+                  if name.endswith("/") or info.is_dir() or parts[-1] in ("", "."):
                       continue
 
-                  target = canonical if canonical is not None else norm
                   if target in seen_canonical:
                       fail(f"two members map to the same repository path: {target!r}")
                   seen_canonical.add(target)
@@ -293,7 +325,11 @@ jobs:
           fi
 
           echo "📋 ZIP contents:"
-          unzip -l "upload.zip" | tail -n +4 | head -n -2 || true
+          # CR-087-02: awk buffers the whole listing and prints lines 4..N-2,
+          #   exactly what `tail -n +4 | head -n -2` intended, but it never
+          #   closes its stdin early -- so `pipefail` cannot turn a legitimate
+          #   archive into a SIGPIPE 141 failure on a large candidate tree.
+          unzip -l "upload.zip" | awk 'NR>3{buf[NR]=$0} END{for(i=4;i<=NR-2;i++)print buf[i]}' || true
           echo "valid=true" >> "$GITHUB_OUTPUT"
 
       - name: Overlay approved ZIP members onto the candidate tree
@@ -330,7 +366,10 @@ jobs:
           print(f"📁 Wrote {len(rows)} approved members into the candidate tree")
           PY
           echo "📁 Candidate tree (first 50):"
-          find /tmp/candidate -type f | sed 's|^/tmp/candidate/||' | sort | head -50
+          # CR-087-02: `sed -n '1,50p'` consumes the whole stream (unlike
+          #   `head -50`, which exits early and gives sort SIGPIPE under
+          #   pipefail). Same 50 lines, no timing-dependent 141.
+          find /tmp/candidate -type f | sed 's|^/tmp/candidate/||' | sort | sed -n '1,50p'
 
       - name: Build isolated gate tree
         run: |
@@ -368,8 +407,15 @@ jobs:
       - name: Run verifier battery
         run: |
           set -euo pipefail
+          # CR-087-03: v13/integration-tests.py::run_source_gate() reads
+          #   REGALIA_R77_BASE itself and raises
+          #   "REGALIA_R77_BASE is required for source-gate integration"
+          #   when it is absent. `--base` on the direct gate call above does
+          #   NOT export anything to that child process. Export the SAME
+          #   archive directory so every consumer uses one fixed baseline.
+          export REGALIA_R77_BASE=/tmp/r77base
           cd /tmp/gate
-          python3 verifier/v13/source-gate.py --base /tmp/r77base
+          python3 verifier/v13/source-gate.py --base "$REGALIA_R77_BASE"
           python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
           python3 verifier/v13/integration-tests.py
           python3 verifier/v11/integration-tests.py
@@ -501,7 +547,13 @@ jobs:
           git rm -q --ignore-unmatch upload.zip
 
           if ! git diff --cached --quiet; then
-            git commit -m "chore: auto unzip files to root [skip ci]"
+            # CR-087-04 (outside-diff Major): no "[skip ci]". That marker
+            #   suppresses the push/PR checks T-45 depends on. Removing it
+            #   causes exactly ONE extra run: the push deletes upload.zip, so
+            #   `paths` matches, verifier_gate takes the no-zip smoke path,
+            #   and this commit step is skipped by the
+            #   `zip_exists == 'true'` guard (no second commit, no loop).
+            git commit -m "chore: auto unzip files to root"
             if ! git push origin ${{ github.ref_name }}; then
               echo "::error::git push rejected (remote moved after the pull) — re-upload upload.zip to re-run this workflow"
               exit 1
