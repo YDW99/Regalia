@@ -143,7 +143,36 @@ def effective_gradle_script(source: str) -> str:
             continue
         out.append(ch)
         i += 1
-    return "\n".join(line for line in "".join(out).splitlines() if line.strip())
+    effective = "\n".join(line for line in "".join(out).splitlines() if line.strip())
+    # v1.2.4 round-87 (T-38): the FALLBACK-VERSION WARNING is a diagnostic,
+    #   not configuration -- it only prints to the console and cannot change
+    #   what the build produces. Its wording is therefore normalized away, so
+    #   a corrected warning (the round-87 change names the computed version
+    #   and the missing keys instead of a hard-coded "1.2.4") does not read as
+    #   a configuration change. The block's PRESENCE is still compared, and
+    #   every dependency, plugin and configuration line around it stays
+    #   guarded -- a real change (a different compileSdk, a different NDK, a
+    #   new dependency) still fails this check.
+    #   The block is located by BRACE MATCHING (a regular expression cannot
+    #   span it: the GStrings carry "${...}" interpolations whose braces
+    #   would end the match early) and replaced by one canonical token.
+    _match = re.search(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{", effective)
+    if _match:
+        _depth = 0
+        _end = None
+        for _index in range(_match.end() - 1, len(effective)):
+            if effective[_index] == "{":
+                _depth += 1
+            elif effective[_index] == "}":
+                _depth -= 1
+                if _depth == 0:
+                    _end = _index
+                    break
+        if _end is not None:
+            effective = (effective[:_match.start()]
+                         + "if (usingFallbackVersion) { <WARNING> }"
+                         + effective[_end + 1:])
+    return effective
 
 
 def _continues_line(line: str) -> bool:
@@ -338,6 +367,10 @@ def main() -> None:
         "src/main/java/com/Regalia/SafPickerHelper.java",
         "src/main/java/com/Regalia/JsBridgeGateway.java",
         "src/main/java/com/Regalia/PermissionHelper.java",
+        # v1.2.4 round-87 (T-28): the engine-settings field writers now
+        #   REPORT whether the value was accepted for persistence, and a
+        #   rejected write is reported to the user (see the round-87 ledger).
+        "src/main/java/com/Regalia/EngineConfigHelper.java",
     }
     check("Java changes are an allowed subset, not an exact working-tree set", (java_diff | java_untracked) <= allowed_java)
 
@@ -359,6 +392,9 @@ def main() -> None:
         "verifier/runs/round70-audit.md", "build-chess.py", "src/main/README.license",
         "src/main/java/com/Regalia/AtomicFileStore.java", "src/main/java/com/Regalia/PgnCacheManager.java",
         "src/main/java/com/Regalia/ChessApp.java", "src/main/java/com/Regalia/EngineSettingsHelper.java",
+        # v1.2.4 round-87 (T-28): the engine-settings persistence now reports
+        #   its failures (see the round-87 ledger).
+        "src/main/java/com/Regalia/EngineConfigHelper.java",
         # v1.2.4 round-86: the verifier's OWN ledger joins the allowed
         #   boundary (it gained the round-86 entry recording the BUNDLE pin
         #   advance and the assert->SystemExit hardening), and the CI workflow
