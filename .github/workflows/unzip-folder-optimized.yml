@@ -38,9 +38,49 @@ name: Auto Unzip Folder to Root
 #        另一条 outside-diff（v13 EXPECTED_LICENSE_SHA256）在交付的
 #        source-gate.py 中修：pin 追随人工更新版 6deebe3a... / 56,536 B。
 # -----------------------------------------------------------------------------
-# 说明：gradlew 在 PROTECTED_BASENAMES 内，本通道结构性无法携带可执行位。
-#       T-33 必须另行一次性本地 git 直推 main/upload 双 ref 100755；
-#       隔离树里的 chmod 只让门禁可运行，二者不可互相替代。
+# FIX-12  根因（"无法正确解压"）：actions/upload-artifact@v4 自 2024-09-02
+#        （v4.4.0）起默认排除隐藏文件/文件夹。此前用 `path: /tmp/gated`
+#        上传整棵目录树，导致 .github/ 整个目录、.gitignore、.mobsf 等
+#        被静默丢弃。commit job 拿到的是残缺树：
+#          - 已有隐藏文件保持旧内容（覆盖没发生，stage 后 diff 为空）
+#          - 新增隐藏文件根本不存在 → `git add -f --pathspec-from-file`
+#            报 "pathspec ... did not match any files"，exit 128
+#        即 zip 确实解压进了 /tmp/candidate、门禁也跑过了，但内容在跨 job
+#        传输时被裁掉，表现为"解压不生效"。已用真实结构完整复现。
+# FIX-13  改为上传单一 tar 文件（普通文件名 gated.tar，不含任何隐藏路径段）。
+#        tar 内部的 .github/ 等是文件内容而非 artifact 路径，100% 保留；
+#        这是 GitHub 官方对 hidden-file 排除的推荐做法。不再传目录树。
+# FIX-14  单文件 tar 的 SHA-256 写入 verifier_gate.outputs.bundle_sha，
+#        commit job 解包前校验，证明拿到的是门禁验证过的那一份快照。
+# FIX-15  Package 步骤为每个待 stage 成员生成 sha256 清单；commit job 在
+#        `git add` 之前逐个比对工作树字节。任何丢失/篡改都变成可读的
+#        fail-closed，而不是静默漏提交或 128 号 pathspec 错误。
+# -----------------------------------------------------------------------------
+# CI run 46453546431（2026-11-30 15:43Z, 92cd5ba）实测定位（step 10 battery 红）
+# FIX-16  真正的失败点：v13/v11/integration-tests.py 的 test_archives() 用
+#        pack() 从工作树读 gradlew 的 external_attr，verify() 要求恰好 0755
+#        （v13:409）/ 含执行位（v11:403）。此前只做
+#        `git update-index --chmod=+x gradlew` —— 它只改 INDEX，不改工作树，
+#        所以 pack 拿到 0644，抛 AssertionError；页面上表现为无 ::error::
+#        的裸 traceback + "Process completed with exit code 1"。
+#        修法：在 Initialize candidate tree 里 `chmod 0755 gradlew`（工作树）
+#        一处生效，gate 树经 tar 继承 0755，git add 自动记 100755；
+#        commit job 再 `git update-index --chmod=+x gradlew` 把 100755 真正
+#        写进提交（顺带闭环 issue 65 / T-33 的当前分支）。
+# FIX-17  zip 里带了 419 行的旧 workflow（无 FIX 标记）与旧 release-helper，
+#        且 .github/workflows/unzip-folder-optimized.yml 在白名单内 → overlay
+#        会把仓库里 564 行修复版**回退**成旧版。这就是"修复不生效"的体感。
+#        修法：撤销 FIX-4 的白名单/规范化重写，`.github/` 一律 skip；
+#        workflow 属点文件纪律，必须直接提交（bootstrap），不进 zip 通道。
+#        同时删掉 rewrite-map / boundary 分支，代码大幅简化。
+# FIX-18  `git fetch <url> <sha>` 后没有断言对象可达；v11/source-gate.py
+#        在 /tmp/gate 里 `git rev-parse --verify <sha>^{commit}` 会抛裸
+#        CalledProcessError。补显式 rev-parse 检查 + 可读的 ::error::。
+# 另：5 个 round-87 护栏脚本这次随 zip 落库，实测 10/7/9/11/23 全通过，
+#     eval-persistence 19/19、v13 gate 38/38 通过 —— 它们不是失败原因。
+# -----------------------------------------------------------------------------
+# 说明：gradlew 的 100755 现在由本 workflow 在提交时落库（FIX-16），但
+#       main 分支仍需单独同步；zip 通道仍不接收 gradlew 内容（受保护）。
 # =============================================================================
 
 on:
@@ -91,6 +131,7 @@ jobs:
       zip_exists: ${{ steps.check_zip.outputs.exists }}
       valid: ${{ steps.validate.outputs.valid }}
       head_sha: ${{ steps.gate_meta.outputs.head_sha }}
+      bundle_sha: ${{ steps.package.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -159,11 +200,21 @@ jobs:
           #   no upload.zip — leaving it in the gate tree would red the gate.
           #   The commit job removes the copy in its own checkout separately.
           rm -f /tmp/candidate/upload.zip
+          # FIX-16: `git update-index --chmod=+x` changes ONLY the index.
+          #   v13/v11 integration-tests pack() reads the WORKING-TREE mode
+          #   and require exactly 0755. Set it here once: the gate tree
+          #   inherits it through tar (git add then records 100755), and the
+          #   commit job's cp -a carries it into the real checkout.
+          if [ ! -f /tmp/candidate/gradlew ]; then
+            echo "::error::gradlew is missing from the checkout — cannot build a valid gate tree"
+            exit 1
+          fi
+          chmod 0755 /tmp/candidate/gradlew
+          echo "gradlew working-tree mode: $(stat -c '%a' /tmp/candidate/gradlew)"
           : > /tmp/channel/extract-plan.tsv
           : > /tmp/channel/add-pathspecs.txt
           : > /tmp/channel/extracted-manifest.txt
           : > /tmp/channel/protected-members.txt
-          : > /tmp/channel/rewrite-map.txt
 
       - name: Validate ZIP file (structural preflight)
         if: steps.check_zip.outputs.exists == 'true'
@@ -183,23 +234,17 @@ jobs:
           #   depth are skipped by name, not by post-hoc `find` deletion.
           # v1.2.3 round-80.1: directory members never enter the staging
           #   manifest; `:(literal)` pathspec magic keeps glob chars literal.
-          # FIX-4: an allowed workflow member is REWRITTEN to its canonical
-          #   path. Both extraction and `git add` use the canonical name, so
-          #   "Regalia/.github/workflows/android-ci.yml" really lands at
-          #   ".github/workflows/android-ci.yml" instead of creating a stray
-          #   top-level directory. Duplicate canonical targets are rejected.
+          # FIX-17: NO workflow allow-list. Every .github/ member is skipped
+          #   at any nesting depth. CI run 46453546431 proved that a stale
+          #   workflow inside upload.zip silently rolls the just-fixed gate
+          #   back to the unpatched 419-line version. Workflows must be
+          #   committed directly (point-file bootstrap), never via the zip.
           python3 - <<'PY'
           import re
           import sys
           import zipfile
 
           PROTECTED_DIR_COMPONENTS = {".git", ".github", "gradle"}
-          CANONICAL_ALLOWED = (
-              ".github/workflows/unzip-folder-optimized.yml",
-              ".github/workflows/android-ci.yml",
-              ".github/workflows/release-helper.yml",
-              ".github/workflows/mobsf.yml",
-          )
           PROTECTED_BASENAMES = {"gradlew", "gradlew.bat", "local.properties",
                                  "keystore.properties", "keystore-info.txt"}
           PROTECTED_SUFFIXES = (".keystore", ".jks", ".p12", ".pfx", ".idsig", ".so")
@@ -220,8 +265,8 @@ jobs:
                   fail(f"member count {len(infos)} exceeds {MAX_MEMBERS}")
               total = 0
               skipped = []
-              plan = []          # (canonical, original, declared_size)
-              seen_canonical = set()
+              plan = []          # (target, original, declared_size)
+              seen_targets = set()
               for info in infos:
                   name = info.filename
                   if any(ch in name for ch in "\n\r\t\x00"):
@@ -245,22 +290,11 @@ jobs:
                   #   BEFORE any basename-based protection. A member named
                   #   "gradlew/." normalizes to "gradlew"; checking the raw
                   #   last component (".") would miss PROTECTED_BASENAMES
-                  #   and let arbitrary bytes overwrite the wrapper. Both
-                  #   source gates permit gradlew CONTENT changes -- they
-                  #   only pin its index mode -- so this is a real bypass.
+                  #   and let arbitrary bytes overwrite the wrapper.
                   clean = [p for p in parts if p not in ("", ".")]
                   if not clean:
                       fail(f"member has no usable path components: {name!r}")
-                  norm = "/".join(clean)
-                  # Boundary-preserving match: exact, or a path component
-                  # boundary before the reviewed path. This rejects
-                  # "evil.github/workflows/android-ci.yml".
-                  canonical = None
-                  for allowed in CANONICAL_ALLOWED:
-                      if norm == allowed or norm.endswith("/" + allowed):
-                          canonical = allowed
-                          break
-                  target = canonical if canonical is not None else norm
+                  target = "/".join(clean)
                   target_base = target.rsplit("/", 1)[-1].lower()
 
                   if target_base == "upload.zip":
@@ -273,18 +307,20 @@ jobs:
                       skipped.append(name)
                       continue
 
+                  # FIX-17: unconditional. Any .git/.github/gradle directory
+                  #   component protects the member, with no allow-list.
+                  #   A directory that merely *contains* "github" is also
+                  #   refused, so "evil.github/workflows/x.yml" cannot sneak
+                  #   a workflow into the repository.
                   protected = False
-                  if canonical is None:
-                      for part in parts[:-1]:
-                          low = part.lower()
-                          if low in PROTECTED_DIR_COMPONENTS:
-                              protected = True
-                              break
-                          # A directory that merely *contains* "github" is
-                          # not the reviewed .github/ directory.
-                          if "github" in low and low != ".github":
-                              protected = True
-                              break
+                  for part in parts[:-1]:
+                      low = part.lower()
+                      if low in PROTECTED_DIR_COMPONENTS:
+                          protected = True
+                          break
+                      if "github" in low and low != ".github":
+                          protected = True
+                          break
                   if protected:
                       skipped.append(name)
                       continue
@@ -295,33 +331,27 @@ jobs:
                   if name.endswith("/") or info.is_dir() or parts[-1] in ("", "."):
                       continue
 
-                  if target in seen_canonical:
+                  if target in seen_targets:
                       fail(f"two members map to the same repository path: {target!r}")
-                  seen_canonical.add(target)
-                  if canonical is not None and canonical != name:
-                      with open("/tmp/channel/rewrite-map.txt", "a", encoding="utf-8") as rw:
-                          rw.write(f"{name}\t{canonical}\n")
+                  seen_targets.add(target)
                   plan.append((target, name, info.file_size))
 
               with open("/tmp/channel/protected-members.txt", "w", encoding="utf-8") as out:
                   out.write("\n".join(skipped) + ("\n" if skipped else ""))
               with open("/tmp/channel/extract-plan.tsv", "w", encoding="utf-8") as out:
-                  out.write("".join(f"{c}\t{o}\t{s}\n" for c, o, s in plan))
+                  out.write("".join(f"{t}\t{o}\t{s}\n" for t, o, s in plan))
               with open("/tmp/channel/extracted-manifest.txt", "w", encoding="utf-8") as out:
-                  out.write("".join(c + "\n" for c, _, _ in plan))
+                  out.write("".join(t + "\n" for t, _, _ in plan))
               with open("/tmp/channel/add-pathspecs.txt", "w", encoding="utf-8") as out:
-                  out.write("".join(f":(literal){c}\n" for c, _, _ in plan))
+                  out.write("".join(f":(literal){t}\n" for t, _, _ in plan))
               print(f"📋 ZIP members: {len(infos)} (protected skipped: {len(skipped)}, staged: {len(plan)})")
               print(f"📦 Decompressed total (declared): {total} bytes")
           PY
 
           if [ -s /tmp/channel/protected-members.txt ]; then
             echo "::warning::Protected paths skipped (will NOT land in the repository, at any nesting depth):"
+            echo "::warning::.github/ workflows, gradlew and native/signing material must be committed directly, NOT via upload.zip"
             sed 's/^/  /' /tmp/channel/protected-members.txt
-          fi
-          if [ -s /tmp/channel/rewrite-map.txt ]; then
-            echo "::notice::Workflow members rewritten to canonical repository paths:"
-            sed 's/^/  /' /tmp/channel/rewrite-map.txt
           fi
 
           echo "📋 ZIP contents:"
@@ -336,18 +366,18 @@ jobs:
         if: steps.check_zip.outputs.exists == 'true' && steps.validate.outputs.valid == 'true'
         run: |
           set -euo pipefail
-          # FIX-4: write by CANONICAL path, and verify the real decompressed
-          #   length matches the header (mirrors IN-37's archive_scan intent).
+          # Write by the normalized target path and verify the real
+          #   decompressed length matches the header (IN-37 archive_scan
+          #   intent). FIX-17 removed the canonical-rewrite allow-list.
           python3 - <<'PY'
           import os
-          import shutil
           import sys
           import zipfile
           with open("/tmp/channel/extract-plan.tsv", encoding="utf-8") as src:
               rows = [line.rstrip("\n").split("\t") for line in src if line.strip()]
           with zipfile.ZipFile("upload.zip") as archive:
-              for canonical, original, declared in rows:
-                  target = os.path.join("/tmp/candidate", canonical)
+              for rel, original, declared in rows:
+                  target = os.path.join("/tmp/candidate", rel)
                   os.makedirs(os.path.dirname(target), exist_ok=True)
                   written = 0
                   with archive.open(original) as reader, open(target, "wb") as writer:
@@ -390,19 +420,34 @@ jobs:
           #   chmod) left HEAD at 100644 so v11/integration-tests' worktree
           #   went red. BUILDING.md's local recipe had the same flaw.
           #
-          # FIX-6 / honest scope: this chmod makes the ISOLATED gate tree
-          #   runnable; it does NOT repair the repository. `gradlew` is in
-          #   PROTECTED_BASENAMES and can never arrive through this channel,
-          #   so main/upload still sit at 100644 until T-33's one-time local
-          #   `git update-index --chmod=+x gradlew` is pushed. Both must be
-          #   verified separately; a green gate is not proof of T-33.
+          # FIX-16: candidate tree already carries 0755 (set in Initialize).
+          #   tar preserves it, so `git add -A` records 100755 by itself.
+          #   Still assert both layers here: source-gate reads the INDEX,
+          #   integration-tests' pack() reads the WORKING TREE. A silent
+          #   mismatch here is exactly what made CI run 46453546431 red.
+          chmod 0755 gradlew
           git update-index --chmod=+x gradlew
+          GATE_MODE=$(git ls-files -s gradlew | awk '{print $1}')
+          GATE_FS=$(stat -c '%a' gradlew)
+          if [ "$GATE_MODE" != "100755" ] || [ "$GATE_FS" != "755" ]; then
+            echo "::error::gate tree gradlew mode mismatch (index=$GATE_MODE worktree=$GATE_FS)"
+            exit 1
+          fi
+          echo "✅ gate tree gradlew: index=$GATE_MODE worktree=$GATE_FS"
           git -c user.email=ci@local -c user.name=ci commit -qm gate
           # v11's source-gate resolves the baseline with
           #   `git rev-parse <sha>^{commit}` inside ROOT: the object must be
           #   reachable in this tree. Fetch by URL — no remote needed, and it
           #   works on fork PRs where `origin` is the fork.
-          git fetch --no-tags -q https://github.com/YDW99/Regalia.git f78317919818a02c1fa169a99b85cad6ebf8a1fe
+          BASE=f78317919818a02c1fa169a99b85cad6ebf8a1fe
+          git fetch --no-tags -q https://github.com/YDW99/Regalia.git "$BASE"
+          # FIX-18: a failed/no-op fetch otherwise surfaces later as a bare
+          #   CalledProcessError inside v11/source-gate.py with no diagnosis.
+          if ! git rev-parse --verify -q "$BASE^{commit}" >/dev/null; then
+            echo "::error::fixed baseline object $BASE is not reachable in the gate tree"
+            exit 1
+          fi
+          echo "✅ fixed baseline object reachable: $(git rev-parse --short "$BASE")"
 
       - name: Run verifier battery
         run: |
@@ -442,23 +487,65 @@ jobs:
           run_guard verifier/v13/perft-test.js node
 
       - name: Package the gated candidate tree
+        id: package
         # PR events only need the check verdict; nobody consumes the artifact.
         if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          # FIX-7: single artifact root → predictable download layout
-          #   /tmp/art/candidate/... and /tmp/art/channel/...
-          mkdir -p /tmp/gated
-          rm -rf /tmp/gated/candidate /tmp/gated/channel
-          cp -a /tmp/candidate /tmp/gated/candidate
-          cp -a /tmp/channel /tmp/gated/channel
+          # FIX-13: ONE plain-named tar, never a directory tree. The tar's
+          #   INSIDE keeps every dotfile (.github/, .gitignore, .mobsf ...);
+          #   upload-artifact only inspects artifact PATHS, so hidden members
+          #   survive. `include-hidden-files: true` is deliberately NOT used
+          #   (it does not exist in every @v4.x resolution, and would also
+          #   re-admit anything else under the tree).
+          rm -rf /tmp/bundle /tmp/gated.tar
+          mkdir -p /tmp/bundle/candidate /tmp/bundle/channel
+          cp -a /tmp/candidate/. /tmp/bundle/candidate/
+          cp -a /tmp/channel/. /tmp/bundle/channel/
+
+          # FIX-15: per-member digest of exactly the files that will be
+          #   staged. The manifest itself stays a plain non-hidden file
+          #   inside the tar, so it cannot be dropped either.
+          python3 - <<'PY'
+          import hashlib
+          import os
+          root = "/tmp/bundle/candidate"
+          out = "/tmp/bundle/channel/stage-sha256.tsv"
+          with open("/tmp/bundle/channel/add-pathspecs.txt", encoding="utf-8") as src:
+              raw = [line.rstrip("\n") for line in src if line.strip()]
+          if any(not line.startswith(":(literal)") for line in raw):
+              raise SystemExit("::error::add-pathspecs.txt has an unexpected pathspec format")
+          paths = [line[len(":(literal)"):] for line in raw]
+          missing = []
+          with open(out, "w", encoding="utf-8") as dst:
+              for rel in paths:
+                  full = os.path.join(root, rel)
+                  if not os.path.isfile(full):
+                      missing.append(rel)
+                      continue
+                  digest = hashlib.sha256(open(full, "rb").read()).hexdigest()
+                  dst.write(f"{digest}\t{rel}\n")
+          if missing:
+              raise SystemExit("::error::candidate tree is missing staged members: " + ", ".join(missing))
+          print(f"stage-sha256.tsv: {len(paths)} members")
+          PY
+
+          # `tar -C dir candidate channel` includes dot-prefixed entries by
+          #   default (GNU tar has no hidden-file exclusion).
+          tar -cf /tmp/gated.tar -C /tmp/bundle candidate channel
+          SHA=$(sha256sum /tmp/gated.tar | cut -d' ' -f1)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "📦 gated.tar $(stat -c%s /tmp/gated.tar) bytes  sha256=$SHA"
+          echo "   candidate files: $(find /tmp/bundle/candidate -type f | wc -l)"
 
       - name: Upload the gated candidate tree
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: candidate-tree
-          path: /tmp/gated
+          # FIX-13: a single regular file. No dot-prefixed artifact path,
+          #   so the v4.4.0+ hidden-file exclusion cannot touch anything.
+          path: /tmp/gated.tar
           retention-days: 1
           if-no-files-found: error
 
@@ -487,22 +574,43 @@ jobs:
           name: candidate-tree
           path: /tmp/art
 
-      - name: Fail closed when the gated tree is missing
+      - name: Restore the gated candidate tree (fail closed)
         run: |
           set -euo pipefail
-          # T-31: the tree that gets committed is the tree the gate
-          #   validated. Never re-extract — that would build a second,
-          #   ungated tree.
-          if [ ! -d /tmp/art/candidate ]; then
-            echo "::error::gated candidate tree artifact is missing — nothing is committed; re-run the workflow"
+          # FIX-13: the artifact is ONE tar. Extract it into a private tree;
+          #   never re-extract upload.zip (that would build a second, ungated
+          #   tree). Hidden members such as .github/ are INSIDE the tar and
+          #   therefore survive the artifact transport intact.
+          if [ ! -f /tmp/art/gated.tar ]; then
+            echo "::error::gated.tar artifact is missing — nothing is committed; re-run the workflow"
             exit 1
           fi
-          if [ ! -f /tmp/art/channel/add-pathspecs.txt ]; then
-            echo "::error::gated candidate tree artifact has no staging manifest — nothing is committed"
+
+          # FIX-14: prove this is exactly the snapshot the gate validated.
+          EXPECTED="${{ needs.verifier_gate.outputs.bundle_sha }}"
+          ACTUAL=$(sha256sum /tmp/art/gated.tar | cut -d' ' -f1)
+          if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error::gated.tar digest mismatch (expected=$EXPECTED actual=$ACTUAL) — nothing is committed"
+            exit 1
+          fi
+          echo "✅ gated.tar sha256 verified: $ACTUAL"
+
+          rm -rf /tmp/art/tree
+          mkdir -p /tmp/art/tree
+          tar -xf /tmp/art/gated.tar -C /tmp/art/tree
+
+          if [ ! -d /tmp/art/tree/candidate ]; then
+            echo "::error::artifact has no candidate/ tree — nothing is committed"
+            exit 1
+          fi
+          if [ ! -f /tmp/art/tree/channel/add-pathspecs.txt ] || \
+             [ ! -f /tmp/art/tree/channel/stage-sha256.tsv ]; then
+            echo "::error::artifact has no staging manifest / digest list — nothing is committed"
             exit 1
           fi
           mkdir -p /tmp/channel
-          cp -a /tmp/art/channel/. /tmp/channel/
+          cp -a /tmp/art/tree/channel/. /tmp/channel/
+          echo "📁 restored candidate files: $(find /tmp/art/tree/candidate -type f | wc -l)"
 
       - name: Sync with remote and commit
         # FIX-1: `steps.*` is job-scoped; use needs.*.outputs instead.
@@ -531,8 +639,34 @@ jobs:
           fi
 
           # T-31: copy the GATED tree; no second extraction.
-          cp -a /tmp/art/candidate/. ./
+          cp -a /tmp/art/tree/candidate/. ./
           rm -f upload.zip
+
+          # FIX-15: BEFORE `git add`, verify every staged member in the
+          #   working tree byte-matches the candidate tree the gate saw.
+          #   This turns the old silent-drop / "pathspec did not match any
+          #   files" (exit 128) into an explicit, readable failure.
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import sys
+          bad = []
+          with open("/tmp/channel/stage-sha256.tsv", encoding="utf-8") as src:
+              rows = [line.rstrip("\n").split("\t", 1) for line in src if line.strip()]
+          for expected, rel in rows:
+              if not os.path.isfile(rel):
+                  bad.append(f"{rel}: missing from working tree")
+                  continue
+              actual = hashlib.sha256(open(rel, "rb").read()).hexdigest()
+              if actual != expected:
+                  bad.append(f"{rel}: sha256 {actual} != {expected}")
+          if bad:
+              print("::error::gated tree was not restored faithfully (" + str(len(bad)) + " problem(s)):")
+              for line in bad[:20]:
+                  print("::error::  " + line)
+              sys.exit(1)
+          print(f"✅ verified {len(rows)} staged members against the gate snapshot")
+          PY
 
           # Manifest-driven staging: `-f` lets explicitly uploaded members
           #   that match .gitignore still land; protected/sensitive paths
@@ -543,6 +677,21 @@ jobs:
           else
             echo "::warning::every member of upload.zip was a protected path — nothing to stage; upload.zip will be consumed without content changes"
           fi
+
+          # FIX-16 (T-33 for this branch): cp -a brought the 0755 working-tree
+          #   mode, but gradlew is NOT in add-pathspecs.txt (protected), so
+          #   the INDEX still says 100644. Stage the mode-only change
+          #   explicitly; the resulting commit records 100755 for real.
+          #   This is why issue 65 no longer needs a separate manual push
+          #   on whichever branch this workflow commits to.
+          chmod 0755 gradlew
+          git update-index --chmod=+x gradlew
+          FINAL_MODE=$(git ls-files -s gradlew | awk '{print $1}')
+          if [ "$FINAL_MODE" != "100755" ]; then
+            echo "::error::gradlew index mode is $FINAL_MODE, expected 100755 — refusing to commit"
+            exit 1
+          fi
+          echo "✅ gradlew committed index mode: $FINAL_MODE"
 
           git rm -q --ignore-unmatch upload.zip
 

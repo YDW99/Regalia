@@ -17,12 +17,40 @@ name: Release Helper
 # CR-087-D  findIndex 返回 -1 时 releases[0] 会把当前 release 自己当成
 #           previous，造成 compareCommits(tag...tag) 空对比。补兜底。
 # CR-087-E  created 事件里 tag 可能尚未就绪，compareCommits 会 404 让整个
-#           job 崩。失败时兜底到 listCommits；真·零 commit 仍保持空列表。
+#           job 崩。FIX-22 后失败只回退到固定 tag（见 FIX-23）；tag 也
+#           不可用时保留正文、等后续事件，绝不回退到可移动分支。
 # CR-087-F  created + published 会并发起两个 run 写同一个 body。按 release.id
 #           串行化，避免与哈希判定交错。
 # CR-087-G  资产校验只认小写 ".apk" 且只列 APK。补大小写不敏感与完整清单；
 #           仍保持 warning（本 workflow 不构建/不上传 APK，发布链真值以
 #           round87 段 5 的 APK 六连验为准），不擅自改成 fail-closed。
+# -----------------------------------------------------------------------------
+# CodeRabbit PR#68 复审（2026-11-30 23:51, Minor / Functional Correctness）
+# FIX-22  compareCommits 失败后不再回退到 release.target_commitish。它是可
+#        移动分支：若标签指向 B 而 main 已推进到 C，会把未发布的 C 写进
+#        本次发布说明。回退只用固定 ref release.tag_name；标签尚不可用时
+#        保留现有正文、等后续事件（published / re-run）再生成；成功的零
+#        提交比较仍保持为空，绝不拉取无关历史。
+# -----------------------------------------------------------------------------
+# # -----------------------------------------------------------------------------
+# # round-87 定稿 v2（针对 release-helper.yml 自身的 4 处复核发现）
+# # FIX-23  compareCommits 失败后的降级不是「增量」：listCommitsAt(tag) 本来
+# #        返回 tag 往回 30 条历史，会把上一个 release 已发布的提交重新写进
+# #        本次说明，且带 marker+SHA → published 二次运行判定「未编辑」而幂等
+# #        保留错误正文。改为 sha=固定 tag + since=上一 release 的
+# #        published_at/created_at + 100 条/页分页（上限 10 页），把范围截到
+# #        近似增量；正文显式标注「降级/非精确」。compare 返回 250 条上限时
+# #        另发 warning。无可信范围（tag 也不可用）仍 return、不写正文。
+# # FIX-24  分类按 matchers 顺序 break 首个命中，Features 词表含 add/new，
+# #        导致 "fix: add new crash guard" 被吞进 Features。改为收集全部命中，
+# #        按 Bug Fixes > Features > Improvements > Documentation > Build / CI
+# #        取最具体的一类。
+# # FIX-25  顶层 contents: write 下移：generate job 写、verify job 只读；
+# #        与 unzip-folder-optimized.yml 的 FIX-7 保持同一最小权限姿态。
+# # FIX-26  listReleases 会返回 draft，可能被选成 previousRelease；先过滤
+# #        !draft。同时修正 CR-087-E 的旧注释（FIX-22 后已不是「零提交保持
+# #        空列表」这一条路径），并把 per_page 30 改为分页 100。
+# # -----------------------------------------------------------------------------
 # 未改：github-script@v7 / checkout@v4 / 触发 types（§7.3 依赖锁定）；
 #       versionCode、引擎、归档、证书均不在本文件职责内。
 # =============================================================================
@@ -32,7 +60,7 @@ on:
     types: [created, published]
 
 permissions:
-  contents: write
+  contents: read
 
 # CR-087-F: one release can fire `created` and `published` back to back.
 #   Serialize them so the second run reads the body the first one actually
@@ -45,6 +73,8 @@ jobs:
   generate-release-notes:
     name: Generate Release Notes
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 10
 
     steps:
@@ -79,22 +109,57 @@ jobs:
             //   page yet. Without this guard findIndex() returns -1 and
             //   releases[0] is used as "previous" -- which can be the current
             //   release itself, producing an empty tag...tag comparison.
-            const currentIndex = releases.findIndex(r => r.id === release.id);
+            // FIX-26: listReleases returns drafts too. A long-lived draft
+            //   created before this release would otherwise be chosen as the
+            //   previous baseline. Filter it out first.
+            const comparable = releases.filter(r => !r.draft);
+            const currentIndex = comparable.findIndex(r => r.id === release.id);
             let previousRelease = null;
             if (currentIndex >= 0) {
-              previousRelease = releases[currentIndex + 1] || null;
+              previousRelease = comparable[currentIndex + 1] || null;
             } else {
-              previousRelease = releases
+              previousRelease = comparable
                 .filter(r => r.id !== release.id &&
                   Date.parse(r.created_at) <= Date.parse(release.created_at))
                 .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] || null;
             }
-
             let commitsData = [];
-            let compareFailed = false;
+            let notesReady = false;
+            let degraded = false;
+            let degradedReason = '';
+
+            // FIX-23: paginate (the old per_page: 30 silently truncated long
+            //   release cycles). `since` restricts the fixed tag's history to
+            //   the window after the previous release, so a failed compare
+            //   does NOT reship already-published commits.
+            const listCommitsAt = async (ref, since) => {
+              const collected = [];
+              const MAX_PAGES = 10;
+              for (let page = 1; page <= MAX_PAGES; page++) {
+                const params = {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  sha: ref,
+                  per_page: 100,
+                  page,
+                };
+                if (since) params.since = since;
+                const { data: batch } = await github.rest.repos.listCommits(params);
+                collected.push(...batch.map(c => ({ ...c, commit: c.commit })));
+                if (batch.length < 100) break;
+                if (page === MAX_PAGES) {
+                  console.log(
+                    `::warning::listCommitsAt(${ref}) hit the ${MAX_PAGES * 100}-commit cap; ` +
+                    `the degraded changelog is incomplete.`);
+                }
+              }
+              return collected;
+            };
+
             if (previousRelease) {
               try {
-                // CR-087-E: on `created` the tag may not resolve yet.
+                // A successful comparison is authoritative, INCLUDING a
+                //   legitimate zero-commit range, which must stay empty.
                 const { data: comparison } = await github.rest.repos.compareCommits({
                   owner: context.repo.owner,
                   repo: context.repo.repo,
@@ -102,27 +167,57 @@ jobs:
                   head: release.tag_name,
                 });
                 commitsData = comparison.commits || [];
+                notesReady = true;
+                // compareCommits caps at 250 commits; surface that instead
+                //   of silently truncating the notes.
+                if (commitsData.length >= 250) {
+                  console.log(
+                    '::warning::compareCommits returned the 250-commit cap; ' +
+                    'release notes may be truncated.');
+                }
               } catch (err) {
-                compareFailed = true;
                 console.log(
                   `::warning::compareCommits(${previousRelease.tag_name}...${release.tag_name}) ` +
-                  `failed (${err.message}); falling back to recent commits`);
+                  `failed (${err.message}); trying the fixed release tag`);
               }
             }
 
-            // Only fall back when there was NO baseline or the comparison
-            //   genuinely failed -- a legitimate zero-commit range must stay
-            //   empty rather than pulling in unrelated history.
-            if (!previousRelease || compareFailed) {
-              const { data: commits } = await github.rest.repos.listCommits({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                sha: release.target_commitish || 'main',
-                per_page: 30,
-              });
-              commitsData = commits.map(c => ({ ...c, commit: c.commit }));
+            // FIX-22: NEVER fall back to release.target_commitish. It is a
+            //   MOVABLE branch: if the tag points at B but main has since
+            //   advanced to C, listing it would write unpublished commits
+            //   into this release's notes. The tag is the fixed position.
+            if (!notesReady) {
+              // FIX-23: without `since` this would be "the last 30 commits
+              //   reachable from the tag", i.e. mostly the PREVIOUS release's
+              //   history. The since window makes it an approximate delta.
+              const since = previousRelease
+                ? (previousRelease.published_at || previousRelease.created_at)
+                : null;
+              try {
+                commitsData = await listCommitsAt(release.tag_name, since);
+                notesReady = true;
+                degraded = true;
+                degradedReason = previousRelease
+                  ? 'compareCommits was unavailable. The list below is an APPROXIMATE window of commits since the previous release, read from the fixed release tag; it is NOT an exact tag-to-tag diff.'
+                  : 'this release has no previous tag. The list below is the recent history reachable from the release tag, not a tag-to-tag diff.';
+              } catch (err) {
+                console.log(
+                  `::notice::release tag ${release.tag_name} is not resolvable yet ` +
+                  `(${err.message}); keeping the existing body untouched and ` +
+                  `waiting for a later event instead of substituting the ` +
+                  `movable target_commitish history.`);
+              }
             }
 
+            // Nothing trustworthy yet (e.g. `created` fired before the tag
+            //   was ready). Leave the release body completely untouched; the
+            //   `published` event or a re-run will generate it properly.
+            if (!notesReady) {
+              console.log(
+                `::notice::no trustworthy commit range for ${release.tag_name} - ` +
+                `release notes were NOT written on this run.`);
+              return;
+            }
             const categories = {
               'Features': [],
               'Bug Fixes': [],
@@ -159,20 +254,31 @@ jobs:
                         ')([^a-z0-9]|$)', 'i'),
             ]);
 
+            // FIX-24: the old loop broke on the FIRST matching category, so
+            //   "fix: add new crash guard" hit Features (add/new) before Bug
+            //   Fixes (fix). Collect every hit and take the most specific.
+            const CATEGORY_PRIORITY = [
+              'Bug Fixes', 'Features', 'Improvements', 'Documentation', 'Build / CI',
+            ];
             for (const item of commitsData) {
               const subject = item.commit.message.split('\n')[0];
               const sha = item.sha.substring(0, 7);
               const author = item.author?.login || item.commit.author?.name || 'unknown';
               const line = `- ${subject} (@${author}) \`${sha}\``;
 
-              let bucket = 'Other';
-              for (const [category, re] of matchers) {
-                if (re.test(subject)) { bucket = category; break; }
-              }
+              const hits = matchers
+                .filter(([, re]) => re.test(subject))
+                .map(([category]) => category);
+              const bucket = CATEGORY_PRIORITY.find(c => hits.includes(c)) || 'Other';
               categories[bucket].push(line);
             }
-
             let notes = `## What's New in ${release.tag_name}\n\n`;
+            // FIX-23: a degraded changelog MUST say so in the written body,
+            //   otherwise the digest-bound marker makes it look authoritative
+            //   and the next `published` run preserves it verbatim.
+            if (degraded) {
+              notes += `> ⚠️ **Degraded changelog** — ${degradedReason}\n\n`;
+            }
             if (previousRelease) {
               notes += `**Full Changelog**: https://github.com/${context.repo.owner}/${context.repo.repo}/compare/${previousRelease.tag_name}...${release.tag_name}\n\n`;
             }
