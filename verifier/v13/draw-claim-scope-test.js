@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+// Copyright (C) 2026 Regalia
+//
+// AI-GEN: AI assisted
+// This code was AI-assisted and has been reviewed for AGPL v3 compliance.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+/* v1.2.4 round-87 (T-01, IN-05 Critical) — draw-claim state must live at
+ * MODULE scope.
+ *
+ * The round-86 code declared `showDrawClaimPrompt`, `_drawClaimStatusKey` and
+ * `_drawClaimPausedClock` with `let` INSIDE `_renderReviewMode()`. That made
+ * them function locals:
+ *   - the module-scope binding was never created, so `_applyGameOver()`'s
+ *     bare read of `showDrawClaimPrompt` threw
+ *     "ReferenceError: showDrawClaimPrompt is not defined" the first time a
+ *     FIDE 9.2 / 9.3 claim was detected — the board render broke;
+ *   - inside `_renderReviewMode()` the locals shadowed the real state, so the
+ *     prompt could never be observed there.
+ *
+ * The guardrail loads the REAL bundle and asserts the module-scope bindings
+ * exist and that `_applyGameOver('claim_50move')` succeeds; then it re-loads a
+ * MUTATED bundle (the three declarations moved back into the review renderer)
+ * and asserts the mutation is caught — i.e. the gate is RED on the regression,
+ * not merely absent. */
+const fs=require('fs'),path=require('path'),vm=require('vm');
+const root=path.resolve(__dirname,'../..');
+const SRC=path.join(root,'src/main/assets/chess.src');
+const MODULES=['game-logic.js','chess960.js','pgn-standard.js','state-store.js',
+  'ai-bridge.js','tablebase.js','eco-data.js','ui-gameflow.js','ui-interactions.js','ui.js'];
+
+let passed=0,total=0;
+function check(ok,label){total++;if(!ok){console.log('FAIL '+label);process.exitCode=1;}else{passed++;console.log('PASS '+label);}}
+
+function readModules(){
+  let combined='';
+  for(const m of MODULES){
+    let c=fs.readFileSync(path.join(SRC,m),'utf8');
+    c=c.replace(/^export\s*\{[^}]*\}\s*;?\s*$/gm,'').replace(/^export\s+default\s+.*$/gm,'');
+    if(/^\s*export\s/m.test(c))throw new Error('residual export in '+m);
+    combined+=c+'\n';
+  }
+  return combined;
+}
+
+// The module-scope block that round-87 moved out of _renderReviewMode.
+const MODULE_BLOCK=/^let showDrawClaimPrompt=false;[^\n]*\nlet _drawClaimStatusKey='';[^\n]*\nlet _drawClaimPausedClock=false;[^\n]*\n/m;
+const REVIEW_ANCHOR=/(function _renderReviewMode\(h, flip\)\{\n)/;
+
+function mutateToFunctionLocal(combined){
+  if(!MODULE_BLOCK.test(combined))throw new Error('module-scope draw-claim block not found');
+  const stripped=combined.replace(MODULE_BLOCK,'');
+  if(!REVIEW_ANCHOR.test(stripped))throw new Error('_renderReviewMode anchor not found');
+  const block=combined.match(MODULE_BLOCK)[0];
+  return stripped.replace(REVIEW_ANCHOR,(_,head)=>head+block);
+}
+
+function makeSandbox(){
+  const elStub=()=>({style:{},classList:{add(){},remove(){},toggle(){},contains(){return false}},
+    addEventListener(){},removeEventListener(){},appendChild(){},setAttribute(){},getAttribute(){return null},
+    querySelector(){return null},querySelectorAll(){return []},innerHTML:'',textContent:'',title:'',
+    clientHeight:100,clientWidth:100,getContext(){return null},remove(){},focus(){},click(){},
+    dataset:{},disabled:false,value:'',checked:false});
+  const sandbox={console,setTimeout,clearTimeout,setInterval,clearInterval,queueMicrotask,
+    Date,Math,JSON,Number,String,Array,Object,Map,Set,Promise,RegExp,Error,Symbol,
+    parseInt,parseFloat,isNaN,isFinite,encodeURIComponent,decodeURIComponent,Intl,
+    performance:{now:()=>Date.now()},requestAnimationFrame:(fn)=>setTimeout(fn,0),cancelAnimationFrame:()=>{},
+    localStorage:{_m:new Map(),getItem(k){return this._m.has(k)?this._m.get(k):null},
+      setItem(k,v){this._m.set(k,String(v))},removeItem(k){this._m.delete(k)},clear(){this._m.clear()}},
+    navigator:{language:'zh-CN',userAgent:'node'},
+    location:{href:'file:///android_asset/chess.html',protocol:'file:'},
+    document:{getElementById(){return null},querySelector(){return null},querySelectorAll(){return []},
+      createElement(){return elStub()},createTextNode(){return {}},addEventListener(){},removeEventListener(){},
+      body:elStub(),documentElement:elStub(),head:elStub(),hidden:false,visibilityState:'visible'},
+    AndroidBridge:{isEngineReady(){return true},isPondering(){return false},stopPonder(){},
+      engineEval(){},engineEvalDeep(){},engineEvalDeepBeginBatch(){},engineEvalDeepEndBatch(){},
+      updateEngineNotification(){},hapticFeedback(){},isHapticEnabled(){return false},showToast(){},
+      getSetting(){return null},setSetting(){},exitApp(){},keepScreenOn(){},logD(){}},
+    AudioContext:undefined,webkitAudioContext:undefined,Worker:undefined,Image:function(){return {}},
+    fetch:undefined,addEventListener(){},removeEventListener(){},dispatchEvent(){return true},
+    matchMedia(){return{matches:false,addEventListener(){},removeEventListener(){}}},
+    getComputedStyle(){return{getPropertyValue(){return ''}}},
+    innerWidth:400,innerHeight:800,devicePixelRatio:2,
+    btoa(s){return Buffer.from(s,'binary').toString('base64')},
+    atob(s){return Buffer.from(s,'base64').toString('binary')}};
+  sandbox.window=sandbox;sandbox.self=sandbox;sandbox.globalThis=sandbox;
+  vm.createContext(sandbox);
+  return sandbox;
+}
+
+function load(combined){
+  const sandbox=makeSandbox();
+  vm.runInContext(combined,sandbox,{filename:'bundle.js'});
+  return sandbox;
+}
+
+// --- 1) the real bundle ---------------------------------------------------
+const real=readModules();
+const sandbox=load(real);
+const run=(code)=>vm.runInContext(code,sandbox);
+
+check(run("typeof showDrawClaimPrompt")==='boolean','draw-claim prompt flag is a module-scope binding');
+check(run("typeof _drawClaimStatusKey")==='string','draw-claim status key is a module-scope binding');
+check(run("typeof _drawClaimPausedClock")==='boolean','draw-claim clock flag is a module-scope binding');
+
+// The bare read that used to throw.
+let threw=null;
+try{run("_applyGameOver('claim_50move')");}catch(e){threw=e;}
+check(threw===null,"_applyGameOver('claim_50move') does not throw"+
+  (threw?(' ('+threw.message+')'):''));
+check(run('showDrawClaimPrompt')===true,'claim prompt is raised for a claimable status');
+check(run("gameOver===null"),'a claimable status does NOT end the game');
+run("_declineDrawClaim();");
+check(run('showDrawClaimPrompt')===false,'declining clears the claim prompt');
+check(run("String(_drawClaimDeclinedHash).length>0"),'declining records the declined position');
+
+// --- 2) the mutation must be caught ---------------------------------------
+let mutant=null,mutantThrew=null;
+try{mutant=load(mutateToFunctionLocal(real));}catch(e){mutantThrew=e;}
+check(mutantThrew===null&&mutant!==null,'mutated bundle (declarations moved back into the renderer) still loads');
+if(mutant){
+  let mThrew=null;
+  try{vm.runInContext("_applyGameOver('claim_50move')",mutant);}catch(e){mThrew=e;}
+  // The error is constructed inside the vm realm, so `instanceof ReferenceError`
+  // is a cross-realm comparison that is ALWAYS false — match on the name.
+  check(!!mThrew&&mThrew.name==='ReferenceError',
+    'NEGATIVE SPACE: the regression throws ReferenceError and is therefore caught'+
+    (mThrew?(' ('+mThrew.name+': '+mThrew.message+')'):' (no error raised)'));
+}
+
+console.log(`draw-claim-scope passed=${passed} total=${total}`);

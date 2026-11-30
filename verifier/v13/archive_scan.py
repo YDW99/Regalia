@@ -351,7 +351,20 @@ def _verify_member_actual_size(archive: zipfile.ZipFile, info: zipfile.ZipInfo,
                 if decompressor.eof or decompressor.needs_input:
                     break
                 out = decompressor.decompress(b"", MIB)
-    if not decompressor.eof or decompressor.unused_data:
+    # v1.2.4 round-87 (T-37): the termination check depends on the
+    #   compression method. DEFLATE and BZIP2 always end with an explicit
+    #   end-of-stream marker, so `eof` must be True and no trailing bytes may
+    #   remain. RAW LZMA1 (ZIP method 14) has an OPTIONAL end-of-stream
+    #   marker: a legal member whose data ends exactly at the stream boundary
+    #   leaves `eof` False, and rejecting it was a false positive on a
+    #   perfectly valid archive. A TRUNCATED LZMA member is still red — the
+    #   decompressed length then differs from the declared one, which the
+    #   size check below enforces.
+    if method == zipfile.ZIP_LZMA:
+        if decompressor.unused_data:
+            raise AssertionError(
+                f"archive member compressed stream does not consume its declared size at {member_label}")
+    elif not decompressor.eof or decompressor.unused_data:
         raise AssertionError(
             f"archive member compressed stream does not consume its declared size at {member_label}")
     if actual != declared:
