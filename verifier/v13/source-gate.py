@@ -104,26 +104,92 @@ def text(rel: str) -> str:
 
 # ---------------------------------------------------------------------------
 # v1.2.4 round-87 (T-38) + CodeRabbit PR#68 re-review (2026-12-01 01:02,
-#   Major / Functional Correctness, verifier/v13/source-gate.py):
-#   "只规范化警告语句，不要删除整个分支。如果在现有警告后添加
-#    throw new RuntimeException('stop')，这里会将新增语句一起替换成同一个
-#    标记。Line 366 的配置比较因此无法识别这项可执行变更。" => FIX-27.
+#   Major) + THIRD re-review (2026-12-01 01:34, 3 x Major) => FIX-27 / FIX-30.
 #
-# The fallback-version warning is a DIAGNOSTIC: it only prints and cannot
-# change what the build produces, so its WORDING may be updated freely.
-# But an executable statement added to the same block must NOT be swallowed:
-# check 12 has to keep seeing it. FIX-27 therefore verifies EVERY line of
-# the block and refuses to normalize the whole block unless all of them are
-# proven diagnostic. This keeps "非警告配置仍参与比较" true.
+#   The fallback-version WARNING is a DIAGNOSTIC: it only prints and cannot
+#   change what the build produces, so its WORDING may be updated freely.
+#   But an executable statement added to the same block MUST keep
+#   participating in the build.gradle comparison (check 12).
+#
+#   FIX-27 used "loose regex -> ignore the line". Three bypasses were found:
+#     1. `def missingKeys=[]; ext.debugFlag = true` matched `def ... = .*`
+#        and the trailing assignment was swallowed.
+#     2. `"tail"; ext.debugFlag = true` matched a "continuation" regex merely
+#        because it starts with a quote -- no preceding def was required.
+#     3. `println "x${System.exit(0)}"` matched the warning regex because
+#        `${...}` accepted ANY body; Groovy interpolations are executable.
+#
+#   FIX-30 replaces every "identify then ignore" path with a strict
+#   statement-level verifier:
+#     * lines are grouped into LOGICAL statements (a continuation can ONLY
+#       extend a group that already started -- never stand alone);
+#     * every GString interpolation is extracted and its body must fullmatch
+#       a small READ-ONLY whitelist (identifier / property chain / join);
+#     * every statement must fullmatch one of two kinds: a pure warning
+#       print, or one of the two known diagnostic `def` forms (COMPLETE
+#       expression, not just the variable name);
+#     * ANY unverified statement, unbalanced block, or dangerous token
+#       refuses normalization for the WHOLE block, so it stays verbatim in
+#       the effective form and check 12 rejects the change.
+#   Normal warning wording / read-only interpolation updates still pass.
 # ---------------------------------------------------------------------------
 _FALLBACK_IF = re.compile(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{")
 
-# A VERIFIED warning line is one SINGLE print call whose only argument is one
-# string literal. `fullmatch` is deliberate: `println "x"; throw new
-# RuntimeException("stop")` does NOT match, because the executable tail must
-# never be collapsed into the warning token. GString "${...}" interpolation
-# is allowed (that is exactly what the round-87 wording change introduces).
-_WARNING_LINE = re.compile(
+# READ-ONLY interpolation bodies. `fullmatch` is required, so
+#   `System.exit(0)`, `new Foo()`, `x = 1`, `throw ...` and arbitrary method
+#   calls are all refused. `${missingKeys.join(', ')}` is the one allowed
+#   method call (a pure read of a local list).
+_RO_INTERP = re.compile(
+    r"\s*(?:"
+    r"[A-Za-z_]\w*"                                   # computedVersionName
+    r"|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+"             # property chain, NO call
+    r"|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.join\(\s*'(?:[^'\\]|\\.)*'\s*\)"
+    r")\s*"
+)
+
+# A dangerous token anywhere in a candidate statement refuses the block.
+# This is defence-in-depth ON TOP of the strict fullmatch below, not a
+# substitute for it (the third review explicitly warned that merely
+# extending a bad-word list cannot prove an arbitrary RHS is side-effect free).
+_DANGEROUS = re.compile(
+    r"\bthrow\b"
+    r"|\bnew\s+[A-Z]"
+    r"|System\.exit|\bexit\s*\(|ProcessBuilder|Runtime\.getRuntime"
+    r"|compileSdk|minSdk|targetSdk|ndkVersion|buildToolsVersion"
+    r"|\bdependencies\b|apply\s+plugin|\btasks\s*\.|\btask\s+\w+"
+    r"|System\.setProperty|\bdelete\s*\(|\bexec\s*\{|fileTree\s*\("
+    r"|debugFlag\s*=|ext\.|\bSystem\s*\.|\bRuntime\s*\."
+)
+
+# Def statement START -- used ONLY to begin a logical group, never to
+# accept/ignore the statement. The FULL group is validated below.
+_DIAG_START = re.compile(r"def\s+(?:missingKeys|fallbackReason)\s*=")
+
+# Continuation lines may only extend an EXISTING group. A standalone line
+# starting with `"` / `?` / `:` is therefore never silently skipped.
+_CONT_START = ("?", ":", ".", "+", "&&", "||", ",")
+
+# After interpolations are replaced by __RO_INTERP__, these are the ONLY two
+# diagnostic statements allowed. The COMPLETE right-hand side is pinned:
+# renaming a variable, adding `; something`, or changing the expression shape
+# fails fullmatch and keeps the block in the comparison.
+_DIAG_MISSINGKEYS = re.compile(
+    r"def missingKeys = !versionPropsFile\.exists\(\)\s*"
+    r"\? \[\]\s*"
+    r": requiredVersionKeys\.findAll \{ key -> "
+    r"!versionProps\.getProperty\(key\)\?\.trim\(\) \}"
+)
+_DIAG_FALLBACKREASON = re.compile(
+    r"def fallbackReason = !versionPropsFile\.exists\(\)\s*"
+    r"\? \"version\.properties NOT FOUND at __RO_INTERP__\"\s*"
+    r": \"version\.properties is INCOMPLETE — missing or blank: "
+    r"__RO_INTERP__\""
+)
+
+# A pure warning print: one string literal, optional parens, optional ONE
+# trailing semicolon. Interpolations are already validated & replaced above,
+# so `__RO_INTERP__` is the only `$`-derived token allowed inside.
+_WARNING_STMT = re.compile(
     r"\s*(?:"
     r"println|printf|print"
     r"|System\.out\.print(?:ln|f)?"
@@ -131,32 +197,85 @@ _WARNING_LINE = re.compile(
     r"|logger\.(?:warn|info|error|lifecycle|quiet)"
     r"|log\.(?:warn|info|error)"
     r")\s*(?:\(\s*)?"
-    r"(?:\"(?:[^\"\\]|\\.|\$\{[^}]*\})*\"|'(?:[^'\\]|\\.)*')"
+    r"(?:\"(?:[^\"\\]|\\.|__RO_INTERP__)*\"|'(?:[^'\\]|\\.)*')"
     r"(?:\s*\))?\s*;?\s*"
 )
 
-# round-87 computes the warning text with two LOCAL defs. They are diagnostic
-# helpers only (they build strings for the println lines). The NAME whitelist
-# is fail-closed: a renamed, extra or differently-shaped def is NOT verified
-# and therefore refuses normalization. They do not add a `<WARNING>` token,
-# so the two sides of check 12 stay comparable against the fixed base.
-_DIAG_DEF_HEAD = re.compile(r"\s*def\s+(?:missingKeys|fallbackReason)\s*=.*")
 
-# Continuation lines of a multi-line ternary / closure. They belong to the
-# preceding verified statement. Dangerous tokens are still scanned on them.
-_CONTINUATION = re.compile(r"\s*(?:[?:+.\"']|[}\])]|\band\b|\bor\b).*")
+def _replace_readonly_interpolations(text: str):
+    """Return (clean_text, ok, bodies). Extract every `${...}` with brace
+    matching, require its body to fullmatch _RO_INTERP, and substitute a
+    fixed token. A malformed / unverifiable interpolation returns ok=False.
+    `bodies` is returned so the caller can apply the (secondary) dangerous
+    token scan ONLY to interpolation code -- never to free-form warning text."""
+    out = []
+    bodies = []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i:i + 2] == "${":
+            depth = 1
+            j = i + 2
+            while j < n and depth:
+                if text[j] == "{":
+                    depth += 1
+                elif text[j] == "}":
+                    depth -= 1
+                elif text[j] == "\\":
+                    j += 1
+                j += 1
+            if depth:
+                return "", False, []
+            body = text[i + 2:j - 1]
+            if not _RO_INTERP.fullmatch(body):
+                return "", False, []
+            bodies.append(body)
+            out.append("__RO_INTERP__")
+            i = j
+            continue
+        out.append(text[i])
+        i += 1
+    return "".join(out), True, bodies
 
-# Anything with an observable effect on the build or the process. Present on
-# a non-print line => the whole block is left verbatim in the comparison.
-_DANGEROUS = re.compile(
-    r"\bthrow\b"
-    r"|\bnew\s+(?:RuntimeException|GradleException|Exception|Error)\b"
-    r"|System\.exit|\.exit\s*\(|ProcessBuilder|Runtime\.getRuntime"
-    r"|compileSdk|minSdk|targetSdk|ndkVersion|buildToolsVersion"
-    r"|\bdependencies\b|apply\s+plugin|\btasks\s*\.|\btask\s+\w+"
-    r"|System\.setProperty|\bdelete\s*\(|\bexec\s*\{|fileTree\s*\("
-    r"|System\.getenv\s*\([^)]*\)\s*="
-)
+
+def _group_statements(body: str):
+    """Group lines into logical statements. A continuation prefix can ONLY
+    extend the most recent group; it can never create a standalone ignored
+    line. Returns a list of single strings (or None if unbalanced)."""
+    groups = []
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if groups and line.startswith(_CONT_START):
+            groups[-1].append(line)
+        else:
+            groups.append([line])
+    # Verify brace/paren/bracket balance of each merged statement.
+    for g in groups:
+        s = " ".join(g)
+        pairs = {")": "(", "]": "[", "}": "{"}
+        stack = []
+        quote = None
+        k = 0
+        while k < len(s):
+            ch = s[k]
+            if quote:
+                if ch == "\\":
+                    k += 2
+                    continue
+                if ch == quote:
+                    quote = None
+            elif ch in ('"', "'"):
+                quote = ch
+            elif ch in "([{":
+                stack.append(ch)
+            elif ch in ")]}":
+                if not stack or stack.pop() != pairs[ch]:
+                    return None
+            k += 1
+        if quote or stack:
+            return None
+    return [" ".join(g) for g in groups]
 
 
 def _fallback_block_end(text: str, brace: int):
@@ -206,22 +325,18 @@ def _fallback_block_end(text: str, brace: int):
 
 
 def _normalize_fallback_warnings(effective: str) -> str:
-    """Normalize ONLY verified diagnostic lines in every
-    `if (usingFallbackVersion) { ... }` block.
+    """Normalize ONLY fully verified diagnostic blocks.
 
-    Per line, one of four verdicts:
-      * pure warning print  -> counted as `<WARNING>` (wording ignored,
-        but the COUNT is preserved so add/remove is still detected)
-      * verified diagnostic `def` head -> ignored (name-whitelisted,
-        no token emitted, so the fixed base stays comparable)
-      * continuation of such a multi-line expression -> ignored
-      * ANY OTHER standalone statement -> refuse normalization
-    A dangerous token on a non-print line also refuses normalization.
-
-    Refusing means the ENTIRE block stays verbatim; the fixed base has the
-    original block, so check 12 sees `throw new RuntimeException("stop")`,
-    a trailing `; ...`, an extra assignment, a renamed helper, etc. and
-    rejects the change. This is exactly "保留或拒绝分支中的其他语句".
+    For each `if (usingFallbackVersion) { ... }`:
+      * group the body into logical statements;
+      * validate EVERY interpolation as read-only;
+      * every statement must fullmatch a pure warning print or one of the
+        two complete diagnostic `def` forms;
+      * warnings contribute one `<WARNING>` each (COUNT is preserved, so
+        adding/removing a println is still detected);
+      * ANYTHING else -> print a diagnostic and leave the ENTIRE block
+        verbatim. The fixed base carries the original block, so check 12
+        sees the executable difference and rejects it.
     """
     matches = list(_FALLBACK_IF.finditer(effective))
     if not matches:
@@ -234,20 +349,39 @@ def _normalize_fallback_warnings(effective: str) -> str:
         if end is None:
             continue
         body = result[brace + 1:end]
-        lines = [line for line in body.splitlines() if line.strip()]
+        statements = _group_statements(body)
+        if statements is None:
+            print("FALLBACK_BLOCK_NOT_NORMALIZED: unbalanced statement inside "
+                  "if (usingFallbackVersion)")
+            continue
         print_count = 0
         verified = True
-        for line in lines:
-            if _WARNING_LINE.fullmatch(line):
+        for stmt in statements:
+            clean, ok, interp_bodies = _replace_readonly_interpolations(stmt)
+            if not ok:
+                verified = False
+                break
+            # Interpolation bodies ARE executable code: secondary scan here.
+            # _RO_INTERP.fullmatch is the primary guarantee; this is only
+            # defence-in-depth if the whitelist is ever relaxed.
+            if any(_DANGEROUS.search(body) for body in interp_bodies):
+                verified = False
+                break
+            if _WARNING_STMT.fullmatch(clean):
+                # Do NOT scan _DANGEROUS over `clean`: the literal warning
+                # text is FREE-FORM. A message mentioning "compileSdk" or a
+                # legitimate `System.out.println` must still be allowed.
                 print_count += 1
                 continue
-            if _DIAG_DEF_HEAD.fullmatch(line) or _CONTINUATION.fullmatch(line):
-                if _DANGEROUS.search(line):
-                    verified = False
-                    break
+            # Anything that is not a pure warning print is CODE. Scan it.
+            if _DANGEROUS.search(clean):
+                verified = False
+                break
+            if (_DIAG_MISSINGKEYS.fullmatch(clean)
+                    or _DIAG_FALLBACKREASON.fullmatch(clean)):
                 continue
-            # throw / assignment to an external var / extra call / a trailing
-            # `; something()` on the same line / any unknown statement.
+            # Same-line `; something()`, renamed def, standalone string,
+            # assignment, extra call, unknown statement...
             verified = False
             break
         if not verified:
