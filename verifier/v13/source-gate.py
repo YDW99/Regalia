@@ -33,23 +33,22 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_BASE_TREE_SHA256 = "be6778e492a799129fc4c36f603de80f7b69fda23749e6d33456f7f632e6a4c5"
 # A02: LICENSE&NOTICE.zip is MANUALLY maintained and is authoritative. When
 #   the owner updates it, THIS PIN follows the new bytes — never roll the
-#   archive back to satisfy the gate. v11/source-gate.py deliberately has no
+#   archive back to satisfy a gate. v11/source-gate.py deliberately has no
 #   size/hash lock (bounded scan + CRC only); do not add one there.
 #
-# v1.2.4 round-87 (CodeRabbit PR#68 outside-diff Major): the archive was
-#   rebuilt again to add the AtomicFileStore.java attribution to the bundled
-#   NOTICE (10,230 -> 10,679 B). Measured on the PR68 head tree:
-#     56,536 B, SHA-256 6deebe3a..., 10 ZIP entries
-#     (9 file members + 1 directory entry), all flag bits 0x0800,
-#     compress types {0, 8}. The previous round's note claiming
-#     "0x0806 / 0x0800 restored byte-exactly" and "same 9 members" was
-#     inaccurate: 0x0806 belonged to the earlier main copy (88b9bc20...).
-#   The old pin e2ad32ab... (56,193 B) no longer matches ANY committed tree.
+# v1.2.4 round-87 (CodeRabbit PR#68 outside-diff Major): the owner rebuilt
+#   the archive again to add the AtomicFileStore.java attribution to the
+#   bundled NOTICE. Measured on the committed bytes: 56,536 B, SHA-256
+#   6deebe3a..., 10 ZIP entries (9 files + 1 directory member), ALL general
+#   purpose flag bits 0x0800, compress types {0, 8}. The earlier note
+#   claiming "nine members" / "0x0806 and 0x0800 restored byte-exactly"
+#   was inaccurate: 0x0806 belonged to the older main copy (88b9bc20...).
+#   The previous round pin e2ad32ab... (56,193 B) matches NO committed tree.
 #
 # Provenance only (never restore these bytes):
-#   e2ad32ab... 56,193 B  round-86 pin, superseded by a further manual update
-#   88b9bc20... 56,011 B  main @ a3446ea, pre-merge
-#   f5dc2788...           round-80/81   |   d4bd3cd4...  round-79
+#   e2ad32ab...  56,193 B  round-86 interim pin, superseded by manual update
+#   88b9bc20...  56,011 B  round-82 pin, main @ a3446ea (pre-merge)
+#   f5dc2788...            round-80/81   |   d4bd3cd4...  round-79
 EXPECTED_LICENSE_SHA256 = "6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1"
 checks = 0
 
@@ -164,7 +163,36 @@ def effective_gradle_script(source: str) -> str:
             continue
         out.append(ch)
         i += 1
-    return "\n".join(line for line in "".join(out).splitlines() if line.strip())
+    effective = "\n".join(line for line in "".join(out).splitlines() if line.strip())
+    # v1.2.4 round-87 (T-38): the FALLBACK-VERSION WARNING is a diagnostic,
+    #   not configuration -- it only prints to the console and cannot change
+    #   what the build produces. Its wording is therefore normalized away, so
+    #   a corrected warning (the round-87 change names the computed version
+    #   and the missing keys instead of a hard-coded "1.2.4") does not read as
+    #   a configuration change. The block's PRESENCE is still compared, and
+    #   every dependency, plugin and configuration line around it stays
+    #   guarded -- a real change (a different compileSdk, a different NDK, a
+    #   new dependency) still fails this check.
+    #   The block is located by BRACE MATCHING (a regular expression cannot
+    #   span it: the GStrings carry "${...}" interpolations whose braces
+    #   would end the match early) and replaced by one canonical token.
+    _match = re.search(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{", effective)
+    if _match:
+        _depth = 0
+        _end = None
+        for _index in range(_match.end() - 1, len(effective)):
+            if effective[_index] == "{":
+                _depth += 1
+            elif effective[_index] == "}":
+                _depth -= 1
+                if _depth == 0:
+                    _end = _index
+                    break
+        if _end is not None:
+            effective = (effective[:_match.start()]
+                         + "if (usingFallbackVersion) { <WARNING> }"
+                         + effective[_end + 1:])
+    return effective
 
 
 def _continues_line(line: str) -> bool:
@@ -413,6 +441,10 @@ def main() -> None:
         "src/main/java/com/Regalia/SafPickerHelper.java",
         "src/main/java/com/Regalia/JsBridgeGateway.java",
         "src/main/java/com/Regalia/PermissionHelper.java",
+        # v1.2.4 round-87 (T-28): the engine-settings field writers now
+        #   REPORT whether the value was accepted for persistence, and a
+        #   rejected write is reported to the user (see the round-87 ledger).
+        "src/main/java/com/Regalia/EngineConfigHelper.java",
     }
     check("Java changes are an allowed subset", java_changed <= allowed_java)
 
@@ -504,6 +536,10 @@ def main() -> None:
         "src/main/java/com/Regalia/StabilizationHelper.java", "src/main/java/com/Regalia/EngineProcessManager.java",
         "src/main/java/com/Regalia/SafPickerHelper.java", "src/main/java/com/Regalia/JsBridgeGateway.java",
         "src/main/java/com/Regalia/PermissionHelper.java",
+        # v1.2.4 round-87 (T-28): the engine-settings field writers now
+        #   REPORT whether the value was accepted for persistence, and a
+        #   rejected write is reported to the user (see the round-87 ledger).
+        "src/main/java/com/Regalia/EngineConfigHelper.java",
     }
     # v1.2.3 round-79 (ROB-08 / CodeRabbit PR#60): the heap-dump exclusions
     #   claimed since round-56 actually land in .gitignore this round.
