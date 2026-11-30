@@ -79,6 +79,38 @@ name: Auto Unzip Folder to Root
 # 另：5 个 round-87 护栏脚本这次随 zip 落库，实测 10/7/9/11/23 全通过，
 #     eval-persistence 19/19、v13 gate 38/38 通过 —— 它们不是失败原因。
 # -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+# CodeRabbit PR#68 复审（2026-11-30 23:51，4 actionable）→ FIX-19..22
+# FIX-19  Major / Data Integrity：ZIP 可覆盖 verifier/v13/source-gate.py，
+#        随后 battery 直接执行覆盖后的程序 —— 检查规则来自被检查对象。
+#        修法：(a) verifier/v11、v13 整体列为受保护，ZIP 永不覆盖；
+#        (b) overlay 之前从 checkout 复制 verifier/v11、v13 到
+#        /tmp/trusted-verifier（只读），gate 树用其覆盖执行程序；
+#        (c) Package 提前到 battery 之前，随后把 candidate / channel /
+#        gated.tar 冻结进 /tmp/frozen 并移走原路径 —— 验证程序与待提交
+#        目录、暂存清单彻底隔离，验证期间改不到最终 artifact。
+# FIX-20  Major / Functional：GITHUB_TOKEN 的 push 不会触发新 workflow，
+#        移除 [skip ci] 并不能让新 SHA 获得检查。推送成功后显式
+#        createWorkflowDispatch 触发一次只读验证（confirm_overwrite=false
+#        → commit job 跳过，无循环）；commit job 补 actions: write。
+# FIX-21  Minor：先跳过 ZIP 目录条目，再对普通文件要求非空目标路径。
+#        成员 "./" 不再让整个 ZIP 被拒；README.md 正常落库。
+# FIX-22  Minor（release-helper.yml）：compareCommits 失败后不再用可移动
+#        的 target_commitish，改用固定 ref release.tag_name；tag 尚未
+#        就绪则保留正文、等后续事件；成功零提交比较仍保持为空。
+# -----------------------------------------------------------------------------
+# # -----------------------------------------------------------------------------
+# # CodeRabbit PR#68 复审（2026-12-01 01:17, Minor / Functional Correctness）
+# # FIX-29  "无ZIP时应检查原始模式，而不是修复后再检查"：Initialize 无条件
+# #         `chmod 0755 /tmp/candidate/gradlew`。若 PR 把 gradlew 改回 100644
+# #         且没有 upload.zip（PR 事件 / dispatch 只读验证 / 二次 push smoke），
+# #         修复后的候选树仍满足 source gate 的 100755 断言，PR 的模式回归被
+# #         掩盖；而 PR 不运行 commit job，实际提交仍是 100644。
+# #         修法：smoke path 先在 checkout 检查 `git ls-files -s gradlew`，
+# #         不是 100755 直接 fail-closed，且完全不修复候选树 / gate 树；
+# #         有 ZIP 时保留修复（commit job 会把 100755 真正落库）。
+# #         gate 树里冗余的 chmod/update-index 一并删除，只留双断言。
+# # -----------------------------------------------------------------------------
 # 说明：gradlew 的 100755 现在由本 workflow 在提交时落库（FIX-16），但
 #       main 分支仍需单独同步；zip 通道仍不接收 gradlew 内容（受保护）。
 # =============================================================================
@@ -189,10 +221,19 @@ jobs:
       #   manifests. When upload.zip is absent the two conditional steps below
       #   are skipped, yet the gate/artifact steps still need these paths.
       - name: Initialize candidate tree and channel manifests
+        env:
+          # FIX-29: verify the ORIGINAL checkout mode on the no-zip
+          #   smoke path instead of silently repairing it.
+          ZIP_EXISTS: ${{ steps.check_zip.outputs.exists }}
         run: |
           set -euo pipefail
-          rm -rf /tmp/candidate /tmp/channel /tmp/gated
-          mkdir -p /tmp/candidate /tmp/channel /tmp/gated
+          # A REUSED runner may still hold these read-only from a prior run
+          #   (FIX-19 freezes them). Restore write permission before cleanup.
+          for d in /tmp/trusted-verifier /tmp/frozen; do
+            if [ -d "$d" ]; then chmod -R u+w "$d"; fi
+          done
+          rm -rf /tmp/candidate /tmp/channel /tmp/frozen /tmp/bundle /tmp/trusted-verifier /tmp/gate
+          mkdir -p /tmp/candidate /tmp/channel /tmp/frozen /tmp/bundle /tmp/trusted-verifier /tmp/gate
           cp -a ./. /tmp/candidate/
           rm -rf /tmp/candidate/.git
           # FIX-6: upload.zip is a channel artifact, not repository content.
@@ -200,17 +241,49 @@ jobs:
           #   no upload.zip — leaving it in the gate tree would red the gate.
           #   The commit job removes the copy in its own checkout separately.
           rm -f /tmp/candidate/upload.zip
-          # FIX-16: `git update-index --chmod=+x` changes ONLY the index.
-          #   v13/v11 integration-tests pack() reads the WORKING-TREE mode
-          #   and require exactly 0755. Set it here once: the gate tree
-          #   inherits it through tar (git add then records 100755), and the
-          #   commit job's cp -a carries it into the real checkout.
           if [ ! -f /tmp/candidate/gradlew ]; then
             echo "::error::gradlew is missing from the checkout — cannot build a valid gate tree"
             exit 1
           fi
-          chmod 0755 /tmp/candidate/gradlew
-          echo "gradlew working-tree mode: $(stat -c '%a' /tmp/candidate/gradlew)"
+          # FIX-29: read the ORIGINAL index mode from the checkout BEFORE any
+          #   repair. `git ls-files -s` is authoritative for what a PR would
+          #   actually commit; the working-tree bit can be masked by a
+          #   core.fileMode=false checkout or by the zip upload channel.
+          ORIG_MODE=$(git ls-files -s gradlew | awk 'NR==1{print $1}')
+          if [ "$ZIP_EXISTS" = "true" ]; then
+            # FIX-16: `git update-index --chmod=+x` changes ONLY the index.
+            #   v13/v11 integration-tests pack() reads the WORKING-TREE mode
+            #   and require exactly 0755. Repair here once: the gate tree
+            #   inherits it through tar (git add records 100755), and the
+            #   commit job's cp -a carries it into the real checkout where
+            #   `git update-index --chmod=+x` persists 100755 for real.
+            #   Batched review explicitly allows the repair on this path.
+            chmod 0755 /tmp/candidate/gradlew
+            echo "gradlew working-tree mode (repaired for commit path): $(stat -c '%a' /tmp/candidate/gradlew)"
+          else
+            # Smoke path (PR / read-only dispatch / second push): NO repair.
+            #   A PR that reverts gradlew to 100644 must fail HERE, not be
+            #   laundered into 100755 by a chmod before the gate runs.
+            if [ "$ORIG_MODE" != "100755" ]; then
+              echo "::error::smoke check failed: checkout gradlew index mode is ${ORIG_MODE:-MISSING}, expected 100755."
+              echo "::error::A no-zip run must not repair the mode: PRs skip the commit job, so the real tree would stay ${ORIG_MODE:-missing}."
+              echo "::error::Fix gradlew to 100755 in the repository (T-33 local git push), or upload upload.zip so the commit path persists 100755."
+              exit 1
+            fi
+            echo "✅ smoke check: checkout gradlew index mode=$ORIG_MODE, left untouched (no repair)"
+          fi
+          # FIX-19: snapshot the EXECUTABLE gate programs BEFORE the zip
+          #   overlay. This copy is read-only and lives OUTSIDE
+          #   /tmp/candidate, so upload.zip can never replace the code that
+          #   the verifier battery actually runs.
+          if [ ! -d verifier/v11 ] || [ ! -d verifier/v13 ]; then
+            echo "::error::checkout has no verifier/v11 or verifier/v13 - cannot load trusted gates"
+            exit 1
+          fi
+          cp -a verifier/v11 /tmp/trusted-verifier/
+          cp -a verifier/v13 /tmp/trusted-verifier/
+          chmod -R a-w /tmp/trusted-verifier
+          echo "✅ trusted verifier snapshot: $(find /tmp/trusted-verifier -type f | wc -l) files (read-only)"
           : > /tmp/channel/extract-plan.tsv
           : > /tmp/channel/add-pathspecs.txt
           : > /tmp/channel/extracted-manifest.txt
@@ -245,6 +318,9 @@ jobs:
           import zipfile
 
           PROTECTED_DIR_COMPONENTS = {".git", ".github", "gradle"}
+          # FIX-19: verifier/v11 and verifier/v13 hold the gate programs.
+          #   They must be committed directly, never arrive in upload.zip.
+          TRUSTED_VERIFIER_PREFIXES = ("verifier/v11/", "verifier/v13/")
           PROTECTED_BASENAMES = {"gradlew", "gradlew.bat", "local.properties",
                                  "keystore.properties", "keystore-info.txt"}
           PROTECTED_SUFFIXES = (".keystore", ".jks", ".p12", ".pfx", ".idsig", ".so")
@@ -286,6 +362,13 @@ jobs:
                   if total > MAX_TOTAL_BYTES:
                       fail(f"decompressed total exceeds {MAX_TOTAL_BYTES} bytes")
 
+                  # FIX-21: skip standard ZIP directory entries FIRST, after
+                  #   the generic safety checks above. "./" and "foo/" carry
+                  #   no file content and must not reject the whole archive;
+                  #   only real FILE members need a normalized target.
+                  if name.endswith("/") or info.is_dir():
+                      continue
+
                   # CR-087-01 (Major): derive the FINAL repository target
                   #   BEFORE any basename-based protection. A member named
                   #   "gradlew/." normalizes to "gradlew"; checking the raw
@@ -293,7 +376,9 @@ jobs:
                   #   and let arbitrary bytes overwrite the wrapper.
                   clean = [p for p in parts if p not in ("", ".")]
                   if not clean:
-                      fail(f"member has no usable path components: {name!r}")
+                      # e.g. name == "." without a trailing slash: nothing
+                      #   can be written, so skip instead of failing the ZIP.
+                      continue
                   target = "/".join(clean)
                   target_base = target.rsplit("/", 1)[-1].lower()
 
@@ -301,6 +386,11 @@ jobs:
                       fail("member would overwrite the channel input upload.zip")
                   if "upload.zip" in clean[:-1]:
                       fail(f"member path contains an upload.zip directory component: {name!r}")
+                  # FIX-19: the executable gate programs come from the
+                  #   trusted snapshot, never from upload.zip.
+                  if target.startswith(TRUSTED_VERIFIER_PREFIXES):
+                      skipped.append(name)
+                      continue
                   if target_base.startswith((":", "!", "^")):
                       fail(f"target basename starts with a pathspec magic character: {target!r}")
                   if target_base in PROTECTED_BASENAMES or target_base.endswith(PROTECTED_SUFFIXES):
@@ -325,11 +415,6 @@ jobs:
                       skipped.append(name)
                       continue
 
-                  # zipfile.is_dir() only checks a trailing "/". A trailing
-                  # "." or empty component is also a directory entry and
-                  # carries no file content -- skip it from staging.
-                  if name.endswith("/") or info.is_dir() or parts[-1] in ("", "."):
-                      continue
 
                   if target in seen_targets:
                       fail(f"two members map to the same repository path: {target!r}")
@@ -401,17 +486,89 @@ jobs:
           #   pipefail). Same 50 lines, no timing-dependent 141.
           find /tmp/candidate -type f | sed 's|^/tmp/candidate/||' | sort | sed -n '1,50p'
 
-      - name: Build isolated gate tree
+      - name: Package the gated candidate tree
+        id: package
+        # FIX-19: packaging runs BEFORE any verifier program. The tar is
+        #   the final artifact; immediately afterwards everything it was
+        #   built from is frozen, so a verifier cannot mutate the tree.
+        if: github.event_name != 'pull_request' && steps.check_zip.outputs.exists == 'true'
         run: |
           set -euo pipefail
+          # FIX-13: ONE plain-named tar, never a directory tree. The tar's
+          #   INSIDE keeps every dotfile (.github/, .gitignore, .mobsf ...);
+          #   upload-artifact only inspects artifact PATHS, so hidden members
+          #   survive. `include-hidden-files: true` is deliberately NOT used
+          #   (it does not exist in every @v4.x resolution, and would also
+          #   re-admit anything else under the tree).
+          rm -rf /tmp/bundle/candidate /tmp/bundle/channel
+          mkdir -p /tmp/bundle/candidate /tmp/bundle/channel
+          cp -a /tmp/candidate/. /tmp/bundle/candidate/
+          cp -a /tmp/channel/. /tmp/bundle/channel/
+
+          # FIX-15: per-member digest of exactly the files that will be
+          #   staged. The manifest itself stays a plain non-hidden file
+          #   inside the tar, so it cannot be dropped either.
+          python3 - <<'PY'
+          import hashlib
+          import os
+          root = "/tmp/bundle/candidate"
+          out = "/tmp/bundle/channel/stage-sha256.tsv"
+          with open("/tmp/bundle/channel/add-pathspecs.txt", encoding="utf-8") as src:
+              raw = [line.rstrip("\n") for line in src if line.strip()]
+          if any(not line.startswith(":(literal)") for line in raw):
+              raise SystemExit("::error::add-pathspecs.txt has an unexpected pathspec format")
+          paths = [line[len(":(literal)"):] for line in raw]
+          missing = []
+          with open(out, "w", encoding="utf-8") as dst:
+              for rel in paths:
+                  full = os.path.join(root, rel)
+                  if not os.path.isfile(full):
+                      missing.append(rel)
+                      continue
+                  digest = hashlib.sha256(open(full, "rb").read()).hexdigest()
+                  dst.write(f"{digest}\t{rel}\n")
+          if missing:
+              raise SystemExit("::error::candidate tree is missing staged members: " + ", ".join(missing))
+          print(f"stage-sha256.tsv: {len(paths)} members")
+          PY
+
+          # `tar -C dir candidate channel` includes dot-prefixed entries by
+          #   default (GNU tar has no hidden-file exclusion).
+          tar -cf /tmp/frozen/gated.tar -C /tmp/bundle candidate channel
+          SHA=$(sha256sum /tmp/frozen/gated.tar | cut -d' ' -f1)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "📦 gated.tar $(stat -c%s /tmp/frozen/gated.tar) bytes  sha256=$SHA"
+          echo "   candidate files: $(find /tmp/bundle/candidate -type f | wc -l)"
+
+
+      - name: Freeze artifacts and build isolated gate tree
+        run: |
+          set -euo pipefail
+          # FIX-19: isolate the verifier programs from the tree and the
+          #   staging manifest that will be committed. The final tar was
+          #   produced in the previous step; from here on everything is
+          #   read-only and the old writable paths no longer exist.
+          mkdir -p /tmp/frozen
+          mv /tmp/candidate /tmp/frozen/candidate
+          mv /tmp/channel /tmp/frozen/channel
+          chmod -R a-w /tmp/frozen
+          echo "✅ final artifact frozen: /tmp/frozen/{candidate,channel,gated.tar}"
           # v1.2.4 round-87 (T-31): the gate runs on the CANDIDATE tree —
           #   checkout PLUS approved upload.zip members — not on the bare
           #   checkout. An upload carrying an unapproved RootDetector.java
           #   must now face the source gate instead of bypassing it.
           rm -rf /tmp/gate
           mkdir -p /tmp/gate
-          tar -cf - -C /tmp/candidate --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
+          tar -cf - -C /tmp/frozen/candidate --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
+          chmod -R u+w /tmp/gate
           cd /tmp/gate
+          # FIX-19: replace the EXECUTABLE gate programs with the trusted
+          #   snapshot taken BEFORE the zip overlay. Business sources in
+          #   the gate tree remain the checked DATA.
+          rm -rf verifier/v11 verifier/v13
+          cp -a /tmp/trusted-verifier/v11 verifier/v11
+          cp -a /tmp/trusted-verifier/v13 verifier/v13
+          chmod -R u+w verifier/v11 verifier/v13
           git init -q
           git add -A
           # v1.2.4 round-87 (T-32): executable bit BEFORE the commit. The
@@ -420,13 +577,14 @@ jobs:
           #   chmod) left HEAD at 100644 so v11/integration-tests' worktree
           #   went red. BUILDING.md's local recipe had the same flaw.
           #
-          # FIX-16: candidate tree already carries 0755 (set in Initialize).
-          #   tar preserves it, so `git add -A` records 100755 by itself.
-          #   Still assert both layers here: source-gate reads the INDEX,
-          #   integration-tests' pack() reads the WORKING TREE. A silent
-          #   mismatch here is exactly what made CI run 46453546431 red.
-          chmod 0755 gradlew
-          git update-index --chmod=+x gradlew
+          # FIX-16 / FIX-29: with a ZIP, Initialize already set 0755 in the
+          #   candidate tree and tar preserved it, so `git add -A` recorded
+          #   100755 by itself. With NO zip, FIX-29 verified the checkout was
+          #   ALREADY 100755/0755 and deliberately did not touch it.
+          #   Either way NO repair belongs here: a chmod at this point would
+          #   re-launder a PR's 100644 regression (the batched review's exact
+          #   objection). Assert both layers instead: source-gate reads the
+          #   INDEX, integration-tests' pack() reads the WORKING TREE.
           GATE_MODE=$(git ls-files -s gradlew | awk '{print $1}')
           GATE_FS=$(stat -c '%a' gradlew)
           if [ "$GATE_MODE" != "100755" ] || [ "$GATE_FS" != "755" ]; then
@@ -448,6 +606,7 @@ jobs:
             exit 1
           fi
           echo "✅ fixed baseline object reachable: $(git rev-parse --short "$BASE")"
+
 
       - name: Run verifier battery
         run: |
@@ -486,66 +645,14 @@ jobs:
           run_guard verifier/v13/rav-dedup-test.js node
           run_guard verifier/v13/perft-test.js node
 
-      - name: Package the gated candidate tree
-        id: package
-        # PR events only need the check verdict; nobody consumes the artifact.
-        if: github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-          # FIX-13: ONE plain-named tar, never a directory tree. The tar's
-          #   INSIDE keeps every dotfile (.github/, .gitignore, .mobsf ...);
-          #   upload-artifact only inspects artifact PATHS, so hidden members
-          #   survive. `include-hidden-files: true` is deliberately NOT used
-          #   (it does not exist in every @v4.x resolution, and would also
-          #   re-admit anything else under the tree).
-          rm -rf /tmp/bundle /tmp/gated.tar
-          mkdir -p /tmp/bundle/candidate /tmp/bundle/channel
-          cp -a /tmp/candidate/. /tmp/bundle/candidate/
-          cp -a /tmp/channel/. /tmp/bundle/channel/
-
-          # FIX-15: per-member digest of exactly the files that will be
-          #   staged. The manifest itself stays a plain non-hidden file
-          #   inside the tar, so it cannot be dropped either.
-          python3 - <<'PY'
-          import hashlib
-          import os
-          root = "/tmp/bundle/candidate"
-          out = "/tmp/bundle/channel/stage-sha256.tsv"
-          with open("/tmp/bundle/channel/add-pathspecs.txt", encoding="utf-8") as src:
-              raw = [line.rstrip("\n") for line in src if line.strip()]
-          if any(not line.startswith(":(literal)") for line in raw):
-              raise SystemExit("::error::add-pathspecs.txt has an unexpected pathspec format")
-          paths = [line[len(":(literal)"):] for line in raw]
-          missing = []
-          with open(out, "w", encoding="utf-8") as dst:
-              for rel in paths:
-                  full = os.path.join(root, rel)
-                  if not os.path.isfile(full):
-                      missing.append(rel)
-                      continue
-                  digest = hashlib.sha256(open(full, "rb").read()).hexdigest()
-                  dst.write(f"{digest}\t{rel}\n")
-          if missing:
-              raise SystemExit("::error::candidate tree is missing staged members: " + ", ".join(missing))
-          print(f"stage-sha256.tsv: {len(paths)} members")
-          PY
-
-          # `tar -C dir candidate channel` includes dot-prefixed entries by
-          #   default (GNU tar has no hidden-file exclusion).
-          tar -cf /tmp/gated.tar -C /tmp/bundle candidate channel
-          SHA=$(sha256sum /tmp/gated.tar | cut -d' ' -f1)
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "📦 gated.tar $(stat -c%s /tmp/gated.tar) bytes  sha256=$SHA"
-          echo "   candidate files: $(find /tmp/bundle/candidate -type f | wc -l)"
-
       - name: Upload the gated candidate tree
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.check_zip.outputs.exists == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: candidate-tree
           # FIX-13: a single regular file. No dot-prefixed artifact path,
           #   so the v4.4.0+ hidden-file exclusion cannot touch anything.
-          path: /tmp/gated.tar
+          path: /tmp/frozen/gated.tar
           retention-days: 1
           if-no-files-found: error
 
@@ -559,6 +666,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -613,6 +721,7 @@ jobs:
           echo "📁 restored candidate files: $(find /tmp/art/tree/candidate -type f | wc -l)"
 
       - name: Sync with remote and commit
+        id: commit
         # FIX-1: `steps.*` is job-scoped; use needs.*.outputs instead.
         if: ${{ needs.verifier_gate.outputs.zip_exists == 'true' && needs.verifier_gate.outputs.valid == 'true' }}
         run: |
@@ -708,6 +817,31 @@ jobs:
               exit 1
             fi
             echo "✅ Changes pushed successfully"
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
           else
             echo "ℹ️ No changes to commit"
           fi
+
+
+      - name: Trigger read-only verification of the new commit
+        # FIX-20: a GITHUB_TOKEN push does NOT start a new workflow run, so
+        #   removing [skip ci] alone leaves the new SHA with no checks at all.
+        #   Explicitly schedule one read-only verifier run on the new HEAD.
+        #   confirm_overwrite=false keeps unzip_and_commit skipped (no loop),
+        #   and the no-zip guard in that job is preserved.
+        if: ${{ steps.commit.outputs.pushed == 'true' }}
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const ref = '${{ github.ref_name }}';
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'unzip-folder-optimized.yml',
+              ref,
+              inputs: { confirm_overwrite: 'false' },
+            });
+            console.log(
+              `::notice::dispatched a read-only verifier run on ${ref} ` +
+              `for the newly committed SHA (confirm_overwrite=false, no second commit)`);

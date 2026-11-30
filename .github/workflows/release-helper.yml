@@ -51,6 +51,18 @@ name: Release Helper
 # #        !draft。同时修正 CR-087-E 的旧注释（FIX-22 后已不是「零提交保持
 # #        空列表」这一条路径），并把 per_page 30 改为分页 100。
 # # -----------------------------------------------------------------------------
+# # -----------------------------------------------------------------------------
+# # CodeRabbit PR#68 复审（2026-12-01 01:17, 2 actionable, Minor/Quick win）
+# # FIX-28  "过滤草稿后，应继续分页查找上一发布"：listReleases 只读第一页 10 项，
+# #         且对有 contents:write 的 GITHUB_TOKEN 会返回 drafts。若第一页是
+# #         「当前发布 + 9 个草稿」，FIX-26 过滤后 comparable 只剩当前发布，
+# #         previousRelease 被误置为 null → 走 noPrevious 分支：不带 since 地
+# #         读取 tag 历史、写入「没有上一标签」提示、省略 Full Changelog 链接。
+# #         修法：per_page=100 分页累积非 draft 项，直到「找到有效基线」或
+# #         「列表耗尽」才停；第一页已有基线时立即停，不额外请求。保留
+# #         CR-087-D 的 findIndex=-1 兜底与 FIX-26 的 draft 过滤。
+# # FIX-29  见 unzip-folder-optimized.yml：smoke path 不再掩盖 gradlew 模式回归。
+# # -----------------------------------------------------------------------------
 # 未改：github-script@v7 / checkout@v4 / 触发 types（§7.3 依赖锁定）；
 #       versionCode、引擎、归档、证书均不在本文件职责内。
 # =============================================================================
@@ -99,20 +111,50 @@ jobs:
               release_id: context.payload.release.id,
             });
 
-            const { data: releases } = await github.rest.repos.listReleases({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              per_page: 10,
-            });
+            // FIX-28: listReleases is paginated AND returns drafts to a token
+            //   with contents:write. Filtering drafts from ONLY the first page
+            //   can leave nothing but the current release, which then looks
+            //   like "no previous release" even when one exists on page 2.
+            //   Keep paging until a usable baseline is found or the list is
+            //   exhausted. Stop immediately when page 1 already has one.
+            const PER_PAGE = 100;
+            const MAX_RELEASE_PAGES = 10;   // hard cap: 1000 releases
+            const comparable = [];
+            let releaseListExhausted = false;
+            for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
+              const { data: batch } = await github.rest.repos.listReleases({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: PER_PAGE,
+                page,
+              });
+              if (!batch.length) { releaseListExhausted = true; break; }
+              // FIX-26: drafts are never a valid baseline.
+              comparable.push(...batch.filter(r => !r.draft));
 
-            // CR-087-D: a freshly created release may not be in the first
-            //   page yet. Without this guard findIndex() returns -1 and
+              // A baseline exists iff the current release is in the collected
+              //   list AND a non-draft release follows it (list is sorted by
+              //   created_at descending). Stop as soon as that is true.
+              const found = comparable.findIndex(r => r.id === release.id);
+              if (found >= 0 && found + 1 < comparable.length) break;
+
+              // Last page -> the list really is exhausted. If the current
+              //   release never appeared (API cache lag), CR-087-D's
+              //   created_at fallback below still picks the closest older one.
+              if (batch.length < PER_PAGE) { releaseListExhausted = true; break; }
+            }
+            if (!releaseListExhausted) {
+              console.log(
+                '::warning::listReleases pagination hit the ' +
+                `${MAX_RELEASE_PAGES * PER_PAGE}-release cap without ` +
+                'exhausting the list; the previous-release baseline may be ' +
+                'incomplete.');
+            }
+
+            // CR-087-D: a freshly created release may not appear in the list
+            //   yet. Without this guard findIndex() returns -1 and
             //   releases[0] is used as "previous" -- which can be the current
             //   release itself, producing an empty tag...tag comparison.
-            // FIX-26: listReleases returns drafts too. A long-lived draft
-            //   created before this release would otherwise be chosen as the
-            //   previous baseline. Filter it out first.
-            const comparable = releases.filter(r => !r.draft);
             const currentIndex = comparable.findIndex(r => r.id === release.id);
             let previousRelease = null;
             if (currentIndex >= 0) {
