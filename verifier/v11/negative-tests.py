@@ -812,7 +812,8 @@ def main() -> None:
     test_directory_member_budget()
     test_license_budget_order()
     test_walk_errors()
-    assert checks == 32, checks
+    if not (checks == 32):
+        raise SystemExit("FAIL: " + str(checks))
     print(f"V11-NEGATIVE-PRIMITIVES OK: {checks}/{checks}")
 
 

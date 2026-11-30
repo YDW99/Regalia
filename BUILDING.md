@@ -3,6 +3,124 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-86 build notes (2026-11-30) — draw-claim UI, variation de-duplication, verifier closed into CI
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-86 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### Engine (unchanged, build-time only)
+
+```
+Stockfish 19 arm64-universal
+  100,695,968 B
+  SHA-256 ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8
+  -> src/main/jniLibs/arm64-v8a/libstockfish.so
+```
+
+The engine binary is **not** part of the source ZIP; download it separately
+(see "Engine binary" below). The final native library set is exactly THREE:
+`libstockfish.so`, `libengine_bridge.so` (NDK build of `engine_jni.cpp`),
+`libc++_shared.so`.
+
+### Bundle
+
+```
+python3 build-chess.py        # twice -> byte-identical
+chess.html  25,087 LF lines / 1,543,727 bytes
+SHA-256     83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67
+```
+
+Previous pin (round-85 review-3): `46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a`
+(round-85 review-2 `ba568b36…`, interim round-85 `041acb74…` and round-84
+`7263c6a1…` remain documented in PATCH-NOTES.md).
+
+Both `verifier/v11/source_archive.py` and `verifier/v13/source_archive.py`
+carry the new `BUNDLE_SHA256`; the previous value is retained as a comment.
+
+### `gradlew` executable bit
+
+The git index mode is restored to `100755` (`git update-index --chmod=+x gradlew`
+plus a commit). The zip archive's `0755` bit is **not** the index mode — the
+v11/v13 source gates read `git ls-files -s gradlew` and abort on `100644`.
+Restore it before running any gate.
+
+### Verifier is now wired into CI
+
+Until round-86 the whole `verifier/` harness (49 scripts, 9,678 lines) was
+never executed by any workflow — `grep -r verifier .github/workflows/`
+returned zero matches. A `verifier_gate` job now lives **inside**
+`unzip-folder-optimized.yml` (`needs:` is workflow-scoped, so a job in
+another workflow cannot be a dependency), and `unzip_and_commit` depends on it.
+
+The baseline object is fetched by exact SHA
+(`f78317919818a02c1fa169a99b85cad6ebf8a1fe` — it is *not* an ancestor of any
+ref, but GitHub still serves it) and exported with `git archive` into a clean
+directory. **The two source gates take the baseline in different forms and must
+not share one argument:**
+
+| Gate | `--base` expects | Why |
+|---|---|---|
+| `verifier/v13/source-gate.py` | a **directory** | `snapshot()` hashes every file, so a `.git/` inside the baseline would change the digest |
+| `verifier/v11/source-gate.py` | the **commit SHA** | it resolves it with `git rev-parse --verify <sha>^{commit}` inside the tree, so the object must be reachable there |
+
+Local reproduction:
+
+```bash
+git branch -f r77-base f78317919818a02c1fa169a99b85cad6ebf8a1fe
+mkdir -p /tmp/r77base && git archive r77-base | tar -x -C /tmp/r77base
+
+rm -rf /tmp/gate && mkdir -p /tmp/gate
+tar -cf - --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
+cd /tmp/gate && git init -q && git add -A   && git -c user.email=ci@local -c user.name=ci commit -qm gate   && git update-index --chmod=+x gradlew   && git remote add origin https://github.com/YDW99/Regalia.git   && git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
+
+python3 verifier/v13/source-gate.py --base /tmp/r77base          # 38 checks
+python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe  # 27 checks
+```
+
+### Assert-based gates hardened
+
+All **59** `assert`-based checks across 16 verifier scripts were converted to
+explicit `raise SystemExit("FAIL: …")`. Python's `-O` strips `assert`
+statements entirely, so an assert-only gate **silently passes** — reproduced
+before the change: a forged 3.7 KB "NDK" archive made
+`python3 -O verifier/v13/ndk-check.py` print
+`NDK-ZIP-V13 OK: full CRC, identity, toolchain` and exit **0**. After the
+change the same input exits **1** in both modes.
+
+### Application changes in this round
+
+- **FIDE draw-claim modal** (new UI): FIDE 9.2 / 9.3 are *claimable*, so
+  `gameStatus()` now returns `claim_50move` / `claim_repetition` and
+  `_applyGameOver()` raises a bilingual modal ("Claim Draw" / "Continue
+  Playing") instead of ending the game. The Android back button maps to
+  "Continue Playing". `isDeadPosition()` moved above the counter rules
+  (FIDE 5.2.2 ends the game immediately on a dead position).
+- **Live clock to the engine**: the timed-game dispatch sends
+  `displayRemainingSec` (falling back to `remainingSec`) instead of the
+  value that is only committed on a move.
+- **MultiPV primary line** now carries the engine's PV (display only; it
+  never enters the PGN variation pipeline).
+- **Variation de-duplication** moved to the serialization boundary: one
+  `_normalizedVariations()` serves both the PGN exporter and the on-screen
+  renderer, keyed on the final RAV text.
+- **Statistics page**: nested RAVs are flattened to parallel ones per PGN
+  §8.2.5, fixing a case where clicking a variation move computed the
+  statistics of a different position.
+- **PGN import**: the line cap rose to 200,000 (consistent with the 10 MB
+  character cap) and truncation is now reported to the user instead of being
+  injected as a comment into the PGN payload; a multi-game import now says
+  so explicitly.
+- **PGN cache eviction** is a real LRU (access time tracked separately, so
+  the visible list order and all file timestamps are untouched).
+- **`engineStop()`** no longer restores the gameplay options while an
+  analyze-all batch is active.
+- **Release Notes** are written only when the body is empty or still carries
+  the auto-generated marker; the commit-keyword classification is
+  word-boundary and case-insensitive.
+- **`.github/`** stays in the zip channel's protected set; only four reviewed
+  exact paths are let through.
+
 ## v1.2.4 build notes (2026-11-29) — version bump + documentation sync
 
 - **Version bumped v1.2.3 → v1.2.4**: `version.properties`

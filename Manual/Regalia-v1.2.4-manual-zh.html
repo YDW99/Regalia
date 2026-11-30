@@ -599,11 +599,11 @@ details summary:hover { color: var(--accent2); }
     <p>应用采用<strong>多模块分层架构</strong>，源代码位于 <code>assets/chess.src/</code> 目录下，通过构建脚本 <code>build-chess.py</code> 合并为单一 <code>chess.html</code> 文件，由 Android WebView 加载运行：</p>
     <div class="module-diagram">┌─────────────────────────────────────────────────────────┐
 │  MainActivity.java  (Android 宿主)                        │
-│  ├─ ChessWebView  ← 加载 chess.html                      │
+│  ├─ ChessWebViewClient  ← 加载 chess.html                │
 │  ├─ StatsActivity   ← 加载 stats.html (统计页面)          │
 │  ├─ StockfishNative.java  (UCI 引擎管理 + PGN 缓存)        │
 │  │   ├─ 进程启停、UCI 通信、引擎切换                       │
-│  │   ├─ engine_jni.cpp  (chmod / renice)                  │
+│  │   ├─ engine_jni.cpp  (仅 chmod；renice 已移除)         │
 │  │   ├─ PGN Cache: listPGNCaches / savePGNCache /         │
 │  │   │             getPGNCache / deletePGNCaches           │
 │  │   ├─ Persistent Store: persistentGet / persistentSet   │
@@ -647,7 +647,8 @@ details summary:hover { color: var(--accent2); }
 │  │   ├─ 复盘评估缓存 _reviewEvalCache (LRU 2000 上限)      │
 │  │   ├─ 引擎心跳监测、崩溃恢复                             │
 │  │   ├─ _sanitizeFenForEngine() FEN净化 [v1.0.6 新增]      │
-│  │   └─ _aiOpponentNameWithLevel() SL模式显示 [v1.0.6]     │
+│  │   ├─ _aiOpponentNameWithLevel() SL模式显示 [v1.0.6]     │
+│  │   └─ 变例去重 _normalizedVariations() [round-86]        │
 │  ├─ tablebase.js    (Syzygy 残局库查询)                    │
 │  ├─ eco-data.js     (ECO 开局库数据)                       │
 │  ├─ ui-gameflow.js  (新对局 + 棋钟子系统) [v1.2.3 round-17]│
@@ -677,7 +678,8 @@ details summary:hover { color: var(--accent2); }
 │      │   └─ castle-ring 金色虚线圆环标记                   │
 │      ├─ _updateSingleSq() 易位车标记同步 [v1.0.7 修复]    │
 │      ├─ 滚动位置保持 [v1.0.6 新增]                         │
-│      └─ 触控/点击/滑动事件处理                             │
+│      ├─ 触控/点击/滑动事件处理                             │
+│      └─ 和棋申领弹窗 _renderDrawClaimDialog() [round-86]   │
 │                                                             │
 │  v1.2.3 round-17: ui.js 拆分为 3 个模块 (8,475 → 6,761 行, -20%) │
 │  ui-gameflow.js + ui-interactions.js 提取自 ui.js; 纯函数声明  │
@@ -743,7 +745,7 @@ with open("chess.html","w",encoding="utf-8") as f:
   <h3>GPL v3 文件（DroidFish 衍生）</h3>
   <ul class="feature-list">
     <li>13 个 Java 文件（round-85/PR #64：补列 AtomicFileStore.java，与 NOTICE 一致）：<code>AtomicFileStore.java</code>（round-85 补列）、<code>EngineConfigHelper.java</code>、<code>EngineHealthMonitor.java</code>、<code>EngineProcessManager.java</code>、<code>EngineSettingsHelper.java</code>、<code>FileIoHelper.java</code>、<code>HapticManager.java</code>、<code>JsBridgeGateway.java</code>、<code>PermissionHelper.java</code>、<code>PgnCacheManager.java</code>、<code>SafPickerHelper.java</code>、<code>StatsActivity.java</code>、<code>StockfishNative.java</code> — 引擎管理与平台桥接逻辑</li>
-    <li><code>engine_jni.cpp</code> — DroidFish 衍生的原生 chmod/renice</li>
+    <li><code>engine_jni.cpp</code> — DroidFish 衍生的原生 <code>chmod</code>（<code>renice</code> 的孤儿实现已于 v1.2.3 round-48 删除，该文件现只导出 <code>nativeChmod</code>）</li>
     <li><code>game-logic.js</code> — PGN 消歧与 SAN 记谱</li>
     <li><code>ai-bridge.js</code> — 引擎通信模式</li>
     <li><code>ui.js</code>、<code>ui-gameflow.js</code>、<code>ui-interactions.js</code> — UI 布局与交互模式</li>
@@ -1273,6 +1275,14 @@ function _getSqBg(rr,cc,cm,isL,lastMove){
   </div>
 
   <div class="impl-section">
+  <h4>和棋申领弹窗（round-86 新增）</h4>
+  <p>FIDE 9.2（三次重复局面）与 9.3（50 步规则）属于<strong>可申明</strong>规则 —— 只有玩家提出、对方接受，对局才结束。达成条件时 App 会弹出模态对话框：</p>
+  <ul>
+    <li><strong>接受和棋</strong>：对局终止，终局显示「🤝 和棋（协议）」，导出 PGN 的 <code>[Termination]</code> 为 <code>Agreement</code>、<code>[Result]</code> 为 <code>1/2-1/2</code>。</li>
+    <li><strong>继续对局</strong>：对局照常继续；<strong>本局面不再重复弹窗</strong>（换到别的局面仍可再次申领）。</li>
+  </ul>
+  <p>弹窗期间<strong>双方时钟冻结、AI 暂停落子</strong>。<strong>安卓返回键等同「继续对局」</strong>，绝不会静默接受和棋。另有 <strong>死局立即终局</strong>（FIDE 5.2.2）：王对王等无杀可能局面一旦出现即终局，其 <code>[Termination]</code> 为 <code>Dead position</code>。</p>
+
     <h4>实现原理：走棋与摆棋</h4>
     <p><code>ui.js</code> 中的 <code>sqClick()</code> 处理棋盘点击事件，根据当前模式（走棋/摆棋）分发到不同逻辑。走棋模式下调用 <code>game-logic.js</code> 的 <code>legalMoves()</code> 生成合法走法集合，点击目标格后调用 <code>makeMvInPlace()</code> 执行走法。Chess960 模式下，<code>chess960.js</code> 的 <code>isChess960CastlingLegal()</code> / <code>chess960CastlingRookMove()</code> / <code>findCastlingRooks()</code> 接入 <code>pseudoMoves</code>、<code>makeMv</code>、<code>makeMvInPlace</code> 的 <code>gameVariant==='chess960'</code> 分支。</p>
     <p>摆棋模式下 <code>setupClick()</code> 根据 <code>setupPiece</code> 和 <code>setupColor</code> 在目标格放置棋子，放置国王时自动移除同色旧王。退出摆棋时调用 <code>validateSetupPosition()</code> 校验局面合法性。</p>
@@ -1570,6 +1580,10 @@ function exportEngineSettings(){
   <p>变例标签颜色 <span class="color-swatch" style="background:#7eb8da"></span> <code>#7eb8da</code>，变例按显示顺序编号为 线1、线2、线3…（不再区分主线/备选，保证标签唯一）。</p>
 
   <div class="impl-section">
+  <h4>MultiPV 主线显示着法（round-86 新增）</h4>
+  <p>MultiPV 分析开启时，提示栏的<strong>主线</strong>此前只显示评估分数而不显示着法（第 2～N 条备选线两者都有）。round-86 起主线补上引擎推荐的<strong>着法</strong>。</p>
+  <p>此改动<strong>仅限显示</strong>：主线 PV 不进入 PGN 变例写入链路，导出棋谱中的变例集合与之前完全一致。</p>
+
     <h4>实现原理：变例记录与展示</h4>
     <p>引擎通过 MultiPV 机制返回多条 <code>info</code> 行，<code>ai-bridge.js</code> 中的 <code>onMultiPVResult()</code> 将每条结果解析为变例文本，存储到走法记录的 <code>variations</code> 数组中。<code>ui.js</code> 渲染走法列表时，若 <code>showVariations=true</code>，调用 <code>_formatVariationGroups()</code> 在每步走法下方添加 🌿 变例行。变例行号按数组顺序分配（1、2、3…），保证唯一。</p>
     <p>v1.0.2 修复 PGN 变例"片段不完整"问题：变例续着循环遇到首个无法解析的 token 时改为 <code>continue</code>（仅跳过该 token，继续解析后续走法），并对每个 token 统一应用 <code>moveAlg</code> 容错匹配。MultiPV 变例提取主 PV 不以 bestmove 开头时不再伪造"主线"，而是作为独立备选行纳入 MultiPV 迭代。</p>
@@ -2490,6 +2504,12 @@ const SEVEN_TAG_ROSTER = [
   </ul>
 
   <div class="impl-section">
+  <h4>导入提示（round-86 新增）</h4>
+  <ul>
+    <li><strong>多局 PGN</strong>：当前只支持单局，导入多局文件时仅保留第 1 局，并<strong>以提示条明确告知</strong>（此前为静默丢弃）。</li>
+    <li><strong>超长文件</strong>：超过字符上限（10 MB）或行数上限（200,000 行）时会<strong>弹窗告知已截断</strong>；此前截断标记被当作注释塞进 PGN 载荷，会污染导入的棋谱并被再次导出。</li>
+  </ul>
+
     <h4>实现原理：容错解析</h4>
     <p>PGN 解析器（容错模式）：</p>
     <ul class="feature-list">
@@ -2701,6 +2721,10 @@ const text = pgn.replace(/^\[[^\]]*\]/gm, '');</div>
   </ul>
 
   <div class="impl-section">
+  <h4>嵌套变例的并列化（round-86 新增）</h4>
+  <p>统计页的变例渲染器此前只认<strong>顶层</strong>变例：导入嵌套 PGN 时，内层括号会被当作字面文本显示，且内层走法会被并入外层变例的走法列表 —— 导致<strong>点击变例走法时统计的是另一个局面</strong>。</p>
+  <p>round-86 起按 PGN §8.2.5「撤销紧邻前一着」语义把嵌套变例还原为并列变例（与主 App 导入侧的处理一致）。<strong>非嵌套 PGN 的显示逐字节不变。</strong></p>
+
     <h4>实现原理：Stats 页面架构</h4>
     <p>统计页面通过 <code>openStatsPage()</code> 启动一个新的 <code>StatsActivity</code>，传入主 APP 已解析的权威走法记录（<code>from/to/piece/captured/promotion/notation</code>）。统计页面通过 <code>parseFromMoveRecords()</code> 直接重放这些走法（使用 <code>executeMove()</code> 正确推进状态），完全绕过简化 SAN 解析器。对于粘贴/导入 PGN 的场景（无走法记录），仍回退到简化解析器。</p>
     <p>v1.0.4 Rev34 修复 Chess960 兼容性：<code>applySANMove()</code> 不再硬编码王起始列 4（e1），改为扫描底线寻找王的实际列。<code>executeMove()</code> 不再总是从列 7（h1）或列 0（a1）取车，改为扫描易位方向上最近的车。</p>
@@ -2836,6 +2860,20 @@ function moveRookForCastling(state, kingFrom, kingTo) {
   <div style="background:rgba(192,57,43,.08);border:1px solid rgba(192,57,43,.4);border-radius:6px;padding:12px 16px;margin:14px 0;font-size:.9rem;color:var(--text);line-height:1.7">
     <strong style="color:#e74c3c">⚠️ 版本号约定：</strong>曾在开发阶段使用版本号：<b>v18.x.x</b>，未来版本号超过<b>v17.x.x</b>以后，<span style="color:red; font-weight:bold;">应当跳过 v18.x.x</span>，从<b>v19.x.x</b>继续。
   </div>
+
+    <h3 style="color:#d4a017">v1.2.4 round-86（和棋申领弹窗 + 变例去重 + 工程门禁闭环，2026.11.30）</h3>
+    <div class="changelog-content">
+      <p><strong>版本号不变</strong>：versionCode 10204 / versionName "1.2.4"（round-86 为同版本内精化，按项目的版本锁定规则不升级）。</p>
+      <p><strong>一、和棋申领弹窗（新增 UI，FIDE 9.2 / 9.3）</strong>：三次重复局面与 50 步规则此前被<strong>自动</strong>判和 —— FIDE 规定这两条是<strong>可申明</strong>规则，必须由玩家提出、对方接受才终局。现改为：达成条件时弹出模态对话框，提供「接受和棋 / 继续对局」两个按钮（中英双语）；<strong>安卓返回键等同「继续对局」</strong>，绝不会静默接受和棋。弹窗期间双方时钟冻结、AI 暂停落子；玩家拒绝后本局面不再重复弹窗（换局面可再次申领）。接受和棋后终局显示「🤝 和棋（协议）」，导出 PGN 的 <code>[Termination]</code> 为 <code>Agreement</code>、<code>[Result]</code> 为 <code>1/2-1/2</code>。同时<strong>死局判定顺序修正</strong>：FIDE 5.2.2 规定死局立即终局，此前死局排在计数器之后，导致 100 半回合后的王对王被判为「50 步和棋」并写入错误的 <code>[Termination]</code>。</p>
+      <p><strong>二、评估显示与变例</strong>：① MultiPV 主线此前只显示<strong>分数</strong>而不显示着法（备选线两者都有），现主线补上引擎推荐<strong>着法</strong>；此改动<strong>仅限显示</strong>，该 PV 不进入 PGN 变例写入链路，导出的变例集合不受影响。② 变例去重收口到序列化边界：此前四个变例写入者使用三套互不相同的去重键（仅 SAN / group+SAN / 无），而 PGN 导出与界面显示都是「数组有几条写几条」，同一条路线可能被写两遍（如「保存到 PGN 缓存 → 重新加载 → 继续对局」后引擎再次产生同一路线）。现导出与显示共用同一个规范化函数，去重键取<strong>最终写出的 RAV 文本</strong>。</p>
+      <p><strong>三、PGN 导入</strong>：① 导入<strong>多局</strong> PGN 时此前<strong>静默只保留第 1 局</strong>，现以提示条明确告知用户；② 行数上限由 5,000 提升至 200,000（与 10 MB 字符上限一致 —— 字符上限本就是真正的内存边界，旧行数上限只造成静默数据丢失），且截断时改为<strong>弹窗告知</strong>，不再把「已截断」注释塞进 PGN 载荷污染棋谱。</p>
+      <p><strong>四、统计数据页面</strong>：统计页的变例渲染器此前<strong>只认顶层 RAV</strong> —— 嵌套 PGN 的内层括号被当作字面文本渲染，且内层走法被并入外层变例的走法列表，导致<strong>点击变例走法时统计的是另一个局面</strong>。现按 PGN §8.2.5「撤销紧邻前一着」语义把嵌套 RAV 还原为并列 RAV（主 App 导入侧本已如此展平，统计页此前缺失）。非嵌套 PGN 的显示<strong>逐字节不变</strong>。</p>
+      <p><strong>五、计时与缓存</strong>：① 计时对局下发给引擎的时钟此前取<strong>落子时才提交</strong>的旧值，引擎被告知的时间多于玩家实际剩余，导致 AI 在想得最久的位置输掉计时；现统一取实时值。② PGN 缓存淘汰此前是「最旧写入优先」（并非注释所称的 LRU），现改为<strong>真实 LRU</strong>：访问时间独立记录，<strong>不影响界面列表顺序、不改写 tags 文件时间戳、不触碰文件 mtime</strong>。</p>
+      <p><strong>六、引擎</strong>：中断「分析全部」时会恢复对局选项（Contempt 24 / 用户 MultiPV / 关闭 AnalyseMode），使<strong>剩余批次步骤带对局偏好</strong>，恰是该批次设计要避免的失真；现与 bestmove 路径对称加守卫。</p>
+      <p><strong>七、工程门禁</strong>：① 59 处以 <code>assert</code> 实现的门禁全部改为显式 <code>raise SystemExit</code> —— Python 的 <code>-O</code> 会剥离 <code>assert</code>，实测此前伪造 NDK 包在 <code>-O</code> 下打印「full CRC, identity… OK」并以退出码 0 通过。② <strong>验证器首次接入 CI</strong>：<code>unzip-folder-optimized.yml</code> 内新增 <code>verifier_gate</code> 作业（同 workflow 内 <code>needs:</code> 才生效），按完整 SHA 取回固定基线并用 <code>git archive</code> 导出干净目录（v13 门禁要目录、v11 门禁要提交 SHA，两者语义不同，不可共用一个参数）。③ Release Notes 改为<strong>仅在正文为空或仍为自动生成标记时写入</strong>，不再覆盖人工撰写的正文；提交关键词分类改为<strong>词边界且忽略大小写</strong>（此前 <code>'prefix'.includes('fix')</code> 为真，"prefix"/"fixture" 会被误分到 Bug Fixes）。④ <code>.github/</code> <strong>仍保留在 zip 通道保护名单</strong>，仅放行 4 个经复核的确切路径。⑤ <code>gradlew</code> 的 git index 模式恢复 100755（v11/v13 门禁要求）。</p>
+      <p><strong>构建与交付</strong>：<code>chess.html</code> 确定性重建（25,087 LF 行 / 1,543,727 字节，两次构建逐字节一致，SHA-256 <code>83f4b3f7…dbb28b67</code>），v11/v13 的 <code>BUNDLE_SHA256</code> 引脚同步推进；Release APK 以原发布证书重签（证书 SHA-256 45bc6d36…05a8d8bc 不变，支持自 v1.2.3 覆盖升级），v1+v2+v3 签名齐全；另交付无引擎文件的源码 ZIP 备份。</p>
+      <p><strong>兼容性</strong>：minSdk 23 / targetSdk 35 / 仅 arm64-v8a；小米澎湃 OS 3 为静态兼容性核验（SDK / ABI / 16KB 页对齐 native 库 / Release 非 debuggable），未做物理设备测试。新增弹窗与提示条均为中英双语。</p>
+    </div>
 
     <h3 style="color:#d4a017">v1.2.4（版本号升级 + 文档同步完善，2026.11.29）</h3>
     <div class="changelog-content">

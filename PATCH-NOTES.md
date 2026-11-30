@@ -1,3 +1,64 @@
+# Regalia v1.2.4 — round-86 发布说明（和棋申领 + 变例去重 + 门禁闭环 + 许可归档重建）
+
+- 生成时间：2026-11-30（Asia/Shanghai）
+- 交付形态：**完整 release APK ＋ 无引擎源码备份包**
+  - `Regalia-v1.2.4-round86-release.apk` — 81,595,805 B / SHA-256 `935b82ce7597d1813d32ea8093133fa3ad28e497d4d403ac0985c344fabb0a82`
+  - `Regalia-v1.2.4-round86-source.zip` — 源码备份包（无引擎文件、无构建缓存、无签名材料），包内前缀 `Regalia-v1.2.4-round86/`
+- 版本：**versionCode 10204 / versionName "1.2.4" 不变**（round-86 为同版本内精化；版本锁定规则要求无新需求不升级）
+- 实施基准：GitHub `upload` 分支 tip `80c4131`（tree `b37557b5b0e3afda051501c964bcb333398a5530`）；固定源码比较基线 `f78317919818a02c1fa169a99b85cad6ebf8a1fe`
+
+## 一、代码修复
+
+| 编号 | 位置 | 处置 |
+|------|------|------|
+| P0-4 | ui.js | 双栏布局改读实时时钟（不再用快照值） |
+| P0-12 | game-logic.js | 时钟推进时把剩余时间实时下发引擎 |
+| P0-39 | game-logic.js / ui.js / ui-interactions.js | 和棋申领：`claim_50move` / `claim_repetition` 状态；新增 `_renderDrawClaimDialog` / `_declineDrawClaim` / `_acceptDrawClaim`；**弹窗期间冻结时钟且阻止 AI 落子**；返回键一律映射「继续对棋」，绝不静默接受和棋；`draw_agreement` 纳入终局文案 |
+| P0-40 | game-logic.js | `isDeadPosition` 上移至计数器之前，避免重复计数 |
+| P0-13 | StockfishNative.java | `engineStop` 增加 `!_evalDeepBatchActive` 守卫 |
+| P0-16 | ai-bridge.js | MultiPV **主线**补带 PV 着法（此前第 1 条线只显示分数） |
+| P0-25 | ai-bridge.js | 评估分支 else 补清 `_evalLoading` |
+| P0-27 | tablebase.js | 多局 PGN 改用 Toast 提示 |
+| P0-26 | SafPickerHelper.java | 行数上限 5,000 → 200,000；截断不再污染载荷，改弹 Toast |
+| P0-32 | PgnCacheManager.java | 独立 SharedPreferences 记录访问时间，实现真实 LRU（不动 mtime、不改列表顺序） |
+| 工作包 B | ai-bridge.js | 变例去重收口到序列化边界 `_normalizedVariations()`，导出与显示共用 |
+| 段 2 | stats.html | 嵌套 RAV 按 PGN §8.2.5 展平为并列变例；**非嵌套 PGN 逐字节不变** |
+
+- 新增 7 个 i18n 键，中英双语齐备；全表 426 条 zh/en 均非空。
+- 59 处 `assert` → 显式 `raise SystemExit`（16 脚本）：`python -O` 会剥离 assert 使门禁空转。**负空间验证（实测 A/B）**：以 `verifier/v5/source-gate.py` 为例（在树内原位运行，HEAD 版由 `git show HEAD:` 取回）——assert 版在 `python -O` 下打印 `SOURCE-V5-GATE OK` 并**退出 0（假绿）**，而同一脚本在正常模式下断言失败退出 1；SystemExit 版在 `-O` 下仍以 `FAIL: …` 退出 1。另一侧证据：`verifier/v13/ndk-check.py` 用伪造 NDK zip 测得——assert 版在 `-O` 下被剥离后不再报「NDK archive size mismatch」，而是沿途抛出无关的 `KeyError`（**门禁身份检查被静默跳过、失败原因丢失**）；SystemExit 版在 `-O` 下仍准确报 `FAIL: NDK archive size mismatch`。
+
+## 二、人工批注裁定（优先于审查原结论）
+
+P0-1（翻转棋盘换执棋方）、P0-2（认输按钮消失）、P0-44（ECO 合法性复查在 App 外）、F-4（上一步高亮与四色高亮冲突）、F-5（缓存对局手动导出）、F-7（残局库只探测等级 7）——**六条均为设计意图，判为误报，不改**。唯一保留动作是固化「评估视角约定」的不变量注释：数值与 `#+N` 走 White-POV，emoji/desc/增量/WDL 走 Player-POV，两种视角刻意并存。
+
+## 三、许可归档重建
+
+- 归档内 `NOTICE`（10,230 B）比仓库根目录 `NOTICE`（10,679 B）少一条 `AtomicFileStore.java` 归属段落——该段落是 v1.2.3 round-77 加入的，归档停留在更早的手工版本，**少声明了一个源码包实际携带的文件**。
+- 从根目录许可集重建：9 成员、顺序、时间戳、除 `NOTICE` 外每个成员的 deflate 流逐字节不变、原始通用标志位（0x0806 / 0x0800）逐字节还原——唯一载荷差异就是 `NOTICE` 成员本身。
+- 新值 **56,193 B / SHA-256 `e2ad32ab22e590ba582d288d5b39851cfd5e9f3f7af96d551fb93e26caa4cd1b`**。归档本身仍是权威，v13 `EXPECTED_LICENSE_SHA256` 跟随当前字节（旧值注释留痕），不回退归档；v6/v7 source-gate 与 v8/v9/v10 source_archive 的 56,011 B 常量同步为 56,193 B。
+
+## 四、文档
+
+- 中英文说明书新增 4 个双语小节（和棋申领弹窗 / MultiPV 主线着法 / 导入提示 / 嵌套变例并列化）；更新日志倒序置顶（round-86 位于 Appendix A 顶部，倒序违例 0/0）。
+- **示意图与源码机械化核对**（zh 144 / en 398 个标识符逐一比对）：修正 `engine_jni.cpp (chmod / renice)` → 现只导出 `nativeChmod`；`ChessWebView` → 实际类名 `ChessWebViewClient`；并补 round-86 两条模块职责（显示宽度守恒）。
+- `README.md` 目录树精确修正；`BUILDING.md` / `PRIVACY.md` 新增 round-86 章节；`LICENSES/README.md` 补「许可归档」小节。
+- 头部权利声明审计：33 个源文件全部具备 Copyright + AI-GEN + 许可证三段式声明，**0 个问题**。
+
+## 五、构建与验证
+
+- 工具链：JDK 17.0.13 / SDK platform-35 / build-tools 35.0.0 / NDK 27.2.12479018 / CMake 3.31.6 / Gradle 8.11.1（官方 SHA-256 `f397b287…` 校验通过）。引擎 SHA-256 `ffd8fc20…cf1daf8` / 100,695,968 B 校验通过后装入 `src/main/jniLibs/`（已 gitignore，不入任何交付物）。
+- **assembleRelease 成功**：51 任务全执行，`BUILD SUCCESSFUL in 8m 41s`。
+- **APK 六连验全绿**：v1（JAR）+ v2 + v3 三种签名均 true；单一签名者；证书 SHA-256 `45bc6d36…05a8d8bc`（与上传 keystore 一致）；引擎 100,695,968 B 逐字节一致；native 库集合恰好三项（`libstockfish.so` / `libengine_bridge.so` / `libc++_shared.so`）；APK 内 `assets/chess.html` 与源码逐字节一致（1,543,727 B / `83f4b3f7…`）；versionCode 10204 / 1.2.4、minSdk 23 / targetSdk 35、八项权限基线、arm64-v8a only、34 条 zip 条目 CRC 全过、签名块 v2/v3 结构有效。v7 `check-signing-identity.py` 亦通过。**HyperOS 3 兼容为静态口径（无实机测试）。**
+- 门禁电池：v13 source-gate **38/38**、v11 source-gate **27/27**、v13 integration **19/19**、v11 integration **19/19**、v1 **44/44**、v2 **27/27**、v3 **51/51**、v13 eval-persistence **19/19**、v13 syntax-checks 通过、v13 source-checks **24/24**、v11 negative **30/32**。
+- **v11 negative 的 2 项按环境受限标记 blocked，不伪报全绿**：断言用 `os.kill(pid, 0)` 判「进程已消失」，而沙盒 PID 1 是 node 健康服务、不回收孤儿——被组杀的非 exec 后代停在状态 `Z`（已终止、PPID=1、等待回收），`kill(0)` 对僵尸仍成功。实测：直接子进程已 GONE，孤儿 `Z`/`ppid=1`，即**包装器的组清理本身工作正常**，缺的是沙盒 PID 1 的回收语义。
+- v3 曾因本轮 `BUILDING.md` 段落置顶而使「首个 SHA-256=引擎身份」约定被破坏（V3-40 翻红）；按原文档惯例把引擎段前置后恢复 **51/51**，未削弱任何断言。
+
+## 六、不变约束
+
+versionCode 10204 / versionName "1.2.4" 不变；引擎身份 100,695,968 B / `ffd8fc20…cf1daf8` 不变；原生库集合恰好三项；八项权限不变；未升级依赖 / SDK / NDK / AGP / ABI；v4–v10 历史验证器与 runs 日志 append-only；**未执行任何远端写操作**（push / merge / 发布均需用户明确确认）；口令与 keystore 不入任何交付物。
+
+---
+
 # Regalia v1.2.4 — round-85（第三轮复审）发布说明（PR #64 review-3 + SonarCloud 剩余 4 项）
 
 - 生成时间：2026-11-30（Asia/Shanghai）

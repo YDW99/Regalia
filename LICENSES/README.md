@@ -23,6 +23,38 @@ tooling detect them in their conventional places.
 | `NOTICE-gradle` | Gradle notice (Apache-2.0) | `gradle/wrapper/`, `gradlew`, `gradlew.bat` (build-time only) |
 | `AUTHORS-stockfish` | Stockfish project authors list | `libstockfish.so` |
 
+## Bundled archive: `LICENSE&NOTICE.zip`
+
+The repository root also carries `LICENSE&NOTICE.zip` — a single ZIP whose
+members live under the `LICENSE&NOTICE/` prefix and whose contents are the
+root-directory license set above plus the Gradle wrapper script:
+
+| Member | Content |
+|--------|---------|
+| `LICENSE` | GNU Affero General Public License v3 (full text) |
+| `LICENSE-AGPL v3` | Same AGPL v3 full text (byte-identical to `LICENSE`) |
+| `LICENSE-GPL v3` | GNU General Public License v3 (full text) |
+| `LICENSE-Apache v2.0` | Apache License v2.0 (full text) **+ LLVM Exception appendix** |
+| `NOTICE` | Third-party notices (byte-identical to the root `NOTICE`) |
+| `NOTICE-DroidFish` | Detailed file-by-file DroidFish derivation mapping |
+| `NOTICE-gradle` | Gradle notice (Apache-2.0) |
+| `AUTHORS-stockfish` | Stockfish project authors list |
+| `gradlew` | The Gradle wrapper script (Apache-2.0), identical to the root copy |
+
+It is the self-contained license bundle that travels with the source
+distribution, so a recipient can read every applicable license and notice
+without needing the repository tree.
+
+**v1.2.4 round-86**: the bundled `NOTICE` was stale relative to the
+repository-root `NOTICE` — it predated the `AtomicFileStore.java` attribution
+paragraph added in v1.2.3 round-77, so the archive under-declared a source
+file the distribution actually ships. The archive was rebuilt from the
+root-directory license set: same nine members, same order, same timestamps and
+the same deflate stream for every member except `NOTICE`, with the original
+general-purpose flag bits restored byte-exactly. The archive remains
+authoritative — the v13 source gate's `EXPECTED_LICENSE_SHA256` pin follows the
+current bytes rather than any historical snapshot.
+
 ## Per-directory `README.license` ledgers
 
 Each `README.license` records the license classification of its directory

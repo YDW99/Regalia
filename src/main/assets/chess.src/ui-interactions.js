@@ -455,7 +455,9 @@ requestAnimationFrame(()=>{updateAfterMove();});
 // to be fully populated first.
 try{if(typeof _checkPVDivergence==='function')_checkPVDivergence();}catch(e){console.warn('PVDivergence check failed:',e);}
 try{if(typeof _checkPVDivergenceSANs==='function')_checkPVDivergenceSANs();}catch(e){console.warn('PVDivergenceSANs check failed:',e);}
-if(!gameOver&&gameState.currentTurn!==playerColor){setTimeout(doAIMove,0);}
+// v1.2.4 round-86 (P0-39): do not start the AI move while the draw-claim
+  //   prompt is up -- the game is suspended until the player decides.
+  if(!gameOver&&!(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)&&gameState.currentTurn!==playerColor){setTimeout(doAIMove,0);}
 }
 }catch(e){console.error('executeMove deferred callback error:',e)}
 },_deferMs);
@@ -1660,6 +1662,14 @@ function handleBackPress(){
   if(showResignConfirm){
     showResignConfirm=false;
     render();
+    return;
+  }
+  // v1.2.4 round-86 (P0-39): the draw-claim prompt is the topmost modal.
+  //   Back press = "Continue Playing" (declining the claim), matching the
+  //   dialog's secondary button and the product decision that the Android
+  //   back gesture must never silently ACCEPT a draw.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
+    _declineDrawClaim();
     return;
   }
   // v1.2.3 round-51 (BACK-B): file browser FIRST among the dialog-group

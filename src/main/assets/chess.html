@@ -1337,6 +1337,10 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
 
 // ===================== i18n SYSTEM =====================
 let _lang='zh';
+// v1.2.4 round-86 (P0-39): the position whose draw claim the player declined
+//   (empty = none). Keyed by position hash so that a LATER, different position
+//   can legitimately raise the prompt again.
+let _drawClaimDeclinedHash='';
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -1496,6 +1500,15 @@ const _i18n={
 'depth':{zh:'深度',en:'Depth'},
 'nodes':{zh:'节点',en:'Nodes'},
 'eval_label':{zh:'评估',en:'Eval'},
+// v1.2.4 round-86 (P0-39): draw-claim prompt (FIDE 9.2 / 9.3).
+'draw_claim_title':{zh:'可以申领和棋',en:'Draw Claim Available'},
+'draw_claim_msg_50move':{zh:'已达成 50 步规则。你可以申领和棋，或选择继续对局。',en:'The fifty-move rule has been reached. You may claim a draw, or continue playing.'},
+'draw_claim_msg_repetition':{zh:'已出现三次重复局面。你可以申领和棋，或选择继续对局。',en:'Threefold repetition has occurred. You may claim a draw, or continue playing.'},
+'draw_claim_accept':{zh:'接受和棋',en:'Claim Draw'},
+'draw_claim_continue':{zh:'继续对局',en:'Continue Playing'},
+'draw_agreement':{zh:'和棋（协议）',en:'Draw by Agreement'},
+// v1.2.4 round-86 (P0-27): multi-game PGN import notice.
+'pgn_multi_game_notice':{zh:'该 PGN 含多局，仅导入第 1 局',en:'This PGN contains multiple games — only the first was imported'},
 // v1.0.4 Rev35: seldepth label for AI opponent bar (选深 / SelDepth).
 // The eval bar keeps the abbreviated "SD" for compactness.
 'seldepth_label':{zh:'选深',en:'SelDepth'},
@@ -4038,17 +4051,25 @@ if(!hasLegalMoves(s)){
   return inCheck(s.board,s.currentTurn,k)?'checkmate':'draw_stalemate';
 }
 // Step 2: Draw conditions (only relevant when there ARE legal moves)
+// v1.2.4 round-86 (P0-40): FIDE 5.2.2 — a dead position ends the game
+//   IMMEDIATELY, so it must be tested BEFORE the move-counter rules.
+//   Previously isDeadPosition() was tested last, so a K-vs-K position reached
+//   at halfMoveClock>=100 was reported as draw_50move and the exported PGN
+//   carried "[Termination \"50-move rule\"]" instead of "Dead position".
+if(isDeadPosition(s))return'draw_insufficient';
 // FIDE 9.6.2: 75-move rule — mandatory auto-draw
 if(s.halfMoveClock>=150)return'draw_75move';
 // FIDE 9.6.1: Fivefold repetition — mandatory auto-draw
 const repCount=(s.posCount.get(s.hash)||0);
 if(repCount>=5)return'draw_5fold';
-// FIDE 9.3: 50-move rule — claimable (auto in app)
-if(s.halfMoveClock>=100)return'draw_50move';
-// FIDE 9.2: Threefold repetition — claimable (auto in app)
-if(repCount>=3)return'draw_repetition';
-// FIDE 5.2.2: Dead position — no possible checkmate by any series of legal moves
-if(isDeadPosition(s))return'draw_insufficient';
+// v1.2.4 round-86 (P0-39): FIDE 9.2 / 9.3 are CLAIMABLE, not automatic.
+//   The game must not end on its own; the player is asked and may accept the
+//   draw or continue. _applyGameOver() (ui.js) intercepts these two keys and
+//   raises the claim prompt instead of terminating the game.
+//   _drawClaimDeclinedHash records the position the player already declined, so
+//   the prompt is not raised again for the same position.
+if(s.halfMoveClock>=100&&_drawClaimDeclinedHash!==String(s.hash))return'claim_50move';
+if(repCount>=3&&_drawClaimDeclinedHash!==String(s.hash))return'claim_repetition';
 // Position has legal moves and no draw condition: check or ongoing
 const k=s.currentTurn==='white'?s.wk:s.bk;return inCheck(s.board,s.currentTurn,k)?'check':'ongoing'}
 
@@ -4532,8 +4553,17 @@ const _goRequestId=_aiMoveRequestId;
 // This is the correct way to play timed games — the engine will think longer
 // in critical positions and shorter in simple ones, just like a human.
 if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='function'){
-  const wMs=Math.round(gameClocks.white.remainingSec*1000);
-  const bMs=Math.round(gameClocks.black.remainingSec*1000);
+  // v1.2.4 round-86 (P0-12): send the LIVE clock, not the committed one.
+  //   remainingSec is committed only on a move (ui-gameflow.js recordMoveEnd),
+  //   so it froze at the previous position's value — the engine was told the
+  //   player had more time than they actually had, and lost on time in
+  //   exactly the positions where it had thought longest.
+  //   Precedence matches ai-bridge.js:2983-2984 and ui-gameflow.js:528-529:
+  //   live (displayRemainingSec) first, committed (remainingSec) as fallback.
+  const _wRem=(gameClocks.white.displayRemainingSec!=null)?gameClocks.white.displayRemainingSec:gameClocks.white.remainingSec;
+  const _bRem=(gameClocks.black.displayRemainingSec!=null)?gameClocks.black.displayRemainingSec:gameClocks.black.remainingSec;
+  const wMs=Math.round(_wRem*1000);
+  const bMs=Math.round(_bRem*1000);
   const wincMs=(gameClocks.type==='fischer')?Math.round((gameClocks.incrementSec||0)*1000):0;
   const bincMs=(gameClocks.type==='fischer')?Math.round((gameClocks.incrementSec||0)*1000):0;
   try{
@@ -4674,6 +4704,9 @@ function onEngineGoStarted(requestId){
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
+// v1.2.4 round-86 (P0-39): while the draw-claim prompt is up the game is
+//   suspended -- the AI must not move until the player accepts or declines.
+if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
 if(gameState.currentTurn===playerColor)return;
 // Clear any stale safety timer from a previous failed attempt
 if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
@@ -8040,7 +8073,9 @@ function _deriveGameResult(){
        ||_gameOverStatusKey==='draw_50move'
        ||_gameOverStatusKey==='draw_75move'
        ||_gameOverStatusKey==='draw_repetition'
-       ||_gameOverStatusKey==='draw_5fold'){
+       ||_gameOverStatusKey==='draw_5fold'
+       // v1.2.4 round-86 (P0-39): player accepted the draw claim.
+       ||_gameOverStatusKey==='draw_agreement'){
       return '1/2-1/2';
     }
   }
@@ -8163,6 +8198,8 @@ function _buildTerminationTag(){
   //   is the most descriptive for FIDE 5.2.2 (insufficient material / impossible
   //   mate). Other draw types use their FIDE rule name.
   if(_gameOverStatusKey==='draw_insufficient')return '[Termination "Dead position"]';
+  // v1.2.4 round-86 (P0-39): draw by agreement (player accepted the claim).
+  if(_gameOverStatusKey==='draw_agreement')return '[Termination "Agreement"]';
   if(_gameOverStatusKey==='draw_stalemate')return '[Termination "Stalemate"]';
   if(_gameOverStatusKey==='draw_50move')return '[Termination "50-move rule"]';
   if(_gameOverStatusKey==='draw_75move')return '[Termination "75-move rule"]';
@@ -8463,19 +8500,11 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
     //   — both null and undefined are falsy, so behavior is identical).
     let variations;
     if((showVariations||forceIncludeVariations)&&mr.variations&&mr.variations.length>0){
-      variations=mr.variations.filter(v=>v.san&&v.group!=='analysis'&&v.group!=='ponder').map(v=>{
-        const vmn=(v.varMoveNum!=null)?v.varMoveNum:_moveNum;
-        // v1.2.3 round-37 (SonarCloud S6644): the inner ternary
-        //   `color==='white'?false:true` is `color!=='white'`. The outer
-        //   ternary is a nullish-coalescing fallback (NOT S6644 — the
-        //   branches return different values), so it stays.
-        const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:(color!=='white');
-        // v1.0.4 Rev29 FIX: was `v.prefixEllipsisNum||vmn` — but if prefixEllipsisNum
-        // is 0 (legitimate, though rare — move "0..." shouldn't normally occur, but
-        // defensive), `||` would fall back to vmn. Use explicit null check instead.
-        const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
-        return {san:prefix+_formatSANAsRAV(v.san,vmn,fiw)};
-      });
+      // v1.2.4 round-86 (work package B): de-duplication moved to the output
+      //   boundary. The vmn / fiw fallbacks below are copied VERBATIM from the
+      //   previous inline code (do not re-derive them here).
+      variations=_normalizedVariations(mr,{vmnFallback:_moveNum,fiwFallback:(color!=='white')})
+        .map(o=>({san:o.san}));
       if(variations.length===0)variations=undefined;
     }
     halfMoves.push({
@@ -9069,6 +9098,65 @@ function _formatVariation(variation, moveNum, isAfterWhiteMove, state){
  * @param {boolean} firstMoveIsWhite - True if the first SAN move is white's
  * @returns {string} PGN RAV formatted text (e.g., "1...e5 2.Nf3 Nc6")
  */
+/**
+ * v1.2.4 round-86 (work package B): the SINGLE normalisation + de-duplication
+ * point for PGN variations.
+ *
+ * Why this exists: four different writers push into `mr.variations`
+ *   W1  _checkPVDivergenceSANs   (ai-bridge.js)  group='multipv'  key: san
+ *   W2  _attachDivergentPV        (ai-bridge.js)  group='multipv'  key: group+san
+ *   W3  importPGN relocation      (tablebase.js)  group='pgn'     key: (none)
+ *   W4  importPGN sweep            (tablebase.js)  (post-pass)    key: group+san
+ * while BOTH consumers -- the PGN exporter (pgn-standard.js composePGN) and
+ * the on-screen renderer (_formatVariationGroups) -- emit one RAV per array
+ * entry with no filtering of their own.  With three different producer keys,
+ * the SAME route could reach the PGN twice: W2's guard demanded
+ * `group==='multipv'`, so a `group:'pgn'` entry holding the same SAN did not
+ * stop it.  Reachable through the ordinary product flow (save the game to the
+ * PGN cache -> reload it -> keep playing -> the engine re-derives the same
+ * route).
+ *
+ * The invariant is therefore expressed at the OUTPUT boundary: for a given
+ * move record, the emitted RAV sequence contains no two equivalent routes.
+ * The producer-side guards are an optimisation (they avoid useless writes),
+ * not the guarantee.
+ *
+ * The key is the FINAL RAV TEXT (including the "N..." prefix and move
+ * numbers) -- i.e. exactly what the reader sees -- so that an entry imported
+ * as `group:'pgn'` and one derived by the engine as `group:'multipv'` collapse
+ * into one when they denote the same line.
+ *
+ * @param {Object|Array} mrOrVars  a move record, or the bare variations array
+ *                                  (the display path passes an array).
+ * @param {Object} ctx  {vmnFallback:number, fiwFallback:boolean}
+ *   The two fallbacks MUST be copied verbatim from the call site's existing
+ *   expressions -- this function deliberately performs no "owner is white ->
+ *   invert" inference of its own.
+ * @returns {Array<{san:string, src:Object}>} first occurrence kept, duplicates
+ *   dropped.
+ */
+function _normalizedVariations(mrOrVars, ctx){
+  const vars=Array.isArray(mrOrVars)?mrOrVars:((mrOrVars&&mrOrVars.variations)||[]);
+  const out=[],seen=new Set();
+  const vmnFallback=ctx.vmnFallback, fiwFallback=ctx.fiwFallback;
+  for(const v of vars){
+    if(!v||!v.san)continue;
+    if(v.group==='analysis'||v.group==='ponder')continue;
+    const vmn=(v.varMoveNum!=null)?v.varMoveNum:vmnFallback;
+    const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:fiwFallback;
+    // Prefix rule identical to the export path: null check, NOT `||` -- a
+    // legitimate 0 must not fall back to vmn.
+    const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
+    const rav=prefix+_formatSANAsRAV(v.san,vmn,fiw);
+    if(!rav)continue;
+    const key=rav.replace(/\s+/g,' ').trim();
+    if(seen.has(key))continue;
+    seen.add(key);
+    out.push({san:rav,src:v});
+  }
+  return out;
+}
+
 function _formatSANAsRAV(sanString, moveNum, firstMoveIsWhite){
   if(!sanString)return '';
   const moves=sanString.trim().split(/\s+/);
@@ -9116,42 +9204,32 @@ function _formatSANAsRAV(sanString, moveNum, firstMoveIsWhite){
  */
 function _formatVariationGroups(variations, moveNum, isAfterWhiteMove){
   if(!variations||!variations.length)return '';
-  // Collect all displayable variations in their original array order.
-  const displayLines=[];
-  for(const v of variations){
-    // Skip analysis and ponder groups entirely
-    if(v.group==='analysis'||v.group==='ponder')continue;
-    if(!v.san)continue;
-    displayLines.push({
-      san:v.san,
-      varMoveNum:v.varMoveNum,
-      firstMoveIsWhite:v.firstMoveIsWhite,
-      prefixEllipsis:!!v.prefixEllipsis,
-      prefixEllipsisNum:v.prefixEllipsisNum||0
-    });
-  }
-  if(!displayLines.length)return '';
   // Fallback: if varMoveNum is not stored on the variation, compute it from the
   // global isAfterWhiteMove (backward compatibility with existing move records).
   const defaultVarMoveNum = isAfterWhiteMove ? moveNum : moveNum + 1;
-  function getVarMoveNum(v){ return (v.varMoveNum!=null) ? v.varMoveNum : defaultVarMoveNum; }
-  // Fallback firstMoveIsWhite for legacy records
-  function getFirstMoveIsWhite(v){ return (v.firstMoveIsWhite!=null) ? v.firstMoveIsWhite : !isAfterWhiteMove; }
+  // v1.2.4 round-86 (work package B): the display path now goes through the
+  //   SAME normalisation + de-duplication function as the PGN export path, so
+  //   the 🌿 lines and the exported RAVs can no longer diverge (previously the
+  //   two paths formatted the prefix and the side independently).
+  //   The two fallbacks are copied VERBATIM from the pre-round-86 code:
+  //     vmn  -> defaultVarMoveNum
+  //     fiw  -> !isAfterWhiteMove
+  //   (NOTE: the parameter is named isAfterWhiteMove but callers pass
+  //    `i%2===0`, i.e. "owner is white" -- a pre-existing naming drift that is
+  //    deliberately NOT changed here, so that the rendered output is
+  //    byte-identical to before.)
+  const norm=_normalizedVariations(variations,{
+    vmnFallback:defaultVarMoveNum,
+    fiwFallback:!isAfterWhiteMove
+  });
+  if(!norm.length)return '';
   let h='';
   // Render ALL lines with unified 🌿 format, using SEQUENTIAL line numbers
   // (1, 2, 3, ...) based on array position. This guarantees unique labels.
-  for(let i=0;i<displayLines.length;i++){
-    const line=displayLines[i];
+  for(let i=0;i<norm.length;i++){
+    const line=norm[i];
     const lineNum=i+1;
-    const rav=_formatSANAsRAV(line.san, getVarMoveNum(line), getFirstMoveIsWhite(line));
-    if(rav){
-      // v1.0.2: If prefixEllipsis is set (Type B variation after Black's move),
-      // prepend "N..." before the RAV text to indicate the branch point.
-      // N is the owning move's number (prefixEllipsisNum), and the variation
-      // content starts at N+1 for White's move.
-      const prefix = line.prefixEllipsis ? (line.prefixEllipsisNum+'... ') : '';
-      h+='<div class="mvar"><span style="color:#7eb8da;font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(prefix+rav)+'</span></div>';
-    }
+    h+='<div class="mvar"><span style="color:#7eb8da;font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(line.san)+'</span></div>';
   }
   return h;
 }
@@ -10240,7 +10318,17 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
   // FIX: Use cached _cachedMultiPV instead of calling getEngineSettings() on every progress tick.
   // The JNI call + JSON.parse was causing significant overhead at 10-50 ticks/second.
   if(_cachedMultiPV>1){
-    const primaryLine={index:1,depth:depth,scoreCp:scoreCp,scoreMate:scoreMate,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,pv:''};
+    // v1.2.4 round-86 (P0-16): the primary line's PV was hard-coded to '',
+    //   so the hint bar showed only the SCORE of the best move and never the
+    //   move itself, while lines 2..N showed both. _multiPVResult[0].pv
+    //   already carries the primary PV.
+    //   DISPLAY-ONLY: this PV is NOT fed into the divergence tracker
+    //   (_pendingEnginePVs), so it can never be written into the PGN as a
+    //   variation. The PGN's variation set remains owned by
+    //   _registerEnginePVForDivergence -> _checkPVDivergence ->
+    //   _attachDivergentPV, which records only from the divergence point.
+    const _pv1=(_multiPVResult&&_multiPVResult[0]&&_multiPVResult[0].pv)||'';
+    const primaryLine={index:1,depth:depth,scoreCp:scoreCp,scoreMate:scoreMate,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,pv:_pv1};
     let found=false;
     for(let i=0;i<_multiPVLines.length;i++){
       if(_multiPVLines[i].index===1){_multiPVLines[i]=primaryLine;found=true;break;}
@@ -11724,9 +11812,15 @@ function _attachDivergentPV(divergeAtIdx,pvRemainder,pending){
   // Attach to the move record. If the record already has variations, append.
   if(!mr.variations)mr.variations=[];
   // Avoid duplicates — check if an identical engine variation already exists.
+  // v1.2.4 round-86 (work package B): the group requirement is dropped.
+  //   `group` is a provenance marker, not part of the line's identity: a
+  //   route imported as 'pgn' and the same route derived by the engine as
+  //   'multipv' denote the SAME alternative line and must not both be
+  //   emitted. The authoritative de-duplication is at the output boundary
+  //   (_normalizedVariations); this producer-side guard is an optimisation.
   let exists=false;
   for(const v of mr.variations){
-    if(v.group==='multipv'&&v.san===varEntry.san){exists=true;break;}
+    if(v.san===varEntry.san){exists=true;break;}
   }
   if(!exists){
     mr.variations.push(varEntry);
@@ -12164,6 +12258,15 @@ function requestEngineEval(){
       //   search is never cut at 30s of elapsed time). No auto-retry in
       //   normal mode (the post-move eval re-fires on the next state change).
       _armEvalSafetyTimer(false);
+    }else{
+      // v1.2.4 round-86 (P0-25): the dispatch was SKIPPED (engine not ready
+      //   or bridge method missing), yet _resetEvalState() had already
+      //   latched _evalLoading=true. The flag then never cleared: the eval
+      //   display showed "analyzing" forever AND the 120s engine heartbeat
+      //   (ui.js: the heartbeat condition includes `&&!_evalLoading`) was
+      //   disabled -- so a wedged engine could never be restarted.
+      _evalLoading=false;_sfEvalReady=false;
+      _updateEvalDisplay();
     }
   }
 }
@@ -12767,7 +12870,14 @@ function _parsePGN(pgnText){
   //   Byte-identical results (differential fuzz, round67-audit.md §T8); the
   //   WebView lookbehind floor concern is gone with the regex.
   const gameBlocks=_pgnFirstGameSplit(pgnText);
-  if(gameBlocks.length>1)pgnText=gameBlocks[0];
+  if(gameBlocks.length>1){
+    // v1.2.4 round-86 (P0-27): tell the user that only the first game of a
+    //   multi-game PGN is loaded. Previously the truncation was SILENT -- the
+    //   user saw a "successful" import of a file whose remaining games had
+    //   silently vanished.
+    pgnText=gameBlocks[0];
+    try{ if(typeof showToast==='function') showToast(T('pgn_multi_game_notice'),5000); }catch(e){}
+  }
   
   // Extract FEN from headers if present (for custom starting positions)
   // Handle both [FEN "..."] and [FEN ...] (missing quotes)
@@ -16099,7 +16209,9 @@ requestAnimationFrame(()=>{updateAfterMove();});
 // to be fully populated first.
 try{if(typeof _checkPVDivergence==='function')_checkPVDivergence();}catch(e){console.warn('PVDivergence check failed:',e);}
 try{if(typeof _checkPVDivergenceSANs==='function')_checkPVDivergenceSANs();}catch(e){console.warn('PVDivergenceSANs check failed:',e);}
-if(!gameOver&&gameState.currentTurn!==playerColor){setTimeout(doAIMove,0);}
+// v1.2.4 round-86 (P0-39): do not start the AI move while the draw-claim
+  //   prompt is up -- the game is suspended until the player decides.
+  if(!gameOver&&!(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)&&gameState.currentTurn!==playerColor){setTimeout(doAIMove,0);}
 }
 }catch(e){console.error('executeMove deferred callback error:',e)}
 },_deferMs);
@@ -17304,6 +17416,14 @@ function handleBackPress(){
   if(showResignConfirm){
     showResignConfirm=false;
     render();
+    return;
+  }
+  // v1.2.4 round-86 (P0-39): the draw-claim prompt is the topmost modal.
+  //   Back press = "Continue Playing" (declining the claim), matching the
+  //   dialog's secondary button and the product decision that the Android
+  //   back gesture must never silently ACCEPT a draw.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
+    _declineDrawClaim();
     return;
   }
   // v1.2.3 round-51 (BACK-B): file browser FIRST among the dialog-group
@@ -19345,6 +19465,8 @@ if(st==='draw_75move')return T('seventy_five_move_draw');
 if(st==='draw_repetition')return T('threefold_draw');
 if(st==='draw_5fold')return T('fivefold_draw');
 if(st==='draw_insufficient')return T('insufficient_draw');
+// v1.2.4 round-86 (P0-39): player accepted the draw claim (FIDE 5.1.1 by agreement).
+if(st==='draw_agreement')return T('draw_agreement');
 // v1.0.4 Rev27: Resign — display "白方认输" / "White resigns" style.
 // The resigner color is stored in _resignWinnerColor ('white' or 'black'
 // meaning which color WINS). The loser is the opposite.
@@ -19384,6 +19506,18 @@ return null;
 // Helper: apply game-over string and ensure checkmate notation (accepts cached status to avoid redundant gameStatus() call)
 function _applyGameOver(cachedSt){
   const st=cachedSt||gameStatus(gameState);
+  // v1.2.4 round-86 (P0-39): FIDE 9.2 / 9.3 are CLAIMABLE. The game must not
+  //   end on its own — raise the claim prompt instead. The clock is frozen and
+  //   the AI is held while the player decides (see _declineDrawClaim /
+  //   _acceptDrawClaim and the back-press handler in ui-interactions.js).
+  if(st==='claim_50move'||st==='claim_repetition'){
+    if(!showDrawClaimPrompt){
+      showDrawClaimPrompt=true;
+      _drawClaimStatusKey=st;
+      if(typeof _pauseGameClock==='function'){_pauseGameClock();_drawClaimPausedClock=true;}
+    }
+    return;   // <- deliberately does NOT set gameOver
+  }
   const goStr=_gameOverStrFromStatus(st);
   if(goStr){gameOver=goStr;_gameOverStatusKey=st;
     // v1.2.3 P1 (Round 18 i18n-P1-2): Use _gameOverStatusKey instead of
@@ -19953,6 +20087,47 @@ function _renderClassicOpeningsList(h){
  * v1.2.1 round-14 (S3776): Render the Resign confirmation dialog.
  * Extracted from _renderDialogs() to reduce its cognitive complexity.
  */
+/**
+ * v1.2.4 round-86 (P0-39): render the FIDE 9.2 / 9.3 draw-claim prompt.
+ * Mirrors _renderResignConfirmDialog's structure (same .dov / .dlg / .dlg-btns
+ * classes) so the two modals are visually identical. The "Continue Playing"
+ * action is also what the Android back button does.
+ */
+function _renderDrawClaimDialog(h){
+  const _msg=_drawClaimStatusKey==='claim_50move'?T('draw_claim_msg_50move'):T('draw_claim_msg_repetition');
+  h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('draw_claim_title')}" onclick="if(event.target===this){_declineDrawClaim();}"><div class="dlg" style="max-width:380px"><h2>${T('draw_claim_title')}</h2><div class="dlg-sec"><p style="font-size:.9rem;line-height:1.6;color:var(--text)">${_msg}</p></div><div class="dlg-btns"><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_declineDrawClaim()" style="flex:1;justify-content:center">${T('draw_claim_continue')}</button><button type="button" class="btn btn-p" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_acceptDrawClaim()" style="flex:1;justify-content:center">${T('draw_claim_accept')}</button></div></div></div>`;
+  return h;
+}
+
+/**
+ * v1.2.4 round-86 (P0-39): player declined the draw claim — the game continues.
+ * The declined position is remembered by hash so the prompt does not reappear
+ * for the same position; a DIFFERENT position may raise it again (FIDE 9.2/9.3
+ * are still claimable there). The cached status is cleared because
+ * gameStatus() would otherwise keep returning the same claim_* key and the
+ * prompt would reappear immediately.
+ */
+function _declineDrawClaim(){
+  showDrawClaimPrompt=false;
+  _drawClaimDeclinedHash=String(gameState.hash);
+  _cachedStatus=null;_cachedStatusKey='';
+  if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
+  render();
+}
+
+/**
+ * v1.2.4 round-86 (P0-39): player accepted the draw claim — the game ends as a
+ * draw by agreement. The clock is resumed first (so the pause marker is
+ * cleared) and gameOver is set afterwards; _resumeGameClock() skips the
+ * rebase when gameOver is set, so the order matters.
+ */
+function _acceptDrawClaim(){
+  showDrawClaimPrompt=false;
+  if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
+  _applyGameOver('draw_agreement');
+  render();
+}
+
 function _renderResignConfirmDialog(h){
 h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('resign_confirm_title')}" onclick="if(event.target===this){showResignConfirm=false;render()}"><div class="dlg" style="max-width:380px"><h2>${T('resign_confirm_title')}</h2><div class="dlg-sec"><p style="font-size:.9rem;line-height:1.6;color:var(--text)">${T('resign_confirm_msg')}</p></div><div class="dlg-btns"><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showResignConfirm=false;render()" style="flex:1;justify-content:center">${T('resign_no')}</button><button type="button" class="btn btn-p" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showResignConfirm=false;_resignGame();render()" style="flex:1;justify-content:center;background:#c0392b;border-color:#a93226;color:#fff">${T('resign_yes')}</button></div></div></div>`;
 return h;
@@ -20017,6 +20192,9 @@ function _renderDialogs(h){
 if(showNewGameDialog){h=_renderNewGameDialog(h);}
 if(showEngineConfig){h+=renderEngineConfig();}
 if(showResignConfirm){h=_renderResignConfirmDialog(h);}
+// v1.2.4 round-86 (P0-39): draw-claim prompt has the highest priority — it
+// suspends the game, so it must be drawn last (on top).
+if(showDrawClaimPrompt){h=_renderDrawClaimDialog(h);}
 if(showAboutPage){h=_renderAboutDialog(h);}
 if(showImportDialog){h=_renderImportDialog(h);}
 if(pendingPromotion){h=_renderPromotionDialog(h);}
@@ -20497,6 +20675,10 @@ h+='</div>'; // close .review-board
 
 // Rich eval display — reuse formatEval() for consistency with in-game eval bar
 const _re=formatEval();
+// v1.2.4 round-86 (P0-39): draw-claim prompt state.
+let showDrawClaimPrompt=false;   // is the claim prompt visible?
+let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
+let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
 let _rDelta='';
 if(_sfEvalReady&&!_evalLoading&&reviewStep>0){
   const _prevEv=_reviewEvalCache.get(reviewStep-1);
@@ -21066,7 +21248,10 @@ function _renderAIBar(h, oppC){
 // _updateClockDisplay() updates its textContent live (200ms poll) without full re-render.
 const _aiClockColor=oppC;
 const _aiClockId=_aiClockColor==='white'?'clock-white':'clock-black';
-const _aiClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_aiClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_aiClockColor]?gameClocks[_aiClockColor].remainingSec:0)}</span>`:'';
+// v1.2.4 round-86 (P0-4): live clock first (displayRemainingSec), committed as
+//   fallback — matches ui-gameflow.js:528-529 so the bar never shows a stale
+//   value that the 200ms poll would immediately overwrite (visible jump-back).
+const _aiClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_aiClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_aiClockColor]?((gameClocks[_aiClockColor].displayRemainingSec!=null)?gameClocks[_aiClockColor].displayRemainingSec:gameClocks[_aiClockColor].remainingSec):0)}</span>`:'';
 // v1.0.4 Rev36 LAYOUT: AI opponent bar restructured for cleaner multi-line display.
 // Line 1: AI name + level + clock + waiting/thinking indicator (compact status).
 // Line 2: Engine search real-time info (_aiBarInfo / _hintBarInfo) — right-aligned.
@@ -21114,7 +21299,7 @@ function _renderPlayerBar(h){
 // v1.0.4 FIX (this round): render the player's clock display element when timed.
 const _plClockColor=playerColor;
 const _plClockId=_plClockColor==='white'?'clock-white':'clock-black';
-const _plClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_plClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_plClockColor]?gameClocks[_plClockColor].remainingSec:0)}</span>`:'';
+const _plClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_plClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_plClockColor]?((gameClocks[_plClockColor].displayRemainingSec!=null)?gameClocks[_plClockColor].displayRemainingSec:gameClocks[_plClockColor].remainingSec):0)}</span>`:'';
 // v1.0.4 Rev24: Player name display — uses _humanPlayerName (rename feature)
 // if set, otherwise the default "你"/"You". Clicking the name opens a rename
 // prompt. The name is persisted via AndroidBridge.persistentSet and used in

@@ -70,8 +70,18 @@ public class SafPickerHelper {
     public static final int REQUEST_CODE_IMPORT_PGN = 1003;
     public static final int REQUEST_CODE_EXPORT_PGN = 1004;
 
-    // PGN 导入行数上限，防止 OOM
-    private static final int PGN_MAX_LINES = 5000;
+    // v1.2.4 round-86 (P0-26): PGN 导入行数上限。
+    //   Previously 5000 lines -- which silently truncated a perfectly ordinary
+    //   PGN collection (one month of casual play is ~2000-5000 lines) and told
+    //   the user NOTHING. The character cap (PGN_MAX_CHARS, 10 MB) is the real
+    //   memory bound: readCappedText reads in 8 KB chunks and throws when the
+    //   character cap is hit, so the line cap adds no memory protection at
+    //   all -- it only caused silent data loss.
+    //   The new value is consistent with the character cap at a conservative
+    //   ~50 characters per line: 200000 lines * 50 chars ~= 10 MB.
+    //   Truncation is now REPORTED to the user (toast) instead of being hidden
+    //   behind a comment injected into the PGN payload.
+    private static final int PGN_MAX_LINES = 200_000;
 
     // v1.2.3 round-49 (review-4 P2-1): PGN 导入字符数硬上限（10MB）。
     //   行数上限（PGN_MAX_LINES）挡不住「单行超大」文件 —— readLine() 会在
@@ -422,7 +432,17 @@ public class SafPickerHelper {
                 PGN_MAX_CHARS, PGN_MAX_LINES, "PGN file", truncated);
         if (truncated[0]) {
             Log.w(TAG, "PGN file truncated at " + PGN_MAX_LINES + " lines");
-            content += "\n{ Warning: file truncated at " + PGN_MAX_LINES + " lines by Regalia import guard }\n";
+            // v1.2.4 round-86 (P0-26): the truncation marker used to be a
+            //   COMMENT APPENDED TO THE PGN PAYLOAD. That was invisible to the
+            //   user (the JS import path never looked for it), it corrupted
+            //   the imported game record with a bogus annotation, and it was
+            //   re-exported into every saved PGN afterwards. Report it to the
+            //   user instead; the payload stays clean.
+            if (callbacks != null) {
+                callbacks.postJsCallback(
+                    "if(typeof showToast==='function')showToast("
+                    + "typeof T==='function'?T('pgn_truncated_notice'):'PGN file was truncated');");
+            }
         }
         return content;
     }

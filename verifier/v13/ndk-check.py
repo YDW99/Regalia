@@ -45,18 +45,24 @@ def main() -> None:
             digest.update(block)
     actual_digest = digest.hexdigest()
     print(f"NDK_ZIP bytes={size} sha256={actual_digest}")
-    assert size == EXPECTED_SIZE, "NDK archive size mismatch"
-    assert actual_digest == EXPECTED_SHA256, "NDK archive digest mismatch"
+    if not (size == EXPECTED_SIZE):
+        raise SystemExit("FAIL: " + str("NDK archive size mismatch"))
+    if not (actual_digest == EXPECTED_SHA256):
+        raise SystemExit("FAIL: " + str("NDK archive digest mismatch"))
     with zipfile.ZipFile(path) as archive:
         names = set(archive.namelist())
         for name in REQUIRED:
-            assert name in names, f"missing required NDK member: {name}"
+            if not (name in names):
+                raise SystemExit("FAIL: " + str(f"missing required NDK member: {name}"))
         source = archive.read(PREFIX + "source.properties").decode("utf-8")
-        assert "Pkg.Revision = 27.2.12479018" in source, "NDK revision mismatch"
+        if not ("Pkg.Revision = 27.2.12479018" in source):
+            raise SystemExit("FAIL: " + str("NDK revision mismatch"))
         runtime = archive.getinfo(REQUIRED[-1])
-        assert runtime.file_size == 1_794_776, "aarch64 libc++ runtime size mismatch"
+        if not (runtime.file_size == 1_794_776):
+            raise SystemExit("FAIL: " + str("aarch64 libc++ runtime size mismatch"))
         bad = archive.testzip()
-        assert bad is None, f"NDK ZIP CRC failure: {bad}"
+        if not (bad is None):
+            raise SystemExit("FAIL: " + str(f"NDK ZIP CRC failure: {bad}"))
         print(f"NDK_REVISION=27.2.12479018 members={len(names)} libc++_bytes={runtime.file_size}")
     print("NDK-ZIP-V13 OK: full CRC, identity, toolchain and correct aarch64 runtime path")
 

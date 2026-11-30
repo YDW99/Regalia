@@ -121,12 +121,12 @@ Regalia/
 ├── src/main/
 │   ├── assets/
 │   │   ├── chess.src/          # Source files (JS + CSS + HTML template)
-│   │   │   ├── game-logic.js   # Chess rules, move generation, i18n, castling detection, move animation
+│   │   │   ├── game-logic.js   # Chess rules, move generation, i18n, castling detection, move animation (round-86: live clock to the engine, dead-position ordering, FIDE 9.2/9.3 draw-claim statuses)
 │   │   │   ├── chess960.js     # Chess960 SP-ID, Shredder-FEN, 960 castling rules (v1.0.4 NEW)
 │   │   │   ├── pgn-standard.js # Standardized PGN encoder/decoder, NAG, [%csl]/[%cal], TimeControl (v1.0.4 NEW)
 │   │   │   ├── state-store.js  # Global state store (Redux-like, v1.2.0 Phase 75 NEW)
-│   │   │   ├── ai-bridge.js    # Engine communication, eval display, PGN export, FEN sanitization, theme detection
-│   │   │   ├── tablebase.js    # Lichess Syzygy tablebase queries + PGN import
+│   │   │   ├── ai-bridge.js    # Engine communication, eval display, PGN export, FEN sanitization, theme detection (round-86: MultiPV primary-line PV, single variation de-duplication point, draw_agreement wiring)
+│   │   │   ├── tablebase.js    # Lichess Syzygy tablebase queries + PGN import (round-86: multi-game import notice)
 │   │   │   ├── eco-data.js     # ECO opening classification data
 │   │   │   ├── ui-gameflow.js  # Game start + game-clock subsystem (v1.2.3 round-17 God-Class split NEW)
 │   │   │   ├── ui-interactions.js # Click handling, move execution, toolbar, setup, dialogs, back-press (v1.2.3 round-17 NEW)
@@ -134,7 +134,7 @@ Regalia/
 │   │   │   ├── index.html.tpl  # CSS template (theme variables, responsive layout, animation keyframes)
 │   │   │   └── README.license  # Per-file license classification for this directory
 │   │   ├── chess.html          # Built output (combined JS+CSS+HTML)
-│   │   ├── stats.html          # Statistics page (📊统计) — fullscreen WebView
+│   │   ├── stats.html          # Statistics page (📊统计) — fullscreen WebView (round-86: nested RAV flattened to parallel per PGN §8.2.5)
 │   │   ├── AGPLv3_Logo.svg     # AGPL logo for About page
 │   │   ├── GPLv3_Logo.svg      # GPL logo for 💾HTML export dialog
 │   │   └── README.license      # Per-file license classification for this directory
@@ -161,7 +161,7 @@ Regalia/
 │   │   ├── RootDetector.java   # Informational root detection (About dialog)
 │   │   └── README.license      # Per-file license classification for this directory
 │   ├── cpp/
-│   │   ├── engine_jni.cpp      # JNI native chmod/renice (from DroidFish)
+│   │   ├── engine_jni.cpp      # JNI native chmod (from DroidFish); nativeRenice was removed in round-48 — this file now exports exactly ONE symbol, nativeChmod
 │   │   ├── CMakeLists.txt
 │   │   └── README.license      # Per-file license classification for this directory
 │   ├── res/
@@ -171,15 +171,20 @@ Regalia/
 │   │   └── README.license      # Per-file license classification for this directory
 │   ├── AndroidManifest.xml
 │   ├── README.license          # Per-file license classification for src/main/
-│   └── jniLibs/arm64-v8a/      # (build-time) libstockfish.so + libc++_shared.so — Stockfish 19
-                                #   engine binary + NDK C++ runtime; NOT in source tarball;
-                                #   download separately and place here (see BUILDING.md).
-                                #   Excluded from source distribution to keep the tarball
-                                #   small and avoid redistributing the ~100MB engine binary
-                                #   with the source.
+│   └── jniLibs/arm64-v8a/      # (build-time) EXACTLY THREE native libraries:
+                                #   libstockfish.so    — Stockfish 19 engine binary (~100 MB,
+                                #                      fetched separately; see BUILDING.md)
+                                #   libengine_bridge.so — the NDK-built JNI shim from
+                                #                      engine_jni.cpp (chmod only)
+                                #   libc++_shared.so  — NDK C++ runtime
+                                #   NOT in the source tarball: the engine is downloaded
+                                #   separately so the backup stays small and does not
+                                #   redistribute the ~100 MB binary.
 ├── Manual/                     # User manuals (HTML, self-contained)
 │   ├── Regalia-v1.2.4-manual-zh.html  # Chinese user manual (current v1.2.4)
 │   ├── Regalia-v1.2.4-manual-en.html  # English user manual (current v1.2.4)
+│   ├── Regalia-v1.2.3-manual-zh.html  # Chinese user manual (previous version, kept)
+│   ├── Regalia-v1.2.3-manual-en.html  # English user manual (previous version, kept)
 │   └── README.license          # Manual license classification
 ├── assets/                     # README assets (not packaged into APK)
 │   ├── screenshot.jpg          # Gameplay screenshot (referenced by README.md)

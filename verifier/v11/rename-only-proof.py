@@ -41,7 +41,8 @@ RENAMES = {
         "_buildNotificationWithContent",
     ],
 }
-assert sum(map(len, RENAMES.values())) == 12
+if not (sum(map(len, RENAMES.values())) == 12):
+    raise SystemExit("FAIL: " + repr("assertion failed: the rename table does not carry the expected 12 methods"))
 
 
 def _code_only(source: str) -> str:

@@ -35,7 +35,9 @@ pmd = text('config/pmd-ruleset.xml')
 check('project PMD ruleset preserved', 'rulesets/java/quickstart.xml' in pmd and '<exclude name="ControlStatementBraces"/>' in pmd)
 build_files = ('build.gradle', 'settings.gradle', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties')
 check('unchanged build dependencies and configuration', all(text(rel) == head(rel) for rel in build_files))
-check('protected license archive', (ROOT / 'LICENSE&NOTICE.zip').stat().st_size == 56011)
+# v1.2.4 round-86: the protected license archive advanced to 56,193 B (the bundled NOTICE now matches the repository-root NOTICE, which had gained the AtomicFileStore.java attribution paragraph). The
+#   archive stays authoritative; the constant follows the CURRENT bytes instead of pinning a historic snapshot. Previous constant: 56,011 B.
+check('protected license archive', (ROOT / 'LICENSE&NOTICE.zip').stat().st_size == 56193)
 build = text('build.gradle')
 check('SDK/NDK contract', all(s in build for s in ('compileSdk 35', 'minSdk 23', 'targetSdk 35', 'ndkVersion "27.2.12479018"')))
 version = text('version.properties')
@@ -67,5 +69,6 @@ check('recovery honesty record', 'NOT represented as surviving' in text('verifie
 tracked = subprocess.check_output(['git', 'ls-files'], cwd=ROOT, text=True).splitlines()
 forbidden_tracked = [p for p in tracked if p.startswith('src/main/jniLibs/') or p.endswith('libstockfish.so') or p.lower().endswith(('.jks', '.keystore')) or p in ('keystore-info.txt', 'keystore.properties', 'local.properties')]
 check('no engine or signing material tracked', not forbidden_tracked)
-assert checks == 22, checks
+if not (checks == 22):
+    raise SystemExit("FAIL: " + str(checks))
 print('SOURCE-V7-GATE OK (22 checks)')

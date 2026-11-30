@@ -41,7 +41,21 @@ EXPECTED_BASE_TREE_SHA256 = "be6778e492a799129fc4c36f603de80f7b69fda23749e6d3345
 #   this round against the upload branch and the GitHub contents API
 #   (56,011 bytes, SHA-256 below). Older values kept for provenance
 #   (f5dc2788... round-80/81; d4bd3cd4... round-79).
-EXPECTED_LICENSE_SHA256 = "88b9bc20f3ab2e8e881a718bae593a01e00457f10982bfd0c923a847e07d5861"
+# v1.2.4 round-86: the protected license archive advanced again. The bundled
+#   NOTICE inside the archive was stale relative to the repository-root NOTICE
+#   (10,230 B vs 10,679 B): it was missing the "AtomicFileStore.java"
+#   attribution paragraph that the root NOTICE gained in v1.2.3 round-77, so
+#   the archive under-declared a source file that the distribution actually
+#   ships. The archive was therefore rebuilt from the repository-root license
+#   set — same 9 members, same order, same timestamps, same deflate stream for
+#   every member except NOTICE, and the ORIGINAL general-purpose flag bits
+#   (0x0806 / 0x0800) restored byte-exactly, so the only payload delta is the
+#   NOTICE member. The archive itself remains authoritative (A02 semantics);
+#   THIS PIN moves to the new bytes rather than rolling the archive back.
+#   Older values kept for provenance: 88b9bc20... (round-82 pin, 56,011 B;
+#   the owner's manual upload), f5dc2788... (round-80/81), d4bd3cd4...
+#   (round-79).
+EXPECTED_LICENSE_SHA256 = "e2ad32ab22e590ba582d288d5b39851cfd5e9f3f7af96d551fb93e26caa4cd1b"
 checks = 0
 
 
@@ -466,6 +480,18 @@ def main() -> None:
         "NOTICE", "LICENSES/README.md",
         "src/main/assets/chess.src/game-logic.js", "src/main/assets/chess.src/index.html.tpl",
         "src/main/java/com/Regalia/MainActivity.java", "src/main/java/com/Regalia/ChessWebViewClient.java",
+        # v1.2.4 round-86: the verifier's OWN ledger joins the allowed
+        #   boundary (it gained the round-86 entry recording the BUNDLE pin
+        #   advance and the assert->SystemExit hardening), and the CI workflow
+        #   gains the in-workflow verifier_gate job that closes the "verifier
+        #   never runs in CI" hole.
+        "verifier/README.license", ".github/workflows/android-ci.yml",
+        # v1.2.4 round-86: the release-helper workflow's release-notes body
+        #   guard (N-1) now writes the body only when it is non-empty and
+        #   carries no template marker, and matches the "no release notes"
+        #   phrase on word boundaries, case-insensitively. The workflow joins
+        #   the allowed boundary alongside the unzip workflow it now depends on.
+        ".github/workflows/release-helper.yml",
         "Manual/Regalia-v1.2.4-manual-en.html", "Manual/Regalia-v1.2.4-manual-zh.html",
         "verifier/v3/round54-pr56-triage.js",
         # v1.2.4 round-84 (R77 residual-fix round): the JS modules carrying the
@@ -513,7 +539,8 @@ def main() -> None:
     else:
         engine_ok = True
     check("local engine input is absent or untracked and ignored", engine_ok)
-    assert checks == 38, checks
+    if not (checks == 38):
+        raise SystemExit("FAIL: " + str(checks))
     print(f"SOURCE-V13-GATE OK ({checks} checks), fixed_base={base}")
 
 

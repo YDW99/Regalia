@@ -18,7 +18,8 @@ RENAMES = {
         '_buildNotificationWithContent',
     ],
 }
-assert sum(map(len, RENAMES.values())) == 12
+if not (sum(map(len, RENAMES.values())) == 12):
+    raise SystemExit("FAIL: " + repr("assertion failed: the rename table does not carry the expected 12 methods"))
 for rel, names in RENAMES.items():
     base = subprocess.check_output(['git', 'show', f'HEAD:{rel}'], cwd=ROOT).decode('utf-8')
     expected = base
@@ -28,6 +29,8 @@ for rel, names in RENAMES.items():
     if rel.endswith('/StatsActivity.java'):
         expected = expected.replace('StockfishNative._isHttpUrl', 'StockfishNative.isHttpUrl')
     actual = (ROOT / rel).read_text(encoding='utf-8')
-    assert actual == expected, f'non-rename edit detected: {rel}'
-    assert actual != base, f'no rename applied: {rel}'
+    if not (actual == expected):
+        raise SystemExit("FAIL: " + str(f'non-rename edit detected: {rel}'))
+    if not (actual != base):
+        raise SystemExit("FAIL: " + str(f'no rename applied: {rel}'))
 print('RENAME-ONLY PROOF V2 OK: 12 methods, 3 files, no other byte changes')

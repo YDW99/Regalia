@@ -206,7 +206,14 @@ function _parsePGN(pgnText){
   //   Byte-identical results (differential fuzz, round67-audit.md §T8); the
   //   WebView lookbehind floor concern is gone with the regex.
   const gameBlocks=_pgnFirstGameSplit(pgnText);
-  if(gameBlocks.length>1)pgnText=gameBlocks[0];
+  if(gameBlocks.length>1){
+    // v1.2.4 round-86 (P0-27): tell the user that only the first game of a
+    //   multi-game PGN is loaded. Previously the truncation was SILENT -- the
+    //   user saw a "successful" import of a file whose remaining games had
+    //   silently vanished.
+    pgnText=gameBlocks[0];
+    try{ if(typeof showToast==='function') showToast(T('pgn_multi_game_notice'),5000); }catch(e){}
+  }
   
   // Extract FEN from headers if present (for custom starting positions)
   // Handle both [FEN "..."] and [FEN ...] (missing quotes)

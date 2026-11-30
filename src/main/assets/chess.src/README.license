@@ -1,3 +1,63 @@
+v1.2.4 round-86 (2026.11.30): round-86 code delivery — clock semantics, FIDE draw-claim prompt, MultiPV primary PV, variation de-duplication.
+  - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
+  - game-logic.js (GPL v3):
+      · P0-12 — the timed-game engine dispatch now sends the LIVE clock
+        (displayRemainingSec, falling back to remainingSec) instead of the
+        committed one. The committed value only changes on a move, so the
+        engine was told the player had MORE time than they actually had and
+        lost on time in exactly the positions where it had thought longest.
+      · P0-40 — isDeadPosition() moved ABOVE the move-counter rules in
+        gameStatus(): FIDE 5.2.2 ends the game immediately on a dead
+        position, so a K-vs-K position reached at halfMoveClock>=100 was
+        reported as draw_50move and exported with the wrong [Termination].
+      · P0-39 — FIDE 9.2 / 9.3 (threefold repetition / fifty-move rule) are
+        CLAIMABLE, not automatic. gameStatus() now returns the new
+        claim_50move / claim_repetition keys and the game no longer ends on
+        its own; ui.js raises the claim prompt. New i18n keys (zh + en):
+        draw_claim_title, draw_claim_msg_50move, draw_claim_msg_repetition,
+        draw_claim_accept, draw_claim_continue, draw_agreement,
+        pgn_multi_game_notice.
+      · doAIMove() holds while the claim prompt is up.
+  - ui.js (GPL v3):
+      · P0-04 — the AI bar and the player bar read the live clock, matching
+        ui-gameflow.js:528-529, so the bar no longer shows a stale value
+        that the 200 ms poll immediately overwrites.
+      · P0-39 — _applyGameOver() intercepts the claim_* keys (sets the prompt,
+        freezes the clock, and deliberately does NOT set gameOver);
+        _gameOverStrFromStatus() gained the draw_agreement branch; the new
+        _renderDrawClaimDialog() / _declineDrawClaim() / _acceptDrawClaim()
+        implement the modal and its two outcomes; the cached status is
+        cleared on decline so the prompt cannot reappear from the cache.
+  - ui-interactions.js (GPL v3):
+      · P0-39 — the Android back button on the claim prompt is treated as
+        "Continue Playing" (it must never silently ACCEPT a draw), and the
+        AI move is not started while the prompt is up.
+  - ai-bridge.js (GPL v3):
+      · P0-16 — the primary MultiPV line now carries the engine's PV
+        (_multiPVResult[0].pv), so the hint bar shows the best MOVE and not
+        only its score. DISPLAY-ONLY: the PV is NOT fed into the divergence
+        tracker, so it can never be written into the PGN as a variation.
+      · Work package B — _normalizedVariations() is now the single
+        normalisation + de-duplication point for variations; the PGN export
+        path and the on-screen renderer both consume it, so the 🌿 lines and
+        the exported RAVs can no longer diverge. The producer-side guard in
+        _attachDivergentPV() no longer requires group==='multipv', because
+        `group` is a provenance marker, not part of a line's identity (an
+        imported 'pgn' route and an engine-derived 'multipv' route denote the
+        same alternative line).
+      · P0-39 — the PGN [Result] derivation and [Termination] tag gained the
+        draw_agreement branch.
+      · P0-25 — when the eval dispatch is skipped (engine not ready), the
+        _evalLoading flag is cleared; it used to stay latched, which showed
+        "analyzing" forever AND disabled the 120 s engine heartbeat, so a
+        wedged engine could never be restarted.
+  - tablebase.js (GPL v3):
+      · P0-27 — importing a multi-game PGN now tells the user that only the
+        first game was imported; the truncation used to be silent.
+  - assets/chess.html: rebuilt deterministically (25,087 LF lines / 1,543,727
+    bytes; two consecutive builds byte-identical; SHA-256
+    83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67).
+
 v1.2.4 (2026.11.29): version strings bumped to v1.2.4 (no logic changes).
   - Version: versionCode=10204, versionName="1.2.4".
   - game-logic.js (GPL v3): i18n loading_title zh/en "Regalia v1.2.3" ->

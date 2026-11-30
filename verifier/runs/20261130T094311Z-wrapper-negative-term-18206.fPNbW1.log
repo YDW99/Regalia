@@ -1,0 +1,8 @@
+timestamp_start=2026-11-30T09:43:11Z
+timestamp_end=2026-11-30T09:43:13Z
+cwd=/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/Regalia
+command=sh -c printf\ \'child-before-TERM\\n\'\;\ printf\ ready\ \>\ \"\$1\"\;\ sleep\ 30 sh /tmp/v11-term-7g9b15fj/ready 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

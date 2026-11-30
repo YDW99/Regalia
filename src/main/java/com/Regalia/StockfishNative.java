@@ -4203,7 +4203,15 @@ public class StockfishNative {
             //   applyEvalModeOptions() 设置的 Contempt=0/MultiPV=1/UCI_AnalyseMode=true
             //   否则会泄漏到下一次 gameplay 搜索（handleBestMove 的 STATE_EVAL 分支
             //   才会调用 restoreGameplayOptions()，但 discard 路径不会进入该分支）。
-            if (stateBefore == STATE_EVAL) {
+            // v1.2.4 round-86 (P0-13): mirror handleBestMove()'s guard
+            //   (line 3023: `if (!_evalDeepBatchActive) restoreGameplayOptions();`).
+            //   An analyze-all batch deliberately holds Contempt=0 / MultiPV=1 /
+            //   UCI_AnalyseMode=true for objective analysis. engineStop() is
+            //   exactly how a user aborts a batch (ui.js _prioritizeReviewStep ->
+            //   _engineStopHard), and without this guard the remaining batch
+            //   steps silently inherited the gameplay options -- the very
+            //   distortion the batch design exists to prevent.
+            if (stateBefore == STATE_EVAL && !_evalDeepBatchActive) {
                 try { restoreGameplayOptions(); }
                 catch (Exception t) { Log.w(TAG, "engineStop: restoreGameplayOptions failed", t); }
             }

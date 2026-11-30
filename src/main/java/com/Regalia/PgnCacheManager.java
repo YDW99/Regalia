@@ -122,9 +122,24 @@ public class PgnCacheManager {
     //   都会走一到两遍）。
     private final File cacheDir;
 
+    // v1.2.4 round-86 (P0-32): the eviction policy was documented as LRU but
+    //   implemented as "oldest write first": the ordering used
+    //   File.lastModified(), which only changes when the entry is SAVED, and
+    //   get() did not refresh it. An entry the user opened every day but wrote
+    //   a year ago was therefore evicted before one written last week.
+    //   The access time is tracked SEPARATELY in SharedPreferences so that:
+    //     - the UI list order (by lastModified, descending) is UNCHANGED,
+    //     - the .tags.json mtime is NOT rewritten,
+    //     - File.setLastModified() is NOT called (it would move the entry in
+    //       the visible list and change the file's identity metadata).
+    private static final String ACCESS_PREFS = "RegaliaPgnCacheAccess";
+    private static final String ACCESS_KEY_PREFIX = "at_";
+    private final android.content.SharedPreferences accessPrefs;
+
     public PgnCacheManager(Context context) {
         this.context = context.getApplicationContext();
         this.cacheDir = new File(this.context.getFilesDir(), PGN_CACHE_DIR);
+        this.accessPrefs = this.context.getSharedPreferences(ACCESS_PREFS, Context.MODE_PRIVATE);
         // v1.2.3 round-45 (PR53 R4, java:S1066): collapsed nested if.
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
             Log.w(TAG, "PgnCacheManager: mkdirs failed for " + cacheDir.getAbsolutePath()); // mobsf-ignore: android_logging
@@ -261,6 +276,11 @@ public class PgnCacheManager {
                     } // mobsf-ignore: android_logging
                     sw.write(buf, 0, n);
                 }
+                // v1.2.4 round-86 (P0-32): record the access time so the
+                //   eviction order is a real LRU. The file's own mtime is
+                //   deliberately NOT touched (that would reorder the visible
+                //   list and change the entry's identity metadata).
+                _touchAccess(safe);
                 return sw.toString();
             }
         } catch (Exception e) {
@@ -269,8 +289,47 @@ public class PgnCacheManager {
         } // mobsf-ignore: android_logging
     }
 
+    /**
+     * v1.2.4 round-86 (P0-32): record / read / clear the independent access
+     * time of a cache entry. Stored in SharedPreferences (not in the file's
+     * mtime) so that the visible list order and the .tags.json timestamps are
+     * left untouched.
+     */
+    private void _touchAccess(String safeName) {
+        try {
+            accessPrefs.edit().putLong(ACCESS_KEY_PREFIX + safeName, System.currentTimeMillis()).apply();
+        } catch (Exception e) {
+            Log.w(TAG, "could not record access time for " + safeName, e); // mobsf-ignore: android_logging
+        }
+    }
+
+    /** Last access time of an entry (0 = never accessed since the feature existed). */
+    private long _accessTime(File pgn) {
+        if (accessPrefs == null || pgn == null) return 0L;
+        try {
+            String base = pgn.getName();
+            if (base.endsWith(".pgn")) base = base.substring(0, base.length() - 4);
+            return accessPrefs.getLong(ACCESS_KEY_PREFIX + base, 0L);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /** Forget the access time of an entry that no longer exists. */
+    private void _clearAccess(String safeName) {
+        try {
+            if (accessPrefs != null) accessPrefs.edit().remove(ACCESS_KEY_PREFIX + safeName).apply();
+        } catch (Exception ignored) {
+            // best-effort cleanup
+        }
+    }
+
     /** 删除单个 PGN 缓存条目（同时删除关联的标签文件）。返回 true 表示至少一项删除成功 */
     public boolean delete(String name) {
+        // v1.2.4 round-86 (P0-32): drop the access-time record of a deleted
+        //   entry so the SharedPreferences map cannot grow without bound.
+        String _delName = sanitizeName(name);
+        if (_delName != null) _clearAccess(_delName);
         if (name == null) return false;
         String safe = sanitizeName(name);
         if (safe == null) return false;
@@ -582,7 +641,23 @@ public class PgnCacheManager {
             //   level; the S9412 finding is accepted as a deliberate
             //   false positive for this project while minSdk is 23
             //   (bootclasspath default methods are never desugared).
-            Collections.sort(pgns, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            // v1.2.4 round-86 (P0-32): REAL LRU order. The previous sort used
+            //   File.lastModified(), which only changes on SAVE, so an entry
+            //   opened every day but written long ago was evicted before one
+            //   written recently and never opened. The access time is tracked
+            //   separately (see _accessTime) so that this ordering decision
+            //   does NOT rewrite any file's mtime and does NOT change the
+            //   visible list order (which stays by lastModified, descending).
+            //   Entries never accessed since the feature existed fall back to
+            //   their write time, so the previous behaviour is preserved for
+            //   them.
+            Collections.sort(pgns, (a, b) -> {
+                long ta = _accessTime(a);
+                long tb = _accessTime(b);
+                if (ta == 0L) ta = a.lastModified();
+                if (tb == 0L) tb = b.lastModified();
+                return Long.compare(ta, tb);
+            });
             total = evictOldestPgns(dir, pgns, justSaved, total);
             if (total > MAX_CACHE_BYTES) {
                 // v1.2.3 round-79 (ROB-03): 受管 PGN 已排空仍超限 —— 淘汰最旧

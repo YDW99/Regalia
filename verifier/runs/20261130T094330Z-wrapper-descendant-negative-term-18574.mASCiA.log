@@ -1,0 +1,8 @@
+timestamp_start=2026-11-30T09:43:30Z
+timestamp_end=2026-11-30T09:43:32Z
+cwd=/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/Regalia
+command=bash -c printf\ \'child-before-TERM\\n\'\;\ printf\ \'%s\'\ \"\$\$\"\ \>\ \"\$1\"\;\ sleep\ 30\ \&\ descendant=\$\!\;\ printf\ \'%s\'\ \"\$descendant\"\ \>\ \"\$2\"\;\ printf\ ready\ \>\ \"\$3\"\;\ wait bash /tmp/v11-descendant-term-zwnl6joq/child.pid /tmp/v11-descendant-term-zwnl6joq/descendant.pid /tmp/v11-descendant-term-zwnl6joq/ready 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

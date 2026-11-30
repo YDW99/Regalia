@@ -1,0 +1,8 @@
+timestamp_start=2026-11-30T09:44:57Z
+timestamp_end=2026-11-30T09:44:59Z
+cwd=/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/Regalia
+command=/usr/bin/python3 /tmp/v11-orphan-stubborn-term-odbql9p6/parent.py /tmp/v11-orphan-stubborn-term-odbql9p6/stubborn.py /tmp/v11-orphan-stubborn-term-odbql9p6/child.pid /tmp/v11-orphan-stubborn-term-odbql9p6/descendant.pid /tmp/v11-orphan-stubborn-term-odbql9p6/ready 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

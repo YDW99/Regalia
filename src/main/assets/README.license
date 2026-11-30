@@ -1,3 +1,26 @@
+v1.2.4 round-86 (2026.11.30): round-86 code delivery — chess.html rebuilt from the round-86 modules (25,087 LF lines / 1,543,727 bytes).
+  - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED — round 86 is a
+    same-version refinement, per the project's version-locking rule).
+  - chess.html (AGPL v3 combined work): rebuilt byte-deterministically by
+    build-chess.py from the round-86 chess.src modules (see the chess.src
+    ledger). 25,087 LF lines / 1,543,727 bytes (round-85 review-3 delivery:
+    24,902 LF / 1,531,992 bytes); two consecutive builds byte-identical.
+    SHA-256
+    83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67
+    (round-85 review-3 pin: c14fc0065d942e5bf87348eceab3d3ff5976d62fef75e07ef783ba1bbb5db26c — both values remain documented here and in
+    PATCH-NOTES.md / BUILDING.md; the verifier pins follow the current bytes).
+  - stats.html (AGPL v3): nested-RAV flattening added (work package A) —
+    _flattenNestedRavToParallel() unrolls nested variations into parallel
+    ones per PGN Standard 8.2.5, and renderPGNText() now consumes the
+    flattened text through the cached _rawPgnText() helper. Fixes the two
+    defects reproduced against the previous code: the inner parentheses were
+    rendered as literal text, and the inner variation's moves were merged
+    into the outer variation's move list so that clicking a move computed the
+    statistics of a DIFFERENT position. 278,060 bytes / 5,123 LF lines.
+  - screenshot.png / screenshot.jpg / AGPLv3_Logo.svg / GPLv3_Logo.svg:
+    unchanged.
+  - License classification: all files unchanged.
+
 v1.2.4 (2026.11.29): chess.html rebuilt from the version-bumped modules (24,403 lines / 1,500,928 bytes).
   - Version: versionCode=10204, versionName="1.2.4".
   - chess.html (AGPL v3 combined work): rebuilt byte-deterministically by

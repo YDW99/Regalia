@@ -1071,7 +1071,9 @@ function _deriveGameResult(){
        ||_gameOverStatusKey==='draw_50move'
        ||_gameOverStatusKey==='draw_75move'
        ||_gameOverStatusKey==='draw_repetition'
-       ||_gameOverStatusKey==='draw_5fold'){
+       ||_gameOverStatusKey==='draw_5fold'
+       // v1.2.4 round-86 (P0-39): player accepted the draw claim.
+       ||_gameOverStatusKey==='draw_agreement'){
       return '1/2-1/2';
     }
   }
@@ -1194,6 +1196,8 @@ function _buildTerminationTag(){
   //   is the most descriptive for FIDE 5.2.2 (insufficient material / impossible
   //   mate). Other draw types use their FIDE rule name.
   if(_gameOverStatusKey==='draw_insufficient')return '[Termination "Dead position"]';
+  // v1.2.4 round-86 (P0-39): draw by agreement (player accepted the claim).
+  if(_gameOverStatusKey==='draw_agreement')return '[Termination "Agreement"]';
   if(_gameOverStatusKey==='draw_stalemate')return '[Termination "Stalemate"]';
   if(_gameOverStatusKey==='draw_50move')return '[Termination "50-move rule"]';
   if(_gameOverStatusKey==='draw_75move')return '[Termination "75-move rule"]';
@@ -1494,19 +1498,11 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
     //   — both null and undefined are falsy, so behavior is identical).
     let variations;
     if((showVariations||forceIncludeVariations)&&mr.variations&&mr.variations.length>0){
-      variations=mr.variations.filter(v=>v.san&&v.group!=='analysis'&&v.group!=='ponder').map(v=>{
-        const vmn=(v.varMoveNum!=null)?v.varMoveNum:_moveNum;
-        // v1.2.3 round-37 (SonarCloud S6644): the inner ternary
-        //   `color==='white'?false:true` is `color!=='white'`. The outer
-        //   ternary is a nullish-coalescing fallback (NOT S6644 — the
-        //   branches return different values), so it stays.
-        const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:(color!=='white');
-        // v1.0.4 Rev29 FIX: was `v.prefixEllipsisNum||vmn` — but if prefixEllipsisNum
-        // is 0 (legitimate, though rare — move "0..." shouldn't normally occur, but
-        // defensive), `||` would fall back to vmn. Use explicit null check instead.
-        const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
-        return {san:prefix+_formatSANAsRAV(v.san,vmn,fiw)};
-      });
+      // v1.2.4 round-86 (work package B): de-duplication moved to the output
+      //   boundary. The vmn / fiw fallbacks below are copied VERBATIM from the
+      //   previous inline code (do not re-derive them here).
+      variations=_normalizedVariations(mr,{vmnFallback:_moveNum,fiwFallback:(color!=='white')})
+        .map(o=>({san:o.san}));
       if(variations.length===0)variations=undefined;
     }
     halfMoves.push({
@@ -2100,6 +2096,65 @@ function _formatVariation(variation, moveNum, isAfterWhiteMove, state){
  * @param {boolean} firstMoveIsWhite - True if the first SAN move is white's
  * @returns {string} PGN RAV formatted text (e.g., "1...e5 2.Nf3 Nc6")
  */
+/**
+ * v1.2.4 round-86 (work package B): the SINGLE normalisation + de-duplication
+ * point for PGN variations.
+ *
+ * Why this exists: four different writers push into `mr.variations`
+ *   W1  _checkPVDivergenceSANs   (ai-bridge.js)  group='multipv'  key: san
+ *   W2  _attachDivergentPV        (ai-bridge.js)  group='multipv'  key: group+san
+ *   W3  importPGN relocation      (tablebase.js)  group='pgn'     key: (none)
+ *   W4  importPGN sweep            (tablebase.js)  (post-pass)    key: group+san
+ * while BOTH consumers -- the PGN exporter (pgn-standard.js composePGN) and
+ * the on-screen renderer (_formatVariationGroups) -- emit one RAV per array
+ * entry with no filtering of their own.  With three different producer keys,
+ * the SAME route could reach the PGN twice: W2's guard demanded
+ * `group==='multipv'`, so a `group:'pgn'` entry holding the same SAN did not
+ * stop it.  Reachable through the ordinary product flow (save the game to the
+ * PGN cache -> reload it -> keep playing -> the engine re-derives the same
+ * route).
+ *
+ * The invariant is therefore expressed at the OUTPUT boundary: for a given
+ * move record, the emitted RAV sequence contains no two equivalent routes.
+ * The producer-side guards are an optimisation (they avoid useless writes),
+ * not the guarantee.
+ *
+ * The key is the FINAL RAV TEXT (including the "N..." prefix and move
+ * numbers) -- i.e. exactly what the reader sees -- so that an entry imported
+ * as `group:'pgn'` and one derived by the engine as `group:'multipv'` collapse
+ * into one when they denote the same line.
+ *
+ * @param {Object|Array} mrOrVars  a move record, or the bare variations array
+ *                                  (the display path passes an array).
+ * @param {Object} ctx  {vmnFallback:number, fiwFallback:boolean}
+ *   The two fallbacks MUST be copied verbatim from the call site's existing
+ *   expressions -- this function deliberately performs no "owner is white ->
+ *   invert" inference of its own.
+ * @returns {Array<{san:string, src:Object}>} first occurrence kept, duplicates
+ *   dropped.
+ */
+function _normalizedVariations(mrOrVars, ctx){
+  const vars=Array.isArray(mrOrVars)?mrOrVars:((mrOrVars&&mrOrVars.variations)||[]);
+  const out=[],seen=new Set();
+  const vmnFallback=ctx.vmnFallback, fiwFallback=ctx.fiwFallback;
+  for(const v of vars){
+    if(!v||!v.san)continue;
+    if(v.group==='analysis'||v.group==='ponder')continue;
+    const vmn=(v.varMoveNum!=null)?v.varMoveNum:vmnFallback;
+    const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:fiwFallback;
+    // Prefix rule identical to the export path: null check, NOT `||` -- a
+    // legitimate 0 must not fall back to vmn.
+    const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
+    const rav=prefix+_formatSANAsRAV(v.san,vmn,fiw);
+    if(!rav)continue;
+    const key=rav.replace(/\s+/g,' ').trim();
+    if(seen.has(key))continue;
+    seen.add(key);
+    out.push({san:rav,src:v});
+  }
+  return out;
+}
+
 function _formatSANAsRAV(sanString, moveNum, firstMoveIsWhite){
   if(!sanString)return '';
   const moves=sanString.trim().split(/\s+/);
@@ -2147,42 +2202,32 @@ function _formatSANAsRAV(sanString, moveNum, firstMoveIsWhite){
  */
 function _formatVariationGroups(variations, moveNum, isAfterWhiteMove){
   if(!variations||!variations.length)return '';
-  // Collect all displayable variations in their original array order.
-  const displayLines=[];
-  for(const v of variations){
-    // Skip analysis and ponder groups entirely
-    if(v.group==='analysis'||v.group==='ponder')continue;
-    if(!v.san)continue;
-    displayLines.push({
-      san:v.san,
-      varMoveNum:v.varMoveNum,
-      firstMoveIsWhite:v.firstMoveIsWhite,
-      prefixEllipsis:!!v.prefixEllipsis,
-      prefixEllipsisNum:v.prefixEllipsisNum||0
-    });
-  }
-  if(!displayLines.length)return '';
   // Fallback: if varMoveNum is not stored on the variation, compute it from the
   // global isAfterWhiteMove (backward compatibility with existing move records).
   const defaultVarMoveNum = isAfterWhiteMove ? moveNum : moveNum + 1;
-  function getVarMoveNum(v){ return (v.varMoveNum!=null) ? v.varMoveNum : defaultVarMoveNum; }
-  // Fallback firstMoveIsWhite for legacy records
-  function getFirstMoveIsWhite(v){ return (v.firstMoveIsWhite!=null) ? v.firstMoveIsWhite : !isAfterWhiteMove; }
+  // v1.2.4 round-86 (work package B): the display path now goes through the
+  //   SAME normalisation + de-duplication function as the PGN export path, so
+  //   the 🌿 lines and the exported RAVs can no longer diverge (previously the
+  //   two paths formatted the prefix and the side independently).
+  //   The two fallbacks are copied VERBATIM from the pre-round-86 code:
+  //     vmn  -> defaultVarMoveNum
+  //     fiw  -> !isAfterWhiteMove
+  //   (NOTE: the parameter is named isAfterWhiteMove but callers pass
+  //    `i%2===0`, i.e. "owner is white" -- a pre-existing naming drift that is
+  //    deliberately NOT changed here, so that the rendered output is
+  //    byte-identical to before.)
+  const norm=_normalizedVariations(variations,{
+    vmnFallback:defaultVarMoveNum,
+    fiwFallback:!isAfterWhiteMove
+  });
+  if(!norm.length)return '';
   let h='';
   // Render ALL lines with unified 🌿 format, using SEQUENTIAL line numbers
   // (1, 2, 3, ...) based on array position. This guarantees unique labels.
-  for(let i=0;i<displayLines.length;i++){
-    const line=displayLines[i];
+  for(let i=0;i<norm.length;i++){
+    const line=norm[i];
     const lineNum=i+1;
-    const rav=_formatSANAsRAV(line.san, getVarMoveNum(line), getFirstMoveIsWhite(line));
-    if(rav){
-      // v1.0.2: If prefixEllipsis is set (Type B variation after Black's move),
-      // prepend "N..." before the RAV text to indicate the branch point.
-      // N is the owning move's number (prefixEllipsisNum), and the variation
-      // content starts at N+1 for White's move.
-      const prefix = line.prefixEllipsis ? (line.prefixEllipsisNum+'... ') : '';
-      h+='<div class="mvar"><span style="color:#7eb8da;font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(prefix+rav)+'</span></div>';
-    }
+    h+='<div class="mvar"><span style="color:#7eb8da;font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(line.san)+'</span></div>';
   }
   return h;
 }
@@ -3271,7 +3316,17 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
   // FIX: Use cached _cachedMultiPV instead of calling getEngineSettings() on every progress tick.
   // The JNI call + JSON.parse was causing significant overhead at 10-50 ticks/second.
   if(_cachedMultiPV>1){
-    const primaryLine={index:1,depth:depth,scoreCp:scoreCp,scoreMate:scoreMate,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,pv:''};
+    // v1.2.4 round-86 (P0-16): the primary line's PV was hard-coded to '',
+    //   so the hint bar showed only the SCORE of the best move and never the
+    //   move itself, while lines 2..N showed both. _multiPVResult[0].pv
+    //   already carries the primary PV.
+    //   DISPLAY-ONLY: this PV is NOT fed into the divergence tracker
+    //   (_pendingEnginePVs), so it can never be written into the PGN as a
+    //   variation. The PGN's variation set remains owned by
+    //   _registerEnginePVForDivergence -> _checkPVDivergence ->
+    //   _attachDivergentPV, which records only from the divergence point.
+    const _pv1=(_multiPVResult&&_multiPVResult[0]&&_multiPVResult[0].pv)||'';
+    const primaryLine={index:1,depth:depth,scoreCp:scoreCp,scoreMate:scoreMate,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,pv:_pv1};
     let found=false;
     for(let i=0;i<_multiPVLines.length;i++){
       if(_multiPVLines[i].index===1){_multiPVLines[i]=primaryLine;found=true;break;}
@@ -4755,9 +4810,15 @@ function _attachDivergentPV(divergeAtIdx,pvRemainder,pending){
   // Attach to the move record. If the record already has variations, append.
   if(!mr.variations)mr.variations=[];
   // Avoid duplicates — check if an identical engine variation already exists.
+  // v1.2.4 round-86 (work package B): the group requirement is dropped.
+  //   `group` is a provenance marker, not part of the line's identity: a
+  //   route imported as 'pgn' and the same route derived by the engine as
+  //   'multipv' denote the SAME alternative line and must not both be
+  //   emitted. The authoritative de-duplication is at the output boundary
+  //   (_normalizedVariations); this producer-side guard is an optimisation.
   let exists=false;
   for(const v of mr.variations){
-    if(v.group==='multipv'&&v.san===varEntry.san){exists=true;break;}
+    if(v.san===varEntry.san){exists=true;break;}
   }
   if(!exists){
     mr.variations.push(varEntry);
@@ -5195,6 +5256,15 @@ function requestEngineEval(){
       //   search is never cut at 30s of elapsed time). No auto-retry in
       //   normal mode (the post-move eval re-fires on the next state change).
       _armEvalSafetyTimer(false);
+    }else{
+      // v1.2.4 round-86 (P0-25): the dispatch was SKIPPED (engine not ready
+      //   or bridge method missing), yet _resetEvalState() had already
+      //   latched _evalLoading=true. The flag then never cleared: the eval
+      //   display showed "analyzing" forever AND the 120s engine heartbeat
+      //   (ui.js: the heartbeat condition includes `&&!_evalLoading`) was
+      //   disabled -- so a wedged engine could never be restarted.
+      _evalLoading=false;_sfEvalReady=false;
+      _updateEvalDisplay();
     }
   }
 }

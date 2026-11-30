@@ -601,11 +601,11 @@ details summary:hover { color: var(--accent2); }
     <p>The app adopts a <strong>multi-module layered architecture</strong>. Source code is located in the <code>assets/chess.src/</code> directory and merged into a single <code>chess.html</code> file via the build script <code>build-chess.py</code>, loaded and run by Android WebView:</p>
     <div class="module-diagram">┌─────────────────────────────────────────────────────────┐
 │  MainActivity.java  (Android Host)                        │
-│  ├─ ChessWebView  ← loads chess.html                      │
+│  ├─ ChessWebViewClient  ← loads chess.html                │
 │  ├─ StatsActivity   ← loads stats.html (statistics page)  │
 │  ├─ StockfishNative.java  (UCI engine mgmt + PGN cache)   │
 │  │   ├─ Process start/stop, UCI comms, engine switch      │
-│  │   ├─ engine_jni.cpp  (chmod / renice)                  │
+│  │   ├─ engine_jni.cpp  (chmod only; renice removed)      │
 │  │   ├─ PGN Cache: listPGNCaches / savePGNCache /         │
 │  │   │             getPGNCache / deletePGNCaches           │
 │  │   ├─ Persistent Store: persistentGet / persistentSet   │
@@ -649,7 +649,8 @@ details summary:hover { color: var(--accent2); }
 │  │   ├─ Review eval cache _reviewEvalCache (LRU 2000 cap)  │
 │  │   ├─ Engine heartbeat, crash recovery                  │
 │  │   ├─ _sanitizeFenForEngine() FEN sanitize [v1.0.6 NEW] │
-│  │   └─ _aiOpponentNameWithLevel() SL mode display [v1.0.6]│
+│  │   ├─ _aiOpponentNameWithLevel() SL mode display [v1.0.6]│
+│  │   └─ variation de-dup _normalizedVariations() [r86]     │
 │  ├─ tablebase.js    (Syzygy endgame tablebase query)      │
 │  ├─ eco-data.js     (ECO opening library data)            │
 │  ├─ ui-gameflow.js  (game start + clock subsystem)        │
@@ -681,7 +682,8 @@ details summary:hover { color: var(--accent2); }
 │      │   └─ castle-ring golden dashed ring marker         │
 │      ├─ _updateSingleSq() castling-rook marker sync [v1.0.7 FIX]│
 │      ├─ Scroll position preservation [v1.0.6 NEW]         │
-│      └─ Touch/click/swipe event handling                  │
+│      ├─ Touch/click/swipe event handling                  │
+│      └─ draw-claim dialog [round-86]                      │
 │                                                             │
 │  v1.2.3 round-17: ui.js split into 3 modules (8,475 → 6,761 lines, -20%) │
 │  ui-gameflow.js + ui-interactions.js extracted from ui.js; pure function  │
@@ -741,7 +743,7 @@ $ python3 build-chess.py
   <h3>GPL v3 Files (DroidFish-derived)</h3>
   <ul class="feature-list">
     <li>13 Java files (round-85, PR #64: AtomicFileStore.java added to match NOTICE): <code>AtomicFileStore.java</code> (round-85), <code>EngineConfigHelper.java</code>, <code>EngineHealthMonitor.java</code>, <code>EngineProcessManager.java</code>, <code>EngineSettingsHelper.java</code>, <code>FileIoHelper.java</code>, <code>HapticManager.java</code>, <code>JsBridgeGateway.java</code>, <code>PermissionHelper.java</code>, <code>PgnCacheManager.java</code>, <code>SafPickerHelper.java</code>, <code>StatsActivity.java</code>, <code>StockfishNative.java</code> — engine management and platform-bridge logic</li>
-    <li><code>engine_jni.cpp</code> — Native chmod/renice from DroidFish</li>
+    <li><code>engine_jni.cpp</code> — Native <code>chmod</code> from DroidFish (the orphan <code>renice</code> implementation was deleted in v1.2.3 round-48; the file now exports <code>nativeChmod</code> only)</li>
     <li><code>game-logic.js</code> — PGN disambiguation and SAN notation</li>
     <li><code>ai-bridge.js</code> — Engine communication patterns</li>
     <li><code>ui.js</code>, <code>ui-gameflow.js</code>, <code>ui-interactions.js</code> — UI layout and interaction patterns</li>
@@ -1275,6 +1277,14 @@ function _getSqBg(rr,cc,cm,isL,lastMove){
   </div>
 
   <div class="impl-section">
+  <h4>Draw-Claim Modal (new in round-86)</h4>
+  <p>FIDE 9.2 (threefold repetition) and 9.3 (the fifty-move rule) are <strong>claimable</strong> rules — the game ends only when the player claims the draw and the opponent accepts. When a condition is met, the app shows a modal dialog with two buttons:</p>
+  <ul>
+    <li><strong>Claim Draw</strong>: the game ends, the result reads "🤝 Draw by Agreement", and the exported PGN carries <code>[Termination]</code> = <code>Agreement</code> and <code>[Result]</code> = <code>1/2-1/2</code>.</li>
+    <li><strong>Continue Playing</strong>: the game continues; the prompt is <strong>not raised again for that position</strong> (a different position may prompt again).</li>
+  </ul>
+  <p>While the prompt is up, <strong>both clocks are frozen and the AI does not move</strong>. The <strong>Android back button behaves as "Continue Playing"</strong> — it must never silently accept a draw. A <strong>dead position ends the game immediately</strong> (FIDE 5.2.2) and is exported with <code>[Termination]</code> = <code>Dead position</code>.</p>
+
     <h4>Implementation Details: Making Moves &amp; Setup</h4>
     <p><code>sqClick()</code> in <code>ui.js</code> handles board tap events, dispatching to different logic depending on the current mode (move/setup). In move mode, it calls <code>legalMoves()</code> from <code>game-logic.js</code> to generate the legal-move set; once the target square is tapped, <code>makeMvInPlace()</code> is called to execute the move. In Chess960 mode, <code>chess960.js</code>'s <code>isChess960CastlingLegal()</code> / <code>chess960CastlingRookMove()</code> / <code>findCastlingRooks()</code> hook into the <code>gameVariant==='chess960'</code> branches of <code>pseudoMoves</code>, <code>makeMv</code>, and <code>makeMvInPlace</code>.</p>
     <p>In setup mode, <code>setupClick()</code> places a piece on the target square according to <code>setupPiece</code> and <code>setupColor</code>; when placing a King, the existing same-color King is automatically removed. On exiting setup mode, <code>validateSetupPosition()</code> validates the position legality.</p>
@@ -1589,6 +1599,10 @@ function exportEngineSettings(){
   <p>Variation tag color <span class="color-swatch" style="background:#7eb8da"></span> <code>#7eb8da</code>. Variations are numbered by display order as Line 1, Line 2, Line 3… (no longer distinguishing main/alternate, ensuring unique labels).</p>
 
   <div class="impl-section">
+  <h4>MultiPV Primary Line Shows the Move (new in round-86)</h4>
+  <p>With MultiPV analysis enabled, the hint bar's <strong>primary</strong> line used to show only the evaluation score and never the move, while lines 2..N showed both. From round-86 the primary line also carries the engine's recommended <strong>move</strong>.</p>
+  <p>The change is <strong>display-only</strong>: the primary PV never enters the PGN variation pipeline, so the set of variations in an exported game is exactly the same as before.</p>
+
     <h4>Implementation Details: Variation Recording &amp; Display</h4>
     <p>The engine returns multiple <code>info</code> lines via the MultiPV mechanism; <code>onMultiPVResult()</code> in <code>ai-bridge.js</code> parses each result into variation text and stores it in the move record's <code>variations</code> array. When <code>ui.js</code> renders the move list with <code>showVariations=true</code>, it calls <code>_formatVariationGroups()</code> to add 🌿 variation rows below each move. Variation row numbers are assigned by array order (1, 2, 3…) for uniqueness.</p>
     <p>v1.0.2 fixes the PGN variation "incomplete fragment" issue: when the variation continuation loop encounters the first unparseable token, it now <code>continue</code>s (skipping only that token and continuing to parse subsequent moves) instead of <code>break</code>ing; each token uniformly applies <code>moveAlg</code> tolerant matching. When the main PV in MultiPV variation extraction does not start with bestmove, it no longer fakes a "main line" — instead it is included as an independent alternate row in the MultiPV iteration.</p>
@@ -2508,6 +2522,12 @@ const SEVEN_TAG_ROSTER = [
   </ul>
 
   <div class="impl-section">
+  <h4>Import Notices (new in round-86)</h4>
+  <ul>
+    <li><strong>Multi-game PGN</strong>: only a single game is supported, so importing a multi-game file keeps the first game and now <strong>says so in a toast</strong> (previously the other games were dropped silently).</li>
+    <li><strong>Oversized file</strong>: exceeding the character cap (10 MB) or the line cap (200,000 lines) now <strong>reports the truncation</strong>; previously the truncation marker was injected as a comment into the PGN payload, polluting the imported game record and being re-exported with it.</li>
+  </ul>
+
     <h4>Implementation Details: Tolerant Parsing</h4>
     <p>PGN parser (tolerant mode):</p>
     <ul class="feature-list">
@@ -2726,6 +2746,10 @@ Navigation button behavior (v1.1.1 Phase 60):
   </ul>
 
   <div class="impl-section">
+  <h4>Nested Variations Flattened to Parallel (new in round-86)</h4>
+  <p>The statistics page's variation renderer handled <strong>top-level variations only</strong>: with a nested PGN the inner parentheses were displayed as literal text, and the inner variation's moves were merged into the outer variation's move list — so <strong>clicking a variation move computed the statistics of a different position</strong>.</p>
+  <p>From round-86 the nested variations are restored to parallel ones per PGN §8.2.5 ("unplaying the move immediately prior"), matching what the main app's importer already does. <strong>Non-nested PGNs render byte-identically.</strong></p>
+
     <h4>Implementation Details: Stats Page Architecture</h4>
     <p>The statistics page launches a new <code>StatsActivity</code> via <code>openStatsPage()</code>, passing the main app's already-parsed authoritative move records (<code>from/to/piece/captured/promotion/notation</code>). The stats page replays these moves directly via <code>parseFromMoveRecords()</code> (using <code>executeMove()</code> to correctly advance state), completely bypassing the simplified SAN parser. For paste/import PGN scenarios (no move records), it falls back to the simplified parser.</p>
     <p>v1.0.4 Rev34 fixes Chess960 compatibility: <code>applySANMove()</code> no longer hardcodes King start column 4 (e1), instead scanning the back rank for the King's actual column. <code>executeMove()</code> no longer always takes the rook from column 7 (h1) or column 0 (a1), instead scanning for the nearest rook in the castling direction.</p>
@@ -2869,6 +2893,20 @@ function moveRookForCastling(state, kingFrom, kingTo) {
     <strong style="color:#e74c3c">⚠️ Version-number convention:</strong> During the development stage, the version number used was: <b>v18.x.x</b>. For future versions, once the version number exceeds <b>v17.x.x</b>, <span style="color:red; font-weight:bold;">v18.x.x should be skipped</span> and the next version should be <b>v19.x.x</b>.
   </div>
 
+
+        <h3 style="color:#d4a017">v1.2.4 round-86 (draw-claim modal + variation de-duplication + CI gate closure, 2026.11.30)</h3>
+        <div class="changelog-content">
+          <p><strong>Version unchanged</strong>: versionCode 10204 / versionName "1.2.4" (round 86 is a same-version refinement — the project's version-locking rule forbids a bump without a new requirement).</p>
+          <p><strong>1. Draw-claim modal (NEW UI — FIDE 9.2 / 9.3)</strong>: threefold repetition and the fifty-move rule used to be applied <strong>automatically</strong>, but FIDE makes both <strong>claimable</strong> — the game may only end when the player claims it and the opponent accepts. Now: when a condition is met a modal is shown with two buttons, "Claim Draw" and "Continue Playing" (Chinese and English). The <strong>Android back button behaves as "Continue Playing"</strong> — it must never silently accept a draw. While the prompt is up both clocks are frozen and the AI does not move; declining suppresses a repeat prompt for that position (a later position may prompt again). Accepting ends the game as "🤝 Draw by Agreement", with PGN <code>[Termination]</code> = <code>Agreement</code> and <code>[Result]</code> = <code>1/2-1/2</code>. The <strong>dead-position ordering was corrected as well</strong>: FIDE 5.2.2 ends the game immediately on a dead position, but the dead-position test used to run AFTER the move-counter rules, so a K-vs-K position reached at 100 half-moves was reported as "50-move draw" and exported with the wrong <code>[Termination]</code>.</p>
+          <p><strong>2. Eval display and variations</strong>: (i) the MultiPV <strong>primary</strong> line showed only its <strong>score</strong> and never the move, while lines 2..N showed both; the primary line now carries the engine's PV as well. The change is <strong>display-only</strong>: that PV never enters the PGN variation pipeline, so the exported variation set is unaffected. (ii) Variation de-duplication was moved to the serialization boundary: four variation writers used three different keys (SAN only / group+SAN / none) while both the PGN exporter and the on-screen renderer emitted one RAV per array entry, so the same route could be written twice — reachable through the ordinary flow "save to the PGN cache → reload it → keep playing", after which the engine re-derives the same route. The exporter and the renderer now share one normalisation function whose key is the <strong>final RAV text</strong>.</p>
+          <p><strong>3. PGN import</strong>: (i) importing a <strong>multi-game</strong> PGN used to silently keep only the first game; the user is now told explicitly. (ii) the line cap rose from 5,000 to 200,000 (consistent with the 10 MB character cap — the character cap was always the real memory bound, the old line cap only caused silent data loss), and truncation is now <strong>reported</strong> instead of injecting a "file truncated" comment into the PGN payload.</p>
+          <p><strong>4. Statistics page</strong>: the statistics page's variation renderer handled <strong>top-level RAVs only</strong> — in a nested PGN the inner parentheses were rendered as literal text, and the inner variation's moves were merged into the outer variation's move list, so <strong>clicking a variation move computed the statistics of a different position</strong>. Nested RAVs are now restored to parallel RAVs per PGN §8.2.5 ("unplaying the move immediately prior") — the main app's importer already unrolled them; the statistics page did not. Non-nested PGNs render <strong>byte-identically</strong>.</p>
+          <p><strong>5. Clock and cache</strong>: (i) the timed-game dispatch sent the engine the clock value that is only <strong>committed on a move</strong>, so the engine was told the player had more time than they actually had and lost on time in exactly the positions where it had thought longest; the live value is used now. (ii) PGN-cache eviction was "oldest write first" (not the LRU its comment claimed); it is now a <strong>real LRU</strong>: the access time is recorded separately, so the <strong>visible list order is unchanged, the tags-file timestamps are not rewritten, and no file mtime is touched</strong>.</p>
+          <p><strong>6. Engine</strong>: aborting "Analyze All" restored the gameplay options (Contempt 24 / user MultiPV / AnalyseMode off), so the <strong>remaining batch steps carried gameplay bias</strong> — precisely the distortion the batch design exists to prevent; the guard is now symmetric with the bestmove path.</p>
+          <p><strong>7. Engineering gates</strong>: (i) all 59 <code>assert</code>-based gates were converted to explicit <code>raise SystemExit</code> — Python's <code>-O</code> strips <code>assert</code>, and a forged NDK package was previously reported as "full CRC, identity… OK" with exit code 0 under <code>-O</code>. (ii) <strong>The verifier now runs in CI for the first time</strong>: a <code>verifier_gate</code> job was added inside <code>unzip-folder-optimized.yml</code> (<code>needs:</code> is workflow-scoped), which fetches the fixed baseline by exact SHA and exports it with <code>git archive</code> into a clean directory (the v13 gate wants a DIRECTORY, the v11 gate wants the COMMIT SHA — the two semantics differ and cannot share one argument). (iii) Release Notes are now written <strong>only when the body is empty or still carries the auto-generated marker</strong>, and the commit-keyword classification is <strong>word-boundary and case-insensitive</strong> (previously <code>'prefix'.includes('fix')</code> was true, filing "prefix"/"fixture" commits under Bug Fixes). (iv) <code>.github/</code> <strong>stays in the zip channel's protected set</strong>; only four reviewed exact paths are let through. (v) <code>gradlew</code>'s git index mode is back to 100755 (required by the v11/v13 gates).</p>
+          <p><strong>Build and delivery</strong>: <code>chess.html</code> rebuilt deterministically (25,087 LF lines / 1,543,727 bytes; two consecutive builds byte-identical; SHA-256 <code>83f4b3f7…dbb28b67</code>), and the v11/v13 <code>BUNDLE_SHA256</code> pins advanced to it. The Release APK is re-signed with the original release certificate (certificate SHA-256 45bc6d36…05a8d8bc unchanged, so upgrades over v1.2.3 keep working) with v1+v2+v3 signatures; a source ZIP backup without the engine binary is delivered alongside it.</p>
+          <p><strong>Compatibility</strong>: minSdk 23 / targetSdk 35 / arm64-v8a only; HyperOS 3 is a static compatibility check (SDK / ABI / 16 KB page-aligned native libraries / release not debuggable) — no physical-device testing was performed. The new modal and notice are bilingual (Chinese and English).</p>
+        </div>
 
         <h3 style="color:#d4a017">v1.2.4 (version bump + documentation sync, 2026.11.29)</h3>
     <div class="changelog-content">

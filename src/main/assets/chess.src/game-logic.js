@@ -40,6 +40,10 @@
 
 // ===================== i18n SYSTEM =====================
 let _lang='zh';
+// v1.2.4 round-86 (P0-39): the position whose draw claim the player declined
+//   (empty = none). Keyed by position hash so that a LATER, different position
+//   can legitimately raise the prompt again.
+let _drawClaimDeclinedHash='';
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -199,6 +203,15 @@ const _i18n={
 'depth':{zh:'深度',en:'Depth'},
 'nodes':{zh:'节点',en:'Nodes'},
 'eval_label':{zh:'评估',en:'Eval'},
+// v1.2.4 round-86 (P0-39): draw-claim prompt (FIDE 9.2 / 9.3).
+'draw_claim_title':{zh:'可以申领和棋',en:'Draw Claim Available'},
+'draw_claim_msg_50move':{zh:'已达成 50 步规则。你可以申领和棋，或选择继续对局。',en:'The fifty-move rule has been reached. You may claim a draw, or continue playing.'},
+'draw_claim_msg_repetition':{zh:'已出现三次重复局面。你可以申领和棋，或选择继续对局。',en:'Threefold repetition has occurred. You may claim a draw, or continue playing.'},
+'draw_claim_accept':{zh:'接受和棋',en:'Claim Draw'},
+'draw_claim_continue':{zh:'继续对局',en:'Continue Playing'},
+'draw_agreement':{zh:'和棋（协议）',en:'Draw by Agreement'},
+// v1.2.4 round-86 (P0-27): multi-game PGN import notice.
+'pgn_multi_game_notice':{zh:'该 PGN 含多局，仅导入第 1 局',en:'This PGN contains multiple games — only the first was imported'},
 // v1.0.4 Rev35: seldepth label for AI opponent bar (选深 / SelDepth).
 // The eval bar keeps the abbreviated "SD" for compactness.
 'seldepth_label':{zh:'选深',en:'SelDepth'},
@@ -2741,17 +2754,25 @@ if(!hasLegalMoves(s)){
   return inCheck(s.board,s.currentTurn,k)?'checkmate':'draw_stalemate';
 }
 // Step 2: Draw conditions (only relevant when there ARE legal moves)
+// v1.2.4 round-86 (P0-40): FIDE 5.2.2 — a dead position ends the game
+//   IMMEDIATELY, so it must be tested BEFORE the move-counter rules.
+//   Previously isDeadPosition() was tested last, so a K-vs-K position reached
+//   at halfMoveClock>=100 was reported as draw_50move and the exported PGN
+//   carried "[Termination \"50-move rule\"]" instead of "Dead position".
+if(isDeadPosition(s))return'draw_insufficient';
 // FIDE 9.6.2: 75-move rule — mandatory auto-draw
 if(s.halfMoveClock>=150)return'draw_75move';
 // FIDE 9.6.1: Fivefold repetition — mandatory auto-draw
 const repCount=(s.posCount.get(s.hash)||0);
 if(repCount>=5)return'draw_5fold';
-// FIDE 9.3: 50-move rule — claimable (auto in app)
-if(s.halfMoveClock>=100)return'draw_50move';
-// FIDE 9.2: Threefold repetition — claimable (auto in app)
-if(repCount>=3)return'draw_repetition';
-// FIDE 5.2.2: Dead position — no possible checkmate by any series of legal moves
-if(isDeadPosition(s))return'draw_insufficient';
+// v1.2.4 round-86 (P0-39): FIDE 9.2 / 9.3 are CLAIMABLE, not automatic.
+//   The game must not end on its own; the player is asked and may accept the
+//   draw or continue. _applyGameOver() (ui.js) intercepts these two keys and
+//   raises the claim prompt instead of terminating the game.
+//   _drawClaimDeclinedHash records the position the player already declined, so
+//   the prompt is not raised again for the same position.
+if(s.halfMoveClock>=100&&_drawClaimDeclinedHash!==String(s.hash))return'claim_50move';
+if(repCount>=3&&_drawClaimDeclinedHash!==String(s.hash))return'claim_repetition';
 // Position has legal moves and no draw condition: check or ongoing
 const k=s.currentTurn==='white'?s.wk:s.bk;return inCheck(s.board,s.currentTurn,k)?'check':'ongoing'}
 
@@ -3235,8 +3256,17 @@ const _goRequestId=_aiMoveRequestId;
 // This is the correct way to play timed games — the engine will think longer
 // in critical positions and shorter in simple ones, just like a human.
 if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='function'){
-  const wMs=Math.round(gameClocks.white.remainingSec*1000);
-  const bMs=Math.round(gameClocks.black.remainingSec*1000);
+  // v1.2.4 round-86 (P0-12): send the LIVE clock, not the committed one.
+  //   remainingSec is committed only on a move (ui-gameflow.js recordMoveEnd),
+  //   so it froze at the previous position's value — the engine was told the
+  //   player had more time than they actually had, and lost on time in
+  //   exactly the positions where it had thought longest.
+  //   Precedence matches ai-bridge.js:2983-2984 and ui-gameflow.js:528-529:
+  //   live (displayRemainingSec) first, committed (remainingSec) as fallback.
+  const _wRem=(gameClocks.white.displayRemainingSec!=null)?gameClocks.white.displayRemainingSec:gameClocks.white.remainingSec;
+  const _bRem=(gameClocks.black.displayRemainingSec!=null)?gameClocks.black.displayRemainingSec:gameClocks.black.remainingSec;
+  const wMs=Math.round(_wRem*1000);
+  const bMs=Math.round(_bRem*1000);
   const wincMs=(gameClocks.type==='fischer')?Math.round((gameClocks.incrementSec||0)*1000):0;
   const bincMs=(gameClocks.type==='fischer')?Math.round((gameClocks.incrementSec||0)*1000):0;
   try{
@@ -3377,6 +3407,9 @@ function onEngineGoStarted(requestId){
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
+// v1.2.4 round-86 (P0-39): while the draw-claim prompt is up the game is
+//   suspended -- the AI must not move until the player accepts or declines.
+if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
 if(gameState.currentTurn===playerColor)return;
 // Clear any stale safety timer from a previous failed attempt
 if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}

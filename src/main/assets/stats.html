@@ -3588,6 +3588,272 @@ function _updateStatsBoardPieceSize(){
 }
 
 // PGN text section (raw with formatting)
+/**
+ * v1.2.4 round-86 (work package A): flatten nested RAVs into PARALLEL RAVs.
+ *
+ * WHY.  The statistics page renders variations with a TOP-LEVEL-ONLY renderer
+ * (renderPGNText below): it finds the matching ')' of a '(' and treats
+ * everything in between as one flat variation.  Against the real code a
+ * nested PGN produced two visible defects:
+ *   D-1  the inner '(' / ')' were rendered as LITERAL TEXT (they fell through
+ *        to the _escFEN catch-all), and
+ *   D-2  the inner variation's MOVES were pushed into the OUTER variation's
+ *        move list, so clicking a move built the WRONG synthetic sequence
+ *        (selectVariationMove) and the statistics shown for that selection
+ *        belonged to a different position.
+ * The main app already flattens nested RAVs at parse time (tablebase.js
+ * Phase 1 + Phase 2 build a tree and unroll it), but the statistics page has
+ * its own PGN-text pipeline and receives the RAW imported text.
+ *
+ * WHAT.  Per PGN Standard 8.2.5 an RAV denotes "the alternate move sequence
+ * that may be legally played by first unplaying the move that appears
+ * immediately prior to the RAV".  A nested RAV replaces a move INSIDE its
+ * parent variation, so once flattened it becomes a TOP-LEVEL RAV whose
+ * content is
+ *        (parent chain moves, excluding the replaced one) + (its own moves)
+ * anchored at the SAME main-line move as its parent.  Example:
+ *        1. e4 (1. d4 d5 (1... Nf6)) e5
+ *    becomes
+ *        1. e4 (1. d4 d5) (1. d4 Nf6) e5
+ * where the second RAV reads "instead of 1.e4, play 1.d4 1...Nf6" -- the very
+ * line the nested form denoted.
+ *
+ * NOTE on prefixes: a TOP-LEVEL RAV replaces a MAIN-LINE move, so its content
+ * is its own moves only (nothing is replayed).  A NESTED RAV replaces a move
+ * inside its parent, so it must replay the parent's moves that precede the
+ * replaced one.  Confusing the two is what produces "1... e4 c5".
+ *
+ * This is a SEMANTIC TWIN of tablebase.js Phase 1 + Phase 2, not a byte twin
+ * (the two sides produce different artefacts: a PGN text vs. a Map of move
+ * records).  The two are kept honest by verifier/v13/rav-flatten-diff.js,
+ * which asserts that both yield the SAME SET of parallel RAVs on a shared
+ * corpus of samples.
+ *
+ * Invariants:
+ *   I1  the MAIN LINE is preserved byte-for-byte
+ *   I2  flattening is idempotent: flatten(flatten(X)) === flatten(X)
+ *   I3  the semantic content is preserved (rav-flatten-diff.js checks this)
+ *   I4  the number of emitted RAVs equals the number of non-empty variation
+ *       frames in the source (before de-duplication)
+ *   I5  O(n) time and space -- one pass, no re-scanning of sub-ranges
+ */
+function _flattenNestedRavToParallel(text){
+  if(!text||text.indexOf('(')<0)return text;
+  try{
+    // --- split the header block from the movetext -------------------------
+    var hm=/^(\s*(?:\[[^\]\n]*\]\s*)*)([\s\S]*)$/.exec(text);
+    if(!hm)return text;
+    var header=hm[1], body=hm[2];
+    if(body.indexOf('(')<0)return text;
+
+    // --- the trailing termination marker is not a move -------------------
+    var resultMarker='';
+    var rm=/(\s+)(1-0|0-1|1\/2-1\/2|\*)\s*$/.exec(body);
+    if(rm){resultMarker=rm[2];body=body.slice(0,rm.index);}
+
+    // --- starting position (FEN / SetUp) --------------------------------
+    var startFullMove=1, mainStartIsWhite=true;
+    var fm=/\[FEN\s+"([^"]+)"\]/.exec(header);
+    if(fm){
+      var fp=fm[1].trim().split(/\s+/);
+      if(fp.length>=6){
+        mainStartIsWhite=(fp[1]!=='b');
+        var fn=parseInt(fp[5],10);
+        if(!isNaN(fn)&&fn>0)startFullMove=fn;
+      }
+    }
+
+    // --- tokenise (single char-level pass) -------------------------------
+    var toks=[],i=0,n=body.length;
+    while(i<n){
+      var c=body.charAt(i);
+      if(c===' '||c==='\n'||c==='\r'||c==='\t'){i++;continue;}
+      if(c==='('){toks.push({k:'open',t:'(',p:i,e:i+1});i++;continue;}
+      if(c===')'){toks.push({k:'close',t:')',p:i,e:i+1});i++;continue;}
+      if(c==='{'){
+        var e=body.indexOf('}',i);if(e<0)e=n-1;
+        toks.push({k:'comment',t:body.slice(i,e+1),p:i,e:e+1});i=e+1;continue;
+      }
+      if(c==='$'){
+        var j=i+1;while(j<n&&body.charAt(j)>='0'&&body.charAt(j)<='9')j++;
+        toks.push({k:'nag',t:body.slice(i,j),p:i,e:j});i=j;continue;
+      }
+      if(c>='0'&&c<='9'){
+        var k=i;while(k<n&&body.charAt(k)>='0'&&body.charAt(k)<='9')k++;
+        var dots=0;while(k<n&&body.charAt(k)==='.'){dots++;k++;}
+        if(dots>0){toks.push({k:'num',t:body.slice(i,k),p:i,e:k});i=k;continue;}
+        // fall through: digit-led move
+      }
+      var p=i;
+      while(p<n&&/[A-Za-z0-9x=+#\-]/.test(body.charAt(p)))p++;
+      if(p===i){i++;continue;}                 // unknown char: skip, never throw
+      toks.push({k:'move',t:body.slice(i,p),p:i,e:p});i=p;
+    }
+
+    // --- build the variation tree ----------------------------------------
+    // frame: {seq:[tokens], moves:<n>, prefix:[tokens], prefixMoves:<n>,
+    //         anchor:<main-line index>, order, start, end}
+    var root={seq:[],moves:0,prefix:[],prefixMoves:0,anchor:-1,order:0,subs:[]};
+    var stack=[root];
+    var mainMoves=0,order=1;
+    var mainMoveEnd=[];                       // char end of each main-line move
+    for(var t=0;t<toks.length;t++){
+      var tk=toks[t];
+      if(tk.k==='open'){
+        var parent=stack[stack.length-1];
+        // A TOP-LEVEL RAV replaces a MAIN-LINE move -> it replays nothing.
+        // A NESTED RAV replaces a move inside its parent -> it must replay the
+        // parent's moves that precede the replaced one.
+        var newPrefix=[],newPrefixMoves=0;
+        if(parent!==root){
+          var effSeq=parent.prefix.concat(parent.seq);
+          var lastMovePos=-1;
+          for(var z=effSeq.length-1;z>=0;z--){if(effSeq[z].k==='move'){lastMovePos=z;break;}}
+          if(lastMovePos>=0){
+            newPrefix=effSeq.slice(0,lastMovePos);
+            newPrefixMoves=parent.prefixMoves+parent.moves-1;
+          }else{
+            newPrefix=effSeq.slice(0);
+            newPrefixMoves=parent.prefixMoves+parent.moves;
+          }
+        }
+        var anchor=(parent===root)?(mainMoves-1):parent.anchor;
+        var nf={seq:[],moves:0,prefix:newPrefix,prefixMoves:newPrefixMoves,
+                anchor:anchor,order:order++,start:tk.p,end:-1,subs:[]};
+        parent.subs.push(nf);
+        stack.push(nf);
+        continue;
+      }
+      if(tk.k==='close'){
+        var fr=stack[stack.length-1];
+        if(fr!==root)fr.end=tk.e;
+        if(stack.length>1)stack.pop();
+        continue;
+      }
+      if(tk.k==='num')continue;                 // move numbers are recomputed
+      var cur=stack[stack.length-1];
+      cur.seq.push(tk);
+      if(tk.k==='move'){
+        cur.moves++;
+        if(cur===root){mainMoveEnd.push(tk.e);mainMoves++;}
+      }
+    }
+
+    // --- collect the frames in DOCUMENT order ----------------------------
+    var frames=[];
+    (function walk(fr){
+      if(fr!==root&&fr.moves>0)frames.push(fr);
+      (fr.subs||[]).forEach(walk);
+    })(root);
+    frames.sort(function(a,b){return a.order-b.order;});
+    if(!frames.length)return text;
+
+    // --- build the flattened RAV for every frame -------------------------
+    function moveNumOf(idx){
+      var off=mainStartIsWhite?0:1;
+      return startFullMove+Math.floor((idx+off)/2);
+    }
+    function sideOf(idx){return mainStartIsWhite?((idx%2)===0):((idx%2)===1);}
+
+    var ravsByAnchor={},emittedSeen={};
+    for(var f=0;f<frames.length;f++){
+      var fr=frames[f];
+      if(fr.anchor<0)continue;                 // no main-line move to replace
+      var content=fr.prefix.concat(fr.seq);
+      // The RAV replaces the anchor move, so (for well-formed PGN) its FIRST
+      // move has the anchor's side -> the "N." / "N..." prefix.
+      var num=moveNumOf(fr.anchor),white=sideOf(fr.anchor);
+      var parts=[],first=true;
+      for(var c2=0;c2<content.length;c2++){
+        var tk2=content[c2];
+        if(tk2.k!=='move'){parts.push(tk2.t);continue;}
+        if(first){parts.push((white?num+'.':num+'...')+tk2.t);first=false;}
+        else{parts.push(tk2.t);}
+      }
+      var rav='('+parts.join(' ')+')';
+      if(emittedSeen[rav])continue;             // I4 / de-duplication
+      emittedSeen[rav]=1;
+      (ravsByAnchor[fr.anchor]=ravsByAnchor[fr.anchor]||[]).push(rav);
+    }
+    if(!Object.keys(ravsByAnchor).length)return text;
+
+    // --- nothing nested? then the text is already parallel ----------------
+    // Returning it unchanged keeps every NON-nested PGN byte-identical in the
+    // statistics page (no cosmetic churn from a different move-number format).
+    var hasNested=false;
+    for(var hn=0;hn<frames.length;hn++){
+      for(var hp=0;hp<frames.length;hp++){
+        var o=frames[hp];
+        if(o!==frames[hn]&&o.start<frames[hn].start&&o.end>=frames[hn].end){hasNested=true;break;}
+      }
+      if(hasNested)break;
+    }
+    if(!hasNested)return text;
+
+    // --- rebuild the body in ONE pass ------------------------------------
+    // The original top-level RAV blocks are REPLACED, span for span, by the
+    // flattened RAV list of their anchor.  Everything outside those spans --
+    // the main line, its comments, its move numbers, the whitespace -- is
+    // copied verbatim.
+    var topByAnchor={},spanByAnchor={};
+    for(var s2=0;s2<frames.length;s2++){
+      var f2=frames[s2];
+      if(f2.start<0||f2.end<=f2.start)continue;
+      var isTop=true;
+      for(var s3=0;s3<frames.length;s3++){
+        var o3=frames[s3];
+        if(o3!==f2&&o3.start<f2.start&&o3.end>=f2.end){isTop=false;break;}
+      }
+      if(!isTop)continue;
+      var a=f2.anchor;
+      if(a==null||a<0)continue;
+      (topByAnchor[a]=topByAnchor[a]||[]).push(f2);
+      var sp=spanByAnchor[a];
+      if(!sp){spanByAnchor[a]={s:f2.start,e:f2.end};}
+      else{if(f2.start<sp.s)sp.s=f2.start;if(f2.end>sp.e)sp.e=f2.end;}
+    }
+
+    var spans=[];
+    for(var ak in spanByAnchor){
+      if(!Object.prototype.hasOwnProperty.call(spanByAnchor,ak))continue;
+      var sp2=spanByAnchor[ak];
+      var ravs=ravsByAnchor[ak];
+      if(!ravs||!ravs.length)continue;
+      spans.push({s:sp2.s,e:sp2.e,t:ravs.join(' ')});
+    }
+    spans.sort(function(x,y){return x.s-y.s;});
+
+    var out=[],pos=0,si=0;
+    for(var p2=0;p2<n;p2++){
+      if(si<spans.length&&p2===spans[si].s){
+        out.push(spans[si].t);
+        p2=spans[si].e-1;         // skip the original RAV block
+        si++;
+        continue;
+      }
+      out.push(body.charAt(p2));
+    }
+    return header+out.join('')+(resultMarker?(' '+resultMarker):'');
+  }catch(e){return text;}
+}
+
+/**
+ * v1.2.4 round-86 (work package A): the PGN text as the statistics page
+ * should consume it -- nested RAVs flattened into parallel RAVs.
+ * Cached on the source text so repeated render() calls do not re-flatten.
+ */
+let _flatPgnCacheKey=null,_flatPgnCacheText=null;
+function _rawPgnText(){
+  const raw=(_payload&&_payload.pgn)||'';
+  if(!raw)return '';
+  if(_flatPgnCacheKey===raw)return _flatPgnCacheText;
+  let flat=raw;
+  try{ flat=_flattenNestedRavToParallel(raw); }
+  catch(e){ flat=raw; }          // failure strategy: fall back to the original
+  _flatPgnCacheKey=raw; _flatPgnCacheText=flat;
+  return flat;
+}
+
 function renderPGNText(parsed,evalData,comments){
   if(!parsed)return '<div class="loading">'+T('no_data')+'</div>';
   let h='<div class="section"><h2>'+T('pgn_text')+'</h2><div class="pgn-display">';
@@ -3596,7 +3862,15 @@ function renderPGNText(parsed,evalData,comments){
   // Replace piece letters with symbols (♔♚♕♛♖♜♗♝♘♞) and prepend ♙/♟ for pawn moves.
   // Comments are displayed as-is (原文) with dark-blue italic styling.
   h+='<div style="margin-top:0;white-space:pre-wrap;word-break:break-word">';
-  let rawPGN=_payload.pgn||'';
+  // v1.2.4 round-86 (work package A): the RAW imported text may contain NESTED
+  //   RAVs. The variation renderer below is top-level-only, so nested RAVs are
+  //   flattened into parallel RAVs first (semantically identical, per PGN
+  //   Standard 8.2.5) -- see _flattenNestedRavToParallel for the full rationale.
+  //   The other _payload.pgn read sites (extractMoveTimes, _slicePGNAtMove,
+  //   _exportFullHTML) deliberately keep the ORIGINAL text: flattening copies
+  //   the parent chain's moves and their comments, which would double-count
+  //   [%clk] timings and [%csl]/[%cal] annotations.
+  let rawPGN=_rawPgnText();
   // v1.0.3: Extract [FEN "..."] header for display BEFORE moves.
   // The FEN is shown in a smaller font, selectable (clicking shows stats
   // for the initial position with 0 moves), followed by a blank line.

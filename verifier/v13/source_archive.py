@@ -45,7 +45,7 @@ from archive_scan import ArchiveLimits, Budget, safe_member_name, scan_archive
 #   (v1.2.4 round-83 pin: "Regalia-v1.2.4-round83/").
 # v1.2.4 round-85: delivery prefix follows the current round
 #   (v1.2.4 round-84 pin: "Regalia-v1.2.4-round84/").
-PREFIX = "Regalia-v1.2.4-round85/"
+PREFIX = "Regalia-v1.2.4-round86/"
 ENGINE_SHA256 = "ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8"
 KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522ccc"
 # v1.2.4 round-83: bundle pin follows the version-bumped chess.html
@@ -62,7 +62,11 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   chess.html (review-2 pin: ba568b36ea9cfedb444576ca09ad366253cedb87f626
 # 5f117db87c3cbd402819; the interim round-85 build 041acb74… and the round-84
 #   build 7263c6a1… remain documented in PATCH-NOTES.md / BUILDING.md).
-BUNDLE_SHA256 = "46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a"
+# v1.2.4 round-86: bundle pin follows the round-86 rebuilt chess.html
+#   (round-85 review-3 pin: 46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a; the interim round-85 build
+#   041acb74… and the round-84 build 7263c6a1… remain documented in
+#   PATCH-NOTES.md / BUILDING.md).
+BUNDLE_SHA256 = "83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

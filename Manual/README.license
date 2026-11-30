@@ -1,3 +1,18 @@
+v1.2.4 round-86 (2026.11.30): manuals refreshed against the round-86 source tree.
+  - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
+  - Regalia-v1.2.4-manual-{zh,en}.html (AGPL v3): round-86 entry added at the
+    TOP of Appendix A (newest-first ordering re-verified: 0 inversions in
+    both languages); the new FIDE draw-claim modal, the MultiPV primary-line
+    move and the multi-game PGN import notice documented in both zh and en;
+    the 13 wireframes re-checked against the round-86 source (toolbar
+    difficulty badges 1-6 / SL<n> / gear, the five-button quick toolbar and
+    its setup/review visibility rules, the D<n> SD<n> eval format, the
+    three-row AI opponent bar, the resign button's placement and
+    visibility condition — all confirmed unchanged, so no wireframe was
+    redrawn).
+  - Regalia-v1.2.3-manual-{zh,en}.html: historical versions, unchanged
+    (append-only).
+
 v1.2.4 (2026.11.29): manuals renamed to v1.2.4 and refreshed for the current app.
   - Version: versionCode=10204, versionName="1.2.4" (bumped from 10203/1.2.3).
   - Regalia-v1.2.3-manual-zh.html / -en.html -> Regalia-v1.2.4-manual-zh.html /

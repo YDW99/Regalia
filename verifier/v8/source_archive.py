@@ -133,7 +133,12 @@ def verify(root: Path, archive_path: Path) -> None:
         if missing:
             raise AssertionError(f"missing required source entries: {missing}")
         protected = archive.read(PREFIX + "LICENSE&NOTICE.zip")
-        if len(protected) != 56011 or protected != (root / "LICENSE&NOTICE.zip").read_bytes():
+        # v1.2.4 round-86: the protected license archive advanced to 56193 B
+        #   (the bundled NOTICE is now synchronized with the repository-root
+        #   NOTICE, which had gained the AtomicFileStore.java attribution
+        #   paragraph); the previous constant was 56011 B. Byte-identity
+        #   against the repository-root archive remains the primary invariant.
+        if len(protected) != 56193 or protected != (root / "LICENSE&NOTICE.zip").read_bytes():
             raise AssertionError("protected LICENSE&NOTICE.zip changed")
         if hashlib.sha256(archive.read(PREFIX + "src/main/assets/chess.html")).hexdigest() != BUNDLE_SHA256:
             raise AssertionError("source bundle hash mismatch")
@@ -165,7 +170,7 @@ def verify(root: Path, archive_path: Path) -> None:
             )
     print(f"source_entries={len(names)} crc_ok=true duplicate_entries=0")
     print(f"source_uncompressed_bytes={total}")
-    print("protected_license_archive_bytes=56011 byte_identical=true")
+    print("protected_license_archive_bytes=56193 byte_identical=true")
     print("engine_hash_matches=0 keystore_hash_matches=0 elf_entries=0")
     print(f"source_zip_bytes={archive_path.stat().st_size}")
     print(f"source_zip_sha256={sha256_file(archive_path)}")

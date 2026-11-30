@@ -359,6 +359,18 @@ def main() -> None:
         "verifier/runs/round70-audit.md", "build-chess.py", "src/main/README.license",
         "src/main/java/com/Regalia/AtomicFileStore.java", "src/main/java/com/Regalia/PgnCacheManager.java",
         "src/main/java/com/Regalia/ChessApp.java", "src/main/java/com/Regalia/EngineSettingsHelper.java",
+        # v1.2.4 round-86: the verifier's OWN ledger joins the allowed
+        #   boundary (it gained the round-86 entry recording the BUNDLE pin
+        #   advance and the assert->SystemExit hardening), and the CI workflow
+        #   gains the in-workflow verifier_gate job that closes the "verifier
+        #   never runs in CI" hole.
+        "verifier/README.license", ".github/workflows/android-ci.yml",
+        # v1.2.4 round-86: the release-helper workflow's release-notes body
+        #   guard (N-1) now writes the body only when it is non-empty and
+        #   carries no template marker, and matches the "no release notes"
+        #   phrase on word boundaries, case-insensitively. The workflow joins
+        #   the allowed boundary alongside the unzip workflow it now depends on.
+        ".github/workflows/release-helper.yml",
         "src/main/java/com/Regalia/FileIoHelper.java", "src/main/java/com/Regalia/TlsSecurityHelper.java",
         "PATCH-NOTES.md", "assets/README.license",
         # v1.2.4 round-83: version bump + documentation sync — the reviewed
@@ -430,7 +442,8 @@ def main() -> None:
     tracked = git_paths("ls-files", "-z")
     forbidden_tracked = [p for p in tracked if p.lower().startswith("src/main/jnilibs/") or p.endswith("libstockfish.so") or p.lower().endswith((".jks", ".keystore")) or p in ("keystore-info.txt", "keystore.properties", "local.properties")]
     check("no engine or signing material tracked", not forbidden_tracked)
-    assert checks == 27, checks
+    if not (checks == 27):
+        raise SystemExit("FAIL: " + str(checks))
     print(f"SOURCE-V11-GATE OK ({checks} checks), fixed_base={base}")
 
 

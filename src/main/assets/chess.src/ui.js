@@ -1654,6 +1654,8 @@ if(st==='draw_75move')return T('seventy_five_move_draw');
 if(st==='draw_repetition')return T('threefold_draw');
 if(st==='draw_5fold')return T('fivefold_draw');
 if(st==='draw_insufficient')return T('insufficient_draw');
+// v1.2.4 round-86 (P0-39): player accepted the draw claim (FIDE 5.1.1 by agreement).
+if(st==='draw_agreement')return T('draw_agreement');
 // v1.0.4 Rev27: Resign — display "白方认输" / "White resigns" style.
 // The resigner color is stored in _resignWinnerColor ('white' or 'black'
 // meaning which color WINS). The loser is the opposite.
@@ -1693,6 +1695,18 @@ return null;
 // Helper: apply game-over string and ensure checkmate notation (accepts cached status to avoid redundant gameStatus() call)
 function _applyGameOver(cachedSt){
   const st=cachedSt||gameStatus(gameState);
+  // v1.2.4 round-86 (P0-39): FIDE 9.2 / 9.3 are CLAIMABLE. The game must not
+  //   end on its own — raise the claim prompt instead. The clock is frozen and
+  //   the AI is held while the player decides (see _declineDrawClaim /
+  //   _acceptDrawClaim and the back-press handler in ui-interactions.js).
+  if(st==='claim_50move'||st==='claim_repetition'){
+    if(!showDrawClaimPrompt){
+      showDrawClaimPrompt=true;
+      _drawClaimStatusKey=st;
+      if(typeof _pauseGameClock==='function'){_pauseGameClock();_drawClaimPausedClock=true;}
+    }
+    return;   // <- deliberately does NOT set gameOver
+  }
   const goStr=_gameOverStrFromStatus(st);
   if(goStr){gameOver=goStr;_gameOverStatusKey=st;
     // v1.2.3 P1 (Round 18 i18n-P1-2): Use _gameOverStatusKey instead of
@@ -2262,6 +2276,47 @@ function _renderClassicOpeningsList(h){
  * v1.2.1 round-14 (S3776): Render the Resign confirmation dialog.
  * Extracted from _renderDialogs() to reduce its cognitive complexity.
  */
+/**
+ * v1.2.4 round-86 (P0-39): render the FIDE 9.2 / 9.3 draw-claim prompt.
+ * Mirrors _renderResignConfirmDialog's structure (same .dov / .dlg / .dlg-btns
+ * classes) so the two modals are visually identical. The "Continue Playing"
+ * action is also what the Android back button does.
+ */
+function _renderDrawClaimDialog(h){
+  const _msg=_drawClaimStatusKey==='claim_50move'?T('draw_claim_msg_50move'):T('draw_claim_msg_repetition');
+  h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('draw_claim_title')}" onclick="if(event.target===this){_declineDrawClaim();}"><div class="dlg" style="max-width:380px"><h2>${T('draw_claim_title')}</h2><div class="dlg-sec"><p style="font-size:.9rem;line-height:1.6;color:var(--text)">${_msg}</p></div><div class="dlg-btns"><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_declineDrawClaim()" style="flex:1;justify-content:center">${T('draw_claim_continue')}</button><button type="button" class="btn btn-p" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_acceptDrawClaim()" style="flex:1;justify-content:center">${T('draw_claim_accept')}</button></div></div></div>`;
+  return h;
+}
+
+/**
+ * v1.2.4 round-86 (P0-39): player declined the draw claim — the game continues.
+ * The declined position is remembered by hash so the prompt does not reappear
+ * for the same position; a DIFFERENT position may raise it again (FIDE 9.2/9.3
+ * are still claimable there). The cached status is cleared because
+ * gameStatus() would otherwise keep returning the same claim_* key and the
+ * prompt would reappear immediately.
+ */
+function _declineDrawClaim(){
+  showDrawClaimPrompt=false;
+  _drawClaimDeclinedHash=String(gameState.hash);
+  _cachedStatus=null;_cachedStatusKey='';
+  if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
+  render();
+}
+
+/**
+ * v1.2.4 round-86 (P0-39): player accepted the draw claim — the game ends as a
+ * draw by agreement. The clock is resumed first (so the pause marker is
+ * cleared) and gameOver is set afterwards; _resumeGameClock() skips the
+ * rebase when gameOver is set, so the order matters.
+ */
+function _acceptDrawClaim(){
+  showDrawClaimPrompt=false;
+  if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
+  _applyGameOver('draw_agreement');
+  render();
+}
+
 function _renderResignConfirmDialog(h){
 h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('resign_confirm_title')}" onclick="if(event.target===this){showResignConfirm=false;render()}"><div class="dlg" style="max-width:380px"><h2>${T('resign_confirm_title')}</h2><div class="dlg-sec"><p style="font-size:.9rem;line-height:1.6;color:var(--text)">${T('resign_confirm_msg')}</p></div><div class="dlg-btns"><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showResignConfirm=false;render()" style="flex:1;justify-content:center">${T('resign_no')}</button><button type="button" class="btn btn-p" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showResignConfirm=false;_resignGame();render()" style="flex:1;justify-content:center;background:#c0392b;border-color:#a93226;color:#fff">${T('resign_yes')}</button></div></div></div>`;
 return h;
@@ -2326,6 +2381,9 @@ function _renderDialogs(h){
 if(showNewGameDialog){h=_renderNewGameDialog(h);}
 if(showEngineConfig){h+=renderEngineConfig();}
 if(showResignConfirm){h=_renderResignConfirmDialog(h);}
+// v1.2.4 round-86 (P0-39): draw-claim prompt has the highest priority — it
+// suspends the game, so it must be drawn last (on top).
+if(showDrawClaimPrompt){h=_renderDrawClaimDialog(h);}
 if(showAboutPage){h=_renderAboutDialog(h);}
 if(showImportDialog){h=_renderImportDialog(h);}
 if(pendingPromotion){h=_renderPromotionDialog(h);}
@@ -2806,6 +2864,10 @@ h+='</div>'; // close .review-board
 
 // Rich eval display — reuse formatEval() for consistency with in-game eval bar
 const _re=formatEval();
+// v1.2.4 round-86 (P0-39): draw-claim prompt state.
+let showDrawClaimPrompt=false;   // is the claim prompt visible?
+let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
+let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
 let _rDelta='';
 if(_sfEvalReady&&!_evalLoading&&reviewStep>0){
   const _prevEv=_reviewEvalCache.get(reviewStep-1);
@@ -3375,7 +3437,10 @@ function _renderAIBar(h, oppC){
 // _updateClockDisplay() updates its textContent live (200ms poll) without full re-render.
 const _aiClockColor=oppC;
 const _aiClockId=_aiClockColor==='white'?'clock-white':'clock-black';
-const _aiClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_aiClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_aiClockColor]?gameClocks[_aiClockColor].remainingSec:0)}</span>`:'';
+// v1.2.4 round-86 (P0-4): live clock first (displayRemainingSec), committed as
+//   fallback — matches ui-gameflow.js:528-529 so the bar never shows a stale
+//   value that the 200ms poll would immediately overwrite (visible jump-back).
+const _aiClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_aiClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_aiClockColor]?((gameClocks[_aiClockColor].displayRemainingSec!=null)?gameClocks[_aiClockColor].displayRemainingSec:gameClocks[_aiClockColor].remainingSec):0)}</span>`:'';
 // v1.0.4 Rev36 LAYOUT: AI opponent bar restructured for cleaner multi-line display.
 // Line 1: AI name + level + clock + waiting/thinking indicator (compact status).
 // Line 2: Engine search real-time info (_aiBarInfo / _hintBarInfo) — right-aligned.
@@ -3423,7 +3488,7 @@ function _renderPlayerBar(h){
 // v1.0.4 FIX (this round): render the player's clock display element when timed.
 const _plClockColor=playerColor;
 const _plClockId=_plClockColor==='white'?'clock-white':'clock-black';
-const _plClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_plClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_plClockColor]?gameClocks[_plClockColor].remainingSec:0)}</span>`:'';
+const _plClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_plClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_plClockColor]?((gameClocks[_plClockColor].displayRemainingSec!=null)?gameClocks[_plClockColor].displayRemainingSec:gameClocks[_plClockColor].remainingSec):0)}</span>`:'';
 // v1.0.4 Rev24: Player name display — uses _humanPlayerName (rename feature)
 // if set, otherwise the default "你"/"You". Clicking the name opens a rename
 // prompt. The name is persisted via AndroidBridge.persistentSet and used in

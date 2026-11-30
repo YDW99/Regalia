@@ -1,5 +1,37 @@
 # Privacy Policy — Regalia
 
+## v1.2.4 round-86 changes (2026.11.30)
+
+**No new permissions, no new network endpoints, no new data collection.**
+
+round-86 is a same-version refinement on top of v1.2.4 (versionCode 10204 /
+versionName "1.2.4" unchanged). It changes the following:
+
+- **A new in-game modal** appears when a threefold repetition or the
+  fifty-move rule is reached: the player may "Claim Draw" or "Continue
+  Playing". The claim state is held **in memory only** — it is not written to
+  disk, not shared, and not sent anywhere. Declining a claim is remembered
+  for the current position only (by position hash) and disappears when the
+  game ends.
+- **The engine now receives the live remaining clock** instead of the value
+  committed at the last move. This is a local value passed to the on-device
+  engine process; it is not transmitted over the network and not persisted.
+- **PGN import** now reports a truncated file or a multi-game file to the
+  user. The truncation marker that used to be appended to the PGN payload is
+  gone, so imported games carry no synthetic annotation. The PGN cache
+  eviction now uses a locally stored access time, so **which cached game is
+  evicted first may differ** from previous versions. No cached content
+  leaves the device.
+- **Statistics-page variation rendering** changed: nested variations in an
+  imported PGN are flattened for display. The file on disk is unchanged; the
+  import/export round-trip of a nested PGN is unaffected.
+- **No permission, manifest, or network change.** The eight Manifest
+  permissions are byte-identical to the v1.2.4 baseline. The only network
+  access remains the optional, certificate-pinned Lichess tablebase probe
+  (explicit manual query, plus the automatic AI-level-7 endgame probe for
+  positions of 7 or fewer pieces that are not already cached); a cache hit
+  makes no network request. See "Network Access" below.
+
 ## v1.2.4 changes (2026-11-29)
 
 **No new permissions, no new network endpoints, no new data collection.**

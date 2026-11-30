@@ -1,3 +1,29 @@
+v1.2.4 round-86 (2026.11.30): round-86 code delivery — engine batch guard, PGN import truncation, real-LRU cache eviction.
+  - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
+  - StockfishNative.java (GPL v3): P0-13 — engineStop() now mirrors
+    handleBestMove()'s guard (`if (!_evalDeepBatchActive)`) before calling
+    restoreGameplayOptions(). engineStop() is exactly how a user aborts an
+    analyze-all batch (ui.js _prioritizeReviewStep -> _engineStopHard), and
+    without the guard the remaining batch steps silently inherited the
+    gameplay options (Contempt 24 / user MultiPV / UCI_AnalyseMode false)
+    — the very distortion the batch design exists to prevent.
+  - SafPickerHelper.java (GPL v3): P0-26 — the PGN import line cap rose
+    from 5,000 to 200,000 lines (consistent with the 10 MB character cap at
+    ~50 chars/line). The old cap silently truncated ordinary PGN
+    collections and told the user NOTHING; the character cap was already the
+    real memory bound. The truncation marker is no longer appended to the
+    PGN payload as a comment (it corrupted the imported game record and was
+    re-exported into every saved PGN); the user is now told via a toast.
+  - PgnCacheManager.java (GPL v3): P0-32 — the eviction policy is now a
+    real LRU. The ordering previously used File.lastModified(), which only
+    changes on SAVE, so an entry opened every day but written long ago was
+    evicted before one written recently and never opened. The access time is
+    tracked SEPARATELY in SharedPreferences, so the visible list order
+    (lastModified, descending), the .tags.json mtime and the file identity
+    metadata are all left untouched, and get() never calls
+    setLastModified(). Entries never accessed fall back to their write time.
+  - License classification: unchanged.
+
 v1.2.4 (2026.11.29): version header comments bumped; no code-behavior changes.
   - Version: versionCode=10204, versionName="1.2.4".
   - MainActivity.java (AGPL v3): file-header "Version: v1.2.3" -> v1.2.4;
