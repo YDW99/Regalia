@@ -32,7 +32,7 @@ from source_archive import protected_license_metadata
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_BASE_TREE_SHA256 = "be6778e492a799129fc4c36f603de80f7b69fda23749e6d33456f7f632e6a4c5"
 # A02: LICENSE&NOTICE.zip is MANUALLY maintained and is authoritative. When
-#   the owner updates it, THIS PIN follows the new bytes — never roll the
+#   the owner updates it, THIS PIN follows the new bytes - never roll the
 #   archive back to satisfy a gate. v11/source-gate.py deliberately has no
 #   size/hash lock (bounded scan + CRC only); do not add one there.
 #
@@ -102,6 +102,167 @@ def text(rel: str) -> str:
     return (ROOT / rel).read_text(encoding="utf-8")
 
 
+# ---------------------------------------------------------------------------
+# v1.2.4 round-87 (T-38) + CodeRabbit PR#68 re-review (2026-12-01 01:02,
+#   Major / Functional Correctness, verifier/v13/source-gate.py):
+#   "只规范化警告语句，不要删除整个分支。如果在现有警告后添加
+#    throw new RuntimeException('stop')，这里会将新增语句一起替换成同一个
+#    标记。Line 366 的配置比较因此无法识别这项可执行变更。" => FIX-27.
+#
+# The fallback-version warning is a DIAGNOSTIC: it only prints and cannot
+# change what the build produces, so its WORDING may be updated freely.
+# But an executable statement added to the same block must NOT be swallowed:
+# check 12 has to keep seeing it. FIX-27 therefore verifies EVERY line of
+# the block and refuses to normalize the whole block unless all of them are
+# proven diagnostic. This keeps "非警告配置仍参与比较" true.
+# ---------------------------------------------------------------------------
+_FALLBACK_IF = re.compile(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{")
+
+# A VERIFIED warning line is one SINGLE print call whose only argument is one
+# string literal. `fullmatch` is deliberate: `println "x"; throw new
+# RuntimeException("stop")` does NOT match, because the executable tail must
+# never be collapsed into the warning token. GString "${...}" interpolation
+# is allowed (that is exactly what the round-87 wording change introduces).
+_WARNING_LINE = re.compile(
+    r"\s*(?:"
+    r"println|printf|print"
+    r"|System\.out\.print(?:ln|f)?"
+    r"|System\.err\.print(?:ln|f)?"
+    r"|logger\.(?:warn|info|error|lifecycle|quiet)"
+    r"|log\.(?:warn|info|error)"
+    r")\s*(?:\(\s*)?"
+    r"(?:\"(?:[^\"\\]|\\.|\$\{[^}]*\})*\"|'(?:[^'\\]|\\.)*')"
+    r"(?:\s*\))?\s*;?\s*"
+)
+
+# round-87 computes the warning text with two LOCAL defs. They are diagnostic
+# helpers only (they build strings for the println lines). The NAME whitelist
+# is fail-closed: a renamed, extra or differently-shaped def is NOT verified
+# and therefore refuses normalization. They do not add a `<WARNING>` token,
+# so the two sides of check 12 stay comparable against the fixed base.
+_DIAG_DEF_HEAD = re.compile(r"\s*def\s+(?:missingKeys|fallbackReason)\s*=.*")
+
+# Continuation lines of a multi-line ternary / closure. They belong to the
+# preceding verified statement. Dangerous tokens are still scanned on them.
+_CONTINUATION = re.compile(r"\s*(?:[?:+.\"']|[}\])]|\band\b|\bor\b).*")
+
+# Anything with an observable effect on the build or the process. Present on
+# a non-print line => the whole block is left verbatim in the comparison.
+_DANGEROUS = re.compile(
+    r"\bthrow\b"
+    r"|\bnew\s+(?:RuntimeException|GradleException|Exception|Error)\b"
+    r"|System\.exit|\.exit\s*\(|ProcessBuilder|Runtime\.getRuntime"
+    r"|compileSdk|minSdk|targetSdk|ndkVersion|buildToolsVersion"
+    r"|\bdependencies\b|apply\s+plugin|\btasks\s*\.|\btask\s+\w+"
+    r"|System\.setProperty|\bdelete\s*\(|\bexec\s*\{|fileTree\s*\("
+    r"|System\.getenv\s*\([^)]*\)\s*="
+)
+
+
+def _fallback_block_end(text: str, brace: int):
+    """Index of the `}` closing the `{` at `brace`.
+
+    String-literal aware: a `}` inside a warning message must NOT close the
+    block early. `"${...}"` interpolations are consumed as one unit so their
+    braces do not corrupt the depth counter. Returns None for an unbalanced
+    block (the caller then leaves it untouched, which fails the comparison).
+    """
+    depth = 0
+    i, n = brace, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if quote == '"' and text[i:i + 2] == "${":
+                    i += 2
+                    level = 1
+                    while i < n and level:
+                        if text[i] == "{":
+                            level += 1
+                        elif text[i] == "}":
+                            level -= 1
+                        elif text[i] == "\\":
+                            i += 1
+                        i += 1
+                    continue
+                if text[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def _normalize_fallback_warnings(effective: str) -> str:
+    """Normalize ONLY verified diagnostic lines in every
+    `if (usingFallbackVersion) { ... }` block.
+
+    Per line, one of four verdicts:
+      * pure warning print  -> counted as `<WARNING>` (wording ignored,
+        but the COUNT is preserved so add/remove is still detected)
+      * verified diagnostic `def` head -> ignored (name-whitelisted,
+        no token emitted, so the fixed base stays comparable)
+      * continuation of such a multi-line expression -> ignored
+      * ANY OTHER standalone statement -> refuse normalization
+    A dangerous token on a non-print line also refuses normalization.
+
+    Refusing means the ENTIRE block stays verbatim; the fixed base has the
+    original block, so check 12 sees `throw new RuntimeException("stop")`,
+    a trailing `; ...`, an extra assignment, a renamed helper, etc. and
+    rejects the change. This is exactly "保留或拒绝分支中的其他语句".
+    """
+    matches = list(_FALLBACK_IF.finditer(effective))
+    if not matches:
+        return effective
+    result = effective
+    # From the END backwards so earlier offsets remain valid.
+    for match in reversed(matches):
+        brace = match.end() - 1
+        end = _fallback_block_end(result, brace)
+        if end is None:
+            continue
+        body = result[brace + 1:end]
+        lines = [line for line in body.splitlines() if line.strip()]
+        print_count = 0
+        verified = True
+        for line in lines:
+            if _WARNING_LINE.fullmatch(line):
+                print_count += 1
+                continue
+            if _DIAG_DEF_HEAD.fullmatch(line) or _CONTINUATION.fullmatch(line):
+                if _DANGEROUS.search(line):
+                    verified = False
+                    break
+                continue
+            # throw / assignment to an external var / extra call / a trailing
+            # `; something()` on the same line / any unknown statement.
+            verified = False
+            break
+        if not verified:
+            print("FALLBACK_BLOCK_NOT_NORMALIZED: an unverified or dangerous "
+                  "statement is present inside if (usingFallbackVersion); the "
+                  "whole block keeps participating in the build.gradle comparison")
+            continue
+        normalized = ("if (usingFallbackVersion) {"
+                      + "".join("\n<WARNING>" for _ in range(print_count))
+                      + "\n}")
+        result = result[:match.start()] + normalized + result[end + 1:]
+    return result
+
+
+
 def effective_gradle_script(source: str) -> str:
     """v1.2.3 round-80 (CodeRabbit PR#60 re-review): the EFFECTIVE form of a
     Gradle script — // line comments and /* */ block comments removed, string
@@ -164,35 +325,22 @@ def effective_gradle_script(source: str) -> str:
         out.append(ch)
         i += 1
     effective = "\n".join(line for line in "".join(out).splitlines() if line.strip())
-    # v1.2.4 round-87 (T-38): the FALLBACK-VERSION WARNING is a diagnostic,
-    #   not configuration -- it only prints to the console and cannot change
-    #   what the build produces. Its wording is therefore normalized away, so
-    #   a corrected warning (the round-87 change names the computed version
-    #   and the missing keys instead of a hard-coded "1.2.4") does not read as
-    #   a configuration change. The block's PRESENCE is still compared, and
-    #   every dependency, plugin and configuration line around it stays
-    #   guarded -- a real change (a different compileSdk, a different NDK, a
-    #   new dependency) still fails this check.
-    #   The block is located by BRACE MATCHING (a regular expression cannot
-    #   span it: the GStrings carry "${...}" interpolations whose braces
-    #   would end the match early) and replaced by one canonical token.
-    _match = re.search(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{", effective)
-    if _match:
-        _depth = 0
-        _end = None
-        for _index in range(_match.end() - 1, len(effective)):
-            if effective[_index] == "{":
-                _depth += 1
-            elif effective[_index] == "}":
-                _depth -= 1
-                if _depth == 0:
-                    _end = _index
-                    break
-        if _end is not None:
-            effective = (effective[:_match.start()]
-                         + "if (usingFallbackVersion) { <WARNING> }"
-                         + effective[_end + 1:])
-    return effective
+    # v1.2.4 round-87 (T-38) + FIX-27 (CodeRabbit 2026-12-01 01:02, Major):
+    #   the FALLBACK-VERSION WARNING is a diagnostic, not configuration --
+    #   it only prints to the console and cannot change what the build
+    #   produces. Its WORDING is normalized away so a corrected warning
+    #   (round-87 names the computed version / missing keys instead of a
+    #   hard-coded "1.2.4") does not read as a configuration change.
+    #
+    #   FIX-27: the earlier implementation replaced the WHOLE block with one
+    #   token, which also swallowed an added `throw new RuntimeException`
+    #   and any other executable statement. Now ONLY verified pure warning
+    #   print statements are normalized (one token each, so the statement
+    #   COUNT still participates); a block containing anything else is left
+    #   completely untouched and therefore still fails check 12. Every
+    #   dependency, plugin, compileSdk / NDK and configuration line around
+    #   the block stays guarded exactly as before.
+    return _normalize_fallback_warnings(effective)
 
 
 def _continues_line(line: str) -> bool:
