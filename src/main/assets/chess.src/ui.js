@@ -1765,6 +1765,12 @@ let showSavePGNPrompt=false,_pendingActionAfterSave=null,_skipPGNSavePrompt=fals
 let showDrawClaimPrompt=false;   // is the claim prompt visible?
 let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
 let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
+// v1.2.4 round-91 (Sonar #21 / PR#68 failure): REVIEWED, NOT CHANGED.
+//   The binding is already declared at module scope in game-logic.js:46
+//   and build-chess.py inlines that module BEFORE ui.js, so the combined
+//   chess.html has one global declaration. The PR-head annotation was a
+//   single-file false positive; adding it here would be a SyntaxError
+//   (Identifier has already been declared). See round91 planning §1.
 // Setup mode state
 let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
     setupHistory=[],setupRedoStack=[];
@@ -6396,6 +6402,10 @@ function exitReview(){
 //   operations (save/import/delete/rename/tags) to prevent race conditions
 //   where a user clicks multiple operations before the first completes.
 let _pgnCacheOpInProgress=false;
+// v1.2.4 round-91 (P0-7): an epoch token that _resetGameUIState()
+//   does NOT clear. The completion callback must distinguish 'superseded by
+//   a newer cache operation' from 'the import itself reset the busy flag'.
+let _pgnCacheImportEpoch=0;
 function openPGNCacheManager(){
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   _pgnCacheSelected=new Set();
@@ -6788,6 +6798,7 @@ function _pgnCacheImport(name){
   if(_pgnCacheOpInProgress)return;
   if(!name)return;
   _pgnCacheOpInProgress=true;
+  const _importEpoch=++_pgnCacheImportEpoch;
   let pgn=null;
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getPGNCache){
@@ -6814,7 +6825,11 @@ function _pgnCacheImport(name){
   try{
     if(typeof importPGNAsync==='function'){
       importPGNAsync(pgn).then(function(ok){
-        if(!_pgnCacheOpInProgress)return; // superseded by another operation
+        // v1.2.4 round-91 (P0-7): importPGN -> _resetGameUIState() clears
+        //   _pgnCacheOpInProgress on the SUCCESS path, so testing that flag here
+        //   skipped the whole callback (no success toast, no review re-entry).
+        //   Only a genuinely newer cache operation may supersede this one.
+        if(_importEpoch!==_pgnCacheImportEpoch)return;
         _pgnCacheOpInProgress=false;
         // v1.0.8 PHASE 35: check success flag — importPGN shows its own error
         //   toast on invalid PGN, so only show success UI if import succeeded.

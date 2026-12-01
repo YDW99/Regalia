@@ -99,7 +99,10 @@ if(typeof _importedStartMoveNum!=='undefined'){
   _importedStartMoveNum=(ns.fullMoveNumber&&ns.fullMoveNumber>0)?ns.fullMoveNumber:1;
 }
 // _setupFEN: set to the imported FEN so PGN export includes the [FEN] header
-if(typeof _setupFEN!=='undefined')_setupFEN=fenStr;
+// v1.2.4 round-91 (P1-7): fenToState() trims internally, but _setupFEN
+  //   is written verbatim into [FEN "..."] by _buildPGNString; a pasted FEN
+  //   with trailing whitespace produced a non-conformant tag value.
+  if(typeof _setupFEN!=='undefined')_setupFEN=fenStr.trim();
 // FEN import has no player names — leave playerWhite/playerBlack undefined
 // (already nulled by _resetGameUIState).
 _cachedStatus=null;_cachedStatusKey='';
@@ -170,7 +173,7 @@ function _pgnFirstGameSplit(text){
   _pos[0]=0;
   for(_i=0;_i<_ls.length;_i++)_pos[_i+1]=_pos[_i]+_ls[_i].length+1;
   for(_i=0;_i<_ls.length;_i++){
-    if(_ls[_i].charAt(0)==='['&&_run!==-1&&(_run>=1||_i>=2))_cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
+    if(_ls[_i].charAt(0)==='['&&_run!==-1&&_run>=1)_cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
     _run=_blankRunStart(_ls[_i],_i,_run);
   }
   if(!_cuts.length)return [text];

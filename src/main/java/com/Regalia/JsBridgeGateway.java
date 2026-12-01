@@ -73,10 +73,13 @@ public class JsBridgeGateway {
     static {
         UCI_COMMAND_WHITELIST.add("uci");
         UCI_COMMAND_WHITELIST.add("isready");
-        UCI_COMMAND_WHITELIST.add("setoption");
+        // v1.2.4 round-91 (P1-5): setoption / position / go have NO JS
+        //   caller (the only sendToEngine() call in the whole JS tree is
+        //   'stop'), and Java-internal engine commands reach
+        //   sendUciCommand directly without passing this gateway. Keeping
+        //   them only widened a JS-reachable attack surface (unbounded
+        //   'go infinite' search, engine-state rewrites).
         UCI_COMMAND_WHITELIST.add("ucinewgame");
-        UCI_COMMAND_WHITELIST.add("position");
-        UCI_COMMAND_WHITELIST.add("go");
         UCI_COMMAND_WHITELIST.add("stop");
         UCI_COMMAND_WHITELIST.add("ponderhit");
         // v1.2.4 round-84 (ROB-09): "quit" removed — see class comment above.

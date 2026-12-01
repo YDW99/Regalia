@@ -1615,6 +1615,10 @@ function exportPGNToFile(){
     if(includeAnn===null)return; // cancelled
     const pgn=_buildPGNString(false,includeAnn);
     if(!pgn){showToast(T('no_move_records'));return}
+    // v1.2.4 round-91 (P1-8): exporting a PGN does not depend on the engine.
+    //   Without requireEngine=false the whole callback was skipped while the
+    //   engine was crashing / restarting / still initialising -- no picker,
+    //   no clipboard copy, not even a toast.
     _bridgeCall(function(bridge){
       if(typeof bridge.openPGNExportFilePicker==='function'){
         bridge.openPGNExportFilePicker(pgn);
@@ -1622,7 +1626,7 @@ function exportPGNToFile(){
         // Fallback: copy to clipboard if SAF unavailable
         safeCopyToClipboard(pgn,T('pgn_copied'));
       }
-    });
+    },undefined,false);
   });
 }
 // v1.0.2 FEATURE: callback for PGN export result (mirrors onSettingsExported)
@@ -1896,6 +1900,7 @@ function openStatsPage(){
   //   see instead of rebuilding from moveRecords (empty records + non-empty
   //   cached PGN used to degenerate into a no_move_records dead end).
   _statsHandoffPGN=pgn;
+  // v1.2.4 round-91 (P1-8): opening the stats page is a pure file/UI action.
   _bridgeCall(function(bridge){
     if(typeof bridge.openStatsPage==='function'){
       bridge.openStatsPage(payload);
@@ -1903,7 +1908,7 @@ function openStatsPage(){
       // Fallback: copy PGN to clipboard if stats page unavailable
       safeCopyToClipboard(pgn,T('pgn_copied'));
     }
-  });
+  },undefined,false);
 }
 // v1.0.2 NEW FEATURE: Stats page callbacks
 function onStatsHTMLExported(success,fileName){

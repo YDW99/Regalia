@@ -125,6 +125,9 @@ public class StatsActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicBoolean backCloseHandled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private android.os.Handler backFallbackHandler;
+    // v1.2.4 round-91 (P1-4): generation token so a stale BACK fallback
+    //   from an earlier key press cannot finish() the Activity.
+    private volatile int backFallbackGeneration = 0;
     // v1.2.3 round-48 (BUG-2): manifest opts into
     //   android:enableOnBackInvokedCallback="true", which suppresses
     //   KeyEvent.KEYCODE_BACK dispatch on API 33+ — without a registered
@@ -184,6 +187,7 @@ public class StatsActivity extends Activity {
             //   Runnable 检测到后放弃 —— 超时兜底可被正常 closeStatsPage
             //   取消。
             backCloseHandled.set(false);
+            final int backGeneration = ++backFallbackGeneration;
             webView.evaluateJavascript(
                 "if(typeof handleStatsBackPress==='function'){handleStatsBackPress();}" +
                 "else if(typeof _statsImportBackDialogVisible!=='undefined'&&_statsImportBackDialogVisible){" +
@@ -196,7 +200,9 @@ public class StatsActivity extends Activity {
                 backFallbackHandler.postDelayed(new Runnable() {
                         @Override
                         public void run() {
-                            if (!backCloseHandled.get() && !isFinishing() && !isDestroyed()) {
+                            // v1.2.4 round-91 (P1-4): ignore a stale fallback.
+                            if (backGeneration == backFallbackGeneration
+                                    && !backCloseHandled.get() && !isFinishing() && !isDestroyed()) {
                                 Log.w(TAG, "BACK fallback: JS did not close stats page within 250ms — finishing");
                                 finish();
                             }
@@ -550,7 +556,11 @@ public class StatsActivity extends Activity {
                 try {
                     Intent intent = new Intent(Intent.ACTION_VIEW, parsed);
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(intent);
+                    // v1.2.4 round-91 (P1-3): @JavascriptInterface runs on the
+                    //   WebView JavaBridge background thread; Activity.start-
+                    //   Activity() is main-thread-only. Every other bridge
+                    //   caller already uses runOnUiThread.
+                    runOnUiThread(() -> startActivity(intent));
                     Log.i(TAG, "Opened external URL in browser: " + trimmed); // mobsf-ignore: android_logging
                 } catch (Throwable e) {
                     Log.e(TAG, "openUrlInBrowser failed for: " + trimmed, e); // mobsf-ignore: android_logging

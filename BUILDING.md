@@ -157,8 +157,10 @@ mkdir -p /tmp/r77base && git archive r77-base | tar -x -C /tmp/r77base
 
 rm -rf /tmp/gate && mkdir -p /tmp/gate
 tar -cf - --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
-cd /tmp/gate && git init -q && git add -A \
-  && git update-index --chmod=+x gradlew \
+# v1.2.4 round-91 (P4-4): chmod the WORKING FILE before git add, so the
+#   disk mode, index mode, commit tree and source-ZIP member all agree.
+#   git update-index --chmod=+x AFTER the commit only changes the index.
+cd /tmp/gate && git init -q && chmod +x gradlew && git add -A \
   && git -c user.email=ci@local -c user.name=ci commit -qm gate \
   && git remote add origin https://github.com/YDW99/Regalia.git \
   && git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe

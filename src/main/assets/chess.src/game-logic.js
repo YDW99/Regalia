@@ -125,7 +125,6 @@ const _i18n={
 'no_moves':{zh:'暂无走法记录',en:'No moves yet'},
 'enter_review_hint':{zh:'点击进入复盘界面（可使用 📚 缓存管理器或 🗃️ 导入 PGN）',en:'Click to enter review mode (use 📚 Cache Manager or 🗃️ to import PGN)'},
 'stats':{zh:'统计',en:'Stats'},
-'stats_title':{zh:'📊 统计数据',en:'📊 Statistics'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
 'stats_open_failed':{zh:'统计页打开失败，已将PGN复制到剪贴板',en:'Stats page failed to open — PGN copied to clipboard'},
 'permission_granted_retry':{zh:'存储权限已授予，请重试刚才的操作',en:'Storage permission granted — please retry the action'},
@@ -191,8 +190,6 @@ const _i18n={
 'cancel':{zh:'取消',en:'Cancel'},
 'white_wins':{zh:'白方获胜',en:'White wins'},
 'black_wins':{zh:'黑方获胜',en:'Black wins'},
-'checkmate':{zh:'将杀',en:'Checkmate'},
-'draw':{zh:'和棋',en:'Draw'},
 'play_again':{zh:'再来一局',en:'Play Again'},
 'review':{zh:'复盘',en:'Review'},
 'variation_toggle':{zh:'💬 变例',en:'💬 Vars'},
@@ -244,7 +241,6 @@ const _i18n={
 'pgn_export_include_annotations_msg':{zh:'是否在导出的PGN中包含特殊注释（视觉注解 [%csl]/[%cal]、评估注释 [%eval]、每5回合评估描述等）？',en:'Include special annotations in the exported PGN (visual annotations [%csl]/[%cal], eval tags [%eval], every-5-moves eval descriptions, etc.)?'},
 'pgn_export_include_annotations_yes':{zh:'是，包含特殊注释',en:'Yes, include special annotations'},
 'pgn_export_include_annotations_no':{zh:'否，不包含特殊注释',en:'No, exclude special annotations'},
-'fen_copied':{zh:'FEN已复制到剪贴板',en:'FEN copied to clipboard'},
 'settings_imported':{zh:'设置导入成功',en:'Settings imported'},
 'settings_import_fail':{zh:'导入失败',en:'Import failed'},
 'settings_import_done':{zh:'设置导入完成',en:'Settings import done'},
@@ -275,7 +271,6 @@ const _i18n={
 'no_move_records':{zh:'暂无走法记录',en:'No move records'},
 'copy_failed':{zh:'复制失败，请手动复制',en:'Copy failed, please copy manually'},
 'file_browse_failed':{zh:'文件浏览失败',en:'File browse failed'},
-'settings_read_fail':{zh:'无法读取设置文件',en:'Cannot read settings file'},
 'settings_permission_pending':{zh:'需要存储权限，请在系统弹窗中授权后重试',en:'Storage permission required — grant it in the system dialog and retry'},
 // round-56: readTextFile 1 MiB 上限哨兵（FileIoHelper.MAX_READ_TEXT_BYTES）的提示
 'settings_file_too_large':{zh:'文件过大（超过 1 MB），请选择设置导出文件',en:'File too large (over 1 MB) — pick the settings export file'},
@@ -547,7 +542,6 @@ const _i18n={
 'loading_prefix':{zh:'加载中 ',en:'Loading '},
 'empty_dir':{zh:'空目录',en:'Empty directory'},
 'import_settings_title':{zh:'📥 导入设置',en:'📥 Import Settings'},
-'manual_path':{zh:'手动输入路径',en:'Manual path'},
 // round-54 (PR56 CR#12): the built-in browser is sandbox-scoped; public
 //   storage settings files are picked via SAF.
 'settings_saf_button':{zh:'📂 系统文件选择器',en:'📂 System file picker'},
@@ -2177,15 +2171,20 @@ function _castleSide(mv,s){
         const rm=chess960CastlingRookMove(_st,mv.piece.color,side);
         return !!(rm&&rm.rookFrom!==rm.rookTo);
       };
-      if(_is960&&_isZeroDist&&_cr){
-        if(mv.to.col===6&&_cr[mv.piece.color+'Kingside']&&_rookPending('kingside'))return 'kingside';
-        if(mv.to.col===2&&_cr[mv.piece.color+'Queenside']&&_rookPending('queenside'))return 'queenside';
-      }
-      if(mv.to.col===6&&Math.abs(mv.to.col-mv.from.col)>=_minDist){
-        if(_destValid&&(!_is960||(_cr&&_cr[mv.piece.color+'Kingside']&&_rookPending('kingside'))))return 'kingside';
-      }
-      if(mv.to.col===2&&Math.abs(mv.to.col-mv.from.col)>=_minDist){
-        if(_destValid&&(!_is960||(_cr&&_cr[mv.piece.color+'Queenside']&&_rookPending('queenside'))))return 'queenside';
+      // v1.2.4 round-91 (P0-1 / P0-2, Critical): in Chess960 ONLY the
+      //   explicit castle flag is authoritative. The destination-column
+      //   fallback used _minDist=1 in 960, so ANY one-column king step to
+      //   col 6 / col 2 (an ordinary, legal king move) was re-classified as
+      //   castling during legalMoves()'s makeMvInPlace trial -- teleporting a
+      //   rook and silently destroying the piece on the destination square
+      //   before the user had made any move. All live callers (pseudoMoves,
+      //   executeMove, SAN/PGN replay, UCI rewrite, review rebuild) already
+      //   attach mv.castle / mv.to.castle (Phase 71 / round-49 comments
+      //   above), so the 960 fallback had no legitimate caller. Standard
+      //   chess keeps its >=2-column fallback for legacy reconstruction.
+      if(!_is960){
+        if(mv.to.col===6&&Math.abs(mv.to.col-mv.from.col)>=_minDist&&_destValid)return 'kingside';
+        if(mv.to.col===2&&Math.abs(mv.to.col-mv.from.col)>=_minDist&&_destValid)return 'queenside';
       }
     }
   }
@@ -2617,8 +2616,13 @@ if(piece.type==='rook'&&_movingRookSide){
     if(_movingRookSide==='kingside'){s.castlingRights.blackKingside=false;s.castlingRights.blackKingsideRookFile=null;}
     else{s.castlingRights.blackQueenside=false;s.castlingRights.blackQueensideRookFile=null;}
   }
-}else if(piece.type==='rook'&&!_movingRookSide){
-  // Fallback: chess960.js not loaded OR rook not on a castling source square.
+}else if(piece.type==='rook'&&!_movingRookSide&&typeof findCastlingRooks!=='function'){
+  // v1.2.4 round-91 (P0-8): ONLY fall back to a1/h1/a8/h8 when
+  //   findCastlingRooks is unavailable. When chess960.js IS loaded a null
+  //   _movingRookSide means "this rook is not the designated castling rook"
+  //   -- clearing the corner right there made makeMvInPlace disagree with
+  //   makeMv and produced two different Zobrist hashes for one position.
+  // Fallback: chess960.js not loaded.
   // Use standard-chess rook positions as a safe default.
   if(from.row===7&&from.col===0){s.castlingRights.whiteQueenside=false;s.castlingRights.whiteQueensideRookFile=null;}
   if(from.row===7&&from.col===7){s.castlingRights.whiteKingside=false;s.castlingRights.whiteKingsideRookFile=null;}
@@ -2634,7 +2638,9 @@ if(capPiece?.type==='rook'&&_capturedRookSide){
     if(_capturedRookSide==='kingside'){s.castlingRights.blackKingside=false;s.castlingRights.blackKingsideRookFile=null;}
     else{s.castlingRights.blackQueenside=false;s.castlingRights.blackQueensideRookFile=null;}
   }
-}else if(capPiece?.type==='rook'&&!_capturedRookSide){
+}else if(capPiece?.type==='rook'&&!_capturedRookSide&&typeof findCastlingRooks!=='function'){
+  // v1.2.4 round-91 (P0-8): see the rook-move branch above; keep both
+  //   functions on the same "designated rook only" rule.
   // Fallback: standard-chess rook positions.
   if(capPiece.color==='white'){if(to.row===7&&to.col===0){s.castlingRights.whiteQueenside=false;s.castlingRights.whiteQueensideRookFile=null;}if(to.row===7&&to.col===7){s.castlingRights.whiteKingside=false;s.castlingRights.whiteKingsideRookFile=null;}}
   else{if(to.row===0&&to.col===0){s.castlingRights.blackQueenside=false;s.castlingRights.blackQueensideRookFile=null;}if(to.row===0&&to.col===7){s.castlingRights.blackKingside=false;s.castlingRights.blackKingsideRookFile=null;}}

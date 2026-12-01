@@ -507,8 +507,8 @@ public class StockfishNative {
     // ===================== ENGINE CONFIGURATION FIELDS =====================
 
     // Engine info collected during UCI handshake
-    private String engineName = "Stockfish";
-    private String engineAuthor = "Unknown";
+    private volatile String engineName = "Stockfish";
+    private volatile String engineAuthor = "Unknown";
     private String engineOptionsJson = "{}";
 
     // P1 FIX: Cached set of UCI option names — populated after UCI handshake.
@@ -516,7 +516,12 @@ public class StockfishNative {
     private final Set<String> supportedOptionNames = Collections.synchronizedSet(new HashSet<String>());
 
     // Current engine binary path
-    private String currentEnginePath = null;
+    // v1.2.4 round-91 (P1-1 / P1-2): these fields are written by SF-Exec /
+    //   SF-Reader and read from the WebView JavaBridge thread. The engine
+    //   pipe is not a Java synchronisation construct, so without volatile
+    //   there is no happens-before edge (stale handshake arrays / stale
+    //   engine info on the config panel).
+    private volatile String currentEnginePath = null;
 
     // Auto config: when enabled, detectHardwareAndConfigure() is called automatically
     private volatile boolean autoConfigEnabled = true;
@@ -2672,7 +2677,7 @@ public class StockfishNative {
     }
 
     // v18.4.0: Accumulator for UCI options during handshake
-    private JSONArray optionsBuilder = null;
+    private volatile JSONArray optionsBuilder = null;
 
     /**
      * Parse id name, id author, and option lines during UCI handshake.

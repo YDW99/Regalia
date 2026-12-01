@@ -406,7 +406,15 @@ public class EngineSettingsHelper {
                 long maxMemoryMB = Runtime.getRuntime().maxMemory() / (1024 * 1024);
                 long hashCap = Math.max(16, maxMemoryMB / 2);
                 boolean clamped = false;
-                if (h > hashCap) {
+                // v1.2.4 round-91 (P0-6): validateSetting only checked the
+                //   UPPER bound and applySetting writes through the raw field
+                //   callback, bypassing setEngineHash's "if (hashMB < 1)".
+                //   An imported engine.hash=-1 was persisted verbatim.
+                if (h < 1) {
+                    Log.w(TAG, IMPORT_LOG_PREFIX + KEY_HASH + "=" + h + "MB below minimum 1, raising to 1"); // mobsf-ignore: android_logging
+                    h = 1;
+                    clamped = true;
+                } else if (h > hashCap) {
                     Log.w(TAG, IMPORT_LOG_PREFIX + KEY_HASH + "=" + h + "MB exceeds 50% of heap (" + hashCap + "MB), capping"); // mobsf-ignore: android_logging
                     h = (int) hashCap;
                     clamped = true;
@@ -416,7 +424,13 @@ public class EngineSettingsHelper {
             case KEY_MOVE_OVERHEAD: {
                 int ms = parseInteger(key, value, lineNumber);
                 boolean clamped = false;
-                if (ms > 1000) {
+                // v1.2.4 round-91 (P0-6): mirror setEngineMoveOverhead's
+                //   "if (ms < 0) ms = 0" lower clamp on the import path.
+                if (ms < 0) {
+                    Log.w(TAG, IMPORT_LOG_PREFIX + KEY_MOVE_OVERHEAD + "=" + ms + "ms below minimum 0, raising to 0"); // mobsf-ignore: android_logging
+                    ms = 0;
+                    clamped = true;
+                } else if (ms > 1000) {
                     Log.w(TAG, IMPORT_LOG_PREFIX + KEY_MOVE_OVERHEAD + "=" + ms + "ms exceeds 1000ms, capping"); // mobsf-ignore: android_logging
                     ms = 1000;
                     clamped = true;

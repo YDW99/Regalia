@@ -97,7 +97,11 @@ Java_com_Regalia_StockfishNative_nativeChmod(JNIEnv *env, jclass, jstring jPath)
         int saved_errno = errno;
         char errbuf[256];
         strerror_r(saved_errno, errbuf, sizeof(errbuf));
-        LOGE("nativeChmod failed for %s: %s (errno=%d)", path, errbuf, saved_errno);
+        // v1.2.4 round-91 (P1-6): never print the app-private absolute
+        //   path. Log.e survives the release proguard strip (only
+        //   Log.v/d/i/w are removed), so the old format leaked it to
+        //   logcat on every chmod failure.
+        LOGE("nativeChmod failed: %s (errno=%d)", errbuf, saved_errno);
     }
     env->ReleaseStringUTFChars(jPath, path);
     return (result == 0) ? JNI_TRUE : JNI_FALSE;

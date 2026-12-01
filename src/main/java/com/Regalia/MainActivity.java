@@ -97,6 +97,9 @@ public class MainActivity extends Activity {
     private int initRetryCount = 0;
     // OPT: P0 - Track if Activity is destroyed to prevent post-delayed callbacks from executing
     private volatile boolean isDestroyed = false;
+    // v1.2.4 round-91 (P1-4): generation token so a stale BACK
+    //   fallback from an earlier key press cannot finish() the Activity.
+    private volatile int backFallbackGeneration = 0;
     // v1.0.5 Round-6 Rev49: Sensor-based board anti-shake helper.
     // v1.2.3 round-13 (P3): corrected stale comment — helper is NOT recreated
     //   on each start(); it's created once on first toggle and reused. State
@@ -215,6 +218,7 @@ public class MainActivity extends Activity {
             // v1.2.3 round-49 (review-4 P3-3): arm the ack flag BEFORE
             //   dispatching, then schedule the 250ms fallback (see field doc).
             backCloseHandled.set(false);
+            final int backGeneration = ++backFallbackGeneration;
             try {
                 webView.evaluateJavascript(
                     "if(typeof handleBackPress==='function'){try{handleBackPress();}finally{" +
@@ -238,7 +242,10 @@ public class MainActivity extends Activity {
             if (backFallbackHandler != null) {
                 backFallbackHandler.postDelayed(new Runnable() {
                     @Override public void run() {
-                        if (!backCloseHandled.get() && !isFinishing() && !isDestroyed) {
+                        // v1.2.4 round-91 (P1-4): ignore a fallback left over
+                        //   from an earlier BACK press.
+                        if (backGeneration == backFallbackGeneration
+                                && !backCloseHandled.get() && !isFinishing() && !isDestroyed) {
                             Log.w(TAG, "BACK fallback: no JS ack within " + BACK_FALLBACK_MS + "ms — finishing");
                             finish();
                         }

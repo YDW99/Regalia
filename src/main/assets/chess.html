@@ -1422,7 +1422,6 @@ const _i18n={
 'no_moves':{zh:'暂无走法记录',en:'No moves yet'},
 'enter_review_hint':{zh:'点击进入复盘界面（可使用 📚 缓存管理器或 🗃️ 导入 PGN）',en:'Click to enter review mode (use 📚 Cache Manager or 🗃️ to import PGN)'},
 'stats':{zh:'统计',en:'Stats'},
-'stats_title':{zh:'📊 统计数据',en:'📊 Statistics'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
 'stats_open_failed':{zh:'统计页打开失败，已将PGN复制到剪贴板',en:'Stats page failed to open — PGN copied to clipboard'},
 'permission_granted_retry':{zh:'存储权限已授予，请重试刚才的操作',en:'Storage permission granted — please retry the action'},
@@ -1488,8 +1487,6 @@ const _i18n={
 'cancel':{zh:'取消',en:'Cancel'},
 'white_wins':{zh:'白方获胜',en:'White wins'},
 'black_wins':{zh:'黑方获胜',en:'Black wins'},
-'checkmate':{zh:'将杀',en:'Checkmate'},
-'draw':{zh:'和棋',en:'Draw'},
 'play_again':{zh:'再来一局',en:'Play Again'},
 'review':{zh:'复盘',en:'Review'},
 'variation_toggle':{zh:'💬 变例',en:'💬 Vars'},
@@ -1541,7 +1538,6 @@ const _i18n={
 'pgn_export_include_annotations_msg':{zh:'是否在导出的PGN中包含特殊注释（视觉注解 [%csl]/[%cal]、评估注释 [%eval]、每5回合评估描述等）？',en:'Include special annotations in the exported PGN (visual annotations [%csl]/[%cal], eval tags [%eval], every-5-moves eval descriptions, etc.)?'},
 'pgn_export_include_annotations_yes':{zh:'是，包含特殊注释',en:'Yes, include special annotations'},
 'pgn_export_include_annotations_no':{zh:'否，不包含特殊注释',en:'No, exclude special annotations'},
-'fen_copied':{zh:'FEN已复制到剪贴板',en:'FEN copied to clipboard'},
 'settings_imported':{zh:'设置导入成功',en:'Settings imported'},
 'settings_import_fail':{zh:'导入失败',en:'Import failed'},
 'settings_import_done':{zh:'设置导入完成',en:'Settings import done'},
@@ -1572,7 +1568,6 @@ const _i18n={
 'no_move_records':{zh:'暂无走法记录',en:'No move records'},
 'copy_failed':{zh:'复制失败，请手动复制',en:'Copy failed, please copy manually'},
 'file_browse_failed':{zh:'文件浏览失败',en:'File browse failed'},
-'settings_read_fail':{zh:'无法读取设置文件',en:'Cannot read settings file'},
 'settings_permission_pending':{zh:'需要存储权限，请在系统弹窗中授权后重试',en:'Storage permission required — grant it in the system dialog and retry'},
 // round-56: readTextFile 1 MiB 上限哨兵（FileIoHelper.MAX_READ_TEXT_BYTES）的提示
 'settings_file_too_large':{zh:'文件过大（超过 1 MB），请选择设置导出文件',en:'File too large (over 1 MB) — pick the settings export file'},
@@ -1844,7 +1839,6 @@ const _i18n={
 'loading_prefix':{zh:'加载中 ',en:'Loading '},
 'empty_dir':{zh:'空目录',en:'Empty directory'},
 'import_settings_title':{zh:'📥 导入设置',en:'📥 Import Settings'},
-'manual_path':{zh:'手动输入路径',en:'Manual path'},
 // round-54 (PR56 CR#12): the built-in browser is sandbox-scoped; public
 //   storage settings files are picked via SAF.
 'settings_saf_button':{zh:'📂 系统文件选择器',en:'📂 System file picker'},
@@ -3474,15 +3468,20 @@ function _castleSide(mv,s){
         const rm=chess960CastlingRookMove(_st,mv.piece.color,side);
         return !!(rm&&rm.rookFrom!==rm.rookTo);
       };
-      if(_is960&&_isZeroDist&&_cr){
-        if(mv.to.col===6&&_cr[mv.piece.color+'Kingside']&&_rookPending('kingside'))return 'kingside';
-        if(mv.to.col===2&&_cr[mv.piece.color+'Queenside']&&_rookPending('queenside'))return 'queenside';
-      }
-      if(mv.to.col===6&&Math.abs(mv.to.col-mv.from.col)>=_minDist){
-        if(_destValid&&(!_is960||(_cr&&_cr[mv.piece.color+'Kingside']&&_rookPending('kingside'))))return 'kingside';
-      }
-      if(mv.to.col===2&&Math.abs(mv.to.col-mv.from.col)>=_minDist){
-        if(_destValid&&(!_is960||(_cr&&_cr[mv.piece.color+'Queenside']&&_rookPending('queenside'))))return 'queenside';
+      // v1.2.4 round-91 (P0-1 / P0-2, Critical): in Chess960 ONLY the
+      //   explicit castle flag is authoritative. The destination-column
+      //   fallback used _minDist=1 in 960, so ANY one-column king step to
+      //   col 6 / col 2 (an ordinary, legal king move) was re-classified as
+      //   castling during legalMoves()'s makeMvInPlace trial -- teleporting a
+      //   rook and silently destroying the piece on the destination square
+      //   before the user had made any move. All live callers (pseudoMoves,
+      //   executeMove, SAN/PGN replay, UCI rewrite, review rebuild) already
+      //   attach mv.castle / mv.to.castle (Phase 71 / round-49 comments
+      //   above), so the 960 fallback had no legitimate caller. Standard
+      //   chess keeps its >=2-column fallback for legacy reconstruction.
+      if(!_is960){
+        if(mv.to.col===6&&Math.abs(mv.to.col-mv.from.col)>=_minDist&&_destValid)return 'kingside';
+        if(mv.to.col===2&&Math.abs(mv.to.col-mv.from.col)>=_minDist&&_destValid)return 'queenside';
       }
     }
   }
@@ -3914,8 +3913,13 @@ if(piece.type==='rook'&&_movingRookSide){
     if(_movingRookSide==='kingside'){s.castlingRights.blackKingside=false;s.castlingRights.blackKingsideRookFile=null;}
     else{s.castlingRights.blackQueenside=false;s.castlingRights.blackQueensideRookFile=null;}
   }
-}else if(piece.type==='rook'&&!_movingRookSide){
-  // Fallback: chess960.js not loaded OR rook not on a castling source square.
+}else if(piece.type==='rook'&&!_movingRookSide&&typeof findCastlingRooks!=='function'){
+  // v1.2.4 round-91 (P0-8): ONLY fall back to a1/h1/a8/h8 when
+  //   findCastlingRooks is unavailable. When chess960.js IS loaded a null
+  //   _movingRookSide means "this rook is not the designated castling rook"
+  //   -- clearing the corner right there made makeMvInPlace disagree with
+  //   makeMv and produced two different Zobrist hashes for one position.
+  // Fallback: chess960.js not loaded.
   // Use standard-chess rook positions as a safe default.
   if(from.row===7&&from.col===0){s.castlingRights.whiteQueenside=false;s.castlingRights.whiteQueensideRookFile=null;}
   if(from.row===7&&from.col===7){s.castlingRights.whiteKingside=false;s.castlingRights.whiteKingsideRookFile=null;}
@@ -3931,7 +3935,9 @@ if(capPiece?.type==='rook'&&_capturedRookSide){
     if(_capturedRookSide==='kingside'){s.castlingRights.blackKingside=false;s.castlingRights.blackKingsideRookFile=null;}
     else{s.castlingRights.blackQueenside=false;s.castlingRights.blackQueensideRookFile=null;}
   }
-}else if(capPiece?.type==='rook'&&!_capturedRookSide){
+}else if(capPiece?.type==='rook'&&!_capturedRookSide&&typeof findCastlingRooks!=='function'){
+  // v1.2.4 round-91 (P0-8): see the rook-move branch above; keep both
+  //   functions on the same "designated rook only" rule.
   // Fallback: standard-chess rook positions.
   if(capPiece.color==='white'){if(to.row===7&&to.col===0){s.castlingRights.whiteQueenside=false;s.castlingRights.whiteQueensideRookFile=null;}if(to.row===7&&to.col===7){s.castlingRights.whiteKingside=false;s.castlingRights.whiteKingsideRookFile=null;}}
   else{if(to.row===0&&to.col===0){s.castlingRights.blackQueenside=false;s.castlingRights.blackQueensideRookFile=null;}if(to.row===0&&to.col===7){s.castlingRights.blackKingside=false;s.castlingRights.blackKingsideRookFile=null;}}
@@ -8625,6 +8631,10 @@ function exportPGNToFile(){
     if(includeAnn===null)return; // cancelled
     const pgn=_buildPGNString(false,includeAnn);
     if(!pgn){showToast(T('no_move_records'));return}
+    // v1.2.4 round-91 (P1-8): exporting a PGN does not depend on the engine.
+    //   Without requireEngine=false the whole callback was skipped while the
+    //   engine was crashing / restarting / still initialising -- no picker,
+    //   no clipboard copy, not even a toast.
     _bridgeCall(function(bridge){
       if(typeof bridge.openPGNExportFilePicker==='function'){
         bridge.openPGNExportFilePicker(pgn);
@@ -8632,7 +8642,7 @@ function exportPGNToFile(){
         // Fallback: copy to clipboard if SAF unavailable
         safeCopyToClipboard(pgn,T('pgn_copied'));
       }
-    });
+    },undefined,false);
   });
 }
 // v1.0.2 FEATURE: callback for PGN export result (mirrors onSettingsExported)
@@ -8906,6 +8916,7 @@ function openStatsPage(){
   //   see instead of rebuilding from moveRecords (empty records + non-empty
   //   cached PGN used to degenerate into a no_move_records dead end).
   _statsHandoffPGN=pgn;
+  // v1.2.4 round-91 (P1-8): opening the stats page is a pure file/UI action.
   _bridgeCall(function(bridge){
     if(typeof bridge.openStatsPage==='function'){
       bridge.openStatsPage(payload);
@@ -8913,7 +8924,7 @@ function openStatsPage(){
       // Fallback: copy PGN to clipboard if stats page unavailable
       safeCopyToClipboard(pgn,T('pgn_copied'));
     }
-  });
+  },undefined,false);
 }
 // v1.0.2 NEW FEATURE: Stats page callbacks
 function onStatsHTMLExported(success,fileName){
@@ -12828,7 +12839,10 @@ if(typeof _importedStartMoveNum!=='undefined'){
   _importedStartMoveNum=(ns.fullMoveNumber&&ns.fullMoveNumber>0)?ns.fullMoveNumber:1;
 }
 // _setupFEN: set to the imported FEN so PGN export includes the [FEN] header
-if(typeof _setupFEN!=='undefined')_setupFEN=fenStr;
+// v1.2.4 round-91 (P1-7): fenToState() trims internally, but _setupFEN
+  //   is written verbatim into [FEN "..."] by _buildPGNString; a pasted FEN
+  //   with trailing whitespace produced a non-conformant tag value.
+  if(typeof _setupFEN!=='undefined')_setupFEN=fenStr.trim();
 // FEN import has no player names — leave playerWhite/playerBlack undefined
 // (already nulled by _resetGameUIState).
 _cachedStatus=null;_cachedStatusKey='';
@@ -12899,7 +12913,7 @@ function _pgnFirstGameSplit(text){
   _pos[0]=0;
   for(_i=0;_i<_ls.length;_i++)_pos[_i+1]=_pos[_i]+_ls[_i].length+1;
   for(_i=0;_i<_ls.length;_i++){
-    if(_ls[_i].charAt(0)==='['&&_run!==-1&&(_run>=1||_i>=2))_cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
+    if(_ls[_i].charAt(0)==='['&&_run!==-1&&_run>=1)_cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
     _run=_blankRunStart(_ls[_i],_i,_run);
   }
   if(!_cuts.length)return [text];
@@ -19662,6 +19676,12 @@ let showSavePGNPrompt=false,_pendingActionAfterSave=null,_skipPGNSavePrompt=fals
 let showDrawClaimPrompt=false;   // is the claim prompt visible?
 let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
 let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
+// v1.2.4 round-91 (Sonar #21 / PR#68 failure): REVIEWED, NOT CHANGED.
+//   The binding is already declared at module scope in game-logic.js:46
+//   and build-chess.py inlines that module BEFORE ui.js, so the combined
+//   chess.html has one global declaration. The PR-head annotation was a
+//   single-file false positive; adding it here would be a SyntaxError
+//   (Identifier has already been declared). See round91 planning §1.
 // Setup mode state
 let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
     setupHistory=[],setupRedoStack=[];
@@ -24293,6 +24313,10 @@ function exitReview(){
 //   operations (save/import/delete/rename/tags) to prevent race conditions
 //   where a user clicks multiple operations before the first completes.
 let _pgnCacheOpInProgress=false;
+// v1.2.4 round-91 (P0-7): an epoch token that _resetGameUIState()
+//   does NOT clear. The completion callback must distinguish 'superseded by
+//   a newer cache operation' from 'the import itself reset the busy flag'.
+let _pgnCacheImportEpoch=0;
 function openPGNCacheManager(){
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   _pgnCacheSelected=new Set();
@@ -24685,6 +24709,7 @@ function _pgnCacheImport(name){
   if(_pgnCacheOpInProgress)return;
   if(!name)return;
   _pgnCacheOpInProgress=true;
+  const _importEpoch=++_pgnCacheImportEpoch;
   let pgn=null;
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getPGNCache){
@@ -24711,7 +24736,11 @@ function _pgnCacheImport(name){
   try{
     if(typeof importPGNAsync==='function'){
       importPGNAsync(pgn).then(function(ok){
-        if(!_pgnCacheOpInProgress)return; // superseded by another operation
+        // v1.2.4 round-91 (P0-7): importPGN -> _resetGameUIState() clears
+        //   _pgnCacheOpInProgress on the SUCCESS path, so testing that flag here
+        //   skipped the whole callback (no success toast, no review re-entry).
+        //   Only a genuinely newer cache operation may supersede this one.
+        if(_importEpoch!==_pgnCacheImportEpoch)return;
         _pgnCacheOpInProgress=false;
         // v1.0.8 PHASE 35: check success flag — importPGN shows its own error
         //   toast on invalid PGN, so only show success UI if import succeeded.

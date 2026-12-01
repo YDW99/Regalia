@@ -3710,7 +3710,9 @@ function _pgnTokenizeBody(body){
     }
     var p=i;
     // T-07: `!` / `?` are part of the move token so the annotation survives.
-    while(p<n&&/[A-Za-z0-9x=+#\-!?]/.test(body.charAt(p)))p++;
+    // round91 (Sonar #7): 'x' is already covered by A-Za-z; removing the
+    //   duplicate character leaves the matched set byte-identical.
+    while(p<n&&/[A-Za-z0-9=+#\-!?]/.test(body.charAt(p)))p++;
     if(p===i){i++;continue;}                 // unknown char: skip, never throw
     var text=body.slice(i,p);
     // A token made only of annotation marks is an ANNOTATION, not a move —
@@ -3805,14 +3807,44 @@ function _flattenNestedRavToParallel(text){
   if(!text||text.indexOf('(')<0)return text;
   try{
     // --- split the header block from the movetext -------------------------
-    var hm=/^(\s*(?:\[[^\]\n]*\]\s*)*)([\s\S]*)$/.exec(text);
-    if(!hm)return text;
-    var header=hm[1],body=hm[2];
+    // round91 (Sonar #25): LINEAR left-to-right scan. The old single regex
+    //   /^(\s*(?:\[[^\]\n]*\]\s*)*)([\s\S]*)$/ nests a quantifier and a
+    //   greedy tail -- an unclosed '[' header makes it backtrack
+    //   super-linearly. Whitespace and complete tag spans are consumed once.
+    var _hp=0,_hn=text.length;
+    for(;;){
+      while(_hp<_hn&&/\s/.test(text.charAt(_hp)))_hp++;
+      if(_hp<_hn&&text.charAt(_hp)==='['){
+        var _close=text.indexOf(']',_hp+1);
+        var _nl=text.indexOf('\n',_hp+1);
+        if(_close>=0&&(_nl<0||_close<_nl)){_hp=_close+1;continue;}
+      }
+      break;
+    }
+    var header=text.slice(0,_hp),body=text.slice(_hp);
     if(body.indexOf('(')<0)return text;
 
     // --- the trailing termination marker is not a move -------------------
     var resultMarker='';
-    var rm=/(\s+)(1-0|0-1|1\/2-1\/2|\*)\s*$/.exec(body);
+    // round91 (Sonar #20): linear tail scan replaces a regex whose leading
+    //   \s+ and trailing \s* overlap on long whitespace runs. rm.index / rm[1]
+    //   keep the ORIGINAL separator (round-89 ';' comment contract) and rm[2]
+    //   the termination marker, so the rebuild below is unchanged.
+    var rm=null,_re=body.length;
+    while(_re>0&&/\s/.test(body.charAt(_re-1)))_re--;
+    var _terms=['1/2-1/2','1-0','0-1','*'];
+    for(var _ti=0;_ti<_terms.length;_ti++){
+      var _term=_terms[_ti];
+      if(_re>=_term.length&&body.slice(_re-_term.length,_re)===_term){
+        var _sep=_re-_term.length;
+        if(_sep>0&&/\s/.test(body.charAt(_sep-1))){
+          var _sepStart=_sep;
+          while(_sepStart>0&&/\s/.test(body.charAt(_sepStart-1)))_sepStart--;
+          rm={index:_sepStart,1:body.slice(_sepStart,_sep),2:_term};
+          break;
+        }
+      }
+    }
     // round-89: keep the ORIGINAL separator (in particular the newline that
     //   terminates a `;` rest-of-line comment). Replacing it with a single
     //   space produced `e5;note*` -- the `*` became comment text.
@@ -3824,7 +3856,13 @@ function _flattenNestedRavToParallel(text){
     //   accepts (quoted AND unquoted `[FEN ...]`). The old quoted-only
     //   regex silently fell back to move 1 / White-to-move for an unquoted
     //   header, so a Black-to-move game starting at 23 produced `1.d5`.
-    var fm=/\[FEN\s+(?:"([^"]*)"|([^\]\n]*))\]/.exec(header);
+    // round91 (Sonar #5): split the overlapping quoted/unquoted branches
+    //   into two unambiguous single-character-class regexes. The character
+    //   classes below are EXACTLY the ones the original regex used
+    //   ("([^"]*)" / ([^\]\n]*)), so the captured FEN is byte-identical;
+    //   fm[1] holds it in both cases, so fp below is unchanged.
+    var fm=/\[FEN\s+"([^"]*)"\]/.exec(header);
+    if(!fm){var _fu=/\[FEN\s+([^\]\n]*)\]/.exec(header);if(_fu)fm={1:undefined,2:_fu[1]};}
     if(fm){
       var fp=(fm[1]!==undefined?fm[1]:(fm[2]||'')).trim().split(/\s+/);
       if(fp.length>=6){
@@ -3843,7 +3881,8 @@ function _flattenNestedRavToParallel(text){
     var n=body.length;
     var toks=_pgnTokenizeBody(body);
     var tree=_pgnBuildRavTree(toks);
-    var root=tree.root,mainMoves=tree.mainMoves;
+    // round91 (Sonar #31/#38): mainMoves was assigned and never read.
+    var root=tree.root;
 
     // --- collect the frames in DOCUMENT order ----------------------------
     var frames=[];
@@ -3912,7 +3951,8 @@ function _flattenNestedRavToParallel(text){
     // flattened RAV list of their slot.  Everything outside those spans --
     // the main line, its comments, its move numbers, the whitespace -- is
     // copied verbatim.
-    var out=[],pos=0,si=0;
+    // round91 (Sonar #30): 'pos' was declared and never read.
+    var out=[],si=0;
     for(var p2=0;p2<n;p2++){
       if(si<spans.length&&p2===spans[si].s){
         out.push(spans[si].t);

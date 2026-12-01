@@ -1097,3 +1097,22 @@ actionable comments；同时新一轮全量逐行审查（617 tracked / 154,115 
 **仍为遗留**：`main@a3446ea` 未同步、PR #68 `open / dirty`、1.2.4 APK 从未重建、
 Sonar 新代码覆盖率 0.0% 与 18 条无 rule ID、R77/UP0 真机故障注入未做、
 `FileIoHelper.java` / `EngineConfigHelper.java` 的 round86 欠账未逐项闭环。
+
+v1.2.4 round-91 (2026-12-02) — SonarCloud PR#68 accepted findings + v2 review
+  residual fixes. chess.src/ was rebuilt: chess.html is 25,272 LF lines /
+  1,555,779 B / SHA-256 ab4b0aea9697a8796bb5ae877bd6570cee4fe8b5b9569683402de52c64cffcd7. v11/v13 source_archive.py BUNDLE_SHA256
+  follow the new bytes; the round-89 pin 5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36 stays above as
+  history (append-only). License classification is unchanged; no engine
+  binary, signing material or version.properties change this round.
+  APK re-signing is NOT part of this source patch (release-chain item).
+
+### round91 交付后勘误（CI run #113）
+
+- v11/v13 `source-gate.py` 补回 round90 的 2 条 ISSUE_TEMPLATE
+  `allowed_exact` 登记（此前直推 round91 版时把白名单回退，CI 报
+  `OUT_OF_SCOPE .github/ISSUE_TEMPLATE/*.yml`）。
+- `stats.html`、`PATCH-NOTES.md`、`worklog.md` 改以 CI 真实树
+  `3c68280` 为基线重建/追加，不再回退 round90 已落库的修复与台账。
+- 护栏 `verifier/v13/rav-flatten-diff.js` 保持 CI 已有的 11 测试版
+  （含 round90 `}` 注入哨兵），本轮不覆盖；修好 stats.html 后 11/11。
+- 旧的 36 成员 `upload.zip` 作废，需重传本轮包。

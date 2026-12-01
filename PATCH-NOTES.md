@@ -1,5 +1,27 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-91 — SonarCloud PR#68 + v2 review residuals (2026-12-02)
+
+- Scope: 8 still-valid accepted Sonar findings + 20 residual findings from
+  the amended v2 review. TWO Sonar findings were REJECTED during
+  implementation review: #21 (_drawClaimDeclinedHash "undeclared") is already
+  declared at module scope in game-logic.js:46 and build-chess.py inlines
+  that module BEFORE ui.js -- the PR annotation was a single-file false
+  positive; #22 (Collections.sort -> List.sort) is an accepted project false
+  positive because List.sort is an API 24 default method and minSdk is 23
+  (PgnCacheManager.java:684-692). Accepted count 10 -> 8.
+- chess.src/ changed (game-logic.js, tablebase.js, ui.js, ai-bridge.js);
+  build-chess.py rebuilt twice, byte-identical: 25,272 LF / 1,555,779 B /
+  SHA-256 ab4b0aea9697a8796bb5ae877bd6570cee4fe8b5b9569683402de52c64cffcd7. v11/v13 BUNDLE_SHA256 updated from 5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36.
+- stats.html: three super-linear regexes replaced with linear scans, three
+  dead-code removals, one duplicate character-class removal.
+- Java/native: import lower clamps, volatile handshake fields, main-thread
+  startActivity, BACK fallback generation token, narrowed UCI gateway,
+  native log path removal, deduplicated preference key.
+- CI/verifier: SonarCloud checkout + permissions, advisory lint job,
+  word-boundary issue labels, .gitignore signing suffixes, runner-relative
+  apksigner/aapt defaults, v11/v13 allowed_exact range registration,
+
 > 本段置顶；其下保留 round-87+88+89 合并说明与 round-87 发布说明原文
 > （append-only，历史表述不改写；勘误写在本段内）。
 
@@ -536,3 +558,19 @@ ROB-05（统计页阈值 UTF-16 估算，D 档）继续不动；v4–v8 历史�
 ## §4 不做事项（边界）
 
 ROB-05（统计页阈值 UTF-16 估算，D 档）继续不动（仍与“JS 改动→chess.html→APK”链条的成本核算冲突，且 SonarCloud/CodeRabbit 本轮均未提及）；v4–v8 历史验证器与已标 superseded 的 v9/verify-apk.py 不动；v11 source-gate 的 build 字节比较未动（v11 门禁绑定 round-72 恢复树，其历史 BUNDLE pin cc69b8… 属 round-72 时代值，不随当前树更新）。
+
+### round91 交付后勘误（CI run #113，2026-12-02）
+
+- **回归 1**：本轮 `verifier/v11|v13/source-gate.py` 只新增 3 条
+  `allowed_exact` 登记，漏带 round90 已落库的
+  `.github/ISSUE_TEMPLATE/bug_report.yml` 与
+  `.github/ISSUE_TEMPLATE/feature_request.yml` 两条，直推后把白名单
+  回退，触发 `OUT_OF_SCOPE` 红。已补回；`check()` 数仍为 27/38。
+- **回归 2**：`stats.html` 曾以本地 `1de6b42` 为基线，而该基线早于
+  round90 已落库的 R90-01（`; ` 注释逐字输出）与 R90-02（导入失效
+  移到提交点）；覆盖会回退修复并让 11 项护栏的 `}` 注入哨兵失败。
+  现已改以 CI 真实树 `3c68280` 为基线重建。
+- **回归 3**：`PATCH-NOTES.md` / `worklog.md` 同样曾以旧基线整体替换，
+  会回退 round90 台账；现已改为在 CI 版上置顶 / 尾追加，历史正文不动。
+- 以上均为**交付方基线选择错误**，不是上传操作错误；旧
+  `upload.zip`（36 成员 / 1,507,831 B）**必须丢弃**，改用本轮重出的包。

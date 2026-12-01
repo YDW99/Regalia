@@ -659,10 +659,14 @@ public class EngineConfigHelper {
      * When disabled, the engine plays at full strength (modified only by
      * Skill Level).
      */
+    // v1.2.4 round-91 (Sonar #15, PR#68): the preference key literal was
+    //   repeated three times; a single constant removes the duplication.
+    private static final String PREF_LIMIT_ELO = "limitElo";
+
     public void setEngineLimitElo(boolean enabled, int elo) {
         if (elo < 500) elo = 500;
         if (elo > 3500) elo = 3500;
-        persistField(callbacks.setLimitEloField(enabled), "limitElo");
+        persistField(callbacks.setLimitEloField(enabled), PREF_LIMIT_ELO);
         persistField(callbacks.setEloField(elo), "elo");
         if (callbacks.isEngineReady()) {
             callbacks.sendSetOptionAndWait("UCI_LimitStrength", String.valueOf(enabled));
@@ -744,7 +748,7 @@ public class EngineConfigHelper {
             int elo = ELO_MAP[level];
             limitEloForJs = true;
             eloForJs = elo;
-            persistField(callbacks.setLimitEloField(true), "limitElo");
+            persistField(callbacks.setLimitEloField(true), PREF_LIMIT_ELO);
             persistField(callbacks.setEloField(elo), "elo");
             if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                 callbacks.sendUciCommand("setoption name UCI_LimitStrength value true");
@@ -755,7 +759,7 @@ public class EngineConfigHelper {
         } else {
             limitEloForJs = false;
             eloForJs = snapshotElo; // field preserved for UI display
-            persistField(callbacks.setLimitEloField(false), "limitElo");
+            persistField(callbacks.setLimitEloField(false), PREF_LIMIT_ELO);
             if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                 callbacks.sendUciCommand("setoption name UCI_LimitStrength value false");
             }
