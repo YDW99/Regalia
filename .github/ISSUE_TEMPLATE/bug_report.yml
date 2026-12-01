@@ -64,7 +64,8 @@ body:
       label: App 版本
       description: 您正在使用的 Regalia 版本（可在「设置 → 关于」中查看）
       options:
-        - v1.1.1 (最新)
+        - v1.2.4 (最新)
+        - v1.1.1
         - v1.1.0
         - v1.0.x
         - 其他/未知
@@ -139,7 +140,11 @@ body:
       label: 日志 / 错误信息
       description: |
         如果您可以通过 adb 获取到崩溃日志，请粘贴在这里。
-        命令：`adb logcat | grep Regalia`
+        请使用能保留完整异常记录的命令，不要按应用名称逐行过滤：
+        `adb logcat -b crash -d`
+        （需要更多上下文时可用 `adb logcat -b crash,main -d -v threadtime`）。
+        不要使用 `adb logcat | grep Regalia`：异常类型与调用栈通常不含
+        「Regalia」，逐行过滤会丢掉 FATAL EXCEPTION、异常类型和堆栈帧。
       render: shell
       placeholder: |
         E/AndroidRuntime: FATAL EXCEPTION: Thread-5
