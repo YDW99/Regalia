@@ -2,7 +2,7 @@ name: PMD Java Code Analysis
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "upload" ]
   pull_request:
     branches: ["main"]
   workflow_dispatch:

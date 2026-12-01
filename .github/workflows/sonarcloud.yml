@@ -30,7 +30,7 @@ name: SonarCloud analysis
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "upload" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:

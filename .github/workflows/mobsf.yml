@@ -2,7 +2,7 @@ name: MobSF Source Scan
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "upload" ]
     paths:
       - "src/main/java/**"
       - "src/main/AndroidManifest.xml"
