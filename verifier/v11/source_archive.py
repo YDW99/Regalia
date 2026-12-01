@@ -80,7 +80,11 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   chess.html (Sonar PR#68 two Reliability BLOCKERs fixed via
 #   cross-module setters; 23 further true positives). Previous
 #   round-92 pin e85fa2cb535e65777d36... stays above as history.
-BUNDLE_SHA256 = "4686d017c6d5c2e6b0c365f1772ae9a59a8c3fc58a3681d70c4a4307913b9766"
+# v1.2.4 round-94: BUNDLE_SHA256 follows the round-94 rebuilt
+#   chess.html (37 retained P1 fixes + bilingual dialog framework +
+#   flipBoard view/side decoupling + transactional PGN import).
+#   Previous round-93 pin 4686d017c6d5c2e6b0c3... stays above as history.
+BUNDLE_SHA256 = "250d21cb2ff0149747eddb7d5555b0670a3679dd150f711bf7f1fd01776af433"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

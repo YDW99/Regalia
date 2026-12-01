@@ -805,6 +805,16 @@ def main() -> None:
         #   from fixed base f783179) became OUT_OF_SCOPE. Restore them.
         #   RANGE REGISTRATION only -- not a security relaxation;
         #   check() counts stay 27/38.
+        # v1.2.4 round-94 RANGE REGISTRATION against the fixed f783179
+        #   base (NOT a security relaxation): round-94 fact-corrects the
+        #   network-security-config comment (P1-28) and widens the six
+        #   security workflows' push trigger to `upload` (§9.1, P2
+        #   downgrade). The old gate derived its allowlist before these
+        #   paths were ever touched, so a direct push would make them
+        #   OUT_OF_SCOPE. check() counts stay 27/38.
+        "src/main/res/xml/network_security_config.xml",
+        ".github/workflows/pmd.yml",
+        ".github/workflows/semgrep.yml",
         ".github/ISSUE_TEMPLATE/bug_report.yml",
         ".github/ISSUE_TEMPLATE/feature_request.yml",
     }
