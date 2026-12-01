@@ -3362,7 +3362,9 @@ if(showCtrlMap&&!reviewMode){
 const infoSq=hoveredSquare||selectedSquare;let infoCtrl=null;
 if(infoSq&&cm){const e=cm[infoSq.row][infoSq.col];if(e)infoCtrl=e;}
 const oppC=OPP_COLOR[playerColor];
-const flip=playerColor==='black';
+// v1.2.4 round-94 (P1-40): XOR keeps the original black-to-move-down
+//   default while allowing a pure camera flip that does NOT change sides.
+const flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
 return {cm, infoSq, infoCtrl, oppC, flip};
 } // end _computeRenderState
 
@@ -4052,7 +4054,9 @@ function updateAfterMove(){requestEngineEval();
   // Update control map cache (board has changed after a move)
   const ctrlKey=showCtrlMap?gameState.hash:'off';
   if(ctrlKey!==cachedCtrlKey){cachedCtrlMap=showCtrlMap?getCtrlMap(gameState.board):null;cachedCtrlKey=ctrlKey;}
-  const flip=playerColor==='black';
+  // v1.2.4 round-94 (P1-40): XOR keeps the original black-to-move-down
+  //   default while allowing a pure camera flip that does NOT change sides.
+  const flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
   let _checkKingPos=getCheckKingPos(gameState);
   const cm=showCtrlMap?cachedCtrlMap:null;
   // Targeted update: only update squares that actually changed
@@ -4110,7 +4114,17 @@ function updateAfterMove(){requestEngineEval();
   //   (v1.2.3 round-20: markDirty removed as dead code — it always routed to
   //   render() anyway, so call render() directly.)
   if(_fullRenderTimer)clearTimeout(_fullRenderTimer);
-  _fullRenderTimer=setTimeout(()=>{if(!animationInProgress&&!isAIThinking)render();},350);
+  // v1.2.4 round-94 (P1-38): the 350ms timer fired while isAIThinking was
+  //   true (doAIMove is scheduled right after updateAfterMove), so render()
+  //   was DROPPED with no re-arm — the move list stayed stale for the whole
+  //   engine search. Re-schedule (bounded) instead of discarding.
+  const _scheduleFullRender=(delay,_tries)=>{
+    _fullRenderTimer=setTimeout(function(){
+      if((animationInProgress||isAIThinking)&&(_tries||0)<40){_scheduleFullRender(250,(_tries||0)+1);return;}
+      try{render();}catch(e){console.warn('[UI] full render failed:',e?.message?e.message:e);}
+    },delay||350);
+  };
+  _scheduleFullRender(350,0);
   }catch(e){render();}
 }
 
@@ -4163,7 +4177,9 @@ function _getSvgOverlay(){
 // Update only arrow lines in the persistent SVG (fast path)
 function _updateArrows(infoSq){
   const cm=showCtrlMap?cachedCtrlMap:null;
-  const flip=playerColor==='black';
+  // v1.2.4 round-94 (P1-40): XOR keeps the original black-to-move-down
+  //   default while allowing a pure camera flip that does NOT change sides.
+  const flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
   // Build cache key to skip redundant updates
   const arrowKey=(!infoSq||!cm)?'none':infoSq.row+','+infoSq.col;
   if(arrowKey===_cachedArrowKey)return; // nothing changed, skip
@@ -4236,7 +4252,9 @@ function _invalidateArrowCache(){
 function _updateChangedSquares(oldInfoSq,newInfoSq,oldLegalSet,newLegalSet){
   const gridEl=document.getElementById('board-grid');
   if(!gridEl){return;}
-  const flip=playerColor==='black';
+  // v1.2.4 round-94 (P1-40): XOR keeps the original black-to-move-down
+  //   default while allowing a pure camera flip that does NOT change sides.
+  const flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
   let _checkKingPos=getCheckKingPos(gameState);
   const cm=showCtrlMap?cachedCtrlMap:null;
   const sqEls=gridEl.querySelectorAll('.sq');
@@ -5646,7 +5664,12 @@ function reviewGoTo(step){
   if(cached!=null){
     _sfEval=cached.eval;_sfMateDistance=cached.mate!=null?cached.mate:0;
     _sfWdlW=cached.wdlW!=null?cached.wdlW:-1;_sfWdlD=cached.wdlD!=null?cached.wdlD:-1;_sfWdlL=cached.wdlL!=null?cached.wdlL:-1;
-    _sfDepth=cached.depth!=null?cached.depth:0;_sfSeldepth=cached.seldepth!=null?cached.seldepth:0;_sfEvalReady=true;_evalLoading=false;
+    _sfDepth=cached.depth!=null?cached.depth:0;_sfSeldepth=cached.seldepth!=null?cached.seldepth:0;_sfEvalReady=true;
+    // v1.2.4 round-94 (P1-33): only clear _evalLoading when NO search is
+    //   actually in flight. The round-58b de-dup guard reads it as "a
+    //   search is running"; clearing it here for a cached step let a second
+    //   dispatch through and killed the healthy in-flight search.
+    if(!(typeof _evalSafetyTimerId!=='undefined'&&_evalSafetyTimerId))_evalLoading=false;
     // v1.2.3 round-18 (bug fix): also restore _sfSeldepth from the cache —
     //   the live-eval path (ai-bridge.js) restores all six fields; omitting
     //   seldepth here left the previous step's value on screen (stale SD).
@@ -5875,6 +5898,15 @@ function _endEvalDeepBatchIfActive(){
 
 function reviewAnalyzeAll(){
   if(!reviewMode||!reviewStates||reviewStates.length===0)return;
+  // v1.2.4 round-94 (P1-37): a second click mid-batch used to re-arm the
+  //   180s watchdog, wipe _reviewAnalyzePriorityQueue (the user's long-press
+  //   priorities), re-dispatch the in-flight step with a NEW generation and
+  //   then discard the first search's result as stale. Every other long
+  //   operation in this file has an explicit re-entrancy guard.
+  if(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive){
+    try{showToast(T('analyzing_all'),2500);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
   // v1.2.3 P1 (Round 17 P1-3 / Round 18 A-P1-2): Begin the Java-side batch
   //   flag so engineEvalDeep() skips the per-step forceFullStrength() +
   //   applyEvalModeOptions() setoption storm. The begin-hook sets the
@@ -5958,13 +5990,21 @@ function reviewAnalyzeAll(){
 //   whole-batch watchdog — see guide §6.2 #14). Gated on the batch flag so
 //   non-batch callers can never fire it; returns true when the batch was
 //   terminated by this call.
+// v1.2.4 round-94 (P1-35): a separate PROOF-OF-LIFE clock. The 180s
+//   wall clock must never kill a healthy-but-slow `go depth 22` step that
+//   is still emitting progress lines. Both clocks have to expire.
+let _batchLastProofOfLifeAt=0;
 function _batchWallClockExceeded(){
   if(typeof _reviewAnalyzeAllActive!=='undefined'&&!_reviewAnalyzeAllActive)return false;
-  if(typeof _batchLastStepCompletedAt!=='undefined'
-     &&_batchLastStepCompletedAt>0
-     &&performance.now()-_batchLastStepCompletedAt>180000
+  const now=performance.now();
+  const sinceStep=(typeof _batchLastStepCompletedAt!=='undefined'&&_batchLastStepCompletedAt>0)
+    ?now-_batchLastStepCompletedAt:0;
+  const sinceProof=(typeof _batchLastProofOfLifeAt!=='undefined'&&_batchLastProofOfLifeAt>0)
+    ?now-_batchLastProofOfLifeAt:0;
+  if(sinceStep>180000&&sinceProof>60000
      &&typeof _terminateBatchAfterRepeatedFailures==='function'){
-    try{_terminateBatchAfterRepeatedFailures('no step completed for 180s');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{_terminateBatchAfterRepeatedFailures('no step completed for 180s and no engine output for 60s');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{showToast(T('batch_terminated_no_progress'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return true;
   }
   return false;
@@ -5982,6 +6022,11 @@ function _batchWallClockExceeded(){
  *   engine is now terminated here instead of hanging the batch forever.
  */
 function _reviewAnalyzeResetSafetyTimer(){
+  // v1.2.4 round-94 (P1-35): every progress line is proof the engine is
+  //   alive. The old comment claimed progress lines "reset this timer",
+  //   but the 180s clock only read _batchLastStepCompletedAt, which is
+  //   updated on COMPLETION — so a slow healthy step was terminated.
+  _batchLastProofOfLifeAt=performance.now();
   if(_batchWallClockExceeded())return;
   if(_reviewAnalyzeSafetyTimer){clearTimeout(_reviewAnalyzeSafetyTimer);}
   _reviewAnalyzeSafetyTimer=setTimeout(function(){

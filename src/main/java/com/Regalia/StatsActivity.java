@@ -125,6 +125,8 @@ public class StatsActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicBoolean backCloseHandled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private android.os.Handler backFallbackHandler;
+    /** v1.2.4 round-94 (P1-19): one-shot WebView teardown guard. */
+    private boolean _webViewTeardownDone = false;
     // v1.2.4 round-91 (P1-4): generation token so a stale BACK fallback
     //   from an earlier key press cannot finish() the Activity.
     // v1.2.4 round-93 (Sonar #4/#22): ++ on a volatile int is NOT atomic.
@@ -614,6 +616,15 @@ public class StatsActivity extends Activity {
                 Log.e(TAG, "Stats WebView render process gone: crashed=" +
                         (detail != null && detail.didCrash())); // mobsf-ignore: android_logging
                 try {
+                    // v1.2.4 round-94 (P1-19): clear the field BEFORE
+                    //   destroying, exactly like MainActivity.clearWebViewIfMatches.
+                    //   Otherwise onDestroy() ran the full 7-step teardown on
+                    //   an already-destroyed WebView (second destroy() plus
+                    //   stopLoading/removeView/clearHistory/loadUrl/onPause).
+                    if (view != null && view == webView) {
+                        webView = null;
+                        _webViewTeardownDone = true;
+                    }
                     if (view != null) {
                         view.destroy();
                     }
@@ -996,7 +1007,12 @@ public class StatsActivity extends Activity {
         //   Previously only webView.destroy() was called, which could leak JS
         //   callbacks, cause WindowLeaked exceptions, and leave a stale
         //   AndroidBridge interface pointing to the destroyed StatsActivity.
-        if (webView != null) {
+        // v1.2.4 round-94 (P1-19): idempotence guard for the teardown.
+        if (_webViewTeardownDone) {
+            Log.i(TAG, "Stats WebView teardown already done — skipping"); // mobsf-ignore: android_logging
+            webView = null;
+        } else if (webView != null) {
+            _webViewTeardownDone = true;
             // v1.2.1: 与 MainActivity.onDestroy 保持一致 —— 先 stopLoading() 终止
             //   in-flight 加载，避免某些 OEM ROM（HyperOS 3 / MIUI）在 destroy()
             //   后仍派发 load 回调到已销毁的 native peer，触发 SIGSEGV。

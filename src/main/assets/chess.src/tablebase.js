@@ -1240,6 +1240,22 @@ function importPGN(pgnText){
   // v1.1.1 Phase 61: _resetGameUIState() now clears ALL per-game caches centrally.
   //   We call it FIRST, then set the PGN-import-specific values AFTER so they
   //   survive the reset.
+  // v1.2.4 round-94 (P1-36): transactional boundary. The destructive
+  //   state swap used to happen BEFORE the variation-replay loop, and a
+  //   single throw in moveAlg() left the user's game destroyed on the
+  //   PGN's start position with no way back. Snapshot first, restore on
+  //   ANY failure below.
+  // Declared with var (function scope) so the catch below can see it even
+  //   though the assignment happens inside the try block.
+  var _prevImport={
+    gameState:gameState,moveRecords:moveRecords,stateHistory:stateHistory,
+    reviewBaseState:(typeof reviewBaseState!=='undefined'?reviewBaseState:null),
+    lastMove:(typeof lastMove!=='undefined'?lastMove:null),
+    gameOver:(typeof gameOver!=='undefined'?gameOver:null),
+    _gameOverStatusKey:(typeof _gameOverStatusKey!=='undefined'?_gameOverStatusKey:null),
+    _setupFEN:(typeof _setupFEN!=='undefined'?_setupFEN:null),
+    _importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined'?_importedStartMoveNum:1)
+  };
   gameState=startState;_resetGameUIState();gameOverSoundPlayed=false;
   // v1.1.1 Phase 61: Set PGN-import-specific values (after reset).
   if(_importedSetupFEN!==null&&typeof _setupFEN!=='undefined'){
@@ -1896,9 +1912,29 @@ function importPGN(pgnText){
   }
   showToast(T('pgn_imported'),3000);
   requestEngineEval();
+  return true;                 // v1.2.4 round-94 (P1-39): explicit success
   }catch(e){
     console.error('importPGN: error during import',e);
-    showToast(T('pgn_invalid'),3000);
+    // v1.2.4 round-94 (P1-36): roll back EVERY piece of state the import
+    //   touched before replay, then re-render. The user sees the original
+    //   game, not a half-imported one.
+    try{
+      if(_prevImport){
+      gameState=_prevImport.gameState;
+      moveRecords=_prevImport.moveRecords;
+      stateHistory=_prevImport.stateHistory;
+      if(typeof reviewBaseState!=='undefined')reviewBaseState=_prevImport.reviewBaseState;
+      if(typeof lastMove!=='undefined')lastMove=_prevImport.lastMove;
+      if(typeof gameOver!=='undefined')gameOver=_prevImport.gameOver;
+      if(typeof _gameOverStatusKey!=='undefined')_gameOverStatusKey=_prevImport._gameOverStatusKey;
+      if(typeof _setSetupFEN==='function')_setSetupFEN(_prevImport._setupFEN);
+      if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=_prevImport._importedStartMoveNum;
+      if(typeof _resetGameUIState==='function')_resetGameUIState();
+      if(typeof render==='function')render();
+      }
+    }catch(e2){console.warn('[Tablebase] import rollback failed:',e2?.message?e2.message:e2);}
+    showToast(T('pgn_import_failed_restored'),3000);
+    return false;              // v1.2.4 round-94 (P1-39): explicit failure
   }
 }
 
@@ -1928,16 +1964,19 @@ function importPGNAsync(pgnText){
   //   is the only meaningful part and is retained.
   return new Promise(function(resolve){
     setTimeout(function(){
-      var _beforeState=gameState;
+      var _importResult=false;
       try{
-        importPGN(pgnText);
+        _importResult=(importPGN(pgnText)===true);
       }catch(e){
         console.error('importPGNAsync: sync import failed',e);
         try{showToast(T('pgn_invalid'),3000);}catch(_e){}
         resolve(false);
         return;
       }
-      resolve(gameState!==_beforeState);
+      // v1.2.4 round-94 (P1-39): gameState!==_beforeState was a side-effect
+      //   of the PRE-import state swap, so a half-failed import still
+      //   resolved(true) and the caller showed "imported" on a broken game.
+      resolve(_importResult);
     },50); // 50ms yield for UI paint
   });
 }

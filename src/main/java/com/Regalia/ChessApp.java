@@ -57,8 +57,11 @@ public class ChessApp extends Application {
                 // SECURITY (MobSF #1): Minimize logging — only log the exception TYPE and
                 // a one-line summary, never the full stack trace or throwable.getMessage()
                 // (which may contain sensitive paths, FEN strings, or engine internals).
-                // The full stack trace is written to Android's dropbox by the system
-                // automatically; we don't need to duplicate it in app logs.
+                // v1.2.4 round-94 (P1-31): CORRECTION — the non-main-thread
+                //   path below deliberately does NOT chain to the default
+                //   handler, so Android's dropbox/crash machinery never sees
+                //   these exceptions. The trace is instead written to an
+                //   app-private file (see below); it is NOT in logcat.
                 String threadName = thread.getName();
                 String excType = throwable.getClass().getSimpleName();
                 Log.e(TAG, "Uncaught exception in thread " + threadName + ": " + excType); // mobsf-ignore: android_logging
@@ -102,8 +105,9 @@ public class ChessApp extends Application {
                         // v1.0.8 PHASE 49: do NOT pass `throwable` to Log.e — that
                         //   dumps the full stack trace (MobSF #1 violation: the trace
                         //   may contain sensitive paths, FEN strings, or engine
-                        //   internals). Log the type + a one-line summary only; the
-                        //   system dropbox already captures the full trace.
+                        //   internals). Log the type + a one-line summary only.
+                        //   v1.2.4 round-94 (P1-31): this Error path DOES chain
+                        //   to the default handler, so dropbox sees it.
                         Log.e(TAG, "Non-main thread Error (" + excType + ") — chaining to default handler"); // mobsf-ignore: android_logging
                         if (defaultHandler != null) {
                             defaultHandler.uncaughtException(thread, throwable);
@@ -111,6 +115,24 @@ public class ChessApp extends Application {
                         return;
                     }
                     Log.w(TAG, "Non-main thread exception suppressed: " + excType); // mobsf-ignore: android_logging
+                    // v1.2.4 round-94 (P1-31): keep the process alive BUT do
+                    //   not lose the cause. The old code returned with only a
+                    //   one-line log — no stack, no thread name, no attribution
+                    //   — and a dead SF-Reader / file-IO / JavaBridge thread
+                    //   surfaced to the user as "AI never moves". Persist the
+                    //   trace to app-private storage (never logcat, preserving
+                    //   the MobSF "no sensitive data in logcat" property).
+                    try {
+                        java.io.File f = new java.io.File(ChessApp.this.getFilesDir(),
+                                "crash/last-bg-exception.txt");
+                        java.io.File parent = f.getParentFile();
+                        if (parent != null) parent.mkdirs();
+                        java.io.PrintWriter w = new java.io.PrintWriter(f, "UTF-8");
+                        w.println("thread=" + threadName);
+                        w.println("type=" + excType);
+                        throwable.printStackTrace(w);
+                        w.close();
+                    } catch (Throwable ignored) { }
                     // Don't call defaultHandler — this prevents the crash dialog
                     // The thread will die but the app process continues
                     return;

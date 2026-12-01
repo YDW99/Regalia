@@ -1,5 +1,56 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-94 — 代码审查报告 v3 结项 (2026-12-02)
+
+- **触发**：`Regalia-round94-任务书.md`。报告 v3 方法学可靠（99 个
+  `@JavascriptInterface`、20 个 Java 文件、bundle SHA、绝大多数
+  `file:line` 均复核准确），但带两套互相冲突的 P1 编号、1 条语义误判、
+  1 条基础设施夸大、2 条优先级错配和 8 处定位错误。本轮以 §3 正文编号
+  为唯一基准：**40 条 → 剔除 1（P1-27 存储权限语义）、降级 2
+  （P1-07 正则 / §9.1 CI 表述）、保留 37 条**。
+- **R94-P0（用户可见 / 数据丢失）**：P1-14 导入结果载荷兼容对象字面量且
+  失败不再报成功；P1-13 十个纯持久化 setter 不再被「引擎未就绪」静默丢弃；
+  P1-20 统计页补 `onStatsHTMLExported` 双语回执；P1-05 批次结束补
+  `restoreGameplayOptions()`；P1-40 `flipBoard()` 拆出 `boardFlipped`
+  纯视角标志，`playerColor` 不再被翻转改动；P1-36/39 PGN 导入事务化
+  （失败自动回滚 + 显式 boolean）；P1-24/25 导出写入原子化 + 两张
+  HashMap 合成一张 `ConcurrentHashMap<PendingExport>`；P1-17 统计页 PGN
+  交接改为确认后才消费；P1-18 桥接重建事务化 + 降级弹窗。
+- **R94-P1（状态所有权）**：P1-01 启动代际守卫、P1-02 握手失败不再置
+  `shutdownRequested`、P1-03 `compensateRacedStop` 改为放弃命令（重发
+  `stop` 无法取消随后的 `go`）、P1-04 每次 `go` 前二次检查；P1-06 批次
+  标志双所有者；P1-33 缓存命中不清在飞信号；P1-34 `break`→`continue`；
+  P1-35 180s 看门狗新增存活证明时钟（两时钟同时过期才终止）；
+  P1-37 重入守卫；P1-38 全量渲染改有界重排；P1-11 自动值与手动偏好
+  分键 + 关闭时重新下发；P1-12 导入后重新断言显式 Threads/Hash；
+  P1-22 BACK ack 带代际，杜绝旧回执吃掉新按键的兜底。
+- **R94-P2（健壮性 / 线程）**：P1-09 读取线程局部快照、P1-10 七处
+  `position fen` 统一消毒、P1-15 FGS 后台启动被拒时可见提示、
+  P1-16 `serviceStopping` 关闭 isRunning 滞后窗口、P1-19 StatsActivity
+  幂等拆除、P1-21 `requestPermissions` 切 UI 线程、P1-23 SAF 读取移出
+  UI 线程、P1-26 `copyTags` 原子写、P1-29/30 传感器 `running` 守卫与
+  `volatile` 状态、P1-31 后台异常写 app 私有崩溃文件并纠正注释、
+  P1-32 Java 让 MultiPV index 1 也走实时通道并删 JS 陈旧 primaryLine。
+- **R94-P3**：P1-07 正则 `(\S+)`；P1-28 纠正「minSdk 23 也受 pin-set
+  保护」为「NSC 仅 API 24+」；§9.1 给 6 个安全 workflow 的
+  `push.branches` 补 `upload`（**未**去掉 unzip workflow 的
+  `on.push.paths`，那是 FIX-5/FIX-11 的防循环设计）；§9.3/§9.4 新增
+  `verifier/runs/round94-contract-checks.py`（跨域契约双向差集、
+  台账集合包含、导出列表一致性、故障注入 `_dirty`、bundle 同源，23/23）。
+  v11/v13 `source-gate.py` 仅做 3 条 RANGE REGISTRATION，
+  check 计数保持 27/38。
+- **UI/UX（§4 硬性要求）**：新增 25 个 zh/en 成对 i18n 键；统一
+  `.dov[role=dialog]` 双语弹窗框架，BACK 与背板共用一个
+  `_r94DialogDismiss()` 且**永远执行消极选择**（取消 / 放弃 / 稍后 /
+  不翻转 / 不开启）；成功与失败全部有 Toast 或弹窗回执。
+- chess.html 两次重建逐字节一致：25,637 LF / 1,576,201 B /
+  SHA-256 `250d21cb2ff0149747eddb7d5555b0670a3679dd150f711bf7f1fd01776af433`；v11/v13 `BUNDLE_SHA256` 与 7 份台账
+  **同批次**同步（沿用 round93 的原子链：先直推 `*-direct-push.zip`，
+  再替换根 `upload.zip`）。
+- **明确不做**：P1-27 的「权限授予检查」改法（会制造新 bug）、§9.1 的
+  「全部失效」表述、APK 重签、`abortOnError` 翻转、`main`/PR#68 冲突、
+  引擎二进制下载任务。
+
 ## v1.2.4 round-93 — SonarCloud PR#68 Quality Gate recovery (2026-12-02)
 
 - **Trigger**: PR#68 head `9806c17` had Quality Gate **failed** —

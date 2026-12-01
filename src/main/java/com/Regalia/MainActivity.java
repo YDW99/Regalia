@@ -159,6 +159,9 @@ public class MainActivity extends Activity {
     //   page must not trap the user either.
     private final java.util.concurrent.atomic.AtomicBoolean backCloseHandled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+    /** v1.2.4 round-94 (P1-22): the generation whose ack actually arrived. */
+    private final java.util.concurrent.atomic.AtomicInteger backAckGeneration =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
     private Handler backFallbackHandler;
     private static final int BACK_FALLBACK_MS = 250; // same as StatsActivity
 
@@ -169,7 +172,23 @@ public class MainActivity extends Activity {
      *   API. AtomicBoolean is thread-safe, no main-thread hop needed.
      */
     void notifyBackHandled() {
+        notifyBackHandled(backFallbackGeneration.get());
+    }
+
+    /** v1.2.4 round-94 (P1-22): only the CURRENT generation's ack counts. */
+    void notifyBackHandled(int gen) {
+        if (gen != backFallbackGeneration.get()) {
+            Log.i(TAG, "stale BACK ack ignored (gen=" + gen + ", current="
+                    + backFallbackGeneration.get() + ")"); // mobsf-ignore: android_logging
+            return;
+        }
+        backAckGeneration.set(gen);
         backCloseHandled.set(true);
+    }
+
+    /** v1.2.4 round-94 (P1-22): used by the legacy no-arg bridge ack. */
+    int currentBackGeneration() {
+        return backFallbackGeneration.get();
     }
 
     /**
@@ -223,11 +242,15 @@ public class MainActivity extends Activity {
             //   dispatching, then schedule the 250ms fallback (see field doc).
             backCloseHandled.set(false);
             final int backGeneration = backFallbackGeneration.incrementAndGet();
+            // v1.2.4 round-94 (P1-22): arm the ack generation BEFORE dispatch;
+            //   the JS wrapper echoes it back so a stale ack cannot cancel
+            //   this press's 250ms safety net.
+            backAckGeneration.set(-1);
             try {
                 webView.evaluateJavascript(
                     "if(typeof handleBackPress==='function'){try{handleBackPress();}finally{" +
-                    "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackMainBackHandled){" +
-                    "try{AndroidBridge.ackMainBackHandled();}catch(e){}}}}",
+                    "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackMainBackHandledForGeneration){" +
+                    "try{AndroidBridge.ackMainBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}}",
                     null);
             } catch (Throwable e) {
                 // v1.2.3 round-48 (ROB-5): the JS bridge is broken — do NOT
@@ -249,7 +272,8 @@ public class MainActivity extends Activity {
                         // v1.2.4 round-91 (P1-4): ignore a fallback left over
                         //   from an earlier BACK press.
                         if (backGeneration == backFallbackGeneration.get()
-                                && !backCloseHandled.get() && !isFinishing() && !isDestroyed) {
+                                && backAckGeneration.get() != backGeneration
+                                && !isFinishing() && !isDestroyed) {
                             Log.w(TAG, "BACK fallback: no JS ack within " + BACK_FALLBACK_MS + "ms — finishing");
                             finish();
                         }
@@ -549,11 +573,39 @@ public class MainActivity extends Activity {
                 }
                 if (stockfishEngine == null) {
                     Log.w(TAG, "Retry " + (initRetryCount + 1) + ": stockfishEngine is null, attempting re-creation"); // mobsf-ignore: android_logging
+                    // v1.2.4 round-94 (P1-18): transactional re-creation.
+                    //   Build -> register the JS interface -> ONLY THEN publish
+                    //   the field. The old order published a non-null field
+                    //   before addJavascriptInterface(), so a failed
+                    //   registration left "engine exists, bridge does not":
+                    //   the null guard below never fired again, retries died,
+                    //   no fallback UI, and the page silently lost all JS
+                    //   functionality with zero diagnostics.
                     try {
-                        stockfishEngine = new StockfishNative(MainActivity.this);
-                        webView.addJavascriptInterface(stockfishEngine, "AndroidBridge");
+                        StockfishNative rebuilt = new StockfishNative(MainActivity.this);
+                        WebView wv = webView;
+                        if (wv == null) {
+                            throw new IllegalStateException("webView gone — cannot register JS bridge");
+                        }
+                        wv.addJavascriptInterface(rebuilt, "AndroidBridge");
+                        stockfishEngine = rebuilt;   // publish only after both succeeded
                     } catch (Throwable e) {
                         Log.e(TAG, "Engine re-creation failed", e);
+                        // v1.2.4 round-94 (P1-18): do not leave a fully
+                        //   rendered but non-functional UI with zero feedback.
+                        //   Offer a bilingual "Reconnect / Later" dialog;
+                        //   BACK chooses "Later" (the negative choice).
+                        WebView wv = webView;
+                        if (wv != null) {
+                            try {
+                                wv.evaluateJavascript(
+                                    "if(typeof _showBridgeUnavailableDialog==='function')" +
+                                    "_showBridgeUnavailableDialog();", null);
+                            } catch (Throwable ignored) { }
+                        }
+                        // Fall back to the pre-rebuild null field so the retry
+                        // / fallback branches below stay reachable.
+                        stockfishEngine = null;
                     }
                     // v1.2.3 round-34 (PR52 v4 Gitar Changes Requested): if the
                     //   constructor persistently fails, stockfishEngine remains
@@ -1009,12 +1061,14 @@ public class MainActivity extends Activity {
         // back on MainActivity); Cancel in this context = dismiss the prompt
         // without importing. The "stay on stats" behavior is handled in
         // stats.html's returnToGame() interceptor.
+        // v1.2.4 round-94 (P1-17): the one-shot handshake is consumed ONLY
+        //   after the payload has actually been handed to JS. The old code
+        //   nulled the static field first, so a WebView that was not ready
+        //   (fallback mode / chess.html still loading) destroyed the entire
+        //   stats-page import with no log and no user feedback.
         if (StatsActivity.importedPGNOnStats != null) {
             final String importedPGN = StatsActivity.importedPGNOnStats;
-            // round-47 (S2696 kept): importedPGNOnStats 为跨 Activity 静态握手字段（StatsActivity 写入、此处读取后清零），有意为之。
-            StatsActivity.importedPGNOnStats = null; // One-shot consume
             if (webView != null && importedPGN.length() > 0) {
-                // JSON-encode the PGN text for safe JS string passing.
                 String jsonPGN;
                 try {
                     jsonPGN = new org.json.JSONObject().put("pgn", importedPGN).toString();
@@ -1023,10 +1077,31 @@ public class MainActivity extends Activity {
                     jsonPGN = "{\"pgn\":\"\"}";
                 }
                 webView.evaluateJavascript(
-                    "if(typeof _showStatsImportBackPrompt==='function'){try{var _d=" + jsonPGN +
-                    ";_showStatsImportBackPrompt(_d.pgn);}catch(e){console.error('stats import-back prompt error:',e);}}",
-                    null);
+                    "(function(){try{" +
+                    "if(typeof _showStatsImportBackPrompt==='function'){var _d=" + jsonPGN +
+                    ";_showStatsImportBackPrompt(_d.pgn);return 'ok';}" +
+                    // Page not ready: hand the PGN to the JS-side retry/discard
+                    // dialog so it is owned by JS rather than a static field.
+                    "if(typeof _showStatsPgnHandoffPrompt==='function'){" +
+                    "_showStatsPgnHandoffPrompt(" + org.json.JSONObject.quote(importedPGN) +
+                    ");return 'deferred';}" +
+                    "return 'unavailable';}catch(e){return 'error';}})()",
+                    new android.webkit.ValueCallback<String>() {
+                        @Override public void onReceiveValue(String v) {
+                            // The PGN is now owned by JS (delivered or held by
+                            // the handoff dialog). Consuming here is safe.
+                            if (!"unavailable".equals(v)) {
+                                Log.i(TAG, "Stats import-back handoff: " + v); // mobsf-ignore: android_logging
+                                StatsActivity.importedPGNOnStats = null;
+                            } else {
+                                // No JS receptor at all — keep the static
+                                // field so the next onResume can retry.
+                                Log.w(TAG, "Stats import-back: page has no receptor — retaining PGN"); // mobsf-ignore: android_logging
+                            }
+                        }
+                    });
             }
+            // webView == null: deliberately RETAIN the payload (no data loss).
         }
     }
 

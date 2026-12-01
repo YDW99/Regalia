@@ -128,6 +128,11 @@ public class EngineSettingsHelper {
         void notifyEngineInfo();
         void postJsCallback(String jsExpression);
         void safeExecute(Runnable r, String tag);
+        /** v1.2.4 round-94 (P1-12): re-send one UCI option to the LIVE engine
+         *  after applySettings(). Needed because applySettings() runs the
+         *  hardware-detect pass when autoConfig=true, which overwrites the
+         *  just-imported explicit Threads/Hash in the engine (not in prefs). */
+        void reassertEngineOption(String name, String value);
     }
 
     public EngineSettingsHelper(Context context, Callbacks callbacks) {
@@ -285,6 +290,19 @@ public class EngineSettingsHelper {
                                 Log.w(TAG, "stopAndWaitForBestmove during import failed", t);
                             }
                             callbacks.applySettings();
+                            // v1.2.4 round-94 (P1-12): applySettings() with
+                            //   autoConfig=true calls detectHardwareAndConfigure(),
+                            //   which overwrites the LIVE Threads/Hash with
+                            //   detected values. Re-assert any explicitly
+                            //   imported value afterwards so the per-key
+                            //   "applied:true" report stays truthful.
+                            for (PendingSetting s2 : pending) {
+                                if (KEY_THREADS.equals(s2.key)) {
+                                    callbacks.reassertEngineOption("Threads", String.valueOf(s2.intValue));
+                                } else if (KEY_HASH.equals(s2.key)) {
+                                    callbacks.reassertEngineOption("Hash", String.valueOf(s2.intValue));
+                                }
+                            }
                             callbacks.notifyEngineInfo();
                         } else {
                             Log.i(TAG, "Engine not ready — settings saved, will apply on next engineReady");

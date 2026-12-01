@@ -1147,3 +1147,19 @@ v1.2.4 round-93 (2026-12-02) — SonarCloud PR#68 Quality Gate recovery.
   Other fixes: 3 dead vars, 2 AtomicInteger races, 1 ReDoS -> linear scan,
   nested ternary, merged if, includes/Number.*, 6 for-of, 5 optional chains.
   APK re-signing, abortOnError and the 15 rejected items remain scheduled.
+
+v1.2.4 round-94 (2026-12-02) — 代码审查报告 v3 结项（37 条保留项）。
+  以 round94 任务书 §3 正文编号为唯一基准；剔除 P1-27 语义误判，
+  降级 P1-07 正则与 §9.1 CI 表述，修正 8 处定位。R94-P0：导入结果
+  对象载荷兼容、10 个纯持久化 setter、统计页导出回执、批次选项还原、
+  flipBoard 视角/执子方解耦、PGN 导入事务回滚、导出原子写、统计页
+  PGN 确认后消费、桥接重建事务化。R94-P1：启动代际守卫、raced-stop
+  改为放弃命令、go 前二次检查、批次双所有者、存活证明看门狗、
+  autoConfig 手动/自动分键、BACK ack 代际。R94-P2：读取线程快照、
+  7 处 FEN 消毒、FGS 后台提示、传感器守卫、UI 线程编组、私有崩溃日志、
+  MultiPV index 1 实时通道。R94-P3：正则、NSC 注释纠错、6 个安全
+  workflow 补 upload、独立行为门禁 23/23。新增 25 个 zh/en 成对键与
+  统一双语弹窗框架（BACK=消极选择）。chess.html: 25,637 LF /
+  1,576,201 B / SHA-256 250d21cb2ff0149747eddb7d5555b0670a3679dd150f711bf7f1fd01776af433；v11/v13 BUNDLE_SHA256 +
+  7 台账同批次同步（round-93 pin 4686d017c6d5c2e6b0c365f1772ae9a59a8c3fc58a3681d70c4a4307913b9766 保留为历史）。
+  APK 重签、abortOnError、main/PR#68 冲突仍排后续轮次。

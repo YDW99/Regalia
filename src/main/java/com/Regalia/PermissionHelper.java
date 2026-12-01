@@ -91,6 +91,15 @@ public class PermissionHelper {
      *   “无权限”并诱发不必要的权限弹窗（R77 指控点）。私有目录不可用（外部
      *   存储被移除等）时回落到旧权限检查结果，仅作诊断信号。
      */
+    /**
+     * v1.2.4 round-94 (P1-27 triage): this method answers "is app-private
+     *   storage AVAILABLE", NOT "was a runtime permission GRANTED". Every
+     *   real save/load path in Regalia uses getFilesDir()/getExternalFilesDir()
+     *   (permission-free on all API levels) or SAF. The legacy
+     *   READ/WRITE_EXTERNAL_STORAGE request therefore buys nothing; this
+     *   check must NOT be reworked into a grant check or a user who denies a
+     *   needless permission would lose access to perfectly usable storage.
+     */
     public boolean hasStoragePermission() {
         if (Build.VERSION.SDK_INT >= 33) {
             // Android 13+: 无需运行时存储权限——SAF 处理一切
@@ -127,24 +136,35 @@ public class PermissionHelper {
      * Android 13+: 无需运行时权限——SAF 处理文件访问
      */
     public void requestStoragePermission() {
-        Activity activity = activityRef.get();
+        final Activity activity = activityRef.get();
         if (activity == null) return;
-        try {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                activity.requestPermissions(
-                    new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
-                    REQUEST_CODE_STORAGE_PERMISSION
-                );
-            } else if (Build.VERSION.SDK_INT < 33) {
-                activity.requestPermissions(
-                    new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},
-                    REQUEST_CODE_STORAGE_PERMISSION
-                );
+        // v1.2.4 round-94 (P1-21): requestPermissions is a UI-thread API.
+        //   This method is reached from a @JavascriptInterface call on the
+        //   WebView JavaBridge thread. Every other Activity API in this repo
+        //   (SafPickerHelper pickers, openStatsPage) already marshals to
+        //   runOnUiThread; this one was the sole omission.
+        activity.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        activity.requestPermissions(
+                            new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                            REQUEST_CODE_STORAGE_PERMISSION
+                        );
+                    } else if (Build.VERSION.SDK_INT < 33) {
+                        activity.requestPermissions(
+                            new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},
+                            REQUEST_CODE_STORAGE_PERMISSION
+                        );
+                    }
+                    // Android 13+: 无需请求
+                } catch (Throwable e) {
+                    // v1.2.4 round-94: the JS side shows the bilingual
+                    //   "permission request failed" toast via onPermissionResult.
+                    Log.w(TAG, "requestStoragePermission failed", e);
+                }
             }
-            // Android 13+: 无需请求
-        } catch (Throwable e) {
-            Log.w(TAG, "requestStoragePermission failed", e);
-        }
+        });
     }
 
     /**
@@ -170,14 +190,19 @@ public class PermissionHelper {
             Log.w(TAG, "requestNotificationPermission: activity is null");
             return;
         }
-        try {
-            activity.requestPermissions(
-                new String[]{Manifest.permission.POST_NOTIFICATIONS},
-                REQUEST_CODE_NOTIFICATION_PERMISSION
-            );
-        } catch (Throwable e) {
-            Log.w(TAG, "requestNotificationPermission failed", e);
-        }
+        // v1.2.4 round-94 (P1-21): marshalled to the UI thread (see above).
+        activity.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    activity.requestPermissions(
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                        REQUEST_CODE_NOTIFICATION_PERMISSION
+                    );
+                } catch (Throwable e) {
+                    Log.w(TAG, "requestNotificationPermission failed", e);
+                }
+            }
+        });
     }
 
     /**

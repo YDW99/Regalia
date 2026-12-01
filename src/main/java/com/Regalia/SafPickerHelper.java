@@ -109,8 +109,23 @@ public class SafPickerHelper {
     //   export's content into the first file the user picked. The legacy
     //   single slot is kept as the fallback for the paths that do not carry a
     //   request code.
-    private final java.util.Map<Integer,String> _pendingExportContentByCode = new java.util.HashMap<>();
-    private final java.util.Map<Integer,String> _pendingExportTypeByCode = new java.util.HashMap<>();
+    // v1.2.4 round-94 (P1-25): ONE record, ONE concurrent map. The old pair
+    //   of plain HashMaps published the content entry one statement BEFORE
+    //   the type entry, so a result landing in that gap saw exportType==null
+    //   and NPE'd in queryDisplayName/notifyExport*, which in turn NPE'd in
+    //   the failure handler — the JS side never got ANY export callback.
+    //   Plain HashMap resize under concurrent put/remove can also spin on
+    //   API 23. A single ConcurrentHashMap entry makes the pair atomic.
+    private static final class PendingExport {
+        final String content;
+        final String type;
+        PendingExport(String content, String type) {
+            this.content = content;
+            this.type = type;
+        }
+    }
+    private final java.util.Map<Integer,PendingExport> _pendingExportByCode =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     private volatile String _pendingExportContent = null;
     /** 挂起的导出类型 — "settings" 或 "pgn" */
@@ -169,8 +184,7 @@ public class SafPickerHelper {
         _pendingExportType = exportType;
         // v1.2.4 round-87 (T-20): bind the pending content to this request
         //   code so a second export cannot take the first one's slot.
-        _pendingExportContentByCode.put(requestCode, content);
-        _pendingExportTypeByCode.put(requestCode, exportType);
+        _pendingExportByCode.put(requestCode, new PendingExport(content, exportType));
         Activity activity = activityRef.get();
         if (activity == null) {
             Log.w(TAG, logLabel + ": no valid Activity reference"); // mobsf-ignore: android_logging
@@ -182,8 +196,7 @@ public class SafPickerHelper {
             //   sentinel "settings").
             _pendingExportContent = null;
             _pendingExportType = "settings";
-            _pendingExportContentByCode.remove(requestCode);
-            _pendingExportTypeByCode.remove(requestCode);
+            _pendingExportByCode.remove(requestCode);
             callbacks.postJsCallback("if(typeof showToast==='function')showToast('Activity unavailable')");
             return;
         }
@@ -212,8 +225,7 @@ public class SafPickerHelper {
                         Log.e(TAG, "SAF export picker failed on UI thread", t); // mobsf-ignore: android_logging
                         _pendingExportContent = null;
                         _pendingExportType = "settings";
-                        _pendingExportContentByCode.remove(requestCodeToUse);
-                        _pendingExportTypeByCode.remove(requestCodeToUse);
+                        _pendingExportByCode.remove(requestCodeToUse);
                         showFilePickerUnavailableToast();
                     }
                 }
@@ -226,8 +238,7 @@ public class SafPickerHelper {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
             _pendingExportContent = null;
             _pendingExportType = "settings";
-            _pendingExportContentByCode.remove(requestCode);
-            _pendingExportTypeByCode.remove(requestCode);
+            _pendingExportByCode.remove(requestCode);
             showFilePickerUnavailableToast();
         }
     }
@@ -245,8 +256,7 @@ public class SafPickerHelper {
         _pendingExportType = "settings";
         // v1.2.4 round-87 (T-20): a cancel is global — every pending export
         //   slot is dropped, not just the legacy one.
-        _pendingExportContentByCode.clear();
-        _pendingExportTypeByCode.clear();
+        _pendingExportByCode.clear();
         try {
             callbacks.postJsCallback("if(typeof onExportCancelled==='function')onExportCancelled();");
         } catch (Exception ignored) {
@@ -259,9 +269,13 @@ public class SafPickerHelper {
         // v1.2.4 round-87 (T-20): take the content bound to THIS request code.
         // The legacy single slot is the fallback for the callers that do not
         // carry a request code.
-        String content = _pendingExportContentByCode.remove(requestCode);
-        String exportType = _pendingExportTypeByCode.remove(requestCode);
-        if (content == null) {
+        PendingExport pending = _pendingExportByCode.remove(requestCode);
+        String content;
+        String exportType;
+        if (pending != null) {
+            content = pending.content;
+            exportType = pending.type;   // never null — same record as content
+        } else {
             content = _pendingExportContent;
             exportType = _pendingExportType;
         }
@@ -406,39 +420,61 @@ public class SafPickerHelper {
     }
 
     /** 处理 SAF 设置导入结果 */
-    public void handleImportResult(Intent data) {
+    public void handleImportResult(final Intent data) {
         if (data == null || data.getData() == null) return;
-        try {
-            Uri uri = data.getData();
-            // v1.2.1: 不再 takePersistableUriPermission —— 一次性读取不需要持久授权。
-            // v1.0.3 FIX: 立即关闭设置对话框，不等异步导入完成
-            callbacks.postJsCallback("try{showEngineConfig=false;var d=document.querySelector('.dov[role=\"dialog\"]');if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay');if(fb)fb.remove();if(typeof render==='function')render();}catch(e){}");
-            String content = readTextFromUri(uri);
-            // 导入设置 — JS 端 onSettingsImported 回调会显示 toast
-            callbacks.importSettings(content);
-        } catch (Throwable e) {
-            Log.e(TAG, "handleImportResult failed", e);
-            callbacks.postJsCallback("if(typeof showToast==='function')showToast('Failed to read file')");
-        }
+        // v1.2.4 round-94 (P1-23): this method is called from
+        //   MainActivity.onActivityResult (UI thread). Reading a cloud-backed
+        //   SAF provider can take seconds — doing it inline caused ANRs.
+        //   postJsCallback() marshals back to the main handler, so dispatching
+        //   from a worker is safe.
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    Uri uri = data.getData();
+                    callbacks.postJsCallback("try{showEngineConfig=false;var d=document.querySelector('.dov[role=\"dialog\"]');if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay');if(fb)fb.remove();}catch(e){}");
+                    String content = readTextFromUri(uri);
+                    // 导入设置 — JS 端 onSettingsImported 回调会显示 toast
+                    callbacks.importSettings(content);
+                } catch (Throwable e) {
+                    Log.e(TAG, "handleImportResult failed", e);
+                    callbacks.postJsCallback("if(typeof showToast==='function')showToast(" +
+                            callbacks.escapeJsString(
+                                    isEnglishMode() ? "Failed to read settings file" : "\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u53d6\u5931\u8d25") + ")");
+                }
+            }
+        }, "regalia-saf-settings-read").start();
     }
 
     /** 处理 SAF PGN 导入结果 */
-    public void handlePGNImportResult(Intent data) {
+    public void handlePGNImportResult(final Intent data) {
         if (data == null || data.getData() == null) return;
-        try {
-            Uri uri = data.getData();
-            // v1.2.1: 不再 takePersistableUriPermission —— 一次性读取不需要持久授权。
-            String content = readPgnFromUri(uri);
-            content = sanitizePgnContent(content);
-            String jsonContent = encodePgnAsJson(content);
-            callbacks.postJsCallback("if(typeof onPGNFileRead==='function'){try{var _d=" + jsonContent + ";onPGNFileRead(_d.content);}catch(e){console.error('PGN file read callback error:',e);}}");
-        } catch (Throwable e) {
-            Log.e(TAG, "handlePGNImportResult failed", e);
-            callbacks.postJsCallback("if(typeof showToast==='function')showToast('Failed to read PGN file')");
-        }
+        // v1.2.4 round-94 (P1-23): the whole read + sanitize + JSON-encode
+        //   pipeline (up to 10MB / 200k lines) used to run on the UI thread.
+        //   StatsActivity already solved this with a worker thread; mirror it.
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    Uri uri = data.getData();
+                    String content = readPgnFromUri(uri);
+                    content = sanitizePgnContent(content);
+                    String jsonContent = encodePgnAsJson(content);
+                    callbacks.postJsCallback("if(typeof onPGNFileRead==='function'){try{var _d=" + jsonContent + ";onPGNFileRead(_d.content);}catch(e){console.error('PGN file read callback error:',e);}}");
+                } catch (Throwable e) {
+                    Log.e(TAG, "handlePGNImportResult failed", e);
+                    callbacks.postJsCallback("if(typeof showToast==='function')showToast(" +
+                            callbacks.escapeJsString(
+                                    isEnglishMode() ? "Failed to read PGN file" : "PGN \u6587\u4ef6\u8bfb\u53d6\u5931\u8d25") + ")");
+                }
+            }
+        }, "regalia-saf-pgn-read").start();
     }
 
     // v1.2.1: takePersistableReadPermission 已删除 —— 一次性读取不需要持久授权。
+
+    /** v1.2.4 round-94: bilingual failure toasts for the worker threads. */
+    private static boolean isEnglishMode() {
+        return !java.util.Locale.getDefault().getLanguage().startsWith("zh");
+    }
 
     /** 从 URI 读取文本内容（设置文件） */
     private String readTextFromUri(Uri uri) throws Throwable {

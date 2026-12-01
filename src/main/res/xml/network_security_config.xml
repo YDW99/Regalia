@@ -35,8 +35,13 @@
     stale pins cannot permanently brick the optional tablebase feature.
   - Certificate Transparency (#4): Android 10+ (API 29+) enforces CT for all
     certificates issued from certificates whose CT enforcement dates have passed,
-    via the platform Conscrypt provider. minSdk 23 devices without platform CT
-    still benefit from the pin-set above. No additional library is needed.
+    via the platform Conscrypt provider.
+    v1.2.4 round-94 (P1-28) FACT CORRECTION: networkSecurityConfig is honoured
+    ONLY on API 24+; minSdk 23 devices get NO platform pin-set enforcement at
+    all, so tablebase requests on API 23 are validated by the system trust
+    store only. The claim that "minSdk 23 devices still benefit from the
+    pin-set above" was false. TlsSecurityHelper.validatePin() is the reserved
+    programmatic fallback and is NOT wired into the request path yet.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">

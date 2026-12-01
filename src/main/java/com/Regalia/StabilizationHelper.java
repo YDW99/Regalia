@@ -111,10 +111,14 @@ public class StabilizationHelper implements SensorEventListener {
     private Sensor linAccelSensor;
 
     // Translation integration state (device frame, from linear_acceleration)
-    private float velX = 0, velY = 0;
-    private float dispX = 0, dispY = 0;
+    // v1.2.4 round-94 (P1-30): start()/stop() run on the WebView JavaBridge
+    //   thread while the integration state is read on the main looper. Plain
+    //   float/long fields had NO happens-before, so a stop() reset could be
+    //   invisible to the sensor callback (torn / stale displacement).
+    private volatile float velX = 0, velY = 0;
+    private volatile float dispX = 0, dispY = 0;
 
-    private long lastJsCallbackTime = 0;
+    private volatile long lastJsCallbackTime = 0;
 
     public StabilizationHelper(Context context, WebView webView) {
         this.context = context;
@@ -172,6 +176,7 @@ public class StabilizationHelper implements SensorEventListener {
             //   closes the cross-thread contract.
             boolean registered = sensorManager.registerListener(this, linAccelSensor, rate, mainHandler);
             if (registered) {
+                running = true;
                 anyRegistered = true;
             } else {
                 Log.w(TAG, "registerListener returned false for TYPE_LINEAR_ACCELERATION — stabilization inactive");
@@ -209,11 +214,22 @@ public class StabilizationHelper implements SensorEventListener {
     }
 
     public void stop() {
+        // v1.2.4 round-94 (P1-29): flip the guard FIRST. SensorEvents already
+        //   queued on the main looper used to land after unregister,
+        //   re-integrate a non-zero displacement and CANCEL the pending
+        //   (0,0) reset with removeCallbacks — leaving the board permanently
+        //   offset by up to MAX_DISPLACEMENT_PX with no recovery path.
+        running = false;
         if (sensorManager != null) {
             try { sensorManager.unregisterListener(this); } catch (Throwable e) { Log.w(TAG, "unregister failed", e); }
         }
-        // Reset board to center.
-        applyTransform(0, 0);
+        // Marshal the zeroing onto the SAME looper as sensor delivery so it
+        // is ordered after any in-flight event (which is now rejected).
+        mainHandler.post(new Runnable() {
+            @Override public void run() {
+                applyTransform(0f, 0f);
+            }
+        });
         velX = velY = dispX = dispY = 0;
         _lastSensorNanos = 0; // v1.0.8 PHASE 32: reset on stop too
         Log.i(TAG, "Stabilization stopped");
@@ -221,6 +237,9 @@ public class StabilizationHelper implements SensorEventListener {
 
     @Override
     public void onSensorChanged(SensorEvent event) {
+        // v1.2.4 round-94 (P1-29): ignore events that were already queued
+        //   when stop() ran; they must not resurrect a stale offset.
+        if (!running) return;
         if (event == null || event.sensor == null) return;
         int type = event.sensor.getType();
         if (type == Sensor.TYPE_LINEAR_ACCELERATION) {
@@ -254,7 +273,9 @@ public class StabilizationHelper implements SensorEventListener {
     }
 
     // v1.0.8 PHASE 32 ROBUSTNESS: track last event timestamp for dt computation
-    private long _lastSensorNanos = 0;
+    private volatile long _lastSensorNanos = 0;
+    /** v1.2.4 round-94 (P1-29): reject in-flight SensorEvents after stop(). */
+    private volatile boolean running = false;
 
     /**
      * Process linear acceleration (gravity already removed) to compute device

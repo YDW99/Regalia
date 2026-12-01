@@ -191,11 +191,15 @@ public class FileIoHelper {
                     Log.w(TAG, "writeToFileInternal: mkdirs failed for " + parentDir.getAbsolutePath()); // mobsf-ignore: android_logging
                 }
             } // mobsf-ignore: android_logging
-            try (FileOutputStream fos = new FileOutputStream(file);
-                 OutputStreamWriter writer = new OutputStreamWriter(fos, "UTF-8")) {
-                writer.write(content);
-                writer.flush();
-            }
+            // v1.2.4 round-94 (P1-24 / I4): writeTextFile() is the fallback
+            //   path for "export engine settings" when SAF is unavailable —
+            //   the ONE user-visible file the user walks away with. The old
+            //   truncating FileOutputStream could leave a half-written file
+            //   (and still report success) if the process was killed mid-write
+            //   (the HyperOS 3 threat model this repo documents repeatedly).
+            //   Use the project's own atomic writer: tmp + fsync data +
+            //   Os.rename + fsync parent dir.
+            AtomicFileStore.writeUtf8(file, content);
             Log.i(TAG, "File written (" + tag + "): " + path);
             return true;
         } catch (IOException | SecurityException e) {

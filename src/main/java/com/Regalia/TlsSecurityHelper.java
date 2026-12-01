@@ -218,11 +218,12 @@ public final class TlsSecurityHelper {
      * configured pins (PIN_LE_E7, PIN_ISRG_X1, PIN_ISRG_X2). A mismatch
      * throws CertificateException.
      *
-     * This method is a programmatic fallback to the platform's
-     * network_security_config.xml <pin-set> enforcement. The XML pin-set
-     * remains the primary enforcement mechanism for the tablebase API
-     * endpoint; this method provides a hook for programmatic validation
-     * (e.g., if future code uses OkHttp or a custom TrustManager).
+     * This method is a RESERVED programmatic fallback to the platform's
+     * network_security_config.xml <pin-set> enforcement. v1.2.4 round-94
+     * (P1-28): the XML pin-set is primary on API 24+ ONLY; it has NO callers
+     * in this tree and NO effect on minSdk 23, where tablebase requests are
+     * validated by the system trust store alone. Do not describe it as an
+     * active defence until it is actually wired into the request path.
      *
      * @param cert The X.509 certificate to validate
      * @throws CertificateException if the pin does not match any configured pin

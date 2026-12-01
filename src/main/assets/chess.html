@@ -1337,6 +1337,12 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
 
 // ===================== i18n SYSTEM =====================
 let _lang='zh';
+// v1.2.4 round-94 (P1-40): PURE VIEW flag. playerColor owns the human's
+//   side (AI turn detection, eval-bar perspective, PGN [White]/[Black]);
+//   boardFlipped owns ONLY the camera. They were the same variable, so
+//   tapping 🔃 silently switched sides and made the engine play for the
+//   human. Orientation = (playerColor==='black') XOR boardFlipped.
+let boardFlipped=false;
 // v1.2.4 round-86 (P0-39): the position whose draw claim the player declined
 //   (empty = none). Keyed by position hash so that a LATER, different position
 //   can legitimately raise the prompt again.
@@ -1925,6 +1931,35 @@ const _i18n={
 'setup_ep_err_blocked':{zh:'过路兵的跳过格或起始格被占用，该标记非法',en:'En-passant marker illegal: skipped or origin square is occupied'},
 'setup_ep_err_wrong_color':{zh:'过路兵标记所在的兵的颜色必须与走棋方不同',en:'Pawn with en-passant marker must be the opposite color of the side to move'},
 'setup_ep_err_no_capturer':{zh:'过路兵标记所在的兵的左或右侧必须有相邻的异色兵（可吃过路兵的兵）',en:'Pawn with en-passant marker must have an adjacent enemy pawn that can capture it'},
+// v1.2.4 round-94: bilingual feedback for the new dialogs / toasts.
+//   Every key carries zh + en; T() falls back to zh automatically.
+'settings_import_failed':{zh:'导入失败',en:'Import failed'},
+'settings_import_done_detail':{zh:'查看导入详情',en:'View import details'},
+'settings_saved_pending_engine':{zh:'设置已保存，引擎启动后生效',en:'Settings saved; applied when the engine starts'},
+'stats_html_exported':{zh:'已导出到：',en:'Exported to: '},
+'stats_html_export_failed':{zh:'HTML 导出失败',en:'HTML export failed'},
+'export_write_failed':{zh:'导出文件写入失败',en:'Export file could not be written'},
+'pgn_import_failed_restored':{zh:'导入失败，已恢复原对局',en:'Import failed; previous game restored'},
+'stats_pgn_handoff_title':{zh:'🗃️ 导入内容未送达',en:'🗃️ Import not delivered'},
+'stats_pgn_handoff_msg':{zh:'统计页的 PGN 尚未送达主界面，是否重试？',en:'The PGN from the stats page did not reach the game. Retry?'},
+'bridge_unavailable_title':{zh:'⚠️ 引擎接口不可用',en:'⚠️ Engine bridge unavailable'},
+'bridge_unavailable_msg':{zh:'页面可浏览但功能不可用。是否重新连接引擎？',en:'The page is readable but not functional. Reconnect the engine?'},
+'flip_mode_title':{zh:'🔃 翻转方式',en:'🔃 Flip mode'},
+'flip_mode_msg':{zh:'仅翻转视角不会改变执子方；换边会让引擎替你走棋。',en:'View-only keeps your side; switching sides lets the engine move for you.'},
+'flip_view_only':{zh:'仅翻转视角',en:'Flip view only'},
+'flip_switch_side':{zh:'换边（引擎接手）',en:'Switch side (engine plays)'},
+'autoconfig_overwrite_title':{zh:'⚙️ 开启自动配置？',en:'⚙️ Enable auto config?'},
+'autoconfig_overwrite_msg':{zh:'开启后将用硬件检测值覆盖手动设置的线程数与哈希，是否继续？',en:'This replaces your manual Threads/Hash with detected values. Continue?'},
+'autoconfig_recomputed':{zh:'已导入；自动配置已重新计算线程/哈希',en:'Imported; auto config recomputed Threads/Hash'},
+'batch_terminated_no_progress':{zh:'分析已停止：长时间无进展',en:'Analysis stopped: no progress for a long time'},
+'permission_request_failed':{zh:'权限请求失败，请到系统设置中开启',en:'Permission request failed; enable it in system settings'},
+'engine_service_deferred':{zh:'回到前台后将恢复引擎保活',en:'Engine keep-alive will resume when back in foreground'},
+'btn_retry':{zh:'重试',en:'Retry'},
+'btn_later':{zh:'稍后',en:'Later'},
+'btn_discard':{zh:'放弃',en:'Discard'},
+'btn_continue':{zh:'继续',en:'Continue'},
+'btn_cancel':{zh:'取消',en:'Cancel'},
+'import_failed_title':{zh:'设置导入失败',en:'Settings import failed'},
 };
 // Auto-detect language on startup
 (function(){
@@ -2735,7 +2770,7 @@ function animateMove(from,to,pieceSym,pieceType,isCapture,isCheck,pieceColor){
   for(let i=0;i<oldAnims.length;i++)oldAnims[i].remove();
 
   const cs=CELL;
-  const _flip=playerColor==='black';
+  const _flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
   const _fc=_flip?7-from.col:from.col, _fr=_flip?7-from.row:from.row;
   const _tc=_flip?7-to.col:to.col,    _tr=_flip?7-to.row:to.row;
   const dx=(_tc-_fc)*cs, dy=(_tr-_fr)*cs;
@@ -2888,7 +2923,7 @@ function _reattachActiveAnimations(){
   const bwrap=_cachedBwrap||(_cachedBwrap=document.querySelector('.bwrap'));
   if(!bwrap||!bwrap.parentNode){_cachedBwrap=null;return;}
   const cs=CELL;
-  const _flip=playerColor==='black';
+  const _flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
   for(const a of _activeAnimEls){
     // v1.0.8 PHASE 28 (bug fix): _fc/_fr must be computed OUTSIDE the if-block
     //   (they were const-scoped inside, causing ReferenceError in the snap-to-dest
@@ -10385,33 +10420,14 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
   // a separate callback (onPonderProgress) from the Java side.
   // SAFETY: Ensure stale ponder info is never displayed during active AI/hint search
   if(isAIThinking||isHintLoading){if(_ponderMoveSAN||_ponderBarInfo){_ponderGen++;_ponderMoveSAN='';_ponderBarInfo='';_pendingPonderMoveUCI=null;_updateAIThinkDisplay();}}
-  // Track primary PV line for MultiPV display when MultiPV is enabled
-  // FIX: Use cached _cachedMultiPV instead of calling getEngineSettings() on every progress tick.
-  // The JNI call + JSON.parse was causing significant overhead at 10-50 ticks/second.
-  if(_cachedMultiPV>1){
-    // v1.2.4 round-86 (P0-16): the primary line's PV was hard-coded to '',
-    //   so the hint bar showed only the SCORE of the best move and never the
-    //   move itself, while lines 2..N showed both. _multiPVResult[0].pv
-    //   already carries the primary PV.
-    //   DISPLAY-ONLY: this PV is NOT fed into the divergence tracker
-    //   (_pendingEnginePVs), so it can never be written into the PGN as a
-    //   variation. The PGN's variation set remains owned by
-    //   _registerEnginePVForDivergence -> _checkPVDivergence ->
-    //   _attachDivergentPV, which records only from the divergence point.
-    const _pv1=_multiPVResult?.[0]?.pv||'';
-    const primaryLine={index:1,depth:depth,scoreCp:scoreCp,scoreMate:scoreMate,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,pv:_pv1};
-    let found=false;
-    for(let i=0;i<_multiPVLines.length;i++){
-      if(_multiPVLines[i].index===1){_multiPVLines[i]=primaryLine;found=true;break;}
-    }
-    if(!found)_multiPVLines.push(primaryLine);
-    // v1.0.5 Rev56 PERF: only sort when a new line was appended (same
-    // optimization as onMultiPVProgress above).
-    if(!found){
-      _multiPVLines.sort(function(a,b){return a.index-b.index;});
-    }
-    _updateMultiPVDisplay();
-  }
+  // v1.2.4 round-94 (P1-32): the primary line is NO LONGER built here.
+  //   _multiPVResult holds the PREVIOUS completed search, so feeding
+  //   _multiPVResult[0].pv into the hint bar showed the score of THIS
+  //   position with the PV of the LAST position. Java now emits index 1
+  //   through onMultiPVProgress (StockfishNative multiPVIndex>=1), which
+  //   carries the CURRENT search's PV and owns the whole _multiPVLines
+  //   update. Keeping this block would overwrite that fresh line with a
+  //   stale one on every progress tick.
 }
 
 // Ponder progress is decoupled from move records (never appears as variation),
@@ -10523,7 +10539,12 @@ function _cacheStaleReviewEvalByFen(_cbFenNav,scoreCp,scoreMate,bgW,bgD,bgL,bgDe
         try{if(typeof _refreshReviewMoveListEvals==='function')_refreshReviewMoveListEvals();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
         return true;
       }
-      break;
+      // v1.2.4 round-94 (P1-34): a repeated FEN can appear at several
+      //   steps. The old break discarded a COMPLETED engine result just
+      //   because the FIRST matching step was already cached, even when a
+      //   later matching step still needed it — exactly the opposite of
+      //   round-58b's "never throw away finished work" invariant.
+      continue;
     }
   }
   return false;
@@ -11171,8 +11192,14 @@ function restartCurrentEngine(){
     }
   },2500);
 }
-function setConfigThreads(v){v=Math.max(1,Math.min(64,Number.parseInt(v)||1));if(engineSettingsData){engineSettingsData.threads=v;}_bridgeCall(function(bridge){bridge.setEngineThreads(v);});renderEngineConfigAndUpdate();}
-function setConfigHash(v){v=Math.max(1,Math.min(4096,Number.parseInt(v)||64));if(engineSettingsData){engineSettingsData.hash=v;}_bridgeCall(function(bridge){bridge.setEngineHash(v);});renderEngineConfigAndUpdate();}
+// v1.2.4 round-94 (P1-13): the 10 setters below are PURE PERSISTENCE —
+//   Java's setters always write SharedPreferences before the isEngineReady()
+//   check. Gating them on a ready engine silently DISCARDED every change made
+//   while the engine was starting/restarting; the panel showed the new value
+//   while prefs kept the old one, so it reverted on the next launch.
+//   requireEngine=false restores the Java contract.
+function setConfigThreads(v){v=Math.max(1,Math.min(64,Number.parseInt(v)||1));if(engineSettingsData){engineSettingsData.threads=v;}_bridgeCall(function(bridge){bridge.setEngineThreads(v);},null,false);renderEngineConfigAndUpdate();}
+function setConfigHash(v){v=Math.max(1,Math.min(4096,Number.parseInt(v)||64));if(engineSettingsData){engineSettingsData.hash=v;}_bridgeCall(function(bridge){bridge.setEngineHash(v);},null,false);renderEngineConfigAndUpdate();}
 function setConfigMultiPV(v){
   v=Math.max(1,Math.min(8,Number.parseInt(v)||1));
   if(engineSettingsData)engineSettingsData.multiPV=v;
@@ -11193,35 +11220,47 @@ function setConfigMultiPV(v){
     _hintBarInfo='';
     if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();
   }
-  _bridgeCall(function(bridge){bridge.setEngineMultiPV(v);});
+  _bridgeCall(function(bridge){bridge.setEngineMultiPV(v);},null,false);
   renderEngineConfigAndUpdate();
 }
-function setConfigMoveOverhead(v){v=Math.max(0,Math.min(5000,Number.parseInt(v)||30));if(engineSettingsData){engineSettingsData.moveOverhead=v;}_bridgeCall(function(bridge){bridge.setEngineMoveOverhead(v);});renderEngineConfigAndUpdate();}
+function setConfigMoveOverhead(v){v=Math.max(0,Math.min(1000,Number.parseInt(v)||30));if(engineSettingsData){engineSettingsData.moveOverhead=v;}_bridgeCall(function(bridge){bridge.setEngineMoveOverhead(v);},null,false);renderEngineConfigAndUpdate();}
 function togglePonder(){
   const newVal=!engineSettingsData||!engineSettingsData.ponder;
   if(engineSettingsData)engineSettingsData.ponder=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setEnginePonder(newVal);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setEnginePonder(newVal);},null,false);renderEngineConfigAndUpdate();
 }
 function toggleShowWDL(){
   const newVal=!engineSettingsData||!engineSettingsData.showWDL;
   if(engineSettingsData)engineSettingsData.showWDL=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setEngineShowWDL(newVal);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setEngineShowWDL(newVal);},null,false);renderEngineConfigAndUpdate();
 }
-function setConfigSkillLevel(v){v=Math.max(0,Math.min(20,Number.parseInt(v)||20));if(engineSettingsData){engineSettingsData.skillLevel=v;}_bridgeCall(function(bridge){bridge.setEngineSkillLevel(v);});renderEngineConfigAndUpdate();}
+function setConfigSkillLevel(v){v=Math.max(0,Math.min(20,Number.parseInt(v)||20));if(engineSettingsData){engineSettingsData.skillLevel=v;}_bridgeCall(function(bridge){bridge.setEngineSkillLevel(v);},null,false);renderEngineConfigAndUpdate();}
 function toggleLimitElo(){
   const newVal=!engineSettingsData||!engineSettingsData.limitStrength;
   if(engineSettingsData)engineSettingsData.limitStrength=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);},null,false);renderEngineConfigAndUpdate();
 }
-function setConfigElo(v){v=Math.max(500,Math.min(3500,Number.parseInt(v)||2800));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);});renderEngineConfigAndUpdate();}
+function setConfigElo(v){v=Math.max(500,Math.min(3500,Number.parseInt(v)||2800));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);renderEngineConfigAndUpdate();}
 function toggleAutoConfig(){
   const newVal=!engineSettingsData||!engineSettingsData.autoConfig;
+  // v1.2.4 round-94 (P1-11): enabling autoConfig recomputes the LIVE
+  //   Threads/Hash from hardware detection. Ask first; BACK = Cancel
+  //   (the negative choice, so autoConfig stays off).
+  if(newVal&&typeof _showAutoConfigConfirm==='function'){
+    _showAutoConfigConfirm(function(){_applyToggleAutoConfig(newVal);});
+    return;
+  }
+  _applyToggleAutoConfig(newVal);
+}
+function _applyToggleAutoConfig(newVal){
   if(engineSettingsData)engineSettingsData.autoConfig=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setAutoConfig(newVal);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setAutoConfig(newVal);},null,false);
+  renderEngineConfigAndUpdate();
+  if(newVal){try{showToast(T('autoconfig_recomputed'));}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
 }
 function exportEngineSettings(){
   _bridgeCall(function(bridge){
@@ -11294,7 +11333,7 @@ function importEngineSettings(){
 }
 // JS callbacks from Java
 function onEngineInfo(info){
-  try{engineConfigData=JSON.parse(info);
+  try{engineConfigData=(typeof info==='string')?JSON.parse(info):info;
     // v1.0.3 FIX: Only update the config dialog if showEngineConfig is still true.
     // After settings import, onSettingsImported sets showEngineConfig=false and
     // removes the dialog overlay. But onEngineInfo may fire BEFORE onSettingsImported
@@ -11314,7 +11353,14 @@ function onEngineSwitched(result){
 }
 function onSettingsImported(result){
   try{
-    const r=JSON.parse(result);
+    // v1.2.4 round-94 (P1-14 / I3): Java posts an OBJECT literal
+    //   (onSettingsImported({"success":true,...})), not a JSON string.
+    //   JSON.parse(object) throws SyntaxError ("[object Object]"), and the
+    //   old catch swallowed it and showed "settings_import_done" — so a
+    //   FAILED import was reported to the user as SUCCESS. Accept both
+    //   conventions (same fix already used at onMultiPVResult below).
+    const r=(typeof result==='string')?JSON.parse(result):result;
+    if(!r||typeof r!=='object')throw new Error('bad import payload');
     if(r.success){
       const baseMsg=T('settings_imported');
       let suffix='';
@@ -11386,9 +11432,19 @@ function onSettingsImported(result){
         if(dov3){dov3.remove();}
       },300);
     }else{
-      showToast(T('settings_import_fail')+': '+(r.message||'unknown'));
+      // v1.2.4 round-94 (P1-14): surface the REAL rejection reason and
+      //   offer a detail dialog; never claim success on a failed import.
+      const msg=T('settings_import_fail')+': '+(r.message||'unknown');
+      showToast(msg);
+      if(typeof _showImportFailureDetail==='function'){
+        try{_showImportFailureDetail(msg);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      }
     }
-  }catch(e){showToast(T('settings_import_done'));}
+  }catch(e){
+    console.error('onSettingsImported payload error:',e);
+    // v1.2.4 round-94: a parse/payload error is a FAILURE, not a success.
+    showToast(T('settings_import_failed'));
+  }
 }
 
 // MultiPV progress callback — receives secondary PV lines during search
@@ -12243,6 +12299,10 @@ function requestEngineEval(){
   //   alive. Truthfulness of the in-flight signal: _evalSafetyTimerId is
   //   armed only between a manual dispatch and its callback/watchdog fire,
   //   and _evalLoading is cleared by every completion/error path.
+  //   v1.2.4 round-94 (P1-33): ui.js reviewGoTo's cache-hit branch must
+  //   NOT clear _evalLoading while another step's search is in flight —
+  //   doing so let a second engineEvalDeep(fen3) through, aborting the
+  //   healthy search and restarting it from depth 1.
   if(reviewMode&&_evalLoading&&_evalSafetyTimerId
      &&_evalLastDispatchedGen===_evalRequestGen
      &&typeof _evalLastDispatchedFen==='string'&&_evalLastDispatchedFen
@@ -14008,6 +14068,22 @@ function importPGN(pgnText){
   // v1.1.1 Phase 61: _resetGameUIState() now clears ALL per-game caches centrally.
   //   We call it FIRST, then set the PGN-import-specific values AFTER so they
   //   survive the reset.
+  // v1.2.4 round-94 (P1-36): transactional boundary. The destructive
+  //   state swap used to happen BEFORE the variation-replay loop, and a
+  //   single throw in moveAlg() left the user's game destroyed on the
+  //   PGN's start position with no way back. Snapshot first, restore on
+  //   ANY failure below.
+  // Declared with var (function scope) so the catch below can see it even
+  //   though the assignment happens inside the try block.
+  var _prevImport={
+    gameState:gameState,moveRecords:moveRecords,stateHistory:stateHistory,
+    reviewBaseState:(typeof reviewBaseState!=='undefined'?reviewBaseState:null),
+    lastMove:(typeof lastMove!=='undefined'?lastMove:null),
+    gameOver:(typeof gameOver!=='undefined'?gameOver:null),
+    _gameOverStatusKey:(typeof _gameOverStatusKey!=='undefined'?_gameOverStatusKey:null),
+    _setupFEN:(typeof _setupFEN!=='undefined'?_setupFEN:null),
+    _importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined'?_importedStartMoveNum:1)
+  };
   gameState=startState;_resetGameUIState();gameOverSoundPlayed=false;
   // v1.1.1 Phase 61: Set PGN-import-specific values (after reset).
   if(_importedSetupFEN!==null&&typeof _setupFEN!=='undefined'){
@@ -14664,9 +14740,29 @@ function importPGN(pgnText){
   }
   showToast(T('pgn_imported'),3000);
   requestEngineEval();
+  return true;                 // v1.2.4 round-94 (P1-39): explicit success
   }catch(e){
     console.error('importPGN: error during import',e);
-    showToast(T('pgn_invalid'),3000);
+    // v1.2.4 round-94 (P1-36): roll back EVERY piece of state the import
+    //   touched before replay, then re-render. The user sees the original
+    //   game, not a half-imported one.
+    try{
+      if(_prevImport){
+      gameState=_prevImport.gameState;
+      moveRecords=_prevImport.moveRecords;
+      stateHistory=_prevImport.stateHistory;
+      if(typeof reviewBaseState!=='undefined')reviewBaseState=_prevImport.reviewBaseState;
+      if(typeof lastMove!=='undefined')lastMove=_prevImport.lastMove;
+      if(typeof gameOver!=='undefined')gameOver=_prevImport.gameOver;
+      if(typeof _gameOverStatusKey!=='undefined')_gameOverStatusKey=_prevImport._gameOverStatusKey;
+      if(typeof _setSetupFEN==='function')_setSetupFEN(_prevImport._setupFEN);
+      if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=_prevImport._importedStartMoveNum;
+      if(typeof _resetGameUIState==='function')_resetGameUIState();
+      if(typeof render==='function')render();
+      }
+    }catch(e2){console.warn('[Tablebase] import rollback failed:',e2?.message?e2.message:e2);}
+    showToast(T('pgn_import_failed_restored'),3000);
+    return false;              // v1.2.4 round-94 (P1-39): explicit failure
   }
 }
 
@@ -14696,16 +14792,19 @@ function importPGNAsync(pgnText){
   //   is the only meaningful part and is retained.
   return new Promise(function(resolve){
     setTimeout(function(){
-      var _beforeState=gameState;
+      var _importResult=false;
       try{
-        importPGN(pgnText);
+        _importResult=(importPGN(pgnText)===true);
       }catch(e){
         console.error('importPGNAsync: sync import failed',e);
         try{showToast(T('pgn_invalid'),3000);}catch(_e){}
         resolve(false);
         return;
       }
-      resolve(gameState!==_beforeState);
+      // v1.2.4 round-94 (P1-39): gameState!==_beforeState was a side-effect
+      //   of the PRE-import state swap, so a half-failed import still
+      //   resolved(true) and the caller showed "imported" on a broken game.
+      resolve(_importResult);
     },50); // 50ms yield for UI paint
   });
 }
@@ -16564,20 +16663,205 @@ render();requestEngineEval();
 HapticManager.fire('PIECE_SELECT');
 }
 
-function flipBoard(){
-  // v1.0.8 PHASE 22 supplement: flip sound (嗖声)
-  try{if(typeof playSound==='function')playSound('flip');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  // v1.0.8 PHASE 24 (bug fix): clear animation state so a mid-animation flip
-  //   doesn't leave an overlay at the wrong orientation.
+
+// ==========================================================================
+// v1.2.4 round-94: shared bilingual dialog framework.
+//   Style is deliberately the SAME as the existing .dov/.dlg/.dlg-btns
+//   modals (see _withPGNSaveCheck / stats.html _showStatsImportBackPrompt):
+//   z-index 10000, aria-modal, primary/secondary .btn, haptic feedback.
+//   EVERY multi-option dialog's BACK key and backdrop click execute the
+//   NEGATIVE choice (cancel / discard / later / no flip / do not enable).
+// ==========================================================================
+let _r94DialogVisible=false;
+let _r94DialogNode=null;
+let _r94DialogNegative=null;
+
+function _r94Esc(text){
+  return String(text==null?'':text).replace(/[&<>"']/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+/** Dismiss = NEGATIVE choice. Shared by BACK, backdrop and Cancel buttons. */
+function _r94DialogDismiss(){
+  if(!_r94DialogVisible)return;
+  _r94DialogVisible=false;
+  if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){}}
+  _r94DialogNode=null;
+  const negative=_r94DialogNegative;
+  _r94DialogNegative=null;
+  if(typeof negative==='function'){
+    try{negative();}catch(e){console.warn('[UI] r94 negative action failed:',e?.message?e.message:e);}
+  }
+}
+
+/**
+ * @param {object} opts {titleKey, msgKey|text, negative, buttons[]}
+ *   button = {key, primary, wide, action}. `action` runs AFTER the overlay
+ *   is removed so it may open a follow-up dialog (_showStatsImportBackPrompt).
+ */
+function _r94ShowDialog(opts){
+  if(_r94DialogVisible)return;                 // 防重入
+  _r94DialogVisible=true;
+  _r94DialogNegative=(typeof opts.negative==='function')?opts.negative:null;
+  const title=T(opts.titleKey);
+  const msg=(opts.text!=null)?opts.text:T(opts.msgKey);
+  const ov=document.createElement('div');
+  ov.className='dov';
+  ov.setAttribute('role','dialog');
+  ov.setAttribute('aria-modal','true');
+  ov.setAttribute('aria-label',title);
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;'
+    +'align-items:center;justify-content:center;z-index:10000;padding:10px '
+    +'calc(env(safe-area-inset-right) + 3px) 10px env(safe-area-inset-left);'
+    +'box-sizing:border-box;overflow-x:hidden';
+  const dlg=document.createElement('div');
+  dlg.className='dlg';
+  dlg.style.cssText='max-width:380px;background:var(--card,#221015);'
+    +'border:1px solid var(--border2,#d4a017);border-radius:8px;padding:18px;'
+    +'width:100%;box-sizing:border-box';
+  let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'
+    +_r94Esc(title)+'</h2>'
+    +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'
+    +_r94Esc(msg)+'</div>'
+    +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap">';
+  const buttons=opts.buttons||[];
+  buttons.forEach(function(b,i){
+    html+='<button type="button" class="btn '+(b.primary?'btn-p':'btn-s')
+      +'" data-r94="'+i+'" style="flex:1 1 '+(b.wide?'100%':'auto')
+      +';justify-content:center;margin-top:4px">'+_r94Esc(T(b.key))+'</button>';
+  });
+  html+='</div>';
+  dlg.innerHTML=html;
+  ov.appendChild(dlg);
+  // Backdrop = negative choice (same handler as BACK).
+  ov.addEventListener('click',function(e){if(e.target===ov)_r94DialogDismiss();});
+  buttons.forEach(function(b,i){
+    const el=dlg.querySelector('[data-r94="'+i+'"]');
+    if(!el)return;
+    el.addEventListener('click',function(){
+      try{HapticManager.fire('BUTTON_PRESS');}catch(e){}
+      // Clear BEFORE the action: a positive action may open another dialog.
+      _r94DialogVisible=false;
+      _r94DialogNegative=null;
+      if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){}}
+      _r94DialogNode=null;
+      if(typeof b.action==='function'){
+        try{b.action();}catch(e){console.warn('[UI] r94 button action failed:',e?.message?e.message:e);}
+      }
+    });
+  });
+  document.body.appendChild(ov);
+  _r94DialogNode=ov;
+}
+
+/** P1-17: stats-page PGN did not reach the main page. BACK = Discard. */
+function _showStatsPgnHandoffPrompt(pgnText){
+  _r94ShowDialog({
+    titleKey:'stats_pgn_handoff_title',
+    msgKey:'stats_pgn_handoff_msg',
+    negative:null,
+    buttons:[
+      {key:'btn_retry',primary:true,action:function(){
+        if(typeof _showStatsImportBackPrompt==='function')_showStatsImportBackPrompt(pgnText);
+      }},
+      {key:'btn_discard',primary:false,action:function(){/* 放弃导入内容 */}}
+    ]
+  });
+}
+
+/** P1-18: engine exists but JS bridge is gone. BACK = Later (no retry). */
+function _showBridgeUnavailableDialog(){
+  _r94ShowDialog({
+    titleKey:'bridge_unavailable_title',
+    msgKey:'bridge_unavailable_msg',
+    negative:null,
+    buttons:[
+      {key:'btn_retry',primary:true,action:function(){
+        try{
+          if(typeof _attemptEngineInit==='function')_attemptEngineInit();
+          else if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.initEngine==='function')AndroidBridge.initEngine();
+        }catch(e){console.warn('[UI] engine re-init failed:',e?.message?e.message:e);}
+      }},
+      {key:'btn_later',primary:false,action:function(){/* 消极：不重试 */}}
+    ]
+  });
+}
+
+/** P1-14: single-button detail for a FAILED settings import. BACK = close. */
+function _showImportFailureDetail(msg){
+  _r94ShowDialog({
+    titleKey:'import_failed_title',
+    text:msg,
+    negative:null,
+    buttons:[{key:'btn_cancel',primary:false,action:function(){}}]
+  });
+}
+
+/** P1-11: enabling autoConfig recomputes live Threads/Hash. BACK = Cancel. */
+function _showAutoConfigConfirm(onConfirm){
+  _r94ShowDialog({
+    titleKey:'autoconfig_overwrite_title',
+    msgKey:'autoconfig_overwrite_msg',
+    negative:null,
+    buttons:[
+      {key:'btn_continue',primary:true,action:function(){
+        if(typeof onConfirm==='function')onConfirm();
+      }},
+      {key:'btn_cancel',primary:false,action:function(){/* 不开启 */}}
+    ]
+  });
+}
+
+/** P1-40: three-way flip. BACK = Cancel (no flip at all). */
+function _showFlipModeDialog(){
+  _r94ShowDialog({
+    titleKey:'flip_mode_title',
+    msgKey:'flip_mode_msg',
+    negative:function(){/* 消极：不翻转 */},
+    buttons:[
+      {key:'flip_view_only',primary:true,action:function(){_applyFlipViewOnly();}},
+      {key:'flip_switch_side',primary:false,action:function(){_applyFlipSwitchSide();}},
+      {key:'btn_cancel',primary:false,wide:true,action:function(){}}
+    ]
+  });
+}
+
+function _r94IsFlipped(){
+  return (typeof playerColor!=='undefined'&&playerColor==='black')
+    !==(typeof boardFlipped!=='undefined'&&boardFlipped);
+}
+
+/** Camera only — playerColor (and therefore AI turn / PGN names) is untouched. */
+function _applyFlipViewOnly(){
+  try{if(typeof playSound==='function')playSound('flip');}catch(e){}
+  _clearAnimationState();
+  if(typeof boardFlipped!=='undefined')boardFlipped=!boardFlipped;
+  selectedSquare=null;legalMvs=[];legalSet=new Set();
+  _cachedBwrap=null;
+  render();
+  showToast(_r94IsFlipped()?T('view_black'):T('view_white'));
+}
+
+/** Explicit side switch — kept behind the dialog so the consequence is clear. */
+function _applyFlipSwitchSide(){
   _clearAnimationState();
   playerColor=OPP_COLOR[playerColor];
   selectedSquare=null;legalMvs=[];legalSet=new Set();
   _cachedBwrap=null;
   render();
   requestEngineEval();
-  // If after flip it's AI's turn, trigger AI move
   if(!gameOver&&!setupMode&&!isAIThinking&&gameState.currentTurn!==playerColor){doAIMove();}
-  showToast(playerColor==='white'?T('view_white'):T('view_black'));
+  showToast(_r94IsFlipped()?T('view_black'):T('view_white'));
+}
+// ==========================================================================
+
+// v1.2.4 round-94 (P1-40): 🔃 used to swap playerColor (the human's SIDE),
+//   which made the engine immediately play a move the human never asked
+//   for and flipped the eval bar / control map / exported PGN names.
+//   Now the button opens an explicit mode dialog; BACK = Cancel.
+function flipBoard(){
+  if(typeof _showFlipModeDialog==='function')_showFlipModeDialog();
 }
 
 // === Quick free opening: start new game with current color, no opening ===
@@ -17502,6 +17786,13 @@ function handleBackPress(){
   //   button and the backdrop click.
   if(typeof window!=='undefined'&&typeof window._exitConfirmDialogDismiss==='function'){
     window._exitConfirmDialogDismiss();
+    return;
+  }
+  // v1.2.4 round-94: shared dialogs. BACK always executes the NEGATIVE
+  //   choice (cancel / discard / later / no flip / do-not-enable), mirroring
+  //   the existing _savePGNCancel / _exitConfirmDialogDismiss pattern.
+  if(typeof _r94DialogVisible!=='undefined'&&_r94DialogVisible){
+    _r94DialogDismiss();
     return;
   }
   // v1.1.1 Phase 65: Export annotation dialog — back button = Cancel
@@ -21301,7 +21592,9 @@ if(showCtrlMap&&!reviewMode){
 const infoSq=hoveredSquare||selectedSquare;let infoCtrl=null;
 if(infoSq&&cm){const e=cm[infoSq.row][infoSq.col];if(e)infoCtrl=e;}
 const oppC=OPP_COLOR[playerColor];
-const flip=playerColor==='black';
+// v1.2.4 round-94 (P1-40): XOR keeps the original black-to-move-down
+//   default while allowing a pure camera flip that does NOT change sides.
+const flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
 return {cm, infoSq, infoCtrl, oppC, flip};
 } // end _computeRenderState
 
@@ -21991,7 +22284,9 @@ function updateAfterMove(){requestEngineEval();
   // Update control map cache (board has changed after a move)
   const ctrlKey=showCtrlMap?gameState.hash:'off';
   if(ctrlKey!==cachedCtrlKey){cachedCtrlMap=showCtrlMap?getCtrlMap(gameState.board):null;cachedCtrlKey=ctrlKey;}
-  const flip=playerColor==='black';
+  // v1.2.4 round-94 (P1-40): XOR keeps the original black-to-move-down
+  //   default while allowing a pure camera flip that does NOT change sides.
+  const flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
   let _checkKingPos=getCheckKingPos(gameState);
   const cm=showCtrlMap?cachedCtrlMap:null;
   // Targeted update: only update squares that actually changed
@@ -22049,7 +22344,17 @@ function updateAfterMove(){requestEngineEval();
   //   (v1.2.3 round-20: markDirty removed as dead code — it always routed to
   //   render() anyway, so call render() directly.)
   if(_fullRenderTimer)clearTimeout(_fullRenderTimer);
-  _fullRenderTimer=setTimeout(()=>{if(!animationInProgress&&!isAIThinking)render();},350);
+  // v1.2.4 round-94 (P1-38): the 350ms timer fired while isAIThinking was
+  //   true (doAIMove is scheduled right after updateAfterMove), so render()
+  //   was DROPPED with no re-arm — the move list stayed stale for the whole
+  //   engine search. Re-schedule (bounded) instead of discarding.
+  const _scheduleFullRender=(delay,_tries)=>{
+    _fullRenderTimer=setTimeout(function(){
+      if((animationInProgress||isAIThinking)&&(_tries||0)<40){_scheduleFullRender(250,(_tries||0)+1);return;}
+      try{render();}catch(e){console.warn('[UI] full render failed:',e?.message?e.message:e);}
+    },delay||350);
+  };
+  _scheduleFullRender(350,0);
   }catch(e){render();}
 }
 
@@ -22102,7 +22407,9 @@ function _getSvgOverlay(){
 // Update only arrow lines in the persistent SVG (fast path)
 function _updateArrows(infoSq){
   const cm=showCtrlMap?cachedCtrlMap:null;
-  const flip=playerColor==='black';
+  // v1.2.4 round-94 (P1-40): XOR keeps the original black-to-move-down
+  //   default while allowing a pure camera flip that does NOT change sides.
+  const flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
   // Build cache key to skip redundant updates
   const arrowKey=(!infoSq||!cm)?'none':infoSq.row+','+infoSq.col;
   if(arrowKey===_cachedArrowKey)return; // nothing changed, skip
@@ -22175,7 +22482,9 @@ function _invalidateArrowCache(){
 function _updateChangedSquares(oldInfoSq,newInfoSq,oldLegalSet,newLegalSet){
   const gridEl=document.getElementById('board-grid');
   if(!gridEl){return;}
-  const flip=playerColor==='black';
+  // v1.2.4 round-94 (P1-40): XOR keeps the original black-to-move-down
+  //   default while allowing a pure camera flip that does NOT change sides.
+  const flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
   let _checkKingPos=getCheckKingPos(gameState);
   const cm=showCtrlMap?cachedCtrlMap:null;
   const sqEls=gridEl.querySelectorAll('.sq');
@@ -23585,7 +23894,12 @@ function reviewGoTo(step){
   if(cached!=null){
     _sfEval=cached.eval;_sfMateDistance=cached.mate!=null?cached.mate:0;
     _sfWdlW=cached.wdlW!=null?cached.wdlW:-1;_sfWdlD=cached.wdlD!=null?cached.wdlD:-1;_sfWdlL=cached.wdlL!=null?cached.wdlL:-1;
-    _sfDepth=cached.depth!=null?cached.depth:0;_sfSeldepth=cached.seldepth!=null?cached.seldepth:0;_sfEvalReady=true;_evalLoading=false;
+    _sfDepth=cached.depth!=null?cached.depth:0;_sfSeldepth=cached.seldepth!=null?cached.seldepth:0;_sfEvalReady=true;
+    // v1.2.4 round-94 (P1-33): only clear _evalLoading when NO search is
+    //   actually in flight. The round-58b de-dup guard reads it as "a
+    //   search is running"; clearing it here for a cached step let a second
+    //   dispatch through and killed the healthy in-flight search.
+    if(!(typeof _evalSafetyTimerId!=='undefined'&&_evalSafetyTimerId))_evalLoading=false;
     // v1.2.3 round-18 (bug fix): also restore _sfSeldepth from the cache —
     //   the live-eval path (ai-bridge.js) restores all six fields; omitting
     //   seldepth here left the previous step's value on screen (stale SD).
@@ -23814,6 +24128,15 @@ function _endEvalDeepBatchIfActive(){
 
 function reviewAnalyzeAll(){
   if(!reviewMode||!reviewStates||reviewStates.length===0)return;
+  // v1.2.4 round-94 (P1-37): a second click mid-batch used to re-arm the
+  //   180s watchdog, wipe _reviewAnalyzePriorityQueue (the user's long-press
+  //   priorities), re-dispatch the in-flight step with a NEW generation and
+  //   then discard the first search's result as stale. Every other long
+  //   operation in this file has an explicit re-entrancy guard.
+  if(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive){
+    try{showToast(T('analyzing_all'),2500);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
   // v1.2.3 P1 (Round 17 P1-3 / Round 18 A-P1-2): Begin the Java-side batch
   //   flag so engineEvalDeep() skips the per-step forceFullStrength() +
   //   applyEvalModeOptions() setoption storm. The begin-hook sets the
@@ -23897,13 +24220,21 @@ function reviewAnalyzeAll(){
 //   whole-batch watchdog — see guide §6.2 #14). Gated on the batch flag so
 //   non-batch callers can never fire it; returns true when the batch was
 //   terminated by this call.
+// v1.2.4 round-94 (P1-35): a separate PROOF-OF-LIFE clock. The 180s
+//   wall clock must never kill a healthy-but-slow `go depth 22` step that
+//   is still emitting progress lines. Both clocks have to expire.
+let _batchLastProofOfLifeAt=0;
 function _batchWallClockExceeded(){
   if(typeof _reviewAnalyzeAllActive!=='undefined'&&!_reviewAnalyzeAllActive)return false;
-  if(typeof _batchLastStepCompletedAt!=='undefined'
-     &&_batchLastStepCompletedAt>0
-     &&performance.now()-_batchLastStepCompletedAt>180000
+  const now=performance.now();
+  const sinceStep=(typeof _batchLastStepCompletedAt!=='undefined'&&_batchLastStepCompletedAt>0)
+    ?now-_batchLastStepCompletedAt:0;
+  const sinceProof=(typeof _batchLastProofOfLifeAt!=='undefined'&&_batchLastProofOfLifeAt>0)
+    ?now-_batchLastProofOfLifeAt:0;
+  if(sinceStep>180000&&sinceProof>60000
      &&typeof _terminateBatchAfterRepeatedFailures==='function'){
-    try{_terminateBatchAfterRepeatedFailures('no step completed for 180s');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{_terminateBatchAfterRepeatedFailures('no step completed for 180s and no engine output for 60s');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{showToast(T('batch_terminated_no_progress'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return true;
   }
   return false;
@@ -23921,6 +24252,11 @@ function _batchWallClockExceeded(){
  *   engine is now terminated here instead of hanging the batch forever.
  */
 function _reviewAnalyzeResetSafetyTimer(){
+  // v1.2.4 round-94 (P1-35): every progress line is proof the engine is
+  //   alive. The old comment claimed progress lines "reset this timer",
+  //   but the 180s clock only read _batchLastStepCompletedAt, which is
+  //   updated on COMPLETION — so a slow healthy step was terminated.
+  _batchLastProofOfLifeAt=performance.now();
   if(_batchWallClockExceeded())return;
   if(_reviewAnalyzeSafetyTimer){clearTimeout(_reviewAnalyzeSafetyTimer);}
   _reviewAnalyzeSafetyTimer=setTimeout(function(){

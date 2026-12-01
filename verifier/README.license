@@ -389,3 +389,30 @@ v1.2.4 round-93 (2026-12-02) — SonarCloud PR#68 Quality Gate recovery.
   stays above as history (append-only). License classification is
   unchanged; no engine binary, signing material or version.properties
   change this round. APK re-signing is NOT part of this source patch.
+
+v1.2.4 round-94 (2026-12-02) — code-review v3 close-out.
+  Scope: 37 retained P1 findings (1 semantic false positive removed,
+  2 downgraded, 8 location corrections applied), plus the §4 bilingual
+  UI feedback spec and the §9.1/§9.3/§9.4 downgrade items.
+  chess.src/ changed: game-logic.js (25 zh+en keys, boardFlipped view
+  flag), ai-bridge.js (10 pure-persistence setters, object-payload
+  import result, stale primaryLine removed, autoConfig confirm),
+  ui-interactions.js (shared .dov dialog framework, BACK = negative
+  choice, flipBoard decoupled from playerColor), ui.js (proof-of-life
+  batch clock, re-entrancy guard, bounded re-render, cache-hit no
+  longer clears the in-flight flag), tablebase.js (transactional PGN
+  import with rollback + explicit boolean). stats.html gained
+  onStatsHTMLExported(success,fileName).
+  chess.html rebuilt: 25,637 LF lines / 1,576,201 B /
+  SHA-256 250d21cb2ff0149747eddb7d5555b0670a3679dd150f711bf7f1fd01776af433. v11/v13 source_archive.py
+  BUNDLE_SHA256 follow the new bytes; the round-93 pin 4686d017c6d5c2e6b0c365f1772ae9a59a8c3fc58a3681d70c4a4307913b9766
+  stays above as history (append-only). Java: 14 files fixed
+  (engine lifecycle, raced-stop semantics, config ownership, atomic
+  writes, UI-thread marshalling, FGS/sensor guards, crash log).
+  network_security_config.xml and TlsSecurityHelper.java comments
+  fact-corrected (NSC is API 24+ only). Six security workflows now
+  also trigger on push to `upload`. verifier/runs/ gained
+  round94-contract-checks.py (23/23 behavioural assertions).
+  License classification is UNCHANGED; no engine binary, signing
+  material, gradlew mode or version.properties change this round.
+  APK re-signing is NOT part of this source patch.

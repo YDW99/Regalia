@@ -71,6 +71,12 @@ public class EngineService extends Service {
     // v1.0.8 PHASE 24 (bug fix): volatile — read from JS binder thread
     //   (updateNotification, start) and service main thread (onCreate/onDestroy).
     private static volatile boolean isRunning = false;
+    /** v1.2.4 round-94 (P1-16): explicit "stop requested, onDestroy pending"
+     *  state. isRunning is only cleared by the ASYNC onDestroy callback. */
+    private static volatile boolean serviceStopping = false;
+    /** v1.2.4 round-94 (P1-15): FGS start was refused while backgrounded;
+     *  the next foreground resume should retry. */
+    private static volatile boolean startPending = false;
     // v1.2.4 round-85 (PR #64 review): the engine instance that most recently
     //   requested the service. MainActivity.onDestroy shut the engine down on a
     //   background thread (R77 ROB-04 anti-ANR fix), so an OLD instance's
@@ -289,6 +295,13 @@ public class EngineService extends Service {
         return isRunning;
     }
 
+    /** v1.2.4 round-94 (P1-15): consumed by StockfishNative after start(). */
+    public static boolean consumeStartPending() {
+        boolean pending = startPending;
+        startPending = false;
+        return pending;
+    }
+
     /**
      * v1.2.3 round-51 (BG-2): re-arm the partial wake lock (30-minute timeout).
      *   Called by StockfishNative on every engineEvalDeep() dispatch (once per
@@ -381,30 +394,38 @@ public class EngineService extends Service {
         // v1.2.4 round-85 review-2 (PR #64 Minor): the registration joins the
         //   same synchronized boundary as stop()'s check+clear+stopService —
         //   see serviceOwnerLock above for the closed race.
+        // v1.2.4 round-94 (P1-16): the ownership registration, the liveness
+        //   check and the start request now share ONE lock. The old code read
+        //   isRunning OUTSIDE the lock while stop() cleared ownership INSIDE
+        //   it; a start() landing between stopService() and the async
+        //   onDestroy() early-returned on a stale isRunning and the service
+        //   was then gone for good.
         synchronized (serviceOwnerLock) {
             serviceOwner = owner;
-        }
-        // round-60 (F-3 documented non-fix): between stop()'s stopService()
-        // call and the async onDestroy() callback, isRunning is still true —
-        // a start() landing in that millisecond window would early-return
-        // here and then see onDestroy reset the flag (service never starts).
-        // UNREACHABLE under the current call graph (stop only runs from
-        // shutdownInternal; start only from startEngineInternal's success
-        // tail — a full engine restart, seconds apart), and self-healing in
-        // practice (onEngineReady re-invokes start on every engine restart).
-        // If a manual-stop entry point is ever added, reset isRunning in
-        // stop() directly.
-        if (isRunning) return;
-        try {
-            Intent intent = new Intent(context, EngineService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent);
-            } else {
-                context.startService(intent);
+            if (isRunning && !serviceStopping) return;
+            serviceStopping = false;
+            try {
+                Intent intent = new Intent(context, EngineService.class);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent);
+                } else {
+                    context.startService(intent);
+                }
+                Log.i(TAG, "Engine service start requested");
+            } catch (Throwable e) {
+                // v1.2.4 round-94 (P1-15): Android 12+ (API 31) throws
+                //   ForegroundServiceStartNotAllowedException when a
+                //   backgrounded app calls startForegroundService(). The old
+                //   generic catch(Throwable) merely logged it, so the engine
+                //   silently lost exactly the keep-alive that justifies it.
+                //   Compare by class name to stay loadable on minSdk 23.
+                if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
+                    startPending = true;
+                    Log.w(TAG, "FGS start not allowed while backgrounded — deferring to next resume"); // mobsf-ignore: android_logging
+                } else {
+                    Log.w(TAG, "Failed to start engine service", e);
+                }
             }
-            Log.i(TAG, "Engine service start requested");
-        } catch (Throwable e) {
-            Log.w(TAG, "Failed to start engine service", e);
         }
     }
 
@@ -430,6 +451,10 @@ public class EngineService extends Service {
                 return;
             }
             serviceOwner = null;
+            // v1.2.4 round-94 (P1-16): mark the stop INSIDE the same lock
+            //   so a concurrent start() does not short-circuit on stale
+            //   isRunning (which onDestroy clears only asynchronously).
+            serviceStopping = true;
             try {
                 Intent intent = new Intent(context, EngineService.class);
                 context.stopService(intent);

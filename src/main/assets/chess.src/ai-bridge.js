@@ -3358,33 +3358,14 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
   // a separate callback (onPonderProgress) from the Java side.
   // SAFETY: Ensure stale ponder info is never displayed during active AI/hint search
   if(isAIThinking||isHintLoading){if(_ponderMoveSAN||_ponderBarInfo){_ponderGen++;_ponderMoveSAN='';_ponderBarInfo='';_pendingPonderMoveUCI=null;_updateAIThinkDisplay();}}
-  // Track primary PV line for MultiPV display when MultiPV is enabled
-  // FIX: Use cached _cachedMultiPV instead of calling getEngineSettings() on every progress tick.
-  // The JNI call + JSON.parse was causing significant overhead at 10-50 ticks/second.
-  if(_cachedMultiPV>1){
-    // v1.2.4 round-86 (P0-16): the primary line's PV was hard-coded to '',
-    //   so the hint bar showed only the SCORE of the best move and never the
-    //   move itself, while lines 2..N showed both. _multiPVResult[0].pv
-    //   already carries the primary PV.
-    //   DISPLAY-ONLY: this PV is NOT fed into the divergence tracker
-    //   (_pendingEnginePVs), so it can never be written into the PGN as a
-    //   variation. The PGN's variation set remains owned by
-    //   _registerEnginePVForDivergence -> _checkPVDivergence ->
-    //   _attachDivergentPV, which records only from the divergence point.
-    const _pv1=_multiPVResult?.[0]?.pv||'';
-    const primaryLine={index:1,depth:depth,scoreCp:scoreCp,scoreMate:scoreMate,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,pv:_pv1};
-    let found=false;
-    for(let i=0;i<_multiPVLines.length;i++){
-      if(_multiPVLines[i].index===1){_multiPVLines[i]=primaryLine;found=true;break;}
-    }
-    if(!found)_multiPVLines.push(primaryLine);
-    // v1.0.5 Rev56 PERF: only sort when a new line was appended (same
-    // optimization as onMultiPVProgress above).
-    if(!found){
-      _multiPVLines.sort(function(a,b){return a.index-b.index;});
-    }
-    _updateMultiPVDisplay();
-  }
+  // v1.2.4 round-94 (P1-32): the primary line is NO LONGER built here.
+  //   _multiPVResult holds the PREVIOUS completed search, so feeding
+  //   _multiPVResult[0].pv into the hint bar showed the score of THIS
+  //   position with the PV of the LAST position. Java now emits index 1
+  //   through onMultiPVProgress (StockfishNative multiPVIndex>=1), which
+  //   carries the CURRENT search's PV and owns the whole _multiPVLines
+  //   update. Keeping this block would overwrite that fresh line with a
+  //   stale one on every progress tick.
 }
 
 // Ponder progress is decoupled from move records (never appears as variation),
@@ -3496,7 +3477,12 @@ function _cacheStaleReviewEvalByFen(_cbFenNav,scoreCp,scoreMate,bgW,bgD,bgL,bgDe
         try{if(typeof _refreshReviewMoveListEvals==='function')_refreshReviewMoveListEvals();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
         return true;
       }
-      break;
+      // v1.2.4 round-94 (P1-34): a repeated FEN can appear at several
+      //   steps. The old break discarded a COMPLETED engine result just
+      //   because the FIRST matching step was already cached, even when a
+      //   later matching step still needed it — exactly the opposite of
+      //   round-58b's "never throw away finished work" invariant.
+      continue;
     }
   }
   return false;
@@ -4144,8 +4130,14 @@ function restartCurrentEngine(){
     }
   },2500);
 }
-function setConfigThreads(v){v=Math.max(1,Math.min(64,Number.parseInt(v)||1));if(engineSettingsData){engineSettingsData.threads=v;}_bridgeCall(function(bridge){bridge.setEngineThreads(v);});renderEngineConfigAndUpdate();}
-function setConfigHash(v){v=Math.max(1,Math.min(4096,Number.parseInt(v)||64));if(engineSettingsData){engineSettingsData.hash=v;}_bridgeCall(function(bridge){bridge.setEngineHash(v);});renderEngineConfigAndUpdate();}
+// v1.2.4 round-94 (P1-13): the 10 setters below are PURE PERSISTENCE —
+//   Java's setters always write SharedPreferences before the isEngineReady()
+//   check. Gating them on a ready engine silently DISCARDED every change made
+//   while the engine was starting/restarting; the panel showed the new value
+//   while prefs kept the old one, so it reverted on the next launch.
+//   requireEngine=false restores the Java contract.
+function setConfigThreads(v){v=Math.max(1,Math.min(64,Number.parseInt(v)||1));if(engineSettingsData){engineSettingsData.threads=v;}_bridgeCall(function(bridge){bridge.setEngineThreads(v);},null,false);renderEngineConfigAndUpdate();}
+function setConfigHash(v){v=Math.max(1,Math.min(4096,Number.parseInt(v)||64));if(engineSettingsData){engineSettingsData.hash=v;}_bridgeCall(function(bridge){bridge.setEngineHash(v);},null,false);renderEngineConfigAndUpdate();}
 function setConfigMultiPV(v){
   v=Math.max(1,Math.min(8,Number.parseInt(v)||1));
   if(engineSettingsData)engineSettingsData.multiPV=v;
@@ -4166,35 +4158,47 @@ function setConfigMultiPV(v){
     _hintBarInfo='';
     if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();
   }
-  _bridgeCall(function(bridge){bridge.setEngineMultiPV(v);});
+  _bridgeCall(function(bridge){bridge.setEngineMultiPV(v);},null,false);
   renderEngineConfigAndUpdate();
 }
-function setConfigMoveOverhead(v){v=Math.max(0,Math.min(5000,Number.parseInt(v)||30));if(engineSettingsData){engineSettingsData.moveOverhead=v;}_bridgeCall(function(bridge){bridge.setEngineMoveOverhead(v);});renderEngineConfigAndUpdate();}
+function setConfigMoveOverhead(v){v=Math.max(0,Math.min(1000,Number.parseInt(v)||30));if(engineSettingsData){engineSettingsData.moveOverhead=v;}_bridgeCall(function(bridge){bridge.setEngineMoveOverhead(v);},null,false);renderEngineConfigAndUpdate();}
 function togglePonder(){
   const newVal=!engineSettingsData||!engineSettingsData.ponder;
   if(engineSettingsData)engineSettingsData.ponder=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setEnginePonder(newVal);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setEnginePonder(newVal);},null,false);renderEngineConfigAndUpdate();
 }
 function toggleShowWDL(){
   const newVal=!engineSettingsData||!engineSettingsData.showWDL;
   if(engineSettingsData)engineSettingsData.showWDL=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setEngineShowWDL(newVal);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setEngineShowWDL(newVal);},null,false);renderEngineConfigAndUpdate();
 }
-function setConfigSkillLevel(v){v=Math.max(0,Math.min(20,Number.parseInt(v)||20));if(engineSettingsData){engineSettingsData.skillLevel=v;}_bridgeCall(function(bridge){bridge.setEngineSkillLevel(v);});renderEngineConfigAndUpdate();}
+function setConfigSkillLevel(v){v=Math.max(0,Math.min(20,Number.parseInt(v)||20));if(engineSettingsData){engineSettingsData.skillLevel=v;}_bridgeCall(function(bridge){bridge.setEngineSkillLevel(v);},null,false);renderEngineConfigAndUpdate();}
 function toggleLimitElo(){
   const newVal=!engineSettingsData||!engineSettingsData.limitStrength;
   if(engineSettingsData)engineSettingsData.limitStrength=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);},null,false);renderEngineConfigAndUpdate();
 }
-function setConfigElo(v){v=Math.max(500,Math.min(3500,Number.parseInt(v)||2800));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);});renderEngineConfigAndUpdate();}
+function setConfigElo(v){v=Math.max(500,Math.min(3500,Number.parseInt(v)||2800));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);renderEngineConfigAndUpdate();}
 function toggleAutoConfig(){
   const newVal=!engineSettingsData||!engineSettingsData.autoConfig;
+  // v1.2.4 round-94 (P1-11): enabling autoConfig recomputes the LIVE
+  //   Threads/Hash from hardware detection. Ask first; BACK = Cancel
+  //   (the negative choice, so autoConfig stays off).
+  if(newVal&&typeof _showAutoConfigConfirm==='function'){
+    _showAutoConfigConfirm(function(){_applyToggleAutoConfig(newVal);});
+    return;
+  }
+  _applyToggleAutoConfig(newVal);
+}
+function _applyToggleAutoConfig(newVal){
   if(engineSettingsData)engineSettingsData.autoConfig=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setAutoConfig(newVal);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setAutoConfig(newVal);},null,false);
+  renderEngineConfigAndUpdate();
+  if(newVal){try{showToast(T('autoconfig_recomputed'));}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
 }
 function exportEngineSettings(){
   _bridgeCall(function(bridge){
@@ -4267,7 +4271,7 @@ function importEngineSettings(){
 }
 // JS callbacks from Java
 function onEngineInfo(info){
-  try{engineConfigData=JSON.parse(info);
+  try{engineConfigData=(typeof info==='string')?JSON.parse(info):info;
     // v1.0.3 FIX: Only update the config dialog if showEngineConfig is still true.
     // After settings import, onSettingsImported sets showEngineConfig=false and
     // removes the dialog overlay. But onEngineInfo may fire BEFORE onSettingsImported
@@ -4287,7 +4291,14 @@ function onEngineSwitched(result){
 }
 function onSettingsImported(result){
   try{
-    const r=JSON.parse(result);
+    // v1.2.4 round-94 (P1-14 / I3): Java posts an OBJECT literal
+    //   (onSettingsImported({"success":true,...})), not a JSON string.
+    //   JSON.parse(object) throws SyntaxError ("[object Object]"), and the
+    //   old catch swallowed it and showed "settings_import_done" — so a
+    //   FAILED import was reported to the user as SUCCESS. Accept both
+    //   conventions (same fix already used at onMultiPVResult below).
+    const r=(typeof result==='string')?JSON.parse(result):result;
+    if(!r||typeof r!=='object')throw new Error('bad import payload');
     if(r.success){
       const baseMsg=T('settings_imported');
       let suffix='';
@@ -4359,9 +4370,19 @@ function onSettingsImported(result){
         if(dov3){dov3.remove();}
       },300);
     }else{
-      showToast(T('settings_import_fail')+': '+(r.message||'unknown'));
+      // v1.2.4 round-94 (P1-14): surface the REAL rejection reason and
+      //   offer a detail dialog; never claim success on a failed import.
+      const msg=T('settings_import_fail')+': '+(r.message||'unknown');
+      showToast(msg);
+      if(typeof _showImportFailureDetail==='function'){
+        try{_showImportFailureDetail(msg);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      }
     }
-  }catch(e){showToast(T('settings_import_done'));}
+  }catch(e){
+    console.error('onSettingsImported payload error:',e);
+    // v1.2.4 round-94: a parse/payload error is a FAILURE, not a success.
+    showToast(T('settings_import_failed'));
+  }
 }
 
 // MultiPV progress callback — receives secondary PV lines during search
@@ -5216,6 +5237,10 @@ function requestEngineEval(){
   //   alive. Truthfulness of the in-flight signal: _evalSafetyTimerId is
   //   armed only between a manual dispatch and its callback/watchdog fire,
   //   and _evalLoading is cleared by every completion/error path.
+  //   v1.2.4 round-94 (P1-33): ui.js reviewGoTo's cache-hit branch must
+  //   NOT clear _evalLoading while another step's search is in flight —
+  //   doing so let a second engineEvalDeep(fen3) through, aborting the
+  //   healthy search and restarting it from depth 1.
   if(reviewMode&&_evalLoading&&_evalSafetyTimerId
      &&_evalLastDispatchedGen===_evalRequestGen
      &&typeof _evalLastDispatchedFen==='string'&&_evalLastDispatchedFen
@@ -5738,7 +5763,7 @@ function _updateAIThinkDisplay(){
 // `export {...}` line via regex, so there was no production impact, but
 // the list was misleading. Verified each removal by grep — none of these
 // symbols are declared in ai-bridge.js.
-export {showToast,_bridgeCall,_showLoadingOverlay,_updateLoadingStatus,_hideLoadingOverlay,_attemptEngineInit,onInitProgress,onEngineReady,onBestMove,onHintMove,onEngineProgress,onPonderProgress,onEngineEval,onEngineInfo,onEngineSwitched,onSettingsImported,onSettingsExported,onImportCancelled,onPGNExported,onStatsHTMLExported,onStatsRequestReview,onGameDifficultyChanged,onEngineError,onMultiPVProgress,onMultiPVResult,copyMoveHistory,copyReviewPGN,exportPGNToFile,openStatsPage,renderEngineConfig,renderEngineConfigAndUpdate,openEngineConfig,closeEngineConfig,switchEngine,importExternalEngine,restartCurrentEngine,setConfigThreads,setConfigHash,setConfigMultiPV,setConfigMoveOverhead,togglePonder,toggleShowWDL,setConfigSkillLevel,toggleLimitElo,setConfigElo,toggleAutoConfig,exportEngineSettings,importEngineSettings,requestEngineEval,_requestBatchEval,_showPGNExportAnnotationDialog,_pgnExportDialogActive,_pgnExportDialogDismiss,_updateEvalDisplay,_updateReviewEvalUI,_resetEvalState,_updateAllEvalDisplays,_formatVariationGroups,_commentHasText,
+export {_applyToggleAutoConfig,showToast,_bridgeCall,_showLoadingOverlay,_updateLoadingStatus,_hideLoadingOverlay,_attemptEngineInit,onInitProgress,onEngineReady,onBestMove,onHintMove,onEngineProgress,onPonderProgress,onEngineEval,onEngineInfo,onEngineSwitched,onSettingsImported,onSettingsExported,onImportCancelled,onPGNExported,onStatsHTMLExported,onStatsRequestReview,onGameDifficultyChanged,onEngineError,onMultiPVProgress,onMultiPVResult,copyMoveHistory,copyReviewPGN,exportPGNToFile,openStatsPage,renderEngineConfig,renderEngineConfigAndUpdate,openEngineConfig,closeEngineConfig,switchEngine,importExternalEngine,restartCurrentEngine,setConfigThreads,setConfigHash,setConfigMultiPV,setConfigMoveOverhead,togglePonder,toggleShowWDL,setConfigSkillLevel,toggleLimitElo,setConfigElo,toggleAutoConfig,exportEngineSettings,importEngineSettings,requestEngineEval,_requestBatchEval,_showPGNExportAnnotationDialog,_pgnExportDialogActive,_pgnExportDialogDismiss,_updateEvalDisplay,_updateReviewEvalUI,_resetEvalState,_updateAllEvalDisplays,_formatVariationGroups,_commentHasText,
 // v1.2.3 round-18: added generateFEN/uciToCoords/_esc — defined in this
 //   module and previously (incorrectly) exported from game-logic.js.
 generateFEN,uciToCoords,_esc};

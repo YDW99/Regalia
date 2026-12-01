@@ -40,6 +40,12 @@
 
 // ===================== i18n SYSTEM =====================
 let _lang='zh';
+// v1.2.4 round-94 (P1-40): PURE VIEW flag. playerColor owns the human's
+//   side (AI turn detection, eval-bar perspective, PGN [White]/[Black]);
+//   boardFlipped owns ONLY the camera. They were the same variable, so
+//   tapping 🔃 silently switched sides and made the engine play for the
+//   human. Orientation = (playerColor==='black') XOR boardFlipped.
+let boardFlipped=false;
 // v1.2.4 round-86 (P0-39): the position whose draw claim the player declined
 //   (empty = none). Keyed by position hash so that a LATER, different position
 //   can legitimately raise the prompt again.
@@ -628,6 +634,35 @@ const _i18n={
 'setup_ep_err_blocked':{zh:'过路兵的跳过格或起始格被占用，该标记非法',en:'En-passant marker illegal: skipped or origin square is occupied'},
 'setup_ep_err_wrong_color':{zh:'过路兵标记所在的兵的颜色必须与走棋方不同',en:'Pawn with en-passant marker must be the opposite color of the side to move'},
 'setup_ep_err_no_capturer':{zh:'过路兵标记所在的兵的左或右侧必须有相邻的异色兵（可吃过路兵的兵）',en:'Pawn with en-passant marker must have an adjacent enemy pawn that can capture it'},
+// v1.2.4 round-94: bilingual feedback for the new dialogs / toasts.
+//   Every key carries zh + en; T() falls back to zh automatically.
+'settings_import_failed':{zh:'导入失败',en:'Import failed'},
+'settings_import_done_detail':{zh:'查看导入详情',en:'View import details'},
+'settings_saved_pending_engine':{zh:'设置已保存，引擎启动后生效',en:'Settings saved; applied when the engine starts'},
+'stats_html_exported':{zh:'已导出到：',en:'Exported to: '},
+'stats_html_export_failed':{zh:'HTML 导出失败',en:'HTML export failed'},
+'export_write_failed':{zh:'导出文件写入失败',en:'Export file could not be written'},
+'pgn_import_failed_restored':{zh:'导入失败，已恢复原对局',en:'Import failed; previous game restored'},
+'stats_pgn_handoff_title':{zh:'🗃️ 导入内容未送达',en:'🗃️ Import not delivered'},
+'stats_pgn_handoff_msg':{zh:'统计页的 PGN 尚未送达主界面，是否重试？',en:'The PGN from the stats page did not reach the game. Retry?'},
+'bridge_unavailable_title':{zh:'⚠️ 引擎接口不可用',en:'⚠️ Engine bridge unavailable'},
+'bridge_unavailable_msg':{zh:'页面可浏览但功能不可用。是否重新连接引擎？',en:'The page is readable but not functional. Reconnect the engine?'},
+'flip_mode_title':{zh:'🔃 翻转方式',en:'🔃 Flip mode'},
+'flip_mode_msg':{zh:'仅翻转视角不会改变执子方；换边会让引擎替你走棋。',en:'View-only keeps your side; switching sides lets the engine move for you.'},
+'flip_view_only':{zh:'仅翻转视角',en:'Flip view only'},
+'flip_switch_side':{zh:'换边（引擎接手）',en:'Switch side (engine plays)'},
+'autoconfig_overwrite_title':{zh:'⚙️ 开启自动配置？',en:'⚙️ Enable auto config?'},
+'autoconfig_overwrite_msg':{zh:'开启后将用硬件检测值覆盖手动设置的线程数与哈希，是否继续？',en:'This replaces your manual Threads/Hash with detected values. Continue?'},
+'autoconfig_recomputed':{zh:'已导入；自动配置已重新计算线程/哈希',en:'Imported; auto config recomputed Threads/Hash'},
+'batch_terminated_no_progress':{zh:'分析已停止：长时间无进展',en:'Analysis stopped: no progress for a long time'},
+'permission_request_failed':{zh:'权限请求失败，请到系统设置中开启',en:'Permission request failed; enable it in system settings'},
+'engine_service_deferred':{zh:'回到前台后将恢复引擎保活',en:'Engine keep-alive will resume when back in foreground'},
+'btn_retry':{zh:'重试',en:'Retry'},
+'btn_later':{zh:'稍后',en:'Later'},
+'btn_discard':{zh:'放弃',en:'Discard'},
+'btn_continue':{zh:'继续',en:'Continue'},
+'btn_cancel':{zh:'取消',en:'Cancel'},
+'import_failed_title':{zh:'设置导入失败',en:'Settings import failed'},
 };
 // Auto-detect language on startup
 (function(){
@@ -1438,7 +1473,7 @@ function animateMove(from,to,pieceSym,pieceType,isCapture,isCheck,pieceColor){
   for(let i=0;i<oldAnims.length;i++)oldAnims[i].remove();
 
   const cs=CELL;
-  const _flip=playerColor==='black';
+  const _flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
   const _fc=_flip?7-from.col:from.col, _fr=_flip?7-from.row:from.row;
   const _tc=_flip?7-to.col:to.col,    _tr=_flip?7-to.row:to.row;
   const dx=(_tc-_fc)*cs, dy=(_tr-_fr)*cs;
@@ -1591,7 +1626,7 @@ function _reattachActiveAnimations(){
   const bwrap=_cachedBwrap||(_cachedBwrap=document.querySelector('.bwrap'));
   if(!bwrap||!bwrap.parentNode){_cachedBwrap=null;return;}
   const cs=CELL;
-  const _flip=playerColor==='black';
+  const _flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
   for(const a of _activeAnimEls){
     // v1.0.8 PHASE 28 (bug fix): _fc/_fr must be computed OUTSIDE the if-block
     //   (they were const-scoped inside, causing ReferenceError in the snap-to-dest

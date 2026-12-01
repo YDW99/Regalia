@@ -239,6 +239,14 @@ public class EngineConfigHelper {
     public void setAutoConfig(boolean enabled) {
         persistField(callbacks.setAutoConfigField(enabled), "autoConfig");
         Log.i(TAG, "Auto config " + (enabled ? "enabled" : "disabled"));
+        // v1.2.4 round-94 (P1-11): turning autoConfig OFF must restore the
+        //   user's MANUAL Threads/Hash to the LIVE engine, not just persist a
+        //   flag. Previously the engine kept the auto-detected values until
+        //   the next full restart, so "off" looked like it did nothing.
+        if (!enabled && callbacks.isEngineReady()) {
+            callbacks.sendSetOptionAndWait("Threads", String.valueOf(callbacks.getEngineThreads()));
+            callbacks.sendSetOptionAndWait("Hash", String.valueOf(callbacks.getEngineHash()));
+        }
         if (enabled && callbacks.isEngineReady()) {
             // v1.2.3 round-44 (C8): run hardware detection asynchronously.
             //   detectHardwareAndConfigure() synchronously reads /proc/cpuinfo
@@ -326,8 +334,12 @@ public class EngineConfigHelper {
             if (callbacks.isEngineReady()) {
                 callbacks.sendSetOptionAndWait("Threads", String.valueOf(optimalThreads));
                 callbacks.sendSetOptionAndWait("Hash", String.valueOf(optimalHashMB));
-                persistField(callbacks.setThreadsField(optimalThreads), "threads");
-                persistField(callbacks.setHashField((int) optimalHashMB), "hash");
+                // v1.2.4 round-94 (P1-11): NEVER persist detected values into
+                //   the MANUAL preference fields (engineThreads/engineHash).
+                //   Doing so destroyed a user's manual values permanently —
+                //   even across process restarts — and made autoConfig=off
+                //   unable to recover them. Auto-detected values are transient
+                //   live-engine state only; the prefs remain the user's own.
                 callbacks.notifyEngineInfo();
             }
         } catch (Throwable e) {
@@ -523,9 +535,10 @@ public class EngineConfigHelper {
      * contention, reducing NPS. We allow up to 2x for hyperthreading benefit
      * but no higher. The old cap of 512 was a spec ceiling.
      *
-     * When autoConfig is enabled, the value is persisted but the UCI command
-     * is NOT sent — autoConfig owns Threads/Hash and will re-detect on next
-     * applySettings().
+     * v1.2.4 round-94 (P1-11/12): the value is persisted AND sent to the
+     * live engine even when autoConfig is enabled. autoConfig only owns the
+     * TRANSIENT detected values; it must never silently drop an explicit
+     * write or overwrite the persisted manual preference.
      */
     public void setEngineThreads(int threads) {
         if (threads < 1) threads = 1;
@@ -536,10 +549,10 @@ public class EngineConfigHelper {
             threads = threadsCap;
         } // mobsf-ignore: android_logging
         persistField(callbacks.setThreadsField(threads), "threads");
-        if (callbacks.isAutoConfigEnabled()) {
-            Log.w(TAG, "setEngineThreads ignored - autoConfig is enabled");
-            return;
-        }
+        // v1.2.4 round-94 (P1-11/12): an EXPLICIT setter (config dialog /
+        //   settings import) must always reach the live engine, even while
+        //   autoConfig is on. autoConfig's detect pass is re-run on the next
+        //   applySettings(); it must not silently swallow an explicit write.
         if (callbacks.isEngineReady()) {
             callbacks.sendSetOptionAndWait("Threads", String.valueOf(threads));
         }
@@ -562,10 +575,7 @@ public class EngineConfigHelper {
             hashMB = (int) hashCap;
         } // mobsf-ignore: android_logging
         persistField(callbacks.setHashField(hashMB), "hash");
-        if (callbacks.isAutoConfigEnabled()) {
-            Log.w(TAG, "setEngineHash ignored - autoConfig is enabled");
-            return;
-        }
+        // v1.2.4 round-94 (P1-11/12): see setEngineThreads above.
         if (callbacks.isEngineReady()) {
             callbacks.sendSetOptionAndWait("Hash", String.valueOf(hashMB));
         }

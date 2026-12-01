@@ -683,20 +683,205 @@ render();requestEngineEval();
 HapticManager.fire('PIECE_SELECT');
 }
 
-function flipBoard(){
-  // v1.0.8 PHASE 22 supplement: flip sound (嗖声)
-  try{if(typeof playSound==='function')playSound('flip');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  // v1.0.8 PHASE 24 (bug fix): clear animation state so a mid-animation flip
-  //   doesn't leave an overlay at the wrong orientation.
+
+// ==========================================================================
+// v1.2.4 round-94: shared bilingual dialog framework.
+//   Style is deliberately the SAME as the existing .dov/.dlg/.dlg-btns
+//   modals (see _withPGNSaveCheck / stats.html _showStatsImportBackPrompt):
+//   z-index 10000, aria-modal, primary/secondary .btn, haptic feedback.
+//   EVERY multi-option dialog's BACK key and backdrop click execute the
+//   NEGATIVE choice (cancel / discard / later / no flip / do not enable).
+// ==========================================================================
+let _r94DialogVisible=false;
+let _r94DialogNode=null;
+let _r94DialogNegative=null;
+
+function _r94Esc(text){
+  return String(text==null?'':text).replace(/[&<>"']/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+/** Dismiss = NEGATIVE choice. Shared by BACK, backdrop and Cancel buttons. */
+function _r94DialogDismiss(){
+  if(!_r94DialogVisible)return;
+  _r94DialogVisible=false;
+  if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){}}
+  _r94DialogNode=null;
+  const negative=_r94DialogNegative;
+  _r94DialogNegative=null;
+  if(typeof negative==='function'){
+    try{negative();}catch(e){console.warn('[UI] r94 negative action failed:',e?.message?e.message:e);}
+  }
+}
+
+/**
+ * @param {object} opts {titleKey, msgKey|text, negative, buttons[]}
+ *   button = {key, primary, wide, action}. `action` runs AFTER the overlay
+ *   is removed so it may open a follow-up dialog (_showStatsImportBackPrompt).
+ */
+function _r94ShowDialog(opts){
+  if(_r94DialogVisible)return;                 // 防重入
+  _r94DialogVisible=true;
+  _r94DialogNegative=(typeof opts.negative==='function')?opts.negative:null;
+  const title=T(opts.titleKey);
+  const msg=(opts.text!=null)?opts.text:T(opts.msgKey);
+  const ov=document.createElement('div');
+  ov.className='dov';
+  ov.setAttribute('role','dialog');
+  ov.setAttribute('aria-modal','true');
+  ov.setAttribute('aria-label',title);
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;'
+    +'align-items:center;justify-content:center;z-index:10000;padding:10px '
+    +'calc(env(safe-area-inset-right) + 3px) 10px env(safe-area-inset-left);'
+    +'box-sizing:border-box;overflow-x:hidden';
+  const dlg=document.createElement('div');
+  dlg.className='dlg';
+  dlg.style.cssText='max-width:380px;background:var(--card,#221015);'
+    +'border:1px solid var(--border2,#d4a017);border-radius:8px;padding:18px;'
+    +'width:100%;box-sizing:border-box';
+  let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'
+    +_r94Esc(title)+'</h2>'
+    +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'
+    +_r94Esc(msg)+'</div>'
+    +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap">';
+  const buttons=opts.buttons||[];
+  buttons.forEach(function(b,i){
+    html+='<button type="button" class="btn '+(b.primary?'btn-p':'btn-s')
+      +'" data-r94="'+i+'" style="flex:1 1 '+(b.wide?'100%':'auto')
+      +';justify-content:center;margin-top:4px">'+_r94Esc(T(b.key))+'</button>';
+  });
+  html+='</div>';
+  dlg.innerHTML=html;
+  ov.appendChild(dlg);
+  // Backdrop = negative choice (same handler as BACK).
+  ov.addEventListener('click',function(e){if(e.target===ov)_r94DialogDismiss();});
+  buttons.forEach(function(b,i){
+    const el=dlg.querySelector('[data-r94="'+i+'"]');
+    if(!el)return;
+    el.addEventListener('click',function(){
+      try{HapticManager.fire('BUTTON_PRESS');}catch(e){}
+      // Clear BEFORE the action: a positive action may open another dialog.
+      _r94DialogVisible=false;
+      _r94DialogNegative=null;
+      if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){}}
+      _r94DialogNode=null;
+      if(typeof b.action==='function'){
+        try{b.action();}catch(e){console.warn('[UI] r94 button action failed:',e?.message?e.message:e);}
+      }
+    });
+  });
+  document.body.appendChild(ov);
+  _r94DialogNode=ov;
+}
+
+/** P1-17: stats-page PGN did not reach the main page. BACK = Discard. */
+function _showStatsPgnHandoffPrompt(pgnText){
+  _r94ShowDialog({
+    titleKey:'stats_pgn_handoff_title',
+    msgKey:'stats_pgn_handoff_msg',
+    negative:null,
+    buttons:[
+      {key:'btn_retry',primary:true,action:function(){
+        if(typeof _showStatsImportBackPrompt==='function')_showStatsImportBackPrompt(pgnText);
+      }},
+      {key:'btn_discard',primary:false,action:function(){/* 放弃导入内容 */}}
+    ]
+  });
+}
+
+/** P1-18: engine exists but JS bridge is gone. BACK = Later (no retry). */
+function _showBridgeUnavailableDialog(){
+  _r94ShowDialog({
+    titleKey:'bridge_unavailable_title',
+    msgKey:'bridge_unavailable_msg',
+    negative:null,
+    buttons:[
+      {key:'btn_retry',primary:true,action:function(){
+        try{
+          if(typeof _attemptEngineInit==='function')_attemptEngineInit();
+          else if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.initEngine==='function')AndroidBridge.initEngine();
+        }catch(e){console.warn('[UI] engine re-init failed:',e?.message?e.message:e);}
+      }},
+      {key:'btn_later',primary:false,action:function(){/* 消极：不重试 */}}
+    ]
+  });
+}
+
+/** P1-14: single-button detail for a FAILED settings import. BACK = close. */
+function _showImportFailureDetail(msg){
+  _r94ShowDialog({
+    titleKey:'import_failed_title',
+    text:msg,
+    negative:null,
+    buttons:[{key:'btn_cancel',primary:false,action:function(){}}]
+  });
+}
+
+/** P1-11: enabling autoConfig recomputes live Threads/Hash. BACK = Cancel. */
+function _showAutoConfigConfirm(onConfirm){
+  _r94ShowDialog({
+    titleKey:'autoconfig_overwrite_title',
+    msgKey:'autoconfig_overwrite_msg',
+    negative:null,
+    buttons:[
+      {key:'btn_continue',primary:true,action:function(){
+        if(typeof onConfirm==='function')onConfirm();
+      }},
+      {key:'btn_cancel',primary:false,action:function(){/* 不开启 */}}
+    ]
+  });
+}
+
+/** P1-40: three-way flip. BACK = Cancel (no flip at all). */
+function _showFlipModeDialog(){
+  _r94ShowDialog({
+    titleKey:'flip_mode_title',
+    msgKey:'flip_mode_msg',
+    negative:function(){/* 消极：不翻转 */},
+    buttons:[
+      {key:'flip_view_only',primary:true,action:function(){_applyFlipViewOnly();}},
+      {key:'flip_switch_side',primary:false,action:function(){_applyFlipSwitchSide();}},
+      {key:'btn_cancel',primary:false,wide:true,action:function(){}}
+    ]
+  });
+}
+
+function _r94IsFlipped(){
+  return (typeof playerColor!=='undefined'&&playerColor==='black')
+    !==(typeof boardFlipped!=='undefined'&&boardFlipped);
+}
+
+/** Camera only — playerColor (and therefore AI turn / PGN names) is untouched. */
+function _applyFlipViewOnly(){
+  try{if(typeof playSound==='function')playSound('flip');}catch(e){}
+  _clearAnimationState();
+  if(typeof boardFlipped!=='undefined')boardFlipped=!boardFlipped;
+  selectedSquare=null;legalMvs=[];legalSet=new Set();
+  _cachedBwrap=null;
+  render();
+  showToast(_r94IsFlipped()?T('view_black'):T('view_white'));
+}
+
+/** Explicit side switch — kept behind the dialog so the consequence is clear. */
+function _applyFlipSwitchSide(){
   _clearAnimationState();
   playerColor=OPP_COLOR[playerColor];
   selectedSquare=null;legalMvs=[];legalSet=new Set();
   _cachedBwrap=null;
   render();
   requestEngineEval();
-  // If after flip it's AI's turn, trigger AI move
   if(!gameOver&&!setupMode&&!isAIThinking&&gameState.currentTurn!==playerColor){doAIMove();}
-  showToast(playerColor==='white'?T('view_white'):T('view_black'));
+  showToast(_r94IsFlipped()?T('view_black'):T('view_white'));
+}
+// ==========================================================================
+
+// v1.2.4 round-94 (P1-40): 🔃 used to swap playerColor (the human's SIDE),
+//   which made the engine immediately play a move the human never asked
+//   for and flipped the eval bar / control map / exported PGN names.
+//   Now the button opens an explicit mode dialog; BACK = Cancel.
+function flipBoard(){
+  if(typeof _showFlipModeDialog==='function')_showFlipModeDialog();
 }
 
 // === Quick free opening: start new game with current color, no opening ===
@@ -1623,6 +1808,13 @@ function handleBackPress(){
     window._exitConfirmDialogDismiss();
     return;
   }
+  // v1.2.4 round-94: shared dialogs. BACK always executes the NEGATIVE
+  //   choice (cancel / discard / later / no flip / do-not-enable), mirroring
+  //   the existing _savePGNCancel / _exitConfirmDialogDismiss pattern.
+  if(typeof _r94DialogVisible!=='undefined'&&_r94DialogVisible){
+    _r94DialogDismiss();
+    return;
+  }
   // v1.1.1 Phase 65: Export annotation dialog — back button = Cancel
   if(typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive){
     if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();
@@ -2055,4 +2247,4 @@ function _importPGNFileWithSaveCheck(){
   });
 }
 
-export {sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};
+export {_r94ShowDialog,_r94DialogDismiss,_showStatsPgnHandoffPrompt,_showBridgeUnavailableDialog,_showImportFailureDetail,_showAutoConfigConfirm,_showFlipModeDialog,_applyFlipViewOnly,_applyFlipSwitchSide,sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};

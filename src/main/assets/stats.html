@@ -5045,6 +5045,19 @@ function onStatsPGNFileRead(content,truncated,token){
 // round-54 (PR56 CR#11): explicit failure callback from StatsActivity —
 // separates "read failed" from "picker cancelled" (empty onStatsPGNFileRead).
 function onStatsPGNFileError(){_showStatsToast(T('pgn_read_failed'));}
+// v1.2.4 round-94 (P1-20 / I3): StatsActivity.onActivityResult posts
+//   onStatsHTMLExported(true,name) / (false,'') but stats.html had NO
+//   definition (only chess.src/ai-bridge.js defined it — a DIFFERENT page).
+//   The typeof guard was permanently false, so an HTML export gave the user
+//   no success or failure feedback at all. Bilingual via _lang, same
+//   _showStatsToast mechanism as the rest of this page.
+function onStatsHTMLExported(success,fileName){
+  if(success){
+    _showStatsToast((_lang==='zh'?'已导出到：':'Exported to: ')+(fileName||''));
+  }else{
+    _showStatsToast(_lang==='zh'?'HTML 导出失败':'HTML export failed');
+  }
+}
 function requestReview(){
   _haptic('BUTTON_PRESS');
   // v1.0.4 Rev28: If the user imported a PGN on the stats page, the

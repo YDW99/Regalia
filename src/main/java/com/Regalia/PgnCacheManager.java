@@ -616,18 +616,19 @@ public class PgnCacheManager {
      */
     private static boolean copyTags(File src, File dst) {
         try {
-            byte[] buf = new byte[8192];
-            try (FileInputStream fis = new FileInputStream(src);
-                 FileOutputStream fos = new FileOutputStream(dst)) {
+            // v1.2.4 round-94 (P1-26 / I4): this rename-fallback path was the
+            //   LAST non-atomic write in the PGN cache layer. fsync alone does
+            //   not prevent a truncated .tags.json when the process dies
+            //   mid-copy; getTags()/listCaches() then parse a fragment and the
+            //   entry's tags vanish. Read fully, then publish atomically.
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            try (FileInputStream fis = new FileInputStream(src)) {
+                byte[] buf = new byte[8192];
                 int n;
-                while ((n = fis.read(buf)) > 0) {
-                    fos.write(buf, 0, n);
-                }
-                fos.flush();
-                try { fos.getFD().sync(); } catch (Exception ignored) {
-                    // best-effort
-                }
+                while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
             }
+            AtomicFileStore.writeUtf8(dst,
+                    new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
             return true;
         } catch (Exception e) {
             Log.w(TAG, "copyTags failed: " + src + " -> " + dst, e);
