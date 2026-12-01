@@ -983,6 +983,15 @@ def main() -> None:
         ".github/workflows/sonarcloud.yml",
         ".github/workflows/issue-auto-label.yml",
         "src/main/cpp/engine_jni.cpp",
+        # v1.2.4 round-91 REGRESSION FIX (CI run #113): round90 registered
+        #   these two ISSUE_TEMPLATE paths. The round91 gate was derived
+        #   from a base predating that registration and dropped them, so a
+        #   direct push rolled the allowlist back and the two files (absent
+        #   from fixed base f783179) became OUT_OF_SCOPE. Restore them.
+        #   RANGE REGISTRATION only -- not a security relaxation;
+        #   check() counts stay 27/38.
+        ".github/ISSUE_TEMPLATE/bug_report.yml",
+        ".github/ISSUE_TEMPLATE/feature_request.yml",
     }
     # v1.2.3 round-79 (ROB-08 / CodeRabbit PR#60): the heap-dump exclusions
     #   claimed since round-56 actually land in .gitignore this round.
