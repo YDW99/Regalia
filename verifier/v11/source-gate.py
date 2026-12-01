@@ -82,6 +82,390 @@ def manifest_permissions(source: str) -> set[tuple[str, str, str]]:
     return found
 
 
+# ---------------------------------------------------------------------------
+# round-89 (CodeRabbit PR#68 review 2026-12-01 03:30, Major): v11 used
+#   to replace the WHOLE `if (usingFallbackVersion) { ... }` block with
+#   one `<WARNING>` token. An executable statement added inside it
+#   (`throw new RuntimeException("blocked")`) was therefore invisible
+#   to the build-configuration comparison. The strict statement-level
+#   verifier below is the SAME implementation used by v13 (FIX-27/30/
+#   39/40/41/44): only verified pure warning prints and the two known
+#   diagnostic defs are normalized; anything else keeps the block
+#   verbatim so check 12 sees the difference.
+# ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# v1.2.4 round-87 (T-38) + CodeRabbit PR#68 re-reviews
+#   2026-12-01 01:02 (Major)  -> FIX-27
+#   2026-12-01 01:34 (3xMajor) -> FIX-30
+#   2026-12-01 02:01 (3xMinor) -> FIX-39 / FIX-40 / FIX-41
+#
+#   The fallback-version WARNING is a DIAGNOSTIC: it only prints and cannot
+#   change what the build produces, so its WORDING may be updated freely.
+#   But an executable statement added to the same block MUST keep
+#   participating in the build.gradle comparison (check 12).
+#
+#   FIX-27 used "loose regex -> ignore the line". Three bypasses were found:
+#     1. `def missingKeys=[]; ext.debugFlag = true` matched `def ... = .*`
+#        and the trailing assignment was swallowed.
+#     2. `"tail"; ext.debugFlag = true` matched a "continuation" regex merely
+#        because it starts with a quote -- no preceding def was required.
+#     3. `println "x${System.exit(0)}"` matched the warning regex because
+#        `${...}` accepted ANY body; Groovy interpolations are executable.
+#
+#   FIX-30 replaces every "identify then ignore" path with a strict
+#   statement-level verifier:
+#     * lines are grouped into LOGICAL statements (a continuation can ONLY
+#       extend a group that already started -- never stand alone);
+#     * every GString interpolation is extracted and its body must fullmatch
+#       a small READ-ONLY whitelist (identifier / property chain / join);
+#     * every statement must fullmatch one of two kinds: a pure warning
+#       print, or one of the two known diagnostic `def` forms (COMPLETE
+#       expression, not just the variable name);
+#     * ANY unverified statement, unbalanced block, or dangerous token
+#       refuses normalization for the WHOLE block, so it stays verbatim in
+#       the effective form and check 12 rejects the change.
+#
+#   02:01 review, three Minor findings, all reproduced against the real tree:
+#   FIX-39  A Groovy GString does NOT interpolate an ESCAPED dollar (`\${...}`),
+#           so a literal `\${VERSION:-default}` in a warning message is free
+#           text. The extractor used to treat it as an interpolation, reject
+#           `VERSION:-default` against _RO_INTERP, and turn a pure wording
+#           update into a RED check 12. Now backslash escapes are copied
+#           verbatim and only UNESCAPED `${` is parsed. `\\${...}` (a literal
+#           backslash followed by a real interpolation) is still validated.
+#   FIX-40  Normalization used to emit one identical `<WARNING>` per print,
+#           so `println` -> `logger.info` was invisible even though Gradle's
+#           default log level does not show INFO. Tokens now carry the OUTPUT
+#           SINK (`<WARNING:println>` vs `<WARNING:logger.info>`): only the
+#           message body is normalized, the method / level still participates.
+#   round-89 (CodeRabbit PR#68 review 2026-12-01 11:06, Minor) -> FIX-44:
+#     a diagnostic `def` may be DELETED while its interpolation survives in a
+#     warning. `seen_defs` only caught duplicates, so the same five
+#     `<WARNING:println>` tokens hid a Groovy unbound-variable failure at
+#     configuration time on the fallback path. Track referenced diagnostic
+#     locals and require every one to be defined in the same block.
+#   FIX-41  Diagnostic `def`s contributed no token, so duplicating
+#           `def missingKeys` (illegal in one Groovy scope, build fails at
+#           configuration time) normalized identically to a single one.
+#           A repeated, already-verified def name now refuses normalization
+#           for the whole block, leaving the duplicate in the comparison.
+# ---------------------------------------------------------------------------
+_FALLBACK_IF = re.compile(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{")
+
+# READ-ONLY interpolation bodies. `fullmatch` is required, so
+#   `System.exit(0)`, `new Foo()`, `x = 1`, `throw ...` and arbitrary method
+#   calls are all refused. `${missingKeys.join(', ')}` is the one allowed
+#   method call (a pure read of a local list).
+_RO_INTERP = re.compile(
+    r"\s*(?:"
+    r"[A-Za-z_]\w*"                                   # computedVersionName
+    r"|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+"             # property chain, NO call
+    r"|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.join\(\s*'(?:[^'\\]|\\.)*'\s*\)"
+    r")\s*"
+)
+
+# A dangerous token anywhere in a candidate statement refuses the block.
+# This is defence-in-depth ON TOP of the strict fullmatch below, not a
+# substitute for it (the third review explicitly warned that merely
+# extending a bad-word list cannot prove an arbitrary RHS is side-effect free).
+_DANGEROUS = re.compile(
+    r"\bthrow\b"
+    r"|\bnew\s+[A-Z]"
+    r"|System\.exit|\bexit\s*\(|ProcessBuilder|Runtime\.getRuntime"
+    r"|compileSdk|minSdk|targetSdk|ndkVersion|buildToolsVersion"
+    r"|\bdependencies\b|apply\s+plugin|\btasks\s*\.|\btask\s+\w+"
+    r"|System\.setProperty|\bdelete\s*\(|\bexec\s*\{|fileTree\s*\("
+    r"|debugFlag\s*=|ext\.|\bSystem\s*\.|\bRuntime\s*\."
+)
+
+# Def statement START -- used ONLY to begin a logical group, never to
+# accept/ignore the statement. The FULL group is validated below.
+_DIAG_START = re.compile(r"def\s+(?:missingKeys|fallbackReason)\s*=")
+
+# Continuation lines may only extend an EXISTING group. A standalone line
+# starting with `"` / `?` / `:` is therefore never silently skipped.
+_CONT_START = ("?", ":", ".", "+", "&&", "||", ",")
+
+# After interpolations are replaced by __RO_INTERP__, these are the ONLY two
+# diagnostic statements allowed. The COMPLETE right-hand side is pinned:
+# renaming a variable, adding `; something`, or changing the expression shape
+# fails fullmatch and keeps the block in the comparison.
+_DIAG_MISSINGKEYS = re.compile(
+    r"def missingKeys = !versionPropsFile\.exists\(\)\s*"
+    r"\? \[\]\s*"
+    r": requiredVersionKeys\.findAll \{ key -> "
+    r"!versionProps\.getProperty\(key\)\?\.trim\(\) \}"
+)
+_DIAG_FALLBACKREASON = re.compile(
+    r"def fallbackReason = !versionPropsFile\.exists\(\)\s*"
+    r"\? \"version\.properties NOT FOUND at __RO_INTERP__\"\s*"
+    r": \"version\.properties is INCOMPLETE — missing or blank: "
+    r"__RO_INTERP__\""
+)
+
+# FIX-40: the OUTPUT SINK is captured, not counted. Gradle's default log
+#   level hides logger.info, so swapping println -> logger.info must be
+#   visible to check 12 even when the message text is byte-identical.
+#   The literal may contain `__RO_INTERP__` (verified above) or a backslash
+#   escape such as `\${...}` (FIX-39: NOT an interpolation).
+_WARNING_STMT = re.compile(
+    r"\s*(?P<sink>"
+    r"println|printf|print"
+    r"|System\.out\.print(?:ln|f)?"
+    r"|System\.err\.print(?:ln|f)?"
+    r"|logger\.(?:warn|info|error|lifecycle|quiet)"
+    r"|log\.(?:warn|info|error)"
+    r")\s*(?:\(\s*)?"
+    r"(?:\"(?:[^\"\\]|\\.|__RO_INTERP__)*\"|'(?:[^'\\]|\\.)*')"
+    r"(?:\s*\))?\s*;?\s*"
+)
+
+
+def _replace_readonly_interpolations(text: str):
+    r"""Return (clean_text, ok, bodies).
+
+    FIX-39: a backslash-escaped dollar (`\\${...}`) is LITERAL text in a
+    Groovy GString -- Groovy does not interpolate it. Copy every backslash
+    together with the character it escapes, so `\$` can never start an
+    interpolation. Only an UNESCAPED `${` is brace-matched and required to
+    fullmatch _RO_INTERP; its body is returned for the secondary dangerous
+    token scan. A malformed / unverifiable interpolation returns ok=False.
+    `bodies` is returned so the caller can apply that scan ONLY to
+    interpolation code -- never to free-form warning text.
+    """
+    out = []
+    bodies = []
+    i, n = 0, len(text)
+    while i < n:
+        # FIX-39: consume backslash escapes FIRST. `\${...}` is literal;
+        #   `\\${...}` is a literal backslash followed by a REAL interpolation
+        #   (the second `${` is still seen on the next iteration).
+        if text[i] == "\\" and i + 1 < n:
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if text[i:i + 2] == "${":
+            depth = 1
+            j = i + 2
+            while j < n and depth:
+                if text[j] == "{":
+                    depth += 1
+                elif text[j] == "}":
+                    depth -= 1
+                elif text[j] == "\\":
+                    j += 1
+                j += 1
+            if depth:
+                return "", False, []
+            body = text[i + 2:j - 1]
+            if not _RO_INTERP.fullmatch(body):
+                return "", False, []
+            bodies.append(body)
+            out.append("__RO_INTERP__")
+            i = j
+            continue
+        out.append(text[i])
+        i += 1
+    return "".join(out), True, bodies
+
+
+def _group_statements(body: str):
+    """Group lines into logical statements. A continuation prefix can ONLY
+    extend the most recent group; it can never create a standalone ignored
+    line. Returns a list of single strings (or None if unbalanced)."""
+    groups = []
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if groups and line.startswith(_CONT_START):
+            groups[-1].append(line)
+        else:
+            groups.append([line])
+    # Verify brace/paren/bracket balance of each merged statement.
+    for g in groups:
+        s = " ".join(g)
+        pairs = {")": "(", "]": "[", "}": "{"}
+        stack = []
+        quote = None
+        k = 0
+        while k < len(s):
+            ch = s[k]
+            if quote:
+                if ch == "\\":
+                    k += 2
+                    continue
+                if ch == quote:
+                    quote = None
+            elif ch in ('"', "'"):
+                quote = ch
+            elif ch in "([{":
+                stack.append(ch)
+            elif ch in ")]}":
+                if not stack or stack.pop() != pairs[ch]:
+                    return None
+            k += 1
+        if quote or stack:
+            return None
+    return [" ".join(g) for g in groups]
+
+
+def _fallback_block_end(text: str, brace: int):
+    """Index of the `}` closing the `{` at `brace`.
+
+    String-literal aware: a `}` inside a warning message must NOT close the
+    block early. `"${...}"` interpolations are consumed as one unit so their
+    braces do not corrupt the depth counter. Returns None for an unbalanced
+    block (the caller then leaves it untouched, which fails the comparison).
+    """
+    depth = 0
+    i, n = brace, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if quote == '"' and text[i:i + 2] == "${":
+                    i += 2
+                    level = 1
+                    while i < n and level:
+                        if text[i] == "{":
+                            level += 1
+                        elif text[i] == "}":
+                            level -= 1
+                        elif text[i] == "\\":
+                            i += 1
+                        i += 1
+                    continue
+                if text[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def _normalize_fallback_warnings(effective: str) -> str:
+    """Normalize ONLY fully verified diagnostic blocks.
+
+    For each `if (usingFallbackVersion) { ... }`:
+      * group the body into logical statements;
+      * validate EVERY (unescaped) interpolation as read-only;
+      * every statement must fullmatch a pure warning print or one of the
+        two complete diagnostic `def` forms;
+      * warnings contribute ONE token each that KEEPS THE OUTPUT SINK
+        (FIX-40), so both the statement COUNT and the logging method/level
+        still participate in the comparison; only the message body is free;
+      * diagnostic defs stay invisible to the token stream (so the fixed
+        base remains comparable) but a DUPLICATE def name refuses
+        normalization (FIX-41);
+      * ANYTHING else -> print a diagnostic and leave the ENTIRE block
+        verbatim. The fixed base carries the original block, so check 12
+        sees the executable difference and rejects it.
+    """
+    matches = list(_FALLBACK_IF.finditer(effective))
+    if not matches:
+        return effective
+    result = effective
+    # From the END backwards so earlier offsets remain valid.
+    for match in reversed(matches):
+        brace = match.end() - 1
+        end = _fallback_block_end(result, brace)
+        if end is None:
+            continue
+        body = result[brace + 1:end]
+        statements = _group_statements(body)
+        if statements is None:
+            print("FALLBACK_BLOCK_NOT_NORMALIZED: unbalanced statement inside "
+                  "if (usingFallbackVersion)")
+            continue
+        sinks = []
+        seen_defs = set()
+        # round-89 (CodeRabbit 11:06): a diagnostic def can be REMOVED while
+        #   its interpolation survives in a warning. The old code only
+        #   rejected DUPLICATE defs, so deleting `def fallbackReason` produced
+        #   the same five <WARNING:println> tokens and check 12 stayed green --
+        #   yet Groovy reads an unbound variable on the fallback path at
+        #   configuration time. Collect local references and require every
+        #   referenced diagnostic local to be defined in this very block.
+        referenced_defs = set()
+        verified = True
+        for stmt in statements:
+            clean, ok, interp_bodies = _replace_readonly_interpolations(stmt)
+            if not ok:
+                verified = False
+                break
+            for body in interp_bodies:
+                for name in ("missingKeys", "fallbackReason"):
+                    if re.search(r"\b" + name + r"\b", body):
+                        referenced_defs.add(name)
+            # Interpolation bodies ARE executable code: secondary scan here.
+            # _RO_INTERP.fullmatch is the primary guarantee; this is only
+            # defence-in-depth if the whitelist is ever relaxed.
+            if any(_DANGEROUS.search(body) for body in interp_bodies):
+                verified = False
+                break
+            warning = _WARNING_STMT.fullmatch(clean)
+            if warning:
+                # Do NOT scan _DANGEROUS over `clean`: the literal warning
+                # text is FREE-FORM. A message mentioning "compileSdk" or a
+                # legitimate `System.out.println` must still be allowed.
+                sinks.append(warning.group("sink"))
+                continue
+            # Anything that is not a pure warning print is CODE. Scan it.
+            if _DANGEROUS.search(clean):
+                verified = False
+                break
+            if _DIAG_MISSINGKEYS.fullmatch(clean):
+                # FIX-41: Groovy rejects a second `def missingKeys` in the
+                #   same scope at configuration time; hiding it would let a
+                #   build-breaking change slip past check 12.
+                if "missingKeys" in seen_defs:
+                    verified = False
+                    break
+                seen_defs.add("missingKeys")
+                continue
+            if _DIAG_FALLBACKREASON.fullmatch(clean):
+                if "fallbackReason" in seen_defs:
+                    verified = False
+                    break
+                seen_defs.add("fallbackReason")
+                continue
+            # Same-line `; something()`, renamed def, standalone string,
+            # assignment, extra call, unknown statement...
+            verified = False
+            break
+        # round-89: every referenced diagnostic local MUST have a definition
+        #   in this block. `computedVersionName`, `versionPropsFile` etc. are
+        #   script-level bindings and are deliberately NOT tracked here.
+        undefined = sorted(referenced_defs - seen_defs)
+        if undefined:
+            print("FALLBACK_BLOCK_NOT_NORMALIZED: warning references undefined "
+                  "diagnostic local(s): " + ", ".join(undefined))
+            verified = False
+        if not verified:
+            print("FALLBACK_BLOCK_NOT_NORMALIZED: an unverified or dangerous "
+                  "statement is present inside if (usingFallbackVersion); the "
+                  "whole block keeps participating in the build.gradle comparison")
+            continue
+        normalized = ("if (usingFallbackVersion) {"
+                      + "".join("\n<WARNING:" + sink + ">" for sink in sinks)
+                      + "\n}")
+        result = result[:match.start()] + normalized + result[end + 1:]
+    return result
+
+
 def effective_gradle_script(source: str) -> str:
     """v1.2.3 round-80 (CodeRabbit PR#60 re-review): the EFFECTIVE form of a
     Gradle script — // line comments and /* */ block comments removed, string
@@ -144,35 +528,10 @@ def effective_gradle_script(source: str) -> str:
         out.append(ch)
         i += 1
     effective = "\n".join(line for line in "".join(out).splitlines() if line.strip())
-    # v1.2.4 round-87 (T-38): the FALLBACK-VERSION WARNING is a diagnostic,
-    #   not configuration -- it only prints to the console and cannot change
-    #   what the build produces. Its wording is therefore normalized away, so
-    #   a corrected warning (the round-87 change names the computed version
-    #   and the missing keys instead of a hard-coded "1.2.4") does not read as
-    #   a configuration change. The block's PRESENCE is still compared, and
-    #   every dependency, plugin and configuration line around it stays
-    #   guarded -- a real change (a different compileSdk, a different NDK, a
-    #   new dependency) still fails this check.
-    #   The block is located by BRACE MATCHING (a regular expression cannot
-    #   span it: the GStrings carry "${...}" interpolations whose braces
-    #   would end the match early) and replaced by one canonical token.
-    _match = re.search(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{", effective)
-    if _match:
-        _depth = 0
-        _end = None
-        for _index in range(_match.end() - 1, len(effective)):
-            if effective[_index] == "{":
-                _depth += 1
-            elif effective[_index] == "}":
-                _depth -= 1
-                if _depth == 0:
-                    _end = _index
-                    break
-        if _end is not None:
-            effective = (effective[:_match.start()]
-                         + "if (usingFallbackVersion) { <WARNING> }"
-                         + effective[_end + 1:])
-    return effective
+    # round-89: ONLY fully verified diagnostic blocks are normalized. The
+    #   old whole-block replacement swallowed injected executable statements;
+    #   see the round-89 header above and _normalize_fallback_warnings().
+    return _normalize_fallback_warnings(effective)
 
 
 def _continues_line(line: str) -> bool:
