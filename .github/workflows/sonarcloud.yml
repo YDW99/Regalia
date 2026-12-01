@@ -36,6 +36,9 @@ on:
   workflow_dispatch:
 
 permissions:
+  # v1.2.4 round-91 (P0-14): checkout needs contents:read. Without it the
+  #   scanner step below runs in an empty workspace.
+  contents: read
   pull-requests: read # allows SonarCloud to decorate PRs with analysis results
 
 jobs:
@@ -43,6 +46,13 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # v1.2.4 round-91 (P0-14): the action requires a checked-out tree
+      #   (fetch-depth 0 for blame/history). It was the only step.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Analyze with SonarCloud
 
         # You can pin the exact commit or the version.

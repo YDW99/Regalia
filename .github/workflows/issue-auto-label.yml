@@ -40,6 +40,18 @@ jobs:
             const title = (issue.title || '').toLowerCase();
             const body = (issue.body || '').toLowerCase();
             const combined = title + ' ' + body;
+            // v1.2.4 round-91 (P0-17): the old combined.includes(k) matched
+            //   2-letter keywords INSIDE words -- 'ai' in email/available/
+            //   maintain, 'ui' in build/guide -- so issues were mislabelled
+            //   chess-engine / ui-ux. Word boundaries keep every legitimate
+            //   hit (including the CJK keywords and the padded phrases).
+            const hasWord = (kw) => {
+              const k = kw.trim();
+              if (!k) return false;
+              const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              return new RegExp('(^|[^a-z0-9])' + escaped + '([^a-z0-9]|$)', 'i')
+                .test(combined);
+            };
 
             const labelsToAdd = new Set();
 
@@ -51,7 +63,7 @@ jobs:
               'freeze', 'hang', 'stuck', 'leak', '内存泄漏', '崩溃',
               '闪退', '卡死', 'bug', '错误', '异常'
             ];
-            if (bugKeywords.some(k => combined.includes(k))) {
+            if (bugKeywords.some(hasWord)) {
               labelsToAdd.add('bug');
             }
 
@@ -61,7 +73,7 @@ jobs:
               'implement', 'would be nice', 'improvement', 'optimize',
               '新功能', '功能请求', '建议', '优化', '改进', '添加'
             ];
-            if (featureKeywords.some(k => combined.includes(k))) {
+            if (featureKeywords.some(hasWord)) {
               labelsToAdd.add('enhancement');
             }
 
@@ -71,7 +83,7 @@ jobs:
               'icon', 'color', 'font', 'text size', '界面', '主题',
               '图标', '颜色', '布局', '字体'
             ];
-            if (uiKeywords.some(k => combined.includes(k))) {
+            if (uiKeywords.some(hasWord)) {
               labelsToAdd.add('ui/ux');
             }
 
@@ -80,7 +92,7 @@ jobs:
               'doc', 'readme', 'wiki', 'comment', 'typo', 'translation',
               '文档', '说明', '翻译', '注释'
             ];
-            if (docKeywords.some(k => combined.includes(k))) {
+            if (docKeywords.some(hasWord)) {
               labelsToAdd.add('documentation');
             }
 
@@ -89,7 +101,7 @@ jobs:
               'build', 'gradle', 'ci', 'workflow', 'ndk', 'compile',
               '构建', '编译', '打包'
             ];
-            if (buildKeywords.some(k => combined.includes(k))) {
+            if (buildKeywords.some(hasWord)) {
               labelsToAdd.add('build/ci');
             }
 
@@ -99,7 +111,7 @@ jobs:
               'elo', 'strength', 'level', 'ai', 'bot', 'engine',
               '引擎', '棋力', '等级', ' Stockfish ', 'stockfish '
             ];
-            if (engineKeywords.some(k => combined.includes(k))) {
+            if (engineKeywords.some(hasWord)) {
               labelsToAdd.add('chess-engine');
             }
 
@@ -108,7 +120,7 @@ jobs:
               'good first issue', 'beginner', 'easy', 'simple',
               'good first', '入门', '新手', '简单'
             ];
-            if (goodFirstKeywords.some(k => combined.includes(k))) {
+            if (goodFirstKeywords.some(hasWord)) {
               labelsToAdd.add('good first issue');
             }
 
@@ -117,7 +129,7 @@ jobs:
               'how to', 'how do', 'question', 'help', 'what is',
               '请问', '如何', '怎么', '疑问', '问题'
             ];
-            if (questionKeywords.some(k => combined.includes(k))) {
+            if (questionKeywords.some(hasWord)) {
               labelsToAdd.add('question');
             }
 
