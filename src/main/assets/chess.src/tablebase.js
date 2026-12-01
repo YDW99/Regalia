@@ -102,7 +102,7 @@ if(typeof _importedStartMoveNum!=='undefined'){
 // v1.2.4 round-91 (P1-7): fenToState() trims internally, but _setupFEN
   //   is written verbatim into [FEN "..."] by _buildPGNString; a pasted FEN
   //   with trailing whitespace produced a non-conformant tag value.
-  if(typeof _setupFEN!=='undefined')_setupFEN=fenStr.trim();
+  if(typeof _setSetupFEN==='function')_setSetupFEN(fenStr.trim());
 // FEN import has no player names — leave playerWhite/playerBlack undefined
 // (already nulled by _resetGameUIState).
 _cachedStatus=null;_cachedStatusKey='';
@@ -1243,7 +1243,7 @@ function importPGN(pgnText){
   gameState=startState;_resetGameUIState();gameOverSoundPlayed=false;
   // v1.1.1 Phase 61: Set PGN-import-specific values (after reset).
   if(_importedSetupFEN!==null&&typeof _setupFEN!=='undefined'){
-    _setupFEN=_importedSetupFEN;
+    _setSetupFEN(_importedSetupFEN);
   }
   if(typeof _importedStartMoveNum!=='undefined'){
     _importedStartMoveNum=_importedStartMoveNumVal;
@@ -1754,7 +1754,7 @@ function importPGN(pgnText){
   //   (_pgnMvStartOffset + floor(i/2), and the side of move i).
   const _dedupMvOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1;
   moveRecords.forEach(function(mr,idx){
-    if(!mr||!mr.variations)return;
+    if(!mr?.variations)return;
     const seen=new Set();
     const deduped=[];
     const vmnFallback=_dedupMvOffset+Math.floor(idx/2);

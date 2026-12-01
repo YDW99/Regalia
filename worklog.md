@@ -1132,3 +1132,18 @@ v1.2.4 round-92 (2026-12-02) — CodeRabbit PR#68 re-review residuals (8/8
   Runnable, GFM `||` escaped in two tables, `git ls-tree ... HEAD` with a
   success check. Seven license ledgers appended. APK re-signing and the
   16 maintainability-only Sonar simplifications remain scheduled.
+
+v1.2.4 round-93 (2026-12-02) — SonarCloud PR#68 Quality Gate recovery.
+  Trigger: gate FAILED (C Reliability Rating on New Code); 40 OPEN/CONFIRMED
+  annotations, 2 of them failure-level Reliability BLOCKERs. Both were
+  cross-module bare writes that round-91 had judged false positives and left
+  in place, so the rating never recovered. All 8 bare writes to
+  `_drawClaimDeclinedHash` / `_setupFEN` now go through explicit setters
+  declared beside the bindings; no duplicate `let` was added (it would be a
+  SyntaxError in the single concatenated <script>). 25/40 adopted, 15
+  rejected with reasons. chess.html: 25,301 LF / 1,557,856 B /
+  SHA-256 4686d017c6d5c2e6b0c365f1772ae9a59a8c3fc58a3681d70c4a4307913b9766; v11/v13 BUNDLE_SHA256 + 7 ledgers synchronized
+  in the same batch (round-92 pin e85fa2cb535e65777d36f14f907208d159c0e9b9093868e1c21e0427659c2dc4 kept above as history).
+  Other fixes: 3 dead vars, 2 AtomicInteger races, 1 ReDoS -> linear scan,
+  nested ternary, merged if, includes/Number.*, 6 for-of, 5 optional chains.
+  APK re-signing, abortOnError and the 15 rejected items remain scheduled.

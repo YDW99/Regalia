@@ -127,7 +127,11 @@ public class StatsActivity extends Activity {
     private android.os.Handler backFallbackHandler;
     // v1.2.4 round-91 (P1-4): generation token so a stale BACK fallback
     //   from an earlier key press cannot finish() the Activity.
-    private volatile int backFallbackGeneration = 0;
+    // v1.2.4 round-93 (Sonar #4/#22): ++ on a volatile int is NOT atomic.
+    //   A second BACK press racing the first could lose an increment and
+    //   let a stale fallback finish() the Activity. Use AtomicInteger.
+    private final java.util.concurrent.atomic.AtomicInteger backFallbackGeneration =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     // v1.2.3 round-48 (BUG-2): manifest opts into
     //   android:enableOnBackInvokedCallback="true", which suppresses
     //   KeyEvent.KEYCODE_BACK dispatch on API 33+ — without a registered
@@ -187,7 +191,7 @@ public class StatsActivity extends Activity {
             //   Runnable 检测到后放弃 —— 超时兜底可被正常 closeStatsPage
             //   取消。
             backCloseHandled.set(false);
-            final int backGeneration = ++backFallbackGeneration;
+            final int backGeneration = backFallbackGeneration.incrementAndGet();
             webView.evaluateJavascript(
                 "if(typeof handleStatsBackPress==='function'){handleStatsBackPress();}" +
                 "else if(typeof _statsImportBackDialogVisible!=='undefined'&&_statsImportBackDialogVisible){" +
@@ -201,7 +205,7 @@ public class StatsActivity extends Activity {
                         @Override
                         public void run() {
                             // v1.2.4 round-91 (P1-4): ignore a stale fallback.
-                            if (backGeneration == backFallbackGeneration
+                            if (backGeneration == backFallbackGeneration.get()
                                     && !backCloseHandled.get() && !isFinishing() && !isDestroyed()) {
                                 Log.w(TAG, "BACK fallback: JS did not close stats page within 250ms — finishing");
                                 finish();

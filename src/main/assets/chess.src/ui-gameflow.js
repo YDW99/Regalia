@@ -232,7 +232,7 @@ function _startGameImpl(){
   //   captured above — _resetGameUIState() just nulled _setupFEN. Per the PGN
   //   spec, a Chess960 game MUST record [SetUp "1"] + [FEN "<initial pos>"]
   //   so the game can be reconstructed from its true starting position.
-  if(_newGameInitialFEN!==null&&typeof _setupFEN!=='undefined')_setupFEN=_newGameInitialFEN;
+  if(_newGameInitialFEN!==null&&typeof _setSetupFEN==='function')_setSetupFEN(_newGameInitialFEN);
   // v1.2.3 round-18: reviewBaseState must reflect THIS game's initial state
   //   (ECO moves included), assigned after the central reset (see above).
   reviewBaseState=cloneS(gameState);

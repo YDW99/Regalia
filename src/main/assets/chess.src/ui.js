@@ -2313,7 +2313,7 @@ function _renderDrawClaimDialog(h){
  */
 function _declineDrawClaim(){
   showDrawClaimPrompt=false;
-  _drawClaimDeclinedHash=String(gameState.hash);
+  _setDrawClaimDeclinedHash(gameState.hash);
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
   render();
@@ -3476,7 +3476,9 @@ return h;
 //   non-timed games still emit no clock markup (the callers keep their guards).
 function _clockSpanHtml(id,color){
   const _c=(gameClocks!==undefined&&gameClocks)?gameClocks[color]:null;
-  const _sec=_c?((_c.displayRemainingSec!=null)?_c.displayRemainingSec:_c.remainingSec):0;
+  // v1.2.4 round-93 (Sonar #6): extract the nested ternary.
+  let _sec=0;
+  if(_c)_sec=(_c.displayRemainingSec!=null)?_c.displayRemainingSec:_c.remainingSec;
   return `<span id="${id}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(_sec)}</span>`;
 }
 
@@ -5361,7 +5363,7 @@ function _resetGameUIState(){
   }
   if(typeof showDrawClaimPrompt!=='undefined')showDrawClaimPrompt=false;
   if(typeof _drawClaimStatusKey!=='undefined')_drawClaimStatusKey='';
-  if(typeof _drawClaimDeclinedHash!=='undefined')_drawClaimDeclinedHash='';
+  if(typeof _setDrawClaimDeclinedHash==='function')_setDrawClaimDeclinedHash('');
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too
   if(typeof _timeoutWinnerColor!=='undefined'){_timeoutWinnerColor=null;}
@@ -5610,7 +5612,7 @@ function _resetGameUIState(){
   if(typeof _cachedOriginalPGN!=='undefined')_cachedOriginalPGN=null;
   if(typeof playerWhite!=='undefined')playerWhite=undefined;
   if(typeof playerBlack!=='undefined')playerBlack=undefined;
-  if(typeof _setupFEN!=='undefined')_setupFEN=null;
+  if(typeof _setSetupFEN==='function')_setSetupFEN(null);
   if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=1;
   if(typeof _needNewGameForEngine!=='undefined')_needNewGameForEngine=true;
   if(typeof _tbLoading!=='undefined')_tbLoading=false;

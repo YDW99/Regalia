@@ -1,5 +1,41 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-93 — SonarCloud PR#68 Quality Gate recovery (2026-12-02)
+
+- **Trigger**: PR#68 head `9806c17` had Quality Gate **failed** —
+  `C Reliability Rating on New Code (required >= A)` — with 40 OPEN/CONFIRMED
+  annotations (2 `failure`, 38 `warning`) from GitHub check-run 142974785327.
+- **Root cause of the failed gate**: two Reliability BLOCKERs, both
+  "Add the let/const/var keyword to this declaration" at
+  `chess.src/ui.js:2316` (`_drawClaimDeclinedHash`) and
+  `chess.src/tablebase.js:105` (`_setupFEN`). Sonar analyses each
+  `chess.src/*.js` file in isolation, but `build-chess.py` concatenates all
+  modules into ONE `<script>`; the bindings live in `game-logic.js:46` and
+  `ai-bridge.js:371`. These are per-file-analysis artifacts, NOT runtime
+  implicit globals — but Sonar still counts them as new-code bugs.
+  round-91 judged them "false positives" and skipped them, so the gate
+  stayed red. **Fix without a duplicate `let` declaration** (which would be
+  a bundle-wide SyntaxError): route EVERY cross-module write through
+  `_setDrawClaimDeclinedHash()` / `_setSetupFEN()` declared next to the
+  bindings. All 8 remaining bare writes are converted, not just the two
+  annotated lines.
+- **25 of 40 adopted**; 15 rejected with per-item reasons in
+  `Regalia-round93-完善方案.md` (7 naming-style, 3 commented-out-code false
+  positives, 1 RAV `p2` jump false positive, 4 zero-value `typeof` guards).
+- Also fixed: 3 round-91 dead variables (`_cr` / `_isZeroDist` /
+  `_rookPending`), 2 real `volatile int ++` races -> `AtomicInteger`, 1
+  super-linear unquoted `[FEN]` regex -> linear scan, 1 nested ternary,
+  1 merged `if`, 2 `.includes()`, 2 `Number.*`, 6 `for...of`, 5 optional
+  chains.
+- chess.html rebuilt twice byte-identical: 25,301 LF / 1,557,856 B /
+  SHA-256 `4686d017c6d5c2e6b0c365f1772ae9a59a8c3fc58a3681d70c4a4307913b9766`; v11/v13 `BUNDLE_SHA256` and 7 license ledgers
+  synchronized **in the same delivery batch** (the 04:43 CodeRabbit Major
+  flagged a pin/bundle mismatch on an earlier intermediate commit; remote
+  `9806c17` was already consistent, and this round keeps it so).
+- NOT in this patch: `build.gradle` `abortOnError`, 1.2.4 APK re-signing,
+  `main`/PR #68 conflict, restoring SonarCloud Java analysis (needs a build
+  step + `sonar.java.binaries`).
+
 ## v1.2.4 round-92 — CodeRabbit PR#68 re-review residuals (2026-12-02)
 
 - Scope: all 8 actionable findings from the two follow-up reviews (02:46 and

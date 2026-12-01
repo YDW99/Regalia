@@ -369,6 +369,11 @@ let _cachedOriginalPGN=null;
 // and then plays moves, this FEN is included in the exported PGN as [FEN] and
 // [SetUp "1"] headers. Set by exitSetup, cleared by startGame.
 let _setupFEN=null;
+// v1.2.4 round-93 (Sonar PR#68 failure #16, Reliability BLOCKER): see the
+//   matching note in game-logic.js. All chess.src modules share one
+//   <script>; route cross-module writes through this setter so Sonar's
+//   per-file analysis never sees a bare assignment to an undeclared name.
+function _setSetupFEN(v){_setupFEN=v;}
 // v1.0.3: Starting move number for display when a PGN with [FEN] header is
 // imported (or a FEN with fullMoveNumber>1 is pasted). The move list and PGN
 // export use Math.floor(i/2) + _importedStartMoveNum for the move pair number,
@@ -2158,7 +2163,7 @@ function _formatVariation(variation, moveNum, isAfterWhiteMove, state){
 const _VARIATION_SKIP_GROUPS=new Set(['analysis','ponder']);
 
 function _variationKey(v, vmnFallback, fiwFallback){
-  if(!v||!v.san)return '';
+  if(!v?.san)return '';
   const vmn=(v.varMoveNum!=null)?v.varMoveNum:vmnFallback;
   const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:fiwFallback;
   const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
@@ -2168,11 +2173,11 @@ function _variationKey(v, vmnFallback, fiwFallback){
 }
 
 function _normalizedVariations(mrOrVars, ctx){
-  const vars=Array.isArray(mrOrVars)?mrOrVars:((mrOrVars&&mrOrVars.variations)||[]);
+  const vars=Array.isArray(mrOrVars)?mrOrVars:(mrOrVars?.variations||[]);
   const out=[],seen=new Set();
   const vmnFallback=ctx.vmnFallback, fiwFallback=ctx.fiwFallback;
   for(const v of vars){
-    if(!v||!v.san)continue;
+    if(!v?.san)continue;
     if(_VARIATION_SKIP_GROUPS.has(v.group))continue;
     const rav=_variationKey(v,vmnFallback,fiwFallback);
     if(!rav)continue;
@@ -3366,7 +3371,7 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
     //   variation. The PGN's variation set remains owned by
     //   _registerEnginePVForDivergence -> _checkPVDivergence ->
     //   _attachDivergentPV, which records only from the divergence point.
-    const _pv1=(_multiPVResult&&_multiPVResult[0]&&_multiPVResult[0].pv)||'';
+    const _pv1=_multiPVResult?.[0]?.pv||'';
     const primaryLine={index:1,depth:depth,scoreCp:scoreCp,scoreMate:scoreMate,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,pv:_pv1};
     let found=false;
     for(let i=0;i<_multiPVLines.length;i++){

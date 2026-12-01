@@ -3731,8 +3731,7 @@ function _pgnBuildRavTree(toks){
   var root={seq:[],moves:0,prefix:[],prefixMoves:0,anchor:-1,order:0,subs:[],parent:null,nested:false};
   var stack=[root];
   var mainMoves=0,order=1;
-  for(var t=0;t<toks.length;t++){
-    var tk=toks[t];
+  for(const tk of toks){
     if(tk.k==='open'){
       var parent=stack[stack.length-1];
       // A TOP-LEVEL RAV replaces a MAIN-LINE move -> it replays nothing.
@@ -3782,8 +3781,7 @@ function _pgnRavTextOf(fr,moveNumOf,sideOf){
   var content=fr.prefix.concat(fr.seq);
   var num=moveNumOf(fr.anchor),white=sideOf(fr.anchor);
   var parts=[],first=true;
-  for(var c2=0;c2<content.length;c2++){
-    var tk2=content[c2];
+  for(const tk2 of content){
     if(tk2.k!=='move'){
       // round-90 (CodeRabbit 12:17, Minor): a `;` rest-of-line comment is
       //   emitted VERBATIM together with the newline that terminates it.
@@ -3804,7 +3802,7 @@ function _pgnRavTextOf(fr,moveNumOf,sideOf){
 }
 
 function _flattenNestedRavToParallel(text){
-  if(!text||text.indexOf('(')<0)return text;
+  if(!text||!text.includes('('))return text;
   try{
     // --- split the header block from the movetext -------------------------
     // round91 (Sonar #25): LINEAR left-to-right scan. The old single regex
@@ -3832,7 +3830,7 @@ function _flattenNestedRavToParallel(text){
       break;
     }
     var header=text.slice(0,_hp),body=text.slice(_hp);
-    if(body.indexOf('(')<0)return text;
+    if(!body.includes('('))return text;
 
     // --- the trailing termination marker is not a move -------------------
     var resultMarker='';
@@ -3843,8 +3841,7 @@ function _flattenNestedRavToParallel(text){
     var rm=null,_re=body.length;
     while(_re>0&&/\s/.test(body.charAt(_re-1)))_re--;
     var _terms=['1/2-1/2','1-0','0-1','*'];
-    for(var _ti=0;_ti<_terms.length;_ti++){
-      var _term=_terms[_ti];
+    for(const _term of _terms){
       if(_re>=_term.length&&body.slice(_re-_term.length,_re)===_term){
         var _sep=_re-_term.length;
         if(_sep>0&&/\s/.test(body.charAt(_sep-1))){
@@ -3872,13 +3869,31 @@ function _flattenNestedRavToParallel(text){
     //   ("([^"]*)" / ([^\]\n]*)), so the captured FEN is byte-identical;
     //   fm[1] holds it in both cases, so fp below is unchanged.
     var fm=/\[FEN\s+"([^"]*)"\]/.exec(header);
-    if(!fm){var _fu=/\[FEN\s+([^\]\n]*)\]/.exec(header);if(_fu)fm={1:undefined,2:_fu[1]};}
+    // v1.2.4 round-93 (Sonar #27, super-linear regex): the old unquoted
+    //   form /\[FEN\s+([^\]\n]*)\]/ lets \s+ and [^\]\n]* overlap on
+    //   long whitespace runs. Scan for the tag linearly instead. The quoted
+    //   branch above is unchanged; fm keeps the same {1,2} shape.
+    if(!fm){
+      var _fs=header.indexOf('[FEN');
+      while(_fs>=0){
+        var _q=_fs+4;
+        if(_q<header.length&&/\s/.test(header.charAt(_q))){
+          while(_q<header.length&&/\s/.test(header.charAt(_q)))_q++;
+          var _fe=header.indexOf(']',_q);
+          var _fnl=header.indexOf('\n',_q);
+          if(_fe>=0&&(_fnl<0||_fe<_fnl)){fm={1:undefined,2:header.slice(_q,_fe)};break;}
+        }
+        _fs=header.indexOf('[FEN',_fs+4);
+      }
+    }
     if(fm){
       var fp=(fm[1]!==undefined?fm[1]:(fm[2]||'')).trim().split(/\s+/);
       if(fp.length>=6){
         mainStartIsWhite=(fp[1]!=='b');
-        var fn=parseInt(fp[5],10);
-        if(!isNaN(fn)&&fn>0)startFullMove=fn;
+        // v1.2.4 round-93 (Sonar #38/#10): Number.* avoids the global
+        //   coercing forms; fn is already a number or NaN, so identical.
+        var fn=Number.parseInt(fp[5],10);
+        if(!Number.isNaN(fn)&&fn>0)startFullMove=fn;
       }
     }
 
@@ -3909,8 +3924,8 @@ function _flattenNestedRavToParallel(text){
     // T-09: the parent link answers "is this frame inside another RAV?" in
     // O(1) — the round-86 code compared every pair of frames (O(n^2)).
     var hasNested=false;
-    for(var hn=0;hn<frames.length;hn++){
-      if(frames[hn].nested){hasNested=true;break;}
+    for(const _hnFrame of frames){
+      if(_hnFrame.nested){hasNested=true;break;}
     }
     if(!hasNested)return text;
 
@@ -3926,8 +3941,7 @@ function _flattenNestedRavToParallel(text){
     // nothing else. Two top-level RAVs that share an anchor no longer share
     // one merged span, so a main-line `{comment}` between them survives.
     var emittedSeen={},slotOf={},slotList={};
-    for(var f=0;f<frames.length;f++){
-      var fr=frames[f];
+    for(const fr of frames){
       if(fr.anchor<0)continue;                 // no main-line move to replace
       var rav=_pgnRavTextOf(fr,moveNumOf,sideOf);
       if(emittedSeen[rav])continue;             // I4 / de-duplication
@@ -3941,8 +3955,7 @@ function _flattenNestedRavToParallel(text){
     // --- the replacement spans ------------------------------------------
     // One span per TOP-LEVEL RAV, in ascending start offset.
     var spans=[];
-    for(var s2=0;s2<frames.length;s2++){
-      var f2=frames[s2];
+    for(const f2 of frames){
       if(f2.nested)continue;                   // only top-level RAVs own a span
       if(f2.start<0||f2.end<=f2.start)continue;
       if(f2.anchor<0)continue;

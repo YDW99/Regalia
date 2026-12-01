@@ -1325,13 +1325,13 @@ if(typeof _updateEvalDisplay==='function')_updateEvalDisplay();
 //   ai-bridge.generateFEN, this site, and the Chess960-mode detection
 //   below).
 if(typeof _setupFEN!=='undefined'&&typeof generateFEN==='function'){
-  _setupFEN=generateFEN(gameState);
+  if(typeof _setSetupFEN==='function')_setSetupFEN(generateFEN(gameState));
   if(typeof toShredderCastling==='function'&&typeof _needsShredderFEN==='function'&&gameState.castlingRights){
     if(_needsShredderFEN(gameState)){
       const parts=_setupFEN.split(' ');
       if(parts.length>=3){
         parts[2]=toShredderCastling(gameState.castlingRights,gameState.board);
-        _setupFEN=parts.join(' ');
+        if(typeof _setSetupFEN==='function')_setSetupFEN(parts.join(' '));
       }
     }
   }

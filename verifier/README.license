@@ -377,3 +377,15 @@ v1.2.4 round-92 (2026-12-02) — CodeRabbit PR#68 re-review residuals
   unchanged; no engine binary, signing material or version.properties
   change this round. APK re-signing is NOT part of this source patch
   (release-chain item).
+
+v1.2.4 round-93 (2026-12-02) — SonarCloud PR#68 Quality Gate recovery.
+  chess.src/ changed: cross-module writes to _drawClaimDeclinedHash and
+  _setupFEN now go through explicit setters (two Reliability BLOCKERs),
+  three round-91 dead variables removed, one super-linear unquoted
+  [FEN] regex replaced by a linear scan, six for-of loops and five
+  optional chains simplified. chess.html rebuilt: 25,301 LF lines /
+  1,557,856 B / SHA-256 4686d017c6d5c2e6b0c365f1772ae9a59a8c3fc58a3681d70c4a4307913b9766. v11/v13 source_archive.py
+  BUNDLE_SHA256 follow the new bytes; the round-92 pin e85fa2cb535e65777d36f14f907208d159c0e9b9093868e1c21e0427659c2dc4
+  stays above as history (append-only). License classification is
+  unchanged; no engine binary, signing material or version.properties
+  change this round. APK re-signing is NOT part of this source patch.

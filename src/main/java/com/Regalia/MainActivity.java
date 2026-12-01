@@ -99,7 +99,11 @@ public class MainActivity extends Activity {
     private volatile boolean isDestroyed = false;
     // v1.2.4 round-91 (P1-4): generation token so a stale BACK
     //   fallback from an earlier key press cannot finish() the Activity.
-    private volatile int backFallbackGeneration = 0;
+    // v1.2.4 round-93 (Sonar #4/#22): ++ on a volatile int is NOT atomic.
+    //   A second BACK press racing the first could lose an increment and
+    //   let a stale fallback finish() the Activity. Use AtomicInteger.
+    private final java.util.concurrent.atomic.AtomicInteger backFallbackGeneration =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     // v1.0.5 Round-6 Rev49: Sensor-based board anti-shake helper.
     // v1.2.3 round-13 (P3): corrected stale comment — helper is NOT recreated
     //   on each start(); it's created once on first toggle and reused. State
@@ -218,7 +222,7 @@ public class MainActivity extends Activity {
             // v1.2.3 round-49 (review-4 P3-3): arm the ack flag BEFORE
             //   dispatching, then schedule the 250ms fallback (see field doc).
             backCloseHandled.set(false);
-            final int backGeneration = ++backFallbackGeneration;
+            final int backGeneration = backFallbackGeneration.incrementAndGet();
             try {
                 webView.evaluateJavascript(
                     "if(typeof handleBackPress==='function'){try{handleBackPress();}finally{" +
@@ -244,7 +248,7 @@ public class MainActivity extends Activity {
                     @Override public void run() {
                         // v1.2.4 round-91 (P1-4): ignore a fallback left over
                         //   from an earlier BACK press.
-                        if (backGeneration == backFallbackGeneration
+                        if (backGeneration == backFallbackGeneration.get()
                                 && !backCloseHandled.get() && !isFinishing() && !isDestroyed) {
                             Log.w(TAG, "BACK fallback: no JS ack within " + BACK_FALLBACK_MS + "ms — finishing");
                             finish();

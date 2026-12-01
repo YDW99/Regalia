@@ -1341,6 +1341,14 @@ let _lang='zh';
 //   (empty = none). Keyed by position hash so that a LATER, different position
 //   can legitimately raise the prompt again.
 let _drawClaimDeclinedHash='';
+// v1.2.4 round-93 (Sonar PR#68 failure #9, Reliability BLOCKER):
+//   build-chess.py concatenates every chess.src module into ONE <script>,
+//   but Sonar analyses each file in isolation. A bare write in ui.js to a
+//   name declared here was flagged as an "implicit global" and dragged the
+//   New Code Reliability Rating down to C (Quality Gate failed). Route ALL
+//   writes through this setter -- the single lexical binding is unchanged,
+//   and per-file analysis now sees only a function call.
+function _setDrawClaimDeclinedHash(v){_drawClaimDeclinedHash=String(v);}
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -3415,7 +3423,10 @@ function _castleSide(mv,s){
       //   local state), fall back to `gameState` (the live game state during
       //   interactive play, which is correct for that use case).
       const _st=s||(typeof gameState!=='undefined'?gameState:null);
-      const _cr=(_st?.castlingRights)?_st.castlingRights:null;
+      // v1.2.4 round-93 (Sonar #39, unused variable): `_cr` was only
+      //   consumed by the Chess960 destination-column fallback removed
+      //   in round-91 (P0-1/P0-2). `_st` below still carries the local
+      //   board/castlingRights state used by the guards.
       // v1.1.0 Phase 55 FIX: In Chess960, the king's destination square may
       //   be occupied by the participating rook (e.g. SP-ID with king on d1
       //   and queenside rook on c1: O-O-O puts the king on c1, which IS the
@@ -3447,7 +3458,9 @@ function _castleSide(mv,s){
       // why we bypass `_destValid` for this case — the king stays put and
       // only the rook moves (handled by makeMv's `from===to` branch added in
       // v1.0.7 PHASE 17).
-      const _isZeroDist=mv.from.col===mv.to.col;
+      // v1.2.4 round-93 (Sonar #17, unused variable): `_isZeroDist`
+      //   belonged to the removed 960 zero-distance branch; the
+      //   explicit mv.to.castle flag (Phase 71) now handles that case.
       // v1.2.3 round-49 (BUG-10 hardening): in Chess960, before this fallback
       //   classifies a flag-less king move as castling on a given side, require
       //   chess960CastlingRookMove() to confirm that a rook actually exists on
@@ -3463,11 +3476,9 @@ function _castleSide(mv,s){
       //   !==rm.rookTo`) before moving the rook. When chess960.js is not
       //   loaded we cannot confirm — keep the legacy behavior (isChess960Active
       //   would already have thrown above in that case, so this is moot).
-      const _rookPending=(side)=>{
-        if(typeof chess960CastlingRookMove!=='function')return true;
-        const rm=chess960CastlingRookMove(_st,mv.piece.color,side);
-        return !!(rm&&rm.rookFrom!==rm.rookTo);
-      };
+      // v1.2.4 round-93 (Sonar #11, unused variable): `_rookPending`
+      //   was the guard for a 960 fallback that round-91 deleted.
+      //   chess960CastlingRookMove() is still used by makeMv itself.
       // v1.2.4 round-91 (P0-1 / P0-2, Critical): in Chess960 ONLY the
       //   explicit castle flag is authoritative. The destination-column
       //   fallback used _minDist=1 in 960, so ANY one-column king step to
@@ -7385,6 +7396,11 @@ let _cachedOriginalPGN=null;
 // and then plays moves, this FEN is included in the exported PGN as [FEN] and
 // [SetUp "1"] headers. Set by exitSetup, cleared by startGame.
 let _setupFEN=null;
+// v1.2.4 round-93 (Sonar PR#68 failure #16, Reliability BLOCKER): see the
+//   matching note in game-logic.js. All chess.src modules share one
+//   <script>; route cross-module writes through this setter so Sonar's
+//   per-file analysis never sees a bare assignment to an undeclared name.
+function _setSetupFEN(v){_setupFEN=v;}
 // v1.0.3: Starting move number for display when a PGN with [FEN] header is
 // imported (or a FEN with fullMoveNumber>1 is pasted). The move list and PGN
 // export use Math.floor(i/2) + _importedStartMoveNum for the move pair number,
@@ -9174,7 +9190,7 @@ function _formatVariation(variation, moveNum, isAfterWhiteMove, state){
 const _VARIATION_SKIP_GROUPS=new Set(['analysis','ponder']);
 
 function _variationKey(v, vmnFallback, fiwFallback){
-  if(!v||!v.san)return '';
+  if(!v?.san)return '';
   const vmn=(v.varMoveNum!=null)?v.varMoveNum:vmnFallback;
   const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:fiwFallback;
   const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
@@ -9184,11 +9200,11 @@ function _variationKey(v, vmnFallback, fiwFallback){
 }
 
 function _normalizedVariations(mrOrVars, ctx){
-  const vars=Array.isArray(mrOrVars)?mrOrVars:((mrOrVars&&mrOrVars.variations)||[]);
+  const vars=Array.isArray(mrOrVars)?mrOrVars:(mrOrVars?.variations||[]);
   const out=[],seen=new Set();
   const vmnFallback=ctx.vmnFallback, fiwFallback=ctx.fiwFallback;
   for(const v of vars){
-    if(!v||!v.san)continue;
+    if(!v?.san)continue;
     if(_VARIATION_SKIP_GROUPS.has(v.group))continue;
     const rav=_variationKey(v,vmnFallback,fiwFallback);
     if(!rav)continue;
@@ -10382,7 +10398,7 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
     //   variation. The PGN's variation set remains owned by
     //   _registerEnginePVForDivergence -> _checkPVDivergence ->
     //   _attachDivergentPV, which records only from the divergence point.
-    const _pv1=(_multiPVResult&&_multiPVResult[0]&&_multiPVResult[0].pv)||'';
+    const _pv1=_multiPVResult?.[0]?.pv||'';
     const primaryLine={index:1,depth:depth,scoreCp:scoreCp,scoreMate:scoreMate,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,pv:_pv1};
     let found=false;
     for(let i=0;i<_multiPVLines.length;i++){
@@ -12854,7 +12870,7 @@ if(typeof _importedStartMoveNum!=='undefined'){
 // v1.2.4 round-91 (P1-7): fenToState() trims internally, but _setupFEN
   //   is written verbatim into [FEN "..."] by _buildPGNString; a pasted FEN
   //   with trailing whitespace produced a non-conformant tag value.
-  if(typeof _setupFEN!=='undefined')_setupFEN=fenStr.trim();
+  if(typeof _setSetupFEN==='function')_setSetupFEN(fenStr.trim());
 // FEN import has no player names — leave playerWhite/playerBlack undefined
 // (already nulled by _resetGameUIState).
 _cachedStatus=null;_cachedStatusKey='';
@@ -13995,7 +14011,7 @@ function importPGN(pgnText){
   gameState=startState;_resetGameUIState();gameOverSoundPlayed=false;
   // v1.1.1 Phase 61: Set PGN-import-specific values (after reset).
   if(_importedSetupFEN!==null&&typeof _setupFEN!=='undefined'){
-    _setupFEN=_importedSetupFEN;
+    _setSetupFEN(_importedSetupFEN);
   }
   if(typeof _importedStartMoveNum!=='undefined'){
     _importedStartMoveNum=_importedStartMoveNumVal;
@@ -14506,7 +14522,7 @@ function importPGN(pgnText){
   //   (_pgnMvStartOffset + floor(i/2), and the side of move i).
   const _dedupMvOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1;
   moveRecords.forEach(function(mr,idx){
-    if(!mr||!mr.variations)return;
+    if(!mr?.variations)return;
     const seen=new Set();
     const deduped=[];
     const vmnFallback=_dedupMvOffset+Math.floor(idx/2);
@@ -15553,7 +15569,7 @@ function _startGameImpl(){
   //   captured above — _resetGameUIState() just nulled _setupFEN. Per the PGN
   //   spec, a Chess960 game MUST record [SetUp "1"] + [FEN "<initial pos>"]
   //   so the game can be reconstructed from its true starting position.
-  if(_newGameInitialFEN!==null&&typeof _setupFEN!=='undefined')_setupFEN=_newGameInitialFEN;
+  if(_newGameInitialFEN!==null&&typeof _setSetupFEN==='function')_setSetupFEN(_newGameInitialFEN);
   // v1.2.3 round-18: reviewBaseState must reflect THIS game's initial state
   //   (ECO moves included), assigned after the central reset (see above).
   reviewBaseState=cloneS(gameState);
@@ -17190,13 +17206,13 @@ if(typeof _updateEvalDisplay==='function')_updateEvalDisplay();
 //   ai-bridge.generateFEN, this site, and the Chess960-mode detection
 //   below).
 if(typeof _setupFEN!=='undefined'&&typeof generateFEN==='function'){
-  _setupFEN=generateFEN(gameState);
+  if(typeof _setSetupFEN==='function')_setSetupFEN(generateFEN(gameState));
   if(typeof toShredderCastling==='function'&&typeof _needsShredderFEN==='function'&&gameState.castlingRights){
     if(_needsShredderFEN(gameState)){
       const parts=_setupFEN.split(' ');
       if(parts.length>=3){
         parts[2]=toShredderCastling(gameState.castlingRights,gameState.board);
-        _setupFEN=parts.join(' ');
+        if(typeof _setSetupFEN==='function')_setSetupFEN(parts.join(' '));
       }
     }
   }
@@ -20236,7 +20252,7 @@ function _renderDrawClaimDialog(h){
  */
 function _declineDrawClaim(){
   showDrawClaimPrompt=false;
-  _drawClaimDeclinedHash=String(gameState.hash);
+  _setDrawClaimDeclinedHash(gameState.hash);
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
   render();
@@ -21399,7 +21415,9 @@ return h;
 //   non-timed games still emit no clock markup (the callers keep their guards).
 function _clockSpanHtml(id,color){
   const _c=(gameClocks!==undefined&&gameClocks)?gameClocks[color]:null;
-  const _sec=_c?((_c.displayRemainingSec!=null)?_c.displayRemainingSec:_c.remainingSec):0;
+  // v1.2.4 round-93 (Sonar #6): extract the nested ternary.
+  let _sec=0;
+  if(_c)_sec=(_c.displayRemainingSec!=null)?_c.displayRemainingSec:_c.remainingSec;
   return `<span id="${id}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(_sec)}</span>`;
 }
 
@@ -23284,7 +23302,7 @@ function _resetGameUIState(){
   }
   if(typeof showDrawClaimPrompt!=='undefined')showDrawClaimPrompt=false;
   if(typeof _drawClaimStatusKey!=='undefined')_drawClaimStatusKey='';
-  if(typeof _drawClaimDeclinedHash!=='undefined')_drawClaimDeclinedHash='';
+  if(typeof _setDrawClaimDeclinedHash==='function')_setDrawClaimDeclinedHash('');
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too
   if(typeof _timeoutWinnerColor!=='undefined'){_timeoutWinnerColor=null;}
@@ -23533,7 +23551,7 @@ function _resetGameUIState(){
   if(typeof _cachedOriginalPGN!=='undefined')_cachedOriginalPGN=null;
   if(typeof playerWhite!=='undefined')playerWhite=undefined;
   if(typeof playerBlack!=='undefined')playerBlack=undefined;
-  if(typeof _setupFEN!=='undefined')_setupFEN=null;
+  if(typeof _setSetupFEN==='function')_setSetupFEN(null);
   if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=1;
   if(typeof _needNewGameForEngine!=='undefined')_needNewGameForEngine=true;
   if(typeof _tbLoading!=='undefined')_tbLoading=false;

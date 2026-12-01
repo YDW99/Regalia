@@ -44,6 +44,14 @@ let _lang='zh';
 //   (empty = none). Keyed by position hash so that a LATER, different position
 //   can legitimately raise the prompt again.
 let _drawClaimDeclinedHash='';
+// v1.2.4 round-93 (Sonar PR#68 failure #9, Reliability BLOCKER):
+//   build-chess.py concatenates every chess.src module into ONE <script>,
+//   but Sonar analyses each file in isolation. A bare write in ui.js to a
+//   name declared here was flagged as an "implicit global" and dragged the
+//   New Code Reliability Rating down to C (Quality Gate failed). Route ALL
+//   writes through this setter -- the single lexical binding is unchanged,
+//   and per-file analysis now sees only a function call.
+function _setDrawClaimDeclinedHash(v){_drawClaimDeclinedHash=String(v);}
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -2118,7 +2126,10 @@ function _castleSide(mv,s){
       //   local state), fall back to `gameState` (the live game state during
       //   interactive play, which is correct for that use case).
       const _st=s||(typeof gameState!=='undefined'?gameState:null);
-      const _cr=(_st?.castlingRights)?_st.castlingRights:null;
+      // v1.2.4 round-93 (Sonar #39, unused variable): `_cr` was only
+      //   consumed by the Chess960 destination-column fallback removed
+      //   in round-91 (P0-1/P0-2). `_st` below still carries the local
+      //   board/castlingRights state used by the guards.
       // v1.1.0 Phase 55 FIX: In Chess960, the king's destination square may
       //   be occupied by the participating rook (e.g. SP-ID with king on d1
       //   and queenside rook on c1: O-O-O puts the king on c1, which IS the
@@ -2150,7 +2161,9 @@ function _castleSide(mv,s){
       // why we bypass `_destValid` for this case — the king stays put and
       // only the rook moves (handled by makeMv's `from===to` branch added in
       // v1.0.7 PHASE 17).
-      const _isZeroDist=mv.from.col===mv.to.col;
+      // v1.2.4 round-93 (Sonar #17, unused variable): `_isZeroDist`
+      //   belonged to the removed 960 zero-distance branch; the
+      //   explicit mv.to.castle flag (Phase 71) now handles that case.
       // v1.2.3 round-49 (BUG-10 hardening): in Chess960, before this fallback
       //   classifies a flag-less king move as castling on a given side, require
       //   chess960CastlingRookMove() to confirm that a rook actually exists on
@@ -2166,11 +2179,9 @@ function _castleSide(mv,s){
       //   !==rm.rookTo`) before moving the rook. When chess960.js is not
       //   loaded we cannot confirm — keep the legacy behavior (isChess960Active
       //   would already have thrown above in that case, so this is moot).
-      const _rookPending=(side)=>{
-        if(typeof chess960CastlingRookMove!=='function')return true;
-        const rm=chess960CastlingRookMove(_st,mv.piece.color,side);
-        return !!(rm&&rm.rookFrom!==rm.rookTo);
-      };
+      // v1.2.4 round-93 (Sonar #11, unused variable): `_rookPending`
+      //   was the guard for a 960 fallback that round-91 deleted.
+      //   chess960CastlingRookMove() is still used by makeMv itself.
       // v1.2.4 round-91 (P0-1 / P0-2, Critical): in Chess960 ONLY the
       //   explicit castle flag is authoritative. The destination-column
       //   fallback used _minDist=1 in 960, so ANY one-column king step to

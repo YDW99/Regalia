@@ -241,12 +241,12 @@ public class PgnCacheManager {
             //   refused save. An OVERWRITE of an existing game keeps its
             //   tags — they belong to that game.
             File tagsFile = new File(getCacheDir(), safe + ".tags.json");
-            if (!file.exists() && tagsFile.exists()) {
-                if (!tagsFile.delete()) {
-                    Log.w(TAG, "save refused: orphan tags for a reused name could not be removed: " + safe); // mobsf-ignore: android_logging
-                    return false;
-                } // mobsf-ignore: android_logging
-            }
+            // v1.2.4 round-93 (Sonar #15): merge the nested ifs. Short-circuit
+            //   && keeps delete() gated on exactly the same two conditions.
+            if (!file.exists() && tagsFile.exists() && !tagsFile.delete()) {
+                Log.w(TAG, "save refused: orphan tags for a reused name could not be removed: " + safe); // mobsf-ignore: android_logging
+                return false;
+            } // mobsf-ignore: android_logging
             AtomicFileStore.writeUtf8(file, pgn);
             // v1.2.4 round-89 (CodeRabbit PR#68 review 10:59, Minor): an
             //   OVERWRITE save is itself a fresh access. The round-86 LRU
