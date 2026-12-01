@@ -98,7 +98,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lint-report
-          path: app/build/reports/lint-results-debug.xml
+          # v1.2.4 round-92 (CodeRabbit 02:46, Minor): the Android plugin
+          #   is applied to the ROOT project -- settings.gradle declares no
+          #   ':app' module and lint does not redirect its report -- so
+          #   lintDebug writes to build/reports/, not app/build/reports/.
+          path: build/reports/lint-results-debug.xml
           if-no-files-found: warn
 
   manifest-check:

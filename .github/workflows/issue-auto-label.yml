@@ -45,12 +45,57 @@ jobs:
             //   maintain, 'ui' in build/guide -- so issues were mislabelled
             //   chess-engine / ui-ux. Word boundaries keep every legitimate
             //   hit (including the CJK keywords and the padded phrases).
+            // v1.2.4 round-92 (CodeRabbit 02:46, Minor): the word-boundary
+            //   matcher dropped legitimate inflected titles -- "Crashes" vs
+            //   "crash", "Documentation" vs "doc", "Icons", "Building",
+            //   "Engines" -- because the old substring match happened to
+            //   cover them. Enumerate EXPLICIT full forms instead of
+            //   loosening the boundary. 'ai' / 'ui' / 'ux' / 'ci' / 'ndk'
+            //   are deliberately absent: they stay strict full-word matches
+            //   (email, available, build, guide must NOT be mislabelled).
+            const FORMS = {
+              crash: ['crashes', 'crashed', 'crashing'],
+              doc: ['docs', 'documentation', 'documents'],
+              icon: ['icons'],
+              build: ['builds', 'building', 'builder'],
+              engine: ['engines'],
+              bug: ['bugs'],
+              fix: ['fixes', 'fixed', 'fixing'],
+              error: ['errors'],
+              exception: ['exceptions'],
+              failure: ['failures'],
+              feature: ['features'],
+              request: ['requests'],
+              enhancement: ['enhancements'],
+              improvement: ['improvements'],
+              comment: ['comments'],
+              typo: ['typos'],
+              translation: ['translations'],
+              theme: ['themes'],
+              layout: ['layouts'],
+              color: ['colors'],
+              font: ['fonts'],
+              design: ['designs'],
+              workflow: ['workflows'],
+              compile: ['compiles', 'compiling', 'compilation'],
+              support: ['supports', 'supported'],
+              implement: ['implements', 'implemented', 'implementation'],
+              optimize: ['optimizes', 'optimized', 'optimization'],
+              beginner: ['beginners'],
+              question: ['questions'],
+              bot: ['bots'],
+              freeze: ['freezes', 'frozen'],
+              leak: ['leaks', 'leaking', 'leaked']
+            };
             const hasWord = (kw) => {
               const k = kw.trim();
               if (!k) return false;
-              const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-              return new RegExp('(^|[^a-z0-9])' + escaped + '([^a-z0-9]|$)', 'i')
-                .test(combined);
+              const variants = [k, ...(FORMS[k.toLowerCase()] || [])];
+              return variants.some((v) => {
+                const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                return new RegExp('(^|[^a-z0-9])' + escaped + '([^a-z0-9]|$)', 'i')
+                  .test(combined);
+              });
             };
 
             const labelsToAdd = new Set();
