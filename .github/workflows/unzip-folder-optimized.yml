@@ -205,6 +205,26 @@ name: Auto Unzip Folder to Root
 #       main 分支仍需单独同步；zip 通道仍不接收 gradlew 内容（受保护）。
 # =============================================================================
 
+# -----------------------------------------------------------------------------
+# round-90（2026-12-01，Actions run 46593771825）失败复盘 → FIX-45
+# FIX-45  Minor / 可诊断性：verifier_gate 的「Run verifier battery」以 rc=1
+#        结束，但 GitHub 把大步骤日志截断成「This step has been truncated」，
+#        Annotations 只剩一条没有上下文的「Process completed with exit code 1」。
+#        实测根因不是 workflow 逻辑：upload.zip 交付了 round-90 的
+#        src/main/assets/stats.html，而 FIX-19 的 trusted verifier 快照仍取
+#        checkout 里的 round-89 旧护栏，rav-flatten-diff 报
+#        `passed=9 total=10`（NEGATIVE SPACE baseline 失败）。规则程序按纪律
+#        永远不进 upload.zip，必须直推；半升级状态本来就该红，不应被绕过。
+#        改动（不改变任何通过/失败判定，不跳过检查、不放宽白名单）：
+#        (a) `set -eEuo pipefail` + 幂等 ERR trap：任何命令失败都产出
+#            `::error::` 结构化注解，点名失败命令并闭合 ::group::；
+#        (b) run_guard 用 tee 保留实时日志，trap 把护栏末行（含
+#            `passed=/total=`）写进注解，附「半升级」可操作提示；
+#        (c) 成功路径输出与 rc 完全不变；5 个护栏的调用顺序不变。
+#        落地纪律：先直推 verifier/v11、verifier/v13、.github/ 的 6 个文件，
+#        再触发本 workflow；upload.zip 内容无需改动。Node.js 20 deprecated
+#        (actions/checkout@v4 被强制跑在 Node 24) 是 warning，非失败原因，
+#        本轮不跨版本升级 action。
 on:
   push:
     paths:
@@ -930,7 +950,17 @@ jobs:
 
       - name: Run verifier battery
         run: |
-          set -euo pipefail
+          set -eEuo pipefail
+          # FIX-45 (round-90): GitHub truncates a large step log to
+          #   "This step has been truncated due to its large size", so a bare
+          #   "exit code 1" annotation hides WHICH command failed. Emit ONE
+          #   structured annotation with the failing command, close any open
+          #   ::group::, quote the guardrail tail, and keep set -e semantics
+          #   EXACTLY as before (no check is skipped, no rc is swallowed).
+          : > /tmp/guardrail-last.log
+          in_group=0
+          current_guard=""
+          trap 'rc=$?; if [ "$in_group" -eq 1 ]; then echo "::endgroup::"; fi; echo "::error::Run verifier battery FAILED (rc=$rc) at: ${current_guard:-$BASH_COMMAND}"; if [ -s /tmp/guardrail-last.log ]; then echo "::error::guardrail tail: $(tail -n 2 /tmp/guardrail-last.log | tr "\n" " ")"; fi; echo "::error::A guardrail reporting passed!=total usually means a HALF-UPGRADED delivery: the FIX-19 trusted verifier snapshot comes from checkout and still holds OLD rule programs, while upload.zip delivered the NEW business file. Push verifier/v11, verifier/v13 and .github/ DIRECTLY first -- upload.zip must NOT carry them."; exit "$rc"' ERR
           # CR-087-03: v13/integration-tests.py::run_source_gate() reads
           #   REGALIA_R77_BASE itself and raises
           #   "REGALIA_R77_BASE is required for source-gate integration"
@@ -974,11 +1004,19 @@ jobs:
           #   Until each script lands, its segment is simply not active —
           #   a missing guardrail must NOT red the gate, but a PRESENT one
           #   that fails must red it (set -e propagates through the function).
+          # FIX-45: tee keeps the full guardrail output live in the step log
+          #   AND leaves a tail for the ERR trap annotation. The `in_group`
+          #   flag lets the trap close the group when a guardrail aborts.
+          #   Success path, rc and the five call sites are unchanged.
           run_guard() {
             local file="$1"; shift
             if [ -f "$file" ]; then
+              in_group=1
+              current_guard="guardrail $file"
               echo "::group::guardrail $file"
-              "$@" "$file"
+              "$@" "$file" 2>&1 | tee /tmp/guardrail-last.log
+              in_group=0
+              current_guard=""
               echo "::endgroup::"
             else
               echo "::notice::guardrail not landed yet (segment inactive): $file"
