@@ -72,7 +72,11 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 # v1.2.4 round-91: BUNDLE_SHA256 follows the round-91 rebuilt
 #   chess.html (P0-1/2/4/7/8, P1-7/8, Sonar #21, P4-1); previous
 #   round-89 pin 5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36 retained in PATCH-NOTES/BUILDING.
-BUNDLE_SHA256 = "ab4b0aea9697a8796bb5ae877bd6570cee4fe8b5b9569683402de52c64cffcd7"
+# v1.2.4 round-92: BUNDLE_SHA256 follows the round-92 rebuilt
+#   chess.html (_uciToSAN now carries the Chess960 castle flag;
+#   CodeRabbit 03:36 Major). Previous round-91 pin ab4b0aea9697a8796bb5...
+#   stays above as history (append-only).
+BUNDLE_SHA256 = "e85fa2cb535e65777d36f14f907208d159c0e9b9093868e1c21e0427659c2dc4"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
