@@ -78,6 +78,83 @@ def git_paths(*args: str) -> set[str]:
     return {os.fsdecode(entry) for entry in raw.split(b"\0") if entry}
 
 
+# ---------------------------------------------------------------------------
+# FIX-34 (CodeRabbit PR#68 review 2026-12-01 01:50, comment #2, Major):
+#   "不要从 gate 树移除随后会强制暂存的路径 ... 这绕过了 v13 source gate
+#    对该目录下所有 tracked 文件的禁止检查；该检查不限于 .so。"
+#
+# The workflow side was hardened (FIX-31 refuses the whole jniLibs directory
+# at preflight; FIX-32 keeps it in the gate tree and asserts byte-for-byte
+# coverage). But the GATE PROGRAM ITSELF must not be blind either: it used to
+# read ONLY its own tree's `git ls-files`, so any future --exclude drift, or
+# a direct commit that never went through upload.zip, could leave a staged
+# path unverified. Two concrete gaps in the old one-liner:
+#   * `p.lower().startswith("src/main/jnilibs/")` matched only the ROOT of
+#     the path; `Regalia/src/main/jniLibs/README.txt` escaped, even though
+#     the workflow's FIX-31 already refuses that triplet at ANY depth.
+#   * only `libstockfish.so` was named; any other .so / signing suffix was
+#     invisible to the gate program (preflight blocks them, the gate did not).
+#
+# FIX-34 makes the gate judge the UNION of (its own tracked index) and (the
+# EXACT set of paths the commit job will `git add -f`, supplied through
+# REGALIA_STAGE_MANIFEST). A staged path absent from the gate index is a
+# fail-closed condition too. The number of assertion calls, their names and
+# the "SOURCE-V13-GATE OK (38 checks)" contract are deliberately UNCHANGED:
+# v13/integration-tests.py asserts that exact string (lines 230 / 262).
+# ---------------------------------------------------------------------------
+_JNILIBS_TRIPLE = ("src", "main", "jnilibs")
+_STAGE_MANIFEST_ENV = "REGALIA_STAGE_MANIFEST"
+_FORBIDDEN_BASENAMES = ("keystore-info.txt", "keystore.properties",
+                        "local.properties", "libstockfish.so")
+_FORBIDDEN_SUFFIXES = (".so", ".jks", ".keystore")
+
+
+def _path_has_jnilibs_component(rel: str) -> bool:
+    """True when (src, main, jniLibs) occurs as three consecutive path
+    components at ANY depth, case-insensitively. Mirrors FIX-31's
+    PROTECTED_PATH_TRIPLES in unzip-folder-optimized.yml."""
+    parts = [part.lower() for part in rel.split("/") if part not in ("", ".")]
+    return any(tuple(parts[k:k + 3]) == _JNILIBS_TRIPLE
+               for k in range(max(0, len(parts) - 2)))
+
+
+def is_forbidden_engine_or_signing_path(rel: str) -> bool:
+    """Engine / native / signing material must never be committed, whether
+    it is already tracked in the gate index or merely about to be staged."""
+    low = rel.lower()
+    basename = rel.rsplit("/", 1)[-1].lower()
+    return (_path_has_jnilibs_component(rel)
+            or basename in _FORBIDDEN_BASENAMES
+            or low.endswith(_FORBIDDEN_SUFFIXES))
+
+
+def staged_manifest_paths() -> set[str]:
+    """The EXACT set of `:(literal)` paths the commit job will `git add -f`.
+
+    Supplied by the workflow (read from the frozen gated.tar, so it is the
+    same manifest the commit job restores). When the variable is absent the
+    gate behaves exactly as before -- backwards compatible with local runs
+    and with v13/integration-tests.py's temporary worktrees.
+    """
+    raw = os.environ.get(_STAGE_MANIFEST_ENV)
+    if not raw:
+        return set()
+    path = Path(raw)
+    if not path.is_file():
+        raise SystemExit(
+            f"FAIL: {_STAGE_MANIFEST_ENV} points to a missing file: {raw}")
+    paths: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        if not line.startswith(":(literal)"):
+            raise SystemExit(
+                f"FAIL: unexpected pathspec in stage manifest: {line!r}")
+        paths.add(line[len(":(literal)"):])
+    return paths
+
+
+
 def manifest_permissions(source: str) -> set[tuple[str, str, str]]:
     """v1.2.3 round-79 (CodeRabbit PR#60 #24): parse the manifest as XML.
 
@@ -103,8 +180,10 @@ def text(rel: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# v1.2.4 round-87 (T-38) + CodeRabbit PR#68 re-review (2026-12-01 01:02,
-#   Major) + THIRD re-review (2026-12-01 01:34, 3 x Major) => FIX-27 / FIX-30.
+# v1.2.4 round-87 (T-38) + CodeRabbit PR#68 re-reviews
+#   2026-12-01 01:02 (Major)  -> FIX-27
+#   2026-12-01 01:34 (3xMajor) -> FIX-30
+#   2026-12-01 02:01 (3xMinor) -> FIX-39 / FIX-40 / FIX-41
 #
 #   The fallback-version WARNING is a DIAGNOSTIC: it only prints and cannot
 #   change what the build produces, so its WORDING may be updated freely.
@@ -131,7 +210,25 @@ def text(rel: str) -> str:
 #     * ANY unverified statement, unbalanced block, or dangerous token
 #       refuses normalization for the WHOLE block, so it stays verbatim in
 #       the effective form and check 12 rejects the change.
-#   Normal warning wording / read-only interpolation updates still pass.
+#
+#   02:01 review, three Minor findings, all reproduced against the real tree:
+#   FIX-39  A Groovy GString does NOT interpolate an ESCAPED dollar (`\${...}`),
+#           so a literal `\${VERSION:-default}` in a warning message is free
+#           text. The extractor used to treat it as an interpolation, reject
+#           `VERSION:-default` against _RO_INTERP, and turn a pure wording
+#           update into a RED check 12. Now backslash escapes are copied
+#           verbatim and only UNESCAPED `${` is parsed. `\\${...}` (a literal
+#           backslash followed by a real interpolation) is still validated.
+#   FIX-40  Normalization used to emit one identical `<WARNING>` per print,
+#           so `println` -> `logger.info` was invisible even though Gradle's
+#           default log level does not show INFO. Tokens now carry the OUTPUT
+#           SINK (`<WARNING:println>` vs `<WARNING:logger.info>`): only the
+#           message body is normalized, the method / level still participates.
+#   FIX-41  Diagnostic `def`s contributed no token, so duplicating
+#           `def missingKeys` (illegal in one Groovy scope, build fails at
+#           configuration time) normalized identically to a single one.
+#           A repeated, already-verified def name now refuses normalization
+#           for the whole block, leaving the duplicate in the comparison.
 # ---------------------------------------------------------------------------
 _FALLBACK_IF = re.compile(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{")
 
@@ -186,11 +283,13 @@ _DIAG_FALLBACKREASON = re.compile(
     r"__RO_INTERP__\""
 )
 
-# A pure warning print: one string literal, optional parens, optional ONE
-# trailing semicolon. Interpolations are already validated & replaced above,
-# so `__RO_INTERP__` is the only `$`-derived token allowed inside.
+# FIX-40: the OUTPUT SINK is captured, not counted. Gradle's default log
+#   level hides logger.info, so swapping println -> logger.info must be
+#   visible to check 12 even when the message text is byte-identical.
+#   The literal may contain `__RO_INTERP__` (verified above) or a backslash
+#   escape such as `\${...}` (FIX-39: NOT an interpolation).
 _WARNING_STMT = re.compile(
-    r"\s*(?:"
+    r"\s*(?P<sink>"
     r"println|printf|print"
     r"|System\.out\.print(?:ln|f)?"
     r"|System\.err\.print(?:ln|f)?"
@@ -203,15 +302,28 @@ _WARNING_STMT = re.compile(
 
 
 def _replace_readonly_interpolations(text: str):
-    """Return (clean_text, ok, bodies). Extract every `${...}` with brace
-    matching, require its body to fullmatch _RO_INTERP, and substitute a
-    fixed token. A malformed / unverifiable interpolation returns ok=False.
-    `bodies` is returned so the caller can apply the (secondary) dangerous
-    token scan ONLY to interpolation code -- never to free-form warning text."""
+    r"""Return (clean_text, ok, bodies).
+
+    FIX-39: a backslash-escaped dollar (`\\${...}`) is LITERAL text in a
+    Groovy GString -- Groovy does not interpolate it. Copy every backslash
+    together with the character it escapes, so `\$` can never start an
+    interpolation. Only an UNESCAPED `${` is brace-matched and required to
+    fullmatch _RO_INTERP; its body is returned for the secondary dangerous
+    token scan. A malformed / unverifiable interpolation returns ok=False.
+    `bodies` is returned so the caller can apply that scan ONLY to
+    interpolation code -- never to free-form warning text.
+    """
     out = []
     bodies = []
     i, n = 0, len(text)
     while i < n:
+        # FIX-39: consume backslash escapes FIRST. `\${...}` is literal;
+        #   `\\${...}` is a literal backslash followed by a REAL interpolation
+        #   (the second `${` is still seen on the next iteration).
+        if text[i] == "\\" and i + 1 < n:
+            out.append(text[i:i + 2])
+            i += 2
+            continue
         if text[i:i + 2] == "${":
             depth = 1
             j = i + 2
@@ -329,11 +441,15 @@ def _normalize_fallback_warnings(effective: str) -> str:
 
     For each `if (usingFallbackVersion) { ... }`:
       * group the body into logical statements;
-      * validate EVERY interpolation as read-only;
+      * validate EVERY (unescaped) interpolation as read-only;
       * every statement must fullmatch a pure warning print or one of the
         two complete diagnostic `def` forms;
-      * warnings contribute one `<WARNING>` each (COUNT is preserved, so
-        adding/removing a println is still detected);
+      * warnings contribute ONE token each that KEEPS THE OUTPUT SINK
+        (FIX-40), so both the statement COUNT and the logging method/level
+        still participate in the comparison; only the message body is free;
+      * diagnostic defs stay invisible to the token stream (so the fixed
+        base remains comparable) but a DUPLICATE def name refuses
+        normalization (FIX-41);
       * ANYTHING else -> print a diagnostic and leave the ENTIRE block
         verbatim. The fixed base carries the original block, so check 12
         sees the executable difference and rejects it.
@@ -354,7 +470,8 @@ def _normalize_fallback_warnings(effective: str) -> str:
             print("FALLBACK_BLOCK_NOT_NORMALIZED: unbalanced statement inside "
                   "if (usingFallbackVersion)")
             continue
-        print_count = 0
+        sinks = []
+        seen_defs = set()
         verified = True
         for stmt in statements:
             clean, ok, interp_bodies = _replace_readonly_interpolations(stmt)
@@ -367,18 +484,31 @@ def _normalize_fallback_warnings(effective: str) -> str:
             if any(_DANGEROUS.search(body) for body in interp_bodies):
                 verified = False
                 break
-            if _WARNING_STMT.fullmatch(clean):
+            warning = _WARNING_STMT.fullmatch(clean)
+            if warning:
                 # Do NOT scan _DANGEROUS over `clean`: the literal warning
                 # text is FREE-FORM. A message mentioning "compileSdk" or a
                 # legitimate `System.out.println` must still be allowed.
-                print_count += 1
+                sinks.append(warning.group("sink"))
                 continue
             # Anything that is not a pure warning print is CODE. Scan it.
             if _DANGEROUS.search(clean):
                 verified = False
                 break
-            if (_DIAG_MISSINGKEYS.fullmatch(clean)
-                    or _DIAG_FALLBACKREASON.fullmatch(clean)):
+            if _DIAG_MISSINGKEYS.fullmatch(clean):
+                # FIX-41: Groovy rejects a second `def missingKeys` in the
+                #   same scope at configuration time; hiding it would let a
+                #   build-breaking change slip past check 12.
+                if "missingKeys" in seen_defs:
+                    verified = False
+                    break
+                seen_defs.add("missingKeys")
+                continue
+            if _DIAG_FALLBACKREASON.fullmatch(clean):
+                if "fallbackReason" in seen_defs:
+                    verified = False
+                    break
+                seen_defs.add("fallbackReason")
                 continue
             # Same-line `; something()`, renamed def, standalone string,
             # assignment, extra call, unknown statement...
@@ -390,11 +520,10 @@ def _normalize_fallback_warnings(effective: str) -> str:
                   "whole block keeps participating in the build.gradle comparison")
             continue
         normalized = ("if (usingFallbackVersion) {"
-                      + "".join("\n<WARNING>" for _ in range(print_count))
+                      + "".join("\n<WARNING:" + sink + ">" for sink in sinks)
                       + "\n}")
         result = result[:match.start()] + normalized + result[end + 1:]
     return result
-
 
 
 def effective_gradle_script(source: str) -> str:
@@ -845,8 +974,25 @@ def main() -> None:
     check("round-72 twenty-comment triage exists", (ROOT / "verifier/runs/round72-audit.md").is_file())
 
     tracked = git_paths("ls-files", "-z")
-    forbidden_tracked = [p for p in tracked if p.lower().startswith("src/main/jnilibs/") or p.endswith("libstockfish.so") or p.lower().endswith((".jks", ".keystore")) or p in ("keystore-info.txt", "keystore.properties", "local.properties")]
-    check("no engine or signing material tracked", not forbidden_tracked)
+    # FIX-34: judge the UNION of what this gate tree tracked and what the
+    #   commit job is about to force-stage. A path present in the staging
+    #   manifest but absent from the gate index means the gate never looked
+    #   at it (exactly the --exclude drift of review comment #2): fail closed.
+    staged = staged_manifest_paths()
+    unverified_staged = sorted(p for p in staged if p not in tracked)
+    if unverified_staged:
+        print("STAGED_NOT_IN_GATE_INDEX " +
+              "\nSTAGED_NOT_IN_GATE_INDEX ".join(unverified_staged))
+    candidates = sorted(tracked | staged)
+    forbidden_tracked = [p for p in candidates
+                         if is_forbidden_engine_or_signing_path(p)]
+    if forbidden_tracked:
+        print("FORBIDDEN_TRACKED_OR_STAGED " +
+              "\nFORBIDDEN_TRACKED_OR_STAGED ".join(forbidden_tracked))
+    # Keep the check NAME and the total count (38) intact -- see the
+    #   FIX-34 header. Only the CONDITION is widened.
+    check("no engine or signing material tracked",
+          not forbidden_tracked and not unverified_staged)
     engine = ROOT / "src/main/jniLibs/arm64-v8a/libstockfish.so"
     if engine.exists():
         engine_rel = "src/main/jniLibs/arm64-v8a/libstockfish.so"
