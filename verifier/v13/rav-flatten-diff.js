@@ -29,6 +29,13 @@
  *   - a `!?` annotation survives;
  *   - a main-line comment between two same-anchor RAVs is NOT swallowed.
  *
+ * round-90: a `}` INSIDE a `;` comment must not close anything. round-89
+ *   rewrote `;` comments as `{...}`; the boundary changed from "end of line"
+ *   to "next }", so `{} Nf6}` leaked `Nf6` back as a clickable move. The
+ *   flattener now emits the `;` comment verbatim with its terminating line
+ *   end, and `stripComments()` below removes ALL PGN comment syntaxes before
+ *   the guardrail looks for a phantom move.
+ *
  * The negative space: a flattener WITHOUT the `;` branch turns the comment
  * text into phantom moves — the guardrail must go red on it. */
 const fs=require('fs'),path=require('path');
@@ -49,6 +56,19 @@ function loadFlattener(src){
 }
 
 const flatten=loadFlattener(source);
+
+// round-90 (companion to the stats.html fix): PGN has three comment syntaxes.
+//   `{...}` ends at the next `}`; `;` ends at the LINE END; a first-column `%`
+//   escape line ends at the line end too. Strip ALL of them before looking for
+//   a phantom move, otherwise the CORRECT `; Nf6` output is mistaken for the
+//   defective one. Line comments go first: a `;` may itself contain a `{` that
+//   must not be treated as a brace-comment start.
+function stripComments(s){
+  return String(s)
+    .replace(/;[^\n]*/g,'')
+    .replace(/(^|\n)%[^\n]*/g,'$1')
+    .replace(/\{[^}]*\}/g,'');
+}
 
 const CASES=[
   {
@@ -77,6 +97,14 @@ const CASES=[
     expect:(out)=>out.includes('(1.d4 d5) (1.d4 Nf6)')
               &&out.includes('; Nc3 is a comment')
               &&out.indexOf('; Nc3 is a comment')>out.indexOf('e5'),
+  },
+  {
+    name:'a "}" inside a ";" comment cannot leak its text as moves (round-90)',
+    pgn:'[Event "x"]\n\n1. e4 (1. d4; } Nf6\n1... d5 (1... c5)) e5 *',
+    expect:(out)=>out.includes('; } Nf6\n')
+              &&!out.includes('{} Nf6}')
+              &&(out.match(/;/g)||[]).length===2
+              &&!/\bNf6\b/.test(stripComments(out)),
   },
   {
     name:'a "!? " annotation survives the flattening',
@@ -122,10 +150,14 @@ for(const c of CASES){
     const normal=flatten(probe);
     let out=null;
     try{out=broken?broken(probe):null;}catch(e){out=null;}
-    const stripBrace=(s)=>String(s).replace(/\{[^}]*\}/g,'');
-    check(normal!==null&&!/\bNf6\b/.test(stripBrace(normal)),
+    // round-90: comment text is NEVER a move. The flattener now keeps `;`
+    //   comments verbatim, so the baseline assertion must strip `;` (and
+    //   first-column `%`) line comments as well as `{...}`; otherwise the
+    //   correct normal output is rejected. The mutated output has NO comment
+    //   at all -- `Nf6` became a move token -- so it must still turn red.
+    check(normal!==null&&!/\bNf6\b/.test(stripComments(normal)),
       'NEGATIVE SPACE baseline: the ";" comment is NOT a move');
-    check(out!==null&&/\bNf6\b/.test(stripBrace(out)),
+    check(out!==null&&/\bNf6\b/.test(stripComments(out)),
       'NEGATIVE SPACE: without the ";" branch the comment text becomes phantom moves');
   }
 }
