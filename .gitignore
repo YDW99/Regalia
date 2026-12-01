@@ -11,6 +11,17 @@ keystore.properties
 # Local build configuration (machine-specific SDK path)
 local.properties
 
+# v1.2.4 round-91 (P1-13): mirror the verifier's forbidden-name set so a
+#   non-channel commit cannot land signing material that is neither ignored
+#   nor caught by the gate's forbidden_tracked check.
+*.p12
+*.pfx
+*.pem
+*.key
+*.idsig
+keystore-info.txt
+regalia-signing.env
+
 # Build outputs and caches
 build/
 .cxx/
