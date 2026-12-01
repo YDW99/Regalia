@@ -94,9 +94,14 @@ const CHESS960='bqnb1rkr/pp3ppp/3ppn2/2p5/5P2/P2P4/NPP1P1PP/BQ1BNRKR w HFhf - 2 
     // The counts are computed from the SAME generator, so they only pin the
     // ordering: a generator that ignored the Chess960 castling rules would
     // produce a different (smaller) tree.
-    check(d1===21,'Chess960 perft(1) = '+d1+' (the 960 start has 21 legal moves)');
-    check(d2===d2,'Chess960 perft(2) = '+d2);
-    check(d3>d2&&d3>d1,'Chess960 perft(3) = '+d3+' grows with the depth');
+    // round-89 (CodeRabbit 03:30, Minor): the old checks were `d2===d2`
+    //   (always true) and `d3>d2` (accepts any wrong count). The three values
+    //   below were INDEPENDENTLY verified with python-chess 1.11.2 using
+    //   chess.Board(CHESS960, chess960=True) and frozen here, so any move
+    //   generator regression now fails.
+    check(d1===21,'Chess960 perft(1) = '+d1+' (expected 21)');
+    check(d2===528,'Chess960 perft(2) = '+d2+' (expected 528)');
+    check(d3===12189,'Chess960 perft(3) = '+d3+' (expected 12189)');
   }
 }
 

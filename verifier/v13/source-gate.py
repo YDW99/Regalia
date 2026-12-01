@@ -224,6 +224,12 @@ def text(rel: str) -> str:
 #           default log level does not show INFO. Tokens now carry the OUTPUT
 #           SINK (`<WARNING:println>` vs `<WARNING:logger.info>`): only the
 #           message body is normalized, the method / level still participates.
+#   round-89 (CodeRabbit PR#68 review 2026-12-01 11:06, Minor) -> FIX-44:
+#     a diagnostic `def` may be DELETED while its interpolation survives in a
+#     warning. `seen_defs` only caught duplicates, so the same five
+#     `<WARNING:println>` tokens hid a Groovy unbound-variable failure at
+#     configuration time on the fallback path. Track referenced diagnostic
+#     locals and require every one to be defined in the same block.
 #   FIX-41  Diagnostic `def`s contributed no token, so duplicating
 #           `def missingKeys` (illegal in one Groovy scope, build fails at
 #           configuration time) normalized identically to a single one.
@@ -472,12 +478,24 @@ def _normalize_fallback_warnings(effective: str) -> str:
             continue
         sinks = []
         seen_defs = set()
+        # round-89 (CodeRabbit 11:06): a diagnostic def can be REMOVED while
+        #   its interpolation survives in a warning. The old code only
+        #   rejected DUPLICATE defs, so deleting `def fallbackReason` produced
+        #   the same five <WARNING:println> tokens and check 12 stayed green --
+        #   yet Groovy reads an unbound variable on the fallback path at
+        #   configuration time. Collect local references and require every
+        #   referenced diagnostic local to be defined in this very block.
+        referenced_defs = set()
         verified = True
         for stmt in statements:
             clean, ok, interp_bodies = _replace_readonly_interpolations(stmt)
             if not ok:
                 verified = False
                 break
+            for body in interp_bodies:
+                for name in ("missingKeys", "fallbackReason"):
+                    if re.search(r"\b" + name + r"\b", body):
+                        referenced_defs.add(name)
             # Interpolation bodies ARE executable code: secondary scan here.
             # _RO_INTERP.fullmatch is the primary guarantee; this is only
             # defence-in-depth if the whitelist is ever relaxed.
@@ -514,6 +532,14 @@ def _normalize_fallback_warnings(effective: str) -> str:
             # assignment, extra call, unknown statement...
             verified = False
             break
+        # round-89: every referenced diagnostic local MUST have a definition
+        #   in this block. `computedVersionName`, `versionPropsFile` etc. are
+        #   script-level bindings and are deliberately NOT tracked here.
+        undefined = sorted(referenced_defs - seen_defs)
+        if undefined:
+            print("FALLBACK_BLOCK_NOT_NORMALIZED: warning references undefined "
+                  "diagnostic local(s): " + ", ".join(undefined))
+            verified = False
         if not verified:
             print("FALLBACK_BLOCK_NOT_NORMALIZED: an unverified or dangerous "
                   "statement is present inside if (usingFallbackVersion); the "

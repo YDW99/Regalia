@@ -59,7 +59,6 @@ def check(ok: bool, label: str) -> None:
         print("PASS " + label)
     else:
         print("FAIL " + label)
-        sys.exit_code = 1
 
 
 # --------------------------------------------------------------------------
@@ -176,3 +175,8 @@ check(scan(build_zip("plain.bz2", zipfile.ZIP_BZIP2, bz, len(plain), crc)) == ""
       "a normal BZIP2 member is accepted")
 
 print(f"archive-scan-lzma passed={passed} total={total}")
+# round-89 (CodeRabbit 03:30, Minor): a failing check must produce a NON-ZERO
+#   exit status. `sys.exit_code = 1` only set an ordinary module attribute,
+#   so CI reported a red test as green.
+if passed != total:
+    raise SystemExit(1)

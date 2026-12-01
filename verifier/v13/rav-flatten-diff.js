@@ -111,13 +111,21 @@ for(const c of CASES){
   }else{
     let broken=null;
     try{broken=loadFlattener(mutated);}catch(e){broken=null;}
-    // The PGN must carry a RAV: without one the flattener returns the text
-    // untouched (the short-circuit at the top), so the ";" branch would never
-    // be reached and the mutation would prove nothing.
-    const probe='[Event "x"]\n\n1. e4 (1. d4 d5 (1... Nf6)) e5 ; Nf6 is not a move';
+    // The PGN must carry a NESTED RAV: without one the flattener returns
+    //   the text untouched (the short-circuit at the top), so the `;` branch
+    //   would never be reached and the mutation would prove nothing.
+    // round-89 (CodeRabbit 03:30, Minor): comparing the mutated output with
+    //   the ORIGINAL INPUT proved nothing -- normal flattening also changes
+    //   this text. Compare the NORMAL and MUTATED outputs on the specific
+    //   comment requirement instead.
+    const probe='[Event "x"]\n\n1. e4 (1. d4; Nf6\n1... d5 (1... c5)) e5 *';
+    const normal=flatten(probe);
     let out=null;
     try{out=broken?broken(probe):null;}catch(e){out=null;}
-    check(out!==null&&out!==probe,
+    const stripBrace=(s)=>String(s).replace(/\{[^}]*\}/g,'');
+    check(normal!==null&&!/\bNf6\b/.test(stripBrace(normal)),
+      'NEGATIVE SPACE baseline: the ";" comment is NOT a move');
+    check(out!==null&&/\bNf6\b/.test(stripBrace(out)),
       'NEGATIVE SPACE: without the ";" branch the comment text becomes phantom moves');
   }
 }

@@ -62,11 +62,12 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   chess.html (review-2 pin: ba568b36ea9cfedb444576ca09ad366253cedb87f626
 # 5f117db87c3cbd402819; the interim round-85 build 041acb74… and the round-84
 #   build 7263c6a1… remain documented in PATCH-NOTES.md / BUILDING.md).
+# v1.2.4 round-89: BUNDLE_SHA256 follows the round-89 rebuilt chess.html (ui.js clock helper moved to module scope).
 # v1.2.4 round-86: bundle pin follows the round-86 rebuilt chess.html
 #   (round-85 review-3 pin: 46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a; the interim round-85 build
 #   041acb74… and the round-84 build 7263c6a1… remain documented in
 #   PATCH-NOTES.md / BUILDING.md).
-BUNDLE_SHA256 = "4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b"
+BUNDLE_SHA256 = "5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
