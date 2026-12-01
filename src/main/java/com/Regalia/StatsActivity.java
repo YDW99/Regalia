@@ -107,6 +107,8 @@ public class StatsActivity extends Activity {
     //   no underscore prefix).
     private final java.util.concurrent.atomic.AtomicInteger statsImportGeneration =
             new java.util.concurrent.atomic.AtomicInteger(0);
+    // v1.2.4 round-87 (T-20): the single in-flight background PGN read.
+    private volatile Thread _pgnReadThread = null;
     // v1.2.3 round-44 (E4): BACK 键兜底状态。onKeyDown 把返回决策交给 JS
     //   （handleStatsBackPress/returnToGame），若 JS 异常或未定义则 Activity
     //   永远不会 finish，用户以为 BACK 失灵。JS 正常关闭路径会经桥接方法
@@ -788,7 +790,16 @@ public class StatsActivity extends Activity {
             //   off the main thread; evalJs() already hops back to the UI
             //   thread for the WebView dispatch, and the failure callback is
             //   preserved verbatim.
-            new Thread(new Runnable() {
+            // v1.2.4 round-87 (T-20): only ONE background read may be in
+            //   flight. A new import cancels the previous read instead of
+            //   letting both run: the superseded one kept pulling a 10 MB
+            //   document through the heap for a result that the import
+            //   generation would drop anyway.
+            Thread previousRead = _pgnReadThread;
+            if (previousRead != null && previousRead.isAlive()) {
+                previousRead.interrupt();
+            }
+            Thread readThread = new Thread(new Runnable() {
                 public void run() {
                     // v1.2.1: 不再 takePersistableUriPermission —— 一次性读取不需要持久授权，
                     //   且会无谓占用 SAF 512 上限。transient FLAG_GRANT_READ_URI_PERMISSION
@@ -799,18 +810,28 @@ public class StatsActivity extends Activity {
                     //   FileIoHelper.readCappedText — this was the third
                     //   line-for-line copy (after SafPickerHelper.readTextFromUri /
                     //   readPgnFromUri). Caps and truncation-warning semantics
-                    //   preserved verbatim: MAX_LINES=5000 (StockfishNative's limit),
-                    //   MAX_CHARS=10_000_000, truncation appends the same warning
-                    //   comment the old inline loop appended.
-                    final int MAX_LINES = 5000; // Match StockfishNative's limit
-                    final int MAX_CHARS = 10_000_000;
+                    //   preserved verbatim except for the caps, which now come
+                    //   from FileIoHelper (the helper that performs the bounded
+                    //   read) so that every importer uses the SAME numbers.
+                    // v1.2.4 round-87 (T-10, IN-20 Major): this path still
+                    //   used 5,000 lines while SafPickerHelper used 200,000 --
+                    //   the statistics page truncated an ordinary PGN
+                    //   collection at a fortieth of the main app's limit.
+                    final int MAX_LINES = FileIoHelper.PGN_MAX_LINES;
+                    final int MAX_CHARS = FileIoHelper.PGN_MAX_CHARS;
                     boolean[] truncated = new boolean[1];
                     try {
                         String content = FileIoHelper.readCappedText(getContentResolver(), uri,
                                 MAX_CHARS, MAX_LINES, "PGN file", truncated);
                         if (truncated[0]) {
                             Log.w(TAG, "PGN file truncated at " + MAX_LINES + " lines");
-                            content += "\n{ Warning: file truncated at " + MAX_LINES + " lines by Regalia import guard }\n";
+                            // v1.2.4 round-87 (T-10, IN-20 Major): the
+                            //   truncation marker used to be a COMMENT APPENDED
+                            //   TO THE PGN PAYLOAD. It was invisible to the
+                            //   user, it corrupted the imported game record
+                            //   with a bogus annotation, and it was re-exported
+                            //   into every saved PGN afterwards. The flag now
+                            //   travels to the page, which shows the notice.
                         } // mobsf-ignore: android_logging
                         // Sanitize control characters (keep \n, \t, \r)
                         content = content.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", "");
@@ -822,7 +843,11 @@ public class StatsActivity extends Activity {
                             Log.e(TAG, "JSON encoding failed for stats PGN content", je);
                             jsonContent = "{\"content\":\"\"}";
                         }
-                        evalJsForImport("if(typeof onStatsPGNFileRead==='function'){try{var _d=" + jsonContent + ";onStatsPGNFileRead(_d.content);}catch(e){console.error('stats PGN read callback error:',e);}}", importGeneration);
+                        // v1.2.4 round-87 (T-10): the truncation flag travels
+                        //   with the payload so the page can tell the user
+                        //   that the file was cut short -- instead of the
+                        //   payload carrying a comment that said so.
+                        evalJsForImport("if(typeof onStatsPGNFileRead==='function'){try{var _d=" + jsonContent + ";onStatsPGNFileRead(_d.content," + (truncated[0] ? "true" : "false") + ");}catch(e){console.error('stats PGN read callback error:',e);}}", importGeneration);
                     } catch (Throwable e) {
                         Log.e(TAG, "Stats PGN file read failed", e);
                         // v1.2.3 round-54 (PR56 CR#11): signal the failure explicitly
@@ -834,7 +859,9 @@ public class StatsActivity extends Activity {
                                 + "else if(typeof onStatsPGNFileRead==='function'){onStatsPGNFileRead('');}", importGeneration);
                     }
                 }
-            }, "regalia-stats-pgn-read").start();
+            }, "regalia-stats-pgn-read");
+            _pgnReadThread = readThread;
+            readThread.start();
         }
     }
 

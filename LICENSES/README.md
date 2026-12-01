@@ -50,10 +50,16 @@ repository-root `NOTICE` — it predated the `AtomicFileStore.java` attribution
 paragraph added in v1.2.3 round-77, so the archive under-declared a source
 file the distribution actually ships. The archive was rebuilt from the
 root-directory license set: same nine members, same order, same timestamps and
-the same deflate stream for every member except `NOTICE`, with the original
-general-purpose flag bits restored byte-exactly. The archive remains
-authoritative — the v13 source gate's `EXPECTED_LICENSE_SHA256` pin follows the
-current bytes rather than any historical snapshot.
+the same deflate stream for every member except `NOTICE`.
+
+**v1.2.4 round-87**: the owner then updated the archive by hand again. The
+current bytes are **56,536 bytes, SHA-256
+`6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1`**, and
+all nine members carry the `0x0800` general-purpose flag (measured on the
+delivered bytes). The archive remains authoritative — the v13 source gate's
+`EXPECTED_LICENSE_SHA256` pin follows the current bytes rather than any
+historical snapshot, and the archive is never rolled back or repacked to
+satisfy a gate.
 
 ## Per-directory `README.license` ledgers
 

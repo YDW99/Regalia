@@ -501,6 +501,9 @@ const _i18n={
   //   (e.g. PGN over the 10M-char cap) by calling onStatsPGNFileRead('') — the
   //   handler silently returned and the user saw no error at all.
   'pgn_read_failed':{zh:'PGN 读取失败：文件过大或无法访问',en:'PGN read failed: file too large or inaccessible'},
+  // v1.2.4 round-87 (T-11): the key SafPickerHelper.java asks for existed in
+  //   NO i18n table, so the toast fell back to the raw English literal.
+  'pgn_truncated_notice':{zh:'PGN 文件过大，已按行数上限截断',en:'PGN file too large — truncated at the line limit'},
   // v1.2.3 round-48 (ROB-3): user-visible notice when the heatmap computation fails (was silently omitted)
   'heatmap_failed':{zh:'热力图计算失败（已跳过）',en:'Heatmap computation failed (skipped)'},
   // v1.0.4 Rev27: Board display section heading (DeepSeek review feature)
@@ -3637,13 +3640,145 @@ function _updateStatsBoardPieceSize(){
  *       frames in the source (before de-duplication)
  *   I5  O(n) time and space -- one pass, no re-scanning of sub-ranges
  */
+// v1.2.4 round-87 (T-06/T-07/T-08/T-09 + T-12 complexity split): the
+// individual steps are factored out of _flattenNestedRavToParallel so no
+// single function carries the whole cognitive load (SonarCloud S3776 class,
+// 2 failure-level findings on this file). Behaviour is unchanged except for
+// the three targeted fixes documented on the helpers below.
+//
+// T-06 (Major): a `;` starts a comment that runs to the END OF THE LINE. The
+//   round-86 tokenizer had no `;` branch, so `;` was skipped as an unknown
+//   character and the REST OF THE LINE was tokenised as MOVES — a comment
+//   like `; Nf6 is bad` put three phantom moves into the move sequence.
+// T-07 (Minor): `!` / `?` suffixes and standalone annotations were dropped:
+//   the move character class had no `!`/`?`, so `e4!?` became `e4` plus two
+//   skipped characters and the annotation was lost.
+// T-08 (Minor): top-level RAVs sharing an anchor were merged into ONE
+//   span, so anything BETWEEN them — including a main-line `{comment}` — was
+//   swallowed. Each top-level RAV now keeps its own interval and receives the
+//   flattened forms of its own subtree.
+// T-09 (Minor): "is this frame nested?" and "is this frame top-level?" were
+//   answered by an O(n^2) pairwise containment scan. The parent link recorded
+//   while building the tree answers both in O(1) per frame.
+function _pgnTokenizeBody(body){
+  var toks=[],i=0,n=body.length;
+  while(i<n){
+    var c=body.charAt(i);
+    if(c===' '||c==='\n'||c==='\r'||c==='\t'){i++;continue;}
+    if(c==='('){toks.push({k:'open',t:'(',p:i,e:i+1});i++;continue;}
+    if(c===')'){toks.push({k:'close',t:')',p:i,e:i+1});i++;continue;}
+    // T-06: rest-of-line comment.
+    if(c===';'){
+      var el=body.indexOf('\n',i);if(el<0)el=n;
+      toks.push({k:'comment',t:body.slice(i,el),p:i,e:el,line:true});i=el;continue;
+    }
+    if(c==='{'){
+      var e=body.indexOf('}',i);if(e<0)e=n-1;
+      toks.push({k:'comment',t:body.slice(i,e+1),p:i,e:e+1});i=e+1;continue;
+    }
+    if(c==='$'){
+      var j=i+1;while(j<n&&body.charAt(j)>='0'&&body.charAt(j)<='9')j++;
+      toks.push({k:'nag',t:body.slice(i,j),p:i,e:j});i=j;continue;
+    }
+    if(c>='0'&&c<='9'){
+      var k=i;while(k<n&&body.charAt(k)>='0'&&body.charAt(k)<='9')k++;
+      var dots=0;while(k<n&&body.charAt(k)==='.'){dots++;k++;}
+      if(dots>0){toks.push({k:'num',t:body.slice(i,k),p:i,e:k});i=k;continue;}
+      // fall through: digit-led move
+    }
+    var p=i;
+    // T-07: `!` / `?` are part of the move token so the annotation survives.
+    while(p<n&&/[A-Za-z0-9x=+#\-!?]/.test(body.charAt(p)))p++;
+    if(p===i){i++;continue;}                 // unknown char: skip, never throw
+    var text=body.slice(i,p);
+    // A token made only of annotation marks is an ANNOTATION, not a move —
+    // it must never be counted as a move of the sequence.
+    if(/^[!?]+$/.test(text))toks.push({k:'annot',t:text,p:i,e:p});
+    else toks.push({k:'move',t:text,p:i,e:p});
+    i=p;
+  }
+  return toks;
+}
+
+// Builds the variation tree. A frame is {seq,moves,prefix,prefixMoves,anchor,
+// order,start,end,subs,parent,nested} — `parent`/`nested` answer the
+// "is this frame inside another RAV?" question in O(1) (T-09).
+function _pgnBuildRavTree(toks){
+  var root={seq:[],moves:0,prefix:[],prefixMoves:0,anchor:-1,order:0,subs:[],parent:null,nested:false};
+  var stack=[root];
+  var mainMoves=0,order=1;
+  for(var t=0;t<toks.length;t++){
+    var tk=toks[t];
+    if(tk.k==='open'){
+      var parent=stack[stack.length-1];
+      // A TOP-LEVEL RAV replaces a MAIN-LINE move -> it replays nothing.
+      // A NESTED RAV replaces a move inside its parent -> it must replay the
+      // parent's moves that precede the replaced one.
+      var newPrefix=[],newPrefixMoves=0;
+      if(parent!==root){
+        var effSeq=parent.prefix.concat(parent.seq);
+        var lastMovePos=-1;
+        for(var z=effSeq.length-1;z>=0;z--){if(effSeq[z].k==='move'){lastMovePos=z;break;}}
+        if(lastMovePos>=0){
+          newPrefix=effSeq.slice(0,lastMovePos);
+          newPrefixMoves=parent.prefixMoves+parent.moves-1;
+        }else{
+          newPrefix=effSeq.slice(0);
+          newPrefixMoves=parent.prefixMoves+parent.moves;
+        }
+      }
+      var anchor=(parent===root)?(mainMoves-1):parent.anchor;
+      var nf={seq:[],moves:0,prefix:newPrefix,prefixMoves:newPrefixMoves,
+              anchor:anchor,order:order++,start:tk.p,end:-1,subs:[],parent:parent,
+              nested:(parent!==root)};
+      parent.subs.push(nf);
+      stack.push(nf);
+      continue;
+    }
+    if(tk.k==='close'){
+      var fr=stack[stack.length-1];
+      if(fr!==root)fr.end=tk.e;
+      if(stack.length>1)stack.pop();
+      continue;
+    }
+    if(tk.k==='num')continue;                 // move numbers are recomputed
+    var cur=stack[stack.length-1];
+    cur.seq.push(tk);
+    if(tk.k==='move'){
+      cur.moves++;
+      if(cur===root)mainMoves++;
+    }
+  }
+  return {root:root,mainMoves:mainMoves};
+}
+
+// The flattened RAV text of one frame: its replayed parent prefix + its own
+// moves, with the anchor's move number re-computed.
+function _pgnRavTextOf(fr,moveNumOf,sideOf){
+  var content=fr.prefix.concat(fr.seq);
+  var num=moveNumOf(fr.anchor),white=sideOf(fr.anchor);
+  var parts=[],first=true;
+  for(var c2=0;c2<content.length;c2++){
+    var tk2=content[c2];
+    if(tk2.k!=='move'){
+      // T-06: a `;` comment must keep its line end, otherwise the rebuilt
+      // text would comment out everything that follows it on that line.
+      parts.push(tk2.line?(tk2.t+'\n'):tk2.t);
+      continue;
+    }
+    if(first){parts.push((white?num+'.':num+'...')+tk2.t);first=false;}
+    else{parts.push(tk2.t);}
+  }
+  return '('+parts.join(' ')+')';
+}
+
 function _flattenNestedRavToParallel(text){
   if(!text||text.indexOf('(')<0)return text;
   try{
     // --- split the header block from the movetext -------------------------
     var hm=/^(\s*(?:\[[^\]\n]*\]\s*)*)([\s\S]*)$/.exec(text);
     if(!hm)return text;
-    var header=hm[1], body=hm[2];
+    var header=hm[1],body=hm[2];
     if(body.indexOf('(')<0)return text;
 
     // --- the trailing termination marker is not a move -------------------
@@ -3652,7 +3787,7 @@ function _flattenNestedRavToParallel(text){
     if(rm){resultMarker=rm[2];body=body.slice(0,rm.index);}
 
     // --- starting position (FEN / SetUp) --------------------------------
-    var startFullMove=1, mainStartIsWhite=true;
+    var startFullMove=1,mainStartIsWhite=true;
     var fm=/\[FEN\s+"([^"]+)"\]/.exec(header);
     if(fm){
       var fp=fm[1].trim().split(/\s+/);
@@ -3663,81 +3798,16 @@ function _flattenNestedRavToParallel(text){
       }
     }
 
-    // --- tokenise (single char-level pass) -------------------------------
-    var toks=[],i=0,n=body.length;
-    while(i<n){
-      var c=body.charAt(i);
-      if(c===' '||c==='\n'||c==='\r'||c==='\t'){i++;continue;}
-      if(c==='('){toks.push({k:'open',t:'(',p:i,e:i+1});i++;continue;}
-      if(c===')'){toks.push({k:'close',t:')',p:i,e:i+1});i++;continue;}
-      if(c==='{'){
-        var e=body.indexOf('}',i);if(e<0)e=n-1;
-        toks.push({k:'comment',t:body.slice(i,e+1),p:i,e:e+1});i=e+1;continue;
-      }
-      if(c==='$'){
-        var j=i+1;while(j<n&&body.charAt(j)>='0'&&body.charAt(j)<='9')j++;
-        toks.push({k:'nag',t:body.slice(i,j),p:i,e:j});i=j;continue;
-      }
-      if(c>='0'&&c<='9'){
-        var k=i;while(k<n&&body.charAt(k)>='0'&&body.charAt(k)<='9')k++;
-        var dots=0;while(k<n&&body.charAt(k)==='.'){dots++;k++;}
-        if(dots>0){toks.push({k:'num',t:body.slice(i,k),p:i,e:k});i=k;continue;}
-        // fall through: digit-led move
-      }
-      var p=i;
-      while(p<n&&/[A-Za-z0-9x=+#\-]/.test(body.charAt(p)))p++;
-      if(p===i){i++;continue;}                 // unknown char: skip, never throw
-      toks.push({k:'move',t:body.slice(i,p),p:i,e:p});i=p;
-    }
-
-    // --- build the variation tree ----------------------------------------
-    // frame: {seq:[tokens], moves:<n>, prefix:[tokens], prefixMoves:<n>,
-    //         anchor:<main-line index>, order, start, end}
-    var root={seq:[],moves:0,prefix:[],prefixMoves:0,anchor:-1,order:0,subs:[]};
-    var stack=[root];
-    var mainMoves=0,order=1;
-    var mainMoveEnd=[];                       // char end of each main-line move
-    for(var t=0;t<toks.length;t++){
-      var tk=toks[t];
-      if(tk.k==='open'){
-        var parent=stack[stack.length-1];
-        // A TOP-LEVEL RAV replaces a MAIN-LINE move -> it replays nothing.
-        // A NESTED RAV replaces a move inside its parent -> it must replay the
-        // parent's moves that precede the replaced one.
-        var newPrefix=[],newPrefixMoves=0;
-        if(parent!==root){
-          var effSeq=parent.prefix.concat(parent.seq);
-          var lastMovePos=-1;
-          for(var z=effSeq.length-1;z>=0;z--){if(effSeq[z].k==='move'){lastMovePos=z;break;}}
-          if(lastMovePos>=0){
-            newPrefix=effSeq.slice(0,lastMovePos);
-            newPrefixMoves=parent.prefixMoves+parent.moves-1;
-          }else{
-            newPrefix=effSeq.slice(0);
-            newPrefixMoves=parent.prefixMoves+parent.moves;
-          }
-        }
-        var anchor=(parent===root)?(mainMoves-1):parent.anchor;
-        var nf={seq:[],moves:0,prefix:newPrefix,prefixMoves:newPrefixMoves,
-                anchor:anchor,order:order++,start:tk.p,end:-1,subs:[]};
-        parent.subs.push(nf);
-        stack.push(nf);
-        continue;
-      }
-      if(tk.k==='close'){
-        var fr=stack[stack.length-1];
-        if(fr!==root)fr.end=tk.e;
-        if(stack.length>1)stack.pop();
-        continue;
-      }
-      if(tk.k==='num')continue;                 // move numbers are recomputed
-      var cur=stack[stack.length-1];
-      cur.seq.push(tk);
-      if(tk.k==='move'){
-        cur.moves++;
-        if(cur===root){mainMoveEnd.push(tk.e);mainMoves++;}
-      }
-    }
+    // The body length is needed by the rebuild pass below. It used to live in
+    // the tokenizer's scope (round-86 had both in one function); after the
+    // round-87 split it MUST be re-declared here — a missing `n` makes the
+    // rebuild loop throw a ReferenceError that the catch-all below swallows,
+    // so the flattener would silently return the ORIGINAL text and the
+    // nested RAVs would never be flattened.
+    var n=body.length;
+    var toks=_pgnTokenizeBody(body);
+    var tree=_pgnBuildRavTree(toks);
+    var root=tree.root,mainMoves=tree.mainMoves;
 
     // --- collect the frames in DOCUMENT order ----------------------------
     var frames=[];
@@ -3748,81 +3818,61 @@ function _flattenNestedRavToParallel(text){
     frames.sort(function(a,b){return a.order-b.order;});
     if(!frames.length)return text;
 
-    // --- build the flattened RAV for every frame -------------------------
+    // --- nothing nested? then the text is already parallel ----------------
+    // Returning it unchanged keeps every NON-nested PGN byte-identical in the
+    // statistics page (no cosmetic churn from a different move-number format).
+    // T-09: the parent link answers "is this frame inside another RAV?" in
+    // O(1) — the round-86 code compared every pair of frames (O(n^2)).
+    var hasNested=false;
+    for(var hn=0;hn<frames.length;hn++){
+      if(frames[hn].nested){hasNested=true;break;}
+    }
+    if(!hasNested)return text;
+
     function moveNumOf(idx){
       var off=mainStartIsWhite?0:1;
       return startFullMove+Math.floor((idx+off)/2);
     }
     function sideOf(idx){return mainStartIsWhite?((idx%2)===0):((idx%2)===1);}
 
-    var ravsByAnchor={},emittedSeen={};
+    // --- build the flattened RAV for every frame -------------------------
+    // T-08: each frame is assigned to the slot of its TOP-LEVEL ancestor, so
+    // a top-level RAV receives the flattened forms of its own subtree and
+    // nothing else. Two top-level RAVs that share an anchor no longer share
+    // one merged span, so a main-line `{comment}` between them survives.
+    var emittedSeen={},slotOf={},slotList={};
     for(var f=0;f<frames.length;f++){
       var fr=frames[f];
       if(fr.anchor<0)continue;                 // no main-line move to replace
-      var content=fr.prefix.concat(fr.seq);
-      // The RAV replaces the anchor move, so (for well-formed PGN) its FIRST
-      // move has the anchor's side -> the "N." / "N..." prefix.
-      var num=moveNumOf(fr.anchor),white=sideOf(fr.anchor);
-      var parts=[],first=true;
-      for(var c2=0;c2<content.length;c2++){
-        var tk2=content[c2];
-        if(tk2.k!=='move'){parts.push(tk2.t);continue;}
-        if(first){parts.push((white?num+'.':num+'...')+tk2.t);first=false;}
-        else{parts.push(tk2.t);}
-      }
-      var rav='('+parts.join(' ')+')';
+      var rav=_pgnRavTextOf(fr,moveNumOf,sideOf);
       if(emittedSeen[rav])continue;             // I4 / de-duplication
       emittedSeen[rav]=1;
-      (ravsByAnchor[fr.anchor]=ravsByAnchor[fr.anchor]||[]).push(rav);
+      var top=fr;
+      while(top.parent&&top.parent!==root)top=top.parent;
+      if(!slotOf[top.order]){slotOf[top.order]=top;slotList[top.order]=[];}
+      slotList[top.order].push(rav);
     }
-    if(!Object.keys(ravsByAnchor).length)return text;
 
-    // --- nothing nested? then the text is already parallel ----------------
-    // Returning it unchanged keeps every NON-nested PGN byte-identical in the
-    // statistics page (no cosmetic churn from a different move-number format).
-    var hasNested=false;
-    for(var hn=0;hn<frames.length;hn++){
-      for(var hp=0;hp<frames.length;hp++){
-        var o=frames[hp];
-        if(o!==frames[hn]&&o.start<frames[hn].start&&o.end>=frames[hn].end){hasNested=true;break;}
-      }
-      if(hasNested)break;
+    // --- the replacement spans ------------------------------------------
+    // One span per TOP-LEVEL RAV, in ascending start offset.
+    var spans=[];
+    for(var s2=0;s2<frames.length;s2++){
+      var f2=frames[s2];
+      if(f2.nested)continue;                   // only top-level RAVs own a span
+      if(f2.start<0||f2.end<=f2.start)continue;
+      if(f2.anchor<0)continue;
+      var list=slotList[f2.order];
+      if(!list||!list.length)continue;
+      spans.push({s:f2.start,e:f2.end,t:list.join(' ')});
     }
-    if(!hasNested)return text;
+    spans.sort(function(x,y){return x.s-y.s;});
+    if(!spans.length)return text;
 
     // --- rebuild the body in ONE pass ------------------------------------
     // The original top-level RAV blocks are REPLACED, span for span, by the
-    // flattened RAV list of their anchor.  Everything outside those spans --
+    // flattened RAV list of their slot.  Everything outside those spans --
     // the main line, its comments, its move numbers, the whitespace -- is
     // copied verbatim.
-    var topByAnchor={},spanByAnchor={};
-    for(var s2=0;s2<frames.length;s2++){
-      var f2=frames[s2];
-      if(f2.start<0||f2.end<=f2.start)continue;
-      var isTop=true;
-      for(var s3=0;s3<frames.length;s3++){
-        var o3=frames[s3];
-        if(o3!==f2&&o3.start<f2.start&&o3.end>=f2.end){isTop=false;break;}
-      }
-      if(!isTop)continue;
-      var a=f2.anchor;
-      if(a==null||a<0)continue;
-      (topByAnchor[a]=topByAnchor[a]||[]).push(f2);
-      var sp=spanByAnchor[a];
-      if(!sp){spanByAnchor[a]={s:f2.start,e:f2.end};}
-      else{if(f2.start<sp.s)sp.s=f2.start;if(f2.end>sp.e)sp.e=f2.end;}
-    }
-
-    var spans=[];
-    for(var ak in spanByAnchor){
-      if(!Object.prototype.hasOwnProperty.call(spanByAnchor,ak))continue;
-      var sp2=spanByAnchor[ak];
-      var ravs=ravsByAnchor[ak];
-      if(!ravs||!ravs.length)continue;
-      spans.push({s:sp2.s,e:sp2.e,t:ravs.join(' ')});
-    }
-    spans.sort(function(x,y){return x.s-y.s;});
-
     var out=[],pos=0,si=0;
     for(var p2=0;p2<n;p2++){
       if(si<spans.length&&p2===spans[si].s){
@@ -3834,7 +3884,17 @@ function _flattenNestedRavToParallel(text){
       out.push(body.charAt(p2));
     }
     return header+out.join('')+(resultMarker?(' '+resultMarker):'');
-  }catch(e){return text;}
+  }catch(e){
+    // v1.2.4 round-87 (T-12): the failure strategy is "fall back to the
+    //   original text", but it must be LOUD in the console — a silently
+    //   un-flattened PGN is exactly the defect this function exists to
+    //   remove, and it was invisible while the rebuild pass threw a
+    //   ReferenceError that this catch swallowed.
+    if(typeof console!=='undefined'&&console&&console.warn){
+      console.warn('[stats] _flattenNestedRavToParallel failed, keeping the original text: '+(e&&e.message?e.message:e));
+    }
+    return text;
+  }
 }
 
 /**
@@ -4795,7 +4855,12 @@ function _statsSelectPGNFile(){
 // v1.0.2 FIX: Callback invoked by StatsActivity.onActivityResult after a PGN
 // file has been picked and read. Updates the payload and re-renders the stats
 // page with the imported PGN (mirrors _statsPastePGN behavior).
-function onStatsPGNFileRead(content){
+function onStatsPGNFileRead(content,truncated){
+  // v1.2.4 round-87 (T-10): Java now reports the truncation FLAG instead of
+  //   injecting a "{ Warning: file truncated ... }" comment into the PGN
+  //   payload (that comment corrupted the imported record and was re-exported
+  //   into every saved PGN). The notice is shown here, where the user is.
+  if(truncated)_showStatsToast(T('pgn_truncated_notice'));
   if(!content){
     // round-54 (PR56 CR#11): empty content used to mean "picker cancelled OR
     //   read failed" with no way to tell them apart — a failed import (e.g.

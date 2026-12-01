@@ -161,6 +161,16 @@ public class ChessWebViewClient extends WebViewClient {
         // v18.6.0: Use WeakReference to avoid leaking the Activity
         MainActivity activity = activityRef.get();
         if (activity != null) {
+            // v1.2.4 round-87 (T-14, IN-11): onPageFinished can fire AFTER the
+            //   Activity started finishing or was destroyed (a pending load
+            //   completing during teardown). initEngineAfterPermissions()
+            //   would then arm an engine that nothing owns any more -- a
+            //   foreground service with no consumer, i.e. exactly the leak
+            //   the fallback path had to clean up by hand.
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                Log.d(TAG, "onPageFinished: Activity is finishing/destroyed — skipping engine init"); // mobsf-ignore: android_logging
+                return;
+            }
             activity.initEngineAfterPermissions();
         }
     }

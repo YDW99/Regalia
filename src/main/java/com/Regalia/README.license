@@ -1,3 +1,34 @@
+v1.2.4 round-87 (2026.11.30): round-87 code delivery — shared import caps, failure reporting, storage permission, LRU access times.
+  - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
+  - FileIoHelper.java (GPL v3): T-29 — the legacy storage runtime permission
+    is no longer checked nor requested (the SAF picker is the supported file
+    entry and the permission dialog was asynchronous with no result handler);
+    the PGN import caps (200,000 lines / 10M chars) now live here, in the
+    helper that performs the bounded read, and the bounded read stops when
+    its thread is cancelled.
+  - SafPickerHelper.java (GPL v3): T-10 — the PGN import caps come from
+    FileIoHelper; T-20 — the pending export is bound to the request code, so
+    a second export can no longer take the first one's slot.
+  - StatsActivity.java (GPL v3): T-10 — the import uses the shared caps and
+    no longer injects a warning comment into the PGN payload (the truncation
+    flag travels to the page instead); T-20 — only one background read may be
+    in flight, and a new import cancels the previous one.
+  - EngineConfigHelper.java (GPL v3): T-28 — the field writers report
+    whether the value was accepted for persistence, and a rejected write is
+    reported to the user instead of silently reverting on the next launch.
+  - StockfishNative.java (GPL v3): T-28 — the persistence helpers report
+    success/failure; T-20 — the export result carries its request code.
+  - ChessWebViewClient.java (AGPL v3): T-14 — the engine is not started while
+    the Activity is finishing or destroyed.
+  - MainActivity.java (AGPL v3): T-14 — the fallback screen stops the engine
+    and drops the reference to it (the state is terminal); T-20 — the export
+    result carries its request code.
+  - PgnCacheManager.java (GPL v3): T-16/T-17/T-18/T-19 — the access time is
+    cleared only when an entry is really gone, it follows a rename, an
+    orphaned tags file can no longer bind to a reused name, and an LRU
+    eviction clears the record of the evicted entry.
+  - License classification: unchanged.
+
 v1.2.4 round-86 (2026.11.30): round-86 code delivery — engine batch guard, PGN import truncation, real-LRU cache eviction.
   - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
   - StockfishNative.java (GPL v3): P0-13 — engineStop() now mirrors

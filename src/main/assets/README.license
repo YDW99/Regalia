@@ -1,3 +1,17 @@
+v1.2.4 round-87 (2026.11.30): round-87 code delivery — chess.html rebuilt from the round-87 modules (25,235 LF lines / 1,553,063 bytes).
+  - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED — round 87 is a
+    same-version refinement, per the project's version-locking rule).
+  - chess.html (AGPL v3 combined work): rebuilt byte-deterministically by
+    build-chess.py (two consecutive builds byte-identical), SHA-256
+    4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b
+    (round-86 pin: 83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67 — both values remain documented here and in
+    PATCH-NOTES.md / BUILDING.md; the verifier pins follow the current bytes).
+  - The stats.html sibling (GPL v3 — see its own ledger entry): the round-87
+    tokenizer learned `;` rest-of-line comments and `!?` annotations, and the
+    RAV flattener was split into single-purpose helpers with the same output.
+  - License classification: unchanged (the module set and the per-file
+    classification are identical to round-86).
+
 v1.2.4 round-86 (2026.11.30): round-86 code delivery — chess.html rebuilt from the round-86 modules (25,087 LF lines / 1,543,727 bytes).
   - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED — round 86 is a
     same-version refinement, per the project's version-locking rule).
@@ -7,9 +21,10 @@ v1.2.4 round-86 (2026.11.30): round-86 code delivery — chess.html rebuilt from
     24,902 LF / 1,531,992 bytes); two consecutive builds byte-identical.
     SHA-256
     83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67
-    (round-85 review-3 pin: c14fc0065d942e5bf87348eceab3d3ff5976d62fef75e07ef783ba1bbb5db26c — both values remain documented here and in
-    PATCH-NOTES.md / BUILDING.md; the verifier pins follow the current bytes).
-  - stats.html (AGPL v3): nested-RAV flattening added (work package A) —
+    (round-85 review-3 pin: 46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a — the round-83 pin
+    c14fc006… stays documented in PATCH-NOTES.md / BUILDING.md; the verifier
+    pins follow the current bytes).
+  - stats.html (GPL v3): nested-RAV flattening added (work package A) —
     _flattenNestedRavToParallel() unrolls nested variations into parallel
     ones per PGN Standard 8.2.5, and renderPGNText() now consumes the
     flattened text through the cached _rawPgnText() helper. Fixes the two

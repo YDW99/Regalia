@@ -679,16 +679,16 @@ public class StockfishNative {
             @Override public int getEngineSkillLevel() { return engineSkillLevel; }
             @Override public boolean getEngineLimitElo() { return engineLimitElo; }
             @Override public int getEngineElo() { return engineElo; }
-            @Override public void setThreadsField(int v) { engineThreads = v; saveIntSetting("engineThreads", v); }
-            @Override public void setHashField(int v) { engineHash = v; saveIntSetting("engineHash", v); }
-            @Override public void setMoveOverheadField(int v) { engineMoveOverhead = v; saveIntSetting("engineMoveOverhead", v); }
-            @Override public void setMultiPVField(int v) { engineMultiPV = v; saveIntSetting("engineMultiPV", v); }
-            @Override public void setPonderField(boolean v) { enginePonder = v; saveBoolSetting("enginePonder", v); }
-            @Override public void setShowWDLField(boolean v) { engineShowWDL = v; saveBoolSetting("engineShowWDL", v); }
-            @Override public void setSkillLevelField(int v) { engineSkillLevel = v; saveIntSetting("engineSkillLevel", v); }
-            @Override public void setLimitEloField(boolean v) { engineLimitElo = v; saveBoolSetting("engineLimitElo", v); }
-            @Override public void setEloField(int v) { engineElo = v; saveIntSetting("engineElo", v); }
-            @Override public void setAutoConfigField(boolean v) { autoConfigEnabled = v; saveBoolSetting("autoConfig", v); }
+            @Override public boolean setThreadsField(int v) { engineThreads = v; return saveIntSetting("engineThreads", v); }
+            @Override public boolean setHashField(int v) { engineHash = v; return saveIntSetting("engineHash", v); }
+            @Override public boolean setMoveOverheadField(int v) { engineMoveOverhead = v; return saveIntSetting("engineMoveOverhead", v); }
+            @Override public boolean setMultiPVField(int v) { engineMultiPV = v; return saveIntSetting("engineMultiPV", v); }
+            @Override public boolean setPonderField(boolean v) { enginePonder = v; return saveBoolSetting("enginePonder", v); }
+            @Override public boolean setShowWDLField(boolean v) { engineShowWDL = v; return saveBoolSetting("engineShowWDL", v); }
+            @Override public boolean setSkillLevelField(int v) { engineSkillLevel = v; return saveIntSetting("engineSkillLevel", v); }
+            @Override public boolean setLimitEloField(boolean v) { engineLimitElo = v; return saveBoolSetting("engineLimitElo", v); }
+            @Override public boolean setEloField(int v) { engineElo = v; return saveIntSetting("engineElo", v); }
+            @Override public boolean setAutoConfigField(boolean v) { autoConfigEnabled = v; return saveBoolSetting("autoConfig", v); }
             @Override public boolean engineSupportsOption(String name) { return StockfishNative.this.engineSupportsOption(name); }
             @Override public void sendSetOptionAndWait(String name, String value) { StockfishNative.this.sendSetOptionAndWait(name, value); }
             @Override public void sendUciCommand(String command) { StockfishNative.this.sendUciCommand(command); }
@@ -733,12 +733,28 @@ public class StockfishNative {
                 + " hash=" + engineHash + " autoConfig=" + autoConfigEnabled); // mobsf-ignore: android_logging
     }
 
-    private void saveBoolSetting(String key, boolean value) {
-        prefs.edit().putBoolean(key, value).apply();
+    // v1.2.4 round-87 (T-28): the persistence helpers REPORT whether the value
+    //   was accepted. `apply()` is asynchronous, so `true` means "accepted for
+    //   persistence" -- a later disk failure is not observable here -- and
+    //   `false` means the write was rejected outright (the editor threw).
+    private boolean saveBoolSetting(String key, boolean value) {
+        try {
+            prefs.edit().putBoolean(key, value).apply();
+            return true;
+        } catch (Throwable e) {
+            Log.w(TAG, "saveBoolSetting failed: " + key, e); // mobsf-ignore: android_logging
+            return false;
+        }
     }
 
-    private void saveIntSetting(String key, int value) {
-        prefs.edit().putInt(key, value).apply();
+    private boolean saveIntSetting(String key, int value) {
+        try {
+            prefs.edit().putInt(key, value).apply();
+            return true;
+        } catch (Throwable e) {
+            Log.w(TAG, "saveIntSetting failed: " + key, e); // mobsf-ignore: android_logging
+            return false;
+        }
     }
 
     // ===================== JS CALLBACK HELPERS =====================
@@ -5220,8 +5236,10 @@ public class StockfishNative {
     //  activityRef points to MainActivity so these were unreachable.)
 
     /** Handle SAF export result — writes pending content to user-chosen URI */
-    public void handleExportFilePickerResult(android.content.Intent data) {
-        _safPickerHelper.handleExportResult(data);
+    public void handleExportFilePickerResult(android.content.Intent data, int requestCode) {
+        // v1.2.4 round-87 (T-20): the request code selects the pending export
+        //   slot — a second export no longer takes the first one's content.
+        _safPickerHelper.handleExportResult(data, requestCode);
     }
 
     // v1.2.0 Phase 73+: Notification permission delegated to PermissionHelper

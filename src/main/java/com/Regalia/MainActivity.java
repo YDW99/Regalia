@@ -679,6 +679,14 @@ public class MainActivity extends Activity {
                 //   (SonarCloud S3776 dedup) — EngineService.stop is
                 //   ownership-guarded, see the note in onDestroy.
                 shutdownEngineOffMainThread(stockfishEngine, "regalia-fallback-engine-stop");
+                // v1.2.4 round-87 (T-14, IN-12): the fallback screen is
+                //   TERMINAL -- the WebView is destroyed and the content view
+                //   replaced, so there is no path back to the game and no
+                //   path that would ever re-initialize the engine. Drop the
+                //   reference so that no later code path can pick up the
+                //   STOPPED engine and treat it as live (every use site is
+                //   null-guarded, and onDestroy no longer stops it twice).
+                stockfishEngine = null;
             }
         } catch (Throwable e) {
             Log.e(TAG, "Fallback UI failed", e);
@@ -1507,7 +1515,9 @@ public class MainActivity extends Activity {
                 stockfishEngine.handleFilePickerResult(data);
             } else if (requestCode == StockfishNative.REQUEST_CODE_EXPORT_SETTINGS
                     || requestCode == StockfishNative.REQUEST_CODE_EXPORT_PGN) {
-                stockfishEngine.handleExportFilePickerResult(data);
+                // v1.2.4 round-87 (T-20): the request code identifies WHICH
+                //   pending export this result belongs to.
+                stockfishEngine.handleExportFilePickerResult(data, requestCode);
             } else if (requestCode == StockfishNative.REQUEST_CODE_IMPORT_PGN) {
                 stockfishEngine.handlePGNFilePickerResult(data);
             }

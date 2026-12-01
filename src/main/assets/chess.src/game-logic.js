@@ -212,6 +212,10 @@ const _i18n={
 'draw_agreement':{zh:'和棋（协议）',en:'Draw by Agreement'},
 // v1.2.4 round-86 (P0-27): multi-game PGN import notice.
 'pgn_multi_game_notice':{zh:'该 PGN 含多局，仅导入第 1 局',en:'This PGN contains multiple games — only the first was imported'},
+// v1.2.4 round-87 (T-11): SafPickerHelper.java asks for this key, but it was
+//   in NO i18n table -- the toast fell back to a raw English literal even in
+//   the Chinese UI.
+'pgn_truncated_notice':{zh:'PGN 文件过大，已按行数上限截断',en:'PGN file too large — truncated at the line limit'},
 // v1.0.4 Rev35: seldepth label for AI opponent bar (选深 / SelDepth).
 // The eval bar keeps the abbreviated "SD" for compactness.
 'seldepth_label':{zh:'选深',en:'SelDepth'},
@@ -225,6 +229,10 @@ const _i18n={
 'level_7':{zh:'SL档',en:'SL'},
 'level_8':{zh:'⚙️ 手动设置',en:'⚙️ Custom'},
 'engine_config':{zh:'引擎配置',en:'Engine Config'},
+// v1.2.4 round-87 (T-28): the engine settings could be rejected by the
+//   persistence layer and the user was told NOTHING -- the old value simply
+//   reappeared on the next launch.
+'engine_config_save_failed':{zh:'引擎设置保存失败',en:'Failed to save engine settings'},
 'threads':{zh:'线程数',en:'Threads'},
 'auto_config':{zh:'默认配置',en:'Default Config'},
 'pgn_copied':{zh:'PGN已复制到剪贴板',en:'PGN copied to clipboard'},

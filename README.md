@@ -56,7 +56,11 @@ Download the latest APK from [GitHub Releases](https://github.com/YDW99/Regalia/
 > - **Signing certificate changed in v1.2.3 round-21** (the release signing
 >   key had to be regenerated; the certificate fingerprint differs from
 >   earlier builds). Android refuses an in-place upgrade across signing
->   certificates — **uninstall any older build first**, then install.
+>   certificates. **If — and only if — the installer reports a signature
+>   mismatch**, uninstall the older build first and then install this one.
+>   Uninstalling is not part of a normal upgrade: it **deletes the app's
+>   local data**, i.e. the saved games, the PGN cache and the settings, so
+>   export what you need (PGN / settings file) **before** you uninstall.
 > - **ABI:** arm64-v8a is the only supported ABI
 >   (`abiFilters 'arm64-v8a'` in `build.gradle`).
 > - **Compatibility:** targets Android 15 (API 35); Xiaomi HyperOS 3
@@ -171,12 +175,17 @@ Regalia/
 │   │   └── README.license      # Per-file license classification for this directory
 │   ├── AndroidManifest.xml
 │   ├── README.license          # Per-file license classification for src/main/
-│   └── jniLibs/arm64-v8a/      # (build-time) EXACTLY THREE native libraries:
+│   └── jniLibs/arm64-v8a/      # (build-time) the source tree carries ONLY:
                                 #   libstockfish.so    — Stockfish 19 engine binary (~100 MB,
                                 #                      fetched separately; see BUILDING.md)
-                                #   libengine_bridge.so — the NDK-built JNI shim from
-                                #                      engine_jni.cpp (chmod only)
-                                #   libc++_shared.so  — NDK C++ runtime
+                                # The APK's native payload is EXACTLY THREE libraries:
+                                #   libstockfish.so     — the engine above (the only one
+                                #                      present in the source tree)
+                                #   libengine_bridge.so — NDK-built JNI shim from
+                                #                      engine_jni.cpp (chmod only) — a BUILD
+                                #                      OUTPUT, never committed
+                                #   libc++_shared.so   — NDK C++ runtime — a BUILD
+                                #                      OUTPUT, never committed
                                 #   NOT in the source tarball: the engine is downloaded
                                 #   separately so the backup stays small and does not
                                 #   redistribute the ~100 MB binary.
@@ -351,7 +360,7 @@ The v1.2.4 line ships in two rounds. **Round-83** was the version-bump +
 documentation-sync release on top of v1.2.3 round-82 (VERSION_PATCH 3→4,
 VERSION_BUILD 123→124; versionCode = max(124, 10204) = 10204; app-side
 changes limited to version strings, engine/permissions/gameplay unchanged).
-**Round-84** (current) is the **R77/UP0 residual-defect fix round**: the
+**Round-84** is the **R77/UP0 residual-defect fix round**: the
 stale-bestmove request-identity invalidation (BUG-01/P0), executeMove
 turn/legality/promotion validation (BUG-02), heartbeat busy-guard (BUG-03),
 UTF-8 byte-accurate stats payload budget with a Java failure receipt
@@ -374,6 +383,36 @@ build output (PERF-03). chess.html rebuilt deterministically
 with the existing release certificate (v1+v2+v3). The v1.2.4 manual set,
 NOTICE AtomicFileStore listing and license ledgers from round-83 carry
 over unchanged.
+
+**Round-85** (PR #64 review) closed the remaining CodeRabbit/SonarCloud
+findings of the round-84 batch (the stale-eval `_evalLoading` latch, the
+MultiPV display waste, the eval-trend refresh, the stats-page import
+generation guard, and the round-85 verifier split).
+
+**Round-86** (current delivery before round-87) is the **FIDE draw-claim +
+PGN-variation round**: the 50-move rule and threefold repetition became
+*claimable* draws with a modal prompt (the clock is frozen and the AI is
+held while the player decides; the back gesture always means "continue"),
+the dead-position test moved ahead of the move counters, the live clock
+reaches the engine, the statistics page flattens nested RAVs into parallel
+ones (PGN §8.2.5), the variation de-duplication collapsed onto one key
+(the final RAV text) at the output boundary, the PGN cache gained a real
+LRU on an independent access-time map, the SAF import line cap rose to
+200,000, and the `verifier/` harness was wired into CI for the first time
+(`unzip-folder-optimized.yml` → `verifier_gate`).
+
+**Round-87** (current) is the **review-response round** on top of round-86:
+the draw-claim state moved to module scope (the bare read in
+`_applyGameOver` threw `ReferenceError` and broke the board render), the
+clock is genuinely frozen while the prompt is open, declining the claim
+resumes the AI turn, the statistics-page tokenizer learned `;` comments and
+`!?` annotations, same-anchor RAVs no longer swallow a main-line comment,
+the PGN import caps are shared by every importer, the engine settings
+report a failed persistence, the storage runtime permission is no longer
+requested, the CI gate runs on the *candidate* tree (the checkout plus the
+uploaded zip) and the `gradlew` index mode is fixed before the commit, and
+the raw-LZMA archive scan no longer rejects a legal member without an
+end-of-stream marker.
 
 **v1.2.3** (versionCode 10203)
 

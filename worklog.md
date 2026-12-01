@@ -890,8 +890,9 @@ git 基线 5d7fb4b + round-83 导入提交 e9b1d60）。round-83 是版本号/�
 ## 三、许可归档重建（`LICENSE&NOTICE.zip`）
 
 - 归档内的 `NOTICE`（10,230 B）比仓库根目录 `NOTICE`（10,679 B）少一条 `AtomicFileStore.java` 归属段落——该段落是 v1.2.3 round-77 加入的，而归档停留在更早的手工版本，导致**归档少声明了一个源码包实际携带的文件**。这不是文案差异，是分发完整性问题。
-- 从根目录许可集重建归档：9 个成员、顺序、时间戳（2026-11-24 00:41:28）、除 `NOTICE` 外每个成员的 deflate 流逐字节不变，**原始通用标志位（0x0806 / 0x0800）逐字节还原**——唯一载荷差异就是 `NOTICE` 成员本身。
-- 新值：56,193 B / SHA-256 `e2ad32ab22e590ba582d288d5b39851cfd5e9f3f7af96d551fb93e26caa4cd1b`。**归档本身仍是权威**，v13 `EXPECTED_LICENSE_SHA256` 常量跟随当前字节（旧值 `88b9bc20…` / `f5dc2788…` / `d4bd3cd4…` 注释留痕），不回退归档。v6/v7 source-gate 与 v8/v9/v10 source_archive 的 56,011 B 常量同步为 56,193 B（字节同一性检查不变）。
+- 从根目录许可集重建归档：9 个成员、顺序、时间戳（2026-11-24 00:41:28）、除 `NOTICE` 外每个成员的 deflate 流逐字节不变——唯一载荷差异就是 `NOTICE` 成员本身。
+- round-86 重建件值（历史留痕）：56,193 B / SHA-256 `e2ad32ab22e590ba582d288d5b39851cfd5e9f3f7af96d551fb93e26caa4cd1b`。
+- **当前归档（round-87 起）：56,536 B / SHA-256 `6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1`**（维护者人工更新版；9 个成员实测通用标志位全为 `0x0800`）。**归档本身仍是权威**，v13 `EXPECTED_LICENSE_SHA256` 常量跟随当前字节（旧值 `e2ad32ab…` / `88b9bc20…` / `f5dc2788…` / `d4bd3cd4…` 注释留痕），**不回退、不重打包归档**。v6/v7 source-gate 与 v8/v9/v10 source_archive 的尺寸常量同步为 56,536 B（字节同一性检查不变）；v11 刻意不加历史尺寸锁。
 
 ## 四、文档同步
 
@@ -911,3 +912,102 @@ git 基线 5d7fb4b + round-83 导入提交 e9b1d60）。round-83 是版本号/�
 - **v3 曾在门禁里翻红 1 项（V3-40）并已修复**：本轮把 round-86 段落插在 `BUILDING.md` 顶部，使文中首个 SHA-256 变成 bundle 摘要，破坏了「首个摘要=引擎身份」的既有约定；按原文档惯例把引擎段前置后恢复 **51/51**（未削弱任何断言）。
 - 交付：`Regalia-v1.2.4-round86-release.apk` ＋ `Regalia-v1.2.4-round86-source.zip`（无引擎文件，前缀 `Regalia-v1.2.4-round86/`）。**口令与 keystore 不入任何交付物。**
 - 不变约束：versionCode 10204 / versionName "1.2.4" 不变；引擎身份 100,695,968 B / `ffd8fc20…cf1daf8` 不变；原生库集合恰好三项；未升级依赖 / SDK / NDK / AGP / ABI；八项权限不变；未执行任何远端写操作（push / merge / 发布均需用户明确确认）。
+
+# Regalia v1.2.4 — round-87 工作日志（2026-11-30 UTC+8）
+
+- 计划来源：用户提供的《round87 实施计划 · 修订版 R2》（`Regalia-round87-实施计划-修订版R2.md`）。本轮按 R2 的段划分（T-00…T-46）逐条实施。
+- 基线实测：`origin/upload` = `4ada306a99b662669f273ded21322269489281ad`；`origin/main` = `a3446eab…`；`git merge-base origin/main origin/upload` = **`5d7fb4b667e320b71976ce49cefa1047af440d14`**——R2 §0.1 的「diverged / merge-base 5d7fb4b6」与本地实测一致，本地工作树与 `origin/upload` **逐文件一致**（唯一差异是许可归档，见下）。
+- 许可归档：`origin/upload` 的 `LICENSE&NOTICE.zip` = **56,536 B / SHA-256 `6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1`**（维护者人工更新版；实测 9 个成员通用标志位全为 `0x0800`）。本地树里的 round-86 重建件（56,193 B / `e2ad32ab…`）**降为历史留痕**：归档本身仍是权威，v13 `EXPECTED_LICENSE_SHA256` 跟随当前字节，v11 刻意不加历史尺寸锁，归档**不回退、不重打包**。
+
+## 一、段 0（归档门禁适配）T-00 —— 完成
+
+- v13 `EXPECTED_LICENSE_SHA256` → `6deebe3a…`；旧值 `e2ad32ab…` / `88b9bc20…` / `f5dc2788…` / `d4bd3cd4…` 注释留痕。
+- v6/v7 source-gate 与 v8/v9/v10 source_archive 的尺寸常量 56,011 → 56,193 → **56,536**（字节同一性检查不变）。
+- 订正了 round-86 文档里「原始通用标志位 0x0806/0x0800 逐字节还原」的失实句——那只描述了当时被取代的重建件。
+
+## 二、段 1（合并前置解阻）
+
+| T | 处置 |
+|---|---|
+| **T-31** | **完成**：`verifier_gate` 现在先构建**候选树**（checkout ⊕ upload.zip），电池跑在**该树**上，并以 artifact 交给 `unzip_and_commit`；后者不再自行解压，artifact 缺失即 fail-closed。改动前门禁验的是一棵**从不包含上传内容**的树——带未批准改动的上传能通过结构预检而**从未面对 source gate**。 |
+| **T-32** | **完成**：`git update-index --chmod=+x gradlew` 移到 `git commit` **之前**。索引被提交冻结，原顺序（先 commit 后 chmod）让提交树里 gradlew 仍是 100644，v11 集成测试据此建 worktree 后门禁变红；`BUILDING.md` 的本地复现配方犯的是同一个错，一并修正。 |
+| **T-33** | **部分完成**：`ALLOWED_PROTECTED_PATHS` 改为**规范化后缀匹配**（原先按原名精确比对，带前缀的成员名会被误判）；`BUILDING.md` 的 100755 虚假声明与 chmod 时序已订正，并写明 zip 通道**结构上无法**携带可执行位（issue 65）。**未完成**：gradlew 的 index 模式必须由**本地 git 操作直推**（不能进 zip 通道）——这属于远端写操作，未执行。`submit-gradle` 失败的归因仍为 **blocked**（沙盒无该 check 的运行记录）。 |
+| **T-34** | **完成**：release-helper 补 `fixes`/`fixed`/`docs`/`added` 等**派生词形**（词边界匹配下它们不再被词干覆盖），边界检查保留；负空间实测 `prefix`/`fixture` 不进 Bug Fixes。 |
+| **T-35** | **完成**：N-1 人工编辑保护改为**内容摘要**比对——正文内嵌生成内容的 SHA-256，下次运行重算并只在其**未被人工改动**时重生成。round-86 的「以 marker 开头即视为 ours」在人工编辑后仍会被覆盖。实测 6/6（含平台裁剪、v1 旧正文升级、人工编辑被识别）。 |
+| **T-45** | **完成**：工作流新增 `pull_request` 触发，PR 上会出现 `verifier_gate` 检查；`unzip_and_commit` 限定 `if: github.event_name == 'push'`（PR 上不推分支）。 |
+| **T-30 / T-42 / T-43 / T-44** | **未执行**：rebase/merge 到 main、改 PR 标题与描述、关联 issue 65 都是**远端写操作**，按交付纪律须先取得用户明确确认。 |
+
+## 三、段 2（bug 修复）
+
+| T | 处置 |
+|---|---|
+| **T-01** | **完成（Critical，已实测复现）**：`showDrawClaimPrompt` 等三个状态变量原先声明在 `_renderReviewMode()` **函数体内**，模块级绑定从未存在——`_applyGameOver('claim_50move')` 的裸读会抛 `ReferenceError: showDrawClaimPrompt is not defined`（**实测复现**），棋盘渲染因此崩。已上移到模块级 UI 状态区；护栏 `verifier/v13/draw-claim-scope-test.js` 10/10，负空间（把声明放回函数内）确认会变红。 |
+| **T-02** | **完成**：`_tickGameClock()` 入口加弹窗闸——暂停标记只阻止了 resume 时的整段扣减，tick 本身仍在跑，弹窗期间棋钟照扣、旗fall甚至可能在弹窗后触发。 |
+| **T-03** | **完成**：`_declineDrawClaim()` 按「非终局/非复盘/轮到 AI」重新调度 `doAIMove()`；接受路径不调度。 |
+| **T-04** | **完成**：`_resetGameUIState()` 清理 `_drawClaimDeclinedHash` 与三个弹窗状态，并在本方冻结过棋钟时先恢复。 |
+| **T-05** | **完成**：`_gsKey`（两处）纳入 `halfMoveClock` 与重复计数——`computeHash()` 不含计数器，缓存的状态因此跨过 50 步/三次重复的临界点而不刷新，弹窗迟一手甚至不出现。 |
+| **T-06** | **完成**：分词器加 `;` → 行尾 comment token（此前 `;` 之后的整行被当作走法序列，注释里的 `Nf6` 会变成幻影走法）；重建时保留行尾边界。 |
+| **T-07** | **完成**：`move` token 保留 `!?` 后缀；单独的 `!`/`?` 记为 annotation token，**不计为额外走法**。 |
+| **T-08** | **完成**：每个顶层 RAV 保留自己的区间并按 `startOffset` 升序替换，同锚点之间夹着的主线 `{注释}`不再被吞。 |
+| **T-09** | **完成**：建树时记录父帧与嵌套标志，「是否嵌套」「是否顶层」两处 O(n²) 两两扫描改为 O(1)。 |
+| **T-10 / T-11** | **完成**：`FileIoHelper` 成为 PGN 导入上限的**唯一来源**（200,000 行 / 10M 字符），`StatsActivity` 仍在用 5,000；截断不再往棋谱正文追加警告（改为标志随载荷传到页面并弹提示）；补 `pgn_truncated_notice` 中英条目（此前该键在任何 i18n 表里都不存在，toast 只能落回英文原文）。 |
+| **T-12** | **完成**：`_flattenNestedRavToParallel` 拆为 `_pgnTokenizeBody` / `_pgnBuildRavTree` / `_pgnRavTextOf` 三个单责函数；`_renderPlayerBar` 的重复模板字面量抽为 `_clockSpanHtml()`。拆分中暴露并修掉一个**作用域事故**：重构后 `n`（body 长度）随分词器移出函数作用域，rebuild 循环抛 `ReferenceError` 并被 `catch(e){return text;}` 吞掉——展平静默失效、原始文本原样返回。该 catch 现改为**在控制台出声**。 |
+| **T-13** | **完成**：变例身份抽为 `_variationKey()`，写入前与输出边界**共用同一把键**（round-86 的 `group|san` 把 'pgn' 来源与引擎来源的同一路线当成两条）。 |
+| **T-14** | **完成（3 条）**：复盘派发块补 `else` 清位（`_evalLoading` 卡住会同时禁用心跳，引擎永远无法重启）；新增 `_reviewEvalPending` 区分「已派发的搜索」与「请求了但从未派发」，后者不再阻塞重启；`ChessWebViewClient` 在 Activity 正在结束/销毁时不再初始化引擎；fallback 屏停引擎后置空引用（终态显式化）。 |
+| **T-28 / T-29** | **完成**：`EngineConfigHelper` 的 10 个字段写入器 `void`→`boolean`，16 个调用点经 `persistField()` 汇总，失败弹 toast 并新增 i18n `engine_config_save_failed`；`FileIoHelper` 删除 13 处 `READ_EXTERNAL_STORAGE`（该权限对话框异步且**应用没有结果处理器**，用户只能反复重试却永远等不到授权），读不到的路径改为回退 SAF。 |
+
+## 四、段 3（健壮性 / 功能完善）
+
+* **T-15…T-19（LRU 四条）**：删除**成功或已确认不存在**才清访问时间（此前失败删除也清，幸存条目丢失 LRU 位置）；改名时访问时间随条目迁移（PARTIAL 也迁）；复用「无 PGN 的旧名称」前先清理孤儿 tags，清理不了则**拒绝复用**，覆盖已存在棋谱时保留其标签；LRU 淘汰成功删除后同步清 `at_<名称>`。
+* **T-20**：SAF 导出槽位按 requestCode 绑定内容与类型（第二次导出不再覆盖第一次的待写内容）；`StatsActivity` 的后台读取**单活 + 可取消**（新导入中断旧读取，受限读取在中断点立即停止）。
+* **T-23**：隐私口径 7 处——证书固定的**生效范围（API 24+）与到期日（2028-12-31）**、FEN 含两个走子计数器、以及「完全离线」改为「核心功能可离线」。
+* **T-37**：`archive_scan.py`（v11/v13）的终止校验**按压缩方法分流**——raw LZMA1 的 EOS 标记是**可选**的，合法成员此前被误拒；截断成员仍由长度比对判红。护栏 7/7，负空间（退回 round-86 行为）实测变红。
+* **T-38**：`build.gradle` 的回退版本告警改用 `computedVersionName`（原先硬编码 `1.2.4`，版本一升就说谎），并区分「文件缺失」与「键缺失」（后者点名缺失的键）。诊断块内的文案被 v11/v13 门禁的 `effective_gradle_script` **归一化**——诊断性输出不是构建配置。
+
+## 五、段 4（质量网 / 性能）
+
+* **T-27（三个护栏）**：**完成**并接入 CI 电池——`perft-test.js`（23 项：5 个标准局面 × 3 层 + 1 个 Chess960 起始局面 + 4 项状态完整性）、`rav-flatten-diff.js`（9 项，含「去掉 `;` 分支 → 注释变幻影走法」的负空间）、`rav-dedup-test.js`（11 项，含「键忽略着法号 → 两条不同线被合并」的负空间）。
+* **T-26**：完成（见 T-12）。
+* **T-39**：**部分完成**——SonarCloud 的 30 条带定位项已随本轮代码整改逐条落到对应任务（6 条 failure 中的 4 条即 IN-05/T-01 同源，另 2 条复杂度债由 T-12 处理）；**18 条无 annotation 的 issue 仍缺逐条 rule ID**（`sonarcloud.io/api/issues/*` 被 `policy_default_denied` 403 拒绝），故**不写「Sonar 已清零」**，也**未使用 NOSONAR**。本轮新增 5 个护栏脚本，使覆盖率工具链具备可机读产物，但覆盖率上报工具按 R2 顺延至 round-88（T-40）。
+
+## 六、段 5（文档 / 台账）
+
+* **T-21**：README 四条——卸载步骤**限定为签名不兼容**且前置备份说明（卸载会删掉本地对局/PGN 缓存/设置）、三库清单标为 **APK 内容**（源码树只有 `libstockfish.so`）、「当前交付」改 round-87、jniLibs 树只留 `libstockfish.so`。
+* **T-36**：台账七条——review-3 引脚 `46397ee1…`、`stats.html` 标 **GPL v3**、历史字节数核对且不覆盖历史、NOTICE 写「漏列」而非「兜底覆盖」、`BUILDING.md` 的 100755 虚假声明与 chmod 时序、v13 门禁反向注释。
+* **T-41**：**完成**——新建 `verifier/runs/round86-delivery-report.md`（round-86 交付指纹、两个 diff 口径的澄清、恢复指南并入该文件第 2–4 节）。
+* **T-46**：**完成**——184/19,614 是 merge-base 三点口径、88/2,069 是 main 两点口径，写入交付报告与本日志，避免后续复核再误判。
+* **T-22**：**未完成（受输入限制）**——33 条手册批注的**逐条对照表在 R1 中**，本轮只拿到 R2，R1 未随附，因此无法逐条核对并同步；本轮只完成了可验证的部分（更新日志倒序、round-86/87 条目、示意图与源码的机械化核对）。**不伪造「33 条已逐条核对」**。
+
+## 七、沙盒实测（本轮）
+
+| 项 | 结果 |
+|---|---|
+| v13 source-gate | **38/38** |
+| v11 source-gate | **27/27** |
+| v13 / v11 integration | **19/19 + 19/19** |
+| v1 / v2 / v3 | **44/44 / 27/27 / 51/51** |
+| v13 eval-persistence | **19/19** |
+| 新护栏 | draw-claim-scope **10/10**、archive-scan-lzma **7/7**、rav-flatten-diff **9/9**、rav-dedup **11/11**、perft **23/23** |
+| v13 syntax-checks / source-checks | 通过（js 10 + 内联 1 + py 12）/ **24/24** |
+| Java 全量编译 | 20 个源文件 `javac`（android.jar + 生成类桩）**exit 0** |
+| chess.html | 25,235 LF 行 / 1,553,063 B / `4e4ae17b…`，两次构建逐字节一致 |
+| YAML | 两个 workflow `yaml.safe_load` 通过 |
+| release-helper T-34/T-35 逻辑 | 13/13（Node 实跑，含负空间） |
+
+**门禁自身的两处连带修正**：v11/v13 的 `allowed_java`/`allowed_exact` 增补
+`EngineConfigHelper.java`；v11/v13 的 `effective_gradle_script` 把
+**回退版本告警块**归一化（诊断性输出不是构建配置——依赖、插件、SDK/NDK 行仍逐行受护）。
+
+## 八、未完成 / 受限（如实记录）
+
+1. **gradlew 的 index 100755** 必须由**本地 git 操作直推**（zip 通道结构上无法携带，issue 65）——远端写操作，未执行。
+2. **T-30 / T-42 / T-43 / T-44** 均为远端或 PR 元数据写操作——按纪律须先取得用户明确确认。
+3. **Sonar 18 条 rule ID** 仍未取到（403），不写「已清零」。
+4. **手册 33 条**逐条对照表在 R1，未随附，无法逐条核对。
+5. **APK 未重建**：本轮是源码/门禁整改轮，未改版本、引擎与依赖；APK 的重建与六连验按 R2 §6 留在段 5 之后执行。
+6. **提交/推送未执行**：本轮交付为补丁包，覆盖后由使用者决定落库时机。
+
+## 九、交付
+
+- `Regalia-v1.2.4-round87-patch.zip`——按**仓库根目录结构**组织，解压即覆盖。
+- 不变约束：versionCode 10204 / versionName "1.2.4"；引擎 100,695,968 B / `ffd8fc20…cf1daf8`；原生库集合三项；八项权限未变；归档 56,536 B / `6deebe3a…`；口令与 keystore 不入任何交付物。

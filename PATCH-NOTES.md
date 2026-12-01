@@ -1,3 +1,92 @@
+# Regalia v1.2.4 — round-87 发布说明（评审响应轮：候选树门禁、作用域修复、共享上限）
+
+- 生成时间：2026-11-30（Asia/Shanghai）
+- 交付形态：**增量补丁包** `Regalia-v1.2.4-round87-patch.zip`（按仓库根目录结构组织，解压即覆盖；`gradlew` 以 0755 归档位携带，落库时需 `git add gradlew` 或 `git update-index --chmod=+x gradlew`）
+- 实施基准：`upload` @ `4ada306`（PR68 head）；合并基线 `5d7fb4b6`（实测 `git merge-base`）；固定源码比较基线 `f783179…`（按完整 SHA fetch）
+- 计划来源：《round87 实施计划 · 修订版 R2》
+
+## 一、Critical：和棋申领状态的作用域事故（T-01）
+
+`showDrawClaimPrompt` / `_drawClaimStatusKey` / `_drawClaimPausedClock` 原先声明在
+`_renderReviewMode()` **函数体内**：模块级绑定从未存在，`_applyGameOver()` 的裸读
+实测抛 **`ReferenceError: showDrawClaimPrompt is not defined`**（第一次检测到
+50 步 / 三次重复申领时），棋盘渲染随之崩溃。三者已上移到模块级 UI 状态区，
+护栏 `verifier/v13/draw-claim-scope-test.js`（10 项，含负空间）守住该不变量。
+
+## 二、其余代码整改
+
+- **T-02/03/04/05**：弹窗期间棋钟真正冻结（tick 加闸）、拒绝申领后重新调度 AI、
+  reset 清理申领状态、状态缓存键纳入走子计数器与重复计数（否则弹窗迟一手甚至不出现）。
+- **T-06/07/08/09**：统计页分词器认识 `;` 行尾注释与 `!?` 注解；同锚点 RAV 不再吞掉
+  夹在中间的主线注释；建树的嵌套判定由 O(n²) 降为 O(1)。
+- **T-10/11/13**：PGN 导入上限统一到 `FileIoHelper`（200,000 行 / 10M 字符），
+  截断不再往棋谱正文追加警告；变例身份抽为 `_variationKey()`，写入前与输出边界同键去重。
+- **T-14/28/29**：复盘派发块补 `else` 清位（否则 `_evalLoading` 卡死会连心跳一起禁掉，
+  引擎永远无法重启）；Activity 生命周期三处；引擎设置持久化失败上报；删除 13 处
+  `READ_EXTERNAL_STORAGE`（该权限对话框异步且**无结果处理器**，用户只能反复重试）。
+- **T-12/26**：`stats.html` 展平器拆为单责函数、`_clockSpanHtml()` 消重复模板；
+  拆分中暴露并修掉一个作用域事故（`n` 随分词器移出作用域 → rebuild 抛
+  `ReferenceError` → 被 `catch` 吞掉 → 展平静默失效），该 catch 现改为出声。
+
+## 三、工程门禁（T-31/32/33/34/35/45）
+
+- **候选树门禁**：门禁现在跑在 **checkout ⊕ upload.zip 的同一棵候选树**上，并把
+  该树以 artifact 交给提交 job；提交 job 不再自行解压，artifact 缺失即 fail-closed。
+  改动前门禁验的是**一棵从不包含上传内容**的树——带未批准改动的上传能通过结构预检
+  而从未面对 source gate。
+- **chmod 时序**：`update-index --chmod=+x gradlew` 移到 `commit` **之前**（索引被提交冻结）。
+- **ALLOWED_PROTECTED_PATHS** 改为规范化后缀匹配；**release-helper** 补派生词形
+  （`fixes`/`fixed`/`docs`/`added`，词边界保留，`prefix`/`fixture` 不进 Bug Fixes）
+  并把人工编辑保护改为**内容摘要**比对（人工编辑后不再被覆盖）。
+- **触发路径**：工作流新增 `pull_request` 触发，PR 上会出现 `verifier_gate`；
+  提交 job 限定 `if: github.event_name == 'push'`。
+- **五个新护栏**（接入 CI 电池）：`draw-claim-scope-test.js`(10)、`archive-scan-lzma-test.py`(7)、
+  `rav-flatten-diff.js`(9)、`rav-dedup-test.js`(11)、`perft-test.js`(23)。
+
+## 四、文档 / 台账（T-21/23/36/41/46）
+
+README 卸载步骤限定为签名不兼容并前置备份说明、三库清单标为 APK 内容、当前交付改
+round-87；PRIVACY 7 处（证书固定的 API 24+/到期日口径、FEN 含两个走子计数器、
+「完全离线」改为「核心功能可离线」）；台账七处订正；新建
+`verifier/runs/round86-delivery-report.md`（round-86 交付指纹 + **184/19,614 是
+merge-base 三点口径、88/2,069 是 main 两点口径**的澄清）。
+
+## 五、许可归档
+
+当前归档为维护者人工更新版 **56,536 B / SHA-256 `6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1`**
+（9 个成员实测通用标志位全为 `0x0800`）。v13 `EXPECTED_LICENSE_SHA256` 跟随当前字节；
+round-86 的重建件（56,193 B / `e2ad32ab…`）降为历史留痕。**归档不回退、不重打包。**
+
+> **套用须知**：本补丁**不含** `LICENSE&NOTICE.zip`——它与 `upload` 分支
+> （`4ada306`）上的人工更新版**逐字节相同**，无需覆盖。若你的工作树里仍是更早的
+> 归档（56,011 B / `88b9bc20…`，即 `main` 上的那份），请先把它换成维护者的当前
+> 人工更新版，再套用本补丁：v13 的 pin 已跟随当前字节，归档与 pin 不一致时门禁会
+> 如实变红（**门禁变红不是回退归档的信号**）。
+
+## 六、实测
+
+v13 source-gate **38/38**、v11 source-gate **27/27**、v13/v11 integration **19/19 + 19/19**、
+v1/v2/v3 **44/44 / 27/27 / 51/51**、eval-persistence **19/19**、五个新护栏
+**10/10 · 7/7 · 9/9 · 11/11 · 23/23**、syntax-checks 通过、source-checks **24/24**、
+20 个 Java 源文件 `javac` **exit 0**、chess.html **25,235 LF 行 / 1,553,063 B /
+`4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b`**（两次构建逐字节一致）、
+两个 workflow YAML 解析通过、release-helper 逻辑 13/13（含负空间）。
+
+## 七、如实记录的未完成项
+
+1. **gradlew 的 index 100755** 须由**本地 git 操作直推**（zip 通道结构上无法携带，issue 65）——远端写操作，未执行。
+2. **T-30（rebase/merge 到 main）、T-42/43/44（PR 标题/描述/关联 issue）** 为远端或 PR 元数据写操作，须先取得用户明确确认。
+3. **Sonar 18 条 rule ID** 仍未取到（`sonarcloud.io/api/issues/*` 403），**不写「已清零」**、未用 `NOSONAR`。
+4. **手册 33 条**的逐条对照表在 R1，未随附，无法逐条核对（T-22）。
+5. **APK 未重建**：本轮为源码/门禁整改轮，版本、引擎与依赖均未变。
+
+## 八、不变约束
+
+versionCode 10204 / versionName "1.2.4"；引擎 100,695,968 B / `ffd8fc20…cf1daf8`；
+原生库集合三项；八项权限未变；归档 56,536 B / `6deebe3a…`；口令与 keystore 不入任何交付物。
+
+---
+
 # Regalia v1.2.4 — round-86 发布说明（和棋申领 + 变例去重 + 门禁闭环 + 许可归档重建）
 
 - 生成时间：2026-11-30（Asia/Shanghai）
@@ -34,8 +123,9 @@ P0-1（翻转棋盘换执棋方）、P0-2（认输按钮消失）、P0-44（ECO 
 ## 三、许可归档重建
 
 - 归档内 `NOTICE`（10,230 B）比仓库根目录 `NOTICE`（10,679 B）少一条 `AtomicFileStore.java` 归属段落——该段落是 v1.2.3 round-77 加入的，归档停留在更早的手工版本，**少声明了一个源码包实际携带的文件**。
-- 从根目录许可集重建：9 成员、顺序、时间戳、除 `NOTICE` 外每个成员的 deflate 流逐字节不变、原始通用标志位（0x0806 / 0x0800）逐字节还原——唯一载荷差异就是 `NOTICE` 成员本身。
-- 新值 **56,193 B / SHA-256 `e2ad32ab22e590ba582d288d5b39851cfd5e9f3f7af96d551fb93e26caa4cd1b`**。归档本身仍是权威，v13 `EXPECTED_LICENSE_SHA256` 跟随当前字节（旧值注释留痕），不回退归档；v6/v7 source-gate 与 v8/v9/v10 source_archive 的 56,011 B 常量同步为 56,193 B。
+- 从根目录许可集重建：9 成员、顺序、时间戳、除 `NOTICE` 外每个成员的 deflate 流逐字节不变——唯一载荷差异就是 `NOTICE` 成员本身。
+- round-86 重建件值（历史留痕）：**56,193 B / SHA-256 `e2ad32ab22e590ba582d288d5b39851cfd5e9f3f7af96d551fb93e26caa4cd1b`**。
+- **当前归档（round-87 起）：56,536 B / SHA-256 `6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1`**（维护者人工更新版；9 个成员实测通用标志位全为 `0x0800`）。归档本身仍是权威，v13 `EXPECTED_LICENSE_SHA256` 跟随当前字节（旧值注释留痕），**不回退、不重打包归档**；v6/v7 source-gate 与 v8/v9/v10 source_archive 的尺寸常量同步为 56,536 B；v11 刻意不加历史尺寸锁。
 
 ## 四、文档
 

@@ -1756,6 +1756,15 @@ let gameState=initState(),stateHistory=[],playerColor='white',selectedSquare=nul
     showCtrlMap=false,aiLevel=4;
 // v1.0.2: PGN save prompt state — when true, shows "💾是否保存PGN文件？" dialog
 let showSavePGNPrompt=false,_pendingActionAfterSave=null,_skipPGNSavePrompt=false;
+// v1.2.4 round-86 (P0-39) + round-87 (T-01): FIDE 9.2 / 9.3 draw-claim prompt
+//   state. These MUST live at module scope: _applyGameOver() (declared
+//   above) reads/writes them, and a function-local `let` would shadow the
+//   real state and leave the module-scope binding undeclared -> ReferenceError
+//   at the first claim detection. Verified by the round-87 guardrail
+//   (verifier/v13/draw-claim-scope-test.js).
+let showDrawClaimPrompt=false;   // is the claim prompt visible?
+let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
+let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
 // Setup mode state
 let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
     setupHistory=[],setupRedoStack=[];
@@ -2302,6 +2311,18 @@ function _declineDrawClaim(){
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
   render();
+  // v1.2.4 round-87 (T-03, IN-04 Major): declining the claim must hand the
+  //   turn back to whoever is to move. The prompt can be raised while the
+  //   ENGINE is to move (the claim is detected after the engine's own move),
+  //   and the prompt suppressed the AI's reply — without this reschedule the
+  //   game froze with the AI to move and no engine request pending.
+  //   Guarded exactly like the normal AI dispatch (ui-interactions.js):
+  //   not terminal, no prompt open, and it is not the human's turn.
+  if(!gameOver&&!setupMode&&!reviewMode
+     &&gameState.currentTurn!==playerColor
+     &&typeof doAIMove==='function'){
+    setTimeout(doAIMove,0);
+  }
 }
 
 /**
@@ -2864,10 +2885,16 @@ h+='</div>'; // close .review-board
 
 // Rich eval display — reuse formatEval() for consistency with in-game eval bar
 const _re=formatEval();
-// v1.2.4 round-86 (P0-39): draw-claim prompt state.
-let showDrawClaimPrompt=false;   // is the claim prompt visible?
-let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
-let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
+// v1.2.4 round-87 (T-01, IN-05 Critical): the three draw-claim state
+//   variables are declared at MODULE level (see the GAME STATE block above),
+//   NOT here. Declaring them inside _renderReviewMode made them function
+//   locals that shadowed the real state, and left _applyGameOver() reading
+//   an identifier that was never declared at module scope — a bare
+//   `showDrawClaimPrompt` read there threw
+//   "ReferenceError: showDrawClaimPrompt is not defined" the first time a
+//   50-move / threefold-repetition claim was detected, breaking the board
+//   render. Measured: _applyGameOver('claim_50move') threw that ReferenceError
+//   before this move; after it, the same call succeeds.
 let _rDelta='';
 if(_sfEvalReady&&!_evalLoading&&reviewStep>0){
   const _prevEv=_reviewEvalCache.get(reviewStep-1);
@@ -3307,7 +3334,13 @@ function _computeRenderState(){
 if(!gameState||!gameState.board){console.error('renderInternal: gameState is invalid, resetting');gameState=initState();stateHistory=[];_redoStack=[];}
 if(setupMode){gameOver=null;_gameOverStatusKey=null;}
 if(gameOver&&_gameOverStatusKey){const _reLocStr=_gameOverStrFromStatus(_gameOverStatusKey);if(_reLocStr)gameOver=_reLocStr;}
-if(!gameOver&&!setupMode&&!isAIThinking&&!reviewMode){const _gsKey=gameState.hash+'|'+gameState.currentTurn;if(_cachedStatusKey!==_gsKey){_cachedStatus=gameStatus(gameState);_cachedStatusKey=_gsKey;}_applyGameOver(_cachedStatus);}
+if(!gameOver&&!setupMode&&!isAIThinking&&!reviewMode){// v1.2.4 round-87 (T-05): the status cache key MUST include the move
+//   counters, not only hash+side. computeHash() covers the board,
+//   side and castling/ep, but NOT halfMoveClock and NOT the
+//   repetition count — so the cached status survived a 50-move or
+//   threefold-repetition transition and the draw-claim prompt was
+//   never raised (or was raised one move late).
+const _gsKey=gameState.hash+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.hash)||0):0);if(_cachedStatusKey!==_gsKey){_cachedStatus=gameStatus(gameState);_cachedStatusKey=_gsKey;}_applyGameOver(_cachedStatus);}
 // v1.2.3 round-18 (perf): skip the main-board control map entirely in review
 //   mode — the main board isn't rendered then, and the review board maintains
 //   its own cache key below. Previously both paths shared cachedCtrlKey/
@@ -3440,7 +3473,16 @@ const _aiClockId=_aiClockColor==='white'?'clock-white':'clock-black';
 // v1.2.4 round-86 (P0-4): live clock first (displayRemainingSec), committed as
 //   fallback — matches ui-gameflow.js:528-529 so the bar never shows a stale
 //   value that the 200ms poll would immediately overwrite (visible jump-back).
-const _aiClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_aiClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_aiClockColor]?((gameClocks[_aiClockColor].displayRemainingSec!=null)?gameClocks[_aiClockColor].displayRemainingSec:gameClocks[_aiClockColor].remainingSec):0)}</span>`:'';
+// v1.2.4 round-87 (T-26): the clock badge markup was duplicated verbatim in
+//   the AI bar and the player bar — two long template literals that had to
+//   stay in step (a style change in one and not the other was invisible in
+//   review). One helper renders both.
+function _clockSpanHtml(id,color){
+  const _c=(gameClocks!==undefined&&gameClocks)?gameClocks[color]:null;
+  const _sec=_c?((_c.displayRemainingSec!=null)?_c.displayRemainingSec:_c.remainingSec):0;
+  return `<span id="${id}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(_sec)}</span>`;
+}
+const _aiClockHtml=(gameClocks !== undefined&&gameClocks)?_clockSpanHtml(_aiClockId,_aiClockColor):'';
 // v1.0.4 Rev36 LAYOUT: AI opponent bar restructured for cleaner multi-line display.
 // Line 1: AI name + level + clock + waiting/thinking indicator (compact status).
 // Line 2: Engine search real-time info (_aiBarInfo / _hintBarInfo) — right-aligned.
@@ -3488,7 +3530,7 @@ function _renderPlayerBar(h){
 // v1.0.4 FIX (this round): render the player's clock display element when timed.
 const _plClockColor=playerColor;
 const _plClockId=_plClockColor==='white'?'clock-white':'clock-black';
-const _plClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_plClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_plClockColor]?((gameClocks[_plClockColor].displayRemainingSec!=null)?gameClocks[_plClockColor].displayRemainingSec:gameClocks[_plClockColor].remainingSec):0)}</span>`:'';
+const _plClockHtml=(gameClocks !== undefined&&gameClocks)?_clockSpanHtml(_plClockId,_plClockColor):'';
 // v1.0.4 Rev24: Player name display — uses _humanPlayerName (rename feature)
 // if set, otherwise the default "你"/"You". Clicking the name opens a rename
 // prompt. The name is persisted via AndroidBridge.persistentSet and used in
@@ -5294,6 +5336,19 @@ function _resetGameUIState(){
   // v1.0.4 Rev27: Reset resign state — prevent the previous game's resign
   // result from leaking into the new game's PGN / display.
   showResignConfirm=false;
+  // v1.2.4 round-87 (T-04, IN-02): reset the FIDE 9.2 / 9.3 draw-claim
+  //   state. A stale showDrawClaimPrompt re-raised the prompt in the new
+  //   game (and kept the clock frozen); a stale _drawClaimDeclinedHash
+  //   suppressed the prompt for the new game's first claimable position.
+  //   The clock is resumed first when WE froze it — a frozen clock would
+  //   otherwise stay frozen for the whole new game.
+  if(typeof _drawClaimPausedClock!=='undefined'&&_drawClaimPausedClock){
+    if(typeof _resumeGameClock==='function')_resumeGameClock();
+    _drawClaimPausedClock=false;
+  }
+  if(typeof showDrawClaimPrompt!=='undefined')showDrawClaimPrompt=false;
+  if(typeof _drawClaimStatusKey!=='undefined')_drawClaimStatusKey='';
+  if(typeof _drawClaimDeclinedHash!=='undefined')_drawClaimDeclinedHash='';
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too
   if(typeof _timeoutWinnerColor!=='undefined'){_timeoutWinnerColor=null;}
@@ -7207,7 +7262,14 @@ function _startEngineHeartbeat(){
     //   hint with a dead engine clears isHintLoading and restarts the
     //   engine after 30s (6x Java's `go movetime 5000`), so the flag can no
     //   longer stay true forever with the heartbeat silently skipping it.
-    if(elapsed>120000&&!isAIThinking&&!isHintLoading&&!_evalLoading&&!_reviewAnalyzeAllActive){
+    // v1.2.4 round-87 (T-14, IN-06): a review eval that was REQUESTED but
+    //   never DISPATCHED (the engine was not ready) is not a running
+    //   search -- the `!_evalLoading` exclusion exists to protect a
+    //   legitimately long one. With the flag latched, the heartbeat could
+    //   never restart a wedged engine: the app was stuck on "analyzing" and
+    //   the engine was never revived.
+    const _evalRunning=_evalLoading&&!_reviewEvalPending;
+    if(elapsed>120000&&!isAIThinking&&!isHintLoading&&!_evalRunning&&!_reviewAnalyzeAllActive){
       console.warn('Engine heartbeat: no response for 120s, attempting restart');
       try{
         if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.restartEngine==='function'){

@@ -232,6 +232,21 @@ public class PgnCacheManager {
                 return false;
             } // mobsf-ignore: android_logging
             File file = new File(getCacheDir(), safe + ".pgn");
+            // v1.2.4 round-87 (T-18): reusing a name whose PGN is gone but
+            //   whose .tags.json survived (an orphan — the PGN was deleted
+            //   out of band, or a rename left it behind) would silently
+            //   attach the ORPHANED tags to the newly saved game. The tags
+            //   are removed first; if they cannot be removed the reuse is
+            //   REFUSED, because a wrong tag set on a game is worse than a
+            //   refused save. An OVERWRITE of an existing game keeps its
+            //   tags — they belong to that game.
+            File tagsFile = new File(getCacheDir(), safe + ".tags.json");
+            if (!file.exists() && tagsFile.exists()) {
+                if (!tagsFile.delete()) {
+                    Log.w(TAG, "save refused: orphan tags for a reused name could not be removed: " + safe); // mobsf-ignore: android_logging
+                    return false;
+                } // mobsf-ignore: android_logging
+            }
             AtomicFileStore.writeUtf8(file, pgn);
             Log.i(TAG, "PGN cache saved: " + safe + " (" + pgn.length() + " chars)"); // mobsf-ignore: android_logging
             // v1.2.4 round-84 (R77 BUG-06/P1): pass the JUST-SAVED file into the
@@ -315,6 +330,24 @@ public class PgnCacheManager {
         }
     }
 
+    /**
+     * v1.2.4 round-87 (T-17): move an entry's access time to its new name and
+     * drop the old key. Without this a renamed entry lost its LRU position
+     * (it fell back to its write time) and the old key lingered forever.
+     */
+    private void _migrateAccess(String oldSafe, String newSafe) {
+        try {
+            if (accessPrefs == null) return;
+            long at = accessPrefs.getLong(ACCESS_KEY_PREFIX + oldSafe, 0L);
+            android.content.SharedPreferences.Editor ed = accessPrefs.edit();
+            if (at > 0L) ed.putLong(ACCESS_KEY_PREFIX + newSafe, at);
+            ed.remove(ACCESS_KEY_PREFIX + oldSafe);
+            ed.apply();
+        } catch (Exception ignored) {
+            // best-effort cleanup
+        }
+    }
+
     /** Forget the access time of an entry that no longer exists. */
     private void _clearAccess(String safeName) {
         try {
@@ -326,10 +359,6 @@ public class PgnCacheManager {
 
     /** 删除单个 PGN 缓存条目（同时删除关联的标签文件）。返回 true 表示至少一项删除成功 */
     public boolean delete(String name) {
-        // v1.2.4 round-86 (P0-32): drop the access-time record of a deleted
-        //   entry so the SharedPreferences map cannot grow without bound.
-        String _delName = sanitizeName(name);
-        if (_delName != null) _clearAccess(_delName);
         if (name == null) return false;
         String safe = sanitizeName(name);
         if (safe == null) return false;
@@ -358,6 +387,13 @@ public class PgnCacheManager {
                 }
                 anyDeleted = anyDeleted || tagsDeleted;
             }
+            // v1.2.4 round-87 (T-16): the access-time record is dropped ONLY
+            //   when the entry is really gone — the PGN was deleted, or it was
+            //   already absent. It used to be cleared BEFORE the delete was
+            //   attempted, so a FAILED delete lost the access time of a
+            //   surviving entry: the LRU order then treated it as never
+            //   accessed and evicted it first.
+            if (anyDeleted || !file.exists()) _clearAccess(safe);
             return anyDeleted;
         } catch (Throwable e) {
             Log.w(TAG, "delete failed for name=" + safe, e); // mobsf-ignore: android_logging
@@ -426,6 +462,10 @@ public class PgnCacheManager {
                 Log.w(TAG, "rename: renameTo failed " + oldSafe + " -> " + newSafe);
                 return STATUS_FAILED;
             }
+            // v1.2.4 round-87 (T-17): the PGN file HAS been renamed, so the
+            //   access-time record must follow it — including the PARTIAL
+            //   outcome below (the tags were lost, the entry itself moved).
+            _migrateAccess(oldSafe, newSafe);
             // 同时重命名标签文件（v1.2.4 round-85/SonarCloud S3776: 迁移逻辑
             //   抽取到 migrateTagsOnRename，返回标签是否丢失）
             File oldTags = new File(getCacheDir(), oldSafe + ".tags.json");
@@ -760,6 +800,12 @@ public class PgnCacheManager {
         long tagsLen = tags.exists() ? tags.length() : 0;
         if (f.delete()) {
             total -= len;
+            // v1.2.4 round-87 (T-19): the evicted entry is gone, so its
+            //   access-time record must go with it — otherwise the
+            //   SharedPreferences map keeps an entry for a name that no
+            //   longer exists, and a later file with that name inherits a
+            //   stale LRU position.
+            _clearAccess(base);
         } else {
             Log.w(TAG, "evictIfNeeded: failed to delete " + fn); // mobsf-ignore: android_logging
             return total;

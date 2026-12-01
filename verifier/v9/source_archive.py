@@ -179,12 +179,17 @@ def verify(root: Path, archive_path: Path) -> None:
             if missing:
                 raise AssertionError(f"missing required source entries: {missing}")
             protected = archive.read(PREFIX + "LICENSE&NOTICE.zip")
-            # v1.2.4 round-86: the protected license archive advanced to 56193 B
+            # v1.2.4 round-87: the owner's manual license archive is now 56,536 B
+            #   (SHA-256 6deebe3a...; all nine members carry the 0x0800
+            #   general-purpose flag, measured on the delivered bytes). Previous
+            #   constants: 56,193 B (round-86 interim rebuild), 56,011 B (round-82
+            #   owner's manual upload). Byte-identity against the repository-root
+            #   archive remains the primary invariant.
             #   (the bundled NOTICE is now synchronized with the repository-root
             #   NOTICE, which had gained the AtomicFileStore.java attribution
             #   paragraph); the previous constant was 56011 B. Byte-identity
             #   against the repository-root archive remains the primary invariant.
-            if len(protected) != 56193 or protected != (root / "LICENSE&NOTICE.zip").read_bytes():
+            if len(protected) != 56536 or protected != (root / "LICENSE&NOTICE.zip").read_bytes():
                 raise AssertionError("protected LICENSE&NOTICE.zip changed")
             if hashlib.sha256(archive.read(PREFIX + "src/main/assets/chess.html")).hexdigest() != BUNDLE_SHA256:
                 raise AssertionError("source bundle hash mismatch")
@@ -216,7 +221,7 @@ def verify(root: Path, archive_path: Path) -> None:
                 )
         print(f"source_entries={len(names)} crc_ok=true duplicate_entries=0")
         print(f"source_uncompressed_bytes={total}")
-        print("protected_license_archive_bytes=56193 byte_identical=true")
+        print("protected_license_archive_bytes=56536 byte_identical=true")
         print("engine_hash_matches=0 keystore_hash_matches=0 elf_entries=0")
         # v1.2.3 round-79 (CodeRabbit PR#60 #7): identity of the SAME verified
         # file object — size and SHA-256 are read from the already-open fd,

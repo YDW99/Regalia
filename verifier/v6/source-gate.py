@@ -37,7 +37,7 @@ build_files = ('build.gradle', 'settings.gradle', 'gradle.properties', 'gradle/w
 check('unchanged build dependencies and configuration', all(text(rel) == head(rel) for rel in build_files))
 # v1.2.4 round-86: the protected license archive advanced to 56,193 B (the bundled NOTICE now matches the repository-root NOTICE, which had gained the AtomicFileStore.java attribution paragraph). The
 #   archive stays authoritative; the constant follows the CURRENT bytes instead of pinning a historic snapshot. Previous constant: 56,011 B.
-check('protected license archive', (ROOT / 'LICENSE&NOTICE.zip').stat().st_size == 56193)
+check('protected license archive', (ROOT / 'LICENSE&NOTICE.zip').stat().st_size == 56536)
 build = text('build.gradle')
 check('SDK/NDK contract', all(s in build for s in ('compileSdk 35', 'minSdk 23', 'targetSdk 35', 'ndkVersion "27.2.12479018"')))
 version = text('version.properties')

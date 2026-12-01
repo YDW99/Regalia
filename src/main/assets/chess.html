@@ -1509,6 +1509,10 @@ const _i18n={
 'draw_agreement':{zh:'和棋（协议）',en:'Draw by Agreement'},
 // v1.2.4 round-86 (P0-27): multi-game PGN import notice.
 'pgn_multi_game_notice':{zh:'该 PGN 含多局，仅导入第 1 局',en:'This PGN contains multiple games — only the first was imported'},
+// v1.2.4 round-87 (T-11): SafPickerHelper.java asks for this key, but it was
+//   in NO i18n table -- the toast fell back to a raw English literal even in
+//   the Chinese UI.
+'pgn_truncated_notice':{zh:'PGN 文件过大，已按行数上限截断',en:'PGN file too large — truncated at the line limit'},
 // v1.0.4 Rev35: seldepth label for AI opponent bar (选深 / SelDepth).
 // The eval bar keeps the abbreviated "SD" for compactness.
 'seldepth_label':{zh:'选深',en:'SelDepth'},
@@ -1522,6 +1526,10 @@ const _i18n={
 'level_7':{zh:'SL档',en:'SL'},
 'level_8':{zh:'⚙️ 手动设置',en:'⚙️ Custom'},
 'engine_config':{zh:'引擎配置',en:'Engine Config'},
+// v1.2.4 round-87 (T-28): the engine settings could be rejected by the
+//   persistence layer and the user was told NOTHING -- the old value simply
+//   reappeared on the next launch.
+'engine_config_save_failed':{zh:'引擎设置保存失败',en:'Failed to save engine settings'},
 'threads':{zh:'线程数',en:'Threads'},
 'auto_config':{zh:'默认配置',en:'Default Config'},
 'pgn_copied':{zh:'PGN已复制到剪贴板',en:'PGN copied to clipboard'},
@@ -7029,6 +7037,13 @@ if (typeof window !== 'undefined') {
 
 // Stockfish evaluation state (declared first to avoid TDZ issues)
 let _sfEval=0,_sfEvalReady=false,_evalLoading=false;
+// v1.2.4 round-87 (T-14, IN-06): a review eval that was REQUESTED but never
+//   DISPATCHED (the engine/bridge was not ready) is not a running search.
+//   The 120s engine heartbeat excludes `!_evalLoading` so that a legitimately
+//   long search is not killed -- but a request that was never sent is not
+//   legitimate, and with the flag latched the heartbeat could never restart
+//   a wedged engine. This flag separates the two states.
+let _reviewEvalPending=false;
 // v1.2.4 round-85 review-2 (SonarCloud S2703+S3504, PR #64): _engineReady is
 //   read AND assigned from every module (game-logic.js, ui-interactions.js,
 //   ui.js) — a top-level `let` binding IS shared across the concatenated
@@ -9135,23 +9150,39 @@ function _formatVariation(variation, moveNum, isAfterWhiteMove, state){
  * @returns {Array<{san:string, src:Object}>} first occurrence kept, duplicates
  *   dropped.
  */
+// v1.2.4 round-87 (T-13): the IDENTITY of a variation line is its final RAV
+//   TEXT. `group` is a provenance marker, not part of the identity: a route
+//   imported as 'pgn' and the same route derived by the engine as 'multipv'
+//   denote the SAME alternative line.
+//   The key computation lives in ONE helper so that the write boundary (the
+//   producers) and the output boundary (_normalizedVariations) agree --
+//   round-86 de-duplicated only at the output boundary, so a producer still
+//   stored both copies and the duplicate survived until serialization.
+//   The prefix rule is unchanged: null check, NOT `||` -- a legitimate 0 must
+//   not fall back to vmn.
+const _VARIATION_SKIP_GROUPS=new Set(['analysis','ponder']);
+
+function _variationKey(v, vmnFallback, fiwFallback){
+  if(!v||!v.san)return '';
+  const vmn=(v.varMoveNum!=null)?v.varMoveNum:vmnFallback;
+  const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:fiwFallback;
+  const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
+  const rav=prefix+_formatSANAsRAV(v.san,vmn,fiw);
+  if(!rav)return '';
+  return rav.replace(/\s+/g,' ').trim();
+}
+
 function _normalizedVariations(mrOrVars, ctx){
   const vars=Array.isArray(mrOrVars)?mrOrVars:((mrOrVars&&mrOrVars.variations)||[]);
   const out=[],seen=new Set();
   const vmnFallback=ctx.vmnFallback, fiwFallback=ctx.fiwFallback;
   for(const v of vars){
     if(!v||!v.san)continue;
-    if(v.group==='analysis'||v.group==='ponder')continue;
-    const vmn=(v.varMoveNum!=null)?v.varMoveNum:vmnFallback;
-    const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:fiwFallback;
-    // Prefix rule identical to the export path: null check, NOT `||` -- a
-    // legitimate 0 must not fall back to vmn.
-    const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
-    const rav=prefix+_formatSANAsRAV(v.san,vmn,fiw);
+    if(_VARIATION_SKIP_GROUPS.has(v.group))continue;
+    const rav=_variationKey(v,vmnFallback,fiwFallback);
     if(!rav)continue;
-    const key=rav.replace(/\s+/g,' ').trim();
-    if(seen.has(key))continue;
-    seen.add(key);
+    if(seen.has(rav))continue;
+    seen.add(rav);
     out.push({san:rav,src:v});
   }
   return out;
@@ -9722,7 +9753,8 @@ function onEngineRestarting(){
   if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-restarting');
   if(isAIThinking){isAIThinking=false;_aiBarInfo='';}
   if(isHintLoading){isHintLoading=false;_hintBarInfo='';}
-  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;}
+  // v1.2.4 round-87 (T-14, IN-06): the pending marker dies with the engine.
+  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;_reviewEvalPending=false;}
   // v1.2.3 round-58b: the in-flight manual eval is dead with the old engine —
   //   disarm its watchdog so it can neither fire a spurious reset nor poison
   //   the in-flight dedup signal while the restart is in flight.
@@ -9781,7 +9813,7 @@ function onEngineReady(){
   // _evalLoading stuck=true would prevent re-requesting eval.
   if(isAIThinking){isAIThinking=false;_aiBarInfo='';}
   if(isHintLoading){isHintLoading=false;_hintBarInfo='';}
-  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;}
+  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;_reviewEvalPending=false;}
   // v1.2.3 round-58b: disarm the manual-eval watchdog on engine-ready too —
   //   the resume path below re-requests the eval through the normal dispatch
   //   pipeline, which arms a FRESH watchdog; a stale one must not linger.
@@ -11589,12 +11621,25 @@ function _checkPVDivergenceSANs(){
           // be attached multiple times if multiple pending PVs diverged at
           // the same move with the same SAN remainder — causing duplicate
           // 🌿 line entries.
+          // v1.2.4 round-87 (T-13, W3): de-duplicate by the SAME key the
+          //   output boundary uses (the final RAV text), not by the raw SAN.
+          //   A line imported as 'pgn' and the same line derived by the
+          //   engine as 'multipv' are the same line and must not both be
+          //   stored -- round-86 only removed the duplicate at serialization,
+          //   so the copy was still carried in the move record.
+          const isWhite=(divergeIdx%2===0);
+          // Fallbacks for entries that carry no explicit move number: the
+          // divergence move's own number and side. Declared BEFORE the
+          // de-duplication loop below — a `const` used before its
+          // declaration is a temporal-dead-zone ReferenceError.
+          const moveNumFallback=Math.floor(divergeIdx/2)+((typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1);
+          const isWhiteFallback=isWhite;
+          const newKey=_variationKey({san:remainingSAN},moveNumFallback,isWhiteFallback);
           let alreadyExists=false;
           for(const ex of targetMr.variations){
-            if(ex.san===remainingSAN){alreadyExists=true;break;}
+            if(_variationKey(ex,moveNumFallback,isWhiteFallback)===newKey){alreadyExists=true;break;}
           }
           if(!alreadyExists){
-            const isWhite=(divergeIdx%2===0);
             // v1.2.3 round-18 (bug fix): apply _importedStartMoveNum offset
             //   (same as round-13 fix in tablebase.js) so MultiPV variations
             //   on FEN-started games display the correct move number.
@@ -11818,9 +11863,12 @@ function _attachDivergentPV(divergeAtIdx,pvRemainder,pending){
   //   'multipv' denote the SAME alternative line and must not both be
   //   emitted. The authoritative de-duplication is at the output boundary
   //   (_normalizedVariations); this producer-side guard is an optimisation.
+  // v1.2.4 round-87 (T-13, W3): same key as the output boundary -- see the
+  //   MultiPV divergence producer above.
+  const newKey=_variationKey(varEntry,varEntry.varMoveNum,varEntry.firstMoveIsWhite);
   let exists=false;
   for(const v of mr.variations){
-    if(v.san===varEntry.san){exists=true;break;}
+    if(_variationKey(v,varEntry.varMoveNum,varEntry.firstMoveIsWhite)===newKey){exists=true;break;}
   }
   if(!exists){
     mr.variations.push(varEntry);
@@ -12095,6 +12143,10 @@ function requestEngineEval(){
        &&reviewStates&&reviewStep>=0&&reviewStep<reviewStates.length
        &&_reviewEvalCache.get(reviewStep)==null){
       _sfEvalReady=false;_evalLoading=true;
+      // v1.2.4 round-87 (T-14, IN-06): mark the request as PENDING (not
+      //   dispatched) so the heartbeat is still allowed to restart a wedged
+      //   engine -- see the flag's declaration.
+      _reviewEvalPending=true;
       _updateAllEvalDisplays();
     }
     return;
@@ -12217,6 +12269,9 @@ function requestEngineEval(){
         _reviewEvalDebounceTimer=null;
         if(!reviewMode||reviewStep!==_reviewEvalRequestedStep)return; // stale
         _evalLoading=true;
+        // v1.2.4 round-87 (T-14, IN-06): the request is dispatched now, so it
+        //   is a RUNNING search and must keep blocking the heartbeat.
+        _reviewEvalPending=false;
         _updateAllEvalDisplays();
         try{
           if(typeof AndroidBridge.engineEvalDeep==='function'){AndroidBridge.engineEvalDeep(fen);}
@@ -12239,6 +12294,16 @@ function requestEngineEval(){
         //   every onEngineProgress tick) and auto-retrying on true silence.
         _armEvalSafetyTimer(true);
       },300);
+    }else{
+      // v1.2.4 round-87 (T-14, IN-06): the dispatch was SKIPPED (the bridge
+      //   says the engine is not ready), yet _resetEvalState() had already
+      //   latched _evalLoading=true. The flag then never cleared: the eval
+      //   bar showed "analyzing" forever AND the 120s engine heartbeat (the
+      //   condition includes `&&!_evalLoading`) was disabled -- so a wedged
+      //   engine could never be restarted. This mirrors the normal-mode
+      //   branch below (round-86 P0-25); the ready path is unchanged.
+      _evalLoading=false;_sfEvalReady=false;_reviewEvalPending=false;
+      _updateAllEvalDisplays();
     }
   }else{
     // v1.0.6: Sanitize the FEN before sending to the engine.
@@ -14405,21 +14470,34 @@ function importPGN(pgnText){
   }
   // Clean up _relocated flags (not needed for display)
   // v1.0.2: Also deduplicate variations — remove identical SAN content
-  for(const mr of moveRecords){
-    if(mr?.variations){
-      const seen=new Set();
-      const deduped=[];
-      for(const v of mr.variations){
-        if(v._relocated)delete v._relocated;
-        // v1.0.2: Deduplicate by group+san combination
-        const key=(v.group||'')+'|'+(v.san||'');
-        if(seen.has(key))continue; // Skip duplicate
-        seen.add(key);
-        deduped.push(v);
-      }
-      mr.variations=deduped.length>0?deduped:undefined;
+  // v1.2.4 round-87 (T-13, W3): the key is the FINAL RAV TEXT, the same key
+  //   the output boundary uses (_variationKey in ai-bridge.js). The round-86
+  //   key was `group|san`, which treated a 'pgn'-sourced and an engine-derived
+  //   copy of the same line as two different lines and kept both in the move
+  //   record; the duplicate was only dropped later, at serialization.
+  //   The fallbacks must be the ones the output boundary will use, so they
+  //   are derived from the record index exactly like ai-bridge.js does
+  //   (_pgnMvStartOffset + floor(i/2), and the side of move i).
+  const _dedupMvOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1;
+  moveRecords.forEach(function(mr,idx){
+    if(!mr||!mr.variations)return;
+    const seen=new Set();
+    const deduped=[];
+    const vmnFallback=_dedupMvOffset+Math.floor(idx/2);
+    const fiwFallback=(idx%2===1);          // color!=='white' -> black
+    const keyOf=(v)=>(typeof _variationKey==='function')
+      ?_variationKey(v,vmnFallback,fiwFallback)
+      :((v.group||'')+'|'+(v.san||''));
+    for(const v of mr.variations){
+      if(v._relocated)delete v._relocated;
+      const key=keyOf(v);
+      if(!key)continue;
+      if(seen.has(key))continue; // Skip duplicate
+      seen.add(key);
+      deduped.push(v);
     }
-  }
+    mr.variations=deduped.length>0?deduped:undefined;
+  });
   
   // Check for game over
   const st=gameStatus(gameState);
@@ -15503,6 +15581,13 @@ function initGameClocks(){
 function _tickGameClock(){
   if(!gameClocks||gameClockExpired)return;
   if(gameOver||setupMode||reviewMode)return;
+  // v1.2.4 round-87 (T-02, IN-03 Major): the FIDE 9.2 / 9.3 draw-claim
+  //   prompt freezes the game while the player decides. _pauseGameClock()
+  //   only records the pause marker and rebases on resume — the tick itself
+  //   kept running, so the clock of the side to move was still being
+  //   deducted and could even fall (flag fall) behind the open prompt.
+  //   Gating the tick here makes the prompt window a true freeze.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
   const color=gameState.currentTurn;
   const clock=gameClocks[color];
   if(!clock)return;
@@ -16198,7 +16283,8 @@ setTimeout(()=>{
 try{
 if(gameState.hash!==_hashAtSched)return; // stale — abort
 const gsr=!setupMode&&gameStatus(gameState);
-const _gsKey=gameState.hash+'|'+gameState.currentTurn;_cachedStatus=gsr;_cachedStatusKey=_gsKey;
+// v1.2.4 round-87 (T-05): include the move counters — see ui.js.
+const _gsKey=gameState.hash+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.hash)||0):0);_cachedStatus=gsr;_cachedStatusKey=_gsKey;
 if(gsr&&!gameOver){
 gameOverSoundPlayed=false;_applyGameOver(gsr);
 requestAnimationFrame(()=>{updateAfterMove();});
@@ -19567,6 +19653,15 @@ let gameState=initState(),stateHistory=[],playerColor='white',selectedSquare=nul
     showCtrlMap=false,aiLevel=4;
 // v1.0.2: PGN save prompt state — when true, shows "💾是否保存PGN文件？" dialog
 let showSavePGNPrompt=false,_pendingActionAfterSave=null,_skipPGNSavePrompt=false;
+// v1.2.4 round-86 (P0-39) + round-87 (T-01): FIDE 9.2 / 9.3 draw-claim prompt
+//   state. These MUST live at module scope: _applyGameOver() (declared
+//   above) reads/writes them, and a function-local `let` would shadow the
+//   real state and leave the module-scope binding undeclared -> ReferenceError
+//   at the first claim detection. Verified by the round-87 guardrail
+//   (verifier/v13/draw-claim-scope-test.js).
+let showDrawClaimPrompt=false;   // is the claim prompt visible?
+let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
+let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
 // Setup mode state
 let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
     setupHistory=[],setupRedoStack=[];
@@ -20113,6 +20208,18 @@ function _declineDrawClaim(){
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
   render();
+  // v1.2.4 round-87 (T-03, IN-04 Major): declining the claim must hand the
+  //   turn back to whoever is to move. The prompt can be raised while the
+  //   ENGINE is to move (the claim is detected after the engine's own move),
+  //   and the prompt suppressed the AI's reply — without this reschedule the
+  //   game froze with the AI to move and no engine request pending.
+  //   Guarded exactly like the normal AI dispatch (ui-interactions.js):
+  //   not terminal, no prompt open, and it is not the human's turn.
+  if(!gameOver&&!setupMode&&!reviewMode
+     &&gameState.currentTurn!==playerColor
+     &&typeof doAIMove==='function'){
+    setTimeout(doAIMove,0);
+  }
 }
 
 /**
@@ -20675,10 +20782,16 @@ h+='</div>'; // close .review-board
 
 // Rich eval display — reuse formatEval() for consistency with in-game eval bar
 const _re=formatEval();
-// v1.2.4 round-86 (P0-39): draw-claim prompt state.
-let showDrawClaimPrompt=false;   // is the claim prompt visible?
-let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
-let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
+// v1.2.4 round-87 (T-01, IN-05 Critical): the three draw-claim state
+//   variables are declared at MODULE level (see the GAME STATE block above),
+//   NOT here. Declaring them inside _renderReviewMode made them function
+//   locals that shadowed the real state, and left _applyGameOver() reading
+//   an identifier that was never declared at module scope — a bare
+//   `showDrawClaimPrompt` read there threw
+//   "ReferenceError: showDrawClaimPrompt is not defined" the first time a
+//   50-move / threefold-repetition claim was detected, breaking the board
+//   render. Measured: _applyGameOver('claim_50move') threw that ReferenceError
+//   before this move; after it, the same call succeeds.
 let _rDelta='';
 if(_sfEvalReady&&!_evalLoading&&reviewStep>0){
   const _prevEv=_reviewEvalCache.get(reviewStep-1);
@@ -21118,7 +21231,13 @@ function _computeRenderState(){
 if(!gameState||!gameState.board){console.error('renderInternal: gameState is invalid, resetting');gameState=initState();stateHistory=[];_redoStack=[];}
 if(setupMode){gameOver=null;_gameOverStatusKey=null;}
 if(gameOver&&_gameOverStatusKey){const _reLocStr=_gameOverStrFromStatus(_gameOverStatusKey);if(_reLocStr)gameOver=_reLocStr;}
-if(!gameOver&&!setupMode&&!isAIThinking&&!reviewMode){const _gsKey=gameState.hash+'|'+gameState.currentTurn;if(_cachedStatusKey!==_gsKey){_cachedStatus=gameStatus(gameState);_cachedStatusKey=_gsKey;}_applyGameOver(_cachedStatus);}
+if(!gameOver&&!setupMode&&!isAIThinking&&!reviewMode){// v1.2.4 round-87 (T-05): the status cache key MUST include the move
+//   counters, not only hash+side. computeHash() covers the board,
+//   side and castling/ep, but NOT halfMoveClock and NOT the
+//   repetition count — so the cached status survived a 50-move or
+//   threefold-repetition transition and the draw-claim prompt was
+//   never raised (or was raised one move late).
+const _gsKey=gameState.hash+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.hash)||0):0);if(_cachedStatusKey!==_gsKey){_cachedStatus=gameStatus(gameState);_cachedStatusKey=_gsKey;}_applyGameOver(_cachedStatus);}
 // v1.2.3 round-18 (perf): skip the main-board control map entirely in review
 //   mode — the main board isn't rendered then, and the review board maintains
 //   its own cache key below. Previously both paths shared cachedCtrlKey/
@@ -21251,7 +21370,16 @@ const _aiClockId=_aiClockColor==='white'?'clock-white':'clock-black';
 // v1.2.4 round-86 (P0-4): live clock first (displayRemainingSec), committed as
 //   fallback — matches ui-gameflow.js:528-529 so the bar never shows a stale
 //   value that the 200ms poll would immediately overwrite (visible jump-back).
-const _aiClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_aiClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_aiClockColor]?((gameClocks[_aiClockColor].displayRemainingSec!=null)?gameClocks[_aiClockColor].displayRemainingSec:gameClocks[_aiClockColor].remainingSec):0)}</span>`:'';
+// v1.2.4 round-87 (T-26): the clock badge markup was duplicated verbatim in
+//   the AI bar and the player bar — two long template literals that had to
+//   stay in step (a style change in one and not the other was invisible in
+//   review). One helper renders both.
+function _clockSpanHtml(id,color){
+  const _c=(gameClocks!==undefined&&gameClocks)?gameClocks[color]:null;
+  const _sec=_c?((_c.displayRemainingSec!=null)?_c.displayRemainingSec:_c.remainingSec):0;
+  return `<span id="${id}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(_sec)}</span>`;
+}
+const _aiClockHtml=(gameClocks !== undefined&&gameClocks)?_clockSpanHtml(_aiClockId,_aiClockColor):'';
 // v1.0.4 Rev36 LAYOUT: AI opponent bar restructured for cleaner multi-line display.
 // Line 1: AI name + level + clock + waiting/thinking indicator (compact status).
 // Line 2: Engine search real-time info (_aiBarInfo / _hintBarInfo) — right-aligned.
@@ -21299,7 +21427,7 @@ function _renderPlayerBar(h){
 // v1.0.4 FIX (this round): render the player's clock display element when timed.
 const _plClockColor=playerColor;
 const _plClockId=_plClockColor==='white'?'clock-white':'clock-black';
-const _plClockHtml=(gameClocks !== undefined&&gameClocks)?`<span id="${_plClockId}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(gameClocks[_plClockColor]?((gameClocks[_plClockColor].displayRemainingSec!=null)?gameClocks[_plClockColor].displayRemainingSec:gameClocks[_plClockColor].remainingSec):0)}</span>`:'';
+const _plClockHtml=(gameClocks !== undefined&&gameClocks)?_clockSpanHtml(_plClockId,_plClockColor):'';
 // v1.0.4 Rev24: Player name display — uses _humanPlayerName (rename feature)
 // if set, otherwise the default "你"/"You". Clicking the name opens a rename
 // prompt. The name is persisted via AndroidBridge.persistentSet and used in
@@ -23105,6 +23233,19 @@ function _resetGameUIState(){
   // v1.0.4 Rev27: Reset resign state — prevent the previous game's resign
   // result from leaking into the new game's PGN / display.
   showResignConfirm=false;
+  // v1.2.4 round-87 (T-04, IN-02): reset the FIDE 9.2 / 9.3 draw-claim
+  //   state. A stale showDrawClaimPrompt re-raised the prompt in the new
+  //   game (and kept the clock frozen); a stale _drawClaimDeclinedHash
+  //   suppressed the prompt for the new game's first claimable position.
+  //   The clock is resumed first when WE froze it — a frozen clock would
+  //   otherwise stay frozen for the whole new game.
+  if(typeof _drawClaimPausedClock!=='undefined'&&_drawClaimPausedClock){
+    if(typeof _resumeGameClock==='function')_resumeGameClock();
+    _drawClaimPausedClock=false;
+  }
+  if(typeof showDrawClaimPrompt!=='undefined')showDrawClaimPrompt=false;
+  if(typeof _drawClaimStatusKey!=='undefined')_drawClaimStatusKey='';
+  if(typeof _drawClaimDeclinedHash!=='undefined')_drawClaimDeclinedHash='';
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too
   if(typeof _timeoutWinnerColor!=='undefined'){_timeoutWinnerColor=null;}
@@ -25018,7 +25159,14 @@ function _startEngineHeartbeat(){
     //   hint with a dead engine clears isHintLoading and restarts the
     //   engine after 30s (6x Java's `go movetime 5000`), so the flag can no
     //   longer stay true forever with the heartbeat silently skipping it.
-    if(elapsed>120000&&!isAIThinking&&!isHintLoading&&!_evalLoading&&!_reviewAnalyzeAllActive){
+    // v1.2.4 round-87 (T-14, IN-06): a review eval that was REQUESTED but
+    //   never DISPATCHED (the engine was not ready) is not a running
+    //   search -- the `!_evalLoading` exclusion exists to protect a
+    //   legitimately long one. With the flag latched, the heartbeat could
+    //   never restart a wedged engine: the app was stuck on "analyzing" and
+    //   the engine was never revived.
+    const _evalRunning=_evalLoading&&!_reviewEvalPending;
+    if(elapsed>120000&&!isAIThinking&&!isHintLoading&&!_evalRunning&&!_reviewAnalyzeAllActive){
       console.warn('Engine heartbeat: no response for 120s, attempting restart');
       try{
         if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.restartEngine==='function'){

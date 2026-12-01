@@ -115,16 +115,86 @@ public class EngineConfigHelper {
         int getEngineElo();
 
         // ----- 字段写入器（更新字段 + 持久化，不发送 UCI 命令） -----
-        void setThreadsField(int v);
-        void setHashField(int v);
-        void setMoveOverheadField(int v);
-        void setMultiPVField(int v);
-        void setPonderField(boolean v);
-        void setShowWDLField(boolean v);
-        void setSkillLevelField(int v);
-        void setLimitEloField(boolean v);
-        void setEloField(int v);
-        void setAutoConfigField(boolean v);
+        // v1.2.4 round-87 (T-28): the field writers now REPORT whether the
+        //   value was accepted for persistence. They used to return void, so a
+        //   failed write was indistinguishable from a successful one and the
+        //   user was told nothing. `true` means "accepted for persistence"
+        //   (the SharedPreferences apply() is asynchronous, so a later disk
+        //   failure is not observable here) -- `false` means the write was
+        //   rejected outright.
+        boolean setThreadsField(int v);
+        // v1.2.4 round-87 (T-28): the field writers now REPORT whether the
+        //   value was accepted for persistence. They used to return void, so a
+        //   failed write was indistinguishable from a successful one and the
+        //   user was told nothing. `true` means "accepted for persistence"
+        //   (the SharedPreferences apply() is asynchronous, so a later disk
+        //   failure is not observable here) -- `false` means the write was
+        //   rejected outright.
+        boolean setHashField(int v);
+        // v1.2.4 round-87 (T-28): the field writers now REPORT whether the
+        //   value was accepted for persistence. They used to return void, so a
+        //   failed write was indistinguishable from a successful one and the
+        //   user was told nothing. `true` means "accepted for persistence"
+        //   (the SharedPreferences apply() is asynchronous, so a later disk
+        //   failure is not observable here) -- `false` means the write was
+        //   rejected outright.
+        boolean setMoveOverheadField(int v);
+        // v1.2.4 round-87 (T-28): the field writers now REPORT whether the
+        //   value was accepted for persistence. They used to return void, so a
+        //   failed write was indistinguishable from a successful one and the
+        //   user was told nothing. `true` means "accepted for persistence"
+        //   (the SharedPreferences apply() is asynchronous, so a later disk
+        //   failure is not observable here) -- `false` means the write was
+        //   rejected outright.
+        boolean setMultiPVField(int v);
+        // v1.2.4 round-87 (T-28): the field writers now REPORT whether the
+        //   value was accepted for persistence. They used to return void, so a
+        //   failed write was indistinguishable from a successful one and the
+        //   user was told nothing. `true` means "accepted for persistence"
+        //   (the SharedPreferences apply() is asynchronous, so a later disk
+        //   failure is not observable here) -- `false` means the write was
+        //   rejected outright.
+        boolean setPonderField(boolean v);
+        // v1.2.4 round-87 (T-28): the field writers now REPORT whether the
+        //   value was accepted for persistence. They used to return void, so a
+        //   failed write was indistinguishable from a successful one and the
+        //   user was told nothing. `true` means "accepted for persistence"
+        //   (the SharedPreferences apply() is asynchronous, so a later disk
+        //   failure is not observable here) -- `false` means the write was
+        //   rejected outright.
+        boolean setShowWDLField(boolean v);
+        // v1.2.4 round-87 (T-28): the field writers now REPORT whether the
+        //   value was accepted for persistence. They used to return void, so a
+        //   failed write was indistinguishable from a successful one and the
+        //   user was told nothing. `true` means "accepted for persistence"
+        //   (the SharedPreferences apply() is asynchronous, so a later disk
+        //   failure is not observable here) -- `false` means the write was
+        //   rejected outright.
+        boolean setSkillLevelField(int v);
+        // v1.2.4 round-87 (T-28): the field writers now REPORT whether the
+        //   value was accepted for persistence. They used to return void, so a
+        //   failed write was indistinguishable from a successful one and the
+        //   user was told nothing. `true` means "accepted for persistence"
+        //   (the SharedPreferences apply() is asynchronous, so a later disk
+        //   failure is not observable here) -- `false` means the write was
+        //   rejected outright.
+        boolean setLimitEloField(boolean v);
+        // v1.2.4 round-87 (T-28): the field writers now REPORT whether the
+        //   value was accepted for persistence. They used to return void, so a
+        //   failed write was indistinguishable from a successful one and the
+        //   user was told nothing. `true` means "accepted for persistence"
+        //   (the SharedPreferences apply() is asynchronous, so a later disk
+        //   failure is not observable here) -- `false` means the write was
+        //   rejected outright.
+        boolean setEloField(int v);
+        // v1.2.4 round-87 (T-28): the field writers now REPORT whether the
+        //   value was accepted for persistence. They used to return void, so a
+        //   failed write was indistinguishable from a successful one and the
+        //   user was told nothing. `true` means "accepted for persistence"
+        //   (the SharedPreferences apply() is asynchronous, so a later disk
+        //   failure is not observable here) -- `false` means the write was
+        //   rejected outright.
+        boolean setAutoConfigField(boolean v);
 
         // ----- 引擎操作 -----
         boolean engineSupportsOption(String name);
@@ -146,11 +216,28 @@ public class EngineConfigHelper {
     // ===================== AUTO / MANUAL CONFIG =====================
 
     /**
+     * v1.2.4 round-87 (T-28): report a failed persistence to the user.
+     * The field writers return whether the value was accepted; when they did
+     * not, the setting would silently not stick, so the user is told through
+     * the existing toast path instead of finding the old value on the next
+     * launch.
+     */
+    private boolean persistField(boolean accepted, String field) {
+        if (accepted) return true;
+        Log.w(TAG, "engine setting not persisted: " + field); // mobsf-ignore: android_logging
+        callbacks.postJsCallback(
+            "if(typeof showToast==='function'){showToast("
+            + "typeof T==='function'?T('engine_config_save_failed')"
+            + ":'Failed to save engine settings');}");
+        return false;
+    }
+
+    /**
      * Enable or disable auto-config. When enabled and engine is ready, triggers
      * hardware detection to set optimal Threads/Hash values.
      */
     public void setAutoConfig(boolean enabled) {
-        callbacks.setAutoConfigField(enabled);
+        persistField(callbacks.setAutoConfigField(enabled), "autoConfig");
         Log.i(TAG, "Auto config " + (enabled ? "enabled" : "disabled"));
         if (enabled && callbacks.isEngineReady()) {
             // v1.2.3 round-44 (C8): run hardware detection asynchronously.
@@ -239,8 +326,8 @@ public class EngineConfigHelper {
             if (callbacks.isEngineReady()) {
                 callbacks.sendSetOptionAndWait("Threads", String.valueOf(optimalThreads));
                 callbacks.sendSetOptionAndWait("Hash", String.valueOf(optimalHashMB));
-                callbacks.setThreadsField(optimalThreads);
-                callbacks.setHashField((int) optimalHashMB);
+                persistField(callbacks.setThreadsField(optimalThreads), "threads");
+                persistField(callbacks.setHashField((int) optimalHashMB), "hash");
                 callbacks.notifyEngineInfo();
             }
         } catch (Throwable e) {
@@ -448,7 +535,7 @@ public class EngineConfigHelper {
             Log.w(TAG, "setEngineThreads: " + threads + " exceeds 2x CPU cores (" + threadsCap + "), capping"); // mobsf-ignore: android_logging
             threads = threadsCap;
         } // mobsf-ignore: android_logging
-        callbacks.setThreadsField(threads);
+        persistField(callbacks.setThreadsField(threads), "threads");
         if (callbacks.isAutoConfigEnabled()) {
             Log.w(TAG, "setEngineThreads ignored - autoConfig is enabled");
             return;
@@ -474,7 +561,7 @@ public class EngineConfigHelper {
             Log.w(TAG, "setEngineHash: " + hashMB + "MB exceeds 50% of heap (" + hashCap + "MB), capping"); // mobsf-ignore: android_logging
             hashMB = (int) hashCap;
         } // mobsf-ignore: android_logging
-        callbacks.setHashField(hashMB);
+        persistField(callbacks.setHashField(hashMB), "hash");
         if (callbacks.isAutoConfigEnabled()) {
             Log.w(TAG, "setEngineHash ignored - autoConfig is enabled");
             return;
@@ -494,7 +581,7 @@ public class EngineConfigHelper {
     public void setEngineMoveOverhead(int ms) {
         if (ms < 0) ms = 0;
         if (ms > 1000) ms = 1000;
-        callbacks.setMoveOverheadField(ms);
+        persistField(callbacks.setMoveOverheadField(ms), "moveOverhead");
         if (callbacks.isEngineReady()) {
             callbacks.sendSetOptionAndWait("Move Overhead", String.valueOf(ms));
         }
@@ -510,7 +597,7 @@ public class EngineConfigHelper {
     public void setEngineMultiPV(int multiPV) {
         if (multiPV < 1) multiPV = 1;
         if (multiPV > 8) multiPV = 8;
-        callbacks.setMultiPVField(multiPV);
+        persistField(callbacks.setMultiPVField(multiPV), "multiPV");
         if (callbacks.isEngineReady()) {
             callbacks.sendSetOptionAndWait("MultiPV", String.valueOf(multiPV));
         }
@@ -518,7 +605,7 @@ public class EngineConfigHelper {
 
     /** Set engine Ponder flag (thinking on opponent's time). */
     public void setEnginePonder(boolean enabled) {
-        callbacks.setPonderField(enabled);
+        persistField(callbacks.setPonderField(enabled), "ponder");
         if (callbacks.isEngineReady()) {
             callbacks.sendSetOptionAndWait("Ponder", String.valueOf(enabled));
         }
@@ -526,7 +613,7 @@ public class EngineConfigHelper {
 
     /** Set engine UCI_ShowWDL flag (Win/Draw/Loss probability display). */
     public void setEngineShowWDL(boolean enabled) {
-        callbacks.setShowWDLField(enabled);
+        persistField(callbacks.setShowWDLField(enabled), "showWDL");
         if (callbacks.isEngineReady()) {
             callbacks.sendSetOptionAndWait("UCI_ShowWDL", String.valueOf(enabled));
         }
@@ -551,7 +638,7 @@ public class EngineConfigHelper {
         //   Stockfish's UCI "Skill Level" option accepts 0..20.
         if (level < 0) level = 0;
         if (level > 20) level = 20;
-        callbacks.setSkillLevelField(level);
+        persistField(callbacks.setSkillLevelField(level), "skillLevel");
         if (callbacks.isEngineReady()) {
             callbacks.sendSetOptionAndWait("Skill Level", String.valueOf(level));
         }
@@ -575,8 +662,8 @@ public class EngineConfigHelper {
     public void setEngineLimitElo(boolean enabled, int elo) {
         if (elo < 500) elo = 500;
         if (elo > 3500) elo = 3500;
-        callbacks.setLimitEloField(enabled);
-        callbacks.setEloField(elo);
+        persistField(callbacks.setLimitEloField(enabled), "limitElo");
+        persistField(callbacks.setEloField(elo), "elo");
         if (callbacks.isEngineReady()) {
             callbacks.sendSetOptionAndWait("UCI_LimitStrength", String.valueOf(enabled));
             if (enabled) {
@@ -599,7 +686,7 @@ public class EngineConfigHelper {
     public void setElo(int elo) {
         if (elo < 500) elo = 500;
         if (elo > 3500) elo = 3500;
-        callbacks.setEloField(elo);
+        persistField(callbacks.setEloField(elo), "elo");
         if (callbacks.isEngineReady() && callbacks.getEngineLimitElo()) {
             callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(elo));
         }
@@ -657,8 +744,8 @@ public class EngineConfigHelper {
             int elo = ELO_MAP[level];
             limitEloForJs = true;
             eloForJs = elo;
-            callbacks.setLimitEloField(true);
-            callbacks.setEloField(elo);
+            persistField(callbacks.setLimitEloField(true), "limitElo");
+            persistField(callbacks.setEloField(elo), "elo");
             if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                 callbacks.sendUciCommand("setoption name UCI_LimitStrength value true");
             }
@@ -668,7 +755,7 @@ public class EngineConfigHelper {
         } else {
             limitEloForJs = false;
             eloForJs = snapshotElo; // field preserved for UI display
-            callbacks.setLimitEloField(false);
+            persistField(callbacks.setLimitEloField(false), "limitElo");
             if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                 callbacks.sendUciCommand("setoption name UCI_LimitStrength value false");
             }

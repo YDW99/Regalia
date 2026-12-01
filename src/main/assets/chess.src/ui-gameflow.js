@@ -286,6 +286,13 @@ function initGameClocks(){
 function _tickGameClock(){
   if(!gameClocks||gameClockExpired)return;
   if(gameOver||setupMode||reviewMode)return;
+  // v1.2.4 round-87 (T-02, IN-03 Major): the FIDE 9.2 / 9.3 draw-claim
+  //   prompt freezes the game while the player decides. _pauseGameClock()
+  //   only records the pause marker and rebases on resume — the tick itself
+  //   kept running, so the clock of the side to move was still being
+  //   deducted and could even fall (flag fall) behind the open prompt.
+  //   Gating the tick here makes the prompt window a true freeze.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
   const color=gameState.currentTurn;
   const clock=gameClocks[color];
   if(!clock)return;

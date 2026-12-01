@@ -3,6 +3,70 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-87 build notes (2026-11-30) — review-response round: candidate-tree gate, scope fixes, shared caps
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-87 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### Engine (unchanged, build-time only)
+
+```
+Stockfish 19 arm64-universal
+  100,695,968 B
+  SHA-256 ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8
+  -> src/main/jniLibs/arm64-v8a/libstockfish.so
+```
+
+The engine binary is **not** part of the source ZIP; download it separately
+(see "Engine binary" below). The final native library set is exactly THREE:
+`libstockfish.so`, `libengine_bridge.so` (NDK build of `engine_jni.cpp`),
+`libc++_shared.so`.
+
+### Bundle
+
+```
+python3 build-chess.py        # twice -> byte-identical
+chess.html  25,235 LF lines / 1,553,063 bytes
+SHA-256     4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b
+```
+
+Previous pin (round-86): `83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67`
+(round-85 review-3 `46397ee1…`, interim round-85 `041acb74…` and round-84
+`7263c6a1…` remain documented in PATCH-NOTES.md). Both `verifier/v11/source_archive.py`
+and `verifier/v13/source_archive.py` carry the new `BUNDLE_SHA256`; the previous
+value is retained as a comment.
+
+### The CI gate now validates the CANDIDATE tree
+
+The gate used to run on the bare checkout while the upload channel extracted
+`upload.zip` in a LATER job — so an upload carrying an unapproved change
+passed the structural preflight and was committed without ever facing the
+source gate. The gate job now builds the candidate tree (the checkout plus
+the uploaded members), runs the battery **on that tree**, and hands it to the
+commit job as an artifact; the commit job no longer extracts anything and
+fails closed when the artifact is missing. The `gradlew` index mode is set
+**before** the commit (the index is frozen by the commit).
+
+### Five new guardrails
+
+| Script | Checks | What it pins |
+|---|---|---|
+| `verifier/v13/draw-claim-scope-test.js` | 10 | the draw-claim state is a module-scope binding (with a negative space that re-introduces the function-local declarations) |
+| `verifier/v13/archive-scan-lzma-test.py` | 7 | a legal raw-LZMA member without the end-of-stream marker is accepted; a truncated one is not |
+| `verifier/v13/rav-flatten-diff.js` | 9 | the statistics-page RAV flattening (nested → parallel, `;` comments, `!?` annotations, same-anchor comments) |
+| `verifier/v13/rav-dedup-test.js` | 11 | the variation identity is the final RAV content, shared by the write and the output boundary |
+| `verifier/v13/perft-test.js` | 23 | the move generator (five standard positions x 3 depths, a Chess960 start, four state-integrity checks) |
+
+### License archive
+
+The owner's manual license archive is now **56,536 B / SHA-256
+`6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1`** (all nine
+members carry the `0x0800` general-purpose flag, measured on the delivered
+bytes). The v13 `EXPECTED_LICENSE_SHA256` follows it; the archive is never
+rolled back or repacked to satisfy a gate, and v11 deliberately carries no
+historical size lock.
+
 ## v1.2.4 round-86 build notes (2026-11-30) — draw-claim UI, variation de-duplication, verifier closed into CI
 
 **Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-86 is a
@@ -40,10 +104,24 @@ carry the new `BUNDLE_SHA256`; the previous value is retained as a comment.
 
 ### `gradlew` executable bit
 
-The git index mode is restored to `100755` (`git update-index --chmod=+x gradlew`
-plus a commit). The zip archive's `0755` bit is **not** the index mode — the
-v11/v13 source gates read `git ls-files -s gradlew` and abort on `100644`.
-Restore it before running any gate.
+The git index mode must be `100755`. The v11/v13 source gates read
+`git ls-files -s gradlew` and abort on `100644`.
+
+**The zip / web-upload channel cannot carry the executable bit** (issue 65):
+an uploaded or auto-unzipped `gradlew` always lands in the index as `100644`,
+and the zip entry's `0755` bit only affects the working tree. Restoring it is
+therefore a **one-time local git operation that must be committed**:
+
+```bash
+git update-index --chmod=+x gradlew     # BEFORE the commit
+git commit -m "chore: restore gradlew executable bit"
+git ls-files -s gradlew                 # -> 100755 ...
+```
+
+**The order matters**: the index is frozen by the commit, so a `chmod` AFTER
+the commit changes only the working tree and the committed tree keeps
+`100644`. The CI gate had exactly that order and went red for it (round-87
+T-32); the local recipe below had the same mistake and is corrected with it.
 
 ### Verifier is now wired into CI
 
@@ -67,16 +145,30 @@ not share one argument:**
 Local reproduction:
 
 ```bash
+# v1.2.4 round-87 (T-33, IN-01): the baseline object is NOT an ancestor of
+# any ref, so a shallow clone does not have it — fetch it BY EXACT SHA
+# FIRST, then create the branch from the fetched object. (A dropped TLS
+# connection is a transient network fault, so the fetch is retried.)
+git fetch --no-tags origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
 git branch -f r77-base f78317919818a02c1fa169a99b85cad6ebf8a1fe
 mkdir -p /tmp/r77base && git archive r77-base | tar -x -C /tmp/r77base
 
 rm -rf /tmp/gate && mkdir -p /tmp/gate
 tar -cf - --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
-cd /tmp/gate && git init -q && git add -A   && git -c user.email=ci@local -c user.name=ci commit -qm gate   && git update-index --chmod=+x gradlew   && git remote add origin https://github.com/YDW99/Regalia.git   && git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
+cd /tmp/gate && git init -q && git add -A \
+  && git update-index --chmod=+x gradlew \
+  && git -c user.email=ci@local -c user.name=ci commit -qm gate \
+  && git remote add origin https://github.com/YDW99/Regalia.git \
+  && git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
 
 python3 verifier/v13/source-gate.py --base /tmp/r77base          # 38 checks
 python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe  # 27 checks
 ```
+
+**The `chmod` is BEFORE the commit** (round-87 T-32): the gates read the
+INDEX mode and the index is frozen by the commit — the previous order
+(commit, then `chmod`) left the committed tree at `100644` and the gate went
+red. The CI workflow had the same order and was corrected with it.
 
 ### Assert-based gates hardened
 
@@ -132,15 +224,14 @@ change the same input exits **1** in both modes.
   `app_name` is injected via `resValue`. Hardcoded JS version strings
   updated: `game-logic.js` loading_title, `index.html.tpl` <title>,
   `ui.js` (render-error page, About dialog, header badge).
-- **`gradlew` executable bit restored**: Git index mode 100644 → 100755
-  (the unzip upload channel had dropped it; required by the v11/v13
-  source gates and by `./gradlew` invocation on a fresh checkout).
-  Round-85 note (PR #64 review): the mode only becomes real once the
-  change is COMMITTED — after applying the round-85 patch (whose zip entry
-  carries 0755 so the working tree is executable), stage it with
-  `git add gradlew` (or `git update-index --chmod=+x gradlew`) and commit,
-  so `git ls-files -s gradlew` reports `100755` and the gates' gradlew-mode
-  check goes green.
+- **`gradlew` executable bit**: the zip / web-upload channel dropped the
+  index mode (it lands as `100644`), and the v11/v13 source gates abort on
+  that. **Correction (round-87, T-33/T-36):** the earlier wording here
+  claimed the bit "is restored" — it is not, and it cannot be, through the
+  upload channel: a zip entry's `0755` only affects the working tree, never
+  the index. Restoring it is a one-time **local git operation**
+  (`git update-index --chmod=+x gradlew` **before** the commit, then commit),
+  and it must be done on every branch that is to pass the gates.
 - **Docs synchronized**: README.md (directory tree, Version section,
   manual links), NOTICE (AtomicFileStore.java explicitly listed under
   GPL v3), LICENSES/README.md (config ledger listed),

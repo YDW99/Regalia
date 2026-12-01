@@ -27,7 +27,7 @@ versionName "1.2.4" unchanged). It changes the following:
   import/export round-trip of a nested PGN is unaffected.
 - **No permission, manifest, or network change.** The eight Manifest
   permissions are byte-identical to the v1.2.4 baseline. The only network
-  access remains the optional, certificate-pinned Lichess tablebase probe
+  access remains the optional, certificate-pinned (the platform pin-set in `network_security_config.xml` — honoured by Android from API 24 / Android 7.0, with the pins expiring on 2028-12-31; on API 23 the platform trust anchors are used) Lichess tablebase probe
   (explicit manual query, plus the automatic AI-level-7 endgame probe for
   positions of 7 or fewer pieces that are not already cached); a cache hit
   makes no network request. See "Network Access" below.
@@ -42,7 +42,7 @@ current UI), README directory tree corrected, NOTICE/README.license
 ledgers completed (AtomicFileStore.java GPL v3 listing, dependabot.yml
 coverage), `gradlew` executable bit restored. The eight Manifest
 permissions are byte-identical to the v1.2.3 baseline; the only network
-access remains the optional, certificate-pinned Lichess tablebase probe
+access remains the optional, certificate-pinned (the platform pin-set in `network_security_config.xml` — honoured by Android from API 24 / Android 7.0, with the pins expiring on 2028-12-31; on API 23 the platform trust anchors are used) Lichess tablebase probe
 (see Network Access below for BOTH trigger paths: the explicit manual
 query button, and the automatic AI-level-7 endgame probe that sends the
 current position's FEN when 7 or fewer pieces remain and the position is
@@ -65,13 +65,18 @@ robustness, dead-code removal, documentation). Privacy-relevant notes:
   device and is never read in the background.
 - **Tablebase FEN (unchanged, restated; round-85 accuracy note):** the
   only network access remains the optional Lichess tablebase probe
-  (`tablebase.lichess.ovh`, certificate-pinned). It is triggered in TWO
+  (`tablebase.lichess.ovh`, certificate-pinned (the platform pin-set in `network_security_config.xml` — honoured by Android from API 24 / Android 7.0, with the pins expiring on 2028-12-31; on API 23 the platform trust anchors are used)). It is triggered in TWO
   ways: (a) the explicit user request (the tablebase query button), and
   (b) automatically before an AI move when the AI difficulty level is 7,
   the position has 7 or fewer pieces and the position is NOT already in
   the local tablebase cache (a cache hit makes no network request). In
-  both paths only the board position (FEN string) is sent — no account,
-  no identifiers, no game metadata. See Network Access below.
+  both paths only the board position is sent, as a FEN string. A FEN carries
+  the piece placement, the side to move, the castling rights, the en-passant
+  square **and the two move counters** (the half-move clock since the last
+  capture or pawn move, and the full-move number). Those counters are part of
+  the position description the API needs to answer the query; they reveal
+  nothing about the player. No account, no identifiers and no game metadata
+  are sent. See Network Access below.
 - Settings-file reads are now capped at 1 MB with an explicit
   `too_large` error (robustness; the file browser's path gates are
   unchanged from round-54).
@@ -612,7 +617,7 @@ v1.0.4). All other features remain fully offline.
 -->
 # Privacy Policy — Regalia
 
-Regalia is a fully offline chess application. This policy applies to the Regalia Android application (current version: **v1.2.4**, versionCode 10204).
+Regalia's core features — playing, analysing, the statistics page, PGN import/export and the PGN cache — work entirely offline. The app is **offline-first, not offline-only**: the optional Lichess endgame tablebase probe is the single feature that uses the network (see "Network-Dependent Features" below), and it is the only outbound request the app ever makes. This policy applies to the Regalia Android application (current version: **v1.2.4**, versionCode 10204).
 
 ## Data Collection
 
@@ -625,11 +630,14 @@ Regalia is a fully offline chess application. This policy applies to the Regalia
 
 ## Network Access
 
-Regalia's core features work entirely offline. The only network-dependent features are:
+Regalia's core features work entirely offline. The only network-dependent feature is:
 
 - **Syzygy Endgame Tablebase**: Queries the public Lichess Tablebase API (`tablebase.lichess.ovh`) for positions with 7 or fewer pieces. This is optional and automatically disabled when offline. Two trigger paths (v1.2.4 round-85, PR #64 review): (a) the explicit tablebase query button — sent only on user request; (b) the automatic endgame probe that runs before an AI move when the AI difficulty level is 7, the position has 7 or fewer pieces and the position is not already in the local tablebase cache — this path sends the current position's FEN without a separate user action (a cache hit makes no network request; entering the endgame with level 7 effectively opts into it). No personal data is sent in these queries — only chess position data (FEN
   strings). All network traffic is forced over HTTPS by
-  `network_security_config.xml` (cleartext traffic blocked entirely;
+  `network_security_config.xml` (cleartext traffic blocked entirely; the
+  tablebase host is additionally certificate-pinned by the platform pin-set,
+  which Android honours from API 24 and which expires on 2028-12-31 — after
+  that date, and on API 23 today, the device's own trusted CA store decides);
   `usesCleartextTraffic="false"` covers API 23), and the tablebase domain
   is additionally pinned to the Let's Encrypt E7/ISRG X1/X2 SPKI hashes
   (expiration 2028-12-31). (`TlsSecurityHelper.java` is an advisory

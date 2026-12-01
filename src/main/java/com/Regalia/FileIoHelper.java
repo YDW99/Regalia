@@ -32,7 +32,6 @@ package com.Regalia;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
@@ -69,23 +68,32 @@ import java.util.TreeMap;
  *
  * 安全设计:
  *   - 写入操作有三重后备：主路径 → 应用私有目录 → 剪贴板
- *   - 读取操作检查 READ_EXTERNAL_STORAGE 权限（Android 6-9）
+ *   - 读取操作不再申请任何存储运行时权限（round-87 T-29）：SAF 选择器是
+ *     受支持的文件入口，读不动的路径由 JS 回退到 SAF
  *   - listFiles 在 Android 11+ 使用 MediaStore 补充查询被 scoped storage 隐藏的文件
  *   - Asset 读取验证路径不含 ".." 防止目录穿越
  */
 public class FileIoHelper {
     private static final String TAG = "FileIoHelper";
 
-    // v1.2.1 round-10 (review-E P2): named request code for READ_EXTERNAL_STORAGE.
-    //   Was a hardcoded `1002` literal. Note: this code is in the 1000-range used
-    //   by SafPickerHelper (1001-1004) and PermissionHelper (1001/1003). The codes
-    //   do NOT functionally collide because (a) MainActivity has no
-    //   onRequestPermissionsResult handler — the permission dialog result is
-    //   silently dropped (the read simply fails and returns null if the user
-    //   denied), and (b) onActivityResult only fires for startActivityForResult
-    //   calls, not requestPermissions. The naming is for readability only.
-    //   PermissionHelper now uses a disjoint 3000-range (see its constants).
-    private static final int REQUEST_CODE_READ_EXTERNAL_STORAGE = 1002;
+    // v1.2.4 round-87 (T-29): the named request code for the legacy storage
+    //   runtime permission is GONE together with the permission request
+    //   itself. It was a hardcoded `1002` literal whose only consumer asked
+    //   for a permission the app does not need: the supported file entry is
+    //   the SAF picker, which grants access to the picked document without
+    //   any runtime permission, and the permission dialog was ASYNC with no
+    //   onRequestPermissionsResult handler — the result was silently dropped,
+    //   so the user was stuck in a "grant and retry" loop that could never
+    //   complete. A path that cannot be read now simply returns null, and
+    //   the JS side falls back to the SAF picker.
+    // v1.2.4 round-87 (T-10): the PGN import caps live HERE, in the helper
+    //   that actually performs the bounded read, so that every importer uses
+    //   the SAME numbers. Before this round SafPickerHelper used 200,000
+    //   lines while StatsActivity still used 5,000 -- the statistics page
+    //   silently truncated an ordinary PGN collection at 1/40th of the limit
+    //   the main app tolerated.
+    public static final int PGN_MAX_LINES = 200_000;
+    public static final int PGN_MAX_CHARS = 10_000_000;
 
     // v1.2.3 round-56: readTextFile 上限 1 MiB —— 唯一消费者是设置导入
     //   （KB 级），上限仅防御桥接口被指向超大文件导致的 OOM。见 readTextFile
@@ -216,8 +224,12 @@ public class FileIoHelper {
 
     /**
      * 读取文本文件内容。
-     * v18.6.0: Android 6-9 需要 READ_EXTERNAL_STORAGE 权限。
-     * Android 10+ scoped storage 下应用私有目录无需权限。
+     * v1.2.4 round-87 (T-29): 该方法不再检查也不再申请存储运行时权限。
+     *   Android 10+ scoped storage 下应用私有目录本就不需权限；Android 6-9
+     *   需要的那个权限在 SAF 路径上完全用不到，而申请它的对话框是异步的、
+     *   且应用没有 onRequestPermissionsResult 处理器——结果被静默丢弃，
+     *   用户只能反复重试却永远等不到授权。读不到的路径现在返回 null，
+     *   JS 侧据此回退到 SAF 选择器（无路径限制）。
      *
      * v1.2.3 round-56 (robustness): 返回值契约统一为三种形态 ——
      *   ① 文件内容字符串（成功）；
@@ -234,22 +246,6 @@ public class FileIoHelper {
      * @return 文件内容字符串；失败返回 null；待授权/超限返回 {"error":...} 哨兵
      */
     public String readTextFile(String path) {
-        // Android 6-9: 检查并请求 READ_EXTERNAL_STORAGE
-        // v1.2.3 round-45 (PR53 R4, java:S1066): collapsed nested if — short-
-        //   circuit && is semantically identical here.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-                && context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-                        != PackageManager.PERMISSION_GRANTED) {
-            requestReadExternalStoragePermission();
-            // v1.2.3 round-44 (D2): 权限对话框是异步的，继续往下读必然
-            //   失败并返回 null（JS 无法区分「文件不存在」与「等待授权」）。
-            //   立即返回结构化错误状态；JS 端应识别 "permission_pending"
-            //   并提示用户授权后重试。不新增 onRequestPermissionsResult
-            //   跨端协议 —— MainActivity 无该 handler（不属本轮修改范围），
-            //   授权结果依赖用户重试时再走已授权路径。
-            return "{\"error\":\"permission_pending\"}";
-        }
-
         try {
             File file = new File(path);
             if (!file.exists() || !file.canRead()) return null;
@@ -293,36 +289,6 @@ public class FileIoHelper {
     }
 
     /**
-     * 请求 READ_EXTERNAL_STORAGE 权限（Android 6-9）。
-     *
-     * v1.2.1 round-10 (review-E P2): renamed from {@code ensureReadExternalStoragePermission}
-     *   to {@code requestReadExternalStoragePermission}. The previous name "ensure"
-     *   implied a synchronous guarantee, but {@code Activity.requestPermissions} is
-     *   asynchronous — it shows the permission dialog and returns immediately. The
-     *   caller ({@code readTextFile}) does NOT wait for the dialog result; if the
-     *   permission is not yet granted, the read attempt will fail and return null.
-     *   The new name accurately reflects the asynchronous, fire-and-forget behavior.
-     *   Also extracted the hardcoded request code 1002 to the
-     *   {@link #REQUEST_CODE_READ_EXTERNAL_STORAGE} named constant.
-     */
-    private void requestReadExternalStoragePermission() {
-        if (context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-                != PackageManager.PERMISSION_GRANTED) {
-            Activity activity = activityRef.get();
-            if (activity != null) {
-                try {
-                    activity.requestPermissions(
-                        new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE},
-                        REQUEST_CODE_READ_EXTERNAL_STORAGE
-                    );
-                } catch (Throwable e) {
-                    Log.w(TAG, "could not request READ_EXTERNAL_STORAGE", e);
-                }
-            }
-        }
-    }
-
-    /**
      * 获取默认文件系统路径（外部存储、Downloads、Documents）。
      *
      * v1.2.1 round-11 (review P2 fix): On API 29+ (Android 10+), the legacy
@@ -340,9 +306,11 @@ public class FileIoHelper {
      *   file picker always uses SAF for actual file I/O, so these defaults
      *   are only starting points for navigation, not strict requirements.
      *
-     *   On API 23-28, the legacy paths still work and the app holds
-     *   READ_EXTERNAL_STORAGE, so we keep returning them for compatibility
-     *   with older devices that don't yet enforce scoped storage.
+     *   On API 23-28, the legacy paths still work for a device that has
+     *   already granted the storage permission, so we keep returning them
+     *   for compatibility with older devices that don't yet enforce scoped
+     *   storage. The app never asks for that permission itself (round-87
+     *   T-29); the SAF picker is the supported way in.
      *
      * @return JSON 对象字符串，失败返回硬编码默认值
      */
@@ -647,6 +615,14 @@ public class FileIoHelper {
             boolean truncated = false;
             int n;
             while ((n = reader.read(chunk, 0, chunk.length)) != -1) {
+                // v1.2.4 round-87 (T-20): a cancelled read stops PROMPTLY.
+                //   The statistics page cancels the previous import's read when
+                //   a new import starts; without this check the superseded
+                //   read kept pulling a 10 MB document through the heap for
+                //   nobody.
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IOException("read cancelled");
+                }
                 if (maxLines > 0 && lineCount >= maxLines) { truncated = true; break; }
                 // v1.2.3 round-66 (F-8): the line-cap truncation point is computed
                 //   FIRST and the char cap now applies to what would ACTUALLY be

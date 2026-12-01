@@ -27,6 +27,13 @@
 
 // Stockfish evaluation state (declared first to avoid TDZ issues)
 let _sfEval=0,_sfEvalReady=false,_evalLoading=false;
+// v1.2.4 round-87 (T-14, IN-06): a review eval that was REQUESTED but never
+//   DISPATCHED (the engine/bridge was not ready) is not a running search.
+//   The 120s engine heartbeat excludes `!_evalLoading` so that a legitimately
+//   long search is not killed -- but a request that was never sent is not
+//   legitimate, and with the flag latched the heartbeat could never restart
+//   a wedged engine. This flag separates the two states.
+let _reviewEvalPending=false;
 // v1.2.4 round-85 review-2 (SonarCloud S2703+S3504, PR #64): _engineReady is
 //   read AND assigned from every module (game-logic.js, ui-interactions.js,
 //   ui.js) — a top-level `let` binding IS shared across the concatenated
@@ -2133,23 +2140,39 @@ function _formatVariation(variation, moveNum, isAfterWhiteMove, state){
  * @returns {Array<{san:string, src:Object}>} first occurrence kept, duplicates
  *   dropped.
  */
+// v1.2.4 round-87 (T-13): the IDENTITY of a variation line is its final RAV
+//   TEXT. `group` is a provenance marker, not part of the identity: a route
+//   imported as 'pgn' and the same route derived by the engine as 'multipv'
+//   denote the SAME alternative line.
+//   The key computation lives in ONE helper so that the write boundary (the
+//   producers) and the output boundary (_normalizedVariations) agree --
+//   round-86 de-duplicated only at the output boundary, so a producer still
+//   stored both copies and the duplicate survived until serialization.
+//   The prefix rule is unchanged: null check, NOT `||` -- a legitimate 0 must
+//   not fall back to vmn.
+const _VARIATION_SKIP_GROUPS=new Set(['analysis','ponder']);
+
+function _variationKey(v, vmnFallback, fiwFallback){
+  if(!v||!v.san)return '';
+  const vmn=(v.varMoveNum!=null)?v.varMoveNum:vmnFallback;
+  const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:fiwFallback;
+  const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
+  const rav=prefix+_formatSANAsRAV(v.san,vmn,fiw);
+  if(!rav)return '';
+  return rav.replace(/\s+/g,' ').trim();
+}
+
 function _normalizedVariations(mrOrVars, ctx){
   const vars=Array.isArray(mrOrVars)?mrOrVars:((mrOrVars&&mrOrVars.variations)||[]);
   const out=[],seen=new Set();
   const vmnFallback=ctx.vmnFallback, fiwFallback=ctx.fiwFallback;
   for(const v of vars){
     if(!v||!v.san)continue;
-    if(v.group==='analysis'||v.group==='ponder')continue;
-    const vmn=(v.varMoveNum!=null)?v.varMoveNum:vmnFallback;
-    const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:fiwFallback;
-    // Prefix rule identical to the export path: null check, NOT `||` -- a
-    // legitimate 0 must not fall back to vmn.
-    const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
-    const rav=prefix+_formatSANAsRAV(v.san,vmn,fiw);
+    if(_VARIATION_SKIP_GROUPS.has(v.group))continue;
+    const rav=_variationKey(v,vmnFallback,fiwFallback);
     if(!rav)continue;
-    const key=rav.replace(/\s+/g,' ').trim();
-    if(seen.has(key))continue;
-    seen.add(key);
+    if(seen.has(rav))continue;
+    seen.add(rav);
     out.push({san:rav,src:v});
   }
   return out;
@@ -2720,7 +2743,8 @@ function onEngineRestarting(){
   if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-restarting');
   if(isAIThinking){isAIThinking=false;_aiBarInfo='';}
   if(isHintLoading){isHintLoading=false;_hintBarInfo='';}
-  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;}
+  // v1.2.4 round-87 (T-14, IN-06): the pending marker dies with the engine.
+  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;_reviewEvalPending=false;}
   // v1.2.3 round-58b: the in-flight manual eval is dead with the old engine —
   //   disarm its watchdog so it can neither fire a spurious reset nor poison
   //   the in-flight dedup signal while the restart is in flight.
@@ -2779,7 +2803,7 @@ function onEngineReady(){
   // _evalLoading stuck=true would prevent re-requesting eval.
   if(isAIThinking){isAIThinking=false;_aiBarInfo='';}
   if(isHintLoading){isHintLoading=false;_hintBarInfo='';}
-  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;}
+  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;_reviewEvalPending=false;}
   // v1.2.3 round-58b: disarm the manual-eval watchdog on engine-ready too —
   //   the resume path below re-requests the eval through the normal dispatch
   //   pipeline, which arms a FRESH watchdog; a stale one must not linger.
@@ -4587,12 +4611,25 @@ function _checkPVDivergenceSANs(){
           // be attached multiple times if multiple pending PVs diverged at
           // the same move with the same SAN remainder — causing duplicate
           // 🌿 line entries.
+          // v1.2.4 round-87 (T-13, W3): de-duplicate by the SAME key the
+          //   output boundary uses (the final RAV text), not by the raw SAN.
+          //   A line imported as 'pgn' and the same line derived by the
+          //   engine as 'multipv' are the same line and must not both be
+          //   stored -- round-86 only removed the duplicate at serialization,
+          //   so the copy was still carried in the move record.
+          const isWhite=(divergeIdx%2===0);
+          // Fallbacks for entries that carry no explicit move number: the
+          // divergence move's own number and side. Declared BEFORE the
+          // de-duplication loop below — a `const` used before its
+          // declaration is a temporal-dead-zone ReferenceError.
+          const moveNumFallback=Math.floor(divergeIdx/2)+((typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1);
+          const isWhiteFallback=isWhite;
+          const newKey=_variationKey({san:remainingSAN},moveNumFallback,isWhiteFallback);
           let alreadyExists=false;
           for(const ex of targetMr.variations){
-            if(ex.san===remainingSAN){alreadyExists=true;break;}
+            if(_variationKey(ex,moveNumFallback,isWhiteFallback)===newKey){alreadyExists=true;break;}
           }
           if(!alreadyExists){
-            const isWhite=(divergeIdx%2===0);
             // v1.2.3 round-18 (bug fix): apply _importedStartMoveNum offset
             //   (same as round-13 fix in tablebase.js) so MultiPV variations
             //   on FEN-started games display the correct move number.
@@ -4816,9 +4853,12 @@ function _attachDivergentPV(divergeAtIdx,pvRemainder,pending){
   //   'multipv' denote the SAME alternative line and must not both be
   //   emitted. The authoritative de-duplication is at the output boundary
   //   (_normalizedVariations); this producer-side guard is an optimisation.
+  // v1.2.4 round-87 (T-13, W3): same key as the output boundary -- see the
+  //   MultiPV divergence producer above.
+  const newKey=_variationKey(varEntry,varEntry.varMoveNum,varEntry.firstMoveIsWhite);
   let exists=false;
   for(const v of mr.variations){
-    if(v.san===varEntry.san){exists=true;break;}
+    if(_variationKey(v,varEntry.varMoveNum,varEntry.firstMoveIsWhite)===newKey){exists=true;break;}
   }
   if(!exists){
     mr.variations.push(varEntry);
@@ -5093,6 +5133,10 @@ function requestEngineEval(){
        &&reviewStates&&reviewStep>=0&&reviewStep<reviewStates.length
        &&_reviewEvalCache.get(reviewStep)==null){
       _sfEvalReady=false;_evalLoading=true;
+      // v1.2.4 round-87 (T-14, IN-06): mark the request as PENDING (not
+      //   dispatched) so the heartbeat is still allowed to restart a wedged
+      //   engine -- see the flag's declaration.
+      _reviewEvalPending=true;
       _updateAllEvalDisplays();
     }
     return;
@@ -5215,6 +5259,9 @@ function requestEngineEval(){
         _reviewEvalDebounceTimer=null;
         if(!reviewMode||reviewStep!==_reviewEvalRequestedStep)return; // stale
         _evalLoading=true;
+        // v1.2.4 round-87 (T-14, IN-06): the request is dispatched now, so it
+        //   is a RUNNING search and must keep blocking the heartbeat.
+        _reviewEvalPending=false;
         _updateAllEvalDisplays();
         try{
           if(typeof AndroidBridge.engineEvalDeep==='function'){AndroidBridge.engineEvalDeep(fen);}
@@ -5237,6 +5284,16 @@ function requestEngineEval(){
         //   every onEngineProgress tick) and auto-retrying on true silence.
         _armEvalSafetyTimer(true);
       },300);
+    }else{
+      // v1.2.4 round-87 (T-14, IN-06): the dispatch was SKIPPED (the bridge
+      //   says the engine is not ready), yet _resetEvalState() had already
+      //   latched _evalLoading=true. The flag then never cleared: the eval
+      //   bar showed "analyzing" forever AND the 120s engine heartbeat (the
+      //   condition includes `&&!_evalLoading`) was disabled -- so a wedged
+      //   engine could never be restarted. This mirrors the normal-mode
+      //   branch below (round-86 P0-25); the ready path is unchanged.
+      _evalLoading=false;_sfEvalReady=false;_reviewEvalPending=false;
+      _updateAllEvalDisplays();
     }
   }else{
     // v1.0.6: Sanitize the FEN before sending to the engine.

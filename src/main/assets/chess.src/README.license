@@ -1,3 +1,39 @@
+v1.2.4 round-87 (2026.11.30): round-87 code delivery — draw-claim scope, clock freeze, variation key, tokenizer.
+  - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
+  - ui.js (GPL v3):
+      · T-01 — the three draw-claim state variables moved to the MODULE
+        scope. They used to be declared with `let` inside _renderReviewMode(),
+        so the module-scope binding never existed and _applyGameOver()'s bare
+        read of `showDrawClaimPrompt` threw
+        "ReferenceError: showDrawClaimPrompt is not defined" the first time a
+        FIDE 9.2 / 9.3 claim was detected — the board render broke.
+      · T-03 — declining the draw claim reschedules the AI when it is the
+        engine's turn (the prompt suppressed the reply; the game froze).
+      · T-04 — _resetGameUIState() clears the draw-claim state and resumes a
+        clock that WE froze.
+      · T-05 — the game-status cache key now includes the half-move clock
+        and the repetition count (computeHash covers neither), so the claim
+        prompt is raised on the transition and not one move late.
+      · T-14 — the engine heartbeat no longer skips its restart when a
+        review eval was REQUESTED but never DISPATCHED.
+      · T-26 — the clock badge markup is rendered by one _clockSpanHtml()
+        helper instead of two duplicated template literals.
+  - ui-gameflow.js (GPL v3): T-02 — _tickGameClock() returns while the
+    draw-claim prompt is open, so the clock of the side to move is really
+    frozen (the pause marker alone did not stop the tick).
+  - ui-interactions.js (GPL v3): T-05 — the second status-cache key carries
+    the counters too.
+  - ai-bridge.js (GPL v3): T-13 — the variation identity is extracted into
+    _variationKey() and shared by the write boundary and the output
+    boundary; T-14 — the review-mode eval dispatch clears the latched
+    _evalLoading when the bridge is not ready.
+  - game-logic.js (GPL v3): the `pgn_truncated_notice` and
+    `engine_config_save_failed` i18n keys (zh + en).
+  - tablebase.js (GPL v3): T-13 — the producer-side de-duplication uses the
+    same key (the round-86 `group|san` key treated a 'pgn'-sourced and an
+    engine-derived copy of the same line as two lines).
+  - License classification: unchanged.
+
 v1.2.4 round-86 (2026.11.30): round-86 code delivery — clock semantics, FIDE draw-claim prompt, MultiPV primary PV, variation de-duplication.
   - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
   - game-logic.js (GPL v3):

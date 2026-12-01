@@ -115,9 +115,32 @@ def computedVersionCode = Math.max(versionBuild, versionMajor * 10000 + versionM
 
 // v1.2.3 round-48 (SEC-1): never let a fallback version slip through silently.
 if (usingFallbackVersion) {
+    // v1.2.4 round-87 (T-38): the warning names the version this build
+    //   ACTUALLY carries (computedVersionName — the hardcoded "1.2.4" would
+    //   lie as soon as the version moves) and it distinguishes the two
+    //   fallback causes: the file is missing entirely, or the file is present
+    //   but incomplete (the missing keys are named). The release guard below
+    //   is unchanged — a release build with a fallback version still fails.
+    //   v1.2.4 round-87 (T-38): the warning names the version this build
+    //   ACTUALLY carries (computedVersionName — the hard-coded "1.2.4" would
+    //   lie as soon as the version moves) and it distinguishes the two
+    //   fallback causes: the file is missing entirely, or the file is present
+    //   but incomplete — in which case the missing keys are NAMED, so the
+    //   warning is actionable instead of a guess. The release guard below is
+    //   unchanged: a release build with a fallback version still fails.
+    //   Everything here is DIAGNOSTIC OUTPUT: it only prints to the console
+    //   and cannot change what the build produces, which is why the v11
+    //   source gate normalizes this block out of its build-configuration
+    //   comparison (see effective_gradle_script there).
+    def missingKeys = !versionPropsFile.exists()
+        ? []
+        : requiredVersionKeys.findAll { key -> !versionProps.getProperty(key)?.trim() }
+    def fallbackReason = !versionPropsFile.exists()
+        ? "version.properties NOT FOUND at ${versionPropsFile}"
+        : "version.properties is INCOMPLETE — missing or blank: ${missingKeys.join(', ')}"
     println "=========================================================="
-    println "  WARNING: USING FALLBACK VERSION 1.2.4 (versionCode ${computedVersionCode})"
-    println "  ../version.properties NOT FOUND — this build does NOT carry"
+    println "  WARNING: USING FALLBACK VERSION ${computedVersionName} (versionCode ${computedVersionCode})"
+    println "  ${fallbackReason} — this build does NOT carry"
     println "  the real version. Do not ship it; restore version.properties."
     println "=========================================================="
 }

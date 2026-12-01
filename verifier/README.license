@@ -1,3 +1,27 @@
+v1.2.4 round-87 (2026.11.30): round-87 gates — candidate-tree CI gate, five new guardrails, bundle pin advanced.
+  - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
+  - v11/source_archive.py, v13/source_archive.py (GPL v3): the BUNDLE_SHA256
+    pin follows the round-87 rebuilt chess.html (25,235 LF lines / 1,553,063
+    bytes; SHA-256 4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b). The round-86 pin (83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67) is
+    retained as a comment.
+  - v13/source-gate.py (GPL v3): EXPECTED_LICENSE_SHA256 follows the owner's
+    manual license archive (56,536 B, SHA-256 6deebe3a…a4cd1d1); the round-86
+    value e2ad32ab… and the older ones are retained as comments. The archive
+    is never rolled back or repacked to satisfy a gate.
+  - v11/archive_scan.py, v13/archive_scan.py (GPL v3): the termination check
+    is method-aware — a legal raw LZMA1 member without the end-of-stream
+    marker is accepted (the marker is OPTIONAL in LZMA1), while a truncated
+    member is still rejected by the size check.
+  - New guardrails (AGPL v3): v13/draw-claim-scope-test.js (10 checks, with a
+    negative space that re-introduces the function-local declarations),
+    v13/archive-scan-lzma-test.py (7 checks, with a negative space that
+    removes the ";"-branch-equivalent), v13/rav-flatten-diff.js (9 checks),
+    v13/rav-dedup-test.js (11 checks), v13/perft-test.js (23 checks).
+  - The CI gate (unzip-folder-optimized.yml) now runs on the CANDIDATE tree
+    (the checkout PLUS the uploaded zip) and hands that tree to the commit
+    job as an artifact; the `gradlew` index mode is set BEFORE the commit.
+  - License classification: unchanged.
+
 v1.2.4 round-86 (2026.11.30): round-86 gates — assert-based checks hardened, bundle pin advanced.
   - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
   - v11/source_archive.py, v13/source_archive.py (GPL v3): the BUNDLE_SHA256
@@ -9,15 +33,17 @@ v1.2.4 round-86 (2026.11.30): round-86 gates — assert-based checks hardened, b
     Measured A/B: the assert-based v5/source-gate.py printed
     "SOURCE-V5-GATE OK" and exited 0 under `python -O` while failing under
     normal mode; the SystemExit form still exits 1 under -O.
-  - The protected license archive was rebuilt (round-86): its bundled NOTICE
-    was stale relative to the repository-root NOTICE and under-declared the
-    AtomicFileStore.java attribution the distribution actually ships. Same
-    9 members / order / timestamps, identical deflate stream for every
-    member except NOTICE, original general-purpose flag bits (0x0806 /
-    0x0800) restored byte-exactly -> 56,193 B, SHA-256 e2ad32ab…a4cd1b.
-    The archive stays authoritative; v13 EXPECTED_LICENSE_SHA256 and the
-    v6/v7/v8/v9/v10 size constants follow the current bytes (old values
-    retained as comments).
+  - The protected license archive (round-86 -> round-87): round-86 rebuilt it
+    because its bundled NOTICE was stale relative to the repository-root
+    NOTICE and under-declared the AtomicFileStore.java attribution the
+    distribution actually ships (56,193 B, SHA-256 e2ad32ab…a4cd1b — now
+    superseded). The owner then updated the archive by hand again: the
+    current bytes are 56,536 B, SHA-256 6deebe3a…a4cd1d1, and all nine
+    members carry the 0x0800 general-purpose flag (measured on the delivered
+    bytes). The archive stays authoritative; v13 EXPECTED_LICENSE_SHA256 and
+    the v6/v7/v8/v9/v10 size constants follow the current bytes (old values
+    retained as comments) and the archive is never rolled back or repacked to
+    satisfy a gate. v11 deliberately carries no historical size lock.
   - v11/v13 source-gate.py: allowed_exact extended with
     .github/workflows/release-helper.yml (its round-86 release-notes body
     guard) alongside the already-allowed unzip and android-ci workflows.

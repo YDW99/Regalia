@@ -6,8 +6,11 @@ v1.2.4 (2026.11.29): version bump + documentation sync (baseline: main round-82,
     bumped (see per-file ledger). assets/chess.src: loading_title, <title>
     and three ui.js version displays bumped; chess.html rebuilt
     (SHA-256 c14fc006...; 1,500,928 bytes, deterministic).
-  - gradlew Git index mode restored 100644 -> 100755 (v11/v13 source-gate
-    requirement; the unzip upload channel had dropped the exec bit).
+  - gradlew Git index mode: the upload channel drops it (the zip entry's
+    0755 only reaches the working tree), so it must be restored with a
+    local `git update-index --chmod=+x gradlew` BEFORE the commit — see
+    BUILDING.md. The round-83 note here claimed the mode "is restored";
+    that claim was inaccurate and is corrected in round-87.
   - No engine lifecycle, UI logic, Binder transport, permission or dependency
     changes. The eight Manifest permissions are byte-identical to the
     v1.2.3 baseline.

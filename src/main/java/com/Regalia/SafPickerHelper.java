@@ -81,14 +81,17 @@ public class SafPickerHelper {
     //   ~50 characters per line: 200000 lines * 50 chars ~= 10 MB.
     //   Truncation is now REPORTED to the user (toast) instead of being hidden
     //   behind a comment injected into the PGN payload.
-    private static final int PGN_MAX_LINES = 200_000;
+    // v1.2.4 round-87 (T-10): the value now lives in FileIoHelper, the helper
+    //   that performs the bounded read, so the main app and the statistics
+    //   page cannot drift apart again.
+    private static final int PGN_MAX_LINES = FileIoHelper.PGN_MAX_LINES;
 
     // v1.2.3 round-49 (review-4 P2-1): PGN 导入字符数硬上限（10MB）。
     //   行数上限（PGN_MAX_LINES）挡不住「单行超大」文件 —— readLine() 会在
     //   行数检查执行前把整行物化进内存。分块读 + 字符硬上限后内存占用严格
     //   不超过 PGN_MAX_CHARS + 一个 8KB 块缓冲（同 readTextFromUri 的
     //   round-46 CR#15 修法）。超限直接 IOException → 既有 catch → toast。
-    private static final int PGN_MAX_CHARS = 10_000_000;
+    private static final int PGN_MAX_CHARS = FileIoHelper.PGN_MAX_CHARS;
 
     // v1.2.3 round-41: 设置导入字符数上限（1MB），防止 OOM。
     //   与 PGN 导入的行数截断不同，设置文件是 JSON，截断会破坏解析，
@@ -100,6 +103,15 @@ public class SafPickerHelper {
     private final Callbacks callbacks;
 
     /** 挂起的导出内容 — SAF 选择器返回前临时存储 */
+    // v1.2.4 round-87 (T-20): the pending export is bound to the REQUEST CODE
+    //   that opened the picker. The single slot it used to live in was
+    //   OVERWRITTEN by a second export, so the first export wrote the SECOND
+    //   export's content into the first file the user picked. The legacy
+    //   single slot is kept as the fallback for the paths that do not carry a
+    //   request code.
+    private final java.util.Map<Integer,String> _pendingExportContentByCode = new java.util.HashMap<>();
+    private final java.util.Map<Integer,String> _pendingExportTypeByCode = new java.util.HashMap<>();
+
     private volatile String _pendingExportContent = null;
     /** 挂起的导出类型 — "settings" 或 "pgn" */
     private volatile String _pendingExportType = "settings";
@@ -155,6 +167,10 @@ public class SafPickerHelper {
         }
         _pendingExportContent = content;
         _pendingExportType = exportType;
+        // v1.2.4 round-87 (T-20): bind the pending content to this request
+        //   code so a second export cannot take the first one's slot.
+        _pendingExportContentByCode.put(requestCode, content);
+        _pendingExportTypeByCode.put(requestCode, exportType);
         Activity activity = activityRef.get();
         if (activity == null) {
             Log.w(TAG, logLabel + ": no valid Activity reference"); // mobsf-ignore: android_logging
@@ -166,6 +182,8 @@ public class SafPickerHelper {
             //   sentinel "settings").
             _pendingExportContent = null;
             _pendingExportType = "settings";
+            _pendingExportContentByCode.remove(requestCode);
+            _pendingExportTypeByCode.remove(requestCode);
             callbacks.postJsCallback("if(typeof showToast==='function')showToast('Activity unavailable')");
             return;
         }
@@ -194,6 +212,8 @@ public class SafPickerHelper {
                         Log.e(TAG, "SAF export picker failed on UI thread", t); // mobsf-ignore: android_logging
                         _pendingExportContent = null;
                         _pendingExportType = "settings";
+                        _pendingExportContentByCode.remove(requestCodeToUse);
+                        _pendingExportTypeByCode.remove(requestCodeToUse);
                         showFilePickerUnavailableToast();
                     }
                 }
@@ -206,6 +226,8 @@ public class SafPickerHelper {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
             _pendingExportContent = null;
             _pendingExportType = "settings";
+            _pendingExportContentByCode.remove(requestCode);
+            _pendingExportTypeByCode.remove(requestCode);
             showFilePickerUnavailableToast();
         }
     }
@@ -221,6 +243,10 @@ public class SafPickerHelper {
     public void cancelPendingExport() {
         _pendingExportContent = null;
         _pendingExportType = "settings";
+        // v1.2.4 round-87 (T-20): a cancel is global — every pending export
+        //   slot is dropped, not just the legacy one.
+        _pendingExportContentByCode.clear();
+        _pendingExportTypeByCode.clear();
         try {
             callbacks.postJsCallback("if(typeof onExportCancelled==='function')onExportCancelled();");
         } catch (Exception ignored) {
@@ -229,9 +255,16 @@ public class SafPickerHelper {
     }
 
     /** 处理 SAF 导出结果 — 写入内容到用户选择的 URI */
-    public void handleExportResult(Intent data) {
-        String content = _pendingExportContent;
-        String exportType = _pendingExportType;
+    public void handleExportResult(Intent data, int requestCode) {
+        // v1.2.4 round-87 (T-20): take the content bound to THIS request code.
+        // The legacy single slot is the fallback for the callers that do not
+        // carry a request code.
+        String content = _pendingExportContentByCode.remove(requestCode);
+        String exportType = _pendingExportTypeByCode.remove(requestCode);
+        if (content == null) {
+            content = _pendingExportContent;
+            exportType = _pendingExportType;
+        }
         _pendingExportContent = null;
         _pendingExportType = "settings"; // 重置为默认
         if (data == null || data.getData() == null || content == null) {

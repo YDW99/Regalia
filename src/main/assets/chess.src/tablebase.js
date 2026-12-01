@@ -1741,21 +1741,34 @@ function importPGN(pgnText){
   }
   // Clean up _relocated flags (not needed for display)
   // v1.0.2: Also deduplicate variations — remove identical SAN content
-  for(const mr of moveRecords){
-    if(mr?.variations){
-      const seen=new Set();
-      const deduped=[];
-      for(const v of mr.variations){
-        if(v._relocated)delete v._relocated;
-        // v1.0.2: Deduplicate by group+san combination
-        const key=(v.group||'')+'|'+(v.san||'');
-        if(seen.has(key))continue; // Skip duplicate
-        seen.add(key);
-        deduped.push(v);
-      }
-      mr.variations=deduped.length>0?deduped:undefined;
+  // v1.2.4 round-87 (T-13, W3): the key is the FINAL RAV TEXT, the same key
+  //   the output boundary uses (_variationKey in ai-bridge.js). The round-86
+  //   key was `group|san`, which treated a 'pgn'-sourced and an engine-derived
+  //   copy of the same line as two different lines and kept both in the move
+  //   record; the duplicate was only dropped later, at serialization.
+  //   The fallbacks must be the ones the output boundary will use, so they
+  //   are derived from the record index exactly like ai-bridge.js does
+  //   (_pgnMvStartOffset + floor(i/2), and the side of move i).
+  const _dedupMvOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1;
+  moveRecords.forEach(function(mr,idx){
+    if(!mr||!mr.variations)return;
+    const seen=new Set();
+    const deduped=[];
+    const vmnFallback=_dedupMvOffset+Math.floor(idx/2);
+    const fiwFallback=(idx%2===1);          // color!=='white' -> black
+    const keyOf=(v)=>(typeof _variationKey==='function')
+      ?_variationKey(v,vmnFallback,fiwFallback)
+      :((v.group||'')+'|'+(v.san||''));
+    for(const v of mr.variations){
+      if(v._relocated)delete v._relocated;
+      const key=keyOf(v);
+      if(!key)continue;
+      if(seen.has(key))continue; // Skip duplicate
+      seen.add(key);
+      deduped.push(v);
     }
-  }
+    mr.variations=deduped.length>0?deduped:undefined;
+  });
   
   // Check for game over
   const st=gameStatus(gameState);
