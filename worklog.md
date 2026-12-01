@@ -1044,3 +1044,56 @@ staged 清单精确重建；`gradlew` 由 commit job 落 100755；`verifier_gate
 `verifier/runs/round86-delivery-report.md`（勘误两处）、
 `verifier/runs/round88-89-delivery-report.md`（新增）、各 `README.license`
 指纹台账均已同步。
+
+## round-90（PR#68 落库后复审收口）
+
+**背景**：`upload@1de6b42` 落库后，CodeRabbit 于 12:07 / 12:17 又发两批共 4 条
+actionable comments；同时新一轮全量逐行审查（617 tracked / 154,115 文本行）发现
+两个 issue 模板的 YAML 缩进错误。本轮不触碰版本、引擎、SDK、`chess.src`、
+`chess.html`、双 `BUNDLE_SHA256`、5 份 `README.license` 台账与人工更新的
+`LICENSE&NOTICE.zip`。
+
+**采纳（4 条 PDf 意见 → 3 真报 1 条件性误报）**：
+
+- `src/main/assets/stats.html`：撤销 round-89 的「`;` 注释改写为花括号注释」
+  （注释内 `}` 会提前闭合花括号，`Nf6` 泄漏成可点击走法），改为原样保留
+  `;` 注释与终止换行；渲染器主线 / 括号匹配 / 变例走法收集三处本就跳过
+  `;` 与首列 `%`，无需转换。
+- `src/main/assets/stats.html`：`_statsPastePGN()` 把「清空 JS token + 调用
+  `statsCancelPendingImports()`」从 `prompt()` 之前整体移入 `if(text)` 提交分支。
+  round-89 的前置失效在用户**取消**粘贴时也会丢弃在途文件导入；Java
+  `statsImportGeneration` 单调递增不可回滚，仅恢复 JS token 不足以修复。
+- `verifier/v11/source-gate.py` + `verifier/v13/source-gate.py`：归一化新增
+  **逐语句**「引用必须已有更早定义」检查。原先只在循环末尾做集合差
+  `referenced_defs - seen_defs`，对调两条 `def` 语句后 effective form 逐字节相同
+  （fail-open），而 Groovy 会在配置阶段抛 `MissingPropertyException`。
+- `verifier/v13/rav-flatten-diff.js`：`stripBrace` 升级为 `stripComments`
+  （同时剥离 `;` 行注释、首列 `%` 转义行、`{...}`）；新增 `}` 注入哨兵用例，
+  用例数 10 → 11。该项是上一条的**必需配套**：PDF 对当前 HEAD 的事实前提有误
+  （当前确有花括号转换，护栏 `10/10` 绿），但只删转换不改护栏会立刻 `9/10` 红。
+
+**新发现**：`.github/ISSUE_TEMPLATE/bug_report.yml` /
+`feature_request.yml` 第 2 行起整体多 1 个前导空格，PyYAML 报
+`mapping values are not allowed here (line 2, column 13)`；去掉后
+`yaml.safe_load` 顶层键 `['name','description','title','labels','body']` 齐全。
+
+**门禁范围边界同步**：这两个 ISSUE_TEMPLATE 不在 v11/v13 `source-gate.py` 的
+`allowed_exact` 中，`allowed_prefixes` 也不含 `.github/`，只改模板会让 CI 报
+`OUT_OF_SCOPE` 红。本轮在两套门禁各登记两条路径（范围登记，非放宽白名单），
+`check()` 调用数仍为 v11 27 / v13 38，契约字符串未动。
+
+**误报剔除 / 口径**：12:07 的「`stripBrace` 当前就会把正确输出判失败」对
+`upload@1de6b42` 为误报（实测 `10/10` rc=0）；但其建议保留为原子变更的一部分。
+扫描初报「181 条冲突标记」复核后全是 `=======` 分隔线，真实冲突标记 0。
+`_invalidateAiRequest` 在当前树命中 26 处，旧指南「全树 0 命中」是 round-82
+快照口径，已漂移；静态命中不能推出 R77 BUG-01/02 已修或未修。
+
+**验证（本会话实测）**：`rav-flatten-diff` 11/11 rc=0；负空间两向（删 `;` 分支 /
+只改业务文件）均 rc=1；v11/v13 正常 `build.gradle` 归一化 6 个
+`<WARNING:println>`、def 重排触发可读诊断且保留原文；两个模板 `yaml.safe_load`
+通过；`py_compile` / `node --check` 全过。浅克隆、无真机、无 1.2.4 APK，
+**未**重跑 38/38 / 27/27 端到端门禁，未做远端写操作。
+
+**仍为遗留**：`main@a3446ea` 未同步、PR #68 `open / dirty`、1.2.4 APK 从未重建、
+Sonar 新代码覆盖率 0.0% 与 18 条无 rule ID、R77/UP0 真机故障注入未做、
+`FileIoHelper.java` / `EngineConfigHelper.java` 的 round86 欠账未逐项闭环。

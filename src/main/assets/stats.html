@@ -3783,17 +3783,16 @@ function _pgnRavTextOf(fr,moveNumOf,sideOf){
   for(var c2=0;c2<content.length;c2++){
     var tk2=content[c2];
     if(tk2.k!=='move'){
-      // round-89 (Major): a `;` rest-of-line comment is rewritten as a BRACE
-      //   comment. The old form relied on a newline to end the comment, but
-      //   renderPGNText() reads a variation as ONE flat string; the comment
-      //   swallowed the moves after it and clicking a variation move replayed
-      //   the comment text as SAN. Brace comments are the boundary the
-      //   renderer already understands.
-      if(tk2.line&&tk2.t.charAt(0)===';'){
-        parts.push('{'+tk2.t.slice(1).trim()+'}');
-      }else{
-        parts.push(tk2.line?(tk2.t+'\n'):tk2.t);
-      }
+      // round-90 (CodeRabbit 12:17, Minor): a `;` rest-of-line comment is
+      //   emitted VERBATIM together with the newline that terminates it.
+      //   round-89 rewrote it as a BRACE comment, which changed the boundary
+      //   from "end of line" to "next }": a `}` inside the comment text closed
+      //   the brace early and the rest of the comment (e.g. `Nf6`) leaked out
+      //   as clickable SAN moves. renderPGNText() already skips `;` and
+      //   first-column `%` comments in all three walks (mainline, variation
+      //   bracket matching, variation move collection), so no conversion is
+      //   needed -- and a `}` inside a `;` comment cannot close anything.
+      parts.push(tk2.line?(tk2.t+'\n'):tk2.t);
       continue;
     }
     if(first){parts.push((white?num+'.':num+'...')+tk2.t);first=false;}
@@ -4859,15 +4858,17 @@ function _statsPastePGN(){
   _haptic('BUTTON_PRESS');
   var overlay=document.querySelector('.dov[role="dialog"]');
   if(overlay)overlay.remove();
-  // v1.2.4 round-89 (CodeRabbit 10:59, Minor): invalidate in-flight FILE
-  //   reads BEFORE the synchronous prompt() blocks the UI thread. Previously
-  //   this ran inside if(text) AFTER prompt() returned; a file read that
-  //   completed while the dialog was open passed the Java generation check
-  //   and its already-dispatched script replaced the freshly pasted PGN.
-  _statsImportToken='';
-  if(typeof AndroidBridge!=='undefined'&&AndroidBridge.statsCancelPendingImports){
-    try{AndroidBridge.statsCancelPendingImports();}catch(e){}
-  }
+  // v1.2.4 round-90 (CodeRabbit 12:17, Minor): invalidating older imports is
+  //   a COMMIT action, not an interaction-start action. round-89 cleared the
+  //   JS token and bumped the Java generation BEFORE prompt(); if the user
+  //   CANCELLED the paste, an in-flight FILE read A was still dropped on
+  //   completion (Java generation is monotonic and cannot be rolled back, so
+  //   restoring the JS token alone would NOT have been enough). Both sides
+  //   are now invalidated only inside if(text). A read that finishes while
+  //   prompt() blocks the UI thread queues its evalJsForImport runnable; by
+  //   the time that runnable executes, the generation has already been bumped
+  //   and the JS token cleared, so it is dropped there too. The consumer-side
+  //   token check in onStatsPGNFileRead() remains the second line of defence.
   var text=prompt(_lang==='zh'?'粘贴PGN文本:':'Paste PGN text:');
   // v1.0.2 CLEANUP: Removed the AndroidBridge.statsRequestImport feature check
   // — it was leftover from an earlier design where paste sent the PGN to the
@@ -4876,11 +4877,14 @@ function _statsPastePGN(){
   // the paste if the bridge method was absent (which it now is — see the
   // statsSelectPGNFile cleanup).
   if(text){
-    // v1.2.4 round-85 / round-89: the invalidation now happens BEFORE the
-    //   prompt above (see the round-89 comment there), so no in-flight file
-    //   read can land after the paste. Keep this block empty of bridge calls
-    //   to avoid bumping the Java generation twice.
+    // round-90: only NOW, when the paste is actually applied, do we retire
+    //   every older file import. Clearing the JS token makes the consumer
+    //   reject a late read; the bridge call bumps the Java generation so
+    //   evalJsForImport() drops the queued dispatch as well.
     _statsImportToken='';
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge.statsCancelPendingImports){
+      try{AndroidBridge.statsCancelPendingImports();}catch(e){}
+    }
     // v1.2.3 round-49 (F9): if getStatsPayload() returned empty/invalid,
     //   _payload is still null and `_payload.pgn=text` would throw an
     //   uncaught TypeError inside the onclick handler — the button looked

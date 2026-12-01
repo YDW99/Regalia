@@ -1,3 +1,67 @@
+# Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
+
+> 本段置顶；其下保留 round-87+88+89 合并说明与 round-87 发布说明原文
+> （append-only，历史表述不改写；勘误写在本段内）。
+
+- 生成时间：2026-12-01（Asia/Shanghai）
+- 基线：`upload@1de6b424098c0f287ccba43a6ceadd1105b7010e`（617 tracked）
+- **不改版本**（1.2.4 / 10204）、**不改 `chess.src`**、**不重建 `chess.html`**、
+  **不动 `BUNDLE_SHA256` 与 5 份 `README.license` 台账**、`LICENSE&NOTICE.zip` 原样保留
+- 交付：`Regalia-v1.2.4-round90-patch.zip`（9 文件，按仓库目录结构，解压即覆盖）
+  ＋ 独立 `upload.zip`（4 成员，仅业务/文档）
+
+## CodeRabbit 12:07 / 12:17 两批 4 条的判定与处置
+
+| # | 判定 | 处置 |
+|---|---|---|
+| 12:17 `;` 注释不应改写为花括号 | **真报** | `stats.html` 改为原样保留 `;` + 终止换行；配套改 `rav-flatten-diff.js` 的注释剥离 |
+| 12:17 取消粘贴丢弃在途文件导入 | **真报** | 清空 token + `statsCancelPendingImports()` 整体移入 `if(text)` 提交点 |
+| 12:07 门禁不检查诊断变量定义顺序 | **真报（fail-open）** | v11/v13 `source-gate.py` 逐语句校验「引用先于定义」 |
+| 12:07 `stripBrace` 应同时排 `;` 注释 | **对当前 HEAD 误报** | 但对 `upload@1de6b42` 实跑为 `10/10` 绿；其建议是 #1 的**必需配套项** |
+
+**原子变更警告**：`stats.html` 与 `rav-flatten-diff.js` 必须同时落地。实测只改前者、
+不改护栏，`rav-flatten-diff.js` 立刻从 `10/10` 跌到 `9/10`（rc=1）；两处同改后
+为 `11/11`（新增 `}` 注入哨兵 1 项）。规则程序走**直推**，不得放进 `upload.zip`。
+
+**新发现**：`.github/ISSUE_TEMPLATE/bug_report.yml` / `feature_request.yml` 第 2 行起
+整体多 1 个前导空格，标准 YAML 解析器报 `mapping values are not allowed here`；
+round-90 去掉该空格，`yaml.safe_load` 顶层键齐全。
+
+**勘误（append-only 留痕）**：下文 round-89 段所写「`;` 注释改写为花括号注释且不进入
+点击回放」是 round-89 当时的做法。实测注释文本含 `}` 时会提前闭合花括号注释，
+`Nf6` 泄漏为注释外文本并被收集成可点击走法；round-90 已撤销该改写，改为保留
+原始分号注释与换行。下方历史正文按纪律保留，不删除、不改写。
+
+**门禁范围边界同步（本轮新发现的落地阻塞点）**：`.github/ISSUE_TEMPLATE/*.yml`
+不在 v11/v13 `source-gate.py` 的 `allowed_exact` 里，`allowed_prefixes` 也不含
+`.github/`。只改这两个模板而不同步门禁，CI 会报 `OUT_OF_SCOPE` 红。round-90 已在
+v11/v13 的 `allowed_exact` 各登记两条路径 —— 这是**范围登记**（`allowed_exact`
+的历轮注释本就写「joins the allowed set this round」），不是放宽任何安全白名单；
+`check()` 调用数保持 v11 27 / v13 38，`SOURCE-V13-GATE OK (38 checks)` 契约未动。
+
+## 落地顺序（严格遵守通道隔离）
+
+1. **直推**（不进 `upload.zip`）：`verifier/v11/source-gate.py`、
+   `verifier/v13/source-gate.py`、`verifier/v13/rav-flatten-diff.js`、
+   `.github/ISSUE_TEMPLATE/*.yml`、`.github/workflows/*`（本轮未改 workflow）
+2. 确认仓库中**无**非根路径的 `upload.zip`
+3. 根目录放一份 `upload.zip`（4 成员：`stats.html`、`PATCH-NOTES.md`、
+   `worklog.md`、`verifier/runs/round90-delivery-report.md`）触发全链
+4. 绿 → bot 自动提交 → 自动只读复核再绿一次
+
+## 验收（本轮本地实测，非仓库侧声明）
+
+- `rav-flatten-diff` `11/11` rc=0；`}` 注入输入不再产生 `{} Nf6}`，`stripComments` 后无 `Nf6`
+- 负空间：删掉 `;` 分支 → rc=1；只改 `stats.html` 不改护栏 → `9/10` rc=1
+- v11/v13 `effective_gradle_script`：正常 `build.gradle` 归一化（6 个 `<WARNING:println>`）；
+  对调 `def missingKeys` / `def fallbackReason` → 输出「referenced before its definition」、
+  整块保留原文、effective form 改变（fail-open 已关闭）
+- 两个 ISSUE_TEMPLATE `yaml.safe_load` 通过；v11/v13 门禁 `py_compile` 通过；护栏 `node --check` 通过
+- `main@a3446ea` 未同步、PR #68 `dirty`、1.2.4 APK 未重建：三项**仍为遗留**，
+  属远端写操作与构建发布，需用户明确确认，本补丁不包含
+
+---
+
 # Regalia v1.2.4 — round-87 + 88 + 89 合并补丁（CodeRabbit PR#68 收口）
 
 > 本文件以 **round-87 发布说明**为基线，前置以下合并说明。三个轮次的全部改动
