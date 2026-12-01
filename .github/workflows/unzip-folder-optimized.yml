@@ -162,6 +162,45 @@ name: Auto Unzip Folder to Root
 #   source-gate.py 另修 02:01 三条 Minor -> FIX-39/40/41（转义 $、输出方法、
 #     重复诊断 def）；release-helper.yml 两份文档均无新 actionable，本轮不改。
 # -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+# CodeRabbit PR#68 复审 (2026-12-01 03:10, 2 x Major, Data Integrity) -> FIX-42
+#   采纳：
+#     #1  `--exclude=__pycache__` 把 PR 已提交的 Java 源排除出 gate 树，
+#         v13 snapshot() 遍历文件系统，故 Java 范围检查直接漏掉它。
+#         去掉该 exclude；ZIP 预检对缓存成员的保护 (FIX-31/37) 保留。
+#     #2  gate 树 `git init -q` + `git add -A` 重建索引时，.gitignore 的
+#         `src/main/jniLibs/` 会静默丢弃 PR 强制提交的文件；原 PR 的 tracked
+#         状态随 .git 一起丢失，v13 的禁止跟踪检查只读这个临时索引。
+#         改为 checkout 真实 tracked 集合 UNION ZIP 暂存清单，用
+#         `git add -f --pathspec-file-nul` 精确重建并断言相等。
+#   剔除（经实测为误报 / 过时描述，不据此改动）：
+#     "v13 的快照排除该目录" —— workflow 层的 --exclude=src/main/jniLibs
+#         早在 FIX-32 已从实际 tar 命令删除（注释中仅留说明）。v13 的
+#         snapshot() 确实把
+#         jniLibs 列为 generated 跳过，但那属于门禁程序语义；本轮靠完整
+#         gate 索引兜住，不改 source-gate.py。
+#     "无 ZIP 时 GATE_COVERAGE 直接返回成功" —— 属实，但它是 #2 的放大描述
+#         而非独立缺陷：coverage 只比对 ZIP 暂存成员，无 ZIP 时没有可比对象。
+#         修好 gate 索引 + 新增 GATE_INDEX 断言后该短路已无漏检面，保留它，
+#         仅把日志改成不夸大的说明。
+# -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+# CI run #105 (16152b9, step 11 red) -> FIX-43
+#   根因：网页上传时把交付的 upload.zip 又误传了一份到 verifier/ 目录
+#         (verifier/upload.zip, 1,780,444 B，与交付版逐字节一致)。
+#         v13 的 out_of_scope 正确拒绝它，但只输出裸 AssertionError。
+#   采纳：Initialize 早期给出可读诊断 + 网页删除指引（不改白名单、不自动删）。
+#   剔除误报 / 不实施：
+#     "根 upload.zip 内容不对" —— 误报。CI 版 1,782,826 B 与交付版
+#         1,780,444 B 仅 ZIP 元数据/时间戳不同；35 成员集合与每个成员
+#         内容逐字节一致，preflight 全绿。
+#     "放宽 out_of_scope 允许 verifier/upload.zip" —— 错误方向：stray
+#         channel artifact 本就不该被允许，门禁红是正确行为。
+#     "自动在 candidate/gate 树里删掉它" —— 假绿：commit job 只 stage
+#         manifest 成员，真实仓库仍留着该文件，后续 smoke 必红。
+#     "是 workflow 缺陷导致 #105" —— 否；CI 用的是 1043 行版，FIX-42
+#         尚未上传，且本次红点与 FIX-42 无关。
+# -----------------------------------------------------------------------------
 # gradlew 的 100755 现在由本 workflow 在提交时落库（FIX-16），但
 #       main 分支仍需单独同步；zip 通道仍不接收 gradlew 内容（受保护）。
 # =============================================================================
@@ -292,6 +331,36 @@ jobs:
           #   no upload.zip — leaving it in the gate tree would red the gate.
           #   The commit job removes the copy in its own checkout separately.
           rm -f /tmp/candidate/upload.zip
+          # FIX-43 (CI run 46497365659 / #105): the web-upload flow can
+          #   accidentally commit a SECOND copy of the channel zip under a
+          #   subdirectory (e.g. verifier/upload.zip). v13's out_of_scope
+          #   check rightly rejects it, but the bare OUT_OF_SCOPE +
+          #   AssertionError gave no actionable guidance. Detect it here,
+          #   from the REAL tracked set, and explain the fix. NEVER delete it
+          #   here: that would launder the gate tree while the committed file
+          #   keeps reddening every later smoke run.
+          python3 - <<'PY'
+          import subprocess
+          import sys
+          raw = subprocess.check_output(["git", "ls-files", "-z"])
+          paths = [p.decode("utf-8", "surrogateescape")
+                   for p in raw.split(b"\0") if p]
+          stray = [p for p in paths
+                   if p != "upload.zip"
+                   and p.rsplit("/", 1)[-1].lower() == "upload.zip"]
+          if stray:
+              print("::error::misplaced channel artifact(s) are tracked: "
+                    + ", ".join(stray))
+              print("::error::Only the repository-root upload.zip is a valid "
+                    "channel input. Delete the listed file(s) on GitHub "
+                    "(web: open the folder -> click the file -> trash icon "
+                    "-> commit), then re-upload or re-run the workflow.")
+              print("::error::Do NOT widen the v13 out_of_scope allowlist and "
+                    "do NOT auto-remove it in the workflow: the real "
+                    "repository must be fixed, not the gate tree.")
+              sys.exit(1)
+          print("FIX-43: no misplaced channel artifact in checkout tracked set")
+          PY
           if [ ! -f /tmp/candidate/gradlew ]; then
             echo "::error::gradlew is missing from the checkout — cannot build a valid gate tree"
             exit 1
@@ -645,6 +714,17 @@ jobs:
           mv /tmp/channel /tmp/frozen/channel
           chmod -R a-w /tmp/frozen
           echo "✅ final artifact frozen: /tmp/frozen/{candidate,channel,gated.tar}"
+          # FIX-42 (CodeRabbit PR#68 review 2026-12-01 03:10, 2 x Major,
+          #   Data Integrity & Integration): snapshot the REAL tracked set of
+          #   the ORIGINAL checkout while cwd still owns its .git. The gate
+          #   tree below is a FRESH `git init`, so `git add -A` would rebuild
+          #   the index from .gitignore alone and silently drop files a PR
+          #   force-committed (e.g. src/main/jniLibs/README.txt). It is also
+          #   the only place where "already tracked" != "present in the new
+          #   index" can be observed. The gate index is rebuilt from this set
+          #   (plus the ZIP staging manifest) further down.
+          git ls-files -z > /tmp/checkout-tracked.raw.z
+          echo "FIX-42: checkout tracked set = $(tr -cd '\0' < /tmp/checkout-tracked.raw.z | wc -c) paths"
           # v1.2.4 round-87 (T-31): the gate runs on the CANDIDATE tree —
           #   checkout PLUS approved upload.zip members — not on the bare
           #   checkout. An upload carrying an unapproved RootDetector.java
@@ -655,7 +735,13 @@ jobs:
           #   that directory ever reached the candidate tree, v13's
           #   "no engine or signing material tracked" check MUST see it.
           #   FIX-31 already refuses such ZIP members at preflight.
-          tar -cf - -C /tmp/frozen/candidate --exclude=.git --exclude=__pycache__ . | tar -xf - -C /tmp/gate
+          # FIX-42: do NOT --exclude=__pycache__ here. A PR can force-commit
+          #   src/main/java/com/Regalia/__pycache__/Extra.java; excluding the
+          #   directory hid that Java source from v13's snapshot() entirely.
+          #   ZIP preflight (FIX-31/37) still rejects cache members, and the
+          #   candidate tree is copied BEFORE any verifier runs, so the only
+          #   __pycache__ content here is genuinely committed content.
+          tar -cf - -C /tmp/frozen/candidate --exclude=.git . | tar -xf - -C /tmp/gate
           chmod -R u+w /tmp/gate
           cd /tmp/gate
           # FIX-32: the gate must validate EXACTLY the set of paths that the
@@ -680,7 +766,11 @@ jobs:
           if not os.path.isfile(bundle):
               # No ZIP (smoke / read-only dispatch / PR): nothing is staged,
               #   and FIX-33 skips the whole commit job.
-              print("GATE_COVERAGE OK: 0 staged members (no-zip path)")
+              # FIX-42: coverage has no ZIP members to compare, but the gate
+              #   index is still rebuilt from the checkout tracked set and
+              #   asserted below; this path is NOT an unchecked pass.
+              print("GATE_COVERAGE OK: 0 staged members (no-zip path); "
+                    "gate index rebuilt from checkout tracked set by FIX-42")
               sys.exit(0)
 
           with tarfile.open(bundle) as tf:
@@ -730,7 +820,76 @@ jobs:
           cp -a /tmp/trusted-verifier/v13 verifier/v13
           chmod -R u+w verifier/v11 verifier/v13
           git init -q
-          git add -A
+          # FIX-42: rebuild the index from the REAL tracked set, not from a
+          #   bare `git add -A`. A fresh repo has no memory of what the PR
+          #   force-committed, so .gitignore (src/main/jniLibs/, generated
+          #   caches) used to drop those paths from `git ls-files`. v13's
+          #   `snapshot()` also treats jniLibs as generated, and its
+          #   "no engine or signing material tracked" reads `git ls-files` --
+          #   so BOTH defences were blind to an ignored-but-tracked file.
+          #   `git add -f` overrides .gitignore for EXACTLY the union below;
+          #   we deliberately do NOT force-add every local generated file.
+          python3 - <<'PY'
+          import os
+          import sys
+          import tarfile
+
+          raw = open("/tmp/checkout-tracked.raw.z", "rb").read().split(b"\0")
+          tracked = {p.decode("utf-8", "surrogateescape") for p in raw if p}
+          # FIX-6 removes the channel input from the candidate tree on purpose;
+          #   it is not repository content and must not be expected here.
+          tracked.discard("upload.zip")
+
+          staged = set()
+          bundle = "/tmp/frozen/gated.tar"
+          if os.path.isfile(bundle):
+              with tarfile.open(bundle) as tf:
+                  names = set(tf.getnames())
+                  if "channel/add-pathspecs.txt" in names:
+                      data = tf.extractfile("channel/add-pathspecs.txt").read().decode("utf-8")
+                      for line in data.splitlines():
+                          if not line.strip():
+                              continue
+                          if not line.startswith(":(literal)"):
+                              sys.exit("::error::FIX-42: unexpected pathspec in staging manifest")
+                          staged.add(line[len(":(literal)"):])
+
+          union = sorted(tracked | staged)
+          # Fail closed, with a readable diagnostic, if a committed/staged
+          #   path did not survive into the gate tree (any future tar drift).
+          missing = [p for p in union if not os.path.isfile(os.path.join("/tmp/gate", p))]
+          if missing:
+              sys.exit("::error::FIX-42: tracked/staged paths missing from gate tree: "
+                       + ", ".join(missing[:25]))
+
+          with open("/tmp/gate-index.z", "wb") as out:
+              for p in union:
+                  out.write(b":(literal)" + p.encode("utf-8", "surrogateescape") + b"\0")
+          print(f"FIX-42: gate index = {len(tracked)} checkout-tracked + "
+                f"{len(staged)} zip-staged = {len(union)} paths")
+          # Explicitly surface paths .gitignore would have hidden: these are
+          #   exactly the bypass the review identified. They now participate
+          #   in v13's tracked-material and Java-scope checks.
+          hidden = [p for p in union
+                    if p.startswith("src/main/jniLibs/")
+                    or "__pycache__" in p.split("/")]
+          if hidden:
+              print("FIX-42 TRACKED_IGNORED_PATHS " + "\nFIX-42 TRACKED_IGNORED_PATHS ".join(hidden))
+          PY
+          git add -f --pathspec-file-nul --pathspec-from-file=/tmp/gate-index.z
+          python3 - <<'PY'
+          import subprocess
+          import sys
+          got = {p for p in subprocess.check_output(
+              ["git", "ls-files", "-z"], cwd="/tmp/gate").split(b"\0") if p}
+          want = {p[len(b":(literal)"):] for p in
+                  open("/tmp/gate-index.z", "rb").read().split(b"\0") if p}
+          missing = sorted(want - got)
+          if missing:
+              sys.exit("::error::FIX-42 gate index is missing tracked paths: "
+                       + ", ".join(p.decode("utf-8", "surrogateescape") for p in missing[:25]))
+          print(f"FIX-42 GATE_INDEX OK: {len(got)} paths = checkout tracked UNION zip staged")
+          PY
           # v1.2.4 round-87 (T-32): executable bit BEFORE the commit. The
           #   gates read the INDEX mode (`git ls-files -s gradlew`), and the
           #   index is frozen by the commit. The round-86 order (commit, then
@@ -738,8 +897,9 @@ jobs:
           #   went red. BUILDING.md's local recipe had the same flaw.
           #
           # FIX-16 / FIX-29: with a ZIP, Initialize already set 0755 in the
-          #   candidate tree and tar preserved it, so `git add -A` recorded
-          #   100755 by itself. With NO zip, FIX-29 verified the checkout was
+          #   candidate tree and tar preserved it, so FIX-42's explicit
+          #   `git add -f` records 100755 by itself. With NO zip, FIX-29
+          #   verified the checkout was
           #   ALREADY 100755/0755 and deliberately did not touch it.
           #   Either way NO repair belongs here: a chmod at this point would
           #   re-launder a PR's 100644 regression (the batched review's exact
