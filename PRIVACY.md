@@ -1,3 +1,5 @@
+> **交付轮次**：round-88 / round-89 未改变本文件描述的隐私与数据口径；变更清单见 `PATCH-NOTES.md` 顶部。
+
 # Privacy Policy — Regalia
 
 ## v1.2.4 round-86 changes (2026.11.30)

@@ -449,6 +449,13 @@ let _fenSelected=false;
 // Yes = set AndroidBridge.setImportedPGN(pgn) then closeStatsPage. No =
 // closeStatsPage without setting the imported PGN.
 let _statsImportedPGN=null;
+// v1.2.4 round-89: opaque token of the ONLY PGN file import allowed to
+//   mutate _payload.pgn / _statsImportedPGN. Mirrored from StatsActivity.
+//   A paste clears it BEFORE the synchronous prompt() opens, so a file read
+//   that finishes during the dialog is rejected even if the Java-side UI
+//   generation check had already let it through.
+let _statsImportToken='';
+function _statsSetImportToken(t){_statsImportToken=(typeof t==='string')?t:'';}
 
 // v1.2.3 round-48 (PERF-2): parsePGN result cache keyed by the exact PGN text.
 //   Previously render() re-parsed on every call and each of the four nav
@@ -3672,6 +3679,15 @@ function _pgnTokenizeBody(body){
       var el=body.indexOf('\n',i);if(el<0)el=n;
       toks.push({k:'comment',t:body.slice(i,el),p:i,e:el,line:true});i=el;continue;
     }
+    // round-89: a `%` in the FIRST COLUMN starts a PGN escape line
+    //   (PGN standard 8.2.5). The whole line must be excluded from both
+    //   bracket parsing and move collection -- otherwise a `)` inside the
+    //   note closes the parent RAV early. Skipped entirely (not emitted as a
+    //   token) so it can never be copied into a rebuilt, single-line RAV.
+    if(c==='%'&&(i===0||body.charAt(i-1)==='\n')){
+      var pl=body.indexOf('\n',i);if(pl<0)pl=n;
+      i=pl;continue;
+    }
     if(c==='{'){
       var e=body.indexOf('}',i);if(e<0)e=n-1;
       toks.push({k:'comment',t:body.slice(i,e+1),p:i,e:e+1});i=e+1;continue;
@@ -3682,9 +3698,15 @@ function _pgnTokenizeBody(body){
     }
     if(c>='0'&&c<='9'){
       var k=i;while(k<n&&body.charAt(k)>='0'&&body.charAt(k)<='9')k++;
-      var dots=0;while(k<n&&body.charAt(k)==='.'){dots++;k++;}
-      if(dots>0){toks.push({k:'num',t:body.slice(i,k),p:i,e:k});i=k;continue;}
-      // fall through: digit-led move
+      // round-89: PGN permits WHITESPACE between the move number and its
+      //   dot(s) (`1 . e4`, `1... Nf6` with a space). The old scanner looked
+      //   for dots immediately after the digits, so `1` became a MOVE token
+      //   and the flattened RAV numbered the line one ply off. Skip only
+      //   horizontal whitespace (never a newline) before the dots.
+      var ds=k;while(ds<n&&(body.charAt(ds)===' '||body.charAt(ds)==='\t'))ds++;
+      var dots=0;while(ds<n&&body.charAt(ds)==='.'){dots++;ds++;}
+      if(dots>0){toks.push({k:'num',t:body.slice(i,ds),p:i,e:ds});i=ds;continue;}
+      // fall through: digit-led move (0-0, 0-0-0, result markers)
     }
     var p=i;
     // T-07: `!` / `?` are part of the move token so the annotation survives.
@@ -3761,9 +3783,17 @@ function _pgnRavTextOf(fr,moveNumOf,sideOf){
   for(var c2=0;c2<content.length;c2++){
     var tk2=content[c2];
     if(tk2.k!=='move'){
-      // T-06: a `;` comment must keep its line end, otherwise the rebuilt
-      // text would comment out everything that follows it on that line.
-      parts.push(tk2.line?(tk2.t+'\n'):tk2.t);
+      // round-89 (Major): a `;` rest-of-line comment is rewritten as a BRACE
+      //   comment. The old form relied on a newline to end the comment, but
+      //   renderPGNText() reads a variation as ONE flat string; the comment
+      //   swallowed the moves after it and clicking a variation move replayed
+      //   the comment text as SAN. Brace comments are the boundary the
+      //   renderer already understands.
+      if(tk2.line&&tk2.t.charAt(0)===';'){
+        parts.push('{'+tk2.t.slice(1).trim()+'}');
+      }else{
+        parts.push(tk2.line?(tk2.t+'\n'):tk2.t);
+      }
       continue;
     }
     if(first){parts.push((white?num+'.':num+'...')+tk2.t);first=false;}
@@ -3784,13 +3814,20 @@ function _flattenNestedRavToParallel(text){
     // --- the trailing termination marker is not a move -------------------
     var resultMarker='';
     var rm=/(\s+)(1-0|0-1|1\/2-1\/2|\*)\s*$/.exec(body);
-    if(rm){resultMarker=rm[2];body=body.slice(0,rm.index);}
+    // round-89: keep the ORIGINAL separator (in particular the newline that
+    //   terminates a `;` rest-of-line comment). Replacing it with a single
+    //   space produced `e5;note*` -- the `*` became comment text.
+    if(rm){resultMarker=rm[2];body=body.slice(0,rm.index)+rm[1];}
 
     // --- starting position (FEN / SetUp) --------------------------------
     var startFullMove=1,mainStartIsWhite=true;
-    var fm=/\[FEN\s+"([^"]+)"\]/.exec(header);
+    // round-89: reuse the SAME lenient FEN header syntax that parsePGN()
+    //   accepts (quoted AND unquoted `[FEN ...]`). The old quoted-only
+    //   regex silently fell back to move 1 / White-to-move for an unquoted
+    //   header, so a Black-to-move game starting at 23 produced `1.d5`.
+    var fm=/\[FEN\s+(?:"([^"]*)"|([^\]\n]*))\]/.exec(header);
     if(fm){
-      var fp=fm[1].trim().split(/\s+/);
+      var fp=(fm[1]!==undefined?fm[1]:(fm[2]||'')).trim().split(/\s+/);
       if(fp.length>=6){
         mainStartIsWhite=(fp[1]!=='b');
         var fn=parseInt(fp[5],10);
@@ -3861,8 +3898,11 @@ function _flattenNestedRavToParallel(text){
       if(f2.nested)continue;                   // only top-level RAVs own a span
       if(f2.start<0||f2.end<=f2.start)continue;
       if(f2.anchor<0)continue;
-      var list=slotList[f2.order];
-      if(!list||!list.length)continue;
+      var list=slotList[f2.order]||[];
+      // round-89: emit the span EVEN WHEN the list is empty. Every flattened
+      //   RAV of this subtree was a duplicate of an earlier one, so the
+      //   correct output is an EMPTY replacement. Skipping the span left the
+      //   original nested RAV verbatim in the rebuilt text.
       spans.push({s:f2.start,e:f2.end,t:list.join(' ')});
     }
     spans.sort(function(x,y){return x.s-y.s;});
@@ -3883,7 +3923,7 @@ function _flattenNestedRavToParallel(text){
       }
       out.push(body.charAt(p2));
     }
-    return header+out.join('')+(resultMarker?(' '+resultMarker):'');
+    return header+out.join('')+resultMarker;
   }catch(e){
     // v1.2.4 round-87 (T-12): the failure strategy is "fall back to the
     //   original text", but it must be LOUD in the console — a silently
@@ -4044,6 +4084,15 @@ function renderPGNText(parsed,evalData,comments){
       i=end+1;
       continue;
     }
+    // round-89: rest-of-line `;` / first-column `%` comments are skipped
+    //   before any result marker, move number or SAN is matched. Otherwise
+    //   `e5; note *` rendered the `*` as a result INSIDE the comment text
+    //   and `Nf6` in a comment became a clickable move.
+    if(movetext[i]===';'||(movetext[i]==='%'&&(i===0||movetext[i-1]==='\n'))){
+      let lEnd=movetext.indexOf('\n',i);
+      result+='<span class="comment">'+_escFEN(movetext.substring(i,lEnd<0?movetext.length:lEnd))+'</span>';
+      i=(lEnd<0?movetext.length:lEnd);continue;
+    }
     // Variation block (...) — recursively render with side tracking.
     // v1.0.3: Variation moves are now CLICKABLE. Each variation is registered
     //   in the _variations[] array with metadata needed to reconstruct the
@@ -4061,6 +4110,17 @@ function renderPGNText(parsed,evalData,comments){
       let depth=1;
       let j=i+1;
       while(j<movetext.length&&depth>0){
+        // round-89: skip PGN comment boundaries BEFORE looking at brackets,
+        //   so a `)` inside {...}, ;... or a % escape line cannot close the
+        //   variation early.
+        if(movetext[j]==='{'){
+          let cEnd=movetext.indexOf('}',j);
+          j=(cEnd<0?movetext.length:cEnd+1);continue;
+        }
+        if(movetext[j]===';'||(movetext[j]==='%'&&(j===0||movetext[j-1]==='\n'))){
+          let lEnd=movetext.indexOf('\n',j);
+          j=(lEnd<0?movetext.length:lEnd);continue;
+        }
         if(movetext[j]==='(')depth++;
         if(movetext[j]===')')depth--;
         j++;
@@ -4091,6 +4151,13 @@ function renderPGNText(parsed,evalData,comments){
           varRendered+='<span class="comment">{'+_escFEN(variationText.substring(vi+1,vEnd))+'}</span>';
           vi=vEnd+1;
           continue;
+        }
+        // round-89: `;` and first-column `%` comments are skipped as a whole
+        //   BEFORE move-number / SAN / bracket collection, so comment text
+        //   never becomes a clickable move of the variation.
+        if(variationText[vi]===';'||(variationText[vi]==='%'&&(vi===0||variationText[vi-1]==='\n'))){
+          let vLineEnd=variationText.indexOf('\n',vi);
+          vi=(vLineEnd<0?variationText.length:vLineEnd);continue;
         }
         let vNumMatch=variationText.substring(vi).match(/^(\d+\.+)/);
         if(vNumMatch){
@@ -4792,6 +4859,15 @@ function _statsPastePGN(){
   _haptic('BUTTON_PRESS');
   var overlay=document.querySelector('.dov[role="dialog"]');
   if(overlay)overlay.remove();
+  // v1.2.4 round-89 (CodeRabbit 10:59, Minor): invalidate in-flight FILE
+  //   reads BEFORE the synchronous prompt() blocks the UI thread. Previously
+  //   this ran inside if(text) AFTER prompt() returned; a file read that
+  //   completed while the dialog was open passed the Java generation check
+  //   and its already-dispatched script replaced the freshly pasted PGN.
+  _statsImportToken='';
+  if(typeof AndroidBridge!=='undefined'&&AndroidBridge.statsCancelPendingImports){
+    try{AndroidBridge.statsCancelPendingImports();}catch(e){}
+  }
   var text=prompt(_lang==='zh'?'粘贴PGN文本:':'Paste PGN text:');
   // v1.0.2 CLEANUP: Removed the AndroidBridge.statsRequestImport feature check
   // — it was leftover from an earlier design where paste sent the PGN to the
@@ -4800,14 +4876,11 @@ function _statsPastePGN(){
   // the paste if the bridge method was absent (which it now is — see the
   // statsSelectPGNFile cleanup).
   if(text){
-    // v1.2.4 round-85 (PR #64): a paste import invalidates any in-flight PGN
-    //   FILE read (slow provider) — without this, that read's late
-    //   onStatsPGNFileRead would overwrite the freshly pasted payload and
-    //   _statsImportedPGN (StatsActivity drops the stale callback via its
-    //   import-generation guard).
-    if(typeof AndroidBridge!=='undefined'&&AndroidBridge.statsCancelPendingImports){
-      try{AndroidBridge.statsCancelPendingImports();}catch(e){}
-    }
+    // v1.2.4 round-85 / round-89: the invalidation now happens BEFORE the
+    //   prompt above (see the round-89 comment there), so no in-flight file
+    //   read can land after the paste. Keep this block empty of bridge calls
+    //   to avoid bumping the Java generation twice.
+    _statsImportToken='';
     // v1.2.3 round-49 (F9): if getStatsPayload() returned empty/invalid,
     //   _payload is still null and `_payload.pgn=text` would throw an
     //   uncaught TypeError inside the onclick handler — the button looked
@@ -4855,7 +4928,16 @@ function _statsSelectPGNFile(){
 // v1.0.2 FIX: Callback invoked by StatsActivity.onActivityResult after a PGN
 // file has been picked and read. Updates the payload and re-renders the stats
 // page with the imported PGN (mirrors _statsPastePGN behavior).
-function onStatsPGNFileRead(content,truncated){
+function onStatsPGNFileRead(content,truncated,token){
+  // v1.2.4 round-89 (CodeRabbit 10:59, Minor): the CONSUMER must decide
+  //   whether this result still belongs to the most recent import. A stale
+  //   file read must not touch _payload.pgn or _statsImportedPGN at all.
+  //   `token` is absent only for legacy WebViews / older APK instances, which
+  //   keep the previous behaviour (single-import flow).
+  if(typeof token==='string'&&token!==_statsImportToken){
+    console.warn('[stats] dropping stale PGN file import result');
+    return;
+  }
   // v1.2.4 round-87 (T-10): Java now reports the truncation FLAG instead of
   //   injecting a "{ Warning: file truncated ... }" comment into the PGN
   //   payload (that comment corrupted the imported record and was re-exported

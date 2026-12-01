@@ -1,3 +1,41 @@
+# Regalia v1.2.4 — round-87 + 88 + 89 合并补丁（CodeRabbit PR#68 收口）
+
+> 本文件以 **round-87 发布说明**为基线，前置以下合并说明。三个轮次的全部改动
+> 已合入同一个按仓库目录结构组织的 zip，解压即覆盖；详见
+> `verifier/runs/round88-89-delivery-report.md`。
+
+- 合并补丁生成时间：2026-12-01（Asia/Shanghai）
+- 组成：`Regalia-v1.2.4-round87-patch.zip`（49 文件）＋ round88（13 个直推文件，
+  覆盖同名路径）＋ round89（源码 / 门禁 / 护栏 / 文档修订）
+- **新 `chess.html`**：SHA-256 `5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36`；v11/v13 `source_archive.py` 的
+  `BUNDLE_SHA256` 已同步（round-87 旧值 `4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b` 留痕）。
+- 落地顺序：先直推 round88/89 的规则程序与 workflow（不要放进 `upload.zip`），
+  再让 CI 消费根目录 `upload.zip`；`gradlew` 由 commit job 落 100755。
+
+## round-88：交付链工程（FIX-1~43）
+
+候选树门禁、单文件 `gated.tar` 保留隐藏文件、trusted verifier 只读快照、
+逐成员 sha256 绑定、gate 索引由 `checkout tracked ∪ staged` 精确重建（FIX-42）、
+非根 `upload.zip` 的可读诊断（FIX-43）、PR 路径也生成 `gated.tar`、
+`github` 子串规则收窄、tag 触发不进 commit job、`release-helper.yml` 的
+分页基线 / SHA-256 正文绑定 / 降级 changelog / 权限下移等。两个 workflow 与
+`source-gate.py` 的最终版分别为 1203 / 429 / 1037 行。
+
+## round-89：CodeRabbit 五批复审
+
+| 批次 | 采纳 | 剔除（经实测为误报 / 已由 round88 解决） |
+|---|---|---|
+| 03:10（2 Major） | 已由 FIX-42 解决 | — |
+| 03:30（9 条） | v11 fallback 严格验证器、护栏退出码、Chess960 perft 独立参考值（21/528/12189，python-chess 1.11.2 核验）、负向测试比较正常 vs 变异输出 | `BUNDLE_SHA256` 改成 `83f4b3f7…`（那是 round-86 旧值）、两个护栏锚点不存在、变异正则不匹配 |
+| 10:59（12 条） | `_clockSpanHtml` 模块作用域、`stats.html` 六项、LRU 覆盖保存、导入 token 消费端守卫、文档勘误 3 处 | — |
+| 11:06（1 条） | v13 诊断变量缺失定义检查（FIX-44） | — |
+
+`stats.html` 六项：数字与句点间空白、第一列 % 转义行、展平与统计解析共用
+未加引号 FEN、去重后生成空替换项、结束标记前保留换行、`;` 注释改写为花括号
+注释且不进入点击回放。
+
+---
+
 # Regalia v1.2.4 — round-87 发布说明（评审响应轮：候选树门禁、作用域修复、共享上限）
 
 - 生成时间：2026-11-30（Asia/Shanghai）

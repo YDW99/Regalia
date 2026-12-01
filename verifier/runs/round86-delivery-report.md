@@ -56,6 +56,16 @@ GitHub 上的两个 diff 数字都对，但**基准不同**：
 对局**）；弹窗期间冻结棋钟并阻止 AI 落子；返回键一律映射"继续对局"，绝不
 静默接受和棋。
 
+> **勘误（round-89，CodeRabbit PR#68 review 10:59）**：上一段描述的是
+> round-86 的**设计意图**，不是当时可运行的实际结果。`showDrawClaimPrompt`、
+> `_drawClaimStatusKey`、`_drawClaimPausedClock` 三个状态原先声明在
+> `_renderReviewMode()` 函数体内；模块级绑定从未存在，第一次检测到 50 步 /
+> 三次重复申领时 `_applyGameOver()` 的裸读实测抛
+> `ReferenceError: showDrawClaimPrompt is not defined`，棋盘渲染随之崩溃，
+> **不会显示弹窗**。该缺陷由 round-87 的 T-01 上移到模块级 UI 状态区修复，
+> 并由 `verifier/v13/draw-claim-scope-test.js`（10 项，含负空间）守住不变量；
+> 见 `PATCH-NOTES.md` 第一节与 `worklog.md` 的 T-01 记录。
+
 **死局判定次序**：`isDeadPosition()` 上移到走子计数器规则之前（FIDE 5.2.2）。
 
 **实时时钟**：剩余时间实时下发引擎；双栏布局读同一实时源。
@@ -81,9 +91,19 @@ SAF 导入行数上限 5,000 → 200,000；多局 PGN 改用 Toast 提示。
   `a3446ea`。round-87 的改动见 `PATCH-NOTES.md` 顶部的 round-87 段与
   `worklog.md` 末尾的 round-87 段。
 * **固定源码比较基线**：`f78317919818a02c1fa169a99b85cad6ebf8a1fe`（**按完整
-  SHA fetch**——它不是任何 ref 的祖先，浅克隆里没有）。导出用
-  `git archive r77-base | tar -x -C /tmp/r77base`（基线树里不能有 `.git/`，
-  v13 的摘要会把目录内容算进去）。
+  SHA fetch**——它不是任何 ref 的祖先，浅克隆里没有）。在新克隆里导出时
+  **不要假定 `r77-base` 这个 ref 已存在，也不要假定 `/tmp/r77base` 已建**；
+  直接对已 fetch 的完整 SHA 执行（round-89 更正）：
+
+  ```sh
+  BASE=f78317919818a02c1fa169a99b85cad6ebf8a1fe
+  git fetch --no-tags origin "$BASE"
+  mkdir -p /tmp/r77base
+  git archive "$BASE" | tar -x -C /tmp/r77base
+  ```
+
+  基线树里不能有 `.git/`（v13 的摘要会把目录内容算进去）。`BUILDING.md`
+  的等价写法是先 `git branch -f r77-base "$BASE"` 再 archive，两者皆可。
 * **两个 source gate 的 `--base` 语义不同**：v13 要**目录**，v11 要**commit
   SHA**，不可共用一个参数。
 * **恢复指南**：仓库外的会话草稿（round-86 的进度恢复指南），内容已并入本
@@ -107,3 +127,14 @@ SAF 导入行数上限 5,000 → 200,000；多局 PGN 改用 Toast 提示。
 
 *数据来源：GitHub `/compare`、`/pulls/68`、`/pulls/68/comments`（37 条）、
 `/pulls/68/reviews`（4 条）、`/issues/65`；两棵树逐文件实测。*
+
+---
+
+## 6. round-88 / round-89 后续（本合并补丁）
+
+round-88 = 交付链工程的 FIX-1~43（候选树门禁、单文件 tar 防隐藏文件丢失、
+trusted verifier 快照、门禁索引重建、CI 触发与提交闭环等 13 个直推文件）。
+round-89 = CodeRabbit PR#68 五批复审的采纳项与误报剔除，并重建 `chess.html`
+（新 `BUNDLE_SHA256` = `5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36`，旧 `4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b`）。
+完整清单、误报剔除表与落地顺序见
+`verifier/runs/round88-89-delivery-report.md` 与 `PATCH-NOTES.md` 顶部。

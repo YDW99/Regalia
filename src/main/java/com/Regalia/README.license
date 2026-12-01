@@ -1,3 +1,15 @@
+v1.2.4 round-89 (2026.12.01): CodeRabbit PR#68 close-out (merged patch).
+  - PgnCacheManager.java (GPL v3): an OVERWRITE save now refreshes the
+    independent SharedPreferences access time, so a long-idle entry that was
+    just re-saved is no longer evicted ahead of a genuinely stale one. The
+    visible list order (by file mtime) is unchanged.
+  - StatsActivity.java (GPL v3): a per-file-import opaque token is mirrored
+    into stats.html and verified by the CONSUMER, closing the window where a
+    slow file read landed while the synchronous paste prompt() blocked the UI
+    thread and overwrote the freshly pasted PGN. The existing generation guard
+    stays as defence in depth.
+  - No permission, engine lifecycle, Binder transport or dependency changes.
+
 v1.2.4 round-87 (2026.11.30): round-87 code delivery — shared import caps, failure reporting, storage permission, LRU access times.
   - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
   - FileIoHelper.java (GPL v3): T-29 — the legacy storage runtime permission

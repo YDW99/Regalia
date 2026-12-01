@@ -3462,6 +3462,18 @@ return h;
  * @param {string} oppC - Opponent color ('white' or 'black')
  * @returns {string} h with AI bar HTML appended
  */
+// v1.2.4 round-89 (CodeRabbit PR#68 review 2026-12-01 10:59, Major):
+//   the shared clock badge helper used to be declared INSIDE _renderAIBar().
+//   _renderPlayerBar() also calls it, so a timed game rendered the player bar
+//   with `ReferenceError: _clockSpanHtml is not defined` and renderInternal()
+//   replaced the board with its error page. The helper is module-scoped now;
+//   non-timed games still emit no clock markup (the callers keep their guards).
+function _clockSpanHtml(id,color){
+  const _c=(gameClocks!==undefined&&gameClocks)?gameClocks[color]:null;
+  const _sec=_c?((_c.displayRemainingSec!=null)?_c.displayRemainingSec:_c.remainingSec):0;
+  return `<span id="${id}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(_sec)}</span>`;
+}
+
 function _renderAIBar(h, oppC){
 // v1.0.4 Rev37: AI bar captured pieces split at 7 — pieces 8+ go to line 3.
 {const _aiCapHtml=capturedPiecesHtml(gameState.board,oppC,playerColor,7);
@@ -3476,12 +3488,7 @@ const _aiClockId=_aiClockColor==='white'?'clock-white':'clock-black';
 // v1.2.4 round-87 (T-26): the clock badge markup was duplicated verbatim in
 //   the AI bar and the player bar — two long template literals that had to
 //   stay in step (a style change in one and not the other was invisible in
-//   review). One helper renders both.
-function _clockSpanHtml(id,color){
-  const _c=(gameClocks!==undefined&&gameClocks)?gameClocks[color]:null;
-  const _sec=_c?((_c.displayRemainingSec!=null)?_c.displayRemainingSec:_c.remainingSec):0;
-  return `<span id="${id}" style="font-family:monospace,system-ui,-apple-system,sans-serif;font-size:.85rem;font-weight:700;color:var(--text);background:rgba(0,0,0,.3);padding:2px 8px;border-radius:4px;border:1px solid var(--border);min-width:48px;text-align:center">${formatClock(_sec)}</span>`;
-}
+//   review). One helper renders both. round-89 moved it to module scope.
 const _aiClockHtml=(gameClocks !== undefined&&gameClocks)?_clockSpanHtml(_aiClockId,_aiClockColor):'';
 // v1.0.4 Rev36 LAYOUT: AI opponent bar restructured for cleaner multi-line display.
 // Line 1: AI name + level + clock + waiting/thinking indicator (compact status).

@@ -1,3 +1,5 @@
+> **交付轮次**：本树已合入 round-87 + round-88 + round-89 合并补丁；见 `PATCH-NOTES.md` 顶部与 `verifier/runs/round88-89-delivery-report.md`。
+
 # Regalia ♔
 
 <!-- AI-GEN: AI assisted

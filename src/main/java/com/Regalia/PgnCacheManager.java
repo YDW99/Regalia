@@ -248,6 +248,15 @@ public class PgnCacheManager {
                 } // mobsf-ignore: android_logging
             }
             AtomicFileStore.writeUtf8(file, pgn);
+            // v1.2.4 round-89 (CodeRabbit PR#68 review 10:59, Minor): an
+            //   OVERWRITE save is itself a fresh access. The round-86 LRU
+            //   records touch time only in get(), so a file read long ago and
+            //   just re-saved kept its OLD access time and could be evicted
+            //   ahead of a genuinely stale entry. The just-saved exemption in
+            //   evictIfNeeded() only protected it for ONE call.
+            //   The file's own mtime is still NOT touched (that would reorder
+            //   the visible list and change the entry's identity metadata).
+            _touchAccess(safe);
             Log.i(TAG, "PGN cache saved: " + safe + " (" + pgn.length() + " chars)"); // mobsf-ignore: android_logging
             // v1.2.4 round-84 (R77 BUG-06/P1): pass the JUST-SAVED file into the
             //   LRU eviction so it can never be the file this save deletes.

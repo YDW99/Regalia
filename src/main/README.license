@@ -1,3 +1,14 @@
+v1.2.4 round-89 (2026.12.01): CodeRabbit PR#68 close-out (merged patch).
+  - assets/chess.html rebuilt from the round-89 modules (25,242 LF lines /
+    1,553,564 bytes; SHA-256 5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36). The round-87 pin 4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b
+    and the 2026.11.29 version-bump value `c14fc006... / 1,500,928 bytes`
+    BELOW are HISTORICAL entries, not the current bundle identity; the live
+    ledger is src/main/assets/README.license.
+  - gradlew: the index mode is 100755 on the upload branch (CI commit job
+    wrote it); this patch carries the 0755 ZIP archive bit. Web uploads still
+    cannot convey an executable bit — see BUILDING.md and
+    verifier/runs/round88-89-delivery-report.md.
+
 v1.2.4 (2026.11.29): version bump + documentation sync (baseline: main round-82, HEAD 5d7fb4b).
   - Version: versionCode=10203->10204, versionName="1.2.3"->"1.2.4"
     (version.properties VERSION_PATCH 3->4 / VERSION_BUILD 123->124;

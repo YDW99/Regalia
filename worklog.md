@@ -952,7 +952,7 @@ git 基线 5d7fb4b + round-83 导入提交 e9b1d60）。round-83 是版本号/�
 | **T-09** | **完成**：建树时记录父帧与嵌套标志，「是否嵌套」「是否顶层」两处 O(n²) 两两扫描改为 O(1)。 |
 | **T-10 / T-11** | **完成**：`FileIoHelper` 成为 PGN 导入上限的**唯一来源**（200,000 行 / 10M 字符），`StatsActivity` 仍在用 5,000；截断不再往棋谱正文追加警告（改为标志随载荷传到页面并弹提示）；补 `pgn_truncated_notice` 中英条目（此前该键在任何 i18n 表里都不存在，toast 只能落回英文原文）。 |
 | **T-12** | **完成**：`_flattenNestedRavToParallel` 拆为 `_pgnTokenizeBody` / `_pgnBuildRavTree` / `_pgnRavTextOf` 三个单责函数；`_renderPlayerBar` 的重复模板字面量抽为 `_clockSpanHtml()`。拆分中暴露并修掉一个**作用域事故**：重构后 `n`（body 长度）随分词器移出函数作用域，rebuild 循环抛 `ReferenceError` 并被 `catch(e){return text;}` 吞掉——展平静默失效、原始文本原样返回。该 catch 现改为**在控制台出声**。 |
-| **T-13** | **完成**：变例身份抽为 `_variationKey()`，写入前与输出边界**共用同一把键**（round-86 的 `group|san` 把 'pgn' 来源与引擎来源的同一路线当成两条）。 |
+| **T-13** | **完成**：变例身份抽为 `_variationKey()`，写入前与输出边界**共用同一把键**（round-86 的 `group\|san` 把 'pgn' 来源与引擎来源的同一路线当成两条；round-89 转义表格单元格内的竖线，否则该行被解析成多一列）。 |
 | **T-14** | **完成（3 条）**：复盘派发块补 `else` 清位（`_evalLoading` 卡住会同时禁用心跳，引擎永远无法重启）；新增 `_reviewEvalPending` 区分「已派发的搜索」与「请求了但从未派发」，后者不再阻塞重启；`ChessWebViewClient` 在 Activity 正在结束/销毁时不再初始化引擎；fallback 屏停引擎后置空引用（终态显式化）。 |
 | **T-28 / T-29** | **完成**：`EngineConfigHelper` 的 10 个字段写入器 `void`→`boolean`，16 个调用点经 `persistField()` 汇总，失败弹 toast 并新增 i18n `engine_config_save_failed`；`FileIoHelper` 删除 13 处 `READ_EXTERNAL_STORAGE`（该权限对话框异步且**应用没有结果处理器**，用户只能反复重试却永远等不到授权），读不到的路径改为回退 SAF。 |
 
@@ -1011,3 +1011,36 @@ git 基线 5d7fb4b + round-83 导入提交 e9b1d60）。round-83 是版本号/�
 
 - `Regalia-v1.2.4-round87-patch.zip`——按**仓库根目录结构**组织，解压即覆盖。
 - 不变约束：versionCode 10204 / versionName "1.2.4"；引擎 100,695,968 B / `ffd8fc20…cf1daf8`；原生库集合三项；八项权限未变；归档 56,536 B / `6deebe3a…`；口令与 keystore 不入任何交付物。
+
+---
+
+## round-88 / round-89（合并补丁）
+
+**round-88**（交付链工程）：`unzip-folder-optimized.yml`、`release-helper.yml`、
+`verifier/v11/*`、`verifier/v13/*` 共 13 个直推文件的 FIX-1~43。关键结果：候选树
+门禁验证「checkout ∪ upload.zip」的同一棵树；单文件 `gated.tar` 保留隐藏文件；
+trusted verifier 快照使上传包无法替换门禁程序；gate 索引由 checkout tracked ∪
+staged 清单精确重建；`gradlew` 由 commit job 落 100755；`verifier_gate` 在 PR 与
+推送后只读复核两条路径都跑绿。
+
+**round-89**（CodeRabbit PR#68 五批复审）：
+
+- 采纳：`_clockSpanHtml` 上移到模块顶层（Major，计时对局玩家栏不再
+  `ReferenceError`）并重建 `chess.html`；`stats.html` 六项（数字与句点间空白、
+  第一列 % 转义行、与统计解析共用未加引号 FEN、去重后空替换项、结束标记前
+  换行、`;` 注释不进入点击回放）；`PgnCacheManager` 覆盖保存刷新 LRU；
+  `StatsActivity` + `stats.html` 用 token 在**消费端**拒绝过期文件导入；
+  v11 `source-gate.py` 移植严格 fallback 验证器；v13 补诊断变量**缺失定义**
+  检查（FIX-44）；三个护栏的退出码 / perft 独立参考值 / 负向测试严谨性。
+- 剔除误报（实测后不实施）：`BUNDLE_SHA256` 应改成 `83f4b3f7…`（那是 round-86
+  的旧值，会回退）；`rav-dedup-test.js` / `rav-flatten-diff.js` 的锚点不存在
+  （round-87 基线里都存在且脚本 rc=0）；负向变异正则不匹配（实测匹配）；
+  `github` 子串保护过宽已在 round-88 FIX-36 收窄；gradle 目录保护过宽是误报
+  （wrapper 逐字节钉在固定基线）。
+- 新指纹：`chess.html` = 25,242 行 / 1,553,564 字节，SHA-256 `5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36`
+  （v11/v13 `BUNDLE_SHA256` 同步，旧 `4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b` 留痕）。
+
+**文档**：`PATCH-NOTES.md`、`worklog.md`、`BUILDING.md`、
+`verifier/runs/round86-delivery-report.md`（勘误两处）、
+`verifier/runs/round88-89-delivery-report.md`（新增）、各 `README.license`
+指纹台账均已同步。

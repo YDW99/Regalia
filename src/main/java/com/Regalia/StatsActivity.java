@@ -107,6 +107,13 @@ public class StatsActivity extends Activity {
     //   no underscore prefix).
     private final java.util.concurrent.atomic.AtomicInteger statsImportGeneration =
             new java.util.concurrent.atomic.AtomicInteger(0);
+    // v1.2.4 round-89 (CodeRabbit PR#68 review 10:59, Minor): an opaque
+    //   per-FILE-import token. The Java-side generation check runs on the UI
+    //   thread, but a paste dialog is a synchronous prompt() that BLOCKS that
+    //   thread -- a read dispatched during the dialog could pass the check
+    //   before the paste handler bumped the generation. The token is mirrored
+    //   into stats.html and verified by the CONSUMER as well.
+    private volatile String statsImportToken = "";
     // v1.2.4 round-87 (T-20): the single in-flight background PGN read.
     private volatile Thread _pgnReadThread = null;
     // v1.2.3 round-44 (E4): BACK 键兜底状态。onKeyDown 把返回决策交给 JS
@@ -424,6 +431,11 @@ public class StatsActivity extends Activity {
             @JavascriptInterface
             public void statsCancelPendingImports() {
                 statsImportGeneration.incrementAndGet();
+                // Clear BOTH sides. The JS side already clears its own copy
+                // BEFORE prompt(); this evalJs is the UI-thread mirror for any
+                // case where the paste path is entered without the JS setter.
+                statsImportToken = "";
+                evalJs("if(typeof _statsSetImportToken==='function')_statsSetImportToken('');");
             }
 
             @JavascriptInterface
@@ -431,6 +443,12 @@ public class StatsActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        // round-89: mint the token for THIS file import and
+                        //   mirror it into the page. Only a callback carrying
+                        //   this exact token may mutate _payload.pgn.
+                        final String token = "f" + System.nanoTime();
+                        statsImportToken = token;
+                        evalJs("if(typeof _statsSetImportToken==='function')_statsSetImportToken('" + token + "');");
                         try {
                             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -782,6 +800,10 @@ public class StatsActivity extends Activity {
             //   generation — any older in-flight read (slow provider A racing
             //   this import B) is now stale and its dispatch will be dropped.
             final int importGeneration = statsImportGeneration.incrementAndGet();
+            // round-89: capture the token that was minted when the picker was
+            //   opened; a paste that started in the meantime has already
+            //   cleared both copies, so this read can no longer deliver.
+            final String readToken = statsImportToken;
             // v1.2.4 round-84 (R77 ROB-15/PERF-04): the bounded read (up to
             //   10M chars), the control-char sanitize and the JSON encode used
             //   to run on the UI thread inside onActivityResult — a large PGN
@@ -847,7 +869,7 @@ public class StatsActivity extends Activity {
                         //   with the payload so the page can tell the user
                         //   that the file was cut short -- instead of the
                         //   payload carrying a comment that said so.
-                        evalJsForImport("if(typeof onStatsPGNFileRead==='function'){try{var _d=" + jsonContent + ";onStatsPGNFileRead(_d.content," + (truncated[0] ? "true" : "false") + ");}catch(e){console.error('stats PGN read callback error:',e);}}", importGeneration);
+                        evalJsForImport("if(typeof onStatsPGNFileRead==='function'){try{var _d=" + jsonContent + ";onStatsPGNFileRead(_d.content," + (truncated[0] ? "true" : "false") + ",'" + readToken + "');}catch(e){console.error('stats PGN read callback error:',e);}}", importGeneration);
                     } catch (Throwable e) {
                         Log.e(TAG, "Stats PGN file read failed", e);
                         // v1.2.3 round-54 (PR56 CR#11): signal the failure explicitly

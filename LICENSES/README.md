@@ -1,3 +1,5 @@
+> round-89: `chess.html` rebuilt; SHA-256 `5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36` (was `4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b`). See `verifier/runs/round88-89-delivery-report.md`.
+
 # LICENSES/ — License & Notice File Index
 
 <!-- AI-GEN: AI assisted

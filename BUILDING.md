@@ -150,6 +150,8 @@ Local reproduction:
 # FIRST, then create the branch from the fetched object. (A dropped TLS
 # connection is a transient network fault, so the fetch is retried.)
 git fetch --no-tags origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
+# round-89: the ref is created here (a fresh clone has no `r77-base`), and the
+#   target directory must exist. `git archive <full-SHA>` is equally valid.
 git branch -f r77-base f78317919818a02c1fa169a99b85cad6ebf8a1fe
 mkdir -p /tmp/r77base && git archive r77-base | tar -x -C /tmp/r77base
 
@@ -3509,3 +3511,17 @@ Updated 11 version-number locations per `版本号位置.md`:
 ---
 
 *AI-GEN*
+---
+
+## round-89 bundle rebuild (CodeRabbit PR#68)
+
+`src/main/assets/chess.src/ui.js` moved `_clockSpanHtml()` to module scope so
+`_renderPlayerBar()` can call it (a timed game previously threw
+`ReferenceError`). `chess.html` was rebuilt deterministically with
+`python3 build-chess.py` (two consecutive builds byte-identical):
+
+- SHA-256: `5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36`
+- `verifier/v11/source_archive.py` and `verifier/v13/source_archive.py`
+  `BUNDLE_SHA256` were updated together; the round-87 value `4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b`
+  remains documented in the license ledgers.
+- `stats.html` is NOT part of the bundle and was edited independently.
