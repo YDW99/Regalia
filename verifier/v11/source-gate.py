@@ -416,6 +416,21 @@ def _normalize_fallback_warnings(effective: str) -> str:
             if any(_DANGEROUS.search(body) for body in interp_bodies):
                 verified = False
                 break
+            # round-90 (CodeRabbit 12:07, Minor): the end-of-loop set
+            #   difference `referenced_defs - seen_defs` is ORDER-BLIND.
+            #   Swapping the two `def` statements kept both sets -- and thus
+            #   the five <WARNING:println> tokens -- unchanged, so check 12
+            #   stayed green while Groovy evaluated
+            #   `def fallbackReason = "... ${missingKeys.join(', ')}"` before
+            #   `def missingKeys` and aborted configuration with
+            #   MissingPropertyException. Validate after EVERY statement:
+            #   each reference must be backed by an EARLIER definition.
+            if referenced_defs - seen_defs:
+                print("FALLBACK_BLOCK_NOT_NORMALIZED: a diagnostic local is "
+                      "referenced before its definition; the whole block "
+                      "keeps participating in the build.gradle comparison")
+                verified = False
+                break
             warning = _WARNING_STMT.fullmatch(clean)
             if warning:
                 # Do NOT scan _DANGEROUS over `clean`: the literal warning
@@ -791,6 +806,13 @@ def main() -> None:
         "src/main/java/com/Regalia/StabilizationHelper.java", "src/main/java/com/Regalia/EngineProcessManager.java",
         "src/main/java/com/Regalia/SafPickerHelper.java", "src/main/java/com/Regalia/JsBridgeGateway.java",
         "src/main/java/com/Regalia/PermissionHelper.java",
+        # v1.2.4 round-90: the two issue form templates carried a one-space
+        #   indentation error (name: at column 0, every other key at column 1)
+        #   that standard YAML parsers reject. They join the out-of-scope
+        #   boundary this round alongside the reviewed guardrail / stats.html
+        #   fixes -- a scope REGISTRATION, not a security-whitelist relaxation.
+        ".github/ISSUE_TEMPLATE/bug_report.yml",
+        ".github/ISSUE_TEMPLATE/feature_request.yml",
     }
     allowed_prefixes = ("verifier/v11/", "verifier/runs/round72", "verifier/runs/recovery-round72", "verifier/runs/v11-", "verifier/runs/2026",
                         # v1.2.3 round-81: every verifier version is a living tool;
