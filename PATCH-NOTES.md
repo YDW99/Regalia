@@ -1,5 +1,35 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-92 — CodeRabbit PR#68 re-review residuals (2026-12-02)
+
+- Scope: all 8 actionable findings from the two follow-up reviews (02:46 and
+  03:36), triaged against the round91 landed tree (CI `3c68280` + round91
+  patch). Seven code/config defects + one documentation-command defect.
+- **Major, data integrity**: `chess.src/ai-bridge.js` `_uciToSAN()` rewrote a
+  Chess960 "king captures own rook" UCI destination to g1/c1 but never
+  attached the castle flag; round-91 made `_castleSide()` authoritative on
+  the explicit flag in 960, so the rook stayed put. The side is now recorded
+  and passed via `mv.to.castle`, mirroring `uciToCoords()` (PHASE 71). The
+  960 destination-column fallback is NOT restored (it would misclassify
+  f1g1 as castling); standard chess keeps its >=2-column fallback.
+- **Major, stability**: `sonarcloud.yml` now declares
+  `-Dsonar.exclusions=**/*.java`. The job does not build, so no `.class`
+  files exist; with round-91's checkout step SonarJava would abort. Java
+  analysis is intentionally deferred to a dedicated build + `sonar.java.binaries`
+  round; JS/HTML/Python/XML analysis and PR decoration are unaffected.
+- **Minor**: root-project lint report path (`build/reports/...`), explicit
+  inflected keyword forms in `issue-auto-label.yml` (`Crashes`,
+  `Documentation`, `Icons`, `Building`, `Engines`) while `ai`/`ui` stay
+  strict full-word matches, linear per-tag PGN header scan in `stats.html`,
+  `ActivityNotFoundException` handling moved inside the `runOnUiThread`
+  Runnable in `StatsActivity.java`, GFM table pipes escaped, and the
+  `git ls-tree` verification command given a tree-ish plus a success check.
+- chess.html rebuilt twice byte-identical: 25,283 LF / 1,556,490 B /
+  SHA-256 e85fa2cb535e65777d36f14f907208d159c0e9b9093868e1c21e0427659c2dc4; v11/v13 `BUNDLE_SHA256` updated.
+- NOT in this patch: the 16 maintainability-only Sonar simplifications
+  (for-of / optional chain / includes / parseInt / nested ternary),
+  `build.gradle` `abortOnError`, 1.2.4 APK re-signing, `main`/PR #68 conflict.
+
 ## v1.2.4 round-91 — SonarCloud PR#68 + v2 review residuals (2026-12-02)
 
 - Scope: 8 still-valid accepted Sonar findings + 20 residual findings from
@@ -488,7 +518,7 @@ ROB-05（统计页阈值 UTF-16 估算，D 档）继续不动；v4–v8 历史�
 | 文件 | 内容 |
 | --- | --- |
 | `.gitignore` | round-79 版本：追加 `.gradle-dumps/` 与 `*.hprof`（ROB-08） |
-| `.github/workflows/mobsf.yml` | round-79 版本：`mobsfscan==1.2.0` 固定版本、checkout `persist-credentials: false`（ROB-07 残留）、`|| true` 改为“有 SARIF 的 findings 退出告警继续 / 无报告的工具失败 fail closed” |
+| `.github/workflows/mobsf.yml` | round-79 版本：`mobsfscan==1.2.0` 固定版本、checkout `persist-credentials: false`（ROB-07 残留）、`\|\| true` 改为“有 SARIF 的 findings 退出告警继续 / 无报告的工具失败 fail closed” |
 | `.github/workflows/unzip-folder-optimized.yml` | round-79 版本：结构化 ZIP 预检（任意层级保护路径、穿越/加密/预算/成员数/自覆盖检查，危险输入失败即终止；保护条目结构化跳过并告警）+ concurrency 串行化 + stash push/pop 失败即终止 + manifest 驱动 staging（替代 git add -A）（ROB-06 嵌套前缀绕过/stash 吞冲突/add -A 吸产物全部闭环） |
 | `.github/dependabot.yml` | round-77 源码包中的已审字节原样补投（新发现：该文件从未落进 upload 分支，v9–v13 required-entries 因此一直缺 1 项） |
 

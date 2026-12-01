@@ -554,14 +554,25 @@ public class StatsActivity extends Activity {
                     return;
                 } // mobsf-ignore: android_logging
                 try {
-                    Intent intent = new Intent(Intent.ACTION_VIEW, parsed);
+                    final Intent intent = new Intent(Intent.ACTION_VIEW, parsed);
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     // v1.2.4 round-91 (P1-3): @JavascriptInterface runs on the
                     //   WebView JavaBridge background thread; Activity.start-
                     //   Activity() is main-thread-only. Every other bridge
                     //   caller already uses runOnUiThread.
-                    runOnUiThread(() -> startActivity(intent));
-                    Log.i(TAG, "Opened external URL in browser: " + trimmed); // mobsf-ignore: android_logging
+                    // v1.2.4 round-92 (CodeRabbit 03:36, Minor): the launch
+                    //   runs LATER on the UI thread, so the outer try/catch
+                    //   cannot catch ActivityNotFoundException. Keep the
+                    //   exception handling INSIDE the Runnable; the outer
+                    //   catch still covers Intent construction / enqueueing.
+                    runOnUiThread(() -> {
+                        try {
+                            startActivity(intent);
+                            Log.i(TAG, "Opened external URL in browser: " + trimmed); // mobsf-ignore: android_logging
+                        } catch (Throwable e) {
+                            Log.e(TAG, "openUrlInBrowser failed for: " + trimmed, e); // mobsf-ignore: android_logging
+                        } // mobsf-ignore: android_logging
+                    });
                 } catch (Throwable e) {
                     Log.e(TAG, "openUrlInBrowser failed for: " + trimmed, e); // mobsf-ignore: android_logging
                 } // mobsf-ignore: android_logging

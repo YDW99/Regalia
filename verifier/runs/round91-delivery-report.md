@@ -37,7 +37,7 @@
 | 编号 | 处置 |
 |---|---|
 | P0-1 / P0-2 Critical | 实施：960 下 `_castleSide()` 只认显式 `castle` 标志，标准棋保留 ≥2 列兜底。 |
-| P0-4 | 实施：`_pgnFirstGameSplit` 判据去掉 `||_i>=2`。 |
+| P0-4 | 实施：`_pgnFirstGameSplit` 判据去掉 `\|\|_i>=2`。 |
 | P0-6 | 实施：`KEY_HASH` / `KEY_MOVE_OVERHEAD` 补下限并计入 `clamped`。 |
 | P0-7 | 实施：新增 `_pgnCacheImportEpoch`，`.then` 用代次判定，不再复用会被 `_resetGameUIState()` 清掉的忙标志。 |
 | P0-8 | 实施：两处 a1/h1 兜底仅在 `findCastlingRooks` 不可用时生效。 |
@@ -178,7 +178,11 @@ verifier/v13/          source-gate.py, source_archive.py, verify-apk.py
 2. 确认仓库中**无**非根路径 `upload.zip`；`.github` 前导点不能丢；用「Upload files」
    而非粘贴文本；包别拖进 `verifier/`；顶层不要多套一层文件夹。
 3. 根目录放一份 `upload.zip` → 触发全链 → 绿 → bot 自动提交 → 自动只读复核再绿一次。
-4. 落库核对：`git ls-tree -r --name-only | grep -i upload.zip` 为空、
+4. 落库核对：**先** `git ls-tree -r --name-only HEAD > /tmp/r92_tree.txt`
+   （必须带 tree-ish `HEAD`；用重定向而非管道，避免 `grep` 吞掉
+   `git ls-tree` 自身的失败），**再** `! grep -qi 'upload\.zip' /tmp/r92_tree.txt`
+   为空；等价写法 `set -o pipefail` 后
+   `git ls-tree -r --name-only HEAD | grep -i upload.zip` 无匹配。
    `gradlew` index `100755`、无 `__pycache__`、6 个 check-runs 全 success、
    `BUNDLE_SHA256` 与 `chess.html` 一致（本轮应等于 §2 的新哈希）。
 5. **只想再验证一次** → `Run workflow`（`confirm_overwrite=false`）走只读 smoke，

@@ -3811,13 +3811,23 @@ function _flattenNestedRavToParallel(text){
     //   /^(\s*(?:\[[^\]\n]*\]\s*)*)([\s\S]*)$/ nests a quantifier and a
     //   greedy tail -- an unclosed '[' header makes it backtrack
     //   super-linearly. Whitespace and complete tag spans are consumed once.
+    // v1.2.4 round-92 (CodeRabbit 03:36, Minor): scan only INSIDE the
+    //   current tag. The old text.indexOf('\n',_hp+1) re-scanned the same
+    //   end-of-line newline for every short tag on one line, so N tags on a
+    //   single line cost O(N^2) and blocked the UI on a large header block.
+    //   Walking from '[' to the first ']' or '\n' keeps the cross-line tag
+    //   rejection and makes the whole header block linear in its own length.
     var _hp=0,_hn=text.length;
     for(;;){
       while(_hp<_hn&&/\s/.test(text.charAt(_hp)))_hp++;
       if(_hp<_hn&&text.charAt(_hp)==='['){
-        var _close=text.indexOf(']',_hp+1);
-        var _nl=text.indexOf('\n',_hp+1);
-        if(_close>=0&&(_nl<0||_close<_nl)){_hp=_close+1;continue;}
+        var _close=-1;
+        for(var _q=_hp+1;_q<_hn;_q++){
+          var _ch=text.charAt(_q);
+          if(_ch==='\n')break;
+          if(_ch===']'){_close=_q;break;}
+        }
+        if(_close>=0){_hp=_close+1;continue;}
       }
       break;
     }

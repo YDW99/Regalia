@@ -1116,3 +1116,19 @@ v1.2.4 round-91 (2026-12-02) — SonarCloud PR#68 accepted findings + v2 review
 - 护栏 `verifier/v13/rav-flatten-diff.js` 保持 CI 已有的 11 测试版
   （含 round90 `}` 注入哨兵），本轮不覆盖；修好 stats.html 后 11/11。
 - 旧的 36 成员 `upload.zip` 作废，需重传本轮包。
+
+v1.2.4 round-92 (2026-12-02) — CodeRabbit PR#68 re-review residuals (8/8
+  actionable findings). chess.src/ai-bridge.js `_uciToSAN()` now records the
+  Chess960 castling side and passes it as `mv.to.castle` when rewriting a
+  king-onto-rook UCI destination; the 960 destination-column fallback stays
+  removed. chess.html: 25,283 LF / 1,556,490 B / SHA-256
+  e85fa2cb535e65777d36f14f907208d159c0e9b9093868e1c21e0427659c2dc4; v11/v13 BUNDLE_SHA256 follow (round-91 pin
+  ab4b0aea9697a8796bb5ae877bd6570cee4fe8b5b9569683402de52c64cffcd7 kept above as history, append-only).
+  Other fixes: sonarcloud.yml `-Dsonar.exclusions=**/*.java` (no bytecode in
+  this job), android-ci.yml lint report path corrected to the ROOT project's
+  build/reports/, issue-auto-label.yml explicit inflected forms with ai/ui
+  kept strict, stats.html linear per-tag header scan (no O(N^2) newline
+  re-scan), StatsActivity.java launch exception handling inside the UI
+  Runnable, GFM `||` escaped in two tables, `git ls-tree ... HEAD` with a
+  success check. Seven license ledgers appended. APK re-signing and the
+  16 maintainability-only Sonar simplifications remain scheduled.

@@ -9373,6 +9373,12 @@ function _uciToSAN(uci, state){
     return { san: _uciToSimple(uci), postState: state };
   if(!state.board[fromRow]) return { san: _uciToSimple(uci), postState: state };
   const piece=state.board[fromRow][fromCol];
+  // v1.2.4 round-92 (CodeRabbit 03:36, Major): remember the castling side
+  //   when the Chess960 "king captures own rook" destination is rewritten.
+  //   round-91 made _castleSide() authoritative on the EXPLICIT flag in
+  //   960, so a flag-less rewrite here left the rook in place while the
+  //   king moved to g1/c1 -- board state diverged from the rules.
+  let _uciCastle=null;
   // v1.0.7 PHASE 4: UCI_Chess960 "king-captures-rook" castling format.
   // When UCI_Chess960=true, Stockfish sends castling as the king moving to
   // the ROOK's source square (e.g. "e1h1" for kingside with rook on h1).
@@ -9386,9 +9392,11 @@ function _uciToSAN(uci, state){
       if(toCol>fromCol){
         // Kingside castling — king ends on col 6 (g1/g8)
         toCol=6;
+        _uciCastle='kingside';
       }else if(toCol<fromCol){
         // Queenside castling — king ends on col 2 (c1/c8)
         toCol=2;
+        _uciCastle='queenside';
       }
     }
   }
@@ -9413,6 +9421,10 @@ function _uciToSAN(uci, state){
   const promo=uci.length>4?uci[4].toLowerCase():null;
   const promotion=promo?{q:'queen',r:'rook',b:'bishop',n:'knight'}[promo]:null;
   const mv={from:{row:fromRow,col:fromCol},to:{row:toRow,col:toCol},piece,promotion};
+  // v1.2.4 round-92: attach the flag to mv.to, mirroring uciToCoords()
+  //   (PHASE 71). _castleSide() reads mv.to.castle as its PRIMARY signal;
+  //   the Chess960 destination-column fallback was removed in round-91.
+  if(_uciCastle)mv.to.castle=_uciCastle;
   const postState=makeMv(state,mv);
   const san=moveAlg(state,mv,postState);
   return { san, postState };
