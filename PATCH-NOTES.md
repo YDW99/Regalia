@@ -45,7 +45,7 @@ v11/v13 的 `allowed_exact` 各登记两条路径 —— 这是**范围登记**�
    `verifier/v13/source-gate.py`、`verifier/v13/rav-flatten-diff.js`、
    `.github/ISSUE_TEMPLATE/*.yml`、`.github/workflows/*`（本轮未改 workflow）
 2. 确认仓库中**无**非根路径的 `upload.zip`
-3. 根目录放一份 `upload.zip`（4 成员：`stats.html`、`PATCH-NOTES.md`、
+3. 根目录放一份 `upload.zip`（4 成员：`src/main/assets/stats.html`、`PATCH-NOTES.md`、
    `worklog.md`、`verifier/runs/round90-delivery-report.md`）触发全链
 4. 绿 → bot 自动提交 → 自动只读复核再绿一次
 
