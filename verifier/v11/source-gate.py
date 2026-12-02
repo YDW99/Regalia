@@ -817,6 +817,17 @@ def main() -> None:
         ".github/workflows/semgrep.yml",
         ".github/ISSUE_TEMPLATE/bug_report.yml",
         ".github/ISSUE_TEMPLATE/feature_request.yml",
+        # Kimi Code Reviewer 接入 RANGE REGISTRATION against the fixed
+        #   f783179 base (NOT a security relaxation). These five paths are
+        #   new in this batch: one PR-review workflow, one repo-level
+        #   .kimi-review.yml, and three docs/ deployment templates. The
+        #   old gate derived its allowlist before they existed, so a PR
+        #   carrying them would be OUT_OF_SCOPE. check() counts stay 27/38.
+        ".github/workflows/kimi-review.yml",
+        ".kimi-review.yml",
+        "docs/kimi-code-reviewer-setup.md",
+        "docs/kimi-code-reviewer-app.env.example",
+        "docs/kimi-code-reviewer-app-manifest.json",
     }
     allowed_prefixes = ("verifier/v11/", "verifier/runs/round72", "verifier/runs/recovery-round72", "verifier/runs/v11-", "verifier/runs/2026",
                         # v1.2.3 round-81: every verifier version is a living tool;
