@@ -1,15 +1,21 @@
 # =============================================================================
 # .kimi-review.yml — Regalia 定制规则
-# 字段仅使用上游 README 明确列出的项：
-#   language, model, review.aspects.*, review.minSeverity,
-#   review.maxAnnotations, review.failOn, files.exclude,
-#   rules[].{name, description, severity, filePattern}
+# round-96: schema VERIFIED against upstream v2 (src/config/schema.ts).
+#   Top-level: language / model / review / files / rules / prompt / cache.
+#   review.{auto,aspects,minSeverity,maxAnnotations,failOn}
+#   files.{include,exclude,maxFileSize}  ← include IS supported on v2
+#   rules[].{name,description,filePattern,severity}
 # 严重级别：critical / warning / suggestion / nitpick
 # -----------------------------------------------------------------------------
-# 刻意不写 model：workflow 的 base_url 指向 Kimi Code API 时由上游自动选择
-# kimi-for-coding；在这里写死 kimi-k2.5 可能覆盖自动默认值。
-# files.include 在 fork 分支里确认存在、原版 action.yml 未核实，故只用
-# 确定支持的 exclude；审查范围靠下面的规则收敛到业务源码。
+# 刻意不写 model：v2 的 action/index.ts 从 workflow input 解析 model，
+#   base_url 指向 Kimi Code 时默认 kimi-for-coding；config 的 model 字段
+#   只用于 App 模式，不会覆盖 Action 模式的 client。写死 kimi-k2.5 反而
+#   会打到已下线的模型。
+# files 仍只用 exclude（排除生成物/文档/二进制）：Regalia 有大量历史台账，
+#   include 需要逐目录枚举，收益不足以承担漏审风险。审查范围由下方 8 条
+#   rules 的 filePattern 收敛到业务源码。
+# 注意：v2 的 config/loader.ts 硬编码文件名 .kimi-review.yml，workflow 的
+#   config_path input 当前未被读取——保持默认路径即可。
 # =============================================================================
 language: zh-CN
 
