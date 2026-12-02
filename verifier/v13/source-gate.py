@@ -1002,6 +1002,17 @@ def main() -> None:
         ".github/workflows/semgrep.yml",
         ".github/ISSUE_TEMPLATE/bug_report.yml",
         ".github/ISSUE_TEMPLATE/feature_request.yml",
+        # Kimi Code Reviewer 接入 RANGE REGISTRATION against the fixed
+        #   f783179 base (NOT a security relaxation). These five paths are
+        #   new in this batch: one PR-review workflow, one repo-level
+        #   .kimi-review.yml, and three docs/ deployment templates. The
+        #   old gate derived its allowlist before they existed, so a PR
+        #   carrying them would be OUT_OF_SCOPE. check() counts stay 27/38.
+        ".github/workflows/kimi-review.yml",
+        ".kimi-review.yml",
+        "docs/kimi-code-reviewer-setup.md",
+        "docs/kimi-code-reviewer-app.env.example",
+        "docs/kimi-code-reviewer-app-manifest.json",
     }
     # v1.2.3 round-79 (ROB-08 / CodeRabbit PR#60): the heap-dump exclusions
     #   claimed since round-56 actually land in .gitignore this round.
