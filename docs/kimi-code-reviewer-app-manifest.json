@@ -3,7 +3,7 @@
   "url": "https://github.com/YDW99/Regalia",
   "description": "Comment-driven Kimi code review for YDW99/Regalia (@kimi review).",
   "hook_attributes": {
-    "url": "https://REPLACE-WITH-YOUR-HOST/api/github/webhook",
+    "url": "https://REPLACE-WITH-YOUR-HOST/api/webhook",
     "active": true
   },
   "redirect_url": "https://REPLACE-WITH-YOUR-HOST/callback",

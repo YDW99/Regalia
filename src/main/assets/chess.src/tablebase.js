@@ -1254,7 +1254,30 @@ function importPGN(pgnText){
     gameOver:(typeof gameOver!=='undefined'?gameOver:null),
     _gameOverStatusKey:(typeof _gameOverStatusKey!=='undefined'?_gameOverStatusKey:null),
     _setupFEN:(typeof _setupFEN!=='undefined'?_setupFEN:null),
-    _importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined'?_importedStartMoveNum:1)
+    _importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined'?_importedStartMoveNum:1),
+    // v1.2.4 round-95 (C2): snapshot EVERY field the import mutates before
+    //   replay. _resetGameUIState() wipes per-game caches centrally, so a
+    //   rollback that restores only some fields leaves a hybrid game.
+    reviewMode:(typeof reviewMode!=='undefined'?reviewMode:false),
+    setupMode:(typeof setupMode!=='undefined'?setupMode:false),
+    showNewGameDialog:(typeof showNewGameDialog!=='undefined'?showNewGameDialog:false),
+    selectedSquare:(typeof selectedSquare!=='undefined'?selectedSquare:null),
+    legalMvs:(typeof legalMvs!=='undefined'?legalMvs:[]),
+    legalSet:(typeof legalSet!=='undefined'?legalSet:null),
+    pendingPromotion:(typeof pendingPromotion!=='undefined'?pendingPromotion:null),
+    _aiBarInfo:(typeof _aiBarInfo!=='undefined'?_aiBarInfo:''),
+    _hintBarInfo:(typeof _hintBarInfo!=='undefined'?_hintBarInfo:''),
+    hintText:(typeof hintText!=='undefined'?hintText:''),
+    isHintLoading:(typeof isHintLoading!=='undefined'?isHintLoading:false),
+    setupHistory:(typeof setupHistory!=='undefined'?setupHistory:[]),
+    setupErrors:(typeof setupErrors!=='undefined'?setupErrors:[]),
+    _ecoEnabled:(typeof _ecoEnabled!=='undefined'?_ecoEnabled:false),
+    _cachedStatus:(typeof _cachedStatus!=='undefined'?_cachedStatus:null),
+    _cachedStatusKey:(typeof _cachedStatusKey!=='undefined'?_cachedStatusKey:''),
+    gameOverSoundPlayed:(typeof gameOverSoundPlayed!=='undefined'?gameOverSoundPlayed:false),
+    playerWhite:(typeof playerWhite!=='undefined'?playerWhite:undefined),
+    playerBlack:(typeof playerBlack!=='undefined'?playerBlack:undefined),
+    _humanPlayerName:(typeof _humanPlayerName!=='undefined'?_humanPlayerName:undefined)
   };
   gameState=startState;_resetGameUIState();gameOverSoundPlayed=false;
   // v1.1.1 Phase 61: Set PGN-import-specific values (after reset).
@@ -1920,6 +1943,13 @@ function importPGN(pgnText){
     //   game, not a half-imported one.
     try{
       if(_prevImport){
+      // v1.2.4 round-95 (C2 / CodeRabbit Major): CLEAR FIRST, RESTORE SECOND.
+      //   round-94 restored the snapshot and THEN called _resetGameUIState(),
+      //   which wipes _setupFEN / lastMove / reviewBaseState / the imported
+      //   start-move number. For a game that began from a custom FEN the
+      //   failed import therefore destroyed the [SetUp]/[FEN] anchor and the
+      //   exported PGN could no longer be replayed.
+      if(typeof _resetGameUIState==='function')_resetGameUIState();
       gameState=_prevImport.gameState;
       moveRecords=_prevImport.moveRecords;
       stateHistory=_prevImport.stateHistory;
@@ -1929,7 +1959,26 @@ function importPGN(pgnText){
       if(typeof _gameOverStatusKey!=='undefined')_gameOverStatusKey=_prevImport._gameOverStatusKey;
       if(typeof _setSetupFEN==='function')_setSetupFEN(_prevImport._setupFEN);
       if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=_prevImport._importedStartMoveNum;
-      if(typeof _resetGameUIState==='function')_resetGameUIState();
+      if(typeof reviewMode!=='undefined')reviewMode=_prevImport.reviewMode;
+      if(typeof setupMode!=='undefined')setupMode=_prevImport.setupMode;
+      if(typeof showNewGameDialog!=='undefined')showNewGameDialog=_prevImport.showNewGameDialog;
+      if(typeof selectedSquare!=='undefined')selectedSquare=_prevImport.selectedSquare;
+      if(typeof legalMvs!=='undefined')legalMvs=_prevImport.legalMvs;
+      if(typeof legalSet!=='undefined')legalSet=_prevImport.legalSet;
+      if(typeof pendingPromotion!=='undefined')pendingPromotion=_prevImport.pendingPromotion;
+      if(typeof _aiBarInfo!=='undefined')_aiBarInfo=_prevImport._aiBarInfo;
+      if(typeof _hintBarInfo!=='undefined')_hintBarInfo=_prevImport._hintBarInfo;
+      if(typeof hintText!=='undefined')hintText=_prevImport.hintText;
+      if(typeof isHintLoading!=='undefined')isHintLoading=_prevImport.isHintLoading;
+      if(typeof setupHistory!=='undefined')setupHistory=_prevImport.setupHistory;
+      if(typeof setupErrors!=='undefined')setupErrors=_prevImport.setupErrors;
+      if(typeof _ecoEnabled!=='undefined')_ecoEnabled=_prevImport._ecoEnabled;
+      if(typeof _cachedStatus!=='undefined')_cachedStatus=_prevImport._cachedStatus;
+      if(typeof _cachedStatusKey!=='undefined')_cachedStatusKey=_prevImport._cachedStatusKey;
+      if(typeof gameOverSoundPlayed!=='undefined')gameOverSoundPlayed=_prevImport.gameOverSoundPlayed;
+      if(typeof playerWhite!=='undefined')playerWhite=_prevImport.playerWhite;
+      if(typeof playerBlack!=='undefined')playerBlack=_prevImport.playerBlack;
+      if(typeof _humanPlayerName!=='undefined')_humanPlayerName=_prevImport._humanPlayerName;
       if(typeof render==='function')render();
       }
     }catch(e2){console.warn('[Tablebase] import rollback failed:',e2?.message?e2.message:e2);}

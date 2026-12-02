@@ -721,7 +721,20 @@ function _r94DialogDismiss(){
  *   is removed so it may open a follow-up dialog (_showStatsImportBackPrompt).
  */
 function _r94ShowDialog(opts){
-  if(_r94DialogVisible)return;                 // 防重入
+  if(_r94DialogVisible){
+    // v1.2.4 round-95 (C3): a stale "visible" flag (an older safety-net
+    //   removed our node) must not block EVERY later dialog. Recover.
+    if(!_r94DialogNode||!_r94DialogNode.parentNode){
+      _r94DialogVisible=false;
+      _r94DialogNode=null;
+      _r94DialogNegative=null;
+    }else return;                 // 真正已有弹窗，防重入
+  }
+  // Invalidate any pending onSettingsImported safety-net timers: they were
+  //   captured under an older generation and must not remove this dialog.
+  if(typeof _settingsImportGen!=='undefined'){
+    _settingsImportGen=Math.trunc(_settingsImportGen)+1;
+  }
   _r94DialogVisible=true;
   _r94DialogNegative=(typeof opts.negative==='function')?opts.negative:null;
   const title=T(opts.titleKey);

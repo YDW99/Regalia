@@ -74,9 +74,13 @@ public class EngineService extends Service {
     /** v1.2.4 round-94 (P1-16): explicit "stop requested, onDestroy pending"
      *  state. isRunning is only cleared by the ASYNC onDestroy callback. */
     private static volatile boolean serviceStopping = false;
-    /** v1.2.4 round-94 (P1-15): FGS start was refused while backgrounded;
-     *  the next foreground resume should retry. */
+    /** v1.2.4 round-95 (C6): RETRY OBLIGATION. round-94 cleared this flag
+     *  just to show a toast, so an already-ready engine never got its
+     *  keep-alive back on foreground resume. */
     private static volatile boolean startPending = false;
+    /** Separate from the retry obligation: whether the one-shot bilingual
+     *  "deferred" notice is still due. */
+    private static volatile boolean startDeferredNotified = false;
     // v1.2.4 round-85 (PR #64 review): the engine instance that most recently
     //   requested the service. MainActivity.onDestroy shut the engine down on a
     //   background thread (R77 ROB-04 anti-ANR fix), so an OLD instance's
@@ -295,11 +299,43 @@ public class EngineService extends Service {
         return isRunning;
     }
 
-    /** v1.2.4 round-94 (P1-15): consumed by StockfishNative after start(). */
+    /** v1.2.4 round-94 (P1-15) / round-95 (C6): consumed by StockfishNative
+     *  after start() to decide whether to show the deferred notice. Does NOT
+     *  clear the retry obligation — that is owned by retryStartIfPending(). */
     public static boolean consumeStartPending() {
-        boolean pending = startPending;
+        boolean notify = startDeferredNotified;
+        startDeferredNotified = false;
+        return notify;
+    }
+
+    /** v1.2.4 round-95 (C6 / CodeRabbit Major): actually RETRY the deferred
+     *  foreground-service start when the app returns to the foreground.
+     *  MainActivity.onResume() only re-initialises engines that are NOT ready,
+     *  so an already-ready engine had no retry path at all. Safe to call
+     *  repeatedly; a fresh refusal re-arms the obligation. */
+    public static void retryStartIfPending(Context context) {
+        if (!startPending) return;
+        if (isRunning && !serviceStopping) {
+            startPending = false;
+            return;
+        }
         startPending = false;
-        return pending;
+        try {
+            Intent intent = new Intent(context, EngineService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+            Log.i(TAG, "Deferred FGS start retried on foreground resume");
+        } catch (Throwable e) {
+            if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
+                startPending = true;
+                Log.w(TAG, "Deferred FGS start still not allowed — retaining retry", e); // mobsf-ignore: android_logging
+            } else {
+                Log.w(TAG, "Deferred FGS retry failed", e);
+            }
+        }
     }
 
     /**
@@ -421,6 +457,7 @@ public class EngineService extends Service {
                 //   Compare by class name to stay loadable on minSdk 23.
                 if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
                     startPending = true;
+                    startDeferredNotified = true;
                     Log.w(TAG, "FGS start not allowed while backgrounded — deferring to next resume"); // mobsf-ignore: android_logging
                 } else {
                     Log.w(TAG, "Failed to start engine service", e);

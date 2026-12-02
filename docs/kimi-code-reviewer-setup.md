@@ -1,88 +1,129 @@
 # Kimi Code Reviewer 接入说明（YDW99/Regalia）
 
 > 目标 Action：`howardpen9/kimi-code-reviewer`（社区维护，MIT）
-> 基线：round94 落地树（`chess.html` = `250d21cb…`）
-> 本批次只新增 AI 审查配置与门禁范围登记，**不改业务代码、不动 bundle、
-> 不动双 pin、不动 `version.properties`、不动签名材料**。
+> 基线：round94 落地树 → 本文件为 **round95 修订版**
+> round95 修订依据：2026-12-02 08:47 CodeRabbit 评审 5 条 + 前一轮额度问题复核
 
 ---
 
-## 0. 先纠正上一轮的字段名
+## 0. 先纠正上一轮的两个错误
 
-上一轮回复里我写的是 `api-key` / `moonshot-api-key` / `min-severity` /
-`max-annotations` / `fail-on` / `config-path`，**这些是错的**。
-按上游 README 的「Action Inputs」表，正确字段是下划线命名，共 7 个：
+**① 字段名**：上一版回复的 `api-key` / `moonshot-api-key` / `min-severity` /
+`max-annotations` / `fail-on` / `config-path` 全是错的。上游的 7 个 input 是
+下划线命名：`kimi_api_key`、`github_token`、`base_url`、`model`、`language`、
+`fail_on`、`config_path`。
 
-| Input | 必填 | 默认 | 说明 |
-|---|---|---|---|
-| `kimi_api_key` | 是 | — | Moonshot 或 Kimi Code 的 API key |
-| `github_token` | 否 | `${{ github.token }}` | 调 GitHub API |
-| `base_url` | 否 | `https://api.moonshot.cn/v1` | 填 `https://api.kimi.com/coding/v1` 切到 Kimi Code |
-| `model` | 否 | `kimi-k2.5` | base_url 指向 Kimi Code 时自动变 `kimi-for-coding` |
-| `language` | 否 | `en` | `en` / `zh-TW` / `zh-CN` / `ja` / `ko` |
-| `fail_on` | 否 | `critical` | `critical` / `warning` / `never` |
-| `config_path` | 否 | `.kimi-review.yml` | 仓库级规则文件 |
+**② 「锁定 v1.0.0 稳妥」不成立**：tag 确实存在（2026-03-03 release），但
+「存在」≠「能力匹配」。CodeRabbit 已核对 v1.0.0 的发布 bundle：它只把
+`apiKey` 和 `model` 传给客户端，**不读取 `base_url`**。所以：
 
-本批次交付的 `kimi-review.yml` 已按上表校准。
-仍建议上线前对照 `action.yml` 原文核一次（网络策略本轮未能直接取到该文件）。
+- 配 `base_url: https://api.kimi.com/coding/v1` 是**静默无效**的，请求仍打
+  Moonshot 默认端点 `https://api.moonshot.cn/v1`；
+- 配 `KIMICODE_API_KEY` 会 401/404 —— 三套产品（API 开放平台 / Kimi Code /
+  会员）的 Key 与余额**互不通用**；
+- 更糟的是 v1.0.0 的默认模型 `kimi-k2.5` 与整个 `moonshot-v1` 系列已在
+  **2026-08-31 全平台下线**，今天即使换成正确的 Moonshot Key 也只会得到
+  404 `model_not_found`。
+
+结论：**当前（round95 之前）配置在任何额度状态下都不会成功调用一次**。
+上一轮「Kimi 当月额度耗尽会怎样」的回答前提是错的，见 §6。
+
+### round95 W0 决策记录
+
+| 选项 | 内容 | 采用 |
+|---|---|---|
+| A | 升级到确认支持 `base_url` 的版本并钉 commit hash，保留 Kimi Code | 否（该 tag 本环境未能核实） |
+| B | 暂停 / 移除 workflow | 否（配置修正仍有价值） |
+| **C** | **留在 v1.0.0，凭据与模型整体切到 Moonshot 通用 API** | **是** |
+
+C 的理由：不需要任何未经核实的上游产物，且调用链自洽 —— v1.0.0 不读
+`base_url` 恰好就打 Moonshot 默认端点，显式 `model: kimi-k3` 绕过已下线的
+默认值，Secret 也换成对应的 `MOONSHOT_API_KEY`。上线前仍须用
+`GET https://api.moonshot.cn/v1/models` 实测模型 ID 可用。
+
+> ⚠️ 上游 `action.yml` / `dist/index.js` / App 路由原文本轮仍未能直接取到
+> （网络策略）。下列字段名与 schema 依据上游 README 的 Action Inputs 表、
+> CodeRabbit 的 `raw.githubusercontent.com` 引用与公开版本/模型证据。
+> **上线前请对照实际 `action.yml` 复核一次。**
 
 ---
 
 ## 1. 两种模式怎么选
 
-| | A. GitHub Action（推荐先上） | B. 自托管 GitHub App |
+| | A. GitHub Action（当前落地） | B. 自托管 GitHub App |
 |---|---|---|
-| 触发 | PR opened / synchronize / reopened / ready_for_review | PR 事件 + PR 里评论 `@kimi review` |
-| 要部署服务吗 | 不用 | 要，常驻进程 + HTTPS 回调 |
-| 凭据 | 1 个 repository secret | App ID + PEM 私钥 + webhook secret + API key |
-| fork PR | 拿不到 secret，已跳过 | 可以审（App 用自己的 installation token） |
-| 适合 | 先跑通、观察意见质量 | 按需触发、要审外部贡献 |
-
-**建议**：先用 A 观察 1–2 周，确认误报率可接受后再决定要不要上 B。
-两者可以同时存在，但会重复审查同一 PR，建议二选一。
+| 触发 | PR opened / synchronize / reopened / ready_for_review | PR 事件 + 评论 `@kimi review` |
+| 服务 | 不用 | 常驻进程 + HTTPS 回调 |
+| 凭据 | 1 个 repository secret | App ID + PEM + webhook secret + API key |
+| fork PR | 拿不到 secret，已跳过 | 可以审 |
+| 计费 | Moonshot 开放平台按量付费 | 同左（取决于填入的 Key） |
 
 ---
 
-## 2. 模式 A：GitHub Action 落地步骤
+## 2. 模式 A：GitHub Action
 
-### 2.1 申请 API Key
-
-二选一：
-
-- **Kimi Code API（推荐，代码任务优化）**
-  `code.kimi.com → Settings → API Keys`，端点 `https://api.kimi.com/coding/v1`，
-  模型 `kimi-for-coding`。
-- **Moonshot 通用 API**
-  `platform.moonshot.cn`，端点 `https://api.moonshot.cn/v1`，模型 `kimi-k2.5`。
-
-> 两套 API 是分开的，key 不通用。国内/海外端点不同（Kimi Code 海外为
-> `https://api.kimi.ai/coding/v1`），按账号区域选。
-
-### 2.2 添加 Secret
+### 2.1 Secret
 
 `Settings → Secrets and variables → Actions → New repository secret`
 
 | Secret 名 | 值 |
 |---|---|
-| `KIMICODE_API_KEY` | Kimi Code 的 `sk-…` |
+| `MOONSHOT_API_KEY` | Moonshot **开放平台**的 `sk-…` |
 
-若改用 Moonshot 通用 API，则建 `MOONSHOT_API_KEY`，并同步把 workflow 里的
-`kimi_api_key`、`base_url`、补上 `model: kimi-k2.5`。
+⛔ 不要填 Kimi Code 的 Key，也不要把会员额度当作 API 余额。
 
-### 2.3 落地 9 个文件（顺序很重要）
+### 2.2 模型
 
-本批次文件按 Regalia 的上传通道 preflight 拆成两份：
+workflow 里显式写 `model: kimi-k3`。上线前实测：
 
-**① 必须先直推（4 个）** — `Regalia-kimi-reviewer-直推包.zip`
-
-```
-.github/workflows/kimi-review.yml       # .github/ 被通道结构性跳过
-.kimi-review.yml                       # 隐藏文件，按 FIX-12 教训一并直推
-verifier/v11/source-gate.py            # verifier/v11/ 是 trusted 路径，被跳过
-verifier/v13/source-gate.py            # 同上
+```bash
+curl -s -H "Authorization: Bearer $MOONSHOT_API_KEY" \
+  https://api.moonshot.cn/v1/models | python3 -m json.tool
 ```
 
-**② 再走上传通道（5 个）** — `Regalia-kimi-reviewer-上传通道包.zip`
+若 `kimi-k3` 不在列表，换成平台快速开始页当前推荐的 ID（例如
+`kimi-k2.7-code-highspeed`），**不要**改回 `kimi-k2.5`。
+
+### 2.3 字段（v1.0.0 实际消费）
+
+| Input | 本仓库值 | 说明 |
+|---|---|---|
+| `kimi_api_key` | `${{ secrets.MOONSHOT_API_KEY }}` | 必填 |
+| `github_token` | `${{ github.token }}` | 写 PR 评论 / check run |
+| `model` | `kimi-k3` | **必须显式**，绕开已下线的默认值 |
+| `language` | `zh-CN` | |
+| `fail_on` | `never` | 只管审查结论，不管 API 故障 |
+| `config_path` | `.kimi-review.yml` | |
+| ~~`base_url`~~ | **不写** | v1.0.0 不读取，写了也无效 |
+
+另设 `continue-on-error: true` 于 review step：额度耗尽、401、404、网络
+错误一律降级为警告，**不阻断合并**。
+
+### 2.4 `.kimi-review.yml` 的 schema 层级
+
+**v1.0.0 在顶层读取 `files` 和 `rules`。** 上一版把它们放在 `review:` 下
+（照搬了 fork 分支的示例），会被静默丢弃 —— 排除项不生效、8 条定制规则
+不进入审查提示。round95 已把两段整体上移一级。
+
+`review:` 下保留 `aspects` / `minSeverity` / `maxAnnotations` / `failOn`。
+若将来升级到别的 Action 版本，**schema 可能再变，须重新核对，不得照搬**。
+
+### 2.5 落地顺序
+
+本批次文件按 Regalia 上传通道 preflight 拆两份：
+
+**① 必须先直推**（`.github/`、`verifier/v11|v13/`、隐藏文件均被通道跳过）
+
+```
+.github/workflows/kimi-review.yml
+.kimi-review.yml
+verifier/v11/source-gate.py
+verifier/v13/source-gate.py
+verifier/v11/source_archive.py
+verifier/v13/source_archive.py
+```
+
+**② 再走上传通道**（`docs/` 与文档台账）
 
 ```
 docs/kimi-code-reviewer-setup.md
@@ -90,171 +131,180 @@ docs/kimi-code-reviewer-app.env.example
 docs/kimi-code-reviewer-app-manifest.json
 PATCH-NOTES.md
 worklog.md
+... 其余业务文件
 ```
 
-**或者最省事**：直接用 `Regalia-kimi-reviewer-增量补丁.zip`（9 个成员，
-全是仓库相对路径），解压到仓库根覆盖即可，不用管通道分类。
+最省事：直接解压 `Regalia-v1.2.4-round95-patch.zip` 到仓库根覆盖，不必管
+通道分类；但触发 CI 时仍要遵守「先直推规则程序、再替换根 `upload.zip`」。
 
-> ⚠️ 本批次**不覆盖**你根目录已有的 `upload.zip`（那是 round94 的 32 成员包）。
-> 两个批次要按顺序：先落地 round94，再叠本批次。
-> 若想合并成一次上传，把本批 5 个通道成员追加进 round94 的 upload.zip 后
-> 重新打包即可，直推 4 个仍必须单独推。
+### 2.6 验证
 
-### 2.4 为什么 `.kimi-review.yml` 也走直推
-
-`unzip-folder-optimized.yml` 的 FIX-12 记录过：`actions/upload-artifact@v4`
-自 2024-09-02 起默认排除隐藏文件/文件夹，曾导致 `.github/` 整个目录在跨 job
-传输时被静默丢弃。虽然现在已改成上传单一 `gated.tar`，但 `.kimi-review.yml`
-是**唯一决定审查范围的文件**，一旦被跳过就会静默回退到默认规则（把
-`chess.html`、`README.license` 全喂给模型）。把它和 `.github/` 一起直推最稳。
-
-### 2.5 验证
-
-1. 打开/更新 PR#68 → Actions 页出现 `Kimi Code Review`
-2. PR 的 **Files changed** 出现 inline annotations，Conversation 出现总结评论
-   （含 0–100 评分、severity 计数、token/成本估算）
-3. `verifier_gate` 仍绿 —— 本批次已给 v11/v13 做 5 条 RANGE REGISTRATION
-4. 确认 `Kimi Code Review` 这个 check 是 `success/neutral`，**不阻断**合并
+1. PR 打开/更新 → Actions 出现 `Kimi Code Review`
+2. Files changed 有 inline annotations，Conversation 有总结评论
+3. `verifier_gate` 仍绿（本批门禁只做范围登记，check 计数保持 27/38）
+4. check 是 success/neutral；**不要**把它加进 branch protection 的 required checks
+5. 日志确认 `.kimi-review.yml` 被解析（上游曾出现静默回退默认规则）
 
 ---
 
 ## 3. 模式 B：自托管 GitHub App
 
-### 3.1 什么时候用
+### 3.1 按需触发（round95 K5）
 
-想要「PR 里评论 `@kimi review` 才审」、或需要审 fork PR 时用。
-App 与账号/安装归部署者所有，仓库里只放配置模板。
+上游 v1.0.0 **默认启用** `onOpen` 与 `onPush`，PR 创建/更新就会调用付费
+API。若你选的是「评论才审」，必须在 App 配置里显式关闭自动审查：
 
-### 3.2 创建 GitHub App
+```yaml
+# App 模式的配置片段（不要写进 Action 模式的 .kimi-review.yml）
+review:
+  auto:
+    enabled: false
+```
 
-`Settings → Developer settings → GitHub Apps → New GitHub App`
+`@kimi review` 的评论处理分支仍然有效。字段层级请以部署版本的实际
+schema 为准。
 
-可按 `docs/kimi-code-reviewer-app-manifest.json` 填（把
-`REPLACE-WITH-YOUR-HOST` 换成真实 HTTPS 域名），或手工设置：
+### 3.2 权限与事件
 
-| 权限 | 级别 | 用途 |
-|---|---|---|
-| Contents | **Read** | 读 PR head 的源码 |
-| Pull requests | Read & write | 写 review 与 inline 评论 |
-| Checks | Read & write | 写 check run、支持 Re-run |
-| Issues | Read | 接收 PR 对话里的 `@kimi` 评论 |
-| Metadata | Read | GitHub 强制要求，自动授予 |
+`Settings → Developer settings → GitHub Apps → New GitHub App`，或按
+`docs/kimi-code-reviewer-app-manifest.json`（把 `REPLACE-WITH-YOUR-HOST`
+换成真实 HTTPS 域名）：
 
-**绝不授予 `Contents: write`**。审查工具只该读代码，不该改代码。
+| 权限 | 级别 |
+|---|---|
+| Contents | **Read** |
+| Pull requests | Read & write |
+| Checks | Read & write |
+| Issues | Read |
+| Metadata | Read（GitHub 强制） |
 
-订阅事件：`pull_request`、`issue_comment`、`check_run`
-（对应 `pull_request.opened` / `synchronize` / `review_requested` /
-`issue_comment.created`）。
+**绝不授予 `Contents: write`**。订阅 `pull_request`、`issue_comment`、
+`check_run`。
 
-创建后：`Private keys → Generate a private key` 下载 `.pem`；
-`Webhook secret` 用 `openssl rand -hex 32` 生成；
-`Install App` 只勾选 `YDW99/Regalia`。
+### 3.3 Webhook 路径（round95 K3）
 
-### 3.3 部署服务
+manifest 的 `hook_attributes.url` 现为 **`https://<host>/api/webhook`**。
+上游服务注册的是 `POST /api/webhook`；上一版写的 `/api/github/webhook`
+会 404，PR 事件和 `@kimi review` 都无法启动审查。若你的反向代理保留了
+不同前缀，请**同时**配置路径改写，别只替换域名。
+
+### 3.4 私钥（round95 K4）
+
+`GITHUB_PRIVATE_KEY` 需要 **PEM 内容**，不是文件路径。服务把环境变量原值
+直接传给 Octokit 的 `privateKey`，参数要求 PEM 文本；写一个
+`.secrets/xxx.pem` 路径会导致 App 无法完成认证。
+
+```bash
+# 从 GitHub 下载的 .pem 导出为单行（保留字面 \n）
+GITHUB_PRIVATE_KEY="$(awk 'BEGIN{ORS="\\n"} {print}' .secrets/regalia-kimi-reviewer.private-key.pem)"
+```
+
+`.env` / `.pem` / `.secrets/` **绝不入库**，确认 `.gitignore` 覆盖。
+上一版文档里「上游示例接受文件路径」的表述无上游依据，已删除。
+
+### 3.5 部署与命令
 
 ```bash
 git clone https://github.com/howardpen9/kimi-code-reviewer.git
-cd kimi-code-reviewer
-npm install
+cd kimi-code-reviewer && npm install
 cp /path/to/docs/kimi-code-reviewer-app.env.example .env
-# 编辑 .env：填入 KIMI_API_KEY / GITHUB_APP_ID / GITHUB_PRIVATE_KEY /
-#           GITHUB_WEBHOOK_SECRET / PORT / LOG_LEVEL
-npm run dev        # 本地
-# 生产：npm run build 后用进程管理器常驻，前置 HTTPS 反向代理
+# 填 KIMI_API_KEY / GITHUB_APP_ID / GITHUB_PRIVATE_KEY / GITHUB_WEBHOOK_SECRET
+npm run dev     # 生产：npm run build 后用进程管理器常驻 + HTTPS 反代
 ```
-
-上游脚本：`npm run dev` / `test` / `build` / `build:action` / `lint`。
-
-要点：
-
-- `.env` 与 `.pem` **绝不入库**；确认 `.gitignore` 覆盖 `.env`、`.secrets/`、`*.pem`
-- Webhook URL 必须公网 HTTPS，且签名校验开启（secret 两边一致）
-- 私钥可内联成单行（保留 `\n` 转义），但放文件更稳妥
-- 日志里不要打印 PEM / token / webhook payload
-
-### 3.4 命令
 
 | 评论 | 效果 |
 |---|---|
-| `@kimi review` | 对当前 PR 跑完整审查 |
-| `@kimi help` | 列出可用命令 |
+| `@kimi review` | 完整审查 |
+| `@kimi help` | 列出命令 |
 
 ---
 
-## 4. 与现有 CI 的关系（不会打架）
+## 4. 与现有 CI 的关系
 
 | 现有 | 关系 |
 |---|---|
-| `verifier_gate`（v11/v13 source-gate） | 独立 job；新增 5 条 RANGE REGISTRATION 只是范围登记，`check()` 计数保持 27/38 |
-| `SonarCloud` / `semgrep` / `pmd` / `mobsf` / `codeql` | 各自独立，静态规则与 AI 意见互补 |
-| `unzip-folder-optimized.yml` | 直推 `.github/workflows/kimi-review.yml` 不触发它（`on.push.paths` 只含 `upload.zip` 与自身），**无提交循环** |
-| round94 给 6 个安全 workflow 补的 `push.branches: upload` | 直推时会正常触发这些检查，属预期 |
+| `verifier_gate`（v11/v13 source-gate） | 独立 job；新增约束不增加 check 计数，27/38 不变 |
+| `SonarCloud` / `semgrep` / `pmd` / `mobsf` / `codeql` | 各自独立 |
+| `unzip-folder-optimized.yml` | 直推 workflow 不触发它（`on.push.paths` 只含 `upload.zip` 与自身），无提交循环 |
 
-**为什么必须改 `source-gate.py`**：该门禁拿候选树和 fixed base `f783179`
-比对，白名单是早于这些路径就定死的。新增 `.github/workflows/kimi-review.yml`、
-`.kimi-review.yml` 和 `docs/*` 若不登记，PR 上的 `verifier_gate` 会直接判
-`OUT_OF_SCOPE` 变红 —— 就是你在 run #113 里见过的 "HALF-UPGRADED delivery"
-那类问题（规则程序来自 checkout、业务文件来自 zip，代际不一致）。
+**为什么必须改 `source-gate.py`**：该门禁拿候选树和 fixed base 比对，白名单
+早于新增路径就定死；不登记会直接判 `OUT_OF_SCOPE` 变红（run #113 的
+`HALF-UPGRADED delivery` 类问题）。
 
 ---
 
-## 5. 严重级别与评分
+## 5. 严重级别与成本
 
-| 级别 | 含义 |
-|---|---|
-| `critical` | 合并前必须修（bug、安全漏洞、数据丢失） |
-| `warning` | 应修（性能、不良实践） |
-| `suggestion` | 建议改善（可读性、可维护性） |
-| `nitpick` | 可选（风格、格式） |
+`critical` / `warning` / `suggestion` / `nitpick`；每次审查给 0–100 分。
+本批 `minSeverity: warning` + `maxAnnotations: 30` 用于降噪。
 
-每次审查给 0–100 分：90–100 优秀 / 70–89 良好 / 50–69 待改进 / <50 问题显著。
-本批次 `minSeverity: warning` + `maxAnnotations: 30` 是为了先降噪。
-
-**成本**：README 估算首次 PR 审查约 $0.01–0.02，同 PR 后续 push 命中前缀缓存
-约 $0.003–0.01（缓存价 $0.10/M vs 标准 $0.39/M）。Regalia 的 `chess.html`
-1.5 MB 是生成物，已排除，否则每次都会白烧一大笔 token。
+Regalia 的 `chess.html` 是 1.5 MB 生成物，已排除；否则每次都会白烧 token。
+前缀缓存只是便宜（$0.10/M vs 标准 $0.39/M），不是免费。
 
 ---
 
-## 6. 风险与合规（请先读完再开）
+## 6. 额度耗尽会怎样（更正上一轮）
 
-1. **代码会发到第三方**：该 Action 以 256K 上下文读取 PR 全文件并调用
-   Moonshot/Kimi 的云端 API。Regalia 是 AGPL v3 + 多许可证混合项目，
-   启用前请确认团队允许源码出境；`exclude` 已尽量收敛到业务源码。
-2. **供应链**：`@v1.0.0` 是已确认存在的 release tag，但 README 的示例里还
-   出现过 `@v2`（未证实）。上线前执行
-   `git ls-remote --tags https://github.com/howardpen9/kimi-code-reviewer.git`
-   核实，并优先钉到 **commit hash**。第三方 Action 会拿到 `github_token`。
-3. **不要叠加硬门禁**：`fail_on: never` 是刻意的。若改成 `critical`，
-   Kimi + SonarCloud QG + verifier_gate 三重拦截会让 PR 极难通过。
-4. **fork PR**：`pull_request` 不暴露 secrets，已用 `if` 跳过。别改用
-   `pull_request_target`（会把可写 token 交给不可信代码）；要审 fork PR 请上 App 模式。
-5. **YAML 解析失败会静默回退默认规则**：上游自测 PR #1 就出现过
-   "Failed to parse Kimi response" 与配置回退。改 `.kimi-review.yml` 后，
-   请在 Actions 日志确认 "config parsed"，别只看 check 是绿的。
-6. **AI 意见不是权威**：与 round94 代码审查报告 v3 的教训一致 —— 先看
-   `file:line` 是否真实命中、是否语义误判，再决定是否改代码。
+**前提已变**：本批走 **Moonshot 开放平台按量付费**，与 Kimi 会员月度额度池
+**完全独立**。会员额度耗尽、Kimi Code 冻结，都不影响这个 Action。
+
+开放平台余额不足时：
+
+- 返回 `429` + `error.type: exceeded_current_quota_error`（或 `403`
+  insufficient balance）；**充值后立即恢复**，不需要等按月刷新；
+- `rate_limit_reached_error`（并发/RPM/TPM/TPD）要降并发或等待，
+  `engine_overloaded_error` 要按 `Retry-After` 退避；三类 429 解法相反，
+  先看 `error.type` 再动手；
+- 因 429 中断的请求不扣费；但额度类错误**重试没有意义**，别 Re-run。
+
+对 CI 的影响：review step 失败（或上游回退为失败评论），但
+`continue-on-error: true` 让它变成警告，**不阻断合并**；`verifier_gate` /
+SonarCloud / semgrep 照常跑、照常绿。前提是你没把 `Kimi Code Review`
+加进 required checks —— 加了的话额度一空所有 PR 都会卡住。
+
+> 若将来切回 **选项 A（Kimi Code / 会员）**：额度是会员共享月度池，
+> 耗尽后账户冻结、新请求被拒，需等下个计费周期刷新或买加油包；
+> 已开始的任务能跑完。CLI/第三方工具与本 Action 共用同一配额。
 
 ---
 
-## 7. 排错速查
+## 7. 风险与合规
+
+1. **代码会发到第三方**：256K 上下文读取 PR 全文件并调用云端 API。
+   Regalia 是 AGPL v3 + 多许可证混合项目，启用前确认团队允许源码出境；
+   `exclude` 已尽量收敛到业务源码。
+2. **供应链**：`@v1.0.0` 是已确认存在的 tag，但第三方 Action 会拿到
+   `github_token`。上线前 `git ls-remote --tags …` 核实，并优先钉 commit hash。
+3. **不叠加硬门禁**：`fail_on: never` + `continue-on-error` 是刻意的。
+4. **fork PR**：`pull_request` 不暴露 secrets，已用 `if` 跳过；别改用
+   `pull_request_target`。
+5. **YAML 解析失败会静默回退默认规则**：改 `.kimi-review.yml` 后请在日志
+   确认配置被解析。
+6. **AI 意见不是权威**：先看 `file:line` 是否真实命中、是否语义误判。
+7. **额度 / 模型 / tag 三者都会随时间变化**：本文件的结论基于 2026-12-02
+   可核实的公开信息，升级前重新实测。
+
+---
+
+## 8. 排错速查
 
 | 现象 | 排查 |
 |---|---|
-| `401 Unauthorized` | Secret 名/值错，或把 Moonshot key 填给了 Kimi Code 端点 |
-| `404 model not found` | `model` 写成了旧 ID；`kimi-k2-0905` 已下线，用 `kimi-k2.5` / `kimi-for-coding` |
-| check 完全不出现 | ① PR 目标是 `main` 吗 ② 是不是 draft / fork PR ③ workflow 是否直推到位 |
-| 审查了 `chess.html` / 台账 | `.kimi-review.yml` 没落地或被回退到默认，确认 `config_path` 与文件都在 |
-| `verifier_gate` 报 OUT_OF_SCOPE | v11/v13 的 5 条 RANGE REGISTRATION 没直推 |
-| 评论里一堆风格意见 | 把 `style` 关掉、`minSeverity` 提到 `warning` / `critical` |
-| 自定义规则没生效 / 排除没起作用 | 上游 README 示例把 `files` / `rules` 放在 `review:` 下；若 `action.yml` 实际读顶层，把这两段整体上移一级后重跑，并在日志确认 "config parsed" |
-| 输出无法结构化 | 上游已知偶发（PR #1），重跑一次；持续出现就降级为只跑静态门禁 |
+| `401` / `404 permission denied` | Key 产品/区域不匹配；或填了 Kimi Code Key |
+| `404 model_not_found` | 默认 `kimi-k2.5` 已下线；显式 `model` 并 `/v1/models` 实测 |
+| 自定义规则/排除没生效 | `files`/`rules` 必须在**顶层**（v1.0.0）；确认 `config_path` |
+| Webhook 404 | 路径必须是 `/api/webhook`，或配反代改写 |
+| App 认证失败 | `GITHUB_PRIVATE_KEY` 必须是 PEM 内容，不是路径 |
+| 模式 B 仍自动审查 | 加 `review.auto.enabled: false` |
+| check 完全不出现 | 目标是 `main` 吗 / draft / fork PR / workflow 是否直推 |
+| `verifier_gate` OUT_OF_SCOPE | 直推包里的规则程序没落地 |
+| 余额不足 429 | `exceeded_current_quota_error` → 充值，不要重试 |
 
 ---
 
-## 8. 回滚
+## 9. 回滚
 
-删掉 `.github/workflows/kimi-review.yml`、`.kimi-review.yml` 与 `docs/kimi-*`，
-把 v11/v13 `source-gate.py` 的 5 条登记行撤回即可。`PATCH-NOTES.md` /
-`worklog.md` 的条目是 append-only 历史，保留不影响任何门禁。
+删掉 `.github/workflows/kimi-review.yml`、`.kimi-review.yml`、`docs/kimi-*`，
+撤回 v11/v13 `source-gate.py` 的登记行即可。`PATCH-NOTES.md` / `worklog.md`
+的条目是 append-only 历史，保留不影响门禁。
 **禁止** `git reset --hard` / `git clean -fdx` / `git restore .`。

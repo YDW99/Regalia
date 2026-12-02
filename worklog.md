@@ -1174,3 +1174,15 @@ Kimi Code Reviewer 接入 (2026-12-02) — howardpen9/kimi-code-reviewer。
   上传通道 5 个，或直接用 9 成员增量补丁覆盖。本批不覆盖 round94
   的 upload.zip，落地顺序：先 round94 再本批。AI 审查只作初筛，
   不叠加硬门禁、不替代 verifier_gate / SonarCloud / semgrep。
+
+round-95 (2026-12-02) — PR#68 四封评审邮件核验与实施。
+  27 条指控：采纳 19 / 剔除 8（CodeQL 路径误报）/ SonarCloud 实时列表待补。
+  P0 双重编译错误修复（reassertEngineOption 归位）；PGN 回滚顺序、PGN
+  交接结果解析、桥接 reload、引擎重试标志、弹窗代次、硬件检测代次、
+  FGS 重试、bestmove 丢弃归属、批次代次共 10 项业务修复。Kimi Reviewer
+  W0 决策 C（Moonshot 通用 API + 显式 model + 顶层 files/rules +
+  /api/webhook + PEM 内容 + review.auto.enabled:false + continue-on-error）。
+  v11/v13 门禁新增 NSC 有效 XML 不变量与线性 _WARNING_STMT，27/38 不变。
+  文档 23/23 措辞更正。chess.html 25713 LF / 1581317 B / 043bd91ade108d5d2c82859963e43aed5d2ada70596372031a21d54241c9cf75，v11/v13 双 pin
+  与 7 份台账同批次同步。未改业务成功路径、version.properties、
+  gradlew 模式或签名材料；未做远端写操作、未重签 1.2.4 APK。

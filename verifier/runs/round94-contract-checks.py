@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# v1.2.4 round-94 (§9.3 / §9.4): behavioural contract checks.
+# v1.2.4 round-94 (§9.3 / §9.4); round-95 W6: STATIC contract checks.
 #   append-only helper in verifier/runs/ — deliberately does NOT touch
 #   source-checks.py / source-gate.py, so their 24/24 and 38/38 counts stay
 #   intact. Run standalone from the repository ROOT:
@@ -102,7 +102,7 @@ for p in MODULES:
         check('export list resolves in ' + os.path.basename(p),
               not undef, 'undefined=' + ','.join(undef[:8]))
 
-# ---- 5. 持久化故障注入：_dirty 的清除必须要求 durable 成功
+# ---- 5. 持久化失败分支：源码静态匹配（非运行时故障注入）
 store = text(ROOT / 'src/main/assets/chess.src/ai-bridge.js')
 check('failed write retains _dirty',
       'if(_writeToDiskNow())_dirty=false; else _dirty=true;' in store)
@@ -113,7 +113,7 @@ bad_clear = [l.strip() for l in store.split('\n')
 check('no unconditional _dirty=false after a failed write',
       not bad_clear, 'sites=' + str(bad_clear[:4]))
 
-# ---- 6. bundle 与源模块同源（build-chess.py 产物未被手改）
+# ---- 6. bundle 含 round94 标记字符串（非构建输出/哈希比对）
 bundle = text(BUNDLE)
 check('bundle contains round-94 dialog framework', '_r94ShowDialog' in bundle)
 check('bundle contains boardFlipped view flag', 'let boardFlipped=false;' in bundle)

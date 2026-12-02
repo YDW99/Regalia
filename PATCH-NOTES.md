@@ -1,5 +1,41 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-95（2026-12-02）
+
+PR#68 四封评审邮件 + SonarCloud 页面（骨架）逐条核验：**27 条指控 →
+采纳 19 / 剔除 8（CodeQL 路径误报）/ 待补数据 1 组**。按既定优先度
+bug 修复 → 健壮性 → 功能完善 → 性能 → 冗余清理 → 简化实施。
+
+- **P0 编译阻断**：`reassertEngineOption` 从 `EngineConfigHelper.Callbacks`
+  移到 `EngineSettingsHelper.Callbacks`（原位置造成"缺实现 + 无父类方法的
+  @Override"双重编译错误）。三个 Callbacks 接口与匿名类 @Override 全匹配。
+- **数据完整性**：PGN 导入失败先 `_resetGameUIState()` 再恢复快照并扩充
+  到 25 个字段；`evaluateJavascript` 结果按 JSON 解码，仅 `ok`/`deferred`
+  消费待交接 PGN；桥接注册成功后一次性 reload 让注入生效。
+- **状态机/并发**：引擎初始化失败复位标志；设置导入延迟清理只删自己节点，
+  新弹窗使旧代次失效；硬件检测代次 + 同一同步边界；FGS 提示状态与待重试
+  状态分离并在 `onResume` 真正重试；只有确实发出 `go` 才 arm bestmove
+  丢弃标志；eval-deep 批次活动状态按代次在 executor 内转换。
+- **门禁**：v11/v13 对 `network_security_config.xml` 增加"剥离注释后的
+  有效 XML 不变"约束（注释可改、改信任锚/明文流量直接 OUT_OF_SCOPE），
+  折叠进既有 check，**27/38 计数不变**；`_WARNING_STMT` 删掉与
+  `[^"\\]` 重叠的 `__RO_INTERP__` 分支，消除指数回溯且语义等价。
+- **Kimi Reviewer**：W0 决策 **C**（留在 v1.0.0，凭据与模型整体切到
+  Moonshot 通用 API，显式 `model: kimi-k3`，不写 `base_url`）；`.kimi-review.yml`
+  的 `files`/`rules` 移到顶层；manifest `/api/webhook`；env 模板给 PEM
+  内容而非路径；模式 B 加 `review.auto.enabled:false`；review step
+  `continue-on-error: true`，额度/401/404 降级为警告。更正前一轮"额度耗尽"
+  回答的前提错误。
+- **文档准确性**：`round94-contract-checks.py` 与 7 份台账的
+  `23/23 behavioural assertions` → `23/23 static contract checks`，删除
+  "故障注入 `_dirty`" / "bundle 同源" 等脚本未建立的保证。
+- **剔除**：CodeQL 对 `PgnCacheManager.java` 的 8 条路径告警
+  （`sanitizeName()` 已剥离 `/`、`\`、控制字符并限长 100，无穿越面）。
+- **不动**：业务成功路径语义、`version.properties`、`build.gradle` 的
+  `abortOnError`、`gradlew` 模式、签名材料；历史台账中的旧 pin 保持 append-only。
+- **原子变更**：`chess.html` **25713 LF / 1581317 B / `043bd91ade108d5d2c82859963e43aed5d2ada70596372031a21d54241c9cf75`**，
+  两次重建逐字节一致；v11/v13 `BUNDLE_SHA256` 与 7 份台账同批次同步。
+
 ## Kimi Code Reviewer 接入（2026-12-02）
 
 - 接入 `howardpen9/kimi-code-reviewer`（社区 GitHub Action，MIT），
@@ -58,7 +94,8 @@
   `push.branches` 补 `upload`（**未**去掉 unzip workflow 的
   `on.push.paths`，那是 FIX-5/FIX-11 的防循环设计）；§9.3/§9.4 新增
   `verifier/runs/round94-contract-checks.py`（跨域契约双向差集、
-  台账集合包含、导出列表一致性、故障注入 `_dirty`、bundle 同源，23/23）。
+  台账集合包含、导出列表一致性、持久化失败分支源码静态匹配、
+  bundle 含 round94 标记字符串；均为**静态契约检查**，23/23）。
   v11/v13 `source-gate.py` 仅做 3 条 RANGE REGISTRATION，
   check 计数保持 27/38。
 - **UI/UX（§4 硬性要求）**：新增 25 个 zh/en 成对 i18n 键；统一

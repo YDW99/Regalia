@@ -2879,7 +2879,30 @@ v1.2.4 round-94 (2026-12-02) — code-review v3 close-out.
   network_security_config.xml and TlsSecurityHelper.java comments
   fact-corrected (NSC is API 24+ only). Six security workflows now
   also trigger on push to `upload`. verifier/runs/ gained
-  round94-contract-checks.py (23/23 behavioural assertions).
+  round94-contract-checks.py (23/23 static contract checks).
   License classification is UNCHANGED; no engine binary, signing
   material, gradlew mode or version.properties change this round.
+  APK re-signing is NOT part of this source patch.
+
+v1.2.4 round-95 (2026-12-02):
+  PR#68 review triage — 19 adopted findings, 8 CodeQL path alerts rejected
+  as false positives (all new File(getCacheDir(), ...) calls pass through
+  sanitizeName(), which strips path separators and control chars).
+  Java: reassertEngineOption restored to EngineSettingsHelper.Callbacks
+  (two compile errors); generation-tagged hardware detection; deferred FGS
+  retry on foreground resume; JSON-decoded PGN handoff result; one-shot
+  bridge-injection reload; go-issued gating for the bestmove discard flag;
+  generation-owned eval-deep batch state.
+  JS: PGN import rollback clears before restoring; settings-import safety
+  nets own their node; new dialogs invalidate stale generations; failed
+  engine init re-arms the retry guard. Successful import path unchanged.
+  Kimi reviewer config: W0 option C (Moonshot general API, explicit model,
+  no base_url), top-level files/rules, /api/webhook, PEM contents, on-demand
+  review.auto.enabled:false, continue-on-error. Verifier gates gain an
+  effective-XML invariant for network_security_config.xml and a linear
+  _WARNING_STMT regex; check() counts stay 27/38.
+  chess.html rebuilt: 25713 LF / 1581317 B / SHA-256 043bd91ade108d5d2c82859963e43aed5d2ada70596372031a21d54241c9cf75
+  v11/v13 BUNDLE_SHA256 updated in the same atomic batch as the bundle.
+  License classification UNCHANGED. No engine binary, signing material,
+  gradlew mode, build.gradle or version.properties change this round.
   APK re-signing is NOT part of this source patch.

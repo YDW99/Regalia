@@ -898,9 +898,15 @@ function _attemptEngineInit(){
       // v1.1.2 Phase 70: removed debug console.log (production cleanup)
     }else{
       console.warn('AndroidBridge.initEngine not available');
+      // v1.2.4 round-95 (C4): the bridge was absent. Re-arm the guard so a
+      //   later user-initiated Retry (or DOMContentLoaded) can actually
+      //   re-enter _attemptEngineInit(). A successful call keeps the flag
+      //   true, preserving startup de-duplication.
+      _engineInitAttempted=false;
     }
   }catch(e){
     console.error('Engine init call failed:',e);
+    _engineInitAttempted=false;
   }
 }
 // Try immediately (for already-loaded pages) and also on DOMContentLoaded
@@ -4356,18 +4362,25 @@ function onSettingsImported(result){
       //   is the SonarCloud-recommended idiom.
       _settingsImportGen=Math.trunc(_settingsImportGen)+1;
       const myGen=_settingsImportGen;
+      // v1.2.4 round-95 (C3): capture the node owned by THIS import. The old
+      //   safety nets removed the FIRST .dov[role=dialog] in document order,
+      //   so a dialog opened by the user within the 100–300 ms window was
+      //   deleted while _r94DialogVisible stayed true — every later shared
+      //   dialog was then rejected by the re-entrancy guard.
+      const myDialog=document.querySelector('.dov[role="dialog"]');
+      const _dropOwn=function(){
+        if(myDialog&&myDialog.parentNode)myDialog.parentNode.removeChild(myDialog);
+      };
       setTimeout(function(){
         if(myGen!==_settingsImportGen)return;
         showEngineConfig=false;
-        var dov2=document.querySelector('.dov[role="dialog"]');
-        if(dov2){dov2.remove();}
+        _dropOwn();
         render();
       },100);
       setTimeout(function(){
         if(myGen!==_settingsImportGen)return;
         showEngineConfig=false;
-        var dov3=document.querySelector('.dov[role="dialog"]');
-        if(dov3){dov3.remove();}
+        _dropOwn();
       },300);
     }else{
       // v1.2.4 round-94 (P1-14): surface the REAL rejection reason and

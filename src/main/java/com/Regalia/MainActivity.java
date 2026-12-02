@@ -547,6 +547,9 @@ public class MainActivity extends Activity {
         scheduleInitRetry();
     }
 
+    /** v1.2.4 round-95 (C7): guard the one-shot bridge-injection reload. */
+    private boolean _bridgeReloadDone = false;
+
     /**
      * Schedule a delayed retry of engine initialization.
      * This acts as a safety net in case onPageFinished doesn't fire
@@ -589,6 +592,29 @@ public class MainActivity extends Activity {
                         }
                         wv.addJavascriptInterface(rebuilt, "AndroidBridge");
                         stockfishEngine = rebuilt;   // publish only after both succeeded
+                        // v1.2.4 round-95 (C7 / CodeRabbit Major): Android
+                        //   injects a JavascriptInterface into the JS world
+                        //   only on the NEXT page load. This retry runs after
+                        //   the page was already rendered, so without a reload
+                        //   the page keeps running with NO AndroidBridge while
+                        //   Java reports the engine ready — a silent failure.
+                        //   Reload ONCE, on the main thread. The reload re-runs
+                        //   the JS init path; Java initEngine() is idempotent
+                        //   (returns early when engineReady), so no duplicate
+                        //   engine is created. NOTE: reload resets in-page UI
+                        //   state, but this path is reached only after a FAILED
+                        //   initial registration — the page had no working
+                        //   bridge to preserve that state with anyway.
+                        if (!_bridgeReloadDone) {
+                            _bridgeReloadDone = true;
+                            final WebView reloadView = wv;
+                            wv.post(new Runnable() {
+                                @Override public void run() {
+                                    try { reloadView.reload(); }
+                                    catch (Throwable re) { Log.w(TAG, "bridge reload failed", re); }
+                                }
+                            });
+                        }
                     } catch (Throwable e) {
                         Log.e(TAG, "Engine re-creation failed", e);
                         // v1.2.4 round-94 (P1-18): do not leave a fully
@@ -1037,6 +1063,16 @@ public class MainActivity extends Activity {
             Log.i(TAG, "onResume: engine not ready, retrying");
             initEngineAfterPermissions();
         }
+        // v1.2.4 round-95 (C6): an engine that is ALREADY ready still needs
+        //   its deferred foreground-service start retried. round-94 only
+        //   consumed the flag to show a toast, so the keep-alive stayed lost.
+        if (stockfishEngine != null) {
+            try {
+                EngineService.retryStartIfPending(getApplicationContext());
+            } catch (Throwable re) {
+                Log.w(TAG, "deferred FGS retry on resume failed", re);
+            }
+        }
 
         // v1.0.2 FEATURE: Handle pending review request from StatsActivity.
         if (pendingStatsReviewRequest) {
@@ -1088,15 +1124,31 @@ public class MainActivity extends Activity {
                     "return 'unavailable';}catch(e){return 'error';}})()",
                     new android.webkit.ValueCallback<String>() {
                         @Override public void onReceiveValue(String v) {
-                            // The PGN is now owned by JS (delivered or held by
-                            // the handoff dialog). Consuming here is safe.
-                            if (!"unavailable".equals(v)) {
-                                Log.i(TAG, "Stats import-back handoff: " + v); // mobsf-ignore: android_logging
+                            // v1.2.4 round-95 (C8 / CodeRabbit Minor):
+                            //   Chromium JSON-encodes a JS string result, so
+                            //   'unavailable' arrives as "\"unavailable\"".
+                            //   The old !"unavailable".equals(v) was ALWAYS
+                            //   true — 'error' and 'unavailable' both cleared
+                            //   the pending PGN. Only an explicit success may
+                            //   consume it.
+                            String result = null;
+                            if (v != null) {
+                                try {
+                                    Object parsed = new org.json.JSONTokener(v).nextValue();
+                                    result = (parsed instanceof String) ? (String) parsed : null;
+                                } catch (Throwable pe) {
+                                    result = null;
+                                }
+                            }
+                            if ("ok".equals(result) || "deferred".equals(result)) {
+                                // The PGN is now owned by JS (delivered or
+                                // held by the handoff dialog).
+                                Log.i(TAG, "Stats import-back handoff: " + result); // mobsf-ignore: android_logging
                                 StatsActivity.importedPGNOnStats = null;
                             } else {
-                                // No JS receptor at all — keep the static
-                                // field so the next onResume can retry.
-                                Log.w(TAG, "Stats import-back: page has no receptor — retaining PGN"); // mobsf-ignore: android_logging
+                                // unavailable / error / null / parse failure:
+                                // keep the static field for a later onResume.
+                                Log.w(TAG, "Stats import-back: not consumed (" + v + ") — retaining PGN"); // mobsf-ignore: android_logging
                             }
                         }
                     });

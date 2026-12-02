@@ -302,6 +302,10 @@ public class StockfishNative {
      *  Kept separate from the executor-owned _evalDeepBatchActive so a
      *  rejected begin-batch task can never leave the flag stuck. */
     private volatile boolean _evalDeepBatchRequested = false;
+    /** v1.2.4 round-95 (C11): batch identity. An older queued end task must
+     *  not clear the active flag of a newer begin task. */
+    private volatile long _evalDeepBatchSeq = 0;
+    private volatile long _evalDeepBatchActiveSeq = -1;
 
     private volatile boolean _heartbeatRunning = false;
     // v1.0.8 PHASE 49: volatile — written inside synchronized startHeartbeat(),
@@ -491,6 +495,8 @@ public class StockfishNative {
 
     /** v1.2.4 round-94 (P1-10): the single sanitizing choke point for FEN. */
     private void sendPositionFen(String fen) {
+        // round-95 (C9): entering setup clears the "go issued" marker.
+        _goIssuedForCurrentState = false;
         sendUciCommand("position fen " + stripNewlines(fen == null ? "" : fen.trim()));
     }
 
@@ -590,6 +596,12 @@ public class StockfishNative {
     // false), causing wrong state routing — e.g., entering review mode gets
     // a stale bestmove that corrupts the engine state machine.
     private volatile boolean _discardingPonderBestmove = false;
+    /** v1.2.4 round-95 (C9): true only AFTER a real "go" was sent for the
+     *  current state. During setup a go-task sets STATE_EVAL/STATE_HINT but
+     *  has NOT submitted a search; an engineStop() in that window must not
+     *  arm the discard flag, because no bestmove will ever arrive to consume
+     *  it and it would eat the NEXT legitimate search's result. */
+    private volatile boolean _goIssuedForCurrentState = false;
     // v1.1.2 PHASE 71 (concurrency fix): dedicated lock for the
     //   _discardingPonderBestmove flag. Previously, engineStop() set the flag
     //   (outside any lock) while the reader thread's bestmove handler read it
@@ -700,6 +712,18 @@ public class StockfishNative {
             @Override public void notifyEngineInfo() { StockfishNative.this.notifyEngineInfo(); }
             @Override public void postJsCallback(String jsExpression) { StockfishNative.this.postJsCallback(jsExpression); }
             @Override public void safeExecute(Runnable r, String tag) { StockfishNative.this.safeExecute(r, tag); }
+            @Override public void reassertEngineOption(String name, String value) {
+                // v1.2.4 round-95 (C10 / CodeRabbit Critical): this override
+                //   belongs to EngineSettingsHelper.Callbacks (which DECLARES
+                //   the abstract method), NOT EngineConfigHelper.Callbacks
+                //   (which does not). The round-94 placement produced TWO
+                //   compile errors at once: a missing implementation in the
+                //   former anonymous class and an @Override with no matching
+                //   superinterface method in the latter. importSettings()
+                //   calls the EngineSettingsHelper callback, so the direct
+                //   UCI re-assert is restored here.
+                StockfishNative.this.sendSetOptionAndWait(name, value);
+            }
         });
         // v1.2.0 Phase 81: Engine config helper — Callbacks provide raw field access
         // (field + persist, no UCI command) so the helper owns all UCI command dispatch.
@@ -735,11 +759,6 @@ public class StockfishNative {
             @Override public void notifyEngineInfo() { StockfishNative.this.notifyEngineInfo(); }
             @Override public void postJsCallback(String jsExpression) { StockfishNative.this.postJsCallback(jsExpression); }
             @Override public void postJsCallback(String eventName, Object... args) { StockfishNative.this.postJsCallback(eventName, args); }
-            @Override public void reassertEngineOption(String name, String value) {
-                // v1.2.4 round-94 (P1-12): direct UCI re-assert, bypassing the
-                //   autoConfig branch of EngineConfigHelper.applySettings().
-                StockfishNative.this.sendSetOptionAndWait(name, value);
-            }
         });
     }
 
@@ -1029,6 +1048,9 @@ public class StockfishNative {
     }
 
     private void stopAndWaitForBestmove(String callerTag) {
+        // round-95 (C9): any in-flight search is being stopped/consumed here;
+        //   the next "go" is not issued yet.
+        _goIssuedForCurrentState = false;
         // v18.6.0: Skip stop/wait entirely when engine is idle — avoids unnecessary
         // latch allocation and 1-second timeout when no search is running.
         // v1.2.3 round-52 (T6): no longer clears _discardingPonderBestmove here.
@@ -1484,6 +1506,7 @@ public class StockfishNative {
     @JavascriptInterface
     public void engineEvalDeepBeginBatch() {
         _evalDeepBatchRequested = true;
+        final long beginSeq = ++_evalDeepBatchSeq;   // round-95 (C11)
         safeExecute(new Runnable() { // tag: engineEvalDeepBeginBatch
             public void run() {
                 if (!engineReady) {
@@ -1497,6 +1520,7 @@ public class StockfishNative {
                 // Ownership moves to the executor: the flag is set INSIDE the
                 // task, so task rejection can no longer leak a stuck true.
                 _evalDeepBatchActive = true;
+                _evalDeepBatchActiveSeq = beginSeq;   // round-95 (C11)
                 // Stop any in-flight gameplay search before changing options.
                 stopAndWaitForBestmove("engineEvalDeepBeginBatch");
                 // v1.2.3 round-58 (ghost-EVAL fix): do NOT set
@@ -1534,11 +1558,16 @@ public class StockfishNative {
      */
     @JavascriptInterface
     public void engineEvalDeepEndBatch() {
-        // v1.2.4 round-94 (P1-06): clear both owners on every end path.
+        // v1.2.4 round-95 (C11): ONLY clear the "requested" owner on the
+        //   caller thread. _evalDeepBatchActive is executor-owned and is
+        //   cleared in the finally block below, guarded by batch identity —
+        //   otherwise an end queued behind a newer begin leaves a finished
+        //   batch marked active forever (or a stale begin re-arms it).
         _evalDeepBatchRequested = false;
-        _evalDeepBatchActive = false;
+        final long endSeq = _evalDeepBatchSeq;
         safeExecute(new Runnable() { // tag: engineEvalDeepEndBatch
             public void run() {
+                try {
                 // v1.2.3 round-61 (R61-d): the round-51 (BG-1) Activity
                 //   notification below is now dispatched BEFORE the
                 //   engineReady gate. When the engine died mid-batch, the old
@@ -1621,6 +1650,14 @@ public class StockfishNative {
                 //   batch still searching in UCI_AnalyseMode=true.
                 restoreGameplayOptions();
                 applySettings();
+                } finally {
+                    // round-95 (C11): only the batch that OWNS the active
+                    //   flag may clear it.
+                    if (endSeq == _evalDeepBatchActiveSeq) {
+                        _evalDeepBatchActive = false;
+                        _evalDeepBatchActiveSeq = -1;
+                    }
+                }
             }
         }, "engineEvalDeepEndBatch");
     }
@@ -2329,6 +2366,7 @@ public class StockfishNative {
     private void resetEngineRuntimeState() {
         _isPondering = false;
         _evalDeepBatchActive = false;
+        _evalDeepBatchActiveSeq = -1;
         _evalDeepBatchRequested = false;
         synchronized (_discardFlagLock) {
             _discardingPonderBestmove = false;
@@ -3220,6 +3258,12 @@ public class StockfishNative {
             }
             try {
                 Log.d(TAG, "Sending UCI: " + command); // mobsf-ignore: android_logging
+                // round-95 (C9): mark only when the "go" is ACTUALLY written
+                //   to the engine. A null writer / dead process must not arm
+                //   the discard flag for a search that never started.
+                if (command != null && (command.equals("go") || command.startsWith("go "))) {
+                    _goIssuedForCurrentState = true;
+                }
                 engineWriter.write(command + "\n");
                 engineWriter.flush();
             } catch (IOException e) {
@@ -4337,7 +4381,14 @@ public class StockfishNative {
             currentState = STATE_NONE;
         }
         _isPondering = false;
-        if (stateBefore != STATE_NONE) {
+        // v1.2.4 round-95 (C9 / CodeRabbit Major): stateBefore != NONE is
+        //   NOT sufficient. A go-task sets STATE_EVAL during setup BEFORE the
+        //   "go" is sent; stopping in that window produces no bestmove, so an
+        //   armed discard flag would silently swallow the NEXT search's
+        //   result. Only an actually submitted search may arm it. We do NOT
+        //   clear the flag here — it may legitimately belong to an older
+        //   search whose late bestmove is still in flight.
+        if (stateBefore != STATE_NONE && _goIssuedForCurrentState) {
             // v1.1.2 PHASE 71 (concurrency fix): set _discardingPonderBestmove
             //   under _discardFlagLock so the reader thread's bestmove handler
             //   cannot observe a half-set flag (the check-and-clear in the reader

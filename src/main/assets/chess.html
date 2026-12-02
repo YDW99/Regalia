@@ -7960,9 +7960,15 @@ function _attemptEngineInit(){
       // v1.1.2 Phase 70: removed debug console.log (production cleanup)
     }else{
       console.warn('AndroidBridge.initEngine not available');
+      // v1.2.4 round-95 (C4): the bridge was absent. Re-arm the guard so a
+      //   later user-initiated Retry (or DOMContentLoaded) can actually
+      //   re-enter _attemptEngineInit(). A successful call keeps the flag
+      //   true, preserving startup de-duplication.
+      _engineInitAttempted=false;
     }
   }catch(e){
     console.error('Engine init call failed:',e);
+    _engineInitAttempted=false;
   }
 }
 // Try immediately (for already-loaded pages) and also on DOMContentLoaded
@@ -11418,18 +11424,25 @@ function onSettingsImported(result){
       //   is the SonarCloud-recommended idiom.
       _settingsImportGen=Math.trunc(_settingsImportGen)+1;
       const myGen=_settingsImportGen;
+      // v1.2.4 round-95 (C3): capture the node owned by THIS import. The old
+      //   safety nets removed the FIRST .dov[role=dialog] in document order,
+      //   so a dialog opened by the user within the 100–300 ms window was
+      //   deleted while _r94DialogVisible stayed true — every later shared
+      //   dialog was then rejected by the re-entrancy guard.
+      const myDialog=document.querySelector('.dov[role="dialog"]');
+      const _dropOwn=function(){
+        if(myDialog&&myDialog.parentNode)myDialog.parentNode.removeChild(myDialog);
+      };
       setTimeout(function(){
         if(myGen!==_settingsImportGen)return;
         showEngineConfig=false;
-        var dov2=document.querySelector('.dov[role="dialog"]');
-        if(dov2){dov2.remove();}
+        _dropOwn();
         render();
       },100);
       setTimeout(function(){
         if(myGen!==_settingsImportGen)return;
         showEngineConfig=false;
-        var dov3=document.querySelector('.dov[role="dialog"]');
-        if(dov3){dov3.remove();}
+        _dropOwn();
       },300);
     }else{
       // v1.2.4 round-94 (P1-14): surface the REAL rejection reason and
@@ -14082,7 +14095,30 @@ function importPGN(pgnText){
     gameOver:(typeof gameOver!=='undefined'?gameOver:null),
     _gameOverStatusKey:(typeof _gameOverStatusKey!=='undefined'?_gameOverStatusKey:null),
     _setupFEN:(typeof _setupFEN!=='undefined'?_setupFEN:null),
-    _importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined'?_importedStartMoveNum:1)
+    _importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined'?_importedStartMoveNum:1),
+    // v1.2.4 round-95 (C2): snapshot EVERY field the import mutates before
+    //   replay. _resetGameUIState() wipes per-game caches centrally, so a
+    //   rollback that restores only some fields leaves a hybrid game.
+    reviewMode:(typeof reviewMode!=='undefined'?reviewMode:false),
+    setupMode:(typeof setupMode!=='undefined'?setupMode:false),
+    showNewGameDialog:(typeof showNewGameDialog!=='undefined'?showNewGameDialog:false),
+    selectedSquare:(typeof selectedSquare!=='undefined'?selectedSquare:null),
+    legalMvs:(typeof legalMvs!=='undefined'?legalMvs:[]),
+    legalSet:(typeof legalSet!=='undefined'?legalSet:null),
+    pendingPromotion:(typeof pendingPromotion!=='undefined'?pendingPromotion:null),
+    _aiBarInfo:(typeof _aiBarInfo!=='undefined'?_aiBarInfo:''),
+    _hintBarInfo:(typeof _hintBarInfo!=='undefined'?_hintBarInfo:''),
+    hintText:(typeof hintText!=='undefined'?hintText:''),
+    isHintLoading:(typeof isHintLoading!=='undefined'?isHintLoading:false),
+    setupHistory:(typeof setupHistory!=='undefined'?setupHistory:[]),
+    setupErrors:(typeof setupErrors!=='undefined'?setupErrors:[]),
+    _ecoEnabled:(typeof _ecoEnabled!=='undefined'?_ecoEnabled:false),
+    _cachedStatus:(typeof _cachedStatus!=='undefined'?_cachedStatus:null),
+    _cachedStatusKey:(typeof _cachedStatusKey!=='undefined'?_cachedStatusKey:''),
+    gameOverSoundPlayed:(typeof gameOverSoundPlayed!=='undefined'?gameOverSoundPlayed:false),
+    playerWhite:(typeof playerWhite!=='undefined'?playerWhite:undefined),
+    playerBlack:(typeof playerBlack!=='undefined'?playerBlack:undefined),
+    _humanPlayerName:(typeof _humanPlayerName!=='undefined'?_humanPlayerName:undefined)
   };
   gameState=startState;_resetGameUIState();gameOverSoundPlayed=false;
   // v1.1.1 Phase 61: Set PGN-import-specific values (after reset).
@@ -14748,6 +14784,13 @@ function importPGN(pgnText){
     //   game, not a half-imported one.
     try{
       if(_prevImport){
+      // v1.2.4 round-95 (C2 / CodeRabbit Major): CLEAR FIRST, RESTORE SECOND.
+      //   round-94 restored the snapshot and THEN called _resetGameUIState(),
+      //   which wipes _setupFEN / lastMove / reviewBaseState / the imported
+      //   start-move number. For a game that began from a custom FEN the
+      //   failed import therefore destroyed the [SetUp]/[FEN] anchor and the
+      //   exported PGN could no longer be replayed.
+      if(typeof _resetGameUIState==='function')_resetGameUIState();
       gameState=_prevImport.gameState;
       moveRecords=_prevImport.moveRecords;
       stateHistory=_prevImport.stateHistory;
@@ -14757,7 +14800,26 @@ function importPGN(pgnText){
       if(typeof _gameOverStatusKey!=='undefined')_gameOverStatusKey=_prevImport._gameOverStatusKey;
       if(typeof _setSetupFEN==='function')_setSetupFEN(_prevImport._setupFEN);
       if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=_prevImport._importedStartMoveNum;
-      if(typeof _resetGameUIState==='function')_resetGameUIState();
+      if(typeof reviewMode!=='undefined')reviewMode=_prevImport.reviewMode;
+      if(typeof setupMode!=='undefined')setupMode=_prevImport.setupMode;
+      if(typeof showNewGameDialog!=='undefined')showNewGameDialog=_prevImport.showNewGameDialog;
+      if(typeof selectedSquare!=='undefined')selectedSquare=_prevImport.selectedSquare;
+      if(typeof legalMvs!=='undefined')legalMvs=_prevImport.legalMvs;
+      if(typeof legalSet!=='undefined')legalSet=_prevImport.legalSet;
+      if(typeof pendingPromotion!=='undefined')pendingPromotion=_prevImport.pendingPromotion;
+      if(typeof _aiBarInfo!=='undefined')_aiBarInfo=_prevImport._aiBarInfo;
+      if(typeof _hintBarInfo!=='undefined')_hintBarInfo=_prevImport._hintBarInfo;
+      if(typeof hintText!=='undefined')hintText=_prevImport.hintText;
+      if(typeof isHintLoading!=='undefined')isHintLoading=_prevImport.isHintLoading;
+      if(typeof setupHistory!=='undefined')setupHistory=_prevImport.setupHistory;
+      if(typeof setupErrors!=='undefined')setupErrors=_prevImport.setupErrors;
+      if(typeof _ecoEnabled!=='undefined')_ecoEnabled=_prevImport._ecoEnabled;
+      if(typeof _cachedStatus!=='undefined')_cachedStatus=_prevImport._cachedStatus;
+      if(typeof _cachedStatusKey!=='undefined')_cachedStatusKey=_prevImport._cachedStatusKey;
+      if(typeof gameOverSoundPlayed!=='undefined')gameOverSoundPlayed=_prevImport.gameOverSoundPlayed;
+      if(typeof playerWhite!=='undefined')playerWhite=_prevImport.playerWhite;
+      if(typeof playerBlack!=='undefined')playerBlack=_prevImport.playerBlack;
+      if(typeof _humanPlayerName!=='undefined')_humanPlayerName=_prevImport._humanPlayerName;
       if(typeof render==='function')render();
       }
     }catch(e2){console.warn('[Tablebase] import rollback failed:',e2?.message?e2.message:e2);}
@@ -16701,7 +16763,20 @@ function _r94DialogDismiss(){
  *   is removed so it may open a follow-up dialog (_showStatsImportBackPrompt).
  */
 function _r94ShowDialog(opts){
-  if(_r94DialogVisible)return;                 // 防重入
+  if(_r94DialogVisible){
+    // v1.2.4 round-95 (C3): a stale "visible" flag (an older safety-net
+    //   removed our node) must not block EVERY later dialog. Recover.
+    if(!_r94DialogNode||!_r94DialogNode.parentNode){
+      _r94DialogVisible=false;
+      _r94DialogNode=null;
+      _r94DialogNegative=null;
+    }else return;                 // 真正已有弹窗，防重入
+  }
+  // Invalidate any pending onSettingsImported safety-net timers: they were
+  //   captured under an older generation and must not remove this dialog.
+  if(typeof _settingsImportGen!=='undefined'){
+    _settingsImportGen=Math.trunc(_settingsImportGen)+1;
+  }
   _r94DialogVisible=true;
   _r94DialogNegative=(typeof opts.negative==='function')?opts.negative:null;
   const title=T(opts.titleKey);

@@ -98,6 +98,16 @@ public class EngineConfigHelper {
      */
     private final java.util.concurrent.atomic.AtomicBoolean _detectInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+    /** v1.2.4 round-95 (C5): generation bumped on EVERY setAutoConfig call.
+     *  A detection task carries the generation it was launched under; the
+     *  publish step re-checks it under _autoConfigLock, so a result computed
+     *  while autoConfig was ON can never overwrite manual Threads/Hash after
+     *  the user turned it OFF. */
+    private final java.util.concurrent.atomic.AtomicLong _detectGeneration =
+            new java.util.concurrent.atomic.AtomicLong(0);
+    /** Single synchronisation boundary shared by setAutoConfig and the
+     *  detection publish step. */
+    private final Object _autoConfigLock = new Object();
 
     /** 回调接口 — 由 StockfishNative 实现 */
     public interface Callbacks {
@@ -237,25 +247,26 @@ public class EngineConfigHelper {
      * hardware detection to set optimal Threads/Hash values.
      */
     public void setAutoConfig(boolean enabled) {
-        persistField(callbacks.setAutoConfigField(enabled), "autoConfig");
-        Log.i(TAG, "Auto config " + (enabled ? "enabled" : "disabled"));
-        // v1.2.4 round-94 (P1-11): turning autoConfig OFF must restore the
-        //   user's MANUAL Threads/Hash to the LIVE engine, not just persist a
-        //   flag. Previously the engine kept the auto-detected values until
-        //   the next full restart, so "off" looked like it did nothing.
-        if (!enabled && callbacks.isEngineReady()) {
-            callbacks.sendSetOptionAndWait("Threads", String.valueOf(callbacks.getEngineThreads()));
-            callbacks.sendSetOptionAndWait("Hash", String.valueOf(callbacks.getEngineHash()));
-        }
-        if (enabled && callbacks.isEngineReady()) {
-            // v1.2.3 round-44 (C8): run hardware detection asynchronously.
-            //   detectHardwareAndConfigure() synchronously reads /proc/cpuinfo
-            //   and sends setoption commands that wait for the engine handshake,
-            //   which can block the calling thread (JS binder thread) for
-            //   hundreds of ms. Now it runs on a background thread and this
-            //   method returns immediately; results reach JS via the existing
-            //   callbacks.notifyEngineInfo() path.
-            detectHardwareAndConfigureAsync();
+        // v1.2.4 round-95 (C5 / CodeRabbit Minor): the switch change, the
+        //   generation bump and the manual-value restore all happen under ONE
+        //   lock that the detection publish step also holds. _detectInFlight
+        //   only de-duplicates launches; it never CANCELS a running task, so
+        //   without the generation the in-flight detection could still send
+        //   auto-detected Threads/Hash after autoConfig was disabled.
+        synchronized (_autoConfigLock) {
+            final long gen = _detectGeneration.incrementAndGet();
+            persistField(callbacks.setAutoConfigField(enabled), "autoConfig");
+            Log.i(TAG, "Auto config " + (enabled ? "enabled" : "disabled"));
+            // v1.2.4 round-94 (P1-11): turning autoConfig OFF must restore the
+            //   user's MANUAL Threads/Hash to the LIVE engine, not just persist
+            //   a flag.
+            if (!enabled && callbacks.isEngineReady()) {
+                callbacks.sendSetOptionAndWait("Threads", String.valueOf(callbacks.getEngineThreads()));
+                callbacks.sendSetOptionAndWait("Hash", String.valueOf(callbacks.getEngineHash()));
+            }
+            if (enabled && callbacks.isEngineReady()) {
+                detectHardwareAndConfigureAsync(gen);
+            }
         }
     }
 
@@ -267,7 +278,7 @@ public class EngineConfigHelper {
      * Note: the applySettings() call site intentionally stays synchronous —
      * its subsequent option writes depend on Threads/Hash already being set.
      */
-    private void detectHardwareAndConfigureAsync() {
+    private void detectHardwareAndConfigureAsync(final long gen) {
         if (!_detectInFlight.compareAndSet(false, true)) {
             Log.d(TAG, "hardware detection already in flight — skipping duplicate request");
             return;
@@ -276,7 +287,7 @@ public class EngineConfigHelper {
             @Override
             public void run() {
                 try {
-                    detectHardwareAndConfigure();
+                    detectHardwareAndConfigure(gen);
                 // round-47: 有意兜底，防止 Error 逃逸导致组件死亡（线程最外层 run() 的保命 catch）
                 } catch (Throwable e) {
                     Log.e(TAG, "async hardware detection failed", e);
@@ -300,6 +311,13 @@ public class EngineConfigHelper {
      * ceiling avoids OOM on low-RAM devices.
      */
     public void detectHardwareAndConfigure() {
+        // Synchronous call sites (applySettings) run under the CURRENT
+        //   generation; the publish check below still applies.
+        detectHardwareAndConfigure(_detectGeneration.get());
+    }
+
+    /** round-95 (C5): generation-tagged detection body. */
+    private void detectHardwareAndConfigure(final long gen) {
         try {
             int availableProcessors = Runtime.getRuntime().availableProcessors();
 
@@ -331,16 +349,24 @@ public class EngineConfigHelper {
                     + ", maxMemory=" + (maxMemory / 1024 / 1024) + "MB"
                     + " -> hash=" + optimalHashMB + "MB"); // mobsf-ignore: android_logging
 
-            if (callbacks.isEngineReady()) {
-                callbacks.sendSetOptionAndWait("Threads", String.valueOf(optimalThreads));
-                callbacks.sendSetOptionAndWait("Hash", String.valueOf(optimalHashMB));
-                // v1.2.4 round-94 (P1-11): NEVER persist detected values into
-                //   the MANUAL preference fields (engineThreads/engineHash).
-                //   Doing so destroyed a user's manual values permanently —
-                //   even across process restarts — and made autoConfig=off
-                //   unable to recover them. Auto-detected values are transient
-                //   live-engine state only; the prefs remain the user's own.
-                callbacks.notifyEngineInfo();
+            // v1.2.4 round-95 (C5): publish UNDER the same lock as
+            //   setAutoConfig. Checking the switch once before starting the
+            //   detection is not enough — the user can disable autoConfig
+            //   while detection runs. A superseded generation is discarded
+            //   wholesale (no setoption, no notifyEngineInfo).
+            synchronized (_autoConfigLock) {
+                if (!callbacks.isAutoConfigEnabled() || gen != _detectGeneration.get()) {
+                    Log.i(TAG, "Hardware detection discarded (autoConfig OFF or superseded)");
+                    return;
+                }
+                if (callbacks.isEngineReady()) {
+                    callbacks.sendSetOptionAndWait("Threads", String.valueOf(optimalThreads));
+                    callbacks.sendSetOptionAndWait("Hash", String.valueOf(optimalHashMB));
+                    // v1.2.4 round-94 (P1-11): NEVER persist detected values
+                    //   into the MANUAL preference fields. Auto-detected
+                    //   values are transient live-engine state only.
+                    callbacks.notifyEngineInfo();
+                }
             }
         } catch (Throwable e) {
             Log.e(TAG, "Hardware detection failed", e);
