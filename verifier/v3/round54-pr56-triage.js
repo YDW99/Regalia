@@ -608,13 +608,46 @@ ok('V3-45 PGN parsers single-pass linear (isomorphic _pgnFirstGameSplit twins by
      const fnRe = /function _pgnFirstGameSplit\(text\)\{[\s\S]*?\n\}/;
      const a = tb.match(fnRe), b = st.match(fnRe);
      if (!a || !b || a[0] !== b[0]) return false;
-     // (2) the semantic core lines inside the shared body
-     if (!/^ {4}if\(_ls\[_i\]\.charAt\(0\)==='\['&&_run!==-1&&\(_run>=1\|\|_i>=2\)\)_cuts\.push\(\[_pos\[Math\.max\(_run,1\)\]-1,_pos\[_i\]\]\);$/m.test(a[0])) return false;
+     // (2) the semantic core lines inside the shared body.
+     // round-96 (VER-02 / BUG-01): the OLD assertion pinned the buggy
+     //   `(_run>=1||_i>=2)` condition as a permanent contract. Worse, a[0]
+     //   is tablebase.js (the CORRECT twin, which never had that clause),
+     //   so the assertion failed even before the product fix. Pin the
+     //   correct condition instead and forbid the old one in BOTH twins.
+     if (!/^ {4}if\(_ls\[_i\]\.charAt\(0\)==='\['&&_run!==-1&&_run>=1\)_cuts\.push\(\[_pos\[Math\.max\(_run,1\)\]-1,_pos\[_i\]\]\);$/m.test(a[0])) return false;
+     if (/_i>=2/.test(a[0]) || /_i>=2/.test(b[0])) return false;
      if (!/^ {4}_run=_blankRunStart\(_ls\[_i\],_i,_run\);$/m.test(a[0])) return false;
      // round-68 (T7/T8): the blank-run tracker is a pinned local helper —
      //   a blank line keeps the first run start, a non-blank line resets.
      if (!/^ {2}const _blankRunStart=\(line,idx,run\)=>\/\^\\s\*\$\/\.test\(line\)\?\(run===-1\?idx:run\):-1;$/m.test(a[0])) return false;
-     // (3) both files actually call it for the first-game split
+     // (2b) round-96 (VER-02): BEHAVIOURAL differential, not just source
+      //   shape. Two equivalent implementations must return the SAME blocks
+      //   for normal games AND leading blank runs (LF / CRLF / spaces).
+      //   The old `||_i>=2` produced an EMPTY first block on all three.
+      const mkSplit = (src) => {
+        const m = src.match(fnRe);
+        return m ? (new Function('return (' + m[0] + ')'))() : null;
+      };
+      const fTb = mkSplit(tb), fSt = mkSplit(st);
+      if (!fTb || !fSt) return false;
+      const g1 = '[Event "A"]\n\n1. e4 e5 *';
+      const g2 = '[Event "B"]\n\n1. d4 d5 *';
+      const cases = [
+        ['normal', g1 + '\n\n' + g2],
+        ['leading LF', '\n\n' + g1 + '\n\n' + g2],
+        ['leading CRLF', '\r\n\r\n' + g1.replace(/\n/g, '\r\n') + '\r\n\r\n' + g2.replace(/\n/g, '\r\n')],
+        ['leading spaces', '  \n  \n' + g1 + '\n\n' + g2],
+        ['single game', g1],
+        ['no headers', '1. e4 e5 *'],
+      ];
+      for (const [label, input] of cases) {
+        const norm = input.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        const r1 = fTb(norm), r2 = fSt(norm);
+        if (JSON.stringify(r1) !== JSON.stringify(r2)) return false;
+        if (r2.length && r2[0].trim() === '') return false;
+        if (label === 'normal' && r2.length !== 2) return false;
+      }
+      // (3) both files actually call it for the first-game split
      if (!/const gameBlocks=_pgnFirstGameSplit\(pgnText\);/.test(tb)) return false;
      if (!/const _gameBlocks=_pgnFirstGameSplit\(text\);/.test(st)) return false;
      // (4) known-bad forms gone from both parsers
