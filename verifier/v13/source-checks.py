@@ -37,7 +37,20 @@ check('FileOutputStream' in atomic and '.getFD().sync()' in atomic and 'writer.f
 check('android.system.Os' in atomic and 'Os.rename(' in atomic,'API-23 atomic rename')
 check('java.nio.file' not in atomic and 'finalFile.delete()' not in stock,'no NIO-only path or delete-before-replace')
 check(stock.count('AtomicFileStore.writeUtf8')==1,'eval cache uses shared writer')
-check(pgn.count('AtomicFileStore.writeUtf8')==3,'PGN save and both tags writes use shared writer')
+# v1.2.4 round-96 (VER-03): round-94 added a FOURTH legitimate atomic
+#   publish in copyTags(). A global `==3` magic number made a correct fix
+#   look like a regression. Assert the four SEMANTIC sites instead, so a
+#   future fifth site is still a deliberate review rather than a silent
+#   count bump.
+_write_sites = (
+    'AtomicFileStore.writeUtf8(file, pgn)',          # save PGN
+    'AtomicFileStore.writeUtf8(tagsFile, serialized)',  # write tags
+    'AtomicFileStore.writeUtf8(tagsFile, "[]")',      # empty-tags rollback
+    'AtomicFileStore.writeUtf8(dst,',                 # copyTags publish
+)
+check(pgn.count('AtomicFileStore.writeUtf8') == len(_write_sites)
+      and all(site in pgn for site in _write_sites),
+      'PGN cache has exactly the four semantic atomic publish sites')
 check('public boolean persistentSetSync(String key, String value)' in stock,'synchronous preference API returns result')
 check('return editor.commit();' in stock,'commit result is propagated')
 check('public void persistentSetSync' not in stock,'old void preference API removed')
