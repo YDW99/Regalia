@@ -2,8 +2,8 @@
 # .kimi-review.yml — Regalia 定制规则
 # 字段仅使用上游 README 明确列出的项：
 #   language, model, review.aspects.*, review.minSeverity,
-#   review.maxAnnotations, review.failOn, review.files.exclude,
-#   review.rules[].{name, description, severity, filePattern}
+#   review.maxAnnotations, review.failOn, files.exclude,
+#   rules[].{name, description, severity, filePattern}
 # 严重级别：critical / warning / suggestion / nitpick
 # -----------------------------------------------------------------------------
 # 刻意不写 model：workflow 的 base_url 指向 Kimi Code API 时由上游自动选择
@@ -23,98 +23,98 @@ review:
   minSeverity: warning     # 起步只报 warning 及以上，观察一周再决定是否放开
   maxAnnotations: 30
   failOn: never            # 与 workflow 的 fail_on: never 保持一致
-  files:
-    exclude:
-      # 生成物 / 构建产物
-      - "src/main/assets/chess.html"      # build-chess.py 生成，审 chess.src/ 即可
-      - "**/*.min.js"
-      - "**/*.map"
-      - "**/dist/**"
-      - "**/build/**"
-      - "**/node_modules/**"
-      # 台账 / 文档 / 许可证（体量大、零逻辑）
-      - "**/README.license"
-      - "**/*.md"
-      - "LICENSES/**"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "Manual/**"
-      - "assets/**"
-      - "config/pmd-ruleset.xml"
-      # 二进制 / 归档 / 锁文件
-      - "**/*.zip"
-      - "**/*.jar"
-      - "**/*.png"
-      - "**/*.jpg"
-      - "**/*.svg"
-      - "**/*.lock"
-      - "lib/**"
-      - "gradle/**"
-      # CI 与门禁程序由人工 + 现有 CI 把关，不交给模型
-      - ".github/**"
-      - "**/*.keystore"
-      - "**/*.jks"
-      - "**/*.pem"
+files:
+  exclude:
+    # 生成物 / 构建产物
+    - "src/main/assets/chess.html"      # build-chess.py 生成，审 chess.src/ 即可
+    - "**/*.min.js"
+    - "**/*.map"
+    - "**/dist/**"
+    - "**/build/**"
+    - "**/node_modules/**"
+    # 台账 / 文档 / 许可证（体量大、零逻辑）
+    - "**/README.license"
+    - "**/*.md"
+    - "LICENSES/**"
+    - "LICENSE*"
+    - "NOTICE*"
+    - "Manual/**"
+    - "assets/**"
+    - "config/pmd-ruleset.xml"
+    # 二进制 / 归档 / 锁文件
+    - "**/*.zip"
+    - "**/*.jar"
+    - "**/*.png"
+    - "**/*.jpg"
+    - "**/*.svg"
+    - "**/*.lock"
+    - "lib/**"
+    - "gradle/**"
+    # CI 与门禁程序由人工 + 现有 CI 把关，不交给模型
+    - ".github/**"
+    - "**/*.keystore"
+    - "**/*.jks"
+    - "**/*.pem"
 
-  rules:
-    - name: Java 桥接方法必须带 JavascriptInterface 注解
-      description: >-
-        任何通过 addJavascriptInterface 暴露给 WebView 的 public 方法都必须带
-        @JavascriptInterface（或 @android.webkit.JavascriptInterface）。
-        Regalia 当前有 99 个这样的入口，漏注解会导致 JS 侧静默调用失败。
-        同时检查 JS 侧 bridge.X() / AndroidBridge.X() 引用的方法都能在 Java
-        找到对应注解（跨域契约双向差集必须为空）。
-      severity: critical
-      filePattern: "src/main/java/**/*.java"
+rules:
+  - name: Java 桥接方法必须带 JavascriptInterface 注解
+    description: >-
+      任何通过 addJavascriptInterface 暴露给 WebView 的 public 方法都必须带
+      @JavascriptInterface（或 @android.webkit.JavascriptInterface）。
+      Regalia 当前有 99 个这样的入口，漏注解会导致 JS 侧静默调用失败。
+      同时检查 JS 侧 bridge.X() / AndroidBridge.X() 引用的方法都能在 Java
+      找到对应注解（跨域契约双向差集必须为空）。
+    severity: critical
+    filePattern: "src/main/java/**/*.java"
 
-    - name: postJsCallback 必须指向真实存在的 JS 函数
-      description: >-
-        Java 里 postJsCallback("name(" 传入的回调名，必须在 chess.src 模块里有
-        function 定义；拼接的字符串不得含未消毒的用户输入或换行。
-      severity: critical
-      filePattern: "src/main/java/**/*.java"
+  - name: postJsCallback 必须指向真实存在的 JS 函数
+    description: >-
+      Java 里 postJsCallback("name(" 传入的回调名，必须在 chess.src 模块里有
+      function 定义；拼接的字符串不得含未消毒的用户输入或换行。
+    severity: critical
+    filePattern: "src/main/java/**/*.java"
 
-    - name: 禁止硬编码密钥与凭据
-      description: >-
-        不得出现 API Key、token、PEM 私钥、keystore 密码的字面量；
-        一律走仓库 Secrets 或 app 私有文件。
-      severity: critical
-      filePattern: "src/main/**/*"
+  - name: 禁止硬编码密钥与凭据
+    description: >-
+      不得出现 API Key、token、PEM 私钥、keystore 密码的字面量；
+      一律走仓库 Secrets 或 app 私有文件。
+    severity: critical
+    filePattern: "src/main/**/*"
 
-    - name: UI 线程禁止做文件 I/O 与 SAF 读取
-      description: >-
-        SAF openInputStream、文件读写、数据库操作必须移到后台线程；
-        requestPermissions 等必须在 runOnUiThread 执行，两者方向不能搞反。
-      severity: warning
-      filePattern: "src/main/java/**/*.java"
+  - name: UI 线程禁止做文件 I/O 与 SAF 读取
+    description: >-
+      SAF openInputStream、文件读写、数据库操作必须移到后台线程；
+      requestPermissions 等必须在 runOnUiThread 执行，两者方向不能搞反。
+    severity: warning
+    filePattern: "src/main/java/**/*.java"
 
-    - name: position fen 必须消毒换行
-      description: >-
-        所有 sendUciCommand("position fen ...") 必须走 stripNewlines，
-        防止含换行的 FEN 注入额外 UCI 命令。
-      severity: critical
-      filePattern: "src/main/java/**/*.java"
+  - name: position fen 必须消毒换行
+    description: >-
+      所有 sendUciCommand("position fen ...") 必须走 stripNewlines，
+      防止含换行的 FEN 注入额外 UCI 命令。
+    severity: critical
+    filePattern: "src/main/java/**/*.java"
 
-    - name: chess.html 必须由 build-chess.py 重建
-      description: >-
-        chess.html 是 10 个 chess.src 模块拼接的生成物，禁止手工编辑。
-        任何 chess.src 变更都必须两次重建逐字节一致，并同步 v11/v13
-        BUNDLE_SHA256 与 7 份 README.license；三者不同批次会触发
-        source bundle hash mismatch。
-      severity: critical
-      filePattern: "src/main/assets/**/*"
+  - name: chess.html 必须由 build-chess.py 重建
+    description: >-
+      chess.html 是 10 个 chess.src 模块拼接的生成物，禁止手工编辑。
+      任何 chess.src 变更都必须两次重建逐字节一致，并同步 v11/v13
+      BUNDLE_SHA256 与 7 份 README.license；三者不同批次会触发
+      source bundle hash mismatch。
+    severity: critical
+    filePattern: "src/main/assets/**/*"
 
-    - name: 新增多选项弹窗的 BACK 必须执行消极选择
-      description: >-
-        任何 .dov[role=dialog] 弹窗的返回键与背板点击必须共用同一个
-        _xxxDismiss()，且执行取消 / 放弃 / 稍后 / 不翻转 / 不开启；
-        统计页消费了 BACK 但留在页面时必须 _ackStatsBack()。
-      severity: warning
-      filePattern: "src/main/assets/chess.src/*.js"
+  - name: 新增多选项弹窗的 BACK 必须执行消极选择
+    description: >-
+      任何 .dov[role=dialog] 弹窗的返回键与背板点击必须共用同一个
+      _xxxDismiss()，且执行取消 / 放弃 / 稍后 / 不翻转 / 不开启；
+      统计页消费了 BACK 但留在页面时必须 _ackStatsBack()。
+    severity: warning
+    filePattern: "src/main/assets/chess.src/*.js"
 
-    - name: PGN 导入失败必须自动回滚且返回显式结果
-      description: >-
-        importPGN 失败要恢复原对局状态并返回 boolean，调用方不得用
-        gameState 前后比较来猜成功；导出写入必须走 AtomicFileStore。
-      severity: critical
-      filePattern: "src/main/assets/chess.src/*.js"
+  - name: PGN 导入失败必须自动回滚且返回显式结果
+    description: >-
+      importPGN 失败要恢复原对局状态并返回 boolean，调用方不得用
+      gameState 前后比较来猜成功；导出写入必须走 AtomicFileStore。
+    severity: critical
+    filePattern: "src/main/assets/chess.src/*.js"
