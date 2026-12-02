@@ -302,17 +302,37 @@ function flushTimers() {
   await new Promise(r => setTimeout(r, 20));
   ok(run(`_reviewAnalyzeAllActive`) === true,
      'R61-2: healthy progress tick (fresh wall clock) does NOT terminate');
-  // Now simulate "engine keeps reporting progress but NO step has completed
-  //   for 200s". Before R61-c the onEngineProgress reset path had no wall
-  //   clock check (it lived only inside the 60s silence fire handler, which
-  //   progress lines perpetually defer) and the batch hung forever.
+  // v1.2.4 round-96 (VER-01): these two assertions tested round-61's
+  //   SINGLE-clock semantics and contradicted round-94's dual-clock design
+  //   (ui.js:5993-6008 — terminate only when "no step for 180s" AND
+  //   "no engine output for 60s" BOTH hold). Reverting the product to make
+  //   them pass would kill a healthy-but-slow `go depth 22` that is still
+  //   emitting progress. Keep the product; fix the test.
+  //   Scenario A: 200s without a completed step, but fresh progress output.
   run(`_batchLastStepCompletedAt = performance.now() - 200000;`);
   run(`onEngineProgress(13, 6000, 1000, 35, null, 300, 400, 300, 15);`);
   await new Promise(r => setTimeout(r, 20));
+  ok(run(`_reviewAnalyzeAllActive`) === true,
+     'R61-3: 180s+ stale step clock with LIVE proof-of-life does NOT terminate');
+  ok(run(`_reviewAnalyzeStep`) !== -1,
+     'R61-4: termination path did NOT run on a healthy slow step');
+  //   Scenario B: BOTH clocks expired. Call _batchWallClockExceeded()
+  //   DIRECTLY — _reviewAnalyzeResetSafetyTimer() refreshes proof-of-life
+  //   on its first line, so it can never express "engine went silent".
+  //   Final state matches the old harness (batch terminated), so S58 below
+  //   is unaffected.
+  run(`_batchLastStepCompletedAt = performance.now() - 200000;`);
+  run(`_batchLastProofOfLifeAt = performance.now() - 61000;`);
+  run(`_batchWallClockExceeded();`);
+  await new Promise(r => setTimeout(r, 20));
   ok(run(`_reviewAnalyzeAllActive`) === false,
-     'R61-3: progress tick with 180s+ stale wall clock TERMINATES the batch (R61-c)');
+     'R61-5: both clocks expired (180s no step + 60s no output) TERMINATES');
   ok(run(`_reviewAnalyzeStep`) === -1,
-     'R61-4: termination path ran (step reset to -1)');
+     'R61-6: termination path ran (step reset to -1)');
+  // round-96: scenario A armed a real 45s safety timer while the batch was
+  //   still "healthy". Clear it so the harness exits instead of hanging the
+  //   Node event loop for 45s (the old terminating scenario did this for us).
+  run(`if(typeof _reviewAnalyzeSafetyTimer!=='undefined'&&_reviewAnalyzeSafetyTimer){clearTimeout(_reviewAnalyzeSafetyTimer);}`);
 
   // ---------- Scenario S58 (round-62): round-58b manual single-step eval
   //            behaviors — same-position in-flight dedup (Bug C), completed-
