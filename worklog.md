@@ -1163,3 +1163,14 @@ v1.2.4 round-94 (2026-12-02) — 代码审查报告 v3 结项（37 条保留项�
   1,576,201 B / SHA-256 250d21cb2ff0149747eddb7d5555b0670a3679dd150f711bf7f1fd01776af433；v11/v13 BUNDLE_SHA256 +
   7 台账同批次同步（round-93 pin 4686d017c6d5c2e6b0c365f1772ae9a59a8c3fc58a3681d70c4a4307913b9766 保留为历史）。
   APK 重签、abortOnError、main/PR#68 冲突仍排后续轮次。
+
+Kimi Code Reviewer 接入 (2026-12-02) — howardpen9/kimi-code-reviewer。
+  以 round94 落地树为基线，新增 9 个增量成员：PR 自动审查 workflow
+  （Kimi Code API / zh-CN / fail_on: never）、仓库级 .kimi-review.yml
+  （7 条 Regalia 定制规则、排除 1.5 MB 生成物 chess.html）、3 份 App
+  部署模板、PATCH-NOTES 与 worklog 条目；v11/v13 source-gate.py 追加
+  5 条 RANGE REGISTRATION 保持 OUT_OF_SCOPE=0。Action 字段名按上游
+  README 校准为下划线形式（上一轮的连字符写法作废）。直推 4 个、
+  上传通道 5 个，或直接用 9 成员增量补丁覆盖。本批不覆盖 round94
+  的 upload.zip，落地顺序：先 round94 再本批。AI 审查只作初筛，
+  不叠加硬门禁、不替代 verifier_gate / SonarCloud / semgrep。

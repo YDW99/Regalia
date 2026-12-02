@@ -1,5 +1,27 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## Kimi Code Reviewer 接入（2026-12-02）
+
+- 接入 `howardpen9/kimi-code-reviewer`（社区 GitHub Action，MIT），
+  以 Kimi Code API 对 PR 做 AI 审查并写 inline annotations。
+- 新增 `.github/workflows/kimi-review.yml`：`kimi_api_key` /
+  `github_token` / `base_url` / `language` / `fail_on` / `config_path`
+  全部按上游 README 的 Action Inputs 表校准（下划线命名）。
+  `fail_on: never`，观察期不阻断合并；跳过 draft 与 fork PR。
+- 新增 `.kimi-review.yml`：`zh-CN`、`minSeverity: warning`、
+  `maxAnnotations: 30`，排除 `chess.html` 生成物、许可证台账、
+  二进制与 CI 目录；8 条贴合 Regalia 真实缺陷史的自定义规则
+  （桥接注解、回调契约、UI 线程 I/O、FEN 消毒、bundle 重建链、
+  弹窗 BACK 消极选择、PGN 事务回滚）。
+- 新增 `docs/kimi-code-reviewer-setup.md`（Action + App 双模式完整部署）、
+  `app.env.example`、`app-manifest.json`（最小权限：Contents read /
+  PR write / Checks write / Issues read，**不含 Contents write**）。
+- v11/v13 `source-gate.py` 追加 5 条 RANGE REGISTRATION，否则新增路径
+  会让 PR 上的 `verifier_gate` 判 `OUT_OF_SCOPE`；`check()` 计数保持 27/38。
+- **不动**：业务代码、`chess.html`、v11/v13 `BUNDLE_SHA256`、7 份台账、
+  `gradlew` 模式、`version.properties`、签名材料。未覆盖根目录
+  已有的 round94 `upload.zip`。
+
 ## v1.2.4 round-94 — 代码审查报告 v3 结项 (2026-12-02)
 
 - **触发**：`Regalia-round94-任务书.md`。报告 v3 方法学可靠（99 个
