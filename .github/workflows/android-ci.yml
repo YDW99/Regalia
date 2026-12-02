@@ -8,7 +8,7 @@ on:
       - 'docs/**'
       - '.gitignore'
   pull_request:
-    branches: [main, master]
+    branches: [main, master, upload]
     paths-ignore:
       - '**.md'
       - 'docs/**'

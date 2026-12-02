@@ -32,7 +32,7 @@ on:
   push:
     branches: [ "main", "upload" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "upload" ]
   workflow_dispatch:
 
 permissions:
@@ -52,6 +52,21 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # v1.2.4 round-96 (W4-2 / Sonar 0.0% Coverage on New Code): wire the
+      #   report path and make the absence of a real coverage artifact an
+      #   EXPLICIT warning. Regalia currently has no unit-test runner or
+      #   coverage producer in CI, so we deliberately do NOT fabricate an
+      #   lcov file — that would turn a real gap into a fake green number.
+      #   Closing the metric requires a real test framework + lcov output
+      #   (separate round); until then this step says so in the job log.
+      - name: Check coverage report presence
+        run: |
+          if [ -f coverage/lcov.info ]; then
+            echo "coverage/lcov.info present — handing it to the scanner"
+          else
+            echo "::warning::No coverage/lcov.info: New Code coverage stays 0.0%. Add a real test+lcov producer before claiming this metric is fixed."
+          fi
 
       - name: Analyze with SonarCloud
 
@@ -76,6 +91,14 @@ jobs:
             -Dsonar.projectKey=YDW99_Regalia
             -Dsonar.organization=ydw99
             -Dsonar.exclusions=**/*.java
+            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+            # round-96 (W4-2): the report path is now configured. It stays
+            #   EMPTY until a real test runner writes it. Note the comments
+            #   must come AFTER the last -D line: PyYAML/GitHub treat `args`
+            #   as a multiline plain scalar and a comment line terminates it.
+            #   Restoring FULL Java analysis still needs a build step plus
+            #   -Dsonar.java.binaries=<javac output> (no javac/Android SDK
+            #   in this environment), and is a separate round.
             # Comma-separated paths to directories containing main source files.
             #-Dsonar.sources= # optional, default is project base directory
             # Comma-separated paths to directories containing test source files.
