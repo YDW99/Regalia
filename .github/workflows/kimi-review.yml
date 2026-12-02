@@ -1,18 +1,25 @@
 # =============================================================================
 # Kimi Code Review — howardpen9/kimi-code-reviewer
 # -----------------------------------------------------------------------------
-# 字段名已按上游 README「Action Inputs」表逐项校准：
-#   kimi_api_key / github_token / base_url / model / language / fail_on /
-#   config_path  （下划线命名，不是连字符）
+# round-95 W0 DECISION (recorded 2026-12-02): option C — stay on the pinned
+#   v1.0.0 release and switch the CREDENTIALS + MODEL to the matching Moonshot
+#   general API. Reason: v1.0.0 (2026-03-03) does NOT read `base_url` (its
+#   bundle passes only apiKey + model to the client), and its default model
+#   `kimi-k2.5` was retired platform-wide on 2026-08-31. Options A (upgrade to
+#   a base_url-capable tag) and B (remove the workflow) are documented in
+#   docs/kimi-code-reviewer-setup.md; A requires verifying a tag that could
+#   not be confirmed from this environment. C needs no unverified upstream
+#   artifact and produces a self-consistent call chain.
 # -----------------------------------------------------------------------------
-# 与 Regalia 现有门禁的关系：
-#   * 本 job 只写 inline annotations + 一个 check run，不触碰 verifier_gate、
-#     SonarCloud、semgrep 的判定。fail_on: never → 观察期绝不阻断合并。
-#   * 本文件位于 .github/，被上传通道 preflight 结构性跳过，必须直推。
-#   * 直推到 upload 分支不会触发 unzip-folder-optimized.yml —— 它的
-#     on.push.paths 只含 upload.zip 与自身，所以不会形成提交循环。
-#   * 相对 fixed base f783179 是新增路径，已在 v11/v13 source-gate.py 做
-#     RANGE REGISTRATION，否则 PR 上的 verifier_gate 会判 OUT_OF_SCOPE。
+# Field names are the seven inputs actually declared by the upstream README.
+#   On v1.0.0 ONLY kimi_api_key / github_token / model / language / fail_on /
+#   config_path are consumed; DO NOT add base_url here (silently ignored).
+# -----------------------------------------------------------------------------
+# Relationship to the existing gates: this job writes inline annotations and
+#   one check run only. It never touches verifier_gate / SonarCloud / semgrep.
+#   `fail_on: never` + `continue-on-error` keep an API/quota failure from
+#   blocking a merge. .github/ is structurally skipped by the upload channel,
+#   so this file must be pushed DIRECTLY.
 # =============================================================================
 name: Kimi Code Review
 
@@ -20,20 +27,15 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  # 不订阅 push：upload 通道的每次直推都会触发，没有必要把模型再跑一遍。
 
 permissions:
-  contents: read          # 只读源码；绝不授予 contents: write
-  pull-requests: write    # 写 review / inline 评论
-  checks: write           # 写 check run
+  contents: read          # read-only source; NEVER contents: write
+  pull-requests: write
+  checks: write
 
 jobs:
   review:
     runs-on: ubuntu-latest
-    # fork PR 拿不到 repository secrets，跑也只会 401。
-    # draft PR 同理先跳过，等 ready_for_review 再触发。
-    # 若将来要审 fork PR，应改用自托管 GitHub App 模式（见 docs/），
-    # 而不是 pull_request_target —— 后者会把可写 token 暴露给不可信代码。
     if: >-
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository
@@ -43,21 +45,21 @@ jobs:
           fetch-depth: 0
 
       - name: Run Kimi Code Review
-        # 锁定已确认存在的 release tag；上线前建议再钉到 commit hash。
-        # 上游 README 的 Kimi Code 示例写了 @v2，但 Release 页目前只确认
-        # v1.0.0（2026-03-03），用 @main 会跟随上游任意提交。
+        # Pinned release tag; prefer a commit hash once verified with
+        #   git ls-remote --tags https://github.com/howardpen9/kimi-code-reviewer.git
         uses: howardpen9/kimi-code-reviewer@v1.0.0
+        # round-95 (quota question): an exhausted Kimi/Moonshot quota, a 401,
+        #   a 404 retired model or any other API failure is a WARNING, not a
+        #   red required check. fail_on only governs review FINDINGS.
+        continue-on-error: true
         with:
-          # Kimi Code API（代码任务优化）。若改用 Moonshot 通用 API：
-          #   kimi_api_key: ${{ secrets.MOONSHOT_API_KEY }}
-          #   base_url: https://api.moonshot.cn/v1
-          #   model: kimi-k2.5
-          kimi_api_key: ${{ secrets.KIMICODE_API_KEY }}
+          # Moonshot general API (pay-as-you-go). Its balance/quotas are
+          #   INDEPENDENT from Kimi Code membership credits.
+          kimi_api_key: ${{ secrets.MOONSHOT_API_KEY }}
           github_token: ${{ github.token }}
-          base_url: https://api.kimi.com/coding/v1
-          # base_url 指向 api.kimi.com/coding 时上游自动选 kimi-for-coding，
-          # 因此这里不显式写 model，也不在 .kimi-review.yml 里写 model，
-          # 避免仓库配置把自动默认值覆盖掉。
+          # Explicit model: v1.0.0's default kimi-k2.5 is retired. Verify the
+          #   ID with GET https://api.moonshot.cn/v1/models before upgrading.
+          model: kimi-k3
           language: zh-CN
-          fail_on: never            # critical / warning / never；观察期不阻断
+          fail_on: never
           config_path: .kimi-review.yml
