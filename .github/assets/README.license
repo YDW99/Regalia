@@ -1,0 +1,359 @@
+v1.2.3 round-78 (2026.11.23): screenshot.png description corrected (RED-01).
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - No asset FILES changed — bytes of screenshot.jpg / screenshot.png are
+    untouched. This entry corrects a misleading ledger description only:
+    the round-28 "Files" list claimed screenshot.png was a "Same screenshot
+    in PNG format as a fallback" — factually wrong. The two screenshots
+    are byte-identical (single SHA-256) and the content is JPEG despite
+    the .png extension, as the root README.md tree entry already states.
+    The stale wording has been corrected in place below with a round-78
+    annotation (the historical fact of the round-28 wording is preserved
+    in this entry, not rewritten out of history).
+  - License classification: all files unchanged (both screenshots AGPL v3,
+    original works; not packaged into the APK).
+
+v1.2.3 round-56 (2026.10.5): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged.
+
+v1.2.3 round-55 (2026.10.5): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged.
+
+v1.2.3 round-54b (2026.10.5): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged.
+
+v1.2.3 round-54 (2026.10.5): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged.
+
+v1.2.3 round-53 (2026.10.5): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged.
+
+v1.2.3 round-52 (2026.10.5): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged.
+
+v1.2.3 round-51 (2026.9.9): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged.
+
+v1.2.3 round-50 (2026.9.6): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-49 (2026.9.6): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-48 (2026.9.6): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-47 (2026.9.5): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-46 (2026.9.5): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-45 (2026.9.5): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-44 (2026.9.5): no changes to files in this directory.
+  - Version: versionCode=10203, versionName="1.2.3" (versionName unchanged; versionCode formula 123->10203).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-43 (2026.9.4): no changes to files in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-42 (2026.8.10): no changes to files in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-41 (2026.8.10): no changes to files in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-40 (2026.8.10): no changes to files in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-39 (2026.7.20): no changes to files in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — code-quality round).
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-38 (2026.7.20): no changes to files in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — code-quality round).
+  - screenshot.jpg, screenshot.png: no changes this round.
+  - License classification: all files unchanged (AGPL v3 — original assets).
+
+v1.2.3 round-37 (2026.7.20): no changes to files in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — code-quality round).
+  - screenshot.jpg, screenshot.png: no changes this round.
+  - License classification: all files unchanged (AGPL v3 — original
+    assets of the Regalia project).
+
+v1.2.3 round-36 (2026.7.20): no changes to files in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — refactor round).
+  - screenshot.jpg, screenshot.png: no changes this round.
+  - License classification: all files unchanged (AGPL v3 — original
+    assets of the Regalia project).
+
+v1.2.3 round-35 (2026.7.20): no changes to files in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg, screenshot.png: no changes this round.
+  - License classification: all files unchanged (AGPL v3 — original
+    assets of the Regalia project).
+
+v1.2.3 round-34 (2026.7.20): no changes to assets/ files this round.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg / screenshot.png: unchanged.
+
+v1.2.3 round-33 (2026.7.20): no changes to assets/ files this round.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg / screenshot.png: unchanged. All round-33 changes are
+    in src/main/java/com/Regalia/ (Java files) + NOTICE (canonical GPL
+    list) + Manual (UI architecture diagram).
+
+v1.2.3 round-32 (2026.7.20): no changes to assets/ files this round.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg / screenshot.png: unchanged. All round-32 changes are
+    in src/main/ (JS modules + rebuilt chess.html + Java files) and the
+    Manual + top-level docs.
+
+v1.2.3 round-31 (2026.7.20) — PR52 CodeRabbit review fixes + false-positive triage:
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - No changes to assets/ files this round (screenshot.png, screenshot.jpg).
+  - Documentation cleanup: filled in the missing round-23 through round-28
+    no-change entries below (they were absent in the previous release tar —
+    CodeRabbit flagged this as a license-audit gap. The screenshots
+    themselves were never touched in those rounds; only the changelog
+    entries were missing).
+
+v1.2.3 round-30 (2026.7.19) — First-principles per-file review + robustness/perf optimizations:
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - No changes to assets/ files this round (screenshot.png, screenshot.jpg).
+
+v1.2.3 round-29 (2026.7.19) — PR52 SonarCloud + CodeRabbit review fixes:
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - No changes to assets/ files this round (screenshot.png, screenshot.jpg).
+
+v1.2.3 round-28 (2026.7.19): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg / screenshot.png: unchanged. Round-28 was an Undo/Redo
+    clock-restoration audit + baseSec completeness fix — all changes were
+    in src/main/assets/chess.src/ (ui-interactions.js, ui-gameflow.js,
+    ai-bridge.js, tablebase.js) plus the rebuilt chess.html and top-level
+    docs/Manual.
+
+v1.2.3 round-27 (2026.7.19): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg / screenshot.png: unchanged. Round-27 was a first-
+    principles review + manual mockup fix — all changes were in
+    src/main/assets/chess.src/ (ui.js mockup HTML) plus the rebuilt
+    chess.html, the Manual, and top-level docs.
+
+v1.2.3 round-26 (2026.7.19): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg / screenshot.png: unchanged. Round-26 was a PGN
+    Termination/comment配套修复 for FIDE 6.9 timeout draw — all changes
+    were in src/main/assets/chess.src/ (ai-bridge.js, game-logic.js,
+    ui-gameflow.js, pgn-standard.js) plus the rebuilt chess.html and
+    top-level docs/Manual.
+
+v1.2.3 round-25 (2026.7.19): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg / screenshot.png: unchanged. Round-25 was a SonarCloud
+    S6582/S3358 style cleanup + FIDE 6.9 timeout draw fix — all changes
+    were in src/main/assets/chess.src/ (ai-bridge.js, game-logic.js,
+    ui-gameflow.js) plus the rebuilt chess.html and top-level docs/Manual.
+
+v1.2.3 round-24 (2026.7.19): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg / screenshot.png: unchanged. Round-24 was a God Function
+    split (S3776) + StatsActivity license-label fix — all changes were in
+    src/main/ (StatsActivity.java split, JS modules) plus the rebuilt
+    chess.html and top-level docs.
+
+v1.2.3 round-23 (2026.7.19): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg / screenshot.png: unchanged. Round-23 was a PR #51
+    CodeRabbit review fix + SonarCloud triage — all changes were in
+    src/main/ (JS modules + StockfishNative.java + JsBridgeGateway.java)
+    plus the rebuilt chess.html and top-level docs.
+
+assets/ — README screenshots
+============================
+
+v1.2.3 round-22 (2026.7.18): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - screenshot.jpg / screenshot.png: unchanged. All round-22 changes are in
+    src/main/assets/chess.src/ (ui.js, ai-bridge.js eval-perspective fixes),
+    the rebuilt chess.html, the Manual (both manuals) and the top-level docs
+    (BUILDING.md, PRIVACY.md, NOTICE, README.md, worklog.md).
+
+v1.2.3 round-21 (2026.7.17): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — fix round).
+  - The round-21 change is limited to src/main/assets/chess.src/ai-bridge.js
+    (per-color gated king signal in _needsShredderFEN) plus rebuilt chess.html
+    and the top-level docs/Manual.
+
+v1.2.3 round-20 (2026.7.17): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — hardening round).
+  - screenshot.jpg / screenshot.png: unchanged. All round-20 changes are in
+    src/main (JS modules + rebuilt chess.html + stats.html + HapticManager.java),
+    Manual/ (both manuals) and the top-level docs.
+
+v1.2.3 round-19 (2026.7.17): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — feature + fix round).
+  - screenshot.jpg / screenshot.png: unchanged. All round-19 changes are in
+    src/main (JS modules + rebuilt chess.html + JsBridgeGateway.java),
+    Manual/ (both manuals) and the top-level docs (NOTICE, PRIVACY.md,
+    README.md, worklog.md).
+
+v1.2.3 round-18 (2026.7.17): no changes in this directory.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — bug-fix round).
+  - screenshot.jpg / screenshot.png: unchanged. All round-18 changes are in
+    src/main/ source files and the Manual (see the other README.license
+    files).
+  - License classification: unchanged (both screenshots remain AGPL v3).
+
+v1.2.3 round-13 (2026.7.16) — README.license created:
+  - This file documents the license classification for the root-level
+    `assets/` directory, which contains screenshots referenced by README.md.
+    Created for completeness — previously this directory had no
+    README.license, unlike the 7 other directories (src/main, src/main/assets,
+    src/main/assets/chess.src, src/main/cpp, src/main/java/com/Regalia,
+    src/main/res, Manual) that each have one.
+  - Version: versionCode=123, versionName="1.2.3" (unchanged — bug-fix round).
+  - Files:
+    * screenshot.jpg (AGPL v3): Gameplay screenshot shown at the top of
+      README.md. Original work of the Regalia project.
+    * screenshot.png (AGPL v3): byte-identical copy of screenshot.jpg —
+      the file content is JPEG despite the .png extension (the two files
+      share one SHA-256). v1.2.3 round-78 (RED-01) correction: this entry
+      used to claim "Same screenshot in PNG format as a fallback for
+      environments that don't render JPG inline", which was factually
+      wrong; wording now matches the root README.md tree description.
+      Original work.
+  - License classification: both files are AGPL v3 (original works of the
+    Regalia project). They are NOT packaged into the APK — they exist solely
+    for README.md display on GitHub/F-Droid/source code browsers.
+  - AI-GEN: AI assisted — this README.license was AI-assisted and has been
+    reviewed for AGPL v3 compliance.
+
+v1.2.4 round-91 (2026-12-02) — SonarCloud PR#68 accepted findings + v2 review
+  residual fixes. chess.src/ was rebuilt: chess.html is 25,272 LF lines /
+  1,555,779 B / SHA-256 ab4b0aea9697a8796bb5ae877bd6570cee4fe8b5b9569683402de52c64cffcd7. v11/v13 source_archive.py BUNDLE_SHA256
+  follow the new bytes; the round-89 pin 5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36 stays above as
+  history (append-only). License classification is unchanged; no engine
+  binary, signing material or version.properties change this round.
+  APK re-signing is NOT part of this source patch (release-chain item).
+
+v1.2.4 round-92 (2026-12-02) — CodeRabbit PR#68 re-review residuals
+  (emails 02:46 / 03:36) + SonarCloud reliability triage. chess.src/
+  ai-bridge.js now carries the Chess960 castling flag into _uciToSAN()'s
+  move object; chess.html rebuilt: 25,283 LF lines / 1,556,490 B /
+  SHA-256 e85fa2cb535e65777d36f14f907208d159c0e9b9093868e1c21e0427659c2dc4. v11/v13 source_archive.py
+  BUNDLE_SHA256 follow the new bytes; the round-91 pin ab4b0aea9697a8796bb5ae877bd6570cee4fe8b5b9569683402de52c64cffcd7
+  stays above as history (append-only). License classification is
+  unchanged; no engine binary, signing material or version.properties
+  change this round. APK re-signing is NOT part of this source patch
+  (release-chain item).
+
+v1.2.4 round-93 (2026-12-02) — SonarCloud PR#68 Quality Gate recovery.
+  chess.src/ changed: cross-module writes to _drawClaimDeclinedHash and
+  _setupFEN now go through explicit setters (two Reliability BLOCKERs),
+  three round-91 dead variables removed, one super-linear unquoted
+  [FEN] regex replaced by a linear scan, six for-of loops and five
+  optional chains simplified. chess.html rebuilt: 25,301 LF lines /
+  1,557,856 B / SHA-256 4686d017c6d5c2e6b0c365f1772ae9a59a8c3fc58a3681d70c4a4307913b9766. v11/v13 source_archive.py
+  BUNDLE_SHA256 follow the new bytes; the round-92 pin e85fa2cb535e65777d36f14f907208d159c0e9b9093868e1c21e0427659c2dc4
+  stays above as history (append-only). License classification is
+  unchanged; no engine binary, signing material or version.properties
+  change this round. APK re-signing is NOT part of this source patch.
+
+v1.2.4 round-94 (2026-12-02) — code-review v3 close-out.
+  Scope: 37 retained P1 findings (1 semantic false positive removed,
+  2 downgraded, 8 location corrections applied), plus the §4 bilingual
+  UI feedback spec and the §9.1/§9.3/§9.4 downgrade items.
+  chess.src/ changed: game-logic.js (25 zh+en keys, boardFlipped view
+  flag), ai-bridge.js (10 pure-persistence setters, object-payload
+  import result, stale primaryLine removed, autoConfig confirm),
+  ui-interactions.js (shared .dov dialog framework, BACK = negative
+  choice, flipBoard decoupled from playerColor), ui.js (proof-of-life
+  batch clock, re-entrancy guard, bounded re-render, cache-hit no
+  longer clears the in-flight flag), tablebase.js (transactional PGN
+  import with rollback + explicit boolean). stats.html gained
+  onStatsHTMLExported(success,fileName).
+  chess.html rebuilt: 25,637 LF lines / 1,576,201 B /
+  SHA-256 250d21cb2ff0149747eddb7d5555b0670a3679dd150f711bf7f1fd01776af433. v11/v13 source_archive.py
+  BUNDLE_SHA256 follow the new bytes; the round-93 pin 4686d017c6d5c2e6b0c365f1772ae9a59a8c3fc58a3681d70c4a4307913b9766
+  stays above as history (append-only). Java: 14 files fixed
+  (engine lifecycle, raced-stop semantics, config ownership, atomic
+  writes, UI-thread marshalling, FGS/sensor guards, crash log).
+  network_security_config.xml and TlsSecurityHelper.java comments
+  fact-corrected (NSC is API 24+ only). Six security workflows now
+  also trigger on push to `upload`. verifier/runs/ gained
+  round94-contract-checks.py (23/23 static contract checks).
+  License classification is UNCHANGED; no engine binary, signing
+  material, gradlew mode or version.properties change this round.
+  APK re-signing is NOT part of this source patch.
+
+v1.2.4 round-95 (2026-12-02):
+  PR#68 review triage — 19 adopted findings, 8 CodeQL path alerts rejected
+  as false positives (all new File(getCacheDir(), ...) calls pass through
+  sanitizeName(), which strips path separators and control chars).
+  Java: reassertEngineOption restored to EngineSettingsHelper.Callbacks
+  (two compile errors); generation-tagged hardware detection; deferred FGS
+  retry on foreground resume; JSON-decoded PGN handoff result; one-shot
+  bridge-injection reload; go-issued gating for the bestmove discard flag;
+  generation-owned eval-deep batch state.
+  JS: PGN import rollback clears before restoring; settings-import safety
+  nets own their node; new dialogs invalidate stale generations; failed
+  engine init re-arms the retry guard. Successful import path unchanged.
+  Kimi reviewer config: W0 option C (Moonshot general API, explicit model,
+  no base_url), top-level files/rules, /api/webhook, PEM contents, on-demand
+  review.auto.enabled:false, continue-on-error. Verifier gates gain an
+  effective-XML invariant for network_security_config.xml and a linear
+  _WARNING_STMT regex; check() counts stay 27/38.
+  chess.html rebuilt: 25713 LF / 1581317 B / SHA-256 043bd91ade108d5d2c82859963e43aed5d2ada70596372031a21d54241c9cf75
+  v11/v13 BUNDLE_SHA256 updated in the same atomic batch as the bundle.
+  License classification UNCHANGED. No engine binary, signing material,
+  gradlew mode, build.gradle or version.properties change this round.
+  APK re-signing is NOT part of this source patch.
+
+v1.2.4 round-96 (2026-12-02):
+  Kimi K3.1 Pro 全仓审查 (a381262, 627 files) + SonarCloud PR#68 review.
+  4 behaviour-reproduced P1 bugs fixed: stats.html PGN first-game split
+  (leading blank lines produced an empty first block), stats.html unclosed
+  brace comment (comment text became real SAN moves), and the legal-zero
+  Skill Level / Move Overhead setters + the 60 ms display fallback.
+  3 verifier maintenance items: v1 dual-clock watchdog (VER-01), V3-45
+  dropped the stale buggy-condition assertion and gained a behavioural
+  differential (VER-02), v13 atomic-write count replaced by four semantic
+  publish sites (VER-03). v1 harness and the two new round96 review records
+  (docs/round96-ROB-01-design-review.md, docs/round96-W5-r67-bench.md) got
+  a RANGE REGISTRATION in v11/v13 source-gate (check counts stay 27/38).
+  Robustness: R96-X1 go-issued marker moved after a successful write and
+  rolled back on IOException; SAF exports moved off the UI thread on both
+  paths; StatsActivity.onDestroy invalidates the slow PGN read. ROB-01
+  (START_STICKY) was reviewed but NOT changed — needs a real device decision.
+  Kimi Code Reviewer upgraded to upstream v2 pinned at commit
+  460ade8bd46be58626af4e6242295742b27c86b9 with KIMICODE_API_KEY +
+  base_url https://api.kimi.com/coding/v1 + model kimi-for-coding +
+  a defensive User-Agent shim; round95 option C is superseded. Six
+  compile/scan workflows now also target `upload` PRs (kimi-review excluded
+  to protect the shared membership quota); sonarcloud gained an lcov report
+  path plus an explicit "no coverage artifact" warning (no fake lcov).
+  RED-01 duplicate build.gradle comment merged; RED-02 JDK 21 -> Java 17.
+  chess.html rebuilt: 25725 LF / 1581974 B / SHA-256 7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2
+  v11/v13 BUNDLE_SHA256 updated in the same atomic batch as the bundle.
+  License classification UNCHANGED. No engine binary, signing material,
+  gradlew mode, abortOnError, version.properties or APK re-signing change.
