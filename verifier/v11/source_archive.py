@@ -84,7 +84,13 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   chess.html (37 retained P1 fixes + bilingual dialog framework +
 #   flipBoard view/side decoupling + transactional PGN import).
 #   Previous round-93 pin 4686d017c6d5c2e6b0c3... stays above as history.
-BUNDLE_SHA256 = "250d21cb2ff0149747eddb7d5555b0670a3679dd150f711bf7f1fd01776af433"
+# v1.2.4 round-95: BUNDLE_SHA256 follows the round-95 rebuilt
+#   chess.html (19 adopted PR#68 findings: transactional PGN
+#   rollback order, dialog generation fix, engine-init retry,
+#   bridge-injection reload, FGS retry, batch generation, etc.).
+#   Previous round-94 pin 250d21cb2ff0149747eddb7d... stays above
+#   as history (append-only).
+BUNDLE_SHA256 = "043bd91ade108d5d2c82859963e43aed5d2ada70596372031a21d54241c9cf75"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
