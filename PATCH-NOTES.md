@@ -1,5 +1,46 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-96（2026-12-02）
+
+依据《Kimi K3.1 Pro：Regalia-upload 分支代码审查报告》（固定提交 `a381262`，
+与 round95 交付树逐字节一致）+《Regalia-round96-任务规划》实施。报告 14 条发现
+**采纳 12 / 剔除 1（PERF-01 伪任务）/ 降级 1（ROB-01 待真机设计评审）**，
+并更正 1 处事实错误、新增 1 条我方静态推导的回归点。
+
+- **4 个已行为复现的 P1 Bug**：统计页多局 PGN 分割器删 `||_i>=2`；未闭合
+  `{` 注释从首个未闭合处截断（保留闭合注释路径）；`Skill Level 0` 与
+  `Move Overhead 0` 改「先 `parseInt` → 仅 `NaN` 回退 → 再钳制」，显示层改
+  显式空值判断。Java 合法域不缩小，`threads/hash/multiPV/elo` 的 `||` 不动。
+- **3 条验证器维护**：v1 看门狗改 round94 双时钟语义（只改测试不改产品）；
+  V3-45 删掉把旧错误条件钉成永久合同的断言、保留双实现字节相等护栏并补
+  行为差分；v13 `source-checks.py` 的 `==3` 改为四个语义写入点结构化核对。
+  `verifier/v1/eval-stale-harness.js` 在 v11/v13 做 RANGE REGISTRATION
+  （**27/38 计数不变**）——不登记就直推会 `OUT_OF_SCOPE` 红。
+- **健壮性**：R96-X1（round95 引入的 `_goIssuedForCurrentState` 在 write
+  前置位、IOException 不回滚、reset 不清零 → 可能误 arm 丢弃标志吃掉下个
+  bestmove）改为写出成功后置位 + 异常回滚 + reset 清零；两条 SAF 导出路径
+  移出 UI 线程；`StatsActivity.onDestroy()` bump 代次 / 失效 token /
+  interrupt worker。**ROB-01 `START_STICKY` 只出设计评审结论，未改默认值**。
+- **Kimi Code API Key（用户本轮要求）**：核实 `git ls-remote --tags` +
+  浅克隆 `v2`，确认 `v2` 原生支持 `base_url`、`kimi_api_key` 接受会员 key、
+  `action/index.ts` 在 Kimi Code 端点默认 `kimi-for-coding`、`client.ts`
+  打到 `${baseUrl}/chat/completions`。据此**钉 commit `460ade8b…` 升级**，
+  配 `KIMICODE_API_KEY` + `base_url: https://api.kimi.com/coding/v1` +
+  `model: kimi-for-coding`，并加只作用于 `api.kimi.com` 的防御性 UA shim。
+  round95 的「选项 C / Moonshot 通用 API」决策**已被取代**；setup.md 与
+  env.example 同步更正（含「App 模式 v2 仍不支持会员 key」这一限制）。
+- **FUNC-01 + Sonar Coverage**：6 个编译/扫描 workflow 的 PR 目标补 `upload`
+  （**排除 `kimi-review.yml`**——会员共享额度，不扩大触发面）；
+  `sonarcloud.yml` 配 `sonar.javascript.lcov.reportPaths` 并加「无 lcov 就显式
+  warning」step，**不伪造覆盖率文件、不恢复完整 Java 分析**。
+- **RED-01/02**：合并 `build.gradle` 重复注释；`gradle.properties` JDK 21 → 17。
+  两者是纯注释，`effective_gradle_script` / `effective_properties` 剥离注释后
+  比对，门禁安全；`abortOnError` 等有效代码行未动。
+- **未做**：W7 SonarCloud 实时 OPEN 列表（仍为 SPA 骨架、API 被拒，不臆造条数、
+  不写已清零、不用 NOSONAR）；1.2.4 APK 重签；`main`/PR#68 冲突；真机验证。
+- **原子变更**：`chess.html` **25725 LF / 1581974 B / `7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2`**，两次重建逐字节一致；
+  v11/v13 `BUNDLE_SHA256` 与 7 份台账同批次同步。
+
 ## v1.2.4 round-95（2026-12-02）
 
 PR#68 四封评审邮件 + SonarCloud 页面（骨架）逐条核验：**27 条指控 →

@@ -10898,7 +10898,7 @@ function renderEngineConfig(){
       // MultiPV
       h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('multipv_label')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMultiPV('+(settings.multiPV-1)+')">-</button><span style="min-width:24px;text-align:center;font-weight:700">'+(settings.multiPV||1)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMultiPV('+(settings.multiPV+1)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('multipv_desc')+'</div></div>';
       // Move Overhead
-      h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('move_overhead_label')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMoveOverhead('+(settings.moveOverhead-10)+')">-</button><span style="min-width:36px;text-align:center;font-weight:700">'+(settings.moveOverhead||60)+' ms</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMoveOverhead('+(settings.moveOverhead+10)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('move_overhead_desc')+'</div></div>';
+      h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('move_overhead_label')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMoveOverhead('+(settings.moveOverhead-10)+')">-</button><span style="min-width:36px;text-align:center;font-weight:700">'+(settings.moveOverhead!=null?settings.moveOverhead:60)+' ms</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMoveOverhead('+(settings.moveOverhead+10)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('move_overhead_desc')+'</div></div>';
       h+='</div>';
     }
     // Ponder
@@ -11229,7 +11229,14 @@ function setConfigMultiPV(v){
   _bridgeCall(function(bridge){bridge.setEngineMultiPV(v);},null,false);
   renderEngineConfigAndUpdate();
 }
-function setConfigMoveOverhead(v){v=Math.max(0,Math.min(1000,Number.parseInt(v)||30));if(engineSettingsData){engineSettingsData.moveOverhead=v;}_bridgeCall(function(bridge){bridge.setEngineMoveOverhead(v);},null,false);renderEngineConfigAndUpdate();}
+function setConfigMoveOverhead(v){
+  // v1.2.4 round-96 (BUG-04): the legal domain is 0-1000 (see
+  //   EngineConfigHelper.setEngineMoveOverhead). `parseInt(v)||30` silently
+  //   turned a legitimate 0 into 30. Parse first, fall back ONLY on NaN,
+  //   then clamp. Do NOT use `Number(v)||0` — that maps every invalid
+  //   string to 0, which is a DIFFERENT bug.
+  const _p=Number.parseInt(v,10);
+  v=Math.max(0,Math.min(1000,Number.isNaN(_p)?30:_p));if(engineSettingsData){engineSettingsData.moveOverhead=v;}_bridgeCall(function(bridge){bridge.setEngineMoveOverhead(v);},null,false);renderEngineConfigAndUpdate();}
 function togglePonder(){
   const newVal=!engineSettingsData||!engineSettingsData.ponder;
   if(engineSettingsData)engineSettingsData.ponder=newVal;
@@ -11242,7 +11249,12 @@ function toggleShowWDL(){
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
   _bridgeCall(function(bridge){bridge.setEngineShowWDL(newVal);},null,false);renderEngineConfigAndUpdate();
 }
-function setConfigSkillLevel(v){v=Math.max(0,Math.min(20,Number.parseInt(v)||20));if(engineSettingsData){engineSettingsData.skillLevel=v;}_bridgeCall(function(bridge){bridge.setEngineSkillLevel(v);},null,false);renderEngineConfigAndUpdate();}
+function setConfigSkillLevel(v){
+  // v1.2.4 round-96 (BUG-03): Skill Level 0 is the WEAKEST setting and is
+  //   explicitly legal (EngineConfigHelper.setEngineSkillLevel). `||20`
+  //   turned it into the STRONGEST — the exact opposite of user intent.
+  const _p=Number.parseInt(v,10);
+  v=Math.max(0,Math.min(20,Number.isNaN(_p)?20:_p));if(engineSettingsData){engineSettingsData.skillLevel=v;}_bridgeCall(function(bridge){bridge.setEngineSkillLevel(v);},null,false);renderEngineConfigAndUpdate();}
 function toggleLimitElo(){
   const newVal=!engineSettingsData||!engineSettingsData.limitStrength;
   if(engineSettingsData)engineSettingsData.limitStrength=newVal;

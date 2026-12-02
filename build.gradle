@@ -115,13 +115,8 @@ def computedVersionCode = Math.max(versionBuild, versionMajor * 10000 + versionM
 
 // v1.2.3 round-48 (SEC-1): never let a fallback version slip through silently.
 if (usingFallbackVersion) {
-    // v1.2.4 round-87 (T-38): the warning names the version this build
-    //   ACTUALLY carries (computedVersionName — the hardcoded "1.2.4" would
-    //   lie as soon as the version moves) and it distinguishes the two
-    //   fallback causes: the file is missing entirely, or the file is present
-    //   but incomplete (the missing keys are named). The release guard below
-    //   is unchanged — a release build with a fallback version still fails.
-    //   v1.2.4 round-87 (T-38): the warning names the version this build
+    // v1.2.4 round-87 (T-38); round-96 (RED-01) removed the duplicated
+    //   first paragraph of this explanation. The warning names the version
     //   ACTUALLY carries (computedVersionName — the hard-coded "1.2.4" would
     //   lie as soon as the version moves) and it distinguishes the two
     //   fallback causes: the file is missing entirely, or the file is present

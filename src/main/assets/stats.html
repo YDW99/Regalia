@@ -744,7 +744,7 @@ function _pgnFirstGameSplit(text){
   _pos[0]=0;
   for(_i=0;_i<_ls.length;_i++)_pos[_i+1]=_pos[_i]+_ls[_i].length+1;
   for(_i=0;_i<_ls.length;_i++){
-    if(_ls[_i].charAt(0)==='['&&_run!==-1&&(_run>=1||_i>=2))_cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
+    if(_ls[_i].charAt(0)==='['&&_run!==-1&&_run>=1)_cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
     _run=_blankRunStart(_ls[_i],_i,_run);
   }
   if(!_cuts.length)return [text];
@@ -972,9 +972,12 @@ function parsePGN(pgnText){
   // Each iteration of the regex leaves the unclosed `{` untouched, so
   // `includes('{')` is always true → ANR. Cap to 10 iterations (well-formed
   // PGN clears in 1 iteration; deeply nested comments clear in ≤ depth
-  // iterations). Any residual `{` after the cap is left in place and gets
-  // stripped by the later whitespace-normalization pass (it'll be a no-op
-  // token that the move tokenizer ignores).
+  // iterations).
+  // v1.2.4 round-96 (BUG-02): the old claim that a residual `{` "is stripped
+  // by whitespace normalization" was FALSE — whitespace normalization does
+  // not remove braces, so the comment body was tokenized as real SAN moves
+  // (e.g. `1. e4 {unclosed e5 2. Nf3` produced e5 + Nf3). The unclosed
+  // brace is now truncated below, mirroring tablebase.js:629-636.
   // v1.0.9 PHASE 52 CRITICAL FIX: replace brace comments with a SPACE, not
   //   empty string. The previous empty-string replacement caused moves
   //   adjacent to a `}` (no whitespace separator) to be CONCATENATED into a
@@ -984,6 +987,17 @@ function parsePGN(pgnText){
   //   the resulting double spaces.
   for(let _braceIter=0;_braceIter<10&&moveText.includes('{');_braceIter++){
     moveText=moveText.replace(/\{[^{}]*\}/g,' ');
+  }
+  // v1.2.4 round-96 (BUG-02 / Kimi K3.1 Pro report): an UNCLOSED brace
+  //   comment consumes the rest of the movetext per PGN tolerant-parsing
+  //   rules. Without this, tokens inside the comment ("e5", "Nf3", ...) are
+  //   upgraded to real moves and pollute stats, caches and later exports.
+  //   The main-page twin does exactly the same at tablebase.js:632-636.
+  //   The 10-pass cap stays: closed comments (including adjacent ones) are
+  //   fully removed before this check, so this branch cannot fire for them.
+  if(moveText.includes('{')){
+    console.warn('parsePGN: unclosed brace comment detected — truncating movetext from first unclosed {');
+    moveText=moveText.substring(0,moveText.indexOf('{'));
   }
   // Remove semicolon comments
   moveText=moveText.replace(/;[^\n]*/g,'');

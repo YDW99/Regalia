@@ -116,6 +116,9 @@ public class StatsActivity extends Activity {
     private volatile String statsImportToken = "";
     // v1.2.4 round-87 (T-20): the single in-flight background PGN read.
     private volatile Thread _pgnReadThread = null;
+    /** v1.2.4 round-96 (ROB-03): set in onDestroy() so a slow provider read
+     *  or a slow HTML export cannot dispatch into a torn-down Activity. */
+    private volatile boolean _statsDestroyed = false;
     // v1.2.3 round-44 (E4): BACK 键兜底状态。onKeyDown 把返回决策交给 JS
     //   （handleStatsBackPress/returnToGame），若 JS 异常或未定义则 Activity
     //   永远不会 finish，用户以为 BACK 失灵。JS 正常关闭路径会经桥接方法
@@ -780,51 +783,60 @@ public class StatsActivity extends Activity {
                 evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')");
                 return;
             }
-            try {
-                Uri uri = data.getData();
-                // v1.2.1 round-9: openOutputStream can return null per Android
-                //   docs (e.g. if the URI provider is unavailable or the file
-                //   is not writable). Without this check, the OutputStreamWriter
-                //   constructor would throw NPE, which is caught by the outer
-                //   catch but produces a confusing "Stats HTML export failed"
-                //   message instead of the actual root cause.
-                OutputStream os = getContentResolver().openOutputStream(uri);
-                if (os == null) {
-                    throw new IOException("openOutputStream returned null for " + uri);
-                }
-                try (OutputStream autoClose = os;
-                     OutputStreamWriter writer = new OutputStreamWriter(autoClose, "UTF-8")) {
-                    writer.write(html);
-                    writer.flush();
-                }
-                String displayName = "Regalia_stats.html";
-                try {
-                    android.database.Cursor cursor = getContentResolver().query(uri, null, null, null, null);
-                    if (cursor != null) {
+            // v1.2.4 round-96 (ROB-02): the same UI-thread SAF write as the
+            //   main page's export path. pendingExportHTML was consumed on the
+            //   UI thread above; the worker only owns the write + query and
+            //   hops back through evalJs() (runOnUiThread) for the callback.
+            final Uri htmlUri = data.getData();
+            final String htmlToWrite = html;
+            final Thread htmlExport = new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        // v1.2.1 round-9: openOutputStream can return null per
+                        //   Android docs. Without this check the writer ctor
+                        //   would throw NPE with a confusing message.
+                        OutputStream os = getContentResolver().openOutputStream(htmlUri);
+                        if (os == null) {
+                            throw new IOException("openOutputStream returned null for " + htmlUri);
+                        }
+                        try (OutputStream autoClose = os;
+                             OutputStreamWriter writer = new OutputStreamWriter(autoClose, "UTF-8")) {
+                            writer.write(htmlToWrite);
+                            writer.flush();
+                        }
+                        String displayName = "Regalia_stats.html";
                         try {
-                            int nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
-                            if (nameIdx >= 0 && cursor.moveToFirst()) {
-                                displayName = cursor.getString(nameIdx);
+                            android.database.Cursor cursor = getContentResolver().query(htmlUri, null, null, null, null);
+                            if (cursor != null) {
+                                try {
+                                    int nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                                    if (nameIdx >= 0 && cursor.moveToFirst()) {
+                                        displayName = cursor.getString(nameIdx);
+                                    }
+                                } finally { cursor.close(); }
                             }
-                        } finally { cursor.close(); }
+                        } catch (Throwable ignored) {}
+                        // v1.0.2 FIX: JSON-encode displayName for safe JS
+                        //   string passing (handles backslash + quote + newline).
+                        final String jsonName;
+                        try {
+                            jsonName = new org.json.JSONObject().put("name", displayName).toString();
+                        } catch (Throwable je) {
+                            jsonName = "{\"name\":\"Regalia_stats.html\"}";
+                        }
+                        if (!_statsDestroyed) {
+                            evalJs("if(typeof onStatsHTMLExported==='function'){try{var _d=" + jsonName + ";onStatsHTMLExported(true,_d.name);}catch(e){console.error('stats HTML export callback error:',e);}}");
+                        }
+                    } catch (Throwable e) {
+                        Log.e(TAG, "Stats HTML export failed", e);
+                        if (!_statsDestroyed) {
+                            evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')");
+                        }
                     }
-                } catch (Throwable ignored) {}
-                // v1.0.2 FIX: JSON-encode displayName for safe JS string passing.
-                // Previously used displayName.replace("'", "\\'") which is
-                // insufficient — a filename containing a backslash followed by
-                // a quote, or a literal newline, would break the JS string
-                // literal. JSON encoding handles all special characters safely.
-                String jsonName;
-                try {
-                    jsonName = new org.json.JSONObject().put("name", displayName).toString();
-                } catch (Throwable je) {
-                    jsonName = "{\"name\":\"Regalia_stats.html\"}";
                 }
-                evalJs("if(typeof onStatsHTMLExported==='function'){try{var _d=" + jsonName + ";onStatsHTMLExported(true,_d.name);}catch(e){console.error('stats HTML export callback error:',e);}}");
-            } catch (Throwable e) {
-                Log.e(TAG, "Stats HTML export failed", e);
-                evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')");
-            }
+            }, "regalia-stats-html-export");
+            htmlExport.setDaemon(true);
+            htmlExport.start();
         } else if (requestCode == REQUEST_CODE_IMPORT_PGN) {
             // v1.0.2 FIX: Read PGN file content and pass back to stats.html
             if (resultCode != RESULT_OK || data == null || data.getData() == null) {
@@ -915,6 +927,14 @@ public class StatsActivity extends Activity {
                         //   10M-char cap) previously failed silently.
                         evalJsForImport("if(typeof onStatsPGNFileError==='function'){onStatsPGNFileError();}"
                                 + "else if(typeof onStatsPGNFileRead==='function'){onStatsPGNFileRead('');}", importGeneration);
+                    } finally {
+                        // round-96 (ROB-03): clear ONLY if we are still the
+                        //   registered worker. onDestroy() sets the field to
+                        //   null, so a destroyed Activity is not resurrected
+                        //   as the "owner" by a finishing thread.
+                        if (Thread.currentThread() == _pgnReadThread) {
+                            _pgnReadThread = null;
+                        }
                     }
                 }
             }, "regalia-stats-pgn-read");
@@ -993,6 +1013,21 @@ public class StatsActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        // v1.2.4 round-96 (ROB-03): invalidate a slow in-flight PGN read
+        //   BEFORE tearing down the WebView. bumping the generation makes
+        //   evalJsForImport() drop the stale callback; clearing the token
+        //   invalidates the stats.html mirror; interrupt() asks the worker to
+        //   stop. Providers that ignore interrupts are NOT claimed to be
+        //   force-cancellable — the generation + webView==null guards still
+        //   prevent any dispatch into the destroyed page.
+        _statsDestroyed = true;
+        statsImportGeneration.incrementAndGet();
+        statsImportToken = "";
+        Thread inflight = _pgnReadThread;
+        if (inflight != null && inflight.isAlive()) {
+            inflight.interrupt();
+        }
+        _pgnReadThread = null;
         // v1.2.3 round-48 (BUG-2): unregister the API 33+ back callback so the
         //   dispatcher cannot invoke a destroyed Activity.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && _backInvokedCallback != null) {

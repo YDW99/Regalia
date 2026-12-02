@@ -2365,6 +2365,8 @@ public class StockfishNative {
      */
     private void resetEngineRuntimeState() {
         _isPondering = false;
+        // round-96 (R96-X1): the go-issued marker is per-runtime state too.
+        _goIssuedForCurrentState = false;
         _evalDeepBatchActive = false;
         _evalDeepBatchActiveSeq = -1;
         _evalDeepBatchRequested = false;
@@ -3258,14 +3260,18 @@ public class StockfishNative {
             }
             try {
                 Log.d(TAG, "Sending UCI: " + command); // mobsf-ignore: android_logging
-                // round-95 (C9): mark only when the "go" is ACTUALLY written
-                //   to the engine. A null writer / dead process must not arm
-                //   the discard flag for a search that never started.
+                engineWriter.write(command + "\n");
+                engineWriter.flush();
+                // round-95 (C9) / round-96 (R96-X1): mark only AFTER a
+                //   SUCCESSFUL write+flush. round-95 already narrowed it to
+                //   "only when actually written", but the marker was set
+                //   BEFORE write(). An IOException therefore left it true for
+                //   a "go" the engine never received; a subsequent engineStop
+                //   would arm _discardingPonderBestmove for a bestmove that
+                //   can never arrive and swallow the NEXT search's result.
                 if (command != null && (command.equals("go") || command.startsWith("go "))) {
                     _goIssuedForCurrentState = true;
                 }
-                engineWriter.write(command + "\n");
-                engineWriter.flush();
             } catch (IOException e) {
                 // v1.2.3 round-69 (CodeRabbit PR#57 Minor): never log the raw
                 //   command here. UCI commands include "position fen ..." which
@@ -3280,6 +3286,16 @@ public class StockfishNative {
                 //   — and stays for development diagnostics.)
                 Log.e(TAG, "Error sending command (length=" + command.length() + ")", e); // mobsf-ignore: android_logging
                 engineReady = false;
+                // round-96 (R96-X1): the "go" was NOT delivered. Roll back
+                //   the marker AND the state so engineStop() cannot arm the
+                //   discard flag for a bestmove that will never arrive.
+                //   Deliberately does NOT clear an existing discard flag —
+                //   it may legitimately belong to an OLDER search whose late
+                //   bestmove is still in flight.
+                if (command != null && (command.equals("go") || command.startsWith("go "))) {
+                    _goIssuedForCurrentState = false;
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                }
             }
         }
     }

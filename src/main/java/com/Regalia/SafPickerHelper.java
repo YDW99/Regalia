@@ -285,18 +285,45 @@ public class SafPickerHelper {
             Log.w(TAG, "handleExportResult: invalid data or no pending content");
             return;
         }
-        try {
-            Uri uri = data.getData();
-            // v1.2.1: 不再 takePersistableUriPermission —— 一次性导出不需要持久授权，
-            //   transient FLAG_GRANT_WRITE_URI_PERMISSION from ACTION_CREATE_DOCUMENT
-            //   已足够写入本次文件。持久授权会长期占用 SAF 512 上限。
-            writeContentToUri(uri, content);
-            String displayName = queryDisplayName(uri, exportType);
-            notifyExportSuccess(exportType, displayName);
-        } catch (Throwable e) {
-            Log.e(TAG, "handleExportResult failed", e);
-            notifyExportFailure(exportType);
-        }
+        // v1.2.4 round-96 (ROB-02 / Kimi K3.1 Pro): openOutputStream,
+        //   write/flush/close and the DISPLAY_NAME query used to run on the
+        //   UI thread inside onActivityResult. A large PGN/HTML or a slow /
+        //   remote DocumentsProvider blocked drawing and input. The pending
+        //   content was already removed from _pendingExportByCode on the UI
+        //   thread above, so the one-shot consumption contract is preserved.
+        //   Only the success/failure notification hops back to the main
+        //   thread. Single bounded thread per export — no unbounded pool,
+        //   no second copy of the content through a Binder intent.
+        final Uri uri = data.getData();
+        final String contentToWrite = content;
+        final String exportTypeToNotify = exportType;
+        final android.os.Handler mainHandler =
+                new android.os.Handler(android.os.Looper.getMainLooper());
+        final Thread writer = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    // v1.2.1: 不再 takePersistableUriPermission —— 一次性导出不需要持久授权，
+                    //   transient FLAG_GRANT_WRITE_URI_PERMISSION from ACTION_CREATE_DOCUMENT
+                    //   已足够写入本次文件。持久授权会长期占用 SAF 512 上限。
+                    writeContentToUri(uri, contentToWrite);
+                    final String displayName = queryDisplayName(uri, exportTypeToNotify);
+                    mainHandler.post(new Runnable() {
+                        @Override public void run() {
+                            notifyExportSuccess(exportTypeToNotify, displayName);
+                        }
+                    });
+                } catch (final Throwable e) {
+                    Log.e(TAG, "handleExportResult failed", e);
+                    mainHandler.post(new Runnable() {
+                        @Override public void run() {
+                            notifyExportFailure(exportTypeToNotify);
+                        }
+                    });
+                }
+            }
+        }, "regalia-saf-export");
+        writer.setDaemon(true);
+        writer.start();
     }
 
     // v1.2.1: takePersistableWritePermission 已删除 —— 一次性导出不需要持久授权。

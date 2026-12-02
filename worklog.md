@@ -1186,3 +1186,14 @@ round-95 (2026-12-02) — PR#68 四封评审邮件核验与实施。
   文档 23/23 措辞更正。chess.html 25713 LF / 1581317 B / 043bd91ade108d5d2c82859963e43aed5d2ada70596372031a21d54241c9cf75，v11/v13 双 pin
   与 7 份台账同批次同步。未改业务成功路径、version.properties、
   gradlew 模式或签名材料；未做远端写操作、未重签 1.2.4 APK。
+
+round-96 (2026-12-02) — 按 Kimi K3.1 Pro 全仓审查 (a381262) + round96 规划实施。
+  4 个行为复现 P1 Bug 修复（PGN 分割 / 未闭合注释 / Skill Level 0 /
+  Move Overhead 0 + 显示）；VER-01/02/03 三条验证器合同修正；
+  verifier/v1 harness 双门禁范围登记（27/38 不变）；R96-X1 go 标记、
+  SAF 双路径异步导出、StatsActivity 销毁失效化；ROB-01 仅评审未改默认值。
+  Kimi Code Reviewer 升级 v2 钉 commit 460ade8b…，启用 KIMICODE_API_KEY +
+  base_url api.kimi.com/coding/v1 + kimi-for-coding + UA shim（选项 C 作废）；
+  6 个 workflow PR 目标补 upload，sonarcloud 加 lcov 路径与显式 warning；
+  RED-01/02 纯注释清理。chess.html 25725 LF / 1581974 B / 7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2，双 pin 与 7 台账
+  同批次同步。未做：SonarCloud 实时列表、APK 重签、真机验证、远端写操作。

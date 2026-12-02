@@ -439,3 +439,32 @@ v1.2.4 round-95 (2026-12-02):
   License classification UNCHANGED. No engine binary, signing material,
   gradlew mode, build.gradle or version.properties change this round.
   APK re-signing is NOT part of this source patch.
+
+v1.2.4 round-96 (2026-12-02):
+  Kimi K3.1 Pro 全仓审查 (a381262, 627 files) + SonarCloud PR#68 review.
+  4 behaviour-reproduced P1 bugs fixed: stats.html PGN first-game split
+  (leading blank lines produced an empty first block), stats.html unclosed
+  brace comment (comment text became real SAN moves), and the legal-zero
+  Skill Level / Move Overhead setters + the 60 ms display fallback.
+  3 verifier maintenance items: v1 dual-clock watchdog (VER-01), V3-45
+  dropped the stale buggy-condition assertion and gained a behavioural
+  differential (VER-02), v13 atomic-write count replaced by four semantic
+  publish sites (VER-03). v1 harness and the two new round96 review records
+  (docs/round96-ROB-01-design-review.md, docs/round96-W5-r67-bench.md) got
+  a RANGE REGISTRATION in v11/v13 source-gate (check counts stay 27/38).
+  Robustness: R96-X1 go-issued marker moved after a successful write and
+  rolled back on IOException; SAF exports moved off the UI thread on both
+  paths; StatsActivity.onDestroy invalidates the slow PGN read. ROB-01
+  (START_STICKY) was reviewed but NOT changed — needs a real device decision.
+  Kimi Code Reviewer upgraded to upstream v2 pinned at commit
+  460ade8bd46be58626af4e6242295742b27c86b9 with KIMICODE_API_KEY +
+  base_url https://api.kimi.com/coding/v1 + model kimi-for-coding +
+  a defensive User-Agent shim; round95 option C is superseded. Six
+  compile/scan workflows now also target `upload` PRs (kimi-review excluded
+  to protect the shared membership quota); sonarcloud gained an lcov report
+  path plus an explicit "no coverage artifact" warning (no fake lcov).
+  RED-01 duplicate build.gradle comment merged; RED-02 JDK 21 -> Java 17.
+  chess.html rebuilt: 25725 LF / 1581974 B / SHA-256 7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2
+  v11/v13 BUNDLE_SHA256 updated in the same atomic batch as the bundle.
+  License classification UNCHANGED. No engine binary, signing material,
+  gradlew mode, abortOnError, version.properties or APK re-signing change.
