@@ -799,6 +799,13 @@ def main() -> None:
         "src/main/java/com/Regalia/MainActivity.java", "src/main/java/com/Regalia/ChessWebViewClient.java",
         "Manual/Regalia-v1.2.4-manual-en.html", "Manual/Regalia-v1.2.4-manual-zh.html",
         "verifier/v3/round54-pr56-triage.js",
+        # v1.2.4 round-96 (W0-1 / VER-01): the v1 watchdog harness is a
+        #   LIVING test that must express round-94's dual-clock semantics.
+        #   This path is not in any allowed_prefix and was absent from the
+        #   fixed-base allowlist, so editing it would be OUT_OF_SCOPE.
+        #   RANGE REGISTRATION only — NOT a security relaxation; check()
+        #   counts stay 27/38.
+        "verifier/v1/eval-stale-harness.js",
         # v1.2.4 round-84 (R77 residual-fix round): the BUG-01/02/03/04/09,
         #   ROB-08/BUG-06/10, FUNC-02/03/04 JS-side fixes and the five
         #   round-84 Java files join the allowed boundary (aligned with v13).
@@ -849,6 +856,11 @@ def main() -> None:
         "docs/kimi-code-reviewer-setup.md",
         "docs/kimi-code-reviewer-app.env.example",
         "docs/kimi-code-reviewer-app-manifest.json",
+        # v1.2.4 round-96 (W3-2 / W5): two new review-record documents.
+        #   RANGE REGISTRATION only — NOT a security relaxation; check()
+        #   counts stay 27/38 and the fixed-base boundary is unchanged.
+        "docs/round96-ROB-01-design-review.md",
+        "docs/round96-W5-r67-bench.md",
     }
     allowed_prefixes = ("verifier/v11/", "verifier/runs/round72", "verifier/runs/recovery-round72", "verifier/runs/v11-", "verifier/runs/2026",
                         # v1.2.3 round-81: every verifier version is a living tool;
