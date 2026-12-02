@@ -1,0 +1,22 @@
+{
+  "name": "Regalia Kimi Reviewer",
+  "url": "https://github.com/YDW99/Regalia",
+  "description": "Comment-driven Kimi code review for YDW99/Regalia (@kimi review).",
+  "hook_attributes": {
+    "url": "https://REPLACE-WITH-YOUR-HOST/api/github/webhook",
+    "active": true
+  },
+  "redirect_url": "https://REPLACE-WITH-YOUR-HOST/callback",
+  "public": false,
+  "default_permissions": {
+    "checks": "write",
+    "contents": "read",
+    "issues": "read",
+    "pull_requests": "write"
+  },
+  "default_events": [
+    "pull_request",
+    "issue_comment",
+    "check_run"
+  ]
+}
