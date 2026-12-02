@@ -53,6 +53,20 @@ EXPECTED_LICENSE_SHA256 = "6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3
 checks = 0
 
 
+# v1.2.4 round-95 (CodeRabbit 07:49): the range registration for
+#   src/main/res/xml/network_security_config.xml was meant to allow a COMMENT
+#   correction only. Compare the EFFECTIVE XML (comments stripped, whitespace
+#   normalised) against the pinned shape, so a change to trust anchors or
+#   cleartextTrafficPermitted can never pass the scope check. Comments may
+#   change freely. This adds NO check() call: a mismatch is folded into the
+#   existing out-of-scope assertion (27/38 counts preserved).
+_NSC_EFFECTIVE_SHA = "eec3bc3a30987422e7dac8533ee843dc3dc9572fd70cb9fb3c62da8f49b1388d"
+
+def _nsc_effective_sha(raw: bytes) -> str:
+    s = re.sub(r'<!--.*?-->', '', raw.decode('utf-8'), flags=re.S)
+    s = re.sub(r'\s+', ' ', s).strip()
+    return hashlib.sha256(s.encode('utf-8')).hexdigest()
+
 def check(name: str, condition: bool) -> None:
     global checks
     checks += 1
@@ -302,7 +316,13 @@ _WARNING_STMT = re.compile(
     r"|logger\.(?:warn|info|error|lifecycle|quiet)"
     r"|log\.(?:warn|info|error)"
     r")\s*(?:\(\s*)?"
-    r"(?:\"(?:[^\"\\]|\\.|__RO_INTERP__)*\"|'(?:[^'\\]|\\.)*')"
+    # round-95 (CodeQL, 07:33): the __RO_INTERP__ alternative overlapped
+    #   [^\"\\] (every one of its characters matches that class), so
+    #   fullmatch on a long run of _RO_INTERP_ could backtrack exponentially.
+    #   Dropping the redundant alternative is SEMANTICALLY EQUIVALENT —
+    #   __RO_INTERP__ is still matched by [^\"\\] — and keeps FIX-40's
+    #   println -> logger.info detection intact.
+    r"(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')"
     r"(?:\s*\))?\s*;?\s*"
 )
 
@@ -1026,6 +1046,11 @@ def main() -> None:
                         "verifier/v9/", "verifier/v10/", "verifier/v11/", "verifier/v13/", "verifier/runs/")
     out_of_scope = sorted(rel for rel in all_changed
                           if rel not in allowed_exact and not rel.startswith(allowed_prefixes))
+    # round-95 (W5-1): comment-only edits are fine; ANY effective-XML change
+    #   is out of scope. Folded into the existing check, no new check() call.
+    _nsc_path = ROOT / "src/main/res/xml/network_security_config.xml"
+    if _nsc_path.is_file() and _nsc_effective_sha(_nsc_path.read_bytes()) != _NSC_EFFECTIVE_SHA:
+        out_of_scope = sorted(out_of_scope + ["src/main/res/xml/network_security_config.xml: effective XML changed"])
     if out_of_scope:
         print("OUT_OF_SCOPE " + "\nOUT_OF_SCOPE ".join(out_of_scope))
     check("no out-of-scope repository changes against fixed base", not out_of_scope)
