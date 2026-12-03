@@ -1620,7 +1620,11 @@ public class MainActivity extends Activity {
             try {
                 if (stockfishEngine != null && (requestCode == StockfishNative.REQUEST_CODE_EXPORT_SETTINGS
                         || requestCode == StockfishNative.REQUEST_CODE_EXPORT_PGN)) {
-                    stockfishEngine.cancelPendingExport();
+                    // v1.2.4 round-100 (T-51): cancel ONLY this request code's
+                    //   pending export. The old global cancel emptied EVERY
+                    //   pending slot, so cancelling the settings export also
+                    //   destroyed the PGN export that was still in flight.
+                    stockfishEngine.cancelPendingExport(requestCode);
                 }
             } catch (Exception ignored) {}
             // v1.2.3 round-49 (BUG-19): symmetry with the export-cancel path

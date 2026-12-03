@@ -191,6 +191,23 @@ public class EngineService extends Service {
         }
         // round-99 (S2696): process-level state stays static but the WRITE
         //   is funnelled through publishServiceRunning() (see helper above).
+        // v1.2.4 round-100 (T-18): re-check the owner lifecycle UNDER
+        //   serviceOwnerLock BEFORE publishing "running" and BEFORE taking
+        //   the wake lock. start() registers the owner and then requests the
+        //   service; stop() may win that race in between (it clears
+        //   serviceOwner, sets serviceStopping and calls stopService()). If
+        //   stop() won, the service must NOT come up as a running foreground
+        //   service with no owner — it would hold a wake lock and a
+        //   notification for an engine that was already shut down. The lock
+        //   makes the re-check atomic against stop()'s check+clear (the same
+        //   boundary start() and stop() use).
+        synchronized (serviceOwnerLock) {
+            if (serviceStopping || serviceOwner == null) {
+                Log.i(TAG, "Engine service create skipped — owner already stopped"); // mobsf-ignore: android_logging
+                try { stopSelf(); } catch (Throwable ignored) {}
+                return;
+            }
+        }
         publishServiceRunning(true);
 
         // Acquire partial wake lock to prevent CPU suspension during analysis.
@@ -222,6 +239,19 @@ public class EngineService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.i(TAG, "Engine service started");
+        // v1.2.4 round-100 (T-18): the same owner check as onCreate(). When
+        //   stop() already won (owner cleared / stopping flag set), the
+        //   service must not linger as an ownerless foreground service —
+        //   stop it instead.
+        //   START_STICKY is still the return value on EVERY path: the restart
+        //   contract is the established design and is NOT changed here.
+        synchronized (serviceOwnerLock) {
+            if (serviceStopping || serviceOwner == null) {
+                Log.i(TAG, "Engine service start skipped — owner already stopped"); // mobsf-ignore: android_logging
+                try { stopSelf(); } catch (Throwable ignored) {}
+                return START_STICKY;
+            }
+        }
         // START_STICKY: if the service is killed, restart it
         return START_STICKY;
     }
@@ -323,11 +353,30 @@ public class EngineService extends Service {
 
     /** v1.2.4 round-94 (P1-15) / round-95 (C6): consumed by StockfishNative
      *  after start() to decide whether to show the deferred notice. Does NOT
-     *  clear the retry obligation — that is owned by retryStartIfPending(). */
+     *  clear the retry obligation — that is owned by retryStartIfPending().
+     *
+     *  v1.2.4 round-100 (T-03): the read+clear now happens INSIDE
+     *  serviceOwnerLock. Every WRITER of startDeferredNotified already holds
+     *  that monitor (start() :511-512, stop() :550-551, retryStartIfPending()
+     *  and publishDeferredStartFailure()), so reading and clearing it outside
+     *  the lock was a lost-update / stale-notice race.
+     *  v1.2.4 round-100 (T-22): renamed from consumeStartPending() — it
+     *  consumes the deferred NOTICE flag, never the startPending obligation.
+     *  Both the old and the new name are kept so an out-of-tree caller still
+     *  compiles; the old one is @Deprecated and delegates. */
+    public static boolean consumeDeferredNotice() {
+        synchronized (serviceOwnerLock) {
+            boolean notify = startDeferredNotified;
+            startDeferredNotified = false;
+            return notify;
+        }
+    }
+
+    /** @deprecated use {@link #consumeDeferredNotice()} — the name promised
+     *  the retry obligation but the method only consumed the notice flag. */
+    @Deprecated
     public static boolean consumeStartPending() {
-        boolean notify = startDeferredNotified;
-        startDeferredNotified = false;
-        return notify;
+        return consumeDeferredNotice();
     }
 
     /** v1.2.4 round-95 (C6 / CodeRabbit Major): actually RETRY the deferred
@@ -362,6 +411,11 @@ public class EngineService extends Service {
                 return;
             }
             startPending = false;
+            // v1.2.4 round-100 (T-03): a successful retry must also drop the
+            //   one-shot notice owed by the PREVIOUS failure, otherwise the next
+            //   consumeDeferredNotice() surfaces a stale "deferred" toast on a
+            //   start that actually succeeded.
+            startDeferredNotified = false;
             try {
                 Intent intent = new Intent(context, EngineService.class);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -507,13 +561,18 @@ public class EngineService extends Service {
                 //   generic catch(Throwable) merely logged it, so the engine
                 //   silently lost exactly the keep-alive that justifies it.
                 //   Compare by class name to stay loadable on minSdk 23.
+                // v1.2.4 round-100 (T-17): BOTH branches now register the retry
+                //   obligation through publishDeferredStartFailure(), exactly as
+                //   onCreate() does for ANY Throwable. Previously only
+                //   ForegroundServiceStartNotAllowedException armed it, so an OEM
+                //   IllegalStateException / RuntimeException silently dropped the
+                //   engine keep-alive with no retry and no user notice.
                 if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
-                    startPending = true;
-                    startDeferredNotified = true;
                     Log.w(TAG, "FGS start not allowed while backgrounded — deferring to next resume"); // mobsf-ignore: android_logging
                 } else {
                     Log.w(TAG, "Failed to start engine service", e);
                 }
+                publishDeferredStartFailure();
             }
         }
     }

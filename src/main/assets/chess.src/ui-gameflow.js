@@ -67,7 +67,10 @@ function _startGameImpl(){
   if(typeof window!=='undefined')window._setupEntrySnap=null;
   showNewGameDialog=false;
   playerColor=dlgPlayerColor;
-  useBookMoves=dlgBookMoves;
+  // v1.2.4 round-100 (T-26): cross-module WRITE goes through the owner's
+  //   setter (ui.js setUseBookMoves) — the bare assignment form is only
+  //   tolerated for legacy lines.
+  setUseBookMoves(dlgBookMoves);
   // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — the virtual
   //   list pipeline is disabled by design (RV_VIRTUAL_THRESHOLD=Infinity) and
   //   its per-session bookkeeping was deleted.
@@ -98,7 +101,9 @@ function _startGameImpl(){
   // `!(dlgChess960 !== undefined&&dlgChess960)` triggered SonarCloud's
   // '=!' operator typo detector. Rewrite using De Morgan's law for the same
   // semantics: ECO is enabled when dlgChess960 is undefined OR falsy.
-  _ecoEnabled=dlgChess960 === undefined||!dlgChess960;
+  // v1.2.4 round-100 (T-26): cross-module WRITE through the owner's
+  //   setter (ui.js setEcoEnabled).
+  setEcoEnabled(dlgChess960 === undefined||!dlgChess960);
   // v1.2.3 round-18: The manual clears formerly here (_cachedOriginalPGN,
   //   _setupFEN, _importedStartMoveNum, playerWhite/playerBlack) are covered by
   //   the centralized _resetGameUIState() call below and were removed as
@@ -235,7 +240,15 @@ function _startGameImpl(){
   if(_newGameInitialFEN!==null&&typeof _setSetupFEN==='function')_setSetupFEN(_newGameInitialFEN);
   // v1.2.3 round-18: reviewBaseState must reflect THIS game's initial state
   //   (ECO moves included), assigned after the central reset (see above).
-  reviewBaseState=cloneS(gameState);
+  // v1.2.4 round-100 (T-40): the comment above was WRONG — this line ran
+  //   AFTER the ECO opening moves had been applied, so it captured the
+  //   position AFTER the first ECO ply, while enterReview() derived the
+  //   base from stateHistory[0].state (the position BEFORE the first
+  //   recorded move). The review builder replays moveRecords on top of the
+  //   base, so the base must be the position BEFORE moveRecords[0] —
+  //   otherwise the ECO moves were applied twice. Both sites now use the
+  //   single source of truth _deriveReviewBaseState() (ui.js).
+  reviewBaseState=(typeof _deriveReviewBaseState==='function')?_deriveReviewBaseState():cloneS(gameState);
   _resetEvalState();
   // v1.0.4 EXPANSION (this round): Initialize the game clocks based on dlgTimeControl.
   // If type === 'off', gameClocks remains null and PGN export will use [%emt] (elapsed

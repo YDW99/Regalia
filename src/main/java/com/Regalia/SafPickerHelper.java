@@ -104,11 +104,21 @@ public class SafPickerHelper {
 
     /** 挂起的导出内容 — SAF 选择器返回前临时存储 */
     // v1.2.4 round-87 (T-20): the pending export is bound to the REQUEST CODE
-    //   that opened the picker. The single slot it used to live in was
-    //   OVERWRITTEN by a second export, so the first export wrote the SECOND
-    //   export's content into the first file the user picked. The legacy
-    //   single slot is kept as the fallback for the paths that do not carry a
-    //   request code.
+    //   that opened the picker. Before that, the content lived in ONE slot
+    //   that a second export OVERWROTE, so the first export wrote the SECOND
+    //   export's content into the first file the user picked.
+    // v1.2.4 round-100 (T-50): the per-request-code map ISOLATES the request
+    //   codes from each other (a settings export and a PGN export may be in
+    //   flight at the same time), but it does NOT isolate two exports of the
+    //   SAME kind: REQUEST_CODE_EXPORT_SETTINGS / REQUEST_CODE_EXPORT_PGN are
+    //   fixed constants, so a second export of the same kind overwrote the
+    //   first one's record — the first picker result then read the SECOND
+    //   export's content and wrote it into the file the user picked for the
+    //   FIRST export. openCreateDocumentPicker now REFUSES to start a second
+    //   export of the same request code while the first one is in flight, so
+    //   at most ONE pending record exists per request code at any time. The
+    //   legacy single slot below is only a fallback for the request-code-less
+    //   paths; it is never consulted while a matching record exists.
     // v1.2.4 round-94 (P1-25): ONE record, ONE concurrent map. The old pair
     //   of plain HashMaps published the content entry one statement BEFORE
     //   the type entry, so a result landing in that gap saw exportType==null
@@ -178,6 +188,21 @@ public class SafPickerHelper {
                                            String suggestedName, int requestCode, String logLabel) {
         if (content == null || content.isEmpty()) {
             Log.w(TAG, logLabel + ": empty content, skipping"); // mobsf-ignore: android_logging
+            return;
+        }
+        // v1.2.4 round-100 (T-50): refuse a SECOND export of the SAME kind
+        //   while the first one is still in flight.
+        //   REQUEST_CODE_EXPORT_SETTINGS / REQUEST_CODE_EXPORT_PGN are FIXED
+        //   constants, so the per-request-code map does NOT isolate two
+        //   same-kind exports: the second launch overwrote the first one's
+        //   pending record, and when the FIRST picker returned
+        //   handleExportResult() read the SECOND export's content and wrote
+        //   it into the file the user picked for the FIRST export.
+        //   Rejecting the second launch keeps the mapping one-to-one:
+        //   one picker result -> one pending record -> one content.
+        if (_pendingExportByCode.containsKey(requestCode)) {
+            Log.w(TAG, logLabel + ": an export of this kind is already in progress — refusing a second one"); // mobsf-ignore: android_logging
+            showExportAlreadyInProgressToast();
             return;
         }
         _pendingExportContent = content;
@@ -250,13 +275,68 @@ public class SafPickerHelper {
         callbacks.postJsCallback("if(typeof showToast==='function')showToast('File picker unavailable')");
     }
 
-    /** 取消挂起的导出（用户取消了 SAF 选择器） */
+    /**
+     * v1.2.4 round-100 (T-50): the bilingual "an export of this kind is
+     *   already running" notice. It goes through the JS side's T()
+     *   mechanism so the text follows the app language; the key lives in
+     *   the shared i18n table (chess.src/game-logic.js).
+     */
+    private void showExportAlreadyInProgressToast() {
+        callbacks.postJsCallback(
+                "if(typeof showToast==='function')showToast(T('export_already_in_progress'));");
+    }
+
+    /**
+     * v1.2.4 round-100 (T-51): cancel ONLY the pending export that owns this
+     *   request code. An export of a DIFFERENT kind that is still in flight
+     *   keeps its pending content — the old global cancel destroyed it, so
+     *   cancelling the settings export silently emptied the PGN export's slot
+     *   (and vice versa).
+     *
+     *   @param requestCode the SAF request code whose export was cancelled.
+     *   @return true when a pending export for this request code was dropped.
+     */
+    public boolean cancelPendingExport(int requestCode) {
+        PendingExport dropped = _pendingExportByCode.remove(requestCode);
+        if (dropped == null) {
+            // Nothing was pending for this request code — do not touch the
+            // legacy slot and do not emit a cancel receipt (no export of
+            //   this kind was in flight).
+            return false;
+        }
+        // The legacy single slot mirrors the MOST RECENT export and may
+        //   belong to a different request code. Clear it only when it still
+        //   holds THIS export's content (same String instance).
+        if (dropped.content == _pendingExportContent) {
+            _pendingExportContent = null;
+            _pendingExportType = "settings";
+        }
+        notifyExportCancelled();
+        return true;
+    }
+
+    /**
+     * 取消挂起的导出（用户取消了 SAF 选择器）
+     *
+     * v1.2.4 round-100 (T-51): this NO-ARG form cancels EVERY pending export
+     *   (all request codes) — it is the historical "global cancel"
+     *   semantics. It is kept for the callers that do not know which request
+     *   code was cancelled. Prefer cancelPendingExport(int requestCode) when
+     *   the request code is known: the global form also destroys the pending
+     *   content of an export of a DIFFERENT kind that is still in flight.
+     */
     public void cancelPendingExport() {
         _pendingExportContent = null;
         _pendingExportType = "settings";
         // v1.2.4 round-87 (T-20): a cancel is global — every pending export
         //   slot is dropped, not just the legacy one.
         _pendingExportByCode.clear();
+        notifyExportCancelled();
+    }
+
+    /** v1.2.4 round-100 (T-51): the JS cancel receipt, extracted so the
+     *  scoped and the global cancel paths emit exactly the same receipt. */
+    private void notifyExportCancelled() {
         try {
             callbacks.postJsCallback("if(typeof onExportCancelled==='function')onExportCancelled();");
         } catch (Exception ignored) {

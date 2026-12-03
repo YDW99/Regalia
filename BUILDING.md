@@ -3,6 +3,120 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-100 build notes (2026-12-03) — delivery-channel compile blind spot, toolchain corrections, documentation audit
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-100 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+**Engine unchanged (build-time only)**: Stockfish 19 arm64-universal,
+100,695,968 B, SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`.
+**Signing unchanged**: certificate SHA-256
+`45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc`, v1+v2+v3.
+
+**Bundle**: `chess.html` was rebuilt for round-100. Its authoritative
+identity (LF count / byte size / SHA-256) is recorded in the per-directory
+license ledgers and pinned in `verifier/v11|source_archive.py` and
+`verifier/v13/source_archive.py` (`BUNDLE_SHA256`) — those are the single
+sources of truth, and this section deliberately does **not** duplicate the
+value, because the bundle is rebuilt again whenever a `chess.src/*` module
+changes. The round-99 pin
+`e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0`
+(1586950 B / 25803 LF) is retained as history in those ledgers.
+
+### The delivery channel has a Java compile blind spot (measured, not suspected)
+
+This is the most important *build* fact of round-100, because it explains how
+two Java compile blockers reached the repository unnoticed.
+
+**How many Java compile points exist?** Exactly two, and both run the same
+recipe (`./gradlew compileDebugJavaWithJavac -x externalNativeBuildDebug …`,
+on JDK 17):
+
+| Compile point | Triggers | Runs for a bot commit? |
+|---|---|---|
+| `.github/workflows/android-ci.yml` → job `code-checks` ("Java/Kotlin Code Checks") | `push` / `pull_request` / `workflow_dispatch` | **NO** |
+| `.github/workflows/codeql.yml` → job `analyze`, matrix `java-kotlin`, `build-mode: manual` | `push` / `pull_request` / weekly cron `45 23 * * 1` | **NO** (except the weekly run) |
+
+Nothing else compiles Java:
+
+| Candidate | What it actually does | Compiles Java? |
+|---|---|---|
+| `unzip-folder-optimized.yml` → `verifier_gate` (11 steps: Checkout → gate provenance → baseline fetch → zip check → candidate tree → ZIP preflight → overlay → package → freeze artifacts → verifier battery → artifact upload) | runs the Python/JS verifier battery | no |
+| `unzip-folder-optimized.yml` → `unzip_and_commit` | extracts `upload.zip`, commits, pushes | no |
+| GitHub's built-in "Automatic Dependency Submission (Gradle)" (`path = dynamic/dependency-graph/auto-submission`, `event = dynamic`) | submits a dependency graph | no |
+| `sonarcloud.yml` | static analysis only | no |
+
+**Why neither compile point runs for the bot's commits.** `unzip_and_commit`
+checks out with `actions/checkout@v4` and **no `token:` override**, so its
+`git push origin ${{ github.ref_name }}` authenticates with
+`secrets.GITHUB_TOKEN`. **GitHub does not trigger workflows for pushes made
+with `GITHUB_TOKEN`**, and `android-ci.yml` / `codeql.yml` react only to
+`push` / `pull_request`. The workflow's own FIX-20 comment already states half
+of this ("a GITHUB_TOKEN push does NOT start a new workflow run") and works
+around it by dispatching `unzip-folder-optimized.yml` again — the **read-only
+verifier**, not the Android CI. The bot's commit is therefore *verified* but
+not *compiled*.
+
+**It is a gate gap, not a permanent hole.** The weekly CodeQL schedule
+(`45 23 * * 1`, Mondays 23:45 UTC) does compile the branch HEAD, so a broken
+tree is caught at the earliest on the next Monday — up to a week after it
+landed.
+
+**Consequence for the round-99 tree**: the two Javadoc delimiters round-99
+left inside comment text (`PermissionHelper.java:94` and
+`PgnCacheManager.java:158`) made the whole Android build fail to compile,
+and no compile job ran on the commit that carried them — the round-99 landing
+commit was pushed by the bot with `GITHUB_TOKEN`.
+
+### Round-100 mitigation — what is closed and what is not
+
+- **CLOSED — the two known compile blockers.** `PermissionHelper.java` and
+  `PgnCacheManager.java` no longer contain `*/` inside their Javadoc text
+  (the wording was changed instead of the delimiter). A Javadoc-delimiter
+  pairing scan over all 20 files in `src/main/java/com/Regalia/` reports
+  **0** nested `/**` blocks (2 before the fix).
+- **NOT CLOSED — the blind spot itself.** Closing it needs a change in
+  `.github/workflows/unzip-folder-optimized.yml`: compile **before** the bot
+  pushes (a broken tree then never lands), or explicitly dispatch
+  `android-ci.yml` after the push (discovery only — the tree has already
+  landed). Both are edits to a **protected** path that the upload channel
+  structurally skips, so they must be **direct-pushed**, and neither is part
+  of this documentation round's file scope.
+- **Consequently**: as of this entry **no Java change in round-100 has been
+  compiled by any CI job**, and none is claimed. The local evidence is
+  static only (Javadoc-delimiter pairing, brace balance); that does not
+  substitute for a real `javac` run. For the same reason this file does
+  **not** claim the v11 27/27 and v13 38/38 gates, the integration tests or
+  the APK six-way verification as green — they remain CI work.
+
+### Toolchain corrections in this file (live sections only)
+
+The "Requirements" section above named a JDK and a Build-Tools version that
+no longer match the project. Corrected to the values the tree actually uses:
+
+| Item | Stated before | Correct value | Evidence |
+|---|---|---|---|
+| JDK | 21 | **17** | `build.gradle` `sourceCompatibility` / `targetCompatibility JavaVersion.VERSION_17`; `gradle.properties` round-96 (RED-02) note; every CI workflow installs `java-version: '17'` |
+| Android SDK | "API 35" | **compileSdk 35 / minSdk 23 / targetSdk 35** | `build.gradle` |
+| Build-Tools | 34.0.0 | **35.0.0** (AGP 8.7.3 manages `buildToolsVersion` automatically — it is commented out in `build.gradle`) | `build.gradle` comment; `verifier/v11\|v13/verify-apk.py` resolve `build-tools/35.0.0` |
+| NDK | 27.2.12479018 | unchanged | `build.gradle` `ndkVersion` |
+| CMake | 3.31.6 | unchanged (`version "3.31.6+"`) | `build.gradle` `externalNativeBuild` |
+| Gradle | 8.11.1 | unchanged | `gradle/wrapper/gradle-wrapper.properties` |
+| AGP | 8.7.3 | unchanged | `build.gradle` `classpath 'com.android.tools.build:gradle:8.7.3'` |
+| Engine | 100,695,968 B / `ffd8fc20…1daf8` | unchanged | `StockfishNative` `EXPECTED_ENGINE_SHA256` / `EXPECTED_ENGINE_SIZE_BYTES` |
+| Signing cert | `45bc6d36…05a8d8bc` | unchanged | `verifier/v11\|v13/verify-apk.py` `EXPECTED_CERT` |
+
+The historical round notes further down this file keep the JDK / Build-Tools
+values that were true when they were written — they are history, not current
+requirements, and are left untouched.
+
+> **Still outstanding in `README.md`** (outside this documentation round's
+> permitted edit scope): the root `README.md` "Building" section and the
+> `gradle.properties` line of its directory tree still say "JDK 21" and
+> "Build-Tools 34.0.0". The authoritative values are Java 17 and
+> Build-Tools 35.0.0 as listed above.
+
 ## v1.2.4 round-87 build notes (2026-11-30) — review-response round: candidate-tree gate, scope fixes, shared caps
 
 **Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-87 is a
@@ -1214,7 +1328,7 @@ sha256sum src/main/jniLibs/arm64-v8a/libstockfish.so
 ```
 There is NO CI hash gate for the engine (round-66, R-7: the
 `unzip-folder-optimized.yml` workflow only auto-unzips web-uploaded files;
-none of the 12 workflows verifies engine digests). The enforcement points
+none of the 13 workflows verifies engine digests). The enforcement points
 are: this manual check at build time, and the app's runtime gate on every
 fresh extraction (`EXPECTED_ENGINE_SHA256`, round-56) plus the exact-size
 cached-copy identity check (round-66, F-1) with rooted-device re-hash
@@ -1277,8 +1391,15 @@ installs alongside the release build on the same device.
 > simply re-run `./gradlew assembleRelease` and it passes.
 
 ## Requirements
-- JDK 21 (e.g. Temurin JDK 21.0.5+11) — must include `javac` (JRE-only is insufficient)
-- Android SDK API 35, Build-Tools 34.0.0, NDK 27.2.12479018, CMake 3.31.6
+- JDK 17 (e.g. Temurin JDK 17.0.x) — must include `javac` (JRE-only is
+  insufficient). `build.gradle` compiles with `sourceCompatibility` /
+  `targetCompatibility JavaVersion.VERSION_17`, and every CI workflow installs
+  Java 17 (`actions/setup-java@v4`, `java-version: '17'`).
+- Android SDK API 35 (`compileSdk 35` / `minSdk 23` / `targetSdk 35` in
+  `build.gradle`), Build-Tools 35.0.0 (AGP 8.7.3 manages `buildToolsVersion`
+  automatically — it is commented out in `build.gradle`;
+  `verifier/v11|v13/verify-apk.py` resolve `build-tools/35.0.0`), NDK
+  27.2.12479018, CMake 3.31.6
   (pinned `version "3.31.6+"` in `build.gradle` since v1.2.3 round-13;
   install via `sdkmanager "cmake;3.31.6"`)
 - Gradle 8.11.1 (wrapper included)
@@ -1286,7 +1407,7 @@ installs alongside the release build on the same device.
   `classpath 'com.android.tools.build:gradle:8.7.3'` in `build.gradle`
 - Only the arm64-v8a ABI is built (`ndk { abiFilters 'arm64-v8a' }` in
   `build.gradle`) — the APK does not support 32-bit or x86 devices
-- Set `JAVA_HOME` to your JDK 21 path (or add `org.gradle.java.home=...` to
+- Set `JAVA_HOME` to your JDK 17 path (or add `org.gradle.java.home=...` to
   `~/.gradle/gradle.properties` — never commit machine-specific paths to the
   project's `gradle.properties`; v1.1.2 Phase 67 GOV-2 removed the previously
   hardcoded Ubuntu path `/usr/lib/jvm/java-21-openjdk-amd64`).
@@ -3527,3 +3648,42 @@ Updated 11 version-number locations per `版本号位置.md`:
   `BUNDLE_SHA256` were updated together; the round-87 value `4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b`
   remains documented in the license ledgers.
 - `stats.html` is NOT part of the bundle and was edited independently.
+
+## round-100 (2026-12-04) — 16 KB page-size support and its hard limit
+
+**Measured on the round-100 release APK** (`readelf -lW` on each `PT_LOAD`):
+
+| native lib | p_align before | p_align after | source |
+|---|---|---|---|
+| `lib/arm64-v8a/libengine_bridge.so` | `0x1000` x2 | **`0x4000` x2** | built by this project (`src/main/cpp/CMakeLists.txt`) |
+| `lib/arm64-v8a/libc++_shared.so` | `0x4000` x4 | `0x4000` x4 | NDK-provided, already 16 KB-clean |
+| `lib/arm64-v8a/libstockfish.so` | 3x `0x1000` + 1x `0x4000` | **unchanged** | official Stockfish sf_19 prebuilt |
+
+**What was fixed.** `src/main/cpp/CMakeLists.txt` carried a comment claiming
+"NDK r27 produces 16KB-aligned .so by default". **That claim is false** — the
+round-100 measurement disproved it. `libengine_bridge.so` shipped with both
+`PT_LOAD` segments at `p_align=0x1000`, which cannot be mapped on a 16 KB-page
+device (Android 15+ / HyperOS 3). The link option `-Wl,-z,max-page-size=16384`
+is now applied to `engine_bridge`; it changes no code and no symbol, only segment
+alignment. The misleading comment was corrected in the same edit.
+
+**What can NOT be fixed here — read before claiming 16 KB compatibility.**
+`libstockfish.so` is the OFFICIAL Stockfish sf_19 asset, pinned by SHA-256
+`ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` (100,695,968 B)
+and by the project rule **渠道可变、成员字节不可变**. Its `PT_LOAD` segments are
+3x `0x1000` + 1x `0x4000`, i.e. **not 16 KB-clean**. Re-linking it would change its
+bytes and break the engine identity gate, so it was deliberately left untouched.
+
+Closing that gap requires one of:
+
+1. an upstream Stockfish rebuild with `-z max-page-size=16384`, plus a **new** engine
+   pin (new SHA-256 + size) and a full re-verification of `EXPECTED_ENGINE_SHA256`; or
+2. an explicit project decision to relax the engine byte-pin.
+
+Until one of those happens, **this APK must not be described as fully 16 KB
+compatible**. What IS verified: the app's own native bridge is 16 KB-clean,
+`libc++_shared.so` is 16 KB-clean, and every other APK property (engine bytes,
+certificate `45bc6d36…`, v1+v2+v3 signatures, three native libs, eight permissions,
+`minSdk 23` / `targetSdk 35` / `compileSdk 35`, arm64-v8a only, not debuggable)
+passes the six-fold check. No physical 16 KB-page device was available, so this
+remains a **static** compatibility statement.

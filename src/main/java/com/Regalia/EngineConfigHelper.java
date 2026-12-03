@@ -100,15 +100,19 @@ public class EngineConfigHelper {
      */
     private final java.util.concurrent.atomic.AtomicBoolean _detectInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
-    /** v1.2.4 round-95 (C5): generation bumped on EVERY setAutoConfig call.
-     *  A detection task carries the generation it was launched under; the
-     *  publish step re-checks it under _autoConfigLock, so a result computed
-     *  while autoConfig was ON can never overwrite manual Threads/Hash after
-     *  the user turned it OFF. */
-    private final java.util.concurrent.atomic.AtomicLong _detectGeneration =
-            new java.util.concurrent.atomic.AtomicLong(0);
     /** Single synchronisation boundary shared by setAutoConfig and the
-     *  detection publish step. */
+     *  detection publish step.
+     *
+     *  v1.2.4 round-100 (T-13): the generation counter that used to sit next
+     *  to this lock is GONE — it was DEAD code. round-97 (A05) had already
+     *  proved the counter can never identify a superseded detection (a
+     *  second setAutoConfig(true) bumps it but is de-duplicated by
+     *  _detectInFlight, so the ONLY in-flight detection would be discarded
+     *  as "superseded" while the switch was still ON). The property that
+     *  actually matters — "an in-flight detection must not write back after
+     *  the user turned autoConfig OFF" — is enforced by the publish step
+     *  re-reading isAutoConfigEnabled() UNDER THIS LOCK (see
+     *  doDetectHardwareAndConfigure). */
     private final Object _autoConfigLock = new Object();
 
     /** 回调接口 — 由 StockfishNative 实现 */
@@ -249,14 +253,17 @@ public class EngineConfigHelper {
      * hardware detection to set optimal Threads/Hash values.
      */
     public void setAutoConfig(boolean enabled) {
-        // v1.2.4 round-95 (C5 / CodeRabbit Minor): the switch change, the
-        //   generation bump and the manual-value restore all happen under ONE
-        //   lock that the detection publish step also holds. _detectInFlight
-        //   only de-duplicates launches; it never CANCELS a running task, so
-        //   without the generation the in-flight detection could still send
-        //   auto-detected Threads/Hash after autoConfig was disabled.
+        // v1.2.4 round-95 (C5 / CodeRabbit Minor): the switch change and
+        //   the manual-value restore happen under ONE lock that the detection
+        //   publish step also holds. _detectInFlight only de-duplicates
+        //   launches; it never CANCELS a running task, so the in-flight
+        //   detection could still send auto-detected Threads/Hash after
+        //   autoConfig was disabled.
+        // v1.2.4 round-100 (T-13): the generation bump is gone together with
+        //   the dead _detectGeneration field it fed. The ON -> OFF guard is
+        //   the publish step's isAutoConfigEnabled() re-read UNDER THIS LOCK,
+        //   not a counter.
         synchronized (_autoConfigLock) {
-            final long gen = _detectGeneration.incrementAndGet();
             persistField(callbacks.setAutoConfigField(enabled), "autoConfig");
             Log.i(TAG, "Auto config " + (enabled ? "enabled" : "disabled"));
             // v1.2.4 round-94 (P1-11): turning autoConfig OFF must restore the
@@ -267,7 +274,7 @@ public class EngineConfigHelper {
                 callbacks.sendSetOptionAndWait("Hash", String.valueOf(callbacks.getEngineHash()));
             }
             if (enabled && callbacks.isEngineReady()) {
-                detectHardwareAndConfigureAsync(gen);
+                detectHardwareAndConfigureAsync();
             }
         }
     }
@@ -279,8 +286,13 @@ public class EngineConfigHelper {
      * the flag resets on completion so a later call can detect again.
      * Note: the applySettings() call site intentionally stays synchronous —
      * its subsequent option writes depend on Threads/Hash already being set.
+     * v1.2.4 round-100 (T-13): the `gen` parameter is gone — it fed the
+     * dead _detectGeneration counter, which round-97 (A05) proved could
+     * never identify a superseded detection. The publish step's
+     * isAutoConfigEnabled() re-read under _autoConfigLock is the only
+     * ON -> OFF guard.
      */
-    private void detectHardwareAndConfigureAsync(final long gen) {
+    private void detectHardwareAndConfigureAsync() {
         if (!_detectInFlight.compareAndSet(false, true)) {
             Log.d(TAG, "hardware detection already in flight — skipping duplicate request");
             return;
@@ -317,6 +329,9 @@ public class EngineConfigHelper {
         //   parameter that round-97 (A05) stopped using when it replaced the
         //   generation check with isAutoConfigEnabled() under _autoConfigLock.
         //   The dead parameter is removed; behaviour is byte-for-byte the same.
+        // v1.2.4 round-100 (T-13): the async overload's `gen` parameter and
+        //   the _detectGeneration counter it fed are removed as well — same
+        //   reason (dead code), same behaviour.
         doDetectHardwareAndConfigure();
     }
 
@@ -356,17 +371,21 @@ public class EngineConfigHelper {
             // v1.2.4 round-95 (C5): publish UNDER the same lock as
             //   setAutoConfig. Checking the switch once before starting the
             //   detection is not enough — the user can disable autoConfig
-            //   while detection runs. A superseded generation is discarded
-            //   wholesale (no setoption, no notifyEngineInfo).
+            //   while detection runs, so the switch is re-read HERE, under
+            //   the same lock, before anything is published (no setoption,
+            //   no notifyEngineInfo).
             synchronized (_autoConfigLock) {
-                // round-97 (A05): the generation check was WRONG. A second
-                //   setAutoConfig(true) bumps the counter but is de-duplicated
-                //   by _detectInFlight, so the ONLY in-flight detection (gen=1)
-                //   is discarded as "superseded" while the switch is ON —
-                //   leaving Threads/Hash at their defaults. The detected
-                //   values depend only on CPU count and maxMemory(), never on
-                //   the generation; isAutoConfigEnabled() under this lock is
-                //   the correct and sufficient guard for ON -> OFF.
+                // round-97 (A05): the generation counter was WRONG as a
+                //   guard. A second setAutoConfig(true) bumped the counter
+                //   but was de-duplicated by _detectInFlight, so the ONLY
+                //   in-flight detection was discarded as "superseded" while
+                //   the switch was ON — leaving Threads/Hash at their
+                //   defaults. The detected values depend only on CPU count
+                //   and maxMemory(), never on a generation;
+                //   isAutoConfigEnabled() under this lock is the correct and
+                //   sufficient guard for ON -> OFF.
+                // v1.2.4 round-100 (T-13): the counter itself is gone (it
+                //   was dead code); this switch re-read is the ONLY guard.
                 if (!callbacks.isAutoConfigEnabled()) {
                     Log.i(TAG, "Hardware detection discarded (autoConfig OFF)");
                     return;

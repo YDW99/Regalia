@@ -115,6 +115,11 @@ stateHistory=[];moveRecords=[];
 hintText='';isHintLoading=false;
 setupHistory=[];setupErrors=[];
 _ecoEnabled=false; // FEN import — disable ECO recognition
+  // v1.2.4 round-100 (T-26): the ECO gate is also published through the
+  //   owner's setter, so the AI dispatcher (game-logic.js, via
+  //   isEcoBookAllowed()) sees it too: after a FEN import the AI must not
+  //   apply a standard ECO continuation to an arbitrary position.
+  if(typeof setEcoEnabled==='function')setEcoEnabled(false);
 reviewBaseState=cloneS(gameState);
 // v1.0.2 FIX: Black-to-move opening move record fix.
 // If the imported FEN has black to move, prepend null placeholder so the first
@@ -172,9 +177,50 @@ function _pgnFirstGameSplit(text){
   let _i;
   _pos[0]=0;
   for(_i=0;_i<_ls.length;_i++)_pos[_i+1]=_pos[_i]+_ls[_i].length+1;
+  // v1.2.4 round-100 (T-28): the scanner now tracks whether it is still in
+  //   the TAG section of a game. A blank line may only act as a game
+  //   separator when the '[' line that follows it STARTS a new game's tag
+  //   section (i.e. the scanner has already left the tag section and seen
+  //   movetext). Previously ANY blank line in front of a '[' line was a
+  //   boundary, so
+  //     (a) a blank line INSIDE the tag section (between two tags) cut the
+  //         header in half, and
+  //     (b) the '%' escape lines — which the PGN spec places inside the
+  //         header block — were reduced to EMPTY lines by the caller
+  //         BEFORE the split, so the leftover blank line cut the header in
+  //         half too. In both cases the import then received only the
+  //         first tag line (e.g. '[Event "T"]') and failed.
+  //   The caller now splits BEFORE stripping the '%' lines, so the scanner
+  //   sees the escape line itself: a '%' line belongs to the header block
+  //   and therefore does NOT end the tag section (and, being non-blank, it
+  //   breaks the blank run) — a blank line after it inside the tag section
+  //   is consequently not a boundary either.
+  //   The classic multi-game PGN (tags, blank line, movetext, blank line,
+  //   next game's tags) still splits exactly as before: the blank line in
+  //   front of the next '[Event ...]' lies in the MOVETEXT region.
+  let _inTags=true;
   for(_i=0;_i<_ls.length;_i++){
-    if(_ls[_i].charAt(0)==='['&&_run!==-1&&_run>=1)_cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
-    _run=_blankRunStart(_ls[_i],_i,_run);
+    const _ln=_ls[_i];
+    const _isTag=_ln.charAt(0)==='[';
+    // A '%' escape line is a PGN comment line: it belongs to the header
+    // block (it does NOT end the tag section) and it counts as blank for
+    // the blank-run tracker — that is exactly how the pre-round-100
+    // scanner saw it (the caller used to blank it out before splitting),
+    // so the blank-run boundaries of a multi-game PGN are unchanged.
+    const _isEscape=_ln.charAt(0)==='%';
+    const _isBlank=/^\s*$/.test(_ln)||_isEscape;
+    if(_isTag){
+      // A tag line starts a NEW game only when the blank run in front of it
+      // lies in the movetext region (we already left the tag section).
+      if(!_inTags&&_run!==-1&&_run>=1){
+        _cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
+        _inTags=true;   // the next game opens its own tag section
+      }
+    }else if(!_isBlank){
+      // Movetext (any other non-blank content) ends the tag section.
+      _inTags=false;
+    }
+    _run=_isBlank?(_run===-1?_i:_run):-1;
   }
   if(!_cuts.length)return [text];
   const _out=[text.slice(0,_cuts[0][0])];
@@ -189,9 +235,6 @@ function _parsePGN(pgnText){
 
   // Normalize line endings: \r\n → \n, \r → \n (Windows/classic Mac support)
   pgnText=pgnText.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
-
-  // Strip PGN escape lines: lines starting with '%' in column 0 (DroidFish PgnScanner)
-  pgnText=pgnText.replace(/^%.*$/gm,'');
 
   // Replace non-breaking spaces with regular spaces (DroidFish treats \u00a0 as whitespace)
   pgnText=pgnText.replace(/\u00a0/g,' ');
@@ -209,6 +252,15 @@ function _parsePGN(pgnText){
   //   Byte-identical results (differential fuzz, round67-audit.md §T8); the
   //   WebView lookbehind floor concern is gone with the regex.
   const gameBlocks=_pgnFirstGameSplit(pgnText);
+  // v1.2.4 round-100 (T-28): strip the PGN escape lines AFTER the split.
+  //   The split used to run on the already-stripped text, where every '%'
+  //   line had been replaced by an EMPTY line — the leftover blank line
+  //   then looked like a game separator and cut the tag section in half
+  //   (a PGN whose escape line sat between two tags kept only the first
+  //   tag and the import failed). Splitting first lets the scanner see the
+  //   escape line itself and treat it as part of the header block.
+  //   Strip PGN escape lines: lines starting with '%' in column 0 (DroidFish PgnScanner)
+  pgnText=pgnText.replace(/^%.*$/gm,'');
   if(gameBlocks.length>1){
     // v1.2.4 round-86 (P0-27): tell the user that only the first game of a
     //   multi-game PGN is loaded. Previously the truncation was SILENT -- the
@@ -1092,6 +1144,155 @@ function _executeAndRecord(state,move,notation){
   return{state,notation,move,time:null};
 }
 
+// ============================================================================
+// PGN-IMPORT ROLLBACK MANIFEST (v1.2.4 round-100, T-32 / T-27)
+// ============================================================================
+// v1.2.4 round-100 (T-32): the rollback used to consist of TWO hand-kept
+//   lists — the snapshot literal inside importPGN() and the restore block
+//   in its catch{} — that had already drifted apart: the restore list was
+//   missing a dozen-plus fields that the import mutates or that
+//   _resetGameUIState() wipes (_cachedOriginalPGN, _visualAnnotationsCache,
+//   reviewStates, reviewCritical, gameClocks, the Chess960 identity, ...).
+//   A field that is snapshotted but not restored leaves a "hybrid" game:
+//   part of the pre-import state, part of the imported one.
+//
+//   BOTH sides are now generated from THIS ONE manifest, so a field can no
+//   longer be snapshotted without being restored (and vice versa).
+//
+//   Entry shape: [ name, default, getter, setter ]
+//     name    — the manifest key (also the _prevImport property name)
+//     default — value used when the getter throws (name not declared in
+//               this scope, e.g. per-file source-module analysis)
+//     getter  — reads the CURRENT value into the snapshot
+//     setter  — writes the SNAPSHOT value back (rollback runs
+//               CLEAR-FIRST / RESTORE-SECOND: _resetGameUIState() is called
+//               BEFORE the setters run, because the reset wipes several of
+//               these fields itself)
+//
+// v1.2.4 round-100 (T-27): gameVariant / gameSPID / the engine's
+//   UCI_Chess960 flag were missing from BOTH lists. The import could leave
+//   gameVariant==='chess960' (so the exported PGN kept a
+//   "[Variant \"Chess960\"]" tag) while the rest of the state was rolled
+//   back to a STANDARD game — i.e. the rollback produced a game that
+//   claimed to be Chess960 but was not. The engine-side UCI_Chess960 flag
+//   is engine state, so restoring it means RE-ISSUING the option through
+//   the setChess960Mode() accessor (chess960.js owns the binding).
+// v1.2.4 round-100 (T-27): the PRE-IMPORT Chess960 identity.
+//   importPGN() switches gameVariant / gameSPID / the engine's UCI_Chess960
+//   flag over to the IMPORTED game BEFORE the rollback snapshot is taken —
+//   the variant block MUST run before the replay (see the round-49 F1 note:
+//   _applySANMove / legalMoves have to run under the imported game's
+//   variant mode). A plain manifest getter would therefore snapshot the
+//   ALREADY-CLOBBERED values, and a failed import would roll the variant
+//   back to "not Chess960" instead of to the pre-import identity.
+//   These holders capture the identity as it was BEFORE the import, so the
+//   manifest's getters can read the real pre-import values.
+let _preImportGameVariant=null;
+let _preImportGameSPID=null;
+let _preImportChess960Mode=false;
+const _IMPORT_ROLLBACK_FIELDS=[
+// --- game / board state -------------------------------------------------
+['gameState',null,function(){return gameState;},function(v){gameState=v;}],
+['moveRecords',null,function(){return moveRecords;},function(v){moveRecords=v;}],
+['stateHistory',null,function(){return stateHistory;},function(v){stateHistory=v;}],
+['reviewBaseState',null,function(){return reviewBaseState;},function(v){reviewBaseState=v;}],
+['lastMove',null,function(){return lastMove;},function(v){lastMove=v;}],
+['gameOver',null,function(){return gameOver;},function(v){gameOver=v;}],
+['_gameOverStatusKey',null,function(){return _gameOverStatusKey;},function(v){_gameOverStatusKey=v;}],
+['gameOverSoundPlayed',false,function(){return gameOverSoundPlayed;},function(v){gameOverSoundPlayed=v;}],
+['gameClocks',null,function(){return gameClocks;},function(v){gameClocks=v;}],
+['gameClockExpired',null,function(){return gameClockExpired;},function(v){gameClockExpired=v;}],
+['_turnStartTime',0,function(){return _turnStartTime;},function(v){_turnStartTime=v;}],
+['_redoStack',null,function(){return _redoStack;},function(v){_redoStack=v;}],
+// --- variant identity (T-27) -------------------------------------------
+// The engine-side UCI_Chess960 flag is owned by chess960.js; the manifest
+// reads it through isChess960Mode() and restores it by RE-ISSUING the
+// option through setChess960Mode() (the engine has to be told again).
+['gameVariant',null,function(){return _preImportGameVariant;},function(v){gameVariant=v;}],
+['gameSPID',null,function(){return _preImportGameSPID;},function(v){gameSPID=v;}],
+['_engineChess960Mode',false,function(){return _preImportChess960Mode;},function(v){if(typeof setChess960Mode==='function')setChess960Mode(!!v);}],
+// --- player identity / PGN anchors --------------------------------------
+['playerWhite',undefined,function(){return playerWhite;},function(v){playerWhite=v;}],
+['playerBlack',undefined,function(){return playerBlack;},function(v){playerBlack=v;}],
+['_humanPlayerName',undefined,function(){return _humanPlayerName;},function(v){_humanPlayerName=v;}],
+['_setupFEN',null,function(){return _setupFEN;},function(v){if(typeof _setSetupFEN==='function')_setSetupFEN(v);}],
+['_importedStartMoveNum',1,function(){return _importedStartMoveNum;},function(v){_importedStartMoveNum=v;}],
+// --- review state -------------------------------------------------------
+['reviewMode',false,function(){return reviewMode;},function(v){reviewMode=v;}],
+['reviewStep',0,function(){return reviewStep;},function(v){reviewStep=v;}],
+['reviewStates',null,function(){return reviewStates;},function(v){reviewStates=v;}],
+['reviewCritical',null,function(){return reviewCritical;},function(v){reviewCritical=v;}],
+['_preReviewSnapshot',null,function(){return _preReviewSnapshot;},function(v){_preReviewSnapshot=v;}],
+// --- UI flags / dialogs -------------------------------------------------
+['setupMode',false,function(){return setupMode;},function(v){setupMode=v;}],
+['showNewGameDialog',false,function(){return showNewGameDialog;},function(v){showNewGameDialog=v;}],
+['showAboutPage',false,function(){return showAboutPage;},function(v){showAboutPage=v;}],
+['showImportDialog',false,function(){return showImportDialog;},function(v){showImportDialog=v;}],
+['showEngineConfig',false,function(){return showEngineConfig;},function(v){showEngineConfig=v;}],
+['showPGNCacheManager',false,function(){return showPGNCacheManager;},function(v){showPGNCacheManager=v;}],
+['showSavePGNPrompt',false,function(){return showSavePGNPrompt;},function(v){showSavePGNPrompt=v;}],
+['showResignConfirm',false,function(){return showResignConfirm;},function(v){showResignConfirm=v;}],
+['showDrawClaimPrompt',false,function(){return showDrawClaimPrompt;},function(v){showDrawClaimPrompt=v;}],
+['_drawClaimStatusKey','',function(){return _drawClaimStatusKey;},function(v){_drawClaimStatusKey=v;}],
+['_resignWinnerColor',null,function(){return _resignWinnerColor;},function(v){_resignWinnerColor=v;}],
+['_timeoutWinnerColor',null,function(){return _timeoutWinnerColor;},function(v){_timeoutWinnerColor=v;}],
+// --- board interaction --------------------------------------------------
+['selectedSquare',null,function(){return selectedSquare;},function(v){selectedSquare=v;}],
+['legalMvs',null,function(){return legalMvs;},function(v){legalMvs=v;}],
+['legalSet',null,function(){return legalSet;},function(v){legalSet=v;}],
+['pendingPromotion',null,function(){return pendingPromotion;},function(v){pendingPromotion=v;}],
+['setupHistory',null,function(){return setupHistory;},function(v){setupHistory=v;}],
+['setupErrors',null,function(){return setupErrors;},function(v){setupErrors=v;}],
+['setupRedoStack',null,function(){return setupRedoStack;},function(v){setupRedoStack=v;}],
+// --- AI / hint state ----------------------------------------------------
+['_aiBarInfo','',function(){return _aiBarInfo;},function(v){_aiBarInfo=v;}],
+['_hintBarInfo','',function(){return _hintBarInfo;},function(v){_hintBarInfo=v;}],
+['hintText','',function(){return hintText;},function(v){hintText=v;}],
+['isHintLoading',false,function(){return isHintLoading;},function(v){isHintLoading=v;}],
+['aiThinkInfo','',function(){return aiThinkInfo;},function(v){aiThinkInfo=v;}],
+['isAIThinking',false,function(){return isAIThinking;},function(v){isAIThinking=v;}],
+['_aiRetryCount',0,function(){return _aiRetryCount;},function(v){_aiRetryCount=v;}],
+// --- ECO switches -------------------------------------------------------
+['_ecoEnabled',false,function(){return _ecoEnabled;},function(v){if(typeof setEcoEnabled==='function')setEcoEnabled(v);}],
+['useBookMoves',false,function(){return useBookMoves;},function(v){if(typeof setUseBookMoves==='function')setUseBookMoves(v);}],
+// --- evaluation caches --------------------------------------------------
+['_cachedStatus',null,function(){return _cachedStatus;},function(v){_cachedStatus=v;}],
+['_cachedStatusKey','',function(){return _cachedStatusKey;},function(v){_cachedStatusKey=v;}],
+['cachedCtrlKey','',function(){return cachedCtrlKey;},function(v){cachedCtrlKey=v;}],
+['_reviewEvalRequestedStep',-1,function(){return _reviewEvalRequestedStep;},function(v){_reviewEvalRequestedStep=v;}],
+['_needNewGameForEngine',true,function(){return _needNewGameForEngine;},function(v){_needNewGameForEngine=v;}],
+['_tbLoading',false,function(){return _tbLoading;},function(v){_tbLoading=v;}],
+['_tbRetryCount',0,function(){return _tbRetryCount;},function(v){_tbRetryCount=v;}],
+// --- per-game caches ----------------------------------------------------
+// _visualAnnotationsCache is a Map whose ENTRIES are mutated in place by
+// the import (the per-move {csl,cal,imported} objects are edited, not
+// replaced), so the manifest snapshots a COPY of its entries and restores
+// them into the SAME Map instance (identity preserved).
+['_visualAnnotationsCache',null,function(){
+  try{
+    const _m=new Map();
+    if(_visualAnnotationsCache)_visualAnnotationsCache.forEach(function(v,k){
+      _m.set(k,(v&&typeof v==='object')?{csl:(v.csl||[]).slice(),cal:(v.cal||[]).slice(),imported:!!v.imported}:v);
+    });
+    return _m;
+  }catch(e){return null;}
+},function(v){
+  try{
+    if(!_visualAnnotationsCache)return;
+    _visualAnnotationsCache.clear();
+    if(v)_visualAnnotationsCache.forEach(function(val,k){_visualAnnotationsCache.set(k,val);});
+  }catch(e){console.warn('[Tablebase] visual annotations restore failed:',e?.message?e.message:e);}
+}],
+['_cachedOriginalPGN',null,function(){return _cachedOriginalPGN;},function(v){_cachedOriginalPGN=v;}],
+['_ecoRecCache',null,function(){return _ecoRecCache;},function(v){_ecoRecCache=v;}],
+['_pvCache',null,function(){return _pvCache;},function(v){_pvCache=v;}],
+['_pendingEngineSANs',null,function(){return _pendingEngineSANs;},function(v){_pendingEngineSANs=v;}],
+['_pendingEnginePVs',null,function(){return _pendingEnginePVs;},function(v){_pendingEnginePVs=v;}],
+['_multiPVLines',null,function(){return _multiPVLines;},function(v){_multiPVLines=v;}],
+['_multiPVResult',null,function(){return _multiPVResult;},function(v){_multiPVResult=v;}],
+['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){_lastEngineVariation=v;}]
+];
+
 function importPGN(pgnText){
   if(!pgnText||typeof pgnText!=='string')return;
   // round-99 (CodeRabbit C5 / Sonar S2392): the rollback snapshot MUST be
@@ -1132,6 +1333,17 @@ function importPGN(pgnText){
   const _preIs960=!!_preVariantM&&['chess960','fischerandom','fischer random','frc'].includes(_preVariantM[1].toLowerCase());
   const _prev960mode=(typeof isChess960Mode==='function')?isChess960Mode():false;
   const _prevGameVariant=(typeof gameVariant!=='undefined')?gameVariant:null;
+  // v1.2.4 round-100 (T-27): the SP-ID is part of the game's Chess960
+  //   identity too — it is what the PGN export and the Shredder-FEN
+  //   derivation read, so it must be part of the rollback snapshot.
+  const _prevGameSPID=(typeof gameSPID!=='undefined')?gameSPID:null;
+  // v1.2.4 round-100 (T-27): publish the pre-import identity for the
+  //   rollback manifest (see _preImportGameVariant above): the variant
+  //   block below overwrites gameVariant / gameSPID / UCI_Chess960 for the
+  //   IMPORTED game long before the snapshot is taken.
+  _preImportGameVariant=_prevGameVariant;
+  _preImportGameSPID=_prevGameSPID;
+  _preImportChess960Mode=_prev960mode;
   const _restorePreParseVariant=()=>{
     if(typeof setChess960Mode==='function')setChess960Mode(_prev960mode);
     if(gameVariant !== undefined)gameVariant=_prevGameVariant;
@@ -1254,38 +1466,19 @@ function importPGN(pgnText){
   //   PGN's start position with no way back. Snapshot first, restore on
   //   ANY failure below.
   // round-99: assigned here, declared above the try (see C5 note).
-  _prevImport={
-    gameState:gameState,moveRecords:moveRecords,stateHistory:stateHistory,
-    reviewBaseState:(typeof reviewBaseState!=='undefined'?reviewBaseState:null),
-    lastMove:(typeof lastMove!=='undefined'?lastMove:null),
-    gameOver:(typeof gameOver!=='undefined'?gameOver:null),
-    _gameOverStatusKey:(typeof _gameOverStatusKey!=='undefined'?_gameOverStatusKey:null),
-    _setupFEN:(typeof _setupFEN!=='undefined'?_setupFEN:null),
-    _importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined'?_importedStartMoveNum:1),
-    // v1.2.4 round-95 (C2): snapshot EVERY field the import mutates before
-    //   replay. _resetGameUIState() wipes per-game caches centrally, so a
-    //   rollback that restores only some fields leaves a hybrid game.
-    reviewMode:(typeof reviewMode!=='undefined'?reviewMode:false),
-    setupMode:(typeof setupMode!=='undefined'?setupMode:false),
-    showNewGameDialog:(typeof showNewGameDialog!=='undefined'?showNewGameDialog:false),
-    selectedSquare:(typeof selectedSquare!=='undefined'?selectedSquare:null),
-    legalMvs:(typeof legalMvs!=='undefined'?legalMvs:[]),
-    legalSet:(typeof legalSet!=='undefined'?legalSet:null),
-    pendingPromotion:(typeof pendingPromotion!=='undefined'?pendingPromotion:null),
-    _aiBarInfo:(typeof _aiBarInfo!=='undefined'?_aiBarInfo:''),
-    _hintBarInfo:(typeof _hintBarInfo!=='undefined'?_hintBarInfo:''),
-    hintText:(typeof hintText!=='undefined'?hintText:''),
-    isHintLoading:(typeof isHintLoading!=='undefined'?isHintLoading:false),
-    setupHistory:(typeof setupHistory!=='undefined'?setupHistory:[]),
-    setupErrors:(typeof setupErrors!=='undefined'?setupErrors:[]),
-    _ecoEnabled:(typeof _ecoEnabled!=='undefined'?_ecoEnabled:false),
-    _cachedStatus:(typeof _cachedStatus!=='undefined'?_cachedStatus:null),
-    _cachedStatusKey:(typeof _cachedStatusKey!=='undefined'?_cachedStatusKey:''),
-    gameOverSoundPlayed:(typeof gameOverSoundPlayed!=='undefined'?gameOverSoundPlayed:false),
-    playerWhite:(typeof playerWhite!=='undefined'?playerWhite:undefined),
-    playerBlack:(typeof playerBlack!=='undefined'?playerBlack:undefined),
-    _humanPlayerName:(typeof _humanPlayerName!=='undefined'?_humanPlayerName:undefined)
-  };
+  // v1.2.4 round-100 (T-32/T-27): the snapshot is generated from the
+  //   ONE rollback manifest (_IMPORT_ROLLBACK_FIELDS) — the same manifest
+  //   drives the restore below, so a field can no longer be snapshotted
+  //   without being restored. The per-field getter is wrapped in try/catch:
+  //   a name that is not declared in this scope (per-file source-module
+  //   analysis) falls back to the manifest's default instead of aborting
+  //   the whole import.
+  _prevImport={};
+  for(const _rf of _IMPORT_ROLLBACK_FIELDS){
+    let _rv=_rf[1];
+    try{_rv=_rf[2]();}catch(e){_rv=_rf[1];}
+    _prevImport[_rf[0]]=_rv;
+  }
   gameState=startState;_resetGameUIState();gameOverSoundPlayed=false;
   // v1.1.1 Phase 61: Set PGN-import-specific values (after reset).
   if(_importedSetupFEN!==null&&typeof _setupFEN!=='undefined'){
@@ -1306,6 +1499,9 @@ function importPGN(pgnText){
   hintText='';isHintLoading=false;
   setupHistory=[];setupErrors=[];
   _ecoEnabled=false;
+  // v1.2.4 round-100 (T-26): publish through the owner's setter — see the
+  //   FEN-import path above.
+  if(typeof setEcoEnabled==='function')setEcoEnabled(false);
   reviewBaseState=cloneS(gameState);
 
   // v1.0.4 Rev24: Extract player names from PGN headers — used by _buildPGNString
@@ -1948,48 +2144,35 @@ function importPGN(pgnText){
     // v1.2.4 round-94 (P1-36): roll back EVERY piece of state the import
     //   touched before replay, then re-render. The user sees the original
     //   game, not a half-imported one.
+    // v1.2.4 round-100 (T-05/T-27/T-32): the restore is now generated from
+    //   the SAME manifest that produced the snapshot.
+    //   v1.2.4 round-95 (C2 / CodeRabbit Major): CLEAR FIRST, RESTORE SECOND.
+    //   round-94 restored the snapshot and THEN called _resetGameUIState(),
+    //   which wipes _setupFEN / lastMove / reviewBaseState / the imported
+    //   start-move number. For a game that began from a custom FEN the
+    //   failed import therefore destroyed the [SetUp]/[FEN] anchor and the
+    //   exported PGN could no longer be replayed.
+    let _rollbackOk=true;
     try{
       if(_prevImport){
-      // v1.2.4 round-95 (C2 / CodeRabbit Major): CLEAR FIRST, RESTORE SECOND.
-      //   round-94 restored the snapshot and THEN called _resetGameUIState(),
-      //   which wipes _setupFEN / lastMove / reviewBaseState / the imported
-      //   start-move number. For a game that began from a custom FEN the
-      //   failed import therefore destroyed the [SetUp]/[FEN] anchor and the
-      //   exported PGN could no longer be replayed.
       if(typeof _resetGameUIState==='function')_resetGameUIState();
-      gameState=_prevImport.gameState;
-      moveRecords=_prevImport.moveRecords;
-      stateHistory=_prevImport.stateHistory;
-      if(typeof reviewBaseState!=='undefined')reviewBaseState=_prevImport.reviewBaseState;
-      if(typeof lastMove!=='undefined')lastMove=_prevImport.lastMove;
-      if(typeof gameOver!=='undefined')gameOver=_prevImport.gameOver;
-      if(typeof _gameOverStatusKey!=='undefined')_gameOverStatusKey=_prevImport._gameOverStatusKey;
-      if(typeof _setSetupFEN==='function')_setSetupFEN(_prevImport._setupFEN);
-      if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=_prevImport._importedStartMoveNum;
-      if(typeof reviewMode!=='undefined')reviewMode=_prevImport.reviewMode;
-      if(typeof setupMode!=='undefined')setupMode=_prevImport.setupMode;
-      if(typeof showNewGameDialog!=='undefined')showNewGameDialog=_prevImport.showNewGameDialog;
-      if(typeof selectedSquare!=='undefined')selectedSquare=_prevImport.selectedSquare;
-      if(typeof legalMvs!=='undefined')legalMvs=_prevImport.legalMvs;
-      if(typeof legalSet!=='undefined')legalSet=_prevImport.legalSet;
-      if(typeof pendingPromotion!=='undefined')pendingPromotion=_prevImport.pendingPromotion;
-      if(typeof _aiBarInfo!=='undefined')_aiBarInfo=_prevImport._aiBarInfo;
-      if(typeof _hintBarInfo!=='undefined')_hintBarInfo=_prevImport._hintBarInfo;
-      if(typeof hintText!=='undefined')hintText=_prevImport.hintText;
-      if(typeof isHintLoading!=='undefined')isHintLoading=_prevImport.isHintLoading;
-      if(typeof setupHistory!=='undefined')setupHistory=_prevImport.setupHistory;
-      if(typeof setupErrors!=='undefined')setupErrors=_prevImport.setupErrors;
-      if(typeof _ecoEnabled!=='undefined')_ecoEnabled=_prevImport._ecoEnabled;
-      if(typeof _cachedStatus!=='undefined')_cachedStatus=_prevImport._cachedStatus;
-      if(typeof _cachedStatusKey!=='undefined')_cachedStatusKey=_prevImport._cachedStatusKey;
-      if(typeof gameOverSoundPlayed!=='undefined')gameOverSoundPlayed=_prevImport.gameOverSoundPlayed;
-      if(typeof playerWhite!=='undefined')playerWhite=_prevImport.playerWhite;
-      if(typeof playerBlack!=='undefined')playerBlack=_prevImport.playerBlack;
-      if(typeof _humanPlayerName!=='undefined')_humanPlayerName=_prevImport._humanPlayerName;
+      for(const _rf of _IMPORT_ROLLBACK_FIELDS){
+        try{_rf[3](_prevImport[_rf[0]]);}
+        catch(e){_rollbackOk=false;console.warn('[Tablebase] rollback field "'+_rf[0]+'" failed:',e?.message?e.message:e);}
+      }
       if(typeof render==='function')render();
       }
-    }catch(error){console.warn('[Tablebase] import rollback failed:',error?.message?error.message:error);}
-    showToast(T('pgn_import_failed_restored'),3000);
+    }catch(error){
+      _rollbackOk=false;
+      console.warn('[Tablebase] import rollback failed:',error?.message?error.message:error);
+    }
+    // v1.2.4 round-100 (T-05): the toast must describe what ACTUALLY
+    //   happened. The old code showed "已恢复原对局 / previous game restored"
+    //   UNCONDITIONALLY — even when the rollback itself threw, i.e. when the
+    //   user's game was left in a hybrid state and nothing was restored.
+    //   The "restored" message belongs to the success branch; a failed
+    //   rollback gets its own bilingual message.
+    showToast(T(_rollbackOk?'pgn_import_failed_restored':'pgn_import_failed_not_restored'),3000);
     return false;              // v1.2.4 round-94 (P1-39): explicit failure
   }
 }

@@ -647,6 +647,15 @@ const _i18n={
 'stats_html_export_failed':{zh:'HTML 导出失败',en:'HTML export failed'},
 'export_write_failed':{zh:'导出文件写入失败',en:'Export file could not be written'},
 'pgn_import_failed_restored':{zh:'导入失败，已恢复原对局',en:'Import failed; previous game restored'},
+// v1.2.4 round-100 (T-05): shown when the rollback itself FAILED — the
+//   previous game could NOT be restored. Distinct from the message above so
+//   the user is never told "restored" while looking at a hybrid board.
+'pgn_import_failed_not_restored':{zh:'导入失败，且未能恢复原对局',en:'Import failed; the previous game could NOT be restored'},
+// v1.2.4 round-100 (T-29): the engine "go" ack watchdog. The ack can be
+//   skipped by the Java side (compensateRacedStop abandons a queued go),
+//   so the request is treated as CANCELLED after the bounded timeout.
+'engine_go_ack_retry':{zh:'引擎未响应，正在重试…',en:'Engine did not respond; retrying…'},
+'engine_go_ack_cancelled':{zh:'引擎未响应，本次请求已取消',en:'Engine did not respond; the request was cancelled'},
 'stats_pgn_handoff_title':{zh:'🗃️ 导入内容未送达',en:'🗃️ Import not delivered'},
 'stats_pgn_handoff_msg':{zh:'统计页的 PGN 尚未送达主界面，是否重试？',en:'The PGN from the stats page did not reach the game. Retry?'},
 'bridge_unavailable_title':{zh:'⚠️ 引擎接口不可用',en:'⚠️ Engine bridge unavailable'},
@@ -667,6 +676,13 @@ const _i18n={
 'btn_continue':{zh:'继续',en:'Continue'},
 'btn_cancel':{zh:'取消',en:'Cancel'},
 'import_failed_title':{zh:'设置导入失败',en:'Settings import failed'},
+// v1.2.4 round-100 (T-50 / T-52): bilingual notice for a REFUSED second
+//   export. The SAF export slot is keyed by a FIXED request code, so a
+//   second export of the same kind could overwrite the first one's pending
+//   content and the first file received the second export's data. The
+//   second launch is now rejected; this notice tells the user why.
+'export_already_in_progress':{zh:'导出正在进行中，请先完成当前导出',en:'An export is already in progress; finish it first'},
+'stats_export_in_progress':{zh:'导出正在进行中，请先完成当前导出',en:'An export is already in progress; finish it first'},
 };
 // Auto-detect language on startup
 (function(){
@@ -1477,7 +1493,11 @@ function animateMove(from,to,pieceSym,pieceType,isCapture,isCheck,pieceColor){
   for(let i=0;i<oldAnims.length;i++)oldAnims[i].remove();
 
   const cs=CELL;
-  const _flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
+  // v1.2.4 round-100 (T-42): the 'typeof boardFlipped' guard was a
+  //   copy-paste residue — boardFlipped is declared in THIS file
+  //   (game-logic.js:48), so the guard could never be false. Direct
+  //   comparison (behaviour-equivalent).
+  const _flip=(playerColor==='black')!==boardFlipped;
   const _fc=_flip?7-from.col:from.col, _fr=_flip?7-from.row:from.row;
   const _tc=_flip?7-to.col:to.col,    _tr=_flip?7-to.row:to.row;
   const dx=(_tc-_fc)*cs, dy=(_tr-_fr)*cs;
@@ -1630,7 +1650,9 @@ function _reattachActiveAnimations(){
   const bwrap=_cachedBwrap||(_cachedBwrap=document.querySelector('.bwrap'));
   if(!bwrap||!bwrap.parentNode){_cachedBwrap=null;return;}
   const cs=CELL;
-  const _flip=(playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
+  // v1.2.4 round-100 (T-42): same-file residue — boardFlipped is
+  //   declared in THIS file (game-logic.js:48); direct comparison.
+  const _flip=(playerColor==='black')!==boardFlipped;
   for(const a of _activeAnimEls){
     // v1.0.8 PHASE 28 (bug fix): _fc/_fr must be computed OUTSIDE the if-block
     //   (they were const-scoped inside, causing ReferenceError in the snap-to-dest
@@ -3283,7 +3305,12 @@ syncHash(s);
 
 function _requestStockfishMove(){
 // Try ECO book move first for instant opening play (only if player enabled it)
-if(useBookMoves){
+// v1.2.4 round-100 (T-26): the gate is the SINGLE source of truth
+//   (ui.js isEcoBookAllowed()) — the player's opt-in AND the per-game ECO
+//   gate. Reading only `useBookMoves` here is exactly what let the AI
+//   play a standard opening continuation after a FEN import or a
+//   setup-mode commit (_ecoEnabled=false in those paths).
+if((typeof isEcoBookAllowed==='function')?isEcoBookAllowed():useBookMoves){
 try{
 const bookMove=queryECOBookMove(gameState);
 // round-97 (BUG-01): an invalid book move must NOT short-circuit the engine.
@@ -3316,6 +3343,11 @@ const fen=(typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(gene
 //   execution. Captured once, before any dispatch below, so every bridge
 //   call from THIS dispatch names the same request doAIMove armed.
 const _goRequestId=_aiMoveRequestId;
+// v1.2.4 round-100 (T-29): arm the bounded ack watchdog for this dispatch.
+//   Java may skip the onEngineGoStarted ack (compensateRacedStop abandons
+//   a queued go) — the watchdog then treats the request as cancelled
+//   instead of letting the AI hang for the full 360s safety timer.
+_armGoAckWatchdog(_goRequestId);
 // v1.0.4 LATEST: if the game is timed, use engineGoTimed() so Stockfish 19
 // manages its own time allocation via UCI wtime/btime/winc/binc parameters.
 // This is the correct way to play timed games — the engine will think longer
@@ -3454,7 +3486,72 @@ let _currentAiRequestId=0;
 //   ack is ignored and its late bestmove fails the guard.
 function _invalidateAiRequest(reason){
   _aiMoveRequestId++;
+  // v1.2.4 round-100 (T-29): the request is void — the ack watchdog for it
+  //   must not fire any more.
+  _clearGoAckWatchdog();
   console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
+}
+// ============================================================================
+// ENGINE "GO" ACK WATCHDOG (v1.2.4 round-100, T-29)
+// ============================================================================
+// Java's engineGoInternal / engineGoTimed post onEngineGoStarted(<id>) after
+// the previous search has been stopped and drained and immediately BEFORE
+// the new "position+go" is sent. JS re-syncs _currentAiRequestId ONLY from
+// that ack — it is the moment the request identity becomes "the search is
+// really running".
+// If the ack never arrives, the identity is never re-synced and the engine's
+// bestmove is discarded by onBestMove's identity guard: the AI then waits for
+// the FULL 360s safety timer, and isAIThinking stays true — which blocks
+// the engine heartbeat's restart path (ui.js), so the app looks dead.
+// The ack can be skipped: StockfishNative.compensateRacedStop() abandons a
+// queued go when a stop raced ahead of it and returns WITHOUT posting the
+// ack.
+//
+// The watchdog is BOUNDED:
+//   - exactly one timer per dispatch (_GO_ACK_TIMEOUT_MS);
+//   - at most _GO_ACK_MAX_RETRIES auto-retries;
+//   - the retry counter is reset ONLY by onEngineGoStarted() (the ack — the
+//     only event that proves the request really started) and by a fresh
+//     dispatch round. The watchdog itself never resets it.
+const _GO_ACK_TIMEOUT_MS=30000;
+const _GO_ACK_MAX_RETRIES=2;
+let _goAckTimerId=null;
+let _goAckRetryCount=0;
+let _goAckRequestId=0;
+function _clearGoAckWatchdog(){
+  if(_goAckTimerId){clearTimeout(_goAckTimerId);_goAckTimerId=null;}
+  _goAckRequestId=0;
+}
+function _armGoAckWatchdog(requestId){
+  _clearGoAckWatchdog();
+  _goAckRequestId=requestId;
+  _goAckTimerId=setTimeout(function(){
+    _goAckTimerId=null;
+    const _rid=_goAckRequestId;
+    _goAckRequestId=0;
+    // A newer request superseded this one — its own watchdog is armed.
+    if(_rid!==_aiMoveRequestId)return;
+    if(_goAckRetryCount>=_GO_ACK_MAX_RETRIES){
+      // Bounded: give up. The request is treated as CANCELLED — the
+      // thinking state is cleared (so the heartbeat is no longer blinded)
+      // and the user is told, so a retry stays possible.
+      console.error('[AI] engine go ack never arrived (request '+_rid+') — giving up after '+_goAckRetryCount+' retries');
+      _goAckRetryCount=0;
+      isAIThinking=false;_aiBarInfo='';
+      showToast(T('engine_go_ack_cancelled'));
+      render();
+      return;
+    }
+    _goAckRetryCount++;
+    console.warn('[AI] engine go ack timeout (request '+_rid+') — the request is treated as cancelled; retrying ('+_goAckRetryCount+'/'+_GO_ACK_MAX_RETRIES+')');
+    // The request is treated as CANCELLED: clear the thinking state (a
+    // request that will never produce a bestmove must not keep the
+    // heartbeat blinded) and re-dispatch the move.
+    isAIThinking=false;_aiBarInfo='';
+    _aiRetryCount=0;   // the ack watchdog owns the retry budget from here
+    showToast(T('engine_go_ack_retry'));
+    doAIMove();
+  },_GO_ACK_TIMEOUT_MS);
 }
 // v1.2.4 round-85 (PR #64 Major) + round-85 review-2 (PR #64 Major): ack
 //   from Java (StockfishNative engineGoInternal/engineGoTimed) posted after
@@ -3468,6 +3565,11 @@ function _invalidateAiRequest(reason){
 function onEngineGoStarted(requestId){
   if(requestId===_aiMoveRequestId){
     _currentAiRequestId=requestId;
+    // v1.2.4 round-100 (T-29): the ack arrived — the request really
+    //   started, so the watchdog is no longer needed and the retry budget
+    //   is restored. The ack is the ONLY event that resets the counter.
+    _clearGoAckWatchdog();
+    _goAckRetryCount=0;
   }
 }
 function doAIMove(){
@@ -3711,6 +3813,56 @@ function _isStandardStartBoard(s){
   for(let r=2;r<=5;r++)for(let c=0;c<8;c++)if(b[r][c])return false;
   return s.currentTurn==='white';
 }
+// v1.2.4 round-100 (T-26): verify that the live position really is
+//   REACHABLE from the canonical standard initial position by following
+//   moveHistory.
+//   The ECO index is keyed ONLY by move coordinates, so a history that did
+//   NOT start from the standard array (a FEN import, a setup-mode commit, a
+//   Chess960 game) could be matched against a STANDARD opening line — the
+//   AI then played a continuation that does not fit the position. The old
+//   guard (_isStandardStartBoard) was consulted ONLY for the EMPTY history;
+//   from the second ply on, the lookup trusted the coordinates alone.
+//   This check replays moveHistory from initState() (the canonical
+//   standard array) and compares the resulting board + side to move with
+//   the live position. Anything that does not match (FEN import, setup
+//   commit, Chess960 game, an out-of-range step) is rejected, so the ECO
+//   book is only ever applied to a line the standard array really
+//   produced. The per-square comparison is COLOR+TYPE (the round-98 C-01
+//   discipline), so a wrong piece type is caught as well.
+//   round-97 (BUG-01) and round-98 C-01 are preserved: this function only
+//   ADDS a precondition — the illegal-book-move fall-through to the
+//   engine (_bookMoveIsLegal at the call site) and the per-cell type+color
+//   check (_isStandardStartBoard, used for the empty-history case) are
+//   unchanged.
+function _isReachableFromStandardStart(s){
+  const hist=(s&&s.moveHistory)?s.moveHistory:[];
+  if(hist.length===0)return _isStandardStartBoard(s);
+  let st=null;
+  try{st=initState();}catch(e){return false;}
+  for(let i=0;i<hist.length;i++){
+    const h=hist[i];
+    if(!h||!h.from||!h.to)return false;
+    if(!inB(h.from.row,h.from.col)||!inB(h.to.row,h.to.col))return false;
+    const p=st.board[h.from.row]?st.board[h.from.row][h.from.col]:null;
+    if(!p)return false;
+    let ns=null;
+    try{ns=makeMv(st,{from:h.from,to:h.to,piece:p,promotion:h.promotion||null});}catch(e){return false;}
+    if(!ns||!ns.board)return false;
+    st=ns;
+  }
+  const a=st.board,b=s.board;
+  if(!a||!b||a.length!==8||b.length!==8)return false;
+  for(let r=0;r<8;r++){
+    if(!a[r]||!b[r]||a[r].length!==8||b[r].length!==8)return false;
+    for(let c=0;c<8;c++){
+      const x=a[r][c],y=b[r][c];
+      const xs=x?(x.color+'/'+x.type):'';
+      const ys=y?(y.color+'/'+y.type):'';
+      if(xs!==ys)return false;
+    }
+  }
+  return st.currentTurn===s.currentTurn;
+}
 // round-97 (BUG-01): final safety net at the CALL site. If a book move is
 //   somehow invalid for the live board, FALL THROUGH to the engine instead of
 //   returning after a rejected executeMove() (the AI-stuck symptom).
@@ -3732,8 +3884,16 @@ function _bookMoveIsLegal(s,mv){
 }
 function queryECOBookMove(s) {
   if(!s||!s.board)return null;
-  const _hist0=s.moveHistory||[];
-  if(_hist0.length===0&&!_isStandardStartBoard(s))return null;
+  // v1.2.4 round-100 (T-26): the standard-start guard now runs at EVERY
+  //   ply, not only for the empty-history case. The old code checked
+  //   _isStandardStartBoard only when moveHistory was EMPTY; from the
+  //   second ply on the ECO lookup trusted the move coordinates alone, so
+  //   a position the standard array never produced (FEN import, setup
+  //   commit, Chess960) could be matched against a standard opening
+  //   line. _isReachableFromStandardStart() replays the history from the
+  //   canonical initial position and compares the result with the live
+  //   position, so the book is only applied to a genuinely standard line.
+  if(!_isReachableFromStandardStart(s))return null;
   _ensureEcoParsed();
   const hist = s.moveHistory || [];
   if (hist.length >= 10) return null;

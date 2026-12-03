@@ -215,9 +215,24 @@ released under CC0 1.0 Universal (public domain dedication).
 The endgame tablebase probe feature queries the public Lichess
 tablebase API (https://tablebase.lichess.ovh) over HTTPS with
 certificate pinning (TlsSecurityHelper). This is the app's ONLY network
-access, and only on explicit user request; it sends the queried board
-position (FEN) to the service. It is an online service, not a bundled
-component; see PRIVACY.md for the data-flow disclosure.
+access; it sends the queried board position (FEN) to the service. It is an
+online service, not a bundled component; see PRIVACY.md for the data-flow
+disclosure.
+
+  - Trigger paths (TWO, since v1.2.4 round-85): (a) the explicit tablebase
+    query button, sent only on user request; (b) an automatic probe before
+    an AI move when the AI difficulty level is 7 AND the position has 7 or
+    fewer pieces AND the position is not already in the local tablebase
+    cache (a cache hit makes no request).
+  - round-100 (2026-12-03) accuracy correction: this paragraph previously
+    read "only on explicit user request", which described only trigger (a)
+    and had been stale since round-85 added the automatic AI-level-7 probe.
+    The sentence above is the corrected wording; no other statement in this
+    file was changed, and no historical entry was rewritten.
+  - Only chess position data (FEN) is sent: the piece placement, the side to
+    move, the castling rights, the en-passant square and the two move
+    counters (half-move clock and full-move number). No personal data, no
+    account, no identifiers, no game metadata.
 
   - Service: https://lichess.org (tablebase API documentation:
     https://lichess.org/api#tag/Tablebase)
@@ -232,3 +247,37 @@ Full license texts
   - LICENSES/README.md — index of all license/notice files in this tree
   - NOTICE-DroidFish — detailed DroidFish derivation mapping
   - NOTICE-gradle    — Gradle notice
+
+
+Round-100 note (2026-12-03) — documentation accuracy, append-only
+-------------------------------------------------------------
+
+- §7 (Lichess tablebase API) was corrected in place: it previously said the
+  probe runs "only on explicit user request", which described only trigger
+  (a) and had been stale since v1.2.4 round-85 added the automatic
+  AI-level-7 probe (trigger (b)). The corrected paragraph lists both
+  trigger paths and the exact FEN fields that leave the device. No other
+  statement in this file was touched; the per-file license classification in
+  §1 is UNCHANGED (AGPL v3 = 7 Java files, GPL v3 = 13 Java files, plus the
+  GPL v3 JS modules, `stats.html`, `index.html.tpl` and `engine_jni.cpp`).
+- No third-party component was added, removed or upgraded in round-100, so
+  §2 (Stockfish 19, 100,695,968 B, SHA-256 `ffd8fc20…1daf8`), §3 (DroidFish),
+  §4 (libc++_shared.so / NDK 27.2.12479018), §5 (Gradle) and §6 (ECO data)
+  are unchanged.
+- `LICENSE&NOTICE.zip` was NOT modified and is NOT re-shipped in this round:
+  the maintainer-updated archive (56,536 B, SHA-256 `6deebe3a…`) always
+  takes precedence over any automated rebuild.
+- The round-99 `chess.html` line count in the per-directory ledgers was
+  corrected in round-100 from "25804 LF" to **25803 LF** (the builder printed
+  `count('\n') + 1`, one too high for a file that ends with a newline; the
+  true LF count is what `wc -l` reports). The builder itself was fixed in the
+  same round, so the printed number now equals the LF count again. No
+  bundle SHA was rewritten: every historical SHA remains in the ledgers.
+- The round-100 bundle (`chess.html`) was rebuilt. Its authoritative
+  identity (LF count / byte size / SHA-256) is recorded in the per-directory
+  license ledgers and pinned in `verifier/v11|source_archive.py` and
+  `verifier/v13/source_archive.py` (`BUNDLE_SHA256`); this note deliberately
+  does not duplicate the value, because the bundle is rebuilt again whenever
+  a `chess.src/*` module changes. The round-99 pin
+  `e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0`
+  (1586950 B / 25803 LF) is retained as history in those ledgers.

@@ -1,6 +1,55 @@
-> **交付轮次**：round-88 / round-89 未改变本文件描述的隐私与数据口径；变更清单见 `PATCH-NOTES.md` 顶部。
+> **交付轮次**：round-100 未改变本文件描述的隐私与数据口径（未新增网络出口、权限或数据收集；未新增任何涉及数据外发的 Toast / 弹窗）；详见下方 round-100 段）；变更清单见 `PATCH-NOTES.md` 顶部。
 
 # Privacy Policy — Regalia
+
+## v1.2.4 round-100 changes (2026-12-03)
+
+**No new permissions, no new network endpoints, no new data collection.**
+**No new toast, dialog or prompt carries data off the device.**
+
+round-100 is a same-version refinement on top of v1.2.4 (versionCode 10204 /
+versionName "1.2.4" unchanged). It changes the following; the three network
+disclosures below are re-stated here so that they stay in step with the code.
+
+- **The tablebase probe still has exactly TWO trigger paths**, unchanged:
+  (a) the explicit tablebase query button — sent only on user request; and
+  (b) the automatic probe before an AI move — only when the AI difficulty
+  level is 7 AND the position has 7 or fewer pieces AND the position is not
+  already in the local tablebase cache. A cache hit makes no request.
+  (The third egress, an external hyperlink tapped in the app, is handed to
+  the system browser via `Intent.ACTION_VIEW`; Regalia itself makes no
+  request for it.) See "Network Access" below.
+- **What the tablebase request carries is unchanged**: the board position as
+  a FEN string — the piece placement, the side to move, the castling rights,
+  the en-passant square **and the two move counters** (the half-move clock
+  since the last capture or pawn move, and the full-move number). Those
+  counters are part of the position description the API needs; they reveal
+  nothing about the player. No personal data, no account, no identifiers and
+  no game metadata are sent.
+- **Certificate pinning is unchanged**: `network_security_config.xml` is
+  byte-identical to the round-99 file. The platform pin-set is honoured by
+  Android from API 24 (Android 7.0) and the pins expire on 2028-12-31; on
+  API 23 the device's own trusted CA store decides (and
+  `usesCleartextTraffic="false"` blocks cleartext traffic entirely). The
+  tablebase domain is additionally pinned to the Let's Encrypt E7 / ISRG
+  X1 / X2 SPKI hashes.
+- **The manifest is byte-identical** to the round-99 file: the same eight
+  permissions (INTERNET, WAKE_LOCK, VIBRATE, WRITE_EXTERNAL_STORAGE with
+  maxSdkVersion 28, READ_EXTERNAL_STORAGE with maxSdkVersion 32,
+  FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE,
+  POST_NOTIFICATIONS). No permission was added, removed or changed.
+- **Three new user-visible status messages, none of which transmits
+  anything**: "Engine did not respond; retrying…" and "Engine did not
+  respond; the request was cancelled" (the bounded engine-go acknowledgement
+  watchdog), and "Import failed; the previous game could NOT be restored"
+  (a PGN import whose rollback itself failed — it replaces the previous
+  unconditional "previous game restored" message, which could announce a
+  restore that had not happened). All three are local strings rendered by the
+  on-device UI.
+- **No changed code path reaches the network**: the round-100 work touches
+  the engine re-initialisation retry, the PGN import / rollback, the SAF
+  export slot handling and the engine go-ack watchdog — all of them operate
+  on on-device state only.
 
 ## v1.2.4 round-86 changes (2026.11.30)
 

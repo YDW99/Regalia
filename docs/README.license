@@ -1,0 +1,25 @@
+License classification for this directory (docs/)
+=================================================
+
+All files in this directory are original Regalia project work, licensed under
+AGPL v3 (see the root LICENSE file for the full text):
+
+  - kimi-code-reviewer-setup.md          deployment / compliance guide
+  - kimi-code-reviewer-app.env.example   self-hosted App environment template
+  - kimi-code-reviewer-app-manifest.json self-hosted App manifest
+  - round96-ROB-01-design-review.md      round-96 design review record
+  - round96-W5-r67-bench.md              round-96 benchmark record
+  - round98-sonarcloud-triage.md         round-98 SonarCloud triage ledger
+
+No third-party source, no generated artefact and no binary is stored here.
+The Kimi Code Reviewer action itself is consumed from upstream at a pinned
+commit and is NOT redistributed in this repository; only Regalia-authored
+configuration and documentation about it live here.
+
+AI-GEN: AI assisted
+These files were AI-assisted and have been reviewed for AGPL v3 compliance.
+
+(v1.2.4 round-100: created — this directory previously had no license record.
+Registering it required a v11/v13 allowed_exact RANGE REGISTRATION entry,
+which is a scope registration only: the 27 / 38 check counts are unchanged
+and no security assertion was relaxed.)

@@ -155,8 +155,8 @@ public class PgnCacheManager {
      * 净化缓存名称：剥离路径分隔符、控制字符，限制长度。
      * @return 净化后的名称，或 null（输入无效）
      *
-     * round-99 (Sonar S8491): two consecutive /** ... */ blocks left the
-     *   first dangling; they are now ONE Javadoc block.
+     * round-99 (Sonar S8491): two consecutive Javadoc comment blocks left the
+     *   first one dangling; they are now ONE block.
      *
      * round-97 (SIM-04): this is the DEFENCE-IN-DEPTH layer only. ui.js
      *   _pgnCacheSaveCurrent() already REJECTS `/ \ : * ? " < > |`, control
@@ -415,7 +415,15 @@ public class PgnCacheManager {
             //   attempted, so a FAILED delete lost the access time of a
             //   surviving entry: the LRU order then treated it as never
             //   accessed and evicted it first.
-            if (anyDeleted || !file.exists()) _clearAccess(safe);
+            // v1.2.4 round-100 (T-31, CodeRabbit 12-03): the round-87 comment
+            //   described a guarantee the code did NOT provide. `anyDeleted` is
+            //   also true when only the .tags.json sidecar was removed, so a
+            //   FAILED PGN delete plus a SUCCESSFUL tags delete cleared the
+            //   access record of a still-present game; eviction then fell back to
+            //   lastModified(), which only advances on save, and a game still in
+            //   use could be evicted ahead of genuinely stale entries.
+            //   The condition now depends on the PGN file alone.
+            if (!file.exists()) _clearAccess(safe);
             return anyDeleted;
         } catch (Throwable e) {
             Log.w(TAG, "delete failed for name=" + safe, e); // mobsf-ignore: android_logging

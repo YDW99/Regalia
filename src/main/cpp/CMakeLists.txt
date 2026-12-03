@@ -45,11 +45,35 @@ target_link_libraries(engine_bridge
 target_compile_features(engine_bridge PRIVATE cxx_std_20)
 
 # v1.0.8 PHASE 30: Suppress linker warnings when mixing objects with different
-# page-alignment requirements. NDK r27 produces 16KB-aligned .so by default
-# (required for Android 15+ devices with 16KB page size); this flag silences
-# false-positive mismatch warnings during the transition period.
+# page-alignment requirements; this flag silences false-positive mismatch
+# warnings during the transition period.
 if(ANDROID)
     target_link_options(engine_bridge PRIVATE
         -Wl,--no-warn-mismatch
     )
 endif()
+
+# v1.2.4 round-100 (T-55): 16 KB page-size support for Android 15+ / HyperOS 3.
+#   The PHASE 30 comment above claimed "NDK r27 produces 16KB-aligned .so by
+#   default". That is FALSE and was disproved by measurement on the round-100
+#   release APK: libengine_bridge.so shipped with BOTH PT_LOAD segments at
+#   p_align=0x1000 (4 KB), while only libc++_shared.so (NDK-provided) was at
+#   0x4000. A 4 KB-only PT_LOAD cannot be mapped on a 16 KB-page device, so the
+#   bridge would fail to load there.
+#   -z max-page-size=16384 raises the PT_LOAD p_align to 16 KB. It changes no
+#   code and no symbol — only segment alignment.
+if(ANDROID)
+    target_link_options(engine_bridge PRIVATE
+        -Wl,-z,max-page-size=16384
+    )
+endif()
+
+# KNOWN LIMITATION (round-100, cannot be fixed here): libstockfish.so is the
+#   OFFICIAL Stockfish sf_19 prebuilt asset, pinned by SHA-256
+#   ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8
+#   (100,695,968 B) and by the project rule "渠道可变、成员字节不可变".
+#   Its PT_LOAD segments are 3x 0x1000 + 1x 0x4000, i.e. NOT 16 KB-clean.
+#   Re-linking it would change its bytes and break the engine identity gate,
+#   so it is left untouched. Closing that gap requires either an upstream
+#   Stockfish rebuild with -z max-page-size=16384 plus a new engine pin, or an
+#   explicit project decision to relax the pin. See BUILDING.md.

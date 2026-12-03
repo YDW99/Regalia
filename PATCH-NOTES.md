@@ -896,7 +896,7 @@ ROB-05（统计页阈值 UTF-16 估算，D 档）继续不动（仍与“JS 改�
   Sonar UI 的 False Positive / Won't Fix 标注（不代持 `SONAR_TOKEN`、不写远端）、
   拆分 `StockfishNative.java`、APK 重签、PR#68 冲突与 0.0% Coverage。
 - **bundle 全链**：`chess.src/tablebase.js` + `stats.html` 改动 → `build-chess.py` **两次
-  重建逐字节一致** → `chess.html` 25804 LF / 1586950 B / SHA-256 `e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0`
+  重建逐字节一致** → `chess.html` 25803 LF / 1586950 B / SHA-256 `e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0`
   → v11/v13 `BUNDLE_SHA256` **同批前进** → 9 份台账 append-only 追加。
 - **交付形态**：一个「补丁包」（全量改动，按仓库目录结构）＋ 一个独立的
   `upload.zip`（上传通道成员）＋ 一份**必须先直推**清单（`.github/` 与

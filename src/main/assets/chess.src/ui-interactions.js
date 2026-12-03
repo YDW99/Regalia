@@ -579,7 +579,16 @@ if(gameState.currentTurn===playerColor)break;
 if(typeof _invalidateCachesForUndoneMoves==='function'){
   _invalidateCachesForUndoneMoves(moveRecords.length);
 }else{
-  // Inline fallback (in case the function isn't defined yet — defensive)
+  // Inline fallback (in case the function isn't defined yet — defensive).
+  // v1.2.4 round-100 (T-39): this copy had DRIFTED from the authoritative
+  //   implementation (ui.js _invalidateCachesForUndoneMoves): it did not
+  //   skip the '_initial' sentinel of _visualAnnotationsCache (the
+  //   sentinel describes the STARTING position, which does not change on
+  //   undo — the authoritative version always keeps it) and it did not
+  //   recompute reviewCritical (the critical-move markers of the undone
+  //   moves stayed in the list, so review mode showed misaligned
+  //   markers). The fallback now performs EXACTLY the same four steps as
+  //   the authoritative implementation, so the two can no longer diverge.
   try{
     if(_reviewEvalCache !== undefined&&_reviewEvalCache){
       const _keysToDelete=[];
@@ -595,6 +604,7 @@ if(typeof _invalidateCachesForUndoneMoves==='function'){
     if(typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache){
       const _vaKeysToDelete=[];
       for(const k of _visualAnnotationsCache.keys()){
+        if(k==='_initial')continue;   // the starting position never changes
         if(typeof k==='number'&&k>=moveRecords.length)_vaKeysToDelete.push(k);
       }
       for(const k of _vaKeysToDelete)_visualAnnotationsCache.delete(k);
@@ -603,6 +613,13 @@ if(typeof _invalidateCachesForUndoneMoves==='function'){
   try{
     if(typeof _cachedOriginalPGN!=='undefined')_cachedOriginalPGN=null;
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  // v1.2.4 round-100 (T-39): the missing fourth step — recompute the
+  //   critical-move markers from the shortened moveRecords.
+  try{
+    if(typeof _findCriticalMoves==='function'){
+      reviewCritical=_findCriticalMoves();
+    }
+  }catch(e){console.warn('undoMove: reviewCritical recompute failed',e);}
 }
 // After undo, select the piece at the player's original (from) position.
 // This is the position the piece was at BEFORE the player moved it, so the user
@@ -720,6 +737,19 @@ function _r94DialogDismiss(){
  *   button = {key, primary, wide, action}. `action` runs AFTER the overlay
  *   is removed so it may open a follow-up dialog (_showStatsImportBackPrompt).
  */
+// v1.2.4 round-100 (T-37): force-remove the shared dialog overlay
+//   WITHOUT running its negative action. The overlay is body-appended
+//   (z-index:10000) and therefore survives render()'s innerHTML rebuild —
+//   a game-state reset (ui.js _resetGameUIState) would otherwise leave the
+//   backdrop masking the new game. This is the same "forced removal"
+//   convention the setup-exit / exit-confirm overlays use, and it keeps
+//   the overlay's ownership in this module (ui.js only calls this helper).
+function _r94ForceRemoveDialog(){
+  _r94DialogVisible=false;
+  _r94DialogNegative=null;
+  if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}}
+  _r94DialogNode=null;
+}
 function _r94ShowDialog(opts){
   if(_r94DialogVisible){
     // v1.2.4 round-95 (C3): a stale "visible" flag (an older safety-net
@@ -812,8 +842,15 @@ function _showBridgeUnavailableDialog(){
     buttons:[
       {key:'btn_retry',primary:true,action:function(){
         try{
-          if(typeof _attemptEngineInit==='function')_attemptEngineInit();
-          else if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.initEngine==='function')AndroidBridge.initEngine();
+          // v1.2.4 round-100 (T-04/T-24): call the dedicated re-arm entry
+          //   point. The old code called _attemptEngineInit(), whose
+          //   _engineInitAttempted guard made the Retry button a NO-OP after
+          //   a successful startup init (the dialog is shown when the engine
+          //   RE-CREATION threw, i.e. initEngine() had already succeeded).
+          //   The unreachable else-if branch (AndroidBridge.initEngine) was
+          //   removed: _attemptEngineInit is a function declaration, so the
+          //   'typeof ... === function' test never fell through to it.
+          if(typeof _retryEngineInit==='function')_retryEngineInit();
         }catch(e){console.warn('[UI] engine re-init failed:',e?.message?e.message:e);}
       }},
       {key:'btn_later',primary:false,action:function(){/* 消极：不重试 */}}
@@ -1245,7 +1282,16 @@ gameState.setupCastleMarks=new Set();
 // a 'play' value that gameStatus() never returns — dead check. Simplified to
 // a direct call which internally decides whether to apply game-over.
 _applyGameOver(gameStatus(gameState));
-_sfEvalReady=false;_evalLoading=true;requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
+_sfEvalReady=false;
+// v1.2.4 round-100 (T-35): only PRE-SET the "evaluating" flag when the
+//   engine is actually ready. requestEngineEval() returns early while the
+//   engine is not ready (ai-bridge.js) and does NOT clear _evalLoading, so
+//   a pre-set true latched FOREVER: the eval bar stayed stuck on
+//   "analyzing" and the engine heartbeat's `_evalRunning` exclusion
+//   (ui.js) blinded the restart watchdog for the rest of the session.
+//   When the engine is not ready the flag stays false and the eventual
+//   onEngineReady -> requestEngineEval() re-arms it.
+_evalLoading=!!_engineReady;requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
 
 // v1.2.3 round-49 (BUG-13): bilingual strings for the setup-modified confirm
 //   dialog. The canonical _i18n T-table lives in game-logic.js, which is OUT
@@ -1566,6 +1612,10 @@ _redoStack=[];
 gameOver=null;_gameOverStatusKey=null;
 gameOverSoundPlayed=false;
 _ecoEnabled=false; // Setup mode — disable ECO recognition
+// v1.2.4 round-100 (T-26): publish through the owner's setter — after a
+//   setup commit the position is not the standard array, so the AI must
+//   not apply a standard ECO continuation to it.
+if(typeof setEcoEnabled==='function')setEcoEnabled(false);
 // Clear the setup-mode transient input fields. setupEpMark and
 // setupCastleMarks are the user's marker placements during setup; after
 // validation, the authoritative state is enPassantTarget / castlingRights
@@ -1813,6 +1863,20 @@ function _savePGNCancel(){
  *   BACK press feel dead while the browser stayed open.
  */
 function handleBackPress(){
+  // v1.2.4 round-100 (T-38): the draw-claim prompt is the TOPMOST layer.
+  //   The renderer (ui.js _renderDialogs) now really draws it LAST (on
+  //   top), so BACK has to close it FIRST — the "topmost" layer must be
+  //   the same one on both paths. It used to be closed LAST, i.e. after
+  //   every other dialog, while the renderer painted it in the middle of
+  //   the stack: BACK dismissed an invisible layer and left the visible
+  //   one open.
+  //   Back press = "Continue Playing" (declining the claim), matching the
+  //   dialog's secondary button and the product decision that the Android
+  //   back gesture must never silently ACCEPT a draw.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
+    _declineDrawClaim();
+    return;
+  }
   // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — topmost priority.
   //   It is a body-appended z-index:10000 overlay (never co-exists with the
   //   other body-appended dialogs below, but if it ever did it would be the
@@ -1871,14 +1935,9 @@ function handleBackPress(){
     render();
     return;
   }
-  // v1.2.4 round-86 (P0-39): the draw-claim prompt is the topmost modal.
-  //   Back press = "Continue Playing" (declining the claim), matching the
-  //   dialog's secondary button and the product decision that the Android
-  //   back gesture must never silently ACCEPT a draw.
-  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
-    _declineDrawClaim();
-    return;
-  }
+  // v1.2.4 round-100 (T-38): the draw-claim prompt was moved to the
+  //   TOP of this function — see the note there. It now matches the
+  //   render order (ui.js _renderDialogs draws it last / on top).
   // v1.2.3 round-51 (BACK-B): file browser FIRST among the dialog-group
   //   checks — its overlay (body-appended, inner .dov z-index 300 later in
   //   DOM order) always paints on top of the header dialogs, so it is the

@@ -913,6 +913,24 @@ function _attemptEngineInit(){
     _engineInitAttempted=false;
   }
 }
+// v1.2.4 round-100 (T-04): USER-INITIATED retry entry point.
+//   _attemptEngineInit() above is the STARTUP path and is guarded by
+//   _engineInitAttempted, so the immediate call + the DOMContentLoaded
+//   listener + the bridge-missing fallback can never start the engine
+//   twice (that de-duplication MUST be preserved).
+//   The round-94 "Reconnect / Later" dialog, however, is shown when the
+//   engine RE-CREATION threw (MainActivity.java:618-634) — a case where
+//   AndroidBridge.initEngine() had ALREADY been called successfully at
+//   startup, so _engineInitAttempted is still true and a plain
+//   _attemptEngineInit() call from the dialog's Retry button was a
+//   NO-OP (the user could retry forever with no effect).
+//   This entry point re-arms the flag EXPLICITLY and then runs the very
+//   same guarded function, so the startup de-duplication is intact and
+//   the user's retry actually re-runs the initialization.
+function _retryEngineInit(){
+  _engineInitAttempted=false;
+  _attemptEngineInit();
+}
 // Try immediately (for already-loaded pages) and also on DOMContentLoaded
 _attemptEngineInit();
 if(document.readyState==='loading'){
@@ -3508,6 +3526,27 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
   // normal-mode gen check (both gens equal in normal mode). Now we capture the
   // mode at request time and reject if the current mode doesn't match.
   if(_evalRequestReviewMode!==!!reviewMode){
+    // v1.2.4 round-100 (T-30): this discard branch must SETTLE the eval
+    //   bookkeeping like every other discard branch in this function (the
+    //   gen-mismatch rescue, the user-nav stale path and the normal path
+    //   all clear _evalLoading and disarm _evalSafetyTimerId). It used to
+    //   return without doing so.
+    //   The concrete failure: after exitReview() the review-mode request
+    //   is still the "current" mode whenever requestEngineEval() took one
+    //   of its early paths (engine not ready, setup mode, or the AI is to
+    //   move) — those paths do NOT re-capture _evalRequestReviewMode. The
+    //   late review callback then arrived here, returned, and left
+    //   _evalLoading latched true FOREVER: the eval bar stayed stuck on
+    //   "analyzing" and the engine heartbeat's `_evalRunning` exclusion
+    //   (ui.js) blocked the engine restart for the rest of the session.
+    _evalLoading=false;
+    if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
+    // Failure receipt: the discarded callback delivers no result, so the
+    //   eval displays are refreshed — the bar must not keep showing the
+    //   latched "analyzing" state. No BATCH receipt is sent: a batch only
+    //   runs in review mode, and a mode mismatch means this callback never
+    //   belonged to that batch (the batch keeps its own safety timer).
+    try{_updateAllEvalDisplays();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     return; // Mode mismatch — stale callback from the other mode
   }
 
@@ -4695,7 +4734,11 @@ function _checkPVDivergenceSANs(){
           // divergence move's own number and side. Declared BEFORE the
           // de-duplication loop below — a `const` used before its
           // declaration is a temporal-dead-zone ReferenceError.
-          const moveNumFallback=Math.floor(divergeIdx/2)+((typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1);
+          // v1.2.4 round-100 (T-42): the 'typeof _importedStartMoveNum'
+          //   guard was a copy-paste residue — the binding is declared in
+          //   THIS file (ai-bridge.js:383), so the guard could never be
+          //   false. Direct comparison (behaviour-equivalent).
+          const moveNumFallback=Math.floor(divergeIdx/2)+((_importedStartMoveNum>0)?_importedStartMoveNum:1);
           const isWhiteFallback=isWhite;
           const newKey=_variationKey({san:remainingSAN},moveNumFallback,isWhiteFallback);
           let alreadyExists=false;
@@ -4706,7 +4749,8 @@ function _checkPVDivergenceSANs(){
             // v1.2.3 round-18 (bug fix): apply _importedStartMoveNum offset
             //   (same as round-13 fix in tablebase.js) so MultiPV variations
             //   on FEN-started games display the correct move number.
-            const _mpvMvStartOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1;
+            // v1.2.4 round-100 (T-42): same-file residue — see above.
+          const _mpvMvStartOffset=(_importedStartMoveNum>0)?_importedStartMoveNum:1;
             const moveNum=Math.floor(divergeIdx/2)+_mpvMvStartOffset;
             targetMr.variations.push({
               group:'multipv',

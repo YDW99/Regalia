@@ -1794,6 +1794,29 @@ function setHintLoading(v){isHintLoading=v;}
 let soundOn=true;
 // Review & cache state
 let reviewBaseState=null,_cachedStatus=null,_cachedStatusKey='';
+// v1.2.4 round-100 (T-40): the SINGLE source of truth for the review base
+//   position. Two incompatible definitions used to exist:
+//     (a) ui-gameflow.js set reviewBaseState=cloneS(gameState) at game
+//         start — AFTER the ECO opening moves had been applied, i.e. the
+//         position AFTER the first ECO ply — while its comment claimed
+//         "must reflect THIS game's initial state (ECO moves included)".
+//     (b) ui.js enterReview() derived it from stateHistory[0].state — the
+//         position BEFORE the first recorded move, i.e. the true starting
+//         position (the ECO moves are part of moveRecords and are replayed
+//         on top of the base by the review builder).
+//   (b) is the correct one: the review builder starts at reviewBaseState
+//   and replays moveRecords on top of it, so the base has to be the
+//   position BEFORE moveRecords[0]; (a) double-applied the ECO moves.
+//   Both sites now call this helper, and the misleading comment in
+//   ui-gameflow.js was corrected to match the real behaviour.
+function _deriveReviewBaseState(){
+  if(typeof stateHistory!=='undefined'&&stateHistory&&stateHistory.length>0){
+    const _s0=stateHistory[0];
+    if(_s0&&_s0.state)return cloneS(_s0.state);
+    if(_s0&&_s0.board)return cloneS(_s0);
+  }
+  return cloneS(gameState);
+}
 // Control map cache
 let cachedCtrlMap=null,cachedCtrlKey='',renderPending=false,
     lastRenderTime=0,renderTimerId=null;
@@ -1927,6 +1950,31 @@ let _reviewEvalGlobal=true;
 let _preReviewSnapshot=null;
 let useBookMoves=false; // ECO BookMove: off by default, player opts in via New Game dialog
 let _ecoEnabled=true; // ECO opening recognition enabled — only true for free/ECO-selected openings
+// v1.2.4 round-100 (T-26): the ECO switches — ONE source of truth.
+//   Two INDEPENDENT flags used to gate the ECO features:
+//     useBookMoves — the PLAYER's opt-in ("use ECO book moves", New Game
+//                   dialog). It was read by the AI dispatcher
+//                   (game-logic.js _requestStockfishMove).
+//     _ecoEnabled — the per-game ECO gate (false in Chess960, after a FEN
+//                   import, in setup mode). It was read by the ECO UI
+//                   (the opening-info card and the recommendation bar)
+//                   and written from three other modules.
+//   They were never LINKED, so a FEN import or a setup-mode commit left
+//   the AI dispatcher free to apply a STANDARD opening continuation to a
+//   position the standard array never produced.
+//   This module owns both bindings, and the DECISION "may the AI play an
+//   ECO book move in this game?" now has exactly ONE source of truth —
+//   isEcoBookAllowed() below, which combines the player's opt-in with the
+//   per-game ECO gate. Every other module asks this accessor instead of
+//   reading one half of the switch on its own, so the AI and the UI can
+//   no longer disagree. No second `let` is introduced: the two existing
+//   bindings remain the single owners of their values, and cross-module
+//   WRITES go through the setters below (project convention).
+function getUseBookMoves(){return useBookMoves;}
+function setUseBookMoves(v){useBookMoves=!!v;}
+function getEcoEnabled(){return _ecoEnabled;}
+function setEcoEnabled(v){_ecoEnabled=!!v;}
+function isEcoBookAllowed(){return !!(useBookMoves&&_ecoEnabled);}
 
 // ===================== CAPTURED PIECES DISPLAY =====================
 /**
@@ -2408,14 +2456,22 @@ function _renderDialogs(h){
 if(showNewGameDialog){h=_renderNewGameDialog(h);}
 if(showEngineConfig){h+=renderEngineConfig();}
 if(showResignConfirm){h=_renderResignConfirmDialog(h);}
-// v1.2.4 round-86 (P0-39): draw-claim prompt has the highest priority — it
-// suspends the game, so it must be drawn last (on top).
-if(showDrawClaimPrompt){h=_renderDrawClaimDialog(h);}
 if(showAboutPage){h=_renderAboutDialog(h);}
 if(showImportDialog){h=_renderImportDialog(h);}
 if(pendingPromotion){h=_renderPromotionDialog(h);}
 if(showSavePGNPrompt){h=_renderSavePGNPromptDialog(h);}
 if(showPGNCacheManager){h+=_renderPGNCacheManager();}
+// v1.2.4 round-100 (T-38): the draw-claim prompt is the TOPMOST layer.
+//   It used to CLAIM that in a comment ("drawn last (on top)") but was
+//   actually rendered 4th of 9 — the dialogs after it (about / import /
+//   promotion / save-PGN / PGN-cache) were painted ON TOP of it, while
+//   the BACK route (ui-interactions.js handleBackPress) closed it LAST.
+//   The two paths therefore disagreed about which layer was on top: BACK
+//   dismissed a layer the user could not even see, and the visible layer
+//   stayed open.
+//   Now the prompt is really drawn last (on top) AND really closed first
+//   by BACK — the "topmost" layer is the same one on both paths.
+if(showDrawClaimPrompt){h=_renderDrawClaimDialog(h);}
 return h;
 }
 
@@ -2743,8 +2799,16 @@ function _buildRvAnalyzeBtnHTML(){
  * @returns {{h: string, done: boolean}} - {h: updated HTML, done: true if early-return triggered (invalid review state, caller should return immediately)}
  */
 function _renderReviewMode(h, flip){
+// v1.2.4 round-100 (T-41): the render path is now PURE with respect to the
+//   global reviewStep. It used to WRITE the clamped value back
+//   (`reviewStep=safeStep`) — a render mutated the game state, and the
+//   clamp it performed was the only thing keeping reviewStep inside
+//   [0, reviewStates.length-1].
+//   The clamp now lives in the state transitions that can move the step:
+//   reviewGoTo() clamps its argument before assigning it, and
+//   enterReview() / _resetGameUIState() reset the step to 0 together
+//   with the reviewStates rebuild. The renderer only READS the step.
 const safeStep=Math.max(0,Math.min(reviewStep,reviewStates.length-1));
-reviewStep=safeStep;
 const rs=reviewStates[safeStep];
 if(!rs){reviewMode=false;
 // v1.2.3 round-48 (BUG-1): this bailout exits review mode without going
@@ -4570,13 +4634,13 @@ _preReviewSnapshot={
 // be mid-game after an undo). Falls back to gameState only if stateHistory
 // is empty (e.g., entering review immediately after game start with no
 // stateHistory entries yet).
-if(stateHistory.length>0&&stateHistory[0].state){
-  reviewBaseState=cloneS(stateHistory[0].state);
-}else if(stateHistory.length>0&&stateHistory[0].board){
-  reviewBaseState=cloneS(stateHistory[0]);
-}else{
-  reviewBaseState=cloneS(gameState);
-}
+// v1.2.4 round-100 (T-40): the derivation now lives in ONE place —
+//   _deriveReviewBaseState() (declared next to the reviewBaseState binding
+//   above), which ui-gameflow.js also uses. The two former definitions
+//   were incompatible: this one starts from the position BEFORE
+//   moveRecords[0] (the ECO moves are part of moveRecords and are replayed
+//   on top of the base), the game-start one started AFTER the ECO moves.
+reviewBaseState=_deriveReviewBaseState();
 reviewMode=true;reviewStates=[];
 // v1.2.3 round-48 (BUG-1): pause the game clock while reviewing — the tick
 //   early-returns on reviewMode (ui-gameflow.js), so record the freeze; the
@@ -5518,6 +5582,22 @@ function _resetGameUIState(){
       window._exitConfirmDialogOverlay=null;
     }
     window._exitConfirmDialogDismiss=null;
+    // v1.2.4 round-100 (T-37): the FOUR body-appended overlays must all be
+    //   force-removed on a game-state reset — the setup-exit and the
+    //   exit-confirm overlays above were already handled, the shared
+    //   dialog overlay (ui-interactions.js owner) and the PGN partial-eval
+    //   overlay were NOT: both are z-index:10000/100000 backdrops that
+    //   survive render() and would keep masking the new game.
+    //   The shared dialog is removed through its OWNER's helper (the
+    //   ownership stays in ui-interactions.js; this module must not touch
+    //   _r94DialogNode directly).
+    if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog();
+    // The PGN partial-eval overlay is owned by THIS module.
+    if(typeof _pgnPartialEvalDialogActive!=='undefined')_pgnPartialEvalDialogActive=false;
+    if(typeof _pgnPartialEvalDialogDismiss!=='undefined')_pgnPartialEvalDialogDismiss=null;
+    if(typeof _pgnCacheOpInProgress!=='undefined')_pgnCacheOpInProgress=false;
+    const _pgnPartialEvalDlg=document.getElementById('_pgnPartialEvalDlg');
+    if(_pgnPartialEvalDlg){try{_pgnPartialEvalDlg.remove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}}
   }
   // v1.0.4 REV13: Reset scroll state on new game
   // v1.0.4 Rev30: also reset the restore guard (in case a render is in flight)
@@ -7389,6 +7469,14 @@ function _cleanupEventListeners(){
   // v1.2.3 round-48 (ROB-4b): clear the resize debounce timer owned by
   //   game-logic.js (typeof guard per cross-module convention).
   if(typeof _resizeTimer!=='undefined'&&_resizeTimer){clearTimeout(_resizeTimer);_resizeTimer=0;}
+  // v1.2.4 round-100 (T-36): the 30s HINT watchdog is owned by
+  //   ui-interactions.js (_hintSafetyTimerId / _armHintSafetyTimer /
+  //   _clearHintSafetyTimer). This module must NOT declare a second timer
+  //   with the same name — it only asks the OWNER to clear the one it
+  //   armed, so the ownership stays single-source. Without this the
+  //   watchdog survived the Activity teardown and fired against a dead
+  //   WebView (it would even call AndroidBridge.restartEngine() then).
+  if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
   renderPending=false;
 }
 

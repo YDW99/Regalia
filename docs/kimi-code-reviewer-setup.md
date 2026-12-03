@@ -334,7 +334,7 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 
 ### 8.3 运维与成本
 
-- 充值至 Tier1 并配余额告警；Tier0 并发 1 时靠 `concurrency` 串行，仍建议保留告警。
+- 充值至 Tier1 并配余额告警；**Tier0 的账户级并发 1 无法**靠 `concurrency` 保证（`concurrency.group` 只保证**同一个 PR** 串行，跨 PR 可以并发，见 §8 的 round-99 C2 更正）——跨 PR 并发请升级 Tier1，或使用账户级队列 / 确保额度充足；仍建议保留告警。
 - key 每 90 天轮换、人员变动即轮换；泄漏先在控制台删除 key 再清日志。
 - 不要用 `ACTIONS_STEP_DEBUG` 跑 PR 触发的 workflow；调试日志会放大含源码的 prompt 落盘面。
 - 设月预算上限；稳定系统提示前缀可命中上下文缓存（约 1/10 输入价）。

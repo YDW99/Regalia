@@ -83,6 +83,18 @@ public class StatsActivity extends Activity {
     //   runOnUiThread). Without volatile the main thread could see a stale
     //   null and skip the export, or see a stale non-null and export twice.
     private volatile String pendingExportHTML;
+    // v1.2.4 round-100 (T-52): the HTML export had a SINGLE pending slot, so
+    //   a second export while the first was still in flight OVERWROTE it —
+    //   the first picker result then wrote the SECOND export's HTML into the
+    //   file the user picked for the FIRST export (same defect class as
+    //   T-50 in the main app's SAF export). The claim is now atomic under
+    //   this lock and a second export is REFUSED.
+    private final Object _statsExportLock = new Object();
+    /** v1.2.4 round-100 (T-52): true between the moment an HTML export is
+     *  requested and the moment its SAF picker result is consumed. A
+     *  dedicated flag (instead of pendingExportHTML != null) keeps the
+     *  "in flight" state correct even when the exported HTML is null. */
+    private volatile boolean _statsExportInFlight = false;
     // v1.2.3 round-30 (redundant): lazily-initialized HapticManager for the
     //   stats page's performHaptic @JavascriptInterface. Volatile for the
     //   same cross-thread reason as pendingExportHTML.
@@ -122,9 +134,13 @@ public class StatsActivity extends Activity {
     // v1.2.3 round-44 (E4): BACK 键兜底状态。onKeyDown 把返回决策交给 JS
     //   （handleStatsBackPress/returnToGame），若 JS 异常或未定义则 Activity
     //   永远不会 finish，用户以为 BACK 失灵。JS 正常关闭路径会经桥接方法
-    //   closeStatsPage()（关闭）或 ackStatsBackHandled()（留在本页，
-    //   v1.2.3 round-46 PR53 CR#26 新增）置位 backCloseHandled，250ms 超时
+    //   closeStatsPage()（关闭）置位 backCloseHandled，250ms 超时
     //   兜底检测到已置位即放弃 finish()。
+    // v1.2.4 round-100 (T-53): 「留在本页」这条回执改为带代次配对
+    //   （ackStatsBackHandledForGeneration），由 backAckGeneration 记录
+    //   本次按键的代号；无代次的旧回执 ackStatsBackHandled()（stats.html
+    //   仍在调用）不再置位本标志 —— 上一代按键的回执可能晚到，会误取消
+    //   本次按键的 250ms 兜底，把用户困在统计页。
     private final java.util.concurrent.atomic.AtomicBoolean backCloseHandled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private android.os.Handler backFallbackHandler;
@@ -137,6 +153,14 @@ public class StatsActivity extends Activity {
     //   let a stale fallback finish() the Activity. Use AtomicInteger.
     private final java.util.concurrent.atomic.AtomicInteger backFallbackGeneration =
             new java.util.concurrent.atomic.AtomicInteger(0);
+    /** v1.2.4 round-100 (T-53): the generation whose ack actually arrived.
+     *  Mirrors MainActivity's round-94 (P1-22) pairing: a JS ack crosses the
+     *  Java↔JS boundary asynchronously and can arrive AFTER a newer BACK
+     *  press already re-armed its 250ms safety net. Only the CURRENT
+     *  generation's ack may cancel that safety net — otherwise a stale ack
+     *  left the user stuck on the stats page. -1 = no ack yet. */
+    private final java.util.concurrent.atomic.AtomicInteger backAckGeneration =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
     // v1.2.3 round-48 (BUG-2): manifest opts into
     //   android:enableOnBackInvokedCallback="true", which suppresses
     //   KeyEvent.KEYCODE_BACK dispatch on API 33+ — without a registered
@@ -195,10 +219,24 @@ public class StatsActivity extends Activity {
             //   finish()。正常关闭路径会置位 backCloseHandled，兜底
             //   Runnable 检测到后放弃 —— 超时兜底可被正常 closeStatsPage
             //   取消。
+            // v1.2.4 round-100 (T-53): 回执改为「代次配对」——JS 通过
+            //   ackStatsBackHandledForGeneration(gen) 回传本次按键的代号，
+            //   只有当前代次的回执才能取消本次按键的 250ms 兜底；无代次的
+            //   旧回执 ackStatsBackHandled() 不再置位该标志，避免上一代回执
+            //   误取消本次按键的兜底（用户会被困在统计页）。
             backCloseHandled.set(false);
             final int backGeneration = backFallbackGeneration.incrementAndGet();
+            // v1.2.4 round-100 (T-53): arm the ack generation BEFORE the
+            //   dispatch. The JS side echoes this token back through
+            //   ackStatsBackHandledForGeneration(), so only the CURRENT
+            //   press's ack can cancel this press's 250ms safety net
+            //   (MainActivity's round-94 P1-22 mechanism).
+            backAckGeneration.set(-1);
             webView.evaluateJavascript(
-                "if(typeof handleStatsBackPress==='function'){handleStatsBackPress();}" +
+                "if(typeof handleStatsBackPress==='function'){" +
+                "try{handleStatsBackPress();}finally{" +
+                "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackStatsBackHandledForGeneration){" +
+                "try{AndroidBridge.ackStatsBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}}" +
                 "else if(typeof _statsImportBackDialogVisible!=='undefined'&&_statsImportBackDialogVisible){" +
                 "  _statsImportBackDismiss();" +
                 "} else if(typeof returnToGame==='function'){" +
@@ -210,7 +248,13 @@ public class StatsActivity extends Activity {
                         @Override
                         public void run() {
                             // v1.2.4 round-91 (P1-4): ignore a stale fallback.
+                            // v1.2.4 round-100 (T-53): the safety net is cancelled
+                            //   ONLY by the CURRENT generation's ack. A stale ack
+                            //   (from an earlier press) must not keep this press's
+                            //   fallback from finishing the page — that left the user
+                            //   unable to leave the stats page.
                             if (backGeneration == backFallbackGeneration.get()
+                                    && backAckGeneration.get() != backGeneration
                                     && !backCloseHandled.get() && !isFinishing() && !isDestroyed()) {
                                 Log.w(TAG, "BACK fallback: JS did not close stats page within 250ms — finishing");
                                 finish();
@@ -344,10 +388,36 @@ public class StatsActivity extends Activity {
             //   handleStatsBackPress() 有多条合法分支只关对话框/取消导入而
             //   不关闭页面（不调用 closeStatsPage）——原设计里这些分支不会
             //   置位 backCloseHandled，250ms 兜底会误判 JS 无响应并 finish()，
-            //   把按「取消」的用户踢出统计页。JS 在每条消费分支末尾必须调用
-            //   本方法回执（置位但不 finish）。
+            //   把按「取消」的用户踢出统计页。
+            // v1.2.4 round-100 (T-53): this LEGACY ack carries NO generation,
+            //   so it cannot be matched to a BACK press: stats.html's
+            //   _ackStatsBack() may fire it while an OLDER press is still
+            //   unwinding, and that stale ack cancelled the NEWER press's
+            //   250ms safety net — the user then could not leave the page.
+            //   The generation-tagged ack below supersedes it: the dispatch
+            //   wrapper calls it from a JS `finally`, so every branch that
+            //   used to rely on this legacy ack is covered. The legacy method
+            //   is kept (stats.html still calls it) but it no longer sets the
+            //   flag the fallback trusts.
             @JavascriptInterface
             public void ackStatsBackHandled() {
+                Log.i(TAG, "legacy stats BACK ack ignored — use ackStatsBackHandledForGeneration"); // mobsf-ignore: android_logging
+            }
+
+            /**
+             * v1.2.4 round-100 (T-53): generation-tagged BACK ack — the same
+             *   pairing MainActivity uses since round-94 (P1-22). Only the
+             *   CURRENT generation's ack is accepted; a stale one is dropped
+             *   so that it cannot cancel a newer press's 250ms safety net.
+             */
+            @JavascriptInterface
+            public void ackStatsBackHandledForGeneration(int gen) {
+                if (gen != backFallbackGeneration.get()) {
+                    Log.i(TAG, "stale stats BACK ack ignored (gen=" + gen + ", current="
+                            + backFallbackGeneration.get() + ")"); // mobsf-ignore: android_logging
+                    return;
+                }
+                backAckGeneration.set(gen);
                 backCloseHandled.set(true);
             }
 
@@ -400,7 +470,25 @@ public class StatsActivity extends Activity {
 
             @JavascriptInterface
             public void exportStatsHTML(String html) {
-                pendingExportHTML = html;
+                // v1.2.4 round-100 (T-52): refuse a SECOND export while one is
+                //   still in flight. The pending HTML lived in ONE slot, so a
+                //   double tap OVERWROTE it: the first picker result then wrote
+                //   the SECOND export's HTML into the file the user picked for
+                //   the FIRST export (same defect class as T-50 in the main
+                //   app's SAF export). The claim below is atomic.
+                boolean accepted;
+                synchronized (_statsExportLock) {
+                    accepted = !_statsExportInFlight;
+                    if (accepted) {
+                        _statsExportInFlight = true;
+                        pendingExportHTML = html;
+                    }
+                }
+                if (!accepted) {
+                    Log.w(TAG, "exportStatsHTML: an export is already in progress — refusing a second one"); // mobsf-ignore: android_logging
+                    showStatsExportAlreadyInProgressToast();
+                    return;
+                }
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -412,7 +500,15 @@ public class StatsActivity extends Activity {
                             startActivityForResult(intent, REQUEST_CODE_EXPORT_HTML);
                         } catch (Throwable e) {
                             Log.e(TAG, "exportStatsHTML picker failed", e);
-                            pendingExportHTML = null;
+                            synchronized (_statsExportLock) {
+                                pendingExportHTML = null;
+                                _statsExportInFlight = false;
+                            }
+                            // v1.2.4 round-100 (T-52): the failure path MUST emit
+                            //   a receipt. The export never started, so without
+                            //   this the JS side never learned that it failed
+                            //   and the export UI waited forever.
+                            evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')");
                         }
                     }
                 });
@@ -777,8 +873,15 @@ public class StatsActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_CODE_EXPORT_HTML) {
-            String html = pendingExportHTML;
-            pendingExportHTML = null;
+            // v1.2.4 round-100 (T-52): consume the pending HTML under the same
+            //   lock that claims it, and clear the in-flight flag so the next
+            //   export can start.
+            String html;
+            synchronized (_statsExportLock) {
+                html = pendingExportHTML;
+                pendingExportHTML = null;
+                _statsExportInFlight = false;
+            }
             if (resultCode != RESULT_OK || data == null || data.getData() == null || html == null) {
                 evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')");
                 return;
@@ -957,6 +1060,26 @@ public class StatsActivity extends Activity {
                 if (webView != null) webView.evaluateJavascript(js, null);
             }
         });
+    }
+    /**
+     * v1.2.4 round-100 (T-52): the bilingual "an export is already running"
+     *   notice for the stats page.
+     *
+     *   The stats page has its OWN i18n table (stats.html) and its OWN toast
+     *   helper (_showStatsToast), so T() is tried first and the page's own
+     *   inline bilingual literal is the fallback — the same pattern stats.html
+     *   itself uses for its export banners ("HTML 导出失败" / "HTML export
+     *   failed"). The shared key is also registered in the main app's i18n
+     *   table (chess.src/game-logic.js) so the same wording is available to
+     *   the main page.
+     */
+    private void showStatsExportAlreadyInProgressToast() {
+        evalJs("try{if(typeof _showStatsToast==='function'){"
+                + "var _m=(typeof T==='function')?T('stats_export_in_progress'):'';"
+                + "if(!_m||_m==='stats_export_in_progress'){"
+                + "_m=(typeof _lang!=='undefined'&&_lang==='zh')"
+                + "?'导出正在进行中，请先完成当前导出':'An export is already in progress; finish it first';}"
+                + "_showStatsToast(_m);}}catch(e){}");
     }
 
     /**

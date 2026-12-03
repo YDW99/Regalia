@@ -28,9 +28,13 @@ Exit codes:
       start of the assembled output; the AGPL v3 combined-work header could
       not be injected, so the build hard-aborts instead of shipping chess.html
       mislabeled with the template's GPL v3 header
+  6 - the module list does not cover exactly the *.js files present in
+      chess.src/ (a module was added but not wired into the build, or a
+      wired module is missing on disk)
 """
 import os, re, sys
 import tempfile
+from pathlib import Path
 
 SRC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src", "main", "assets", "chess.src")
 TPL = os.path.join(SRC_DIR, "index.html.tpl")
@@ -114,6 +118,31 @@ def main():
         "ui-interactions.js",  # v1.2.3: clicks, move exec, toolbar, dialogs, back-press
         "ui.js",               # main UI (inline ChessAudioEngine + board rendering)
     ]
+
+    # v1.2.4 round-100 (T-44): the module list must cover EXACTLY the *.js
+    #   files that exist in chess.src/. Without this assertion a new module
+    #   (e.g. chess.src/foo.js) that was never wired into the module list
+    #   would be dropped silently: chess.html's bytes would not change, the
+    #   BUNDLE_SHA256 pins in verifier/v11 and verifier/v13 would still
+    #   match, every gate would stay green — and the new code would never
+    #   reach the APK. The assertion prints the difference and aborts the
+    #   build with exit code 6.
+    #   It adds NOTHING to the generated chess.html — it only fails the
+    #   build, so the output bytes are unchanged.
+    on_disk = sorted(p.name for p in Path(SRC_DIR).glob("*.js"))
+    listed = sorted(modules)
+    if listed != on_disk:
+        not_wired = [m for m in on_disk if m not in listed]
+        not_on_disk = [m for m in listed if m not in on_disk]
+        print("ERROR: chess.src module coverage mismatch — the module list "
+              "and the *.js files on disk differ", file=sys.stderr)
+        if not_wired:
+            print("ERROR:   present on disk but NOT wired into the module list: "
+                  + ", ".join(not_wired), file=sys.stderr)
+        if not_on_disk:
+            print("ERROR:   wired into the module list but MISSING on disk: "
+                  + ", ".join(not_on_disk), file=sys.stderr)
+        sys.exit(6)
 
     js_parts = []
     for mod in modules:
@@ -226,9 +255,21 @@ def main():
             except OSError:
                 pass
 
-    line_count = result.count('\n') + 1
+    # round-100 (T-09): the printed line count was `count('\n') + 1`, which
+    #   is the number of TEXT LINES only for a file that does NOT end with a
+    #   newline. chess.html DOES end with a newline, so the old value was one
+    #   too high and every round-99 ledger entry repeated the off-by-one
+    #   (the old printed value was one above the real `wc -l` figure).
+    #   `count('\n')` IS the `wc -l` value by definition (wc -l counts
+    #   newline characters).
+    #   THIS CHANGES THE PRINTED LINE ONLY -- the bytes written to chess.html
+    #   are produced by `result` and are untouched by this fix.
+    line_count = result.count('\n')
     byte_count = len(result.encode('utf-8'))
-    print(f"Built chess.html ({line_count} lines, {byte_count} bytes)")
+    # The "[LF]" marker states the unit explicitly: the number is the count of
+    #   LF characters, i.e. exactly what `wc -l` reports -- NOT the number of
+    #   text lines when the file ends with a trailing newline.
+    print(f"Built chess.html ({line_count} lines [LF], {byte_count} bytes)")
 
     # v1.2.3 round-13 (P2): removed the stats.html CSP sha256 hash auto-update
     #   block. As of stats.html v1.1.2 PHASE 71, the CSP switched from a fixed

@@ -757,6 +757,19 @@ function parsePGN(pgnText){
   if(!pgnText)return null;
   // Normalize
   let text=pgnText.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
+  // round-100 (T-33): PGN escape lines (PGN standard 8.2.5) — a '%' in the
+  //   FIRST COLUMN starts a line that a conforming reader MUST ignore in
+  //   full. The RENDER layer already skips them (renderPGNText's mainline and
+  //   variation walks, and _pgnTokenizeBody for the RAV flattening), but the
+  //   PARSE layer did not: the escape line's text was tokenised as SAN, so its
+  //   content became PHANTOM MOVES and polluted every statistic (move count,
+  //   material, pawn structure, phase, accuracy).
+  //   The line is removed INCLUDING its newline, so the blank-line structure
+  //   that _pgnFirstGameSplit relies on is unchanged (an escape line is
+  //   DELETED, not blanked into a game separator).
+  //   First column only — exactly the render layer's rule: a '%' elsewhere in
+  //   a line is ordinary text (e.g. "[%eval 0.5]" inside a comment).
+  text=text.replace(/^%[^\n]*\n?/gm,'');
   // v1.2.3 round-48 (BUG-14): Multi-game PGN — keep only the FIRST game,
   //   mirroring tablebase.js's _parsePGN first-game split (round-66: the
   //   historical mirror source worker-pool.js was unbundled in round-56 and
@@ -1128,12 +1141,25 @@ function fenToState(fen){
       while(c<8){board[r][c]=null;c++;}
     }
     const currentTurn=parts[1]==='w'?'white':'black';
-    const castlingRights={whiteKingside:false,whiteQueenside:false,blackKingside:false,blackQueenside:false};
     // v1.1.0 Phase 54 rev22: Support Shredder-FEN castling notation (file
     //   letters like AHah) in addition to standard KQkq. In Shredder-FEN,
     //   uppercase letters = White rook files for castling, lowercase = Black.
     //   Map them to the standard whiteKingside/whiteQueenside/etc. flags
     //   by checking which side of the king each file is on.
+    // round-100 (T-34): the block below was rewritten to mirror the main
+    //   app's chess.src/chess960.js:parseShredderCastling() EXACTLY, so the
+    //   stats page and the main app derive the same castling state from the
+    //   same FEN:
+    //     * the four *RookFile fields record the EXACT rook file designated
+    //       by the castling field (the main app's round-20 fix) — they are
+    //       what _statsToShredderCastling() re-emits;
+    //     * K/Q/k/q map to file h/a (X-FEN backward compatibility), so a
+    //       standard "KQkq" and a Shredder "AaHh" describe the same rights;
+    //     * a right whose designated file has no same-colour rook is DROPPED
+    //       instead of producing an inconsistent state;
+    //     * a file equal to the king's file is illegal and is dropped.
+    const castlingRights={whiteKingside:false,whiteQueenside:false,blackKingside:false,blackQueenside:false,
+      whiteKingsideRookFile:null,whiteQueensideRookFile:null,blackKingsideRookFile:null,blackQueensideRookFile:null};
     const crStr=parts[2]||'-';
     if(crStr!== '-'){
       // Find king positions for Shredder mapping
@@ -1142,19 +1168,31 @@ function fenToState(fen){
         if(board[7][c]&&board[7][c].type==='king'&&board[7][c].color==='white')wkc=c;
         if(board[0][c]&&board[0][c].type==='king'&&board[0][c].color==='black')bkc=c;
       }
+      const _hasRookOn=(color,file)=>{
+        const row=color==='white'?7:0;
+        const p=board[row]&&board[row][file];
+        return !!(p&&p.type==='rook'&&p.color===color);
+      };
       for(const ch of crStr){
-        if(ch==='K')castlingRights.whiteKingside=true;
-        else if(ch==='Q')castlingRights.whiteQueenside=true;
-        else if(ch==='k')castlingRights.blackKingside=true;
-        else if(ch==='q')castlingRights.blackQueenside=true;
-        else if(ch>='A'&&ch<='H'){
-          // Shredder: White rook file
-          const file=ch.charCodeAt(0)-65;
-          if(wkc>=0){if(file>wkc)castlingRights.whiteKingside=true;else castlingRights.whiteQueenside=true;}
-        }else if(ch>='a'&&ch<='h'){
-          // Shredder: Black rook file
-          const file=ch.charCodeAt(0)-97;
-          if(bkc>=0){if(file>bkc)castlingRights.blackKingside=true;else castlingRights.blackQueenside=true;}
+        // X-FEN backward compatibility: K/Q/k/q map to file h/a respectively.
+        let file=-1,isWhite=false;
+        if(ch==='K'){file=7;isWhite=true;}
+        else if(ch==='Q'){file=0;isWhite=true;}
+        else if(ch==='k'){file=7;isWhite=false;}
+        else if(ch==='q'){file=0;isWhite=false;}
+        else if(ch>='A'&&ch<='H'){file=ch.charCodeAt(0)-65;isWhite=true;}
+        else if(ch>='a'&&ch<='h'){file=ch.charCodeAt(0)-97;isWhite=false;}
+        else continue; // ignore unknown chars (e.g. '-')
+        // Defensive: drop the right if no same-color rook on the indicated file.
+        if(!_hasRookOn(isWhite?'white':'black',file))continue;
+        if(isWhite){
+          if(wkc<0)continue;
+          if(file>wkc){castlingRights.whiteKingside=true;castlingRights.whiteKingsideRookFile=file;}
+          else if(file<wkc){castlingRights.whiteQueenside=true;castlingRights.whiteQueensideRookFile=file;}
+        }else{
+          if(bkc<0)continue;
+          if(file>bkc){castlingRights.blackKingside=true;castlingRights.blackKingsideRookFile=file;}
+          else if(file<bkc){castlingRights.blackQueenside=true;castlingRights.blackQueensideRookFile=file;}
         }
       }
     }
@@ -1539,6 +1577,16 @@ function executeMove(state,move,notation){
     if(move.from.row===_hr){
       if(move.from.col===0)newState.castlingRights[piece.color==='white'?'whiteQueenside':'blackQueenside']=false;
       if(move.from.col===7)newState.castlingRights[piece.color==='white'?'whiteKingside':'blackKingside']=false;
+      // round-100 (T-34): Chess960 — the castling rook is NOT necessarily on
+      //   a1/h1, so the DESIGNATED rook file recorded when the FEN was parsed
+      //   must be checked too. Without this the stats page kept a stale
+      //   castling right and its FEN panel disagreed with the main app
+      //   (which clears the rights via findCastlingRooks). In standard chess
+      //   the designated files are h/a (7/0), so the two checks above already
+      //   cover it and these are redundant-but-harmless.
+      const _pf=piece.color==='white'?'white':'black';
+      if(move.from.col===newState.castlingRights[_pf+'KingsideRookFile'])newState.castlingRights[_pf+'Kingside']=false;
+      if(move.from.col===newState.castlingRights[_pf+'QueensideRookFile'])newState.castlingRights[_pf+'Queenside']=false;
     }
   }
   if(captured&&captured.type==='rook'){
@@ -1546,6 +1594,11 @@ function executeMove(state,move,notation){
     if(move.to.row===_hr){
       if(move.to.col===0)newState.castlingRights[captured.color==='white'?'whiteQueenside':'blackQueenside']=false;
       if(move.to.col===7)newState.castlingRights[captured.color==='white'?'whiteKingside':'blackKingside']=false;
+      // round-100 (T-34): same designated-rook-file rule as above, for a
+      //   CAPTURED castling rook.
+      const _cf=captured.color==='white'?'white':'black';
+      if(move.to.col===newState.castlingRights[_cf+'KingsideRookFile'])newState.castlingRights[_cf+'Kingside']=false;
+      if(move.to.col===newState.castlingRights[_cf+'QueensideRookFile'])newState.castlingRights[_cf+'Queenside']=false;
     }
   }
   // Build notation if not provided
@@ -1760,6 +1813,107 @@ function calcMaterial(board){
   return w-b;
 }
 
+// v1.2.4 round-100 (T-34): Shredder-FEN (X-FEN) castling rights.
+//   Mirrors chess.src/chess960.js:toShredderCastling() and
+//   chess.src/ai-bridge.js:_needsShredderFEN(). The stats page used to
+//   ALWAYS emit the standard "KQkq" letters, so a Chess960 game showed an
+//   ambiguous (and factually wrong) castling field in the FEN panel while
+//   the main app showed the rook's source-file letter.
+//
+//   Why the standard letters are wrong off the home square: "K" means
+//   "White may castle kingside with the rook on h1" and "Q" means "queen-
+//   side with the rook on a1". In Chess960 the king and the castling rook
+//   sit on arbitrary files, so the only lossless notation is the Shredder/
+//   X-FEN file letter (A-H for White, a-h for Black).
+//
+//   The detection rule and the letter order are copied verbatim from the
+//   main app so BOTH pages emit the SAME string for the SAME position
+//   (main app: generateFEN() -> isChess960Active() || _needsShredderFEN(s)
+//   -> toShredderCastling(cr, board)).
+function _statsNeedsShredderFEN(s){
+  if(!s||!s.board||!s.castlingRights)return false;
+  const cr=s.castlingRights;
+  if(!cr.whiteKingside&&!cr.whiteQueenside&&!cr.blackKingside&&!cr.blackQueenside)return false;
+  if(cr.whiteKingside){
+    const wr=s.board[7]?s.board[7][7]:null;
+    if(!wr||wr.type!=='rook'||wr.color!=='white')return true;
+  }
+  if(cr.whiteQueenside){
+    const wr=s.board[7]?s.board[7][0]:null;
+    if(!wr||wr.type!=='rook'||wr.color!=='white')return true;
+  }
+  if(cr.blackKingside){
+    const br=s.board[0]?s.board[0][7]:null;
+    if(!br||br.type!=='rook'||br.color!=='black')return true;
+  }
+  if(cr.blackQueenside){
+    const br=s.board[0]?s.board[0][0]:null;
+    if(!br||br.type!=='rook'||br.color!=='black')return true;
+  }
+  // Per-COLOUR gating (main app round-21): the king-position signal is
+  //   checked only for a side that STILL HOLDS a castling right — otherwise
+  //   a position where one side kept its rights while the OTHER king
+  //   wandered would be mislabelled as Chess960.
+  if((cr.whiteKingside||cr.whiteQueenside)&&s.wk&&(s.wk.row!==7||s.wk.col!==4))return true;
+  if((cr.blackKingside||cr.blackQueenside)&&s.bk&&(s.bk.row!==0||s.bk.col!==4))return true;
+  return false;
+}
+// Mirror of chess.src/chess960.js:toShredderCastling(cr, board).
+//   - A side's castling rook is the CLOSEST same-colour rook on the relevant
+//     side of the king (kingside = first rook to the right of the king,
+//     queenside = closest rook to the left).
+//   - The letters are sorted a->h regardless of colour (X-FEN spec); White
+//     comes before Black on a tie.
+//   - The main app's round-20 fix is kept: when the rights carry a DESIGNATED
+//     rook file and that rook is still on the board, THAT file is emitted
+//     (keeps the exact X-FEN letters on round-trip).
+//   - Returns '-' when no right is set or the required rook cannot be found.
+function _statsToShredderCastling(cr,board){
+  if(!cr||!board||!board[7]||!board[0])return '-';
+  let wKing=null,bKing=null;
+  const wRooks=[],bRooks=[];
+  for(let c=0;c<8;c++){
+    if(board[7][c]&&board[7][c].type==='king'&&board[7][c].color==='white')wKing=c;
+    if(board[7][c]&&board[7][c].type==='rook'&&board[7][c].color==='white')wRooks.push(c);
+    if(board[0][c]&&board[0][c].type==='king'&&board[0][c].color==='black')bKing=c;
+    if(board[0][c]&&board[0][c].type==='rook'&&board[0][c].color==='black')bRooks.push(c);
+  }
+  const _rookOn=(row,f,co)=>{const p=board[row]&&board[row][f];return !!(p&&p.type==='rook'&&p.color===co);};
+  const pairs=[];
+  if(wKing!==null){
+    if(cr.whiteKingside){
+      let f=null;
+      if(cr.whiteKingsideRookFile!=null&&_rookOn(7,cr.whiteKingsideRookFile,'white'))f=cr.whiteKingsideRookFile;
+      else{for(const c of wRooks){if(c>wKing){f=c;break;}}}
+      if(f!=null)pairs.push({file:f,isWhite:true});
+    }
+    if(cr.whiteQueenside){
+      let f=null;
+      if(cr.whiteQueensideRookFile!=null&&_rookOn(7,cr.whiteQueensideRookFile,'white'))f=cr.whiteQueensideRookFile;
+      else{let best=-1;for(const c of wRooks){if(c<wKing&&c>best)best=c;}if(best>=0)f=best;}
+      if(f!=null)pairs.push({file:f,isWhite:true});
+    }
+  }
+  if(bKing!==null){
+    if(cr.blackKingside){
+      let f=null;
+      if(cr.blackKingsideRookFile!=null&&_rookOn(0,cr.blackKingsideRookFile,'black'))f=cr.blackKingsideRookFile;
+      else{for(const c of bRooks){if(c>bKing){f=c;break;}}}
+      if(f!=null)pairs.push({file:f,isWhite:false});
+    }
+    if(cr.blackQueenside){
+      let f=null;
+      if(cr.blackQueensideRookFile!=null&&_rookOn(0,cr.blackQueensideRookFile,'black'))f=cr.blackQueensideRookFile;
+      else{let best=-1;for(const c of bRooks){if(c<bKing&&c>best)best=c;}if(best>=0)f=best;}
+      if(f!=null)pairs.push({file:f,isWhite:false});
+    }
+  }
+  if(pairs.length===0)return '-';
+  pairs.sort((a,b)=>a.file-b.file||(a.isWhite?0:1)-(b.isWhite?0:1));
+  let str='';
+  for(const p of pairs)str+=String.fromCodePoint((p.isWhite?65:97)+p.file);
+  return str;
+}
 // v1.0.3: Generate FEN string from a game state.
 //   Board placement (rank 8 → rank 1, '/'-separated), side to move,
 //   castling rights, en passant target, halfmove clock, fullmove number.
@@ -1785,12 +1939,24 @@ function stateToFEN(state){
   // Side to move
   fen+=' '+(state.currentTurn==='white'?'w':'b');
   // Castling rights
+  // v1.2.4 round-100 (T-34): emit the Shredder-FEN (X-FEN) file letters when
+  //   the position is a Chess960 one. "K"/"Q"/"k"/"q" mean "rook on
+  //   h1/a1/h8/a8", so they are only meaningful when the king is on e1/e8 AND
+  //   the rooks are on the corner squares; anywhere else they are ambiguous.
+  //   The trigger mirrors the main app's generateFEN(): explicit Chess960
+  //   mode OR a position whose castling rights cannot be expressed with the
+  //   standard letters.
   let cr='';
   if(state.castlingRights){
-    if(state.castlingRights.whiteKingside)cr+='K';
-    if(state.castlingRights.whiteQueenside)cr+='Q';
-    if(state.castlingRights.blackKingside)cr+='k';
-    if(state.castlingRights.blackQueenside)cr+='q';
+    const _useShredder=(gameVariant==='chess960')||_statsNeedsShredderFEN(state);
+    if(_useShredder){
+      cr=_statsToShredderCastling(state.castlingRights,state.board);
+    }else{
+      if(state.castlingRights.whiteKingside)cr+='K';
+      if(state.castlingRights.whiteQueenside)cr+='Q';
+      if(state.castlingRights.blackKingside)cr+='k';
+      if(state.castlingRights.blackQueenside)cr+='q';
+    }
   }
   fen+=' '+(cr||'-');
   // En passant target
@@ -1850,6 +2016,12 @@ function stateToFEN(state){
 function extractMoveTimes(pgnText){
   if(!pgnText)return {usedTimes:[],clkTimes:[],hasTimeControl:false,baseTime:null,increment:null,isBlackToMoveStart:false};
   let text=pgnText.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
+  // round-100 (T-33): the time-comment extractor is part of the PARSE layer
+  //   too, so it must ignore PGN escape lines (PGN standard 8.2.5) exactly
+  //   like parsePGN does — otherwise a '{[%%emt 99.0]}' inside an escape
+  //   line fabricates a thinking time and shifts every later time entry.
+  //   Same first-column rule as the render layer.
+  text=text.replace(/^%[^\n]*\n?/gm,'');
   // v1.0.3: Detect Black-to-move start for correct White/Black identification
   // in the increment-based clock calculation.
   let isBlackToMoveStart=false;
@@ -2982,6 +3154,15 @@ function renderStats(parsed,evalData){
       if(varDepth>0){i++;continue;}
       // Semicolon comments (rest of line)
       if(ch===';'){
+        const nl=pgnText.indexOf('\n',i);
+        if(nl>=0){i=nl+1;continue;}else{break;}
+      }
+      // round-100 (T-33): PGN escape line (PGN standard 8.2.5) — a '%' in the
+      //   FIRST COLUMN starts a line that carries NO moves. The parse layer
+      //   (parsePGN) now ignores escape lines, so this slice boundary must do
+      //   the same; otherwise the annotation count is cut at the wrong move.
+      //   First column only, like the render layer.
+      if(ch==='%'&&(i===0||pgnText.charAt(i-1)==='\n')){
         const nl=pgnText.indexOf('\n',i);
         if(nl>=0){i=nl+1;continue;}else{break;}
       }
