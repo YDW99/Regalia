@@ -902,6 +902,11 @@ def main() -> None:
         ".github/workflows/kimi-review.yml",
         ".kimi-review.yml",
         "docs/kimi-code-reviewer-setup.md",
+        # v1.2.4 round-100: docs/README.license joins the allowed boundary.
+        #   RANGE REGISTRATION only - the 27 / 38 check counts are unchanged and
+        #   no security assertion is relaxed. docs/ previously had no license
+        #   record; see docs/README.license for the classification.
+        "docs/README.license",
         "docs/kimi-code-reviewer-app.env.example",
         "docs/kimi-code-reviewer-app-manifest.json",
         # v1.2.4 round-96 (W3-2 / W5): two new review-record documents.

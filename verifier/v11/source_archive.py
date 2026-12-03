@@ -106,9 +106,17 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0 stays above as history (append-only).
     # v1.2.4 round-99: BUNDLE_SHA256 follows the round-99 rebuilt
     #   chess.html (CodeRabbit C5 rollback snapshot, S2310 RAV while,
-    #   S2392/S2814 index rename). New SHA-256 e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0 / 1586950 B / 25804 LF.
+    #   S2392/S2814 index rename). New SHA-256 e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0 / 1586950 B / 25803 LF.
     #   Previous round-98 pin 4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d / 1586612 B / 25799 LF retained above as history.
-BUNDLE_SHA256 = "e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0"
+    # v1.2.4 round-100: BUNDLE_SHA256 follows the round-100 rebuilt
+    #   chess.html (T-04 engine re-init retry entry, T-05 rollback toast, T-24
+    #   dead branch, T-26 ECO standard-start reachability guard + unified ECO
+    #   switch, T-27/T-32 manifest-driven PGN rollback, T-28 multi-game PGN
+    #   split, T-29 bounded go-ack watchdog, T-30 eval settle, T-35/T-36/
+    #   T-37/T-38/T-39/T-40/T-41/T-42 UI fixes).
+    #   New SHA-256 0abfdd24dd13bc9db815b8d3696e440df9b68b8300fc051d4f97498a4397446b / 1621526 B / 26350 LF.
+    #   Previous round-99 pin e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0 / 1586950 B / 25803 LF retained above as history.
+BUNDLE_SHA256 = "0abfdd24dd13bc9db815b8d3696e440df9b68b8300fc051d4f97498a4397446b"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
