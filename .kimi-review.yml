@@ -61,6 +61,21 @@ files:
     - "**/*.keystore"
     - "**/*.jks"
     - "**/*.pem"
+    # round-98 K-04: shrink the third-party processing surface. The Action
+    # packs the FULL text of changed files into the prompt when the diff is
+    # small; verifier/ holds ~500 historical logs and rule programs, docs/
+    # holds internal notes, and native binaries/secrets carry no review value.
+    - "verifier/**"
+    - "docs/**"
+    - "**/*.so"
+    - "**/*.pdf"
+    - "**/*.env"
+    - ".env*"
+    - ".secrets/**"
+    - "gradlew"
+    - "gradlew.bat"
+    - "PATCH-NOTES.md"
+    - "worklog.md"
 
 rules:
   - name: Java 桥接方法必须带 JavascriptInterface 注解
