@@ -1,48 +1,34 @@
 # =============================================================================
 # Kimi Code Review — howardpen9/kimi-code-reviewer
 # -----------------------------------------------------------------------------
-# round-97 W0 DECISION (2026-12-03): option A — COMPLIANCE CORRECTION.
-#   round-96 switched this workflow to a Kimi Code MEMBERSHIP key and added a
-#   User-Agent shim that impersonated the official `the forged official-client UA` client.
-#   Both are withdrawn:
-#     * Official "Kimi Code Community Guidelines" forbid forging or tampering
-#       with client identity (User-Agent); violations may lead to suspended
-#       access / `Access terminated`.
-#     * The same guidelines state a Kimi Code subscription is limited to
-#       PERSONAL INTERACTIVE use; scripted / batch non-interactive use such as
-#       an automatic CI PR review is outside that scope.
-#   The upstream v2 UPGRADE IS KEPT (that is the real "supports Kimi Code API"
-#   capability: v2 added `base_url` + `model` inputs, v1.0.0 had neither).
-#   The default credential is now a Moonshot OPEN PLATFORM pay-as-you-go key
-#   (https://api.moonshot.cn/v1), which the official open platform documents
-#   for third-party / automated integrations. The membership key is NOT the
-#   default for CI any more.
+# round-97 (option A): withdrew the Kimi Code MEMBERSHIP key and the
+#   User-Agent shim. round-98 completes the compliance work:
+#     * model ID -> kimi-k3.1-pro (official, in-catalogue; the previous
+#       kimi-k2-0905 fallback came from an OUTDATED upstream .env.example and
+#       upstream's own default kimi-k2.5 is already retired)
+#     * least-privilege token, concurrency gate, fork-PR notice, content
+#       filtering, third-party processing disclosure, static regressions.
+#   See docs/kimi-code-reviewer-setup.md for the official-rule citations.
 #
-# Verified upstream v2 facts (round-96, unchanged):
-#   * pinned commit 460ade8bd46be58626af4e6242295742b27c86b9 (tag `v2`).
-#   * v2/action.yml declares base_url + model; `kimi_api_key` is documented as
-#     "Moonshot AI API key OR Kimi Code API key".
-#   * v2/action/index.ts: baseUrl = input || undefined;
-#     isKimiCode = baseUrl.includes('api.kimi.com/coding');
-#     model = input || (isKimiCode ? 'kimi-for-coding' : 'kimi-k2.5').
-#     We pass model explicitly so the retired default is never selected.
-#   * v2/src/kimi/client.ts POSTs `${baseUrl}/chat/completions`.
-#   * v2/src/config/schema.ts — files/rules are TOP-LEVEL; review.auto.enabled
-#     lives under review.auto. loader.ts hardcodes `.kimi-review.yml` and does
-#     NOT consume `config_path` (kept harmless).
-#   * v2/src/index.ts (App mode) reads only KIMI_API_KEY / KIMI_MODEL and
-#     passes NO baseUrl, so App mode always uses the open-platform endpoint.
-# -----------------------------------------------------------------------------
-# round-97 FUNC-01 closure: `upload` is now a PR target too. round-96 excluded
-#   it because a membership quota is a SHARED MONTHLY POOL that a wider trigger
-#   surface would drain. Under option A the cost is pay-as-you-go and metered,
-#   so that reason no longer applies. verifier_gate already runs on every PR.
-# -----------------------------------------------------------------------------
-# `fail_on: never` + `continue-on-error` keep any API failure (401/403/404/
-#   429/5xx) a WARNING, never a red required check. `fail_on` only governs
-#   review FINDINGS. Do NOT add this check to branch protection.
-# .github/ is structurally skipped by the upload channel — push this file
-#   DIRECTLY.
+# TRIGGER SEMANTICS (round-98 K-10): on.pull_request.branches filters the
+#   **base** branch, NOT the head. PR #68 is upload -> main (matched by
+#   `main`); a PR targeting `upload` is matched by `upload`. D7=a keeps
+#   [main, upload]. Filtering by head branch is done in the job-level `if`.
+#   This file MUST be pushed to BOTH main and upload (same bytes); a workflow
+#   file missing on the base branch cannot produce a check run for that PR.
+#   The PR is currently mergeable_state=dirty, which may also suppress the
+#   pull_request merge ref — verify the check run after resolving conflicts.
+#
+# COMPLIANCE INVARIANTS (do not regress):
+#   * No client-identity tampering and no runtime header injection.
+#   * ONLY a Moonshot OPEN PLATFORM pay-as-you-go key (MOONSHOT_API_KEY).
+#     A Kimi Code membership key is personal-interactive-only and the two
+#     APIs are explicitly NOT interchangeable.
+#   * Never switch to a trigger that exposes secrets to forked code.
+#   * The key exists only as an encrypted Secret; never in logs or env files.
+#   * This check is ADVISORY: fail_on=never + continue-on-error. Do NOT add
+#     it to branch protection required checks.
+# .github/ is structurally skipped by the upload channel — push DIRECTLY.
 # =============================================================================
 name: Kimi Code Review
 
@@ -50,11 +36,18 @@ on:
   pull_request:
     branches: [main, upload]
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
+# Least privilege by default; write scopes are granted ONLY to the two jobs
+# that actually need them (S1). The third-party Action never gets contents:write.
 permissions:
-  contents: read          # read-only source; NEVER contents: write
-  pull-requests: write
-  checks: write
+  contents: read
+
+concurrency:
+  # S3: Tier0 allows 1 concurrent request / 3 RPM. Serialise all review runs
+  # for the same PR so a burst of synchronize events cannot collide with 429.
+  group: kimi-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   review:
@@ -62,30 +55,57 @@ jobs:
     if: >-
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # K-10f: the Action already receives github_token explicitly; do not
+          # leave a credential-bearing remote in the workspace.
+          persist-credentials: false
 
       - name: Run Kimi Code Review
-        # v2 tag resolved to this commit via git ls-remote + shallow clone.
+        # Upstream v2 tag resolved via git ls-remote + shallow clone.
+        # Audit date 2026-12-03: client sends only Authorization + Content-Type,
+        # does not spoof UA and does not print the key. Pin by SHA, not tag.
         uses: howardpen9/kimi-code-reviewer@460ade8bd46be58626af4e6242295742b27c86b9
+        # S5: an API outage, quota exhaustion or a false-positive finding must
+        # degrade to a warning, never block a merge.
         continue-on-error: true
-        env:
-          # round-97: Moonshot OPEN PLATFORM key (pay-as-you-go). The old
-          # KIMICODE_API_KEY secret is no longer consumed by this workflow.
-          # NO User-Agent shim and NO NODE_OPTIONS injection: client identity
-          # is left untouched, as the official guidelines require.
-          KIMI_MODEL: ${{ vars.MOONSHOT_MODEL_ID || 'kimi-k2-0905' }}
         with:
           kimi_api_key: ${{ secrets.MOONSHOT_API_KEY }}
           github_token: ${{ github.token }}
           base_url: https://api.moonshot.cn/v1
-          # Verify the ID with GET https://api.moonshot.cn/v1/models before
-          # changing it. Set the repo variable MOONSHOT_MODEL_ID to switch
-          # without editing this file; the fallback is the model ID used by
-          # upstream v2's own .env.example for the open platform.
-          model: ${{ vars.MOONSHOT_MODEL_ID || 'kimi-k2-0905' }}
+          # D1=a. Verify with GET /v1/models before changing. Override via the
+          # repository variable MOONSHOT_MODEL_ID without editing this file.
+          model: ${{ vars.MOONSHOT_MODEL_ID || 'kimi-k3.1-pro' }}
           language: zh-CN
           fail_on: never
           config_path: .kimi-review.yml
+
+  # K-10d: fork PRs cannot receive repository secrets. Say so explicitly
+  # instead of silently skipping. This job holds NO API key and checks out
+  # NO untrusted code.
+  fork-notice:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: 'Kimi Code Review skipped: fork PRs do not receive repository secrets. ' +
+                    'This is intentional (never switch to a trigger that leaks secrets to forks). ' +
+                    'A maintainer can rerun the review after pushing the branch into this repository.'
+            });
