@@ -1,57 +1,54 @@
 # =============================================================================
 # Kimi Code Review — howardpen9/kimi-code-reviewer
 # -----------------------------------------------------------------------------
-# round-96 W0 DECISION (2026-12-02): UPGRADE to upstream v2, pinned to the
-#   verified commit 460ade8bd46be58626af4e6242295742b27c86b9 (tag `v2`,
-#   confirmed with `git ls-remote --tags` + a shallow clone of the tag), and
-#   use a KIMI CODE API KEY. This REPLACES round95's option C.
+# round-97 W0 DECISION (2026-12-03): option A — COMPLIANCE CORRECTION.
+#   round-96 switched this workflow to a Kimi Code MEMBERSHIP key and added a
+#   User-Agent shim that impersonated the official `the forged official-client UA` client.
+#   Both are withdrawn:
+#     * Official "Kimi Code Community Guidelines" forbid forging or tampering
+#       with client identity (User-Agent); violations may lead to suspended
+#       access / `Access terminated`.
+#     * The same guidelines state a Kimi Code subscription is limited to
+#       PERSONAL INTERACTIVE use; scripted / batch non-interactive use such as
+#       an automatic CI PR review is outside that scope.
+#   The upstream v2 UPGRADE IS KEPT (that is the real "supports Kimi Code API"
+#   capability: v2 added `base_url` + `model` inputs, v1.0.0 had neither).
+#   The default credential is now a Moonshot OPEN PLATFORM pay-as-you-go key
+#   (https://api.moonshot.cn/v1), which the official open platform documents
+#   for third-party / automated integrations. The membership key is NOT the
+#   default for CI any more.
 #
-#   round95 stayed on v1.0.0 because "v1.0.0 does not read base_url" and
-#   "a base_url-capable tag could not be confirmed from this environment".
-#   Both halves of that premise are now resolved with primary sources:
-#     * v1.0.0/action.yml  — NO base_url input (re-confirmed).
-#     * v2/action.yml      — declares base_url + model; kimi_api_key is
-#                            documented as "Moonshot AI API key OR Kimi Code
-#                            API key".
-#     * v2/action/index.ts — baseUrl = input || undefined;
-#                            isKimiCode = baseUrl.includes('api.kimi.com/coding');
-#                            model = input || (isKimiCode ? 'kimi-for-coding'
-#                                                         : 'kimi-k2.5').
-#     * v2/src/kimi/client.ts — POST `${baseUrl}/chat/completions`.
-#     * v2/src/config/schema.ts — files/rules ARE top-level (round95's
-#       .kimi-review.yml layout is correct for v2 as well); files.include
-#       IS supported; review.auto.enabled lives under review.auto.
-#     * v2/src/config/loader.ts — `config_path` is currently NOT consumed;
-#       the filename is hardcoded to .kimi-review.yml. Keeping the input is
-#       harmless, but do not expect a custom path to work.
-#     * v2/src/index.ts (GitHub App mode) — reads only KIMI_API_KEY /
-#       KIMI_MODEL and does NOT pass a baseUrl, so APP MODE still cannot use
-#       a Kimi Code key. Only the Action mode below is switched.
+# Verified upstream v2 facts (round-96, unchanged):
+#   * pinned commit 460ade8bd46be58626af4e6242295742b27c86b9 (tag `v2`).
+#   * v2/action.yml declares base_url + model; `kimi_api_key` is documented as
+#     "Moonshot AI API key OR Kimi Code API key".
+#   * v2/action/index.ts: baseUrl = input || undefined;
+#     isKimiCode = baseUrl.includes('api.kimi.com/coding');
+#     model = input || (isKimiCode ? 'kimi-for-coding' : 'kimi-k2.5').
+#     We pass model explicitly so the retired default is never selected.
+#   * v2/src/kimi/client.ts POSTs `${baseUrl}/chat/completions`.
+#   * v2/src/config/schema.ts — files/rules are TOP-LEVEL; review.auto.enabled
+#     lives under review.auto. loader.ts hardcodes `.kimi-review.yml` and does
+#     NOT consume `config_path` (kept harmless).
+#   * v2/src/index.ts (App mode) reads only KIMI_API_KEY / KIMI_MODEL and
+#     passes NO baseUrl, so App mode always uses the open-platform endpoint.
 # -----------------------------------------------------------------------------
-# Kimi Code API (membership quota, NOT Moonshot pay-as-you-go):
-#   China  base URL : https://api.kimi.com/coding/v1
-#   Overseas        : https://api.kimi.ai/coding/v1
-#   Models (per membership tier): k3 / k3-256k / kimi-for-coding /
-#   kimi-for-coding-highspeed. `kimi-for-coding` is the upstream default when
-#   base_url points at Kimi Code; it is a 256K coding model and is the
-#   conservative choice here. kimi-k2.5 was retired platform-wide 2026-08-31.
-#   Create the key at code.kimi.com -> Settings -> API Keys (max 5 keys).
+# round-97 FUNC-01 closure: `upload` is now a PR target too. round-96 excluded
+#   it because a membership quota is a SHARED MONTHLY POOL that a wider trigger
+#   surface would drain. Under option A the cost is pay-as-you-go and metered,
+#   so that reason no longer applies. verifier_gate already runs on every PR.
 # -----------------------------------------------------------------------------
-# `fail_on: never` + `continue-on-error` keep an exhausted membership quota,
-#   401/403/404/429 or any other API failure a WARNING, never a red required
-#   check. `fail_on` only governs review FINDINGS.
-# -----------------------------------------------------------------------------
-# This workflow is deliberately NOT added to `upload` PR targets (FUNC-01):
-#   Kimi Code consumes a SHARED MEMBERSHIP QUOTA, so widening the trigger
-#   surface would drain it. The six compile/scan workflows are widened, not
-#   this one. .github/ is structurally skipped by the upload channel, so this
-#   file must be pushed DIRECTLY.
+# `fail_on: never` + `continue-on-error` keep any API failure (401/403/404/
+#   429/5xx) a WARNING, never a red required check. `fail_on` only governs
+#   review FINDINGS. Do NOT add this check to branch protection.
+# .github/ is structurally skipped by the upload channel — push this file
+#   DIRECTLY.
 # =============================================================================
 name: Kimi Code Review
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, upload]
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
@@ -70,51 +67,25 @@ jobs:
         with:
           fetch-depth: 0
 
-      # round-96: v2's src/kimi/client.ts sends only Content-Type +
-      #   Authorization. Community reports a 403 "Kimi For Coding is
-      #   currently only available for Coding Agents" when the Kimi Code
-      #   endpoint sees an unrecognised User-Agent. Official Kimi docs do
-      #   NOT list this as a requirement, so this is a DEFENSIVE shim, not a
-      #   documented contract: it adds a recognised UA ONLY on requests to
-      #   api.kimi.com, changes nothing else, and is injected through
-      #   NODE_OPTIONS for this one step. If upstream later sets its own UA,
-      #   the shim's `has()` check leaves it untouched.
-      - name: Prepare Kimi Code User-Agent shim
-        run: |
-          cat > "$RUNNER_TEMP/kimi-ua-shim.cjs" <<'SHIM'
-          const _originalFetch = globalThis.fetch;
-          if (typeof _originalFetch === 'function') {
-            globalThis.fetch = function(input, init) {
-              const url = typeof input === 'string'
-                ? input : (input && input.url) || '';
-              if (url.includes('api.kimi.com')) {
-                const headers = new Headers(
-                  (init && init.headers) ||
-                  (typeof input === 'object' && input ? input.headers : undefined)
-                );
-                if (!headers.has('User-Agent')) {
-                  headers.set('User-Agent', 'KimiCLI/0.77');
-                }
-                return _originalFetch(input, Object.assign({}, init, { headers }));
-              }
-              return _originalFetch(input, init);
-            };
-          }
-          SHIM
-          node --check "$RUNNER_TEMP/kimi-ua-shim.cjs"
-
       - name: Run Kimi Code Review
         # v2 tag resolved to this commit via git ls-remote + shallow clone.
         uses: howardpen9/kimi-code-reviewer@460ade8bd46be58626af4e6242295742b27c86b9
         continue-on-error: true
         env:
-          NODE_OPTIONS: --require ${{ runner.temp }}/kimi-ua-shim.cjs
+          # round-97: Moonshot OPEN PLATFORM key (pay-as-you-go). The old
+          # KIMICODE_API_KEY secret is no longer consumed by this workflow.
+          # NO User-Agent shim and NO NODE_OPTIONS injection: client identity
+          # is left untouched, as the official guidelines require.
+          KIMI_MODEL: ${{ vars.MOONSHOT_MODEL_ID || 'kimi-k2-0905' }}
         with:
-          # Kimi Code membership key — NOT the Moonshot platform key.
-          kimi_api_key: ${{ secrets.KIMICODE_API_KEY }}
+          kimi_api_key: ${{ secrets.MOONSHOT_API_KEY }}
           github_token: ${{ github.token }}
-          base_url: https://api.kimi.com/coding/v1
-          model: kimi-for-coding
+          base_url: https://api.moonshot.cn/v1
+          # Verify the ID with GET https://api.moonshot.cn/v1/models before
+          # changing it. Set the repo variable MOONSHOT_MODEL_ID to switch
+          # without editing this file; the fallback is the model ID used by
+          # upstream v2's own .env.example for the open platform.
+          model: ${{ vars.MOONSHOT_MODEL_ID || 'kimi-k2-0905' }}
           language: zh-CN
           fail_on: never
           config_path: .kimi-review.yml
