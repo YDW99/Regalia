@@ -1626,7 +1626,12 @@ function formatEval(){
       return{emoji:posEmoji(evP),desc:posDesc(evP),score:_rvS};
     }
   }
-  if(_evalLoading||!_sfEvalReady)return{emoji:'🔬',desc:T('analyzing_ellipsis'),score:'--'};
+  // v1.2.4 round-103 (T-14): distinguish "正在分析" from "没有结果". _evalLoading
+  //   is the only proof that a search is running; !_sfEvalReady on its own just
+  //   means there is no result to show. After a discarded callback nothing is
+  //   searching, so the bar used to sit on 分析中 until the next dispatch.
+  if(_evalLoading)return{emoji:'🔬',desc:T('analyzing_ellipsis'),score:'--'};
+  if(!_sfEvalReady)return{emoji:'🔬',desc:T('eval_not_available'),score:'--'};
   const evP=playerColor==='white'?_sfEval:-_sfEval;
   if(Math.abs(_sfEval)>=90000){
     // Show mate distance — White's perspective: #+N means White forces mate, #-N means Black forces mate
@@ -1754,8 +1759,37 @@ let gameState=initState(),stateHistory=[],playerColor='white',selectedSquare=nul
     legalMvs=[],legalSet=new Set(),moveRecords=[],gameOver=null,_gameOverStatusKey=null,lastMove=null,
     pendingPromotion=null,isAIThinking=false,showNewGameDialog=false,
     showCtrlMap=false,aiLevel=4;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setGameOverStatusKey(v){_gameOverStatusKey=v;}
+function setGameOver(v){gameOver=v;}
+function setGameState(v){gameState=v;}
+function setIsAIThinking(v){isAIThinking=v;}
+function setLastMove(v){lastMove=v;}
+function setLegalMvs(v){legalMvs=v;}
+function setLegalSet(v){legalSet=v;}
+function setMoveRecords(v){moveRecords=v;}
+function setPendingPromotion(v){pendingPromotion=v;}
+function setSelectedSquare(v){selectedSquare=v;}
+function setShowNewGameDialog(v){showNewGameDialog=v;}
+function setStateHistory(v){stateHistory=v;}
 // v1.0.2: PGN save prompt state — when true, shows "💾是否保存PGN文件？" dialog
 let showSavePGNPrompt=false,_pendingActionAfterSave=null,_skipPGNSavePrompt=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowSavePGNPrompt(v){showSavePGNPrompt=v;}
 // v1.2.4 round-86 (P0-39) + round-87 (T-01): FIDE 9.2 / 9.3 draw-claim prompt
 //   state. These MUST live at module scope: _applyGameOver() (declared
 //   above) reads/writes them, and a function-local `let` would shadow the
@@ -1765,6 +1799,21 @@ let showSavePGNPrompt=false,_pendingActionAfterSave=null,_skipPGNSavePrompt=fals
 let showDrawClaimPrompt=false;   // is the claim prompt visible?
 let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
 let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+//
+//   NOTE: these two sit AFTER the three draw-claim `let` lines on purpose.
+//   verifier/v13/draw-claim-scope-test.js mutates that block with a regex that
+//   requires the three declarations to stay CONSECUTIVE; an accessor between
+//   them made the mutation throw and the guardrail went RED (8/9).
+function setShowDrawClaimPrompt(v){showDrawClaimPrompt=v;}
+function setDrawClaimStatusKey(v){_drawClaimStatusKey=v;}
 // v1.2.4 round-91 (Sonar #21 / PR#68 failure): REVIEWED, NOT CHANGED.
 //   The binding is already declared at module scope in game-logic.js:46
 //   and build-chess.py inlines that module BEFORE ui.js, so the combined
@@ -1774,6 +1823,18 @@ let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume i
 // Setup mode state
 let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
     setupHistory=[],setupRedoStack=[];
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setSetupErrors(v){setupErrors=v;}
+function setSetupHistory(v){setupHistory=v;}
+function setSetupMode(v){setupMode=v;}
+function setSetupRedoStack(v){setupRedoStack=v;}
 // v1.0.8: setupMarkerMode — when active, clicking a board square toggles a
 // 🔁 castle-rights marker ('castle') or a ⚡ en-passant marker ('ep') instead
 // of placing the currently-selected piece. setupPiece and setupMarkerMode
@@ -1789,11 +1850,33 @@ let setupMarkerMode=null;
 //   resets) route through the setHintText/setHintLoading accessors below.
 let hintText='',isHintLoading=false,hoveredSquare=null,aiThinkInfo='',
     gameOverSoundPlayed=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setAiThinkInfo(v){aiThinkInfo=v;}
+function setGameOverSoundPlayed(v){gameOverSoundPlayed=v;}
+function setIsHintLoading(v){isHintLoading=v;}
 function setHintText(v){hintText=v;}
 function setHintLoading(v){isHintLoading=v;}
 let soundOn=true;
 // Review & cache state
 let reviewBaseState=null,_cachedStatus=null,_cachedStatusKey='';
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setCachedStatus(v){_cachedStatus=v;}
+function setCachedStatusKey(v){_cachedStatusKey=v;}
+function setReviewBaseState(v){reviewBaseState=v;}
 // v1.2.4 round-100 (T-40): the SINGLE source of truth for the review base
 //   position. Two incompatible definitions used to exist:
 //     (a) ui-gameflow.js set reviewBaseState=cloneS(gameState) at game
@@ -1820,6 +1903,15 @@ function _deriveReviewBaseState(){
 // Control map cache
 let cachedCtrlMap=null,cachedCtrlKey='',renderPending=false,
     lastRenderTime=0,renderTimerId=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setCachedCtrlKey(v){cachedCtrlKey=v;}
 // v1.2.3 round-30 (redundant): removed `lastRenderRequest` — it was written
 //   but never read anywhere (leftover from the removed DIRTY_* incremental-
 //   render subsystem, see line-161 comment block).
@@ -1855,6 +1947,16 @@ function setTurnStartTime(v){_turnStartTime=v;}
 //   gameSPID         — the actual SP-ID of the current game (set when dlgChess960SPID is -1 → random)
 let dlgChess960=false,dlgChess960SPID=-1;
 let gameVariant=null,gameSPID=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setGameSPID(v){gameSPID=v;}
+function setGameVariant(v){gameVariant=v;}
 // v1.0.4 EXPANSION (this round): Time Control state
 //   dlgTimeControl      — object describing the chosen time control (null = untimed)
 //                          {type:'off'|'sudden'|'fischer'|'bronstein'|'usdelay', baseSec, incrementSec, delaySec}
@@ -1864,9 +1966,39 @@ let gameVariant=null,gameSPID=null;
 //   gameClockExpired    — 'white' | 'black' | null  (which side flagged out)
 let dlgTimeControl={type:'off',baseSec:300,incrementSec:3,delaySec:3};
 let gameClocks=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setGameClocks(v){gameClocks=v;}
 let gameClockTimerId=null;
 let gameClockExpired=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setGameClockExpired(v){gameClockExpired=v;}
 let reviewMode=false,reviewStep=0,reviewStates=[],reviewCritical=[];
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setReviewCritical(v){reviewCritical=v;}
+function setReviewMode(v){reviewMode=v;}
+function setReviewStates(v){reviewStates=v;}
+function setReviewStep(v){reviewStep=v;}
 // v1.0.3-p6: track the last reviewStep we scrolled into view, so scrollIntoView
 // only fires when the user navigates to a DIFFERENT step — not on every render
 // (which would yank the move list back to the active move and prevent the user
@@ -1948,6 +2080,15 @@ let _reviewEvalGlobal=true;
 // Used by exitReview() to restore the exact position the player was at,
 // instead of reverting to the initial position (reviewBaseState).
 let _preReviewSnapshot=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPreReviewSnapshot(v){_preReviewSnapshot=v;}
 let useBookMoves=false; // ECO BookMove: off by default, player opts in via New Game dialog
 let _ecoEnabled=true; // ECO opening recognition enabled — only true for free/ECO-selected openings
 // v1.2.4 round-100 (T-26): the ECO switches — ONE source of truth.
@@ -4565,6 +4706,15 @@ function _updateCtrlInfoPanel(){
 
 
 let _redoStack=[]; // Stack for redo (stores states pushed by undoMove)
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setRedoStack(v){_redoStack=v;}
 
 /**
  * Enter review mode — replay all moves and prepare review states.

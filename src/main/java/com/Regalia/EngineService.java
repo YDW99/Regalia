@@ -204,7 +204,11 @@ public class EngineService extends Service {
         synchronized (serviceOwnerLock) {
             if (serviceStopping || serviceOwner == null) {
                 Log.i(TAG, "Engine service create skipped — owner already stopped"); // mobsf-ignore: android_logging
-                try { stopSelf(); } catch (Throwable ignored) {}
+                try { stopSelf(); } catch (Throwable ignored) {
+                    // v1.2.4 round-103 (T-22): best-effort — the owner is already
+                    //   gone, so a failure to stop the service here must not abort
+                    //   the early return that keeps create() from re-publishing.
+                }
                 return;
             }
         }
@@ -248,7 +252,11 @@ public class EngineService extends Service {
         synchronized (serviceOwnerLock) {
             if (serviceStopping || serviceOwner == null) {
                 Log.i(TAG, "Engine service start skipped — owner already stopped"); // mobsf-ignore: android_logging
-                try { stopSelf(); } catch (Throwable ignored) {}
+                try { stopSelf(); } catch (Throwable ignored) {
+                    // v1.2.4 round-103 (T-22): best-effort — the owner is already
+                    //   gone, so a failure to stop the service here must not abort
+                    //   the early return that keeps start() from re-publishing.
+                }
                 return START_STICKY;
             }
         }
@@ -372,12 +380,11 @@ public class EngineService extends Service {
         }
     }
 
-    /** @deprecated use {@link #consumeDeferredNotice()} — the name promised
-     *  the retry obligation but the method only consumed the notice flag. */
-    @Deprecated
-    public static boolean consumeStartPending() {
-        return consumeDeferredNotice();
-    }
+    // v1.2.4 round-103 (T-21): the consumeStartPending() alias is DELETED. Its
+    //   only caller (StockfishNative) already migrated to consumeDeferredNotice(),
+    //   and this is an app, not a library — there is no out-of-tree caller. The
+    //   alias was dead code that also carried an incomplete @Deprecated
+    //   (no since / forRemoval).
 
     /** v1.2.4 round-95 (C6 / CodeRabbit Major): actually RETRY the deferred
      *  foreground-service start when the app returns to the foreground.

@@ -1682,7 +1682,7 @@ const _i18n={
 'play_color':{zh:'执棋颜色',en:'Play Color'},
 'white_first':{zh:'白方（先手）',en:'White (first)'},
 'black_second':{zh:'黑方（后手）',en:'Black (second)'},
-'start_game_pawn':{zh:'开始游戏 ♟',en:'Start Game ♟'},
+'start_game_pawn':{zh:'开始游戏 ♟️',en:'Start Game ♟️'},
 'piece':{zh:'棋子:',en:'Piece:'},
 'color':{zh:'颜色:',en:'Color:'},
 'turn_side':{zh:'走棋方:',en:'Turn:'},
@@ -1807,6 +1807,9 @@ const _i18n={
 'losing':{zh:'你输了',en:'You Lost'},
 'draw_game':{zh:'和棋',en:'Draw'},
 'analyzing_ellipsis':{zh:'分析中',en:'Analyzing'},
+// v1.2.4 round-103 (T-14): "分析中" must mean a search really is running.
+//   Without this key a discarded eval callback left the bar frozen on 分析中.
+'eval_not_available':{zh:'评估不可用',en:'Eval unavailable'},
 'stalemate':{zh:'逼和！平局！',en:'Stalemate! Draw!'},
 'fifty_move_draw':{zh:'50步规则和棋！',en:'50-move rule draw!'},
 'seventy_five_move_draw':{zh:'75步规则和棋！',en:'75-move rule draw!'},
@@ -4742,6 +4745,15 @@ let _aiSafetyTimerId=null;
 //   ASSIGNMENTS in this file as implicit globals (S2703) — those are old,
 //   untouched lines and stay unflagged; reads are never flagged.
 let _aiRetryCount=0;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setAiRetryCount(v){_aiRetryCount=v;}
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
 // v1.2.4 round-84 (R77 BUG-01/P0) + round-85 (PR #64 Major): request-identity
@@ -4782,11 +4794,20 @@ let _currentAiRequestId=0;
 //   when the ack's id is STILL the current request — a superseded task's
 //   ack is ignored and its late bestmove fails the guard.
 function _invalidateAiRequest(reason){
-  _aiMoveRequestId++;
-  // v1.2.4 round-100 (T-29): the request is void — the ack watchdog for it
-  //   must not fire any more.
-  _clearGoAckWatchdog();
-  console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
+_aiMoveRequestId++;
+// v1.2.4 round-100 (T-29): the request is void — the ack watchdog for it
+//   must not fire any more.
+_clearGoAckWatchdog();
+// v1.2.4 round-103 (T-12): the retry budget belongs to ONE request chain.
+//   Without this reset a chain that already burned a retry (undo / redo /
+//   enter-review / game-reset / engine restart all land here) handed its
+//   leftover count to the NEXT chain, which then gave up after fewer retries
+//   than _GO_ACK_MAX_RETRIES — or on its very first timeout.
+//   The watchdog's OWN retry path is unaffected: it re-dispatches through
+//   doAIMove(), which bumps _aiMoveRequestId directly and never calls this
+//   function, so a single chain still stops after _GO_ACK_MAX_RETRIES.
+_goAckRetryCount=0;
+console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
 }
 // ============================================================================
 // ENGINE "GO" ACK WATCHDOG (v1.2.4 round-100, T-29)
@@ -4828,17 +4849,22 @@ function _armGoAckWatchdog(requestId){
     _goAckRequestId=0;
     // A newer request superseded this one — its own watchdog is armed.
     if(_rid!==_aiMoveRequestId)return;
-    if(_goAckRetryCount>=_GO_ACK_MAX_RETRIES){
-      // Bounded: give up. The request is treated as CANCELLED — the
-      // thinking state is cleared (so the heartbeat is no longer blinded)
-      // and the user is told, so a retry stays possible.
-      console.error('[AI] engine go ack never arrived (request '+_rid+') — giving up after '+_goAckRetryCount+' retries');
-      _goAckRetryCount=0;
-      isAIThinking=false;_aiBarInfo='';
-      showToast(T('engine_go_ack_cancelled'));
-      render();
-      return;
-    }
+if(_goAckRetryCount>=_GO_ACK_MAX_RETRIES){
+// Bounded: give up. The request is treated as CANCELLED — the
+// thinking state is cleared (so the heartbeat is no longer blinded)
+// and the user is told, so a retry stays possible.
+console.error('[AI] engine go ack never arrived (request '+_rid+') — giving up after '+_goAckRetryCount+' retries');
+// v1.2.4 round-103 (T-11): invalidate the epoch, so a LATE onEngineGoStarted
+//   for this cancelled request can no longer re-sync _currentAiRequestId and
+//   let its bestmove through the identity guard — the UI had already told the
+//   user "已取消" while the AI still moved. It also resets the retry budget
+//   (T-12), so the explicit reset that used to sit here is gone.
+_invalidateAiRequest('go-ack-gave-up');
+isAIThinking=false;_aiBarInfo='';
+showToast(T('engine_go_ack_cancelled'));
+render();
+return;
+}
     _goAckRetryCount++;
     console.warn('[AI] engine go ack timeout (request '+_rid+') — the request is treated as cancelled; retrying ('+_goAckRetryCount+'/'+_GO_ACK_MAX_RETRIES+')');
     // The request is treated as CANCELLED: clear the thinking state (a
@@ -5190,10 +5216,14 @@ function queryECOBookMove(s) {
   //   line. _isReachableFromStandardStart() replays the history from the
   //   canonical initial position and compares the result with the live
   //   position, so the book is only applied to a genuinely standard line.
-  if(!_isReachableFromStandardStart(s))return null;
-  _ensureEcoParsed();
+  // v1.2.4 round-103 (T-15): the 10-half-move cap is checked FIRST. It used to
+  //   run after _isReachableFromStandardStart(), which replays the WHOLE history
+  //   (each makeMv() copies the accumulated history) only to return null anyway
+  //   for every position past the cap — pure waste on the UI thread in long games.
   const hist = s.moveHistory || [];
   if (hist.length >= 10) return null;
+  if(!_isReachableFromStandardStart(s))return null;
+  _ensureEcoParsed();
   // Use multi-depth hash index for faster lookup
   if (!ecoHashMap) buildEcoHashMap();
   const candidates = [];
@@ -5255,6 +5285,15 @@ function queryECOBookMove(s) {
 
 // ECO Opening Recommendation for player's turn (LRU cache using Map)
 let _ecoRecCache=new Map();const _ECO_REC_CACHE_MAX=200;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setEcoRecCache(v){_ecoRecCache=v;}
 function getECORecommendation(s){
 _ensureEcoParsed();
 const hist=s.moveHistory||[];
@@ -7608,25 +7647,106 @@ window._flushReviewEvalCache=function(){
 // Track which review step the eval was requested for — allows onEngineEval to
 // discard stale callbacks when the user has navigated to a different step.
 let _reviewEvalRequestedStep=-1;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setReviewEvalRequestedStep(v){_reviewEvalRequestedStep=v;}
 // Debounce timer for review eval — prevents rapid navigation from triggering multiple engine evals
 let _reviewEvalDebounceTimer=null;
 // Flag: after startGame() or importFEN(), the first engineGo call must use engineGoNewGame()
 // to send ucinewgame atomically on the same thread (fixes race condition bug)
 let _needNewGameForEngine=true;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setNeedNewGameForEngine(v){_needNewGameForEngine=v;}
 let showAboutPage=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowAboutPage(v){showAboutPage=v;}
 let showEngineConfig=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowEngineConfig(v){showEngineConfig=v;}
 let showImportDialog=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowImportDialog(v){showImportDialog=v;}
 // v1.0.4 Round-5 Rev27: Resign confirmation dialog state + winner color.
 // _resignWinnerColor is set when the human resigns: it stores the color that
 // WINS (i.e. the AI's color). Used by _gameOverStrFromStatus() and _buildPGNString()
 // to produce the correct display text and PGN [Result]/[Termination] tags.
 let showResignConfirm=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowResignConfirm(v){showResignConfirm=v;}
 let _resignWinnerColor=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setResignWinnerColor(v){_resignWinnerColor=v;}
 // v1.0.4 Rev47: Timeout winner color — stores which color WINS by timeout.
 // Used by _gameOverStrFromStatus('timeout') for re-localization on language toggle.
 let _timeoutWinnerColor=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setTimeoutWinnerColor(v){_timeoutWinnerColor=v;}
 // v1.0.4 Round-5 Rev18: PGN cache manager dialog state
 let showPGNCacheManager=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowPGNCacheManager(v){showPGNCacheManager=v;}
 let _pgnCacheList=[]; // [{name, size, mtime, tags}]
 let _pgnCacheSelected=new Set(); // set of names selected for deletion
 // v1.0.4 Round-5 Rev21: Tag filter / search state for PGN cache manager.
@@ -7643,6 +7763,15 @@ let engineConfigTab='engine';
 // [%clk] comments, etc.) — not just the rebuilt move text from _buildPGNString().
 // Set by importPGN/importPGNFile, cleared by startGame.
 let _cachedOriginalPGN=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setCachedOriginalPGN(v){_cachedOriginalPGN=v;}
 // v1.0.3: Cached FEN from setup mode — when the user sets up a custom position
 // and then plays moves, this FEN is included in the exported PGN as [FEN] and
 // [SetUp "1"] headers. Set by exitSetup, cleared by startGame.
@@ -7659,6 +7788,15 @@ function _setSetupFEN(v){_setupFEN=v;}
 // instead of "1. Bxf7+ Kxf7 2. Ne5 ...".
 // Default 1 (standard initial position). Reset by startGame.
 let _importedStartMoveNum=1;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setImportedStartMoveNum(v){_importedStartMoveNum=v;}
 let showVariations=false; // 💬显示变例 toggle state
 let _reviewAnalyzeSafetyTimer=null; // Safety timeout for reviewAnalyzeAll (prevents infinite hang)
 // v1.2.3 round-57c (crash-loop terminator): wall-clock timestamp
@@ -7719,25 +7857,36 @@ function _reviewAnalyzedCount(){
   }catch(e){console.warn('[AIBridge] _reviewAnalyzedCount failed:',e?.message?e.message:e);return 0;}
 }
 
-// v1.2.4 round-101 (A方案 ④): 跨对局键空间净化。
+// v1.2.4 round-103 (T-01/T-02/T-03): 跨对局键空间净化改为**按步失效**。
 //
-// _reviewEvalCache 的 key 只有步序、不含对局身份（ai-bridge.js:61），而缓存会
-//   持久化到 eval_cache.json + localStorage 并在模块构造时同步加载。缓存只在
-//   「新对局 / _resetGameUIState / PGN 导入」三处被清空，enterReview() 还明确
-//   保留它（ui.js:4650）。因此页面重载 / 进程被杀后恢复时，上一局的步序条目
-//   仍在，而 _reviewAnalyzeStep 是 -1 —— 复盘界面分子虚高，甚至可能直接显示
-//   「全部分析完成」。
+// round-101 的做法是「整局一个哈希 token，不匹配就 clear()」。缓存本身是**按步序**
+//   为键的，所以「整局清空」会连带删掉局面并未改变的步骤 —— 三条真实数据丢失路径：
+//   ① 同一局追加一步后 token 变 → 此前已分析且局面未变的步骤全被删；
+//   ② importPGN() 写入 [%eval] 后 enterReview() 看到新局 token → 刚导入的评估被删；
+//   ③ 升级后 token key 缺失（读出 null）→ null !== tok → 首次进复盘即清空旧缓存。
 //
-// 修法：用一个**独立**的持久化 key 记录「这份缓存属于哪一局」，enterReview()
-//   时比对；不一致就整体清空并写入新 token。**不改动缓存本体的序列化格式**
-//   （仍是 JSON.stringify(Array.from(m.entries()))），因此无需迁移、无向后兼容风险。
+// 正确口径：步 i 的评估只依赖「起始局面 + 第 0..i-1 步走法」。因此
+//   · 起始局面变 → 全部失效；
+//   · 否则找出**首个分歧走法索引 j**，只删除 key > j。步 j 本身仍然有效 —— 它只
+//     依赖第 0..j-1 步，而这些步都未变。
+//
+// token 格式（存在独立 key，**缓存本体的序列化格式不变**，因此无需迁移）：
+//   "<起始局面哈希>:<走法哈希>,<走法哈希>,..."
+// 两个 token 的公共前缀长度恰好等于两局一致的走法数 —— 这就是按步失效所需的全部信息。
 const _REVIEW_GAME_TOKEN_KEY='Regalia_reviewEvalCacheGame';
 
+// 起始局面取 reviewBaseState：enterReview()（ui.js:4643）与 importPGN()
+//   （tablebase.js:1505）都先于本函数赋值。旧实现读 reviewStates[0]，但 enterReview()
+//   在绑定前才执行 reviewStates=[]，所以那一分支在这条路径上恒为假 —— 起始局面
+//   从未真正参与过比对。
 function _reviewGameToken(){
-  let h=0;
   try{
+    let _sh=0;
+    if(typeof reviewBaseState!=='undefined'&&reviewBaseState&&typeof computeHash==='function'){
+      _sh=computeHash(reviewBaseState)>>>0;
+    }
     const _n=(typeof moveRecords!=='undefined'&&moveRecords)?moveRecords.length:0;
-    h=(h*31+_n)>>>0;
+    const _mv=new Array(_n);
     for(let i=0;i<_n;i++){
       const mr=moveRecords[i];
       let t='';
@@ -7746,38 +7895,97 @@ function _reviewGameToken(){
         else if(mr.san) t=String(mr.san);
         else if(mr.from!==undefined&&mr.to!==undefined) t=String(mr.from)+String(mr.to);
       }
+      let h=0;
       for(let k=0;k<t.length;k++)h=(h*31+t.charCodeAt(k))>>>0;
+      _mv[i]=h;
     }
-    if(typeof reviewStates!=='undefined'&&reviewStates&&reviewStates[0]&&typeof computeHash==='function'){
-      h=(h*31+(computeHash(reviewStates[0].state)>>>0))>>>0;
+    return _sh+':'+_mv.join(',');
+  }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);return '0:';}
+}
+
+// 解析 round-103 格式；缺 key 或 round-101/102 的单哈希旧格式一律返回 null，
+//   由调用方决定「采用」还是「清空」。
+function _parseReviewGameToken(tok){
+  if(typeof tok!=='string'||tok==='')return null;
+  const _i=tok.indexOf(':');
+  if(_i<0)return null;
+  const _s=tok.slice(0,_i);
+  if(!/^\d+$/.test(_s))return null;
+  const _rest=tok.slice(_i+1);
+  const _mv=[];
+  if(_rest!==''){
+    const _parts=_rest.split(',');
+    for(let k=0;k<_parts.length;k++){
+      if(!/^\d+$/.test(_parts[k]))return null;
+      _mv.push(Number(_parts[k]));
     }
-  }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);}
-  return String(h);
+  }
+  return {start:Number(_s),moves:_mv};
+}
+
+function _reviewEvalCacheReadToken(){
+  let _prev=null;
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
+      _prev=AndroidBridge.persistentGet(_REVIEW_GAME_TOKEN_KEY);
+    }
+  }catch(e){_prev=null;}
+  if(_prev===null||_prev===undefined){
+    try{_prev=localStorage.getItem(_REVIEW_GAME_TOKEN_KEY);}catch(e){_prev=null;}
+  }
+  return (_prev===null||_prev===undefined||_prev==='')?null:String(_prev);
+}
+
+// 记录「这份缓存属于当前这一局」。importPGN() 在**成功路径**上也调用它，使随后
+//   enterReview() 看到匹配 token 而不再清空刚导入的 [%eval]（T-02）。
+function _reviewEvalCacheWriteToken(tok){
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
+      AndroidBridge.persistentSetSync(_REVIEW_GAME_TOKEN_KEY,tok);
+    }
+  }catch(e){/* best-effort */}
+  try{localStorage.setItem(_REVIEW_GAME_TOKEN_KEY,tok);}catch(e){/* best-effort */}
 }
 
 function _reviewEvalCacheBindGame(){
   try{
     if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache)return;
     const _tok=_reviewGameToken();
-    let _prev=null;
-    try{
-      if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
-        _prev=AndroidBridge.persistentGet(_REVIEW_GAME_TOKEN_KEY);
-      }
-    }catch(e){_prev=null;}
-    if(_prev===null||_prev===undefined){
-      try{_prev=localStorage.getItem(_REVIEW_GAME_TOKEN_KEY);}catch(e){_prev=null;}
+    const _prev=_reviewEvalCacheReadToken();
+    if(_prev===null){
+      // T-03：升级后尚无 token key —— **采用**现有缓存并写入 token。在此处清空
+      //   会静默丢掉用户已经付出引擎时间的评估。
+      _reviewEvalCacheWriteToken(_tok);
+      return;
     }
-    if(_prev!==_tok){
-      // 缓存属于另一局（或首次运行）：整体清空，避免步序键空间跨局污染。
+    const _old=_parseReviewGameToken(_prev);
+    if(!_old){
+      // round-101/102 的 token 是单个哈希、没有逐走法粒度，无法证明这份缓存属于
+      //   哪一局。**清空**：错误评估会误导用户，缺失评估只花引擎时间。
       try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
+      _reviewEvalCacheWriteToken(_tok);
+      return;
     }
-    try{
-      if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
-        AndroidBridge.persistentSetSync(_REVIEW_GAME_TOKEN_KEY,_tok);
+    const _cur=_parseReviewGameToken(_tok);
+    if(_cur===null||_old.start!==_cur.start){
+      try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
+    }else{
+      const _a=_old.moves,_b=_cur.moves;
+      const _n=Math.min(_a.length,_b.length);
+      let _j=_n;
+      for(let i=0;i<_n;i++){if(_a[i]!==_b[i]){_j=i;break;}}
+      if(_j<_a.length||_j<_b.length){
+        // 先收集再删除，避免在迭代 keys() 的同时改动 Map。
+        const _drop=[];
+        try{
+          for(const _k of _reviewEvalCache.keys()){if(Number(_k)>_j)_drop.push(_k);}
+        }catch(e){console.warn('[AIBridge] eval cache key scan failed:',e?.message?e.message:e);}
+        for(let i=0;i<_drop.length;i++){
+          try{_reviewEvalCache.delete(_drop[i]);}catch(e){console.warn('[AIBridge] eval cache drop failed:',e?.message?e.message:e);}
+        }
       }
-    }catch(e){/* best-effort */}
-    try{localStorage.setItem(_REVIEW_GAME_TOKEN_KEY,_tok);}catch(e){/* best-effort */}
+    }
+    _reviewEvalCacheWriteToken(_tok);
   }catch(e){console.warn('[AIBridge] _reviewEvalCacheBindGame failed:',e?.message?e.message:e);}
 }
 // v1.1.1 Phase 65: Export annotation dialog state for handleBackPress integration
@@ -7806,6 +8014,15 @@ let _batchWriteMode=false;
 //   - PGN cache archives and clipboard copies
 // Persists across sessions via AndroidBridge.persistentSet('Regalia_humanName', ...).
 let _humanPlayerName=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setHumanPlayerName(v){_humanPlayerName=v;}
 // v1.0.4 Rev24 NEW: Explicit player names from PGN import.
 // When set (non-null), _buildPGNString uses these verbatim for [White]/[Black]
 // instead of the default "你"/"AI对手". Cleared by startGame().
@@ -7813,7 +8030,25 @@ let _humanPlayerName=null;
 //   `let x;` is already undefined by default; explicit `= undefined` is
 //   redundant and can mislead readers into thinking there's special semantics.
 let playerWhite;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPlayerWhite(v){playerWhite=v;}
 let playerBlack;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPlayerBlack(v){playerBlack=v;}
 // v1.0.4 Rev24: Load _humanPlayerName from persistent storage at module init.
 // This runs synchronously, so the name is available before the first render.
 try{
@@ -9859,6 +10094,15 @@ function _convertPVtoSAN(pvString, state){
 // The cache is cleared at the start of each _processDeferredVariations()
 // call (per-search scope) to bound memory usage.
 let _pvCache=new Map();
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPvCache(v){_pvCache=v;}
 const _PV_CACHE_MAX=200; // Bound: ~8 PV lines × ~25 moves = 200 entries max
 
 // Convert a PV to SAN using the prefix cache. `stateHash` is the hash of
@@ -11825,7 +12069,25 @@ function onSettingsImported(result){
 // MultiPV progress callback — receives secondary PV lines during search
 // Used to display alternative engine suggestions in real-time
 let _multiPVLines=[]; // Stores current MultiPV analysis lines
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setMultiPVLines(v){_multiPVLines=v;}
 let _multiPVResult=null; // Stores the final MultiPV result from last search
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setMultiPVResult(v){_multiPVResult=v;}
 function onMultiPVProgress(pvInfo){
   try{
     const info=typeof pvInfo==='string'?JSON.parse(pvInfo):pvInfo;
@@ -12156,11 +12418,29 @@ function _checkPVDivergenceSANs(){
 // If no divergence yet, keep cached (don't display).
 let _pendingEnginePVs=[];
 
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPendingEnginePVs(v){_pendingEnginePVs=v;}
+
 // v1.0.2: _pendingEngineSANs stores engine variations in SAN format (already
 // converted from UCI). These are the mainline + MultiPV predictions that should
 // NOT be displayed immediately — they're cached until divergence.
 // Each entry: {san, fromMoveIdx, firstMoveIsWhite, varMoveNum, matchedUpTo}
 let _pendingEngineSANs=[];
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPendingEngineSANs(v){_pendingEngineSANs=v;}
 
 // Called from onBestMove (via _processDeferredVariations) to register a new
 // PV for divergence tracking. The PV starts from the position BEFORE the
@@ -12453,6 +12733,15 @@ function _clearMultiPVDisplayCache(){
 
 // Store the last engine variation (PV) for move records
 let _lastEngineVariation=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setLastEngineVariation(v){_lastEngineVariation=v;}
 // Store the ponder move from engine's bestmove output
 let _lastPonderMoveFromEngine=null;
 // Ponder move in SAN notation for display (opponent's predicted reply)
@@ -13160,6 +13449,15 @@ function _updateAllEvalDisplays(){_updateEvalDisplay();_updateReviewEvalUI();}
 //   through setHintBarInfo() below; older untouched assignment lines keep
 //   resolving to these same bindings.
 let _aiBarInfo='';
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setAiBarInfo(v){_aiBarInfo=v;}
 let _hintBarInfo='';
 let _ponderBarInfo='';
 function setHintBarInfo(v){_hintBarInfo=v;}
@@ -13391,7 +13689,10 @@ function _pgnFirstGameSplit(text){
   //   WebView 84 floor (unlike Array.prototype.at, which needs Chrome 92;
   //   the remaining [x.length-1] index below stays for that reason —
   //   S7755 platform exemption, round68-audit.md T9).
-  const _blankRunStart=(line,idx,run)=>/^\s*$/.test(line)?(run===-1?idx:run):-1;
+  // v1.2.4 round-103 (T-26): the _blankRunStart arrow function declared here was
+  //   never referenced — round-68 moved the blank-run tracker into the local
+  //   helper further down (_run=_isBlank?(_run===-1?_i:_run):-1) and left the
+  //   original behind. Deleted.
   let _i;
   _pos[0]=0;
   for(_i=0;_i<_ls.length;_i++)_pos[_i+1]=_pos[_i]+_ls[_i].length+1;
@@ -13477,8 +13778,6 @@ function _parsePGN(pgnText){
   //   (a PGN whose escape line sat between two tags kept only the first
   //   tag and the import failed). Splitting first lets the scanner see the
   //   escape line itself and treat it as part of the header block.
-  //   Strip PGN escape lines: lines starting with '%' in column 0 (DroidFish PgnScanner)
-  pgnText=pgnText.replace(/^%.*$/gm,'');
   if(gameBlocks.length>1){
     // v1.2.4 round-86 (P0-27): tell the user that only the first game of a
     //   multi-game PGN is loaded. Previously the truncation was SILENT -- the
@@ -13487,6 +13786,14 @@ function _parsePGN(pgnText){
     pgnText=gameBlocks[0];
     try{ if(typeof showToast==='function') showToast(T('pgn_multi_game_notice'),5000); }catch(e){}
   }
+  // v1.2.4 round-103 (T-08): strip the escape lines AFTER the first game has been
+  //   selected. The strip used to run first and was then thrown away by
+  //   pgnText=gameBlocks[0], which is the UNSTRIPPED first block — so in a
+  //   multi-game PGN the FEN extraction below still read the "%" lines and
+  //   startFEN could end up as an escape line's text. Single- and multi-game
+  //   PGNs now get the same cleanup.
+  //   Strip PGN escape lines: lines starting with '%' in column 0 (DroidFish PgnScanner)
+  pgnText=pgnText.replace(/^%.*$/gm,'');
 
   // Extract FEN from headers if present (for custom starting positions)
   // Handle both [FEN "..."] and [FEN ...] (missing quotes)
@@ -14408,77 +14715,82 @@ function _executeAndRecord(state,move,notation){
 let _preImportGameVariant=null;
 let _preImportGameSPID=null;
 let _preImportChess960Mode=false;
+// v1.2.4 round-103 (T-06): the ORIGINAL game's review evals, captured BEFORE
+//   importPGN clears the cache. _reviewEvalCache is cleared by the explicit
+//   clear below AND again by _resetGameUIState(), and the manifest never
+//   restored it, so a failed import left the cache empty.
+let _preImportEvalCache=null;
 const _IMPORT_ROLLBACK_FIELDS=[
 // --- game / board state -------------------------------------------------
-['gameState',null,function(){return gameState;},function(v){gameState=v;}],
-['moveRecords',null,function(){return moveRecords;},function(v){moveRecords=v;}],
-['stateHistory',null,function(){return stateHistory;},function(v){stateHistory=v;}],
-['reviewBaseState',null,function(){return reviewBaseState;},function(v){reviewBaseState=v;}],
-['lastMove',null,function(){return lastMove;},function(v){lastMove=v;}],
-['gameOver',null,function(){return gameOver;},function(v){gameOver=v;}],
-['_gameOverStatusKey',null,function(){return _gameOverStatusKey;},function(v){_gameOverStatusKey=v;}],
-['gameOverSoundPlayed',false,function(){return gameOverSoundPlayed;},function(v){gameOverSoundPlayed=v;}],
-['gameClocks',null,function(){return gameClocks;},function(v){gameClocks=v;}],
-['gameClockExpired',null,function(){return gameClockExpired;},function(v){gameClockExpired=v;}],
-['_turnStartTime',0,function(){return _turnStartTime;},function(v){_turnStartTime=v;}],
-['_redoStack',null,function(){return _redoStack;},function(v){_redoStack=v;}],
+['gameState',null,function(){return gameState;},function(v){if(typeof setGameState==='function')setGameState(v);}],
+['moveRecords',null,function(){return moveRecords;},function(v){if(typeof setMoveRecords==='function')setMoveRecords(v);}],
+['stateHistory',null,function(){return stateHistory;},function(v){if(typeof setStateHistory==='function')setStateHistory(v);}],
+['reviewBaseState',null,function(){return reviewBaseState;},function(v){if(typeof setReviewBaseState==='function')setReviewBaseState(v);}],
+['lastMove',null,function(){return lastMove;},function(v){if(typeof setLastMove==='function')setLastMove(v);}],
+['gameOver',null,function(){return gameOver;},function(v){if(typeof setGameOver==='function')setGameOver(v);}],
+['_gameOverStatusKey',null,function(){return _gameOverStatusKey;},function(v){if(typeof setGameOverStatusKey==='function')setGameOverStatusKey(v);}],
+['gameOverSoundPlayed',false,function(){return gameOverSoundPlayed;},function(v){if(typeof setGameOverSoundPlayed==='function')setGameOverSoundPlayed(v);}],
+['gameClocks',null,function(){return gameClocks;},function(v){if(typeof setGameClocks==='function')setGameClocks(v);}],
+['gameClockExpired',null,function(){return gameClockExpired;},function(v){if(typeof setGameClockExpired==='function')setGameClockExpired(v);}],
+['_turnStartTime',0,function(){return _turnStartTime;},function(v){if(typeof setTurnStartTime==='function')setTurnStartTime(v);}],
+['_redoStack',null,function(){return _redoStack;},function(v){if(typeof setRedoStack==='function')setRedoStack(v);}],
 // --- variant identity (T-27) -------------------------------------------
 // The engine-side UCI_Chess960 flag is owned by chess960.js; the manifest
 // reads it through isChess960Mode() and restores it by RE-ISSUING the
 // option through setChess960Mode() (the engine has to be told again).
-['gameVariant',null,function(){return _preImportGameVariant;},function(v){gameVariant=v;}],
-['gameSPID',null,function(){return _preImportGameSPID;},function(v){gameSPID=v;}],
+['gameVariant',null,function(){return _preImportGameVariant;},function(v){if(typeof setGameVariant==='function')setGameVariant(v);}],
+['gameSPID',null,function(){return _preImportGameSPID;},function(v){if(typeof setGameSPID==='function')setGameSPID(v);}],
 ['_engineChess960Mode',false,function(){return _preImportChess960Mode;},function(v){if(typeof setChess960Mode==='function')setChess960Mode(!!v);}],
 // --- player identity / PGN anchors --------------------------------------
-['playerWhite',undefined,function(){return playerWhite;},function(v){playerWhite=v;}],
-['playerBlack',undefined,function(){return playerBlack;},function(v){playerBlack=v;}],
-['_humanPlayerName',undefined,function(){return _humanPlayerName;},function(v){_humanPlayerName=v;}],
+['playerWhite',undefined,function(){return playerWhite;},function(v){if(typeof setPlayerWhite==='function')setPlayerWhite(v);}],
+['playerBlack',undefined,function(){return playerBlack;},function(v){if(typeof setPlayerBlack==='function')setPlayerBlack(v);}],
+['_humanPlayerName',undefined,function(){return _humanPlayerName;},function(v){if(typeof setHumanPlayerName==='function')setHumanPlayerName(v);}],
 ['_setupFEN',null,function(){return _setupFEN;},function(v){if(typeof _setSetupFEN==='function')_setSetupFEN(v);}],
-['_importedStartMoveNum',1,function(){return _importedStartMoveNum;},function(v){_importedStartMoveNum=v;}],
+['_importedStartMoveNum',1,function(){return _importedStartMoveNum;},function(v){if(typeof setImportedStartMoveNum==='function')setImportedStartMoveNum(v);}],
 // --- review state -------------------------------------------------------
-['reviewMode',false,function(){return reviewMode;},function(v){reviewMode=v;}],
-['reviewStep',0,function(){return reviewStep;},function(v){reviewStep=v;}],
-['reviewStates',null,function(){return reviewStates;},function(v){reviewStates=v;}],
-['reviewCritical',null,function(){return reviewCritical;},function(v){reviewCritical=v;}],
-['_preReviewSnapshot',null,function(){return _preReviewSnapshot;},function(v){_preReviewSnapshot=v;}],
+['reviewMode',false,function(){return reviewMode;},function(v){if(typeof setReviewMode==='function')setReviewMode(v);}],
+['reviewStep',0,function(){return reviewStep;},function(v){if(typeof setReviewStep==='function')setReviewStep(v);}],
+['reviewStates',null,function(){return reviewStates;},function(v){if(typeof setReviewStates==='function')setReviewStates(v);}],
+['reviewCritical',null,function(){return reviewCritical;},function(v){if(typeof setReviewCritical==='function')setReviewCritical(v);}],
+['_preReviewSnapshot',null,function(){return _preReviewSnapshot;},function(v){if(typeof setPreReviewSnapshot==='function')setPreReviewSnapshot(v);}],
 // --- UI flags / dialogs -------------------------------------------------
-['setupMode',false,function(){return setupMode;},function(v){setupMode=v;}],
-['showNewGameDialog',false,function(){return showNewGameDialog;},function(v){showNewGameDialog=v;}],
-['showAboutPage',false,function(){return showAboutPage;},function(v){showAboutPage=v;}],
-['showImportDialog',false,function(){return showImportDialog;},function(v){showImportDialog=v;}],
-['showEngineConfig',false,function(){return showEngineConfig;},function(v){showEngineConfig=v;}],
-['showPGNCacheManager',false,function(){return showPGNCacheManager;},function(v){showPGNCacheManager=v;}],
-['showSavePGNPrompt',false,function(){return showSavePGNPrompt;},function(v){showSavePGNPrompt=v;}],
-['showResignConfirm',false,function(){return showResignConfirm;},function(v){showResignConfirm=v;}],
-['showDrawClaimPrompt',false,function(){return showDrawClaimPrompt;},function(v){showDrawClaimPrompt=v;}],
-['_drawClaimStatusKey','',function(){return _drawClaimStatusKey;},function(v){_drawClaimStatusKey=v;}],
-['_resignWinnerColor',null,function(){return _resignWinnerColor;},function(v){_resignWinnerColor=v;}],
-['_timeoutWinnerColor',null,function(){return _timeoutWinnerColor;},function(v){_timeoutWinnerColor=v;}],
+['setupMode',false,function(){return setupMode;},function(v){if(typeof setSetupMode==='function')setSetupMode(v);}],
+['showNewGameDialog',false,function(){return showNewGameDialog;},function(v){if(typeof setShowNewGameDialog==='function')setShowNewGameDialog(v);}],
+['showAboutPage',false,function(){return showAboutPage;},function(v){if(typeof setShowAboutPage==='function')setShowAboutPage(v);}],
+['showImportDialog',false,function(){return showImportDialog;},function(v){if(typeof setShowImportDialog==='function')setShowImportDialog(v);}],
+['showEngineConfig',false,function(){return showEngineConfig;},function(v){if(typeof setShowEngineConfig==='function')setShowEngineConfig(v);}],
+['showPGNCacheManager',false,function(){return showPGNCacheManager;},function(v){if(typeof setShowPGNCacheManager==='function')setShowPGNCacheManager(v);}],
+['showSavePGNPrompt',false,function(){return showSavePGNPrompt;},function(v){if(typeof setShowSavePGNPrompt==='function')setShowSavePGNPrompt(v);}],
+['showResignConfirm',false,function(){return showResignConfirm;},function(v){if(typeof setShowResignConfirm==='function')setShowResignConfirm(v);}],
+['showDrawClaimPrompt',false,function(){return showDrawClaimPrompt;},function(v){if(typeof setShowDrawClaimPrompt==='function')setShowDrawClaimPrompt(v);}],
+['_drawClaimStatusKey','',function(){return _drawClaimStatusKey;},function(v){if(typeof setDrawClaimStatusKey==='function')setDrawClaimStatusKey(v);}],
+['_resignWinnerColor',null,function(){return _resignWinnerColor;},function(v){if(typeof setResignWinnerColor==='function')setResignWinnerColor(v);}],
+['_timeoutWinnerColor',null,function(){return _timeoutWinnerColor;},function(v){if(typeof setTimeoutWinnerColor==='function')setTimeoutWinnerColor(v);}],
 // --- board interaction --------------------------------------------------
-['selectedSquare',null,function(){return selectedSquare;},function(v){selectedSquare=v;}],
-['legalMvs',null,function(){return legalMvs;},function(v){legalMvs=v;}],
-['legalSet',null,function(){return legalSet;},function(v){legalSet=v;}],
-['pendingPromotion',null,function(){return pendingPromotion;},function(v){pendingPromotion=v;}],
-['setupHistory',null,function(){return setupHistory;},function(v){setupHistory=v;}],
-['setupErrors',null,function(){return setupErrors;},function(v){setupErrors=v;}],
-['setupRedoStack',null,function(){return setupRedoStack;},function(v){setupRedoStack=v;}],
+['selectedSquare',null,function(){return selectedSquare;},function(v){if(typeof setSelectedSquare==='function')setSelectedSquare(v);}],
+['legalMvs',null,function(){return legalMvs;},function(v){if(typeof setLegalMvs==='function')setLegalMvs(v);}],
+['legalSet',null,function(){return legalSet;},function(v){if(typeof setLegalSet==='function')setLegalSet(v);}],
+['pendingPromotion',null,function(){return pendingPromotion;},function(v){if(typeof setPendingPromotion==='function')setPendingPromotion(v);}],
+['setupHistory',null,function(){return setupHistory;},function(v){if(typeof setSetupHistory==='function')setSetupHistory(v);}],
+['setupErrors',null,function(){return setupErrors;},function(v){if(typeof setSetupErrors==='function')setSetupErrors(v);}],
+['setupRedoStack',null,function(){return setupRedoStack;},function(v){if(typeof setSetupRedoStack==='function')setSetupRedoStack(v);}],
 // --- AI / hint state ----------------------------------------------------
-['_aiBarInfo','',function(){return _aiBarInfo;},function(v){_aiBarInfo=v;}],
-['_hintBarInfo','',function(){return _hintBarInfo;},function(v){_hintBarInfo=v;}],
-['hintText','',function(){return hintText;},function(v){hintText=v;}],
-['isHintLoading',false,function(){return isHintLoading;},function(v){isHintLoading=v;}],
-['aiThinkInfo','',function(){return aiThinkInfo;},function(v){aiThinkInfo=v;}],
-['isAIThinking',false,function(){return isAIThinking;},function(v){isAIThinking=v;}],
-['_aiRetryCount',0,function(){return _aiRetryCount;},function(v){_aiRetryCount=v;}],
+['_aiBarInfo','',function(){return _aiBarInfo;},function(v){if(typeof setAiBarInfo==='function')setAiBarInfo(v);}],
+['_hintBarInfo','',function(){return _hintBarInfo;},function(v){if(typeof setHintBarInfo==='function')setHintBarInfo(v);}],
+['hintText','',function(){return hintText;},function(v){if(typeof setHintText==='function')setHintText(v);}],
+['isHintLoading',false,function(){return isHintLoading;},function(v){if(typeof setIsHintLoading==='function')setIsHintLoading(v);}],
+['aiThinkInfo','',function(){return aiThinkInfo;},function(v){if(typeof setAiThinkInfo==='function')setAiThinkInfo(v);}],
+['isAIThinking',false,function(){return isAIThinking;},function(v){if(typeof setIsAIThinking==='function')setIsAIThinking(v);}],
+['_aiRetryCount',0,function(){return _aiRetryCount;},function(v){if(typeof setAiRetryCount==='function')setAiRetryCount(v);}],
 // --- ECO switches -------------------------------------------------------
 ['_ecoEnabled',false,function(){return _ecoEnabled;},function(v){if(typeof setEcoEnabled==='function')setEcoEnabled(v);}],
 ['useBookMoves',false,function(){return useBookMoves;},function(v){if(typeof setUseBookMoves==='function')setUseBookMoves(v);}],
 // --- evaluation caches --------------------------------------------------
-['_cachedStatus',null,function(){return _cachedStatus;},function(v){_cachedStatus=v;}],
-['_cachedStatusKey','',function(){return _cachedStatusKey;},function(v){_cachedStatusKey=v;}],
-['cachedCtrlKey','',function(){return cachedCtrlKey;},function(v){cachedCtrlKey=v;}],
-['_reviewEvalRequestedStep',-1,function(){return _reviewEvalRequestedStep;},function(v){_reviewEvalRequestedStep=v;}],
-['_needNewGameForEngine',true,function(){return _needNewGameForEngine;},function(v){_needNewGameForEngine=v;}],
+['_cachedStatus',null,function(){return _cachedStatus;},function(v){if(typeof setCachedStatus==='function')setCachedStatus(v);}],
+['_cachedStatusKey','',function(){return _cachedStatusKey;},function(v){if(typeof setCachedStatusKey==='function')setCachedStatusKey(v);}],
+['cachedCtrlKey','',function(){return cachedCtrlKey;},function(v){if(typeof setCachedCtrlKey==='function')setCachedCtrlKey(v);}],
+['_reviewEvalRequestedStep',-1,function(){return _reviewEvalRequestedStep;},function(v){if(typeof setReviewEvalRequestedStep==='function')setReviewEvalRequestedStep(v);}],
+['_needNewGameForEngine',true,function(){return _needNewGameForEngine;},function(v){if(typeof setNeedNewGameForEngine==='function')setNeedNewGameForEngine(v);}],
 ['_tbLoading',false,function(){return _tbLoading;},function(v){_tbLoading=v;}],
 ['_tbRetryCount',0,function(){return _tbRetryCount;},function(v){_tbRetryCount=v;}],
 // --- per-game caches ----------------------------------------------------
@@ -14493,22 +14805,43 @@ const _IMPORT_ROLLBACK_FIELDS=[
       _m.set(k,(v&&typeof v==='object')?{csl:(v.csl||[]).slice(),cal:(v.cal||[]).slice(),imported:!!v.imported}:v);
     });
     return _m;
-  }catch(e){return null;}
+  }catch(e){
+    // v1.2.4 round-103 (T-27): returning null is the SAFE direction — the
+    //   setter then clears the live Map and restores nothing, so a torn
+    //   snapshot can never write half-built annotation entries back. The
+    //   rollback toast already reports "not restored" via _rollbackOk.
+    return null;
+  }
 },function(v){
-  try{
-    if(!_visualAnnotationsCache)return;
-    _visualAnnotationsCache.clear();
-    if(v)_visualAnnotationsCache.forEach(function(val,k){_visualAnnotationsCache.set(k,val);});
-  }catch(e){console.warn('[Tablebase] visual annotations restore failed:',e?.message?e.message:e);}
+  // v1.2.4 round-103 (T-04): iterate the SNAPSHOT v, not the just-cleared Map.
+  //   The old code walked _visualAnnotationsCache AFTER clear(), so it restored
+  //   nothing while the rollback still reported success — the original game's
+  //   step-0 arrows/highlights were gone and the toast claimed "已恢复".
+  //   No inner catch: the outer per-field try/catch in importPGN already
+  //   isolates a failing field AND marks the rollback as NOT ok, which is what
+  //   the toast now reflects. Every other manifest setter behaves the same way.
+  if(!_visualAnnotationsCache)return;
+  _visualAnnotationsCache.clear();
+  if(v)v.forEach(function(val,k){_visualAnnotationsCache.set(k,val);});
 }],
-['_cachedOriginalPGN',null,function(){return _cachedOriginalPGN;},function(v){_cachedOriginalPGN=v;}],
-['_ecoRecCache',null,function(){return _ecoRecCache;},function(v){_ecoRecCache=v;}],
-['_pvCache',null,function(){return _pvCache;},function(v){_pvCache=v;}],
-['_pendingEngineSANs',null,function(){return _pendingEngineSANs;},function(v){_pendingEngineSANs=v;}],
-['_pendingEnginePVs',null,function(){return _pendingEnginePVs;},function(v){_pendingEnginePVs=v;}],
-['_multiPVLines',null,function(){return _multiPVLines;},function(v){_multiPVLines=v;}],
-['_multiPVResult',null,function(){return _multiPVResult;},function(v){_multiPVResult=v;}],
-['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){_lastEngineVariation=v;}]
+// v1.2.4 round-103 (T-06): a failed import must not destroy the original
+//   game's evals. The getter reads the pre-import holder (same pattern as
+//   _preImportGameVariant) because by snapshot time the cache is already empty.
+['_reviewEvalCache',null,function(){return _preImportEvalCache;},function(v){
+  if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache)return;
+  _reviewEvalCache.clear();
+  if(v&&typeof v.forEach==='function'){
+    v.forEach(function(val,k){_reviewEvalCache.set(k,val);});
+  }
+}],
+['_cachedOriginalPGN',null,function(){return _cachedOriginalPGN;},function(v){if(typeof setCachedOriginalPGN==='function')setCachedOriginalPGN(v);}],
+['_ecoRecCache',null,function(){return _ecoRecCache;},function(v){if(typeof setEcoRecCache==='function')setEcoRecCache(v);}],
+['_pvCache',null,function(){return _pvCache;},function(v){if(typeof setPvCache==='function')setPvCache(v);}],
+['_pendingEngineSANs',null,function(){return _pendingEngineSANs;},function(v){if(typeof setPendingEngineSANs==='function')setPendingEngineSANs(v);}],
+['_pendingEnginePVs',null,function(){return _pendingEnginePVs;},function(v){if(typeof setPendingEnginePVs==='function')setPendingEnginePVs(v);}],
+['_multiPVLines',null,function(){return _multiPVLines;},function(v){if(typeof setMultiPVLines==='function')setMultiPVLines(v);}],
+['_multiPVResult',null,function(){return _multiPVResult;},function(v){if(typeof setMultiPVResult==='function')setMultiPVResult(v);}],
+['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){if(typeof setLastEngineVariation==='function')setLastEngineVariation(v);}]
 ];
 
 function importPGN(pgnText){
@@ -14521,6 +14854,16 @@ function importPGN(pgnText){
   //   silently skip the restore, and still show "restored" to the user.
   //   `let ... = null` also makes a pre-snapshot failure skip the restore.
   let _prevImport=null;
+  // v1.2.4 round-103 (T-07): these holders are module-level. Resetting them per
+  //   call means a failure BEFORE they are assigned can never read a previous
+  //   import's values. _identityTouched records whether THIS call already
+  //   switched the variant identity, so the rollback can restore it even when
+  //   the snapshot was never taken.
+  _preImportGameVariant=null;
+  _preImportGameSPID=null;
+  _preImportChess960Mode=false;
+  _preImportEvalCache=null;
+  let _identityTouched=false;
   try{
   // Reject FEN-only input — Paste PGN only accepts PGN format
   const trimmed=pgnText.trim();
@@ -14569,6 +14912,7 @@ function importPGN(pgnText){
   if(_preIs960){
     if(typeof setChess960Mode==='function')setChess960Mode(true);
     if(gameVariant !== undefined)gameVariant='chess960';
+    _identityTouched=true;
   }
   const result=_parsePGN(pgnText);
   if(!result||!result.moves||!result.moves.length){
@@ -14594,6 +14938,16 @@ function importPGN(pgnText){
   // Clear _reviewEvalCache before importing a new PGN — see _startGameImpl()
   // for rationale (cache is keyed by per-game reviewStep, switching games
   // invalidates the entire key space).
+  // v1.2.4 round-103 (T-06): capture the original game's evals BEFORE the clear.
+  _preImportEvalCache=(function(){
+    try{
+      const _m=new Map();
+      if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
+        for(const _k of _reviewEvalCache.keys()){_m.set(_k,_reviewEvalCache.peek(_k));}
+      }
+      return _m;
+    }catch(e){return null;}
+  })();
   try{
     if(_reviewEvalCache !== undefined&&_reviewEvalCache){
       _reviewEvalCache.clear();
@@ -15356,6 +15710,12 @@ function importPGN(pgnText){
   }
   showToast(T('pgn_imported'),3000);
   requestEngineEval();
+  // v1.2.4 round-103 (T-02): 记录「这份缓存属于刚导入的这一局」。**必须写在成功
+  //   路径上**：写在 [%eval] 写入处（try 内）的话，一旦后续抛错进入回滚，token 会
+  //   停在失败那一局上，与回滚后的原局不匹配，反而把原局评估清掉。
+  if(typeof _reviewGameToken==='function'&&typeof _reviewEvalCacheWriteToken==='function'){
+    _reviewEvalCacheWriteToken(_reviewGameToken());
+  }
   return true;                 // v1.2.4 round-94 (P1-39): explicit success
   }catch(e){
     console.error('importPGN: error during import',e);
@@ -15371,14 +15731,44 @@ function importPGN(pgnText){
     //   failed import therefore destroyed the [SetUp]/[FEN] anchor and the
     //   exported PGN could no longer be replayed.
     let _rollbackOk=true;
+    let _rollbackRestored=false;
     try{
       if(_prevImport){
+      // v1.2.4 round-103 (T-05): _resetGameUIState() clears gameClockTimerId, so
+      //   note whether the tick interval was running BEFORE it runs.
+      const _clockWasRunning=(typeof gameClockTimerId!=='undefined'&&gameClockTimerId!=null);
       if(typeof _resetGameUIState==='function')_resetGameUIState();
       for(const _rf of _IMPORT_ROLLBACK_FIELDS){
         try{_rf[3](_prevImport[_rf[0]]);}
         catch(e){_rollbackOk=false;console.warn('[Tablebase] rollback field "'+_rf[0]+'" failed:',e?.message?e.message:e);}
       }
+      // v1.2.4 round-103 (T-05): the manifest restores the clock VALUES, but the
+      //   tick interval _resetGameUIState() destroyed was never restarted — a
+      //   restored timed game stopped counting down and never detected a flag
+      //   fall. Restart only when it WAS running and the restored game is timed
+      //   and not already expired. Same 200ms setup as initGameClocks() and the
+      //   undo/redo restore in ui-interactions.js.
+      if(_clockWasRunning&&typeof gameClocks!=='undefined'&&gameClocks
+      &&(typeof gameClockExpired==='undefined'||!gameClockExpired)
+      &&typeof _tickGameClock==='function'&&typeof gameClockTimerId!=='undefined'){
+        if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
+        gameClockTimerId=setInterval(_tickGameClock,200);
+      }
       if(typeof render==='function')render();
+      _rollbackRestored=true;
+      }else if(_identityTouched){
+      // v1.2.4 round-103 (T-07): the snapshot was never taken, but THIS call had
+      //   already switched the variant identity (and may have cleared the eval
+      //   cache). Restore just those fields from the pre-import holders instead
+      //   of leaving the game tagged Chess960 with an empty cache.
+      for(const _rf of _IMPORT_ROLLBACK_FIELDS){
+        const _n=_rf[0];
+        if(_n!=='gameVariant'&&_n!=='gameSPID'&&_n!=='_engineChess960Mode'&&_n!=='_reviewEvalCache')continue;
+        try{_rf[3](_rf[2]());}
+        catch(e){_rollbackOk=false;console.warn('[Tablebase] rollback field "'+_n+'" failed:',e?.message?e.message:e);}
+      }
+      if(typeof render==='function')render();
+      _rollbackRestored=true;
       }
     }catch(error){
       _rollbackOk=false;
@@ -15390,7 +15780,10 @@ function importPGN(pgnText){
     //   user's game was left in a hybrid state and nothing was restored.
     //   The "restored" message belongs to the success branch; a failed
     //   rollback gets its own bilingual message.
-    showToast(T(_rollbackOk?'pgn_import_failed_restored':'pgn_import_failed_not_restored'),3000);
+    // v1.2.4 round-103 (T-07): the toast must describe what ACTUALLY happened.
+    //   When _prevImport was null and nothing had been touched, the old code
+    //   still said "已恢复原对局" although NOTHING was restored.
+    showToast(T((_rollbackRestored&&_rollbackOk)?'pgn_import_failed_restored':'pgn_import_failed_not_restored'),3000);
     return false;              // v1.2.4 round-94 (P1-39): explicit failure
   }
 }
@@ -18485,20 +18878,15 @@ function _savePGNCancel(){
  *   BACK press feel dead while the browser stayed open.
  */
 function handleBackPress(){
-  // v1.2.4 round-100 (T-38): the draw-claim prompt is the TOPMOST layer.
-  //   The renderer (ui.js _renderDialogs) now really draws it LAST (on
-  //   top), so BACK has to close it FIRST — the "topmost" layer must be
-  //   the same one on both paths. It used to be closed LAST, i.e. after
-  //   every other dialog, while the renderer painted it in the middle of
-  //   the stack: BACK dismissed an invisible layer and left the visible
-  //   one open.
-  //   Back press = "Continue Playing" (declining the claim), matching the
-  //   dialog's secondary button and the product decision that the Android
-  //   back gesture must never silently ACCEPT a draw.
-  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
-    _declineDrawClaim();
-    return;
-  }
+  // v1.2.4 round-103 (T-20): BACK must close the VISIBLE topmost layer. The
+  //   exit-confirm and r94 dialogs are body-appended position:fixed
+  //   z-index:10000 overlays, so they cover the in-#app draw-claim prompt that
+  //   round-100 (T-38) made topmost WITHIN #app. Checking showDrawClaimPrompt
+  //   first therefore declined an INVISIBLE claim and returned, leaving the
+  //   visible dialog open — the first BACK press felt dead and the draw claim
+  //   was silently rejected. Order now follows the real stacking:
+  //   body-appended z-index:10000 first (exit-confirm is the newest, then
+  //   r94), then the in-#app prompt.
   // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — topmost priority.
   //   It is a body-appended z-index:10000 overlay (never co-exists with the
   //   other body-appended dialogs below, but if it ever did it would be the
@@ -18513,6 +18901,20 @@ function handleBackPress(){
   //   the existing _savePGNCancel / _exitConfirmDialogDismiss pattern.
   if(typeof _r94DialogVisible!=='undefined'&&_r94DialogVisible){
     _r94DialogDismiss();
+    return;
+  }
+  // v1.2.4 round-100 (T-38): the draw-claim prompt is the TOPMOST layer.
+  //   The renderer (ui.js _renderDialogs) now really draws it LAST (on
+  //   top), so BACK has to close it FIRST — the "topmost" layer must be
+  //   the same one on both paths. It used to be closed LAST, i.e. after
+  //   every other dialog, while the renderer painted it in the middle of
+  //   the stack: BACK dismissed an invisible layer and left the visible
+  //   one open.
+  //   Back press = "Continue Playing" (declining the claim), matching the
+  //   dialog's secondary button and the product decision that the Android
+  //   back gesture must never silently ACCEPT a draw.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
+    _declineDrawClaim();
     return;
   }
   // v1.1.1 Phase 65: Export annotation dialog — back button = Cancel
@@ -20571,7 +20973,12 @@ function formatEval(){
       return{emoji:posEmoji(evP),desc:posDesc(evP),score:_rvS};
     }
   }
-  if(_evalLoading||!_sfEvalReady)return{emoji:'🔬',desc:T('analyzing_ellipsis'),score:'--'};
+  // v1.2.4 round-103 (T-14): distinguish "正在分析" from "没有结果". _evalLoading
+  //   is the only proof that a search is running; !_sfEvalReady on its own just
+  //   means there is no result to show. After a discarded callback nothing is
+  //   searching, so the bar used to sit on 分析中 until the next dispatch.
+  if(_evalLoading)return{emoji:'🔬',desc:T('analyzing_ellipsis'),score:'--'};
+  if(!_sfEvalReady)return{emoji:'🔬',desc:T('eval_not_available'),score:'--'};
   const evP=playerColor==='white'?_sfEval:-_sfEval;
   if(Math.abs(_sfEval)>=90000){
     // Show mate distance — White's perspective: #+N means White forces mate, #-N means Black forces mate
@@ -20699,8 +21106,37 @@ let gameState=initState(),stateHistory=[],playerColor='white',selectedSquare=nul
     legalMvs=[],legalSet=new Set(),moveRecords=[],gameOver=null,_gameOverStatusKey=null,lastMove=null,
     pendingPromotion=null,isAIThinking=false,showNewGameDialog=false,
     showCtrlMap=false,aiLevel=4;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setGameOverStatusKey(v){_gameOverStatusKey=v;}
+function setGameOver(v){gameOver=v;}
+function setGameState(v){gameState=v;}
+function setIsAIThinking(v){isAIThinking=v;}
+function setLastMove(v){lastMove=v;}
+function setLegalMvs(v){legalMvs=v;}
+function setLegalSet(v){legalSet=v;}
+function setMoveRecords(v){moveRecords=v;}
+function setPendingPromotion(v){pendingPromotion=v;}
+function setSelectedSquare(v){selectedSquare=v;}
+function setShowNewGameDialog(v){showNewGameDialog=v;}
+function setStateHistory(v){stateHistory=v;}
 // v1.0.2: PGN save prompt state — when true, shows "💾是否保存PGN文件？" dialog
 let showSavePGNPrompt=false,_pendingActionAfterSave=null,_skipPGNSavePrompt=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowSavePGNPrompt(v){showSavePGNPrompt=v;}
 // v1.2.4 round-86 (P0-39) + round-87 (T-01): FIDE 9.2 / 9.3 draw-claim prompt
 //   state. These MUST live at module scope: _applyGameOver() (declared
 //   above) reads/writes them, and a function-local `let` would shadow the
@@ -20710,6 +21146,21 @@ let showSavePGNPrompt=false,_pendingActionAfterSave=null,_skipPGNSavePrompt=fals
 let showDrawClaimPrompt=false;   // is the claim prompt visible?
 let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
 let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+//
+//   NOTE: these two sit AFTER the three draw-claim `let` lines on purpose.
+//   verifier/v13/draw-claim-scope-test.js mutates that block with a regex that
+//   requires the three declarations to stay CONSECUTIVE; an accessor between
+//   them made the mutation throw and the guardrail went RED (8/9).
+function setShowDrawClaimPrompt(v){showDrawClaimPrompt=v;}
+function setDrawClaimStatusKey(v){_drawClaimStatusKey=v;}
 // v1.2.4 round-91 (Sonar #21 / PR#68 failure): REVIEWED, NOT CHANGED.
 //   The binding is already declared at module scope in game-logic.js:46
 //   and build-chess.py inlines that module BEFORE ui.js, so the combined
@@ -20719,6 +21170,18 @@ let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume i
 // Setup mode state
 let setupMode=false,setupPiece=null,setupColor='white',setupErrors=[],
     setupHistory=[],setupRedoStack=[];
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setSetupErrors(v){setupErrors=v;}
+function setSetupHistory(v){setupHistory=v;}
+function setSetupMode(v){setupMode=v;}
+function setSetupRedoStack(v){setupRedoStack=v;}
 // v1.0.8: setupMarkerMode — when active, clicking a board square toggles a
 // 🔁 castle-rights marker ('castle') or a ⚡ en-passant marker ('ep') instead
 // of placing the currently-selected piece. setupPiece and setupMarkerMode
@@ -20734,11 +21197,33 @@ let setupMarkerMode=null;
 //   resets) route through the setHintText/setHintLoading accessors below.
 let hintText='',isHintLoading=false,hoveredSquare=null,aiThinkInfo='',
     gameOverSoundPlayed=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setAiThinkInfo(v){aiThinkInfo=v;}
+function setGameOverSoundPlayed(v){gameOverSoundPlayed=v;}
+function setIsHintLoading(v){isHintLoading=v;}
 function setHintText(v){hintText=v;}
 function setHintLoading(v){isHintLoading=v;}
 let soundOn=true;
 // Review & cache state
 let reviewBaseState=null,_cachedStatus=null,_cachedStatusKey='';
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setCachedStatus(v){_cachedStatus=v;}
+function setCachedStatusKey(v){_cachedStatusKey=v;}
+function setReviewBaseState(v){reviewBaseState=v;}
 // v1.2.4 round-100 (T-40): the SINGLE source of truth for the review base
 //   position. Two incompatible definitions used to exist:
 //     (a) ui-gameflow.js set reviewBaseState=cloneS(gameState) at game
@@ -20765,6 +21250,15 @@ function _deriveReviewBaseState(){
 // Control map cache
 let cachedCtrlMap=null,cachedCtrlKey='',renderPending=false,
     lastRenderTime=0,renderTimerId=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setCachedCtrlKey(v){cachedCtrlKey=v;}
 // v1.2.3 round-30 (redundant): removed `lastRenderRequest` — it was written
 //   but never read anywhere (leftover from the removed DIRTY_* incremental-
 //   render subsystem, see line-161 comment block).
@@ -20800,6 +21294,16 @@ function setTurnStartTime(v){_turnStartTime=v;}
 //   gameSPID         — the actual SP-ID of the current game (set when dlgChess960SPID is -1 → random)
 let dlgChess960=false,dlgChess960SPID=-1;
 let gameVariant=null,gameSPID=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setGameSPID(v){gameSPID=v;}
+function setGameVariant(v){gameVariant=v;}
 // v1.0.4 EXPANSION (this round): Time Control state
 //   dlgTimeControl      — object describing the chosen time control (null = untimed)
 //                          {type:'off'|'sudden'|'fischer'|'bronstein'|'usdelay', baseSec, incrementSec, delaySec}
@@ -20809,9 +21313,39 @@ let gameVariant=null,gameSPID=null;
 //   gameClockExpired    — 'white' | 'black' | null  (which side flagged out)
 let dlgTimeControl={type:'off',baseSec:300,incrementSec:3,delaySec:3};
 let gameClocks=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setGameClocks(v){gameClocks=v;}
 let gameClockTimerId=null;
 let gameClockExpired=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setGameClockExpired(v){gameClockExpired=v;}
 let reviewMode=false,reviewStep=0,reviewStates=[],reviewCritical=[];
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setReviewCritical(v){reviewCritical=v;}
+function setReviewMode(v){reviewMode=v;}
+function setReviewStates(v){reviewStates=v;}
+function setReviewStep(v){reviewStep=v;}
 // v1.0.3-p6: track the last reviewStep we scrolled into view, so scrollIntoView
 // only fires when the user navigates to a DIFFERENT step — not on every render
 // (which would yank the move list back to the active move and prevent the user
@@ -20893,6 +21427,15 @@ let _reviewEvalGlobal=true;
 // Used by exitReview() to restore the exact position the player was at,
 // instead of reverting to the initial position (reviewBaseState).
 let _preReviewSnapshot=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPreReviewSnapshot(v){_preReviewSnapshot=v;}
 let useBookMoves=false; // ECO BookMove: off by default, player opts in via New Game dialog
 let _ecoEnabled=true; // ECO opening recognition enabled — only true for free/ECO-selected openings
 // v1.2.4 round-100 (T-26): the ECO switches — ONE source of truth.
@@ -23510,6 +24053,15 @@ function _updateCtrlInfoPanel(){
 
 
 let _redoStack=[]; // Stack for redo (stores states pushed by undoMove)
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setRedoStack(v){_redoStack=v;}
 
 /**
  * Enter review mode — replay all moves and prepare review states.

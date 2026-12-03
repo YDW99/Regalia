@@ -1592,13 +1592,21 @@ function executeMove(state,move,notation){
   if(captured&&captured.type==='rook'){
     const _hr=captured.color==='white'?7:0;
     if(move.to.row===_hr){
-      if(move.to.col===0)newState.castlingRights[captured.color==='white'?'whiteQueenside':'blackQueenside']=false;
-      if(move.to.col===7)newState.castlingRights[captured.color==='white'?'whiteKingside':'blackKingside']=false;
-      // round-100 (T-34): same designated-rook-file rule as above, for a
-      //   CAPTURED castling rook.
       const _cf=captured.color==='white'?'white':'black';
-      if(move.to.col===newState.castlingRights[_cf+'KingsideRookFile'])newState.castlingRights[_cf+'Kingside']=false;
-      if(move.to.col===newState.castlingRights[_cf+'QueensideRookFile'])newState.castlingRights[_cf+'Queenside']=false;
+      const _kf=newState.castlingRights[_cf+'KingsideRookFile'];
+      const _qf=newState.castlingRights[_cf+'QueensideRookFile'];
+      // v1.2.4 round-103 (T-09): the DESIGNATED rook file wins; the a/h corner
+      //   check is only the fallback for when no file was recorded (null). The
+      //   old code cleared the right whenever ANY rook on a1/h1 was captured,
+      //   even when the designated castling rook sat elsewhere (rights F with
+      //   the rook on f1 and a different rook on h1) — the stats page then
+      //   exported a FEN claiming a castling right it could not perform. This
+      //   mirrors the moved-rook branch above, which already used the
+      //   designated file only.
+      if(_kf!=null){if(move.to.col===_kf)newState.castlingRights[_cf+'Kingside']=false;}
+      else if(move.to.col===7)newState.castlingRights[_cf+'Kingside']=false;
+      if(_qf!=null){if(move.to.col===_qf)newState.castlingRights[_cf+'Queenside']=false;}
+      else if(move.to.col===0)newState.castlingRights[_cf+'Queenside']=false;
     }
   }
   // Build notation if not provided
@@ -1834,6 +1842,16 @@ function _statsNeedsShredderFEN(s){
   if(!s||!s.board||!s.castlingRights)return false;
   const cr=s.castlingRights;
   if(!cr.whiteKingside&&!cr.whiteQueenside&&!cr.blackKingside&&!cr.blackQueenside)return false;
+  // v1.2.4 round-103 (T-16): a RECORDED designated rook file that is not the
+  //   a/h corner cannot be expressed in plain KQkq — Shredder letters are
+  //   required. The corner checks below only look at a1/h1, so a right whose
+  //   rook sits on f1 was reported as NOT needing Shredder and the exported FEN
+  //   emitted "K" (pointing at the h1 rook) instead of "F"; re-importing that
+  //   FEN moved the right onto h1.
+  if(cr.whiteKingside&&cr.whiteKingsideRookFile!=null&&cr.whiteKingsideRookFile!==7)return true;
+  if(cr.whiteQueenside&&cr.whiteQueensideRookFile!=null&&cr.whiteQueensideRookFile!==0)return true;
+  if(cr.blackKingside&&cr.blackKingsideRookFile!=null&&cr.blackKingsideRookFile!==7)return true;
+  if(cr.blackQueenside&&cr.blackQueensideRookFile!=null&&cr.blackQueensideRookFile!==0)return true;
   if(cr.whiteKingside){
     const wr=s.board[7]?s.board[7][7]:null;
     if(!wr||wr.type!=='rook'||wr.color!=='white')return true;

@@ -385,7 +385,7 @@ const _i18n={
 'play_color':{zh:'执棋颜色',en:'Play Color'},
 'white_first':{zh:'白方（先手）',en:'White (first)'},
 'black_second':{zh:'黑方（后手）',en:'Black (second)'},
-'start_game_pawn':{zh:'开始游戏 ♟',en:'Start Game ♟'},
+'start_game_pawn':{zh:'开始游戏 ♟️',en:'Start Game ♟️'},
 'piece':{zh:'棋子:',en:'Piece:'},
 'color':{zh:'颜色:',en:'Color:'},
 'turn_side':{zh:'走棋方:',en:'Turn:'},
@@ -510,6 +510,9 @@ const _i18n={
 'losing':{zh:'你输了',en:'You Lost'},
 'draw_game':{zh:'和棋',en:'Draw'},
 'analyzing_ellipsis':{zh:'分析中',en:'Analyzing'},
+// v1.2.4 round-103 (T-14): "分析中" must mean a search really is running.
+//   Without this key a discarded eval callback left the bar frozen on 分析中.
+'eval_not_available':{zh:'评估不可用',en:'Eval unavailable'},
 'stalemate':{zh:'逼和！平局！',en:'Stalemate! Draw!'},
 'fifty_move_draw':{zh:'50步规则和棋！',en:'50-move rule draw!'},
 'seventy_five_move_draw':{zh:'75步规则和棋！',en:'75-move rule draw!'},
@@ -3445,6 +3448,15 @@ let _aiSafetyTimerId=null;
 //   ASSIGNMENTS in this file as implicit globals (S2703) — those are old,
 //   untouched lines and stay unflagged; reads are never flagged.
 let _aiRetryCount=0;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setAiRetryCount(v){_aiRetryCount=v;}
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
 // v1.2.4 round-84 (R77 BUG-01/P0) + round-85 (PR #64 Major): request-identity
@@ -3485,11 +3497,20 @@ let _currentAiRequestId=0;
 //   when the ack's id is STILL the current request — a superseded task's
 //   ack is ignored and its late bestmove fails the guard.
 function _invalidateAiRequest(reason){
-  _aiMoveRequestId++;
-  // v1.2.4 round-100 (T-29): the request is void — the ack watchdog for it
-  //   must not fire any more.
-  _clearGoAckWatchdog();
-  console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
+_aiMoveRequestId++;
+// v1.2.4 round-100 (T-29): the request is void — the ack watchdog for it
+//   must not fire any more.
+_clearGoAckWatchdog();
+// v1.2.4 round-103 (T-12): the retry budget belongs to ONE request chain.
+//   Without this reset a chain that already burned a retry (undo / redo /
+//   enter-review / game-reset / engine restart all land here) handed its
+//   leftover count to the NEXT chain, which then gave up after fewer retries
+//   than _GO_ACK_MAX_RETRIES — or on its very first timeout.
+//   The watchdog's OWN retry path is unaffected: it re-dispatches through
+//   doAIMove(), which bumps _aiMoveRequestId directly and never calls this
+//   function, so a single chain still stops after _GO_ACK_MAX_RETRIES.
+_goAckRetryCount=0;
+console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
 }
 // ============================================================================
 // ENGINE "GO" ACK WATCHDOG (v1.2.4 round-100, T-29)
@@ -3531,17 +3552,22 @@ function _armGoAckWatchdog(requestId){
     _goAckRequestId=0;
     // A newer request superseded this one — its own watchdog is armed.
     if(_rid!==_aiMoveRequestId)return;
-    if(_goAckRetryCount>=_GO_ACK_MAX_RETRIES){
-      // Bounded: give up. The request is treated as CANCELLED — the
-      // thinking state is cleared (so the heartbeat is no longer blinded)
-      // and the user is told, so a retry stays possible.
-      console.error('[AI] engine go ack never arrived (request '+_rid+') — giving up after '+_goAckRetryCount+' retries');
-      _goAckRetryCount=0;
-      isAIThinking=false;_aiBarInfo='';
-      showToast(T('engine_go_ack_cancelled'));
-      render();
-      return;
-    }
+if(_goAckRetryCount>=_GO_ACK_MAX_RETRIES){
+// Bounded: give up. The request is treated as CANCELLED — the
+// thinking state is cleared (so the heartbeat is no longer blinded)
+// and the user is told, so a retry stays possible.
+console.error('[AI] engine go ack never arrived (request '+_rid+') — giving up after '+_goAckRetryCount+' retries');
+// v1.2.4 round-103 (T-11): invalidate the epoch, so a LATE onEngineGoStarted
+//   for this cancelled request can no longer re-sync _currentAiRequestId and
+//   let its bestmove through the identity guard — the UI had already told the
+//   user "已取消" while the AI still moved. It also resets the retry budget
+//   (T-12), so the explicit reset that used to sit here is gone.
+_invalidateAiRequest('go-ack-gave-up');
+isAIThinking=false;_aiBarInfo='';
+showToast(T('engine_go_ack_cancelled'));
+render();
+return;
+}
     _goAckRetryCount++;
     console.warn('[AI] engine go ack timeout (request '+_rid+') — the request is treated as cancelled; retrying ('+_goAckRetryCount+'/'+_GO_ACK_MAX_RETRIES+')');
     // The request is treated as CANCELLED: clear the thinking state (a
@@ -3893,10 +3919,14 @@ function queryECOBookMove(s) {
   //   line. _isReachableFromStandardStart() replays the history from the
   //   canonical initial position and compares the result with the live
   //   position, so the book is only applied to a genuinely standard line.
-  if(!_isReachableFromStandardStart(s))return null;
-  _ensureEcoParsed();
+  // v1.2.4 round-103 (T-15): the 10-half-move cap is checked FIRST. It used to
+  //   run after _isReachableFromStandardStart(), which replays the WHOLE history
+  //   (each makeMv() copies the accumulated history) only to return null anyway
+  //   for every position past the cap — pure waste on the UI thread in long games.
   const hist = s.moveHistory || [];
   if (hist.length >= 10) return null;
+  if(!_isReachableFromStandardStart(s))return null;
+  _ensureEcoParsed();
   // Use multi-depth hash index for faster lookup
   if (!ecoHashMap) buildEcoHashMap();
   const candidates = [];
@@ -3958,6 +3988,15 @@ function queryECOBookMove(s) {
 
 // ECO Opening Recommendation for player's turn (LRU cache using Map)
 let _ecoRecCache=new Map();const _ECO_REC_CACHE_MAX=200;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setEcoRecCache(v){_ecoRecCache=v;}
 function getECORecommendation(s){
 _ensureEcoParsed();
 const hist=s.moveHistory||[];

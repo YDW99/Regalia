@@ -1863,20 +1863,15 @@ function _savePGNCancel(){
  *   BACK press feel dead while the browser stayed open.
  */
 function handleBackPress(){
-  // v1.2.4 round-100 (T-38): the draw-claim prompt is the TOPMOST layer.
-  //   The renderer (ui.js _renderDialogs) now really draws it LAST (on
-  //   top), so BACK has to close it FIRST — the "topmost" layer must be
-  //   the same one on both paths. It used to be closed LAST, i.e. after
-  //   every other dialog, while the renderer painted it in the middle of
-  //   the stack: BACK dismissed an invisible layer and left the visible
-  //   one open.
-  //   Back press = "Continue Playing" (declining the claim), matching the
-  //   dialog's secondary button and the product decision that the Android
-  //   back gesture must never silently ACCEPT a draw.
-  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
-    _declineDrawClaim();
-    return;
-  }
+  // v1.2.4 round-103 (T-20): BACK must close the VISIBLE topmost layer. The
+  //   exit-confirm and r94 dialogs are body-appended position:fixed
+  //   z-index:10000 overlays, so they cover the in-#app draw-claim prompt that
+  //   round-100 (T-38) made topmost WITHIN #app. Checking showDrawClaimPrompt
+  //   first therefore declined an INVISIBLE claim and returned, leaving the
+  //   visible dialog open — the first BACK press felt dead and the draw claim
+  //   was silently rejected. Order now follows the real stacking:
+  //   body-appended z-index:10000 first (exit-confirm is the newest, then
+  //   r94), then the in-#app prompt.
   // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — topmost priority.
   //   It is a body-appended z-index:10000 overlay (never co-exists with the
   //   other body-appended dialogs below, but if it ever did it would be the
@@ -1891,6 +1886,20 @@ function handleBackPress(){
   //   the existing _savePGNCancel / _exitConfirmDialogDismiss pattern.
   if(typeof _r94DialogVisible!=='undefined'&&_r94DialogVisible){
     _r94DialogDismiss();
+    return;
+  }
+  // v1.2.4 round-100 (T-38): the draw-claim prompt is the TOPMOST layer.
+  //   The renderer (ui.js _renderDialogs) now really draws it LAST (on
+  //   top), so BACK has to close it FIRST — the "topmost" layer must be
+  //   the same one on both paths. It used to be closed LAST, i.e. after
+  //   every other dialog, while the renderer painted it in the middle of
+  //   the stack: BACK dismissed an invisible layer and left the visible
+  //   one open.
+  //   Back press = "Continue Playing" (declining the claim), matching the
+  //   dialog's secondary button and the product decision that the Android
+  //   back gesture must never silently ACCEPT a draw.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
+    _declineDrawClaim();
     return;
   }
   // v1.1.1 Phase 65: Export annotation dialog — back button = Cancel

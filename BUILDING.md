@@ -3,6 +3,50 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-103 build notes (2026-12-04) — 31-item remediation + APK rebuild
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-103 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### APK rebuilt and re-verified (D-103-01)
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,701,544 bytes**, SHA-256
+`eb18853d38a1ba66a6201f2d9621e42cfc99aba8abad2670da468fd803cae0c4`.
+
+`verifier/v11/verify-apk.py` and `verifier/v13/verify-apk.py` both report
+`APK-V11-GATE OK` / `APK-V13-GATE OK` on the **actual delivered bytes** —
+release build, **v1+v2+v3** signatures, certificate `45bc6d36…`, version, SDK,
+ABI (`native-code: 'arm64-v8a'`), baseline permissions, signing blocks, the
+**current bundle** and the **exact engine**.
+
+| property | value |
+|---|---|
+| `engine_bytes` | 100,695,968 |
+| `engine_sha256` | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| `bundle_bytes` | 1,662,589 |
+| `bundle_sha256` | `2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889` |
+| `native_libraries` | `libc++_shared.so`, `libengine_bridge.so`, `libstockfish.so` |
+| `zip_entries` | 34, `crc_ok=true`, `duplicate_entries=0` |
+| signing blocks | `0x7109871a` (v2), `0xf05368c0` (v3), `0x42726577`, `0x504b4453` |
+
+`bundle_sha256` is the **round-103** bundle, which proves the round-103
+`chess.src/` changes actually reached the APK (the round-100 T-44 assertion in
+`build-chess.py` guards the module list, this guards the bytes).
+
+Both gates also print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test
+was performed` — the 16 KB-page statement further down this file therefore
+remains **static**; `libstockfish.so` is still the official prebuilt asset and
+deliberately untouched (its `PT_LOAD` segments are not 16 KB-clean and
+re-linking would break the engine byte-pin).
+
+**Build environment**: `GRADLE_USER_HOME=/root/.gradle` (the round-100
+dependency cache), JDK 17.0.2, SDK `platforms;android-35` /
+`build-tools;35.0.0`, NDK 27.2.12479018, CMake 3.31.6. Offline Gradle cannot
+resolve AGP 8.7.3 from an empty `GRADLE_USER_HOME`, so the Java sources were
+additionally compile-checked with `javac` + `android.jar` + `BuildConfig`/`R`
+stubs (22 sources → 108 classes, 0 errors).
+
 ## v1.2.4 round-100 build notes (2026-12-03) — delivery-channel compile blind spot, toolchain corrections, documentation audit
 
 **Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-100 is a
@@ -127,11 +171,10 @@ The historical round notes further down this file keep the JDK / Build-Tools
 values that were true when they were written — they are history, not current
 requirements, and are left untouched.
 
-> **Still outstanding in `README.md`** (outside this documentation round's
-> permitted edit scope): the root `README.md` "Building" section and the
-> `gradle.properties` line of its directory tree still say "JDK 21" and
-> "Build-Tools 34.0.0". The authoritative values are Java 17 and
-> Build-Tools 35.0.0 as listed above.
+<!-- v1.2.4 round-103 (T-30): the "Still outstanding in README.md" blockquote
+     that used to sit here is DELETED. It claimed README.md still said
+     "JDK 21" / "Build-Tools 34.0.0"; README.md:91-92 has said JDK 17 /
+     Build-Tools 35.0.0 since round-100, and :265 already says JDK 17. -->
 
 ## v1.2.4 round-87 build notes (2026-11-30) — review-response round: candidate-tree gate, scope fixes, shared caps
 

@@ -564,15 +564,14 @@ public class StockfishNative {
             if (j == wsStart) continue;
             final int movesStart = j;
             int movesEnd = j;
-            while (true) {                                            // (...)+ 
-                int k = movesEnd;
-                if (k + 3 >= n) break;
-                if (!isPvFile(line.charAt(k)) || !isPvRank(line.charAt(k + 1))) break;
-                if (!isPvFile(line.charAt(k + 2)) || !isPvRank(line.charAt(k + 3))) break;
-                k += 4;                                               // ([a-h][1-8]){2}
-                if (k < n && isPvPromo(line.charAt(k))) k++;           // [qrbn]?
-                while (k < n && isPvSpace(line.charAt(k))) k++;         // \s*
-                movesEnd = k;
+            // v1.2.4 round-103 (T-24): the per-move matcher moved into pvMoveEnd(),
+            //   which returns the index just past ONE move, or its own argument when no
+            //   move starts there. Same single left-to-right pass, no backtracking, no
+            //   recursion, O(1) extra space - the loop only repeats until the helper stops
+            //   advancing.
+            int pvNext;
+            while ((pvNext = pvMoveEnd(line, movesEnd)) > movesEnd) {   // (...)+
+                movesEnd = pvNext;
             }
             if (movesEnd > movesStart) {
                 return line.substring(movesStart, movesEnd).trim();
@@ -601,6 +600,28 @@ public class StockfishNative {
     private static boolean isPvPromo(char c) {
         return c == 'q' || c == 'r' || c == 'b' || c == 'n'
                 || c == 'Q' || c == 'R' || c == 'B' || c == 'N';
+    }
+
+    /**
+     * v1.2.4 round-103 (T-24): matches ONE PV move starting at {@code k} -
+     * from-square, to-square, an optional promotion piece and the trailing
+     * whitespace - and returns the index just past it. Returns {@code k} itself
+     * when no move starts there, which is what terminates the caller's loop.
+     *
+     * <p>Extracted verbatim from extractPvMoves()'s inner loop: identical
+     * character tests in identical order, so the result is byte-identical. A
+     * successful match always advances by at least 4, so "{@code > k}" is an
+     * exact "did a move match" test.
+     */
+    private static int pvMoveEnd(String line, int k) {
+        final int n = line.length();
+        if (k + 3 >= n) return k;
+        if (!isPvFile(line.charAt(k)) || !isPvRank(line.charAt(k + 1))) return k;
+        if (!isPvFile(line.charAt(k + 2)) || !isPvRank(line.charAt(k + 3))) return k;
+        int p = k + 4;                                        // ([a-h][1-8]){2}
+        if (p < n && isPvPromo(line.charAt(p))) p++;           // [qrbn]?
+        while (p < n && isPvSpace(line.charAt(p))) p++;         // \s*
+        return p;
     }
     // v1.2.4 round-100 (T-02): PV_PATTERN is GONE. The old pattern was
     //   `\bpv\s+(([a-h][1-8]){2}[qrbn]?\s*)+` (CASE_INSENSITIVE). Its outer
@@ -2965,12 +2986,19 @@ public class StockfishNative {
                 //   discarded bestmove's ponder move does not leak into the
                 //   next search (same effect as the discard branch above).
                 synchronized (_discardFlagLock) {
-                    if (_discardingPonderBestmove) {
-                        _discardingPonderBestmove = false;
-                        _lastPonderMove = null;
-                        Log.d(TAG, "Discarding bestmove (stop raced in before handleBestMove)"); // mobsf-ignore: android_logging
-                        return;
-                    }
+                  if (_discardingPonderBestmove) {
+                    _discardingPonderBestmove = false;
+                    _lastPonderMove = null;
+                    Log.d(TAG, "Discarding bestmove (stop raced in before handleBestMove)"); // mobsf-ignore: android_logging
+                    return;
+                  }
+                  // v1.2.4 round-103 (T-10): the go that produced THIS bestmove is consumed
+                  //   HERE, in the SAME critical section as the flag check. engineStop() used
+                  //   to read _goIssuedForCurrentState OUTSIDE the lock, so a stop landing
+                  //   during handleBestMove() still saw an outstanding go, armed the discard
+                  //   flag and sent "stop" to an already-idle engine — the flag then survived
+                  //   and swallowed the NEXT legitimate bestmove.
+                  _goIssuedForCurrentState = false;
                 }
                 handleBestMove(bestMove);
                 synchronized (stateLock) {
@@ -3282,20 +3310,13 @@ public class StockfishNative {
             // HashMap allocation per info line — significant at 10-50
             // info lines/sec during MultiPV search).
             try {
-                StringBuilder sb = new StringBuilder(128);
-                sb.append("{\"index\":").append(multiPVIndex);
-                sb.append(",\"depth\":").append(depth);
-                if (seldepth > 0) sb.append(",\"seldepth\":").append(seldepth); // v1.0.4 Rev33
-                if (hasCp) sb.append(",\"scoreCp\":").append(scoreCp);
-                else sb.append(",\"scoreCp\":null");
-                if (hasMate) sb.append(",\"scoreMate\":").append(scoreMate);
-                else sb.append(",\"scoreMate\":null");
-                sb.append(",\"wdlW\":").append(wdlW);
-                sb.append(",\"wdlD\":").append(wdlD);
-                sb.append(",\"wdlL\":").append(wdlL);
-                sb.append(",\"pv\":").append(JSONObject.quote(pvMoves));
-                sb.append("}");
-                postJsCallback("onMultiPVProgress(" + sb.toString() + ")");
+                // v1.2.4 round-103 (T-25): the payload moved to buildMultiPVProgressJson()
+                //   so this method's cognitive complexity drops. The StringBuilder sequence
+                //   is byte-identical; only the shape changed.
+                postJsCallback("onMultiPVProgress("
+                    + buildMultiPVProgressJson(multiPVIndex, depth, seldepth,
+                            hasCp, scoreCp, hasMate, scoreMate, wdlW, wdlD, wdlL, pvMoves)
+                    + ")");
             } catch (Throwable e) {
                 Log.w(TAG, "Error sending MultiPV progress", e);
             }
@@ -3308,15 +3329,56 @@ public class StockfishNative {
         //   emits onMultiPVProgress; single-PV behaviour is intact.
         if (engineMultiPV <= 1 || multiPVIndex == 1) {
             // v1.0.4 Rev33: added seldepth as 9th param to onEngineProgress.
-            postJsCallback("onEngineProgress(" + depth + ", "
-                    + (nodes != null ? nodes : "null") + ", "
-                    + (nps != null ? nps : "null") + ", "
-                    + (hasCp ? scoreCp : "null") + ", "
-                    + (hasMate ? scoreMate : "null") + ", "
-                    + wdlW + ", " + wdlD + ", " + wdlL + ", "
-                    + seldepth + ")");
+            // v1.2.4 round-103 (T-25): the argument list moved to
+            //   buildEngineProgressArgs(). The concatenation order and the null
+            //   handling are unchanged, so the emitted string is identical.
+            postJsCallback("onEngineProgress("
+                + buildEngineProgressArgs(depth, nodes, nps, hasCp, scoreCp, hasMate, scoreMate,
+                        wdlW, wdlD, wdlL, seldepth)
+                + ")");
         }
     }
+    /**
+     * v1.2.4 round-103 (T-25): the MultiPV progress payload, extracted from
+     * emitSearchProgress(). Same StringBuilder append sequence and the same
+     * v1.0.2 PERF rationale (no JSONObject allocation per info line).
+     */
+    private String buildMultiPVProgressJson(int multiPVIndex, int depth, int seldepth,
+                                          boolean hasCp, int scoreCp, boolean hasMate, int scoreMate,
+                                          int wdlW, int wdlD, int wdlL, String pvMoves) {
+        StringBuilder sb = new StringBuilder(128);
+        sb.append("{\"index\":").append(multiPVIndex);
+        sb.append(",\"depth\":").append(depth);
+        if (seldepth > 0) sb.append(",\"seldepth\":").append(seldepth); // v1.0.4 Rev33
+        if (hasCp) sb.append(",\"scoreCp\":").append(scoreCp);
+        else sb.append(",\"scoreCp\":null");
+        if (hasMate) sb.append(",\"scoreMate\":").append(scoreMate);
+        else sb.append(",\"scoreMate\":null");
+        sb.append(",\"wdlW\":").append(wdlW);
+        sb.append(",\"wdlD\":").append(wdlD);
+        sb.append(",\"wdlL\":").append(wdlL);
+        sb.append(",\"pv\":").append(JSONObject.quote(pvMoves));
+        sb.append("}");
+        return sb.toString();
+    }
+
+    /**
+     * v1.2.4 round-103 (T-25): the onEngineProgress() argument list, extracted
+     * from emitSearchProgress(). Identical concatenation order and identical
+     * null handling, so the emitted JS call string is unchanged.
+     */
+    private String buildEngineProgressArgs(int depth, Long nodes, Long nps,
+                                         boolean hasCp, int scoreCp, boolean hasMate, int scoreMate,
+                                         int wdlW, int wdlD, int wdlL, int seldepth) {
+        return depth + ", "
+                + (nodes != null ? nodes : "null") + ", "
+                + (nps != null ? nps : "null") + ", "
+                + (hasCp ? scoreCp : "null") + ", "
+                + (hasMate ? scoreMate : "null") + ", "
+                + wdlW + ", " + wdlD + ", " + wdlL + ", "
+                + seldepth;
+    }
+
     private void handleBestMove(String uciMove) {
         int state;
         synchronized (stateLock) {
@@ -4669,17 +4731,18 @@ public class StockfishNative {
         //   result. Only an actually submitted search may arm it. We do NOT
         //   clear the flag here — it may legitimately belong to an older
         //   search whose late bestmove is still in flight.
-        if (stateBefore != STATE_NONE && _goIssuedForCurrentState) {
-            // v1.1.2 PHASE 71 (concurrency fix): set _discardingPonderBestmove
-            //   under _discardFlagLock so the reader thread's bestmove handler
-            //   cannot observe a half-set flag.
-            // v1.2.4 round-100 (T-08 / D-03=B): this lock only serialises the
-            //   flag's read/write. It does NOT make the reader's
-            //   "check -> consume" atomic — the reader therefore re-checks the
-            //   flag under the same lock immediately before handleBestMove().
-            synchronized (_discardFlagLock) {
-                _discardingPonderBestmove = true;
-            }
+        // v1.2.4 round-103 (T-10): "was a go outstanding?" and "arm the discard flag"
+        //   must be ONE decision. The reader clears _goIssuedForCurrentState in the
+        //   same _discardFlagLock block where it decides to consume a bestmove, so
+        //   reading it outside the lock let a stop observe a stale true.
+        boolean _armDiscard;
+        synchronized (_discardFlagLock) {
+          _armDiscard = stateBefore != STATE_NONE && _goIssuedForCurrentState;
+          if (_armDiscard) {
+            _discardingPonderBestmove = true;
+          }
+        }
+        if (_armDiscard) {
             try {
                 sendUciCommand("stop");
             } catch (Exception e) {

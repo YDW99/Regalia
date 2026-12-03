@@ -1284,3 +1284,57 @@ round-96 (2026-12-02) — 按 Kimi K3.1 Pro 全仓审查 (a381262) + round96 规
   `sonarcloud.yml` 的存在性断言；未新增文件故不触发 v11 `untracked` 越界。
 - 边界：未提交、未推送、未做远端写操作（待用户确认）；v11 27/27、v13 38/38
   需 CI 实测；经典分支保护未授权读取（401），以 ruleset ＋直推实证替代。
+
+## round-103（2026-12-04）— 31 项整改 + APK 重建
+
+- 输入：用户指令两项 —— ①「新游戏设置」窗口「开始游戏♟」改为「开始游戏♟️」；② round-102
+  剩余 30 项（已剔除误报与不值得采纳项）。用户决策 D-103-01=重建 APK、D-103-02=♟️ 覆盖
+  zh+en、D-103-03=一次性单批 31 项。
+- 规划：/workspace/Regalia-round103-任务规划.md（274 行）。30 项锚点逐条 `sed` 复核：
+  2 处行号修正（T-19 的 `:275`→`:266`、T-30 的 `:118`→`:130-134` 因 round-102 改过
+  BUILDING.md 而整体偏移约 +17）、1 处误报剔除（T-30 后半「六连验冲突」）、1 个新发现
+  （T-24 依赖的 40,041 例模糊测试在仓库中不存在）。
+- 实施波次：W0（♟️ + P0 四项）→ W1（P1 八项）→ W2（P2 十三项）→ W3（P3 五项）→
+  W4（bundle 重建 + 双 pin + 9 份台账）→ W5（APK）。
+- 验证：token 按步失效 Node vm 差分 8/8；`extractPvMoves` 新旧差分 **568,457 例 0 差异**；
+  10 模块 + stats.html `node --check` 全过；`build-chess.py` 两次重建逐字节一致；
+  `javac` + `android.jar` + 桩编译 22 源文件 → 108 class、0 错误；v11/v13 `py_compile` 通过。
+- 过程中自查发现并修掉两处自己引入的问题：T-09 的块边界只匹配到内层 `}`，多留了一个 `}`
+  （语法已坏，靠抽出 stats.html 内联脚本做 `node --check` 才发现）；T-08 的剥离注释被留成
+  孤儿（挂在 `if(gameBlocks.length>1){` 前）。台账脚本一度误改 2 个 `build/` 产物，已回退。
+- 边界：`♟️` 渲染未做真机核验；离线 Gradle 无法解析 AGP 8.7.3，APK 重建见交付说明；
+  v11 27/27、v13 38/38 需 CI 实测；未提交、未推送、未做远端写操作。
+
+### round-103 补充：首次上传门禁红与修复（2026-12-04）
+
+首次上传 `upload.zip` 后 `Auto Unzip Folder to Root` #140 的 `verifier_gate` 失败：
+`guardrail verifier/v13/draw-claim-scope-test.js` —— **`draw-claim-scope passed=8 total=9`**，
+`unzip_and_commit` 被跳过。**v11 27/27、v13 38/38 与 `eval-persistence 19/19` 当时都是绿的**，
+所以这不是 HALF-UPGRADED，而是单一 guardrail 的负向断言被破坏。
+
+**根因**：T-103-13 的两个访问器（`setShowDrawClaimPrompt` / `setDrawClaimStatusKey`）被插在
+`ui.js` 三个**连续**的 draw-claim `let` 声明之间。该测试的变异正则
+`/^let showDrawClaimPrompt=false;[^
+]*
+let _drawClaimStatusKey='';[^
+]*
+let _drawClaimPausedClock=false;[^
+]*
+/m`
+要求三行连续；插入后 `MODULE_BLOCK` 匹配失败，`mutateToFunctionLocal()` 抛
+`module-scope draw-claim block not found`，变异 bundle 从未加载，于是
+「mutated bundle still loads」这条断言变红。
+
+**修复**：把这两个访问器移到三行 `let` **之后**并合并成一个块（注释里写明为何不能放在中间）。
+本地复跑 `draw-claim-scope` 回到 **10/10**（含 NEGATIVE SPACE 断言），其余 5 个 guardrail
+（`eval-persistence 19/19` / `rav-flatten-diff 11/11` / `rav-dedup 11/11` / `perft 23/23` /
+`archive-scan-lzma 7/7`）全绿；`build-chess.py` 两次重建逐字节一致。
+
+**代价**：bundle 变化 —— `chess.html` 由 27006 LF / 1662589 B / `0a85e3c3…` 变为
+**27003 LF / 1662396 B / `2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889`**；
+v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释），9 份台账与
+`PATCH-NOTES.md` / `worklog.md` / `BUILDING.md` 的摘要引用同步更新（20 处）。
+
+> **教训**：T-103-13 的访问器是按「声明之后」就近插入的，但项目的负向 guardrail 依赖
+> **声明之间的相对位置**。凡是在既有声明之间插入代码的改动，必须跑一遍完整 guardrail 电池，
+> 不能只靠 `node --check` + 重建一致性 —— 语法与字节都合法，负向断言却会红。

@@ -330,25 +330,106 @@ window._flushReviewEvalCache=function(){
 // Track which review step the eval was requested for — allows onEngineEval to
 // discard stale callbacks when the user has navigated to a different step.
 let _reviewEvalRequestedStep=-1;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setReviewEvalRequestedStep(v){_reviewEvalRequestedStep=v;}
 // Debounce timer for review eval — prevents rapid navigation from triggering multiple engine evals
 let _reviewEvalDebounceTimer=null;
 // Flag: after startGame() or importFEN(), the first engineGo call must use engineGoNewGame()
 // to send ucinewgame atomically on the same thread (fixes race condition bug)
 let _needNewGameForEngine=true;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setNeedNewGameForEngine(v){_needNewGameForEngine=v;}
 let showAboutPage=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowAboutPage(v){showAboutPage=v;}
 let showEngineConfig=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowEngineConfig(v){showEngineConfig=v;}
 let showImportDialog=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowImportDialog(v){showImportDialog=v;}
 // v1.0.4 Round-5 Rev27: Resign confirmation dialog state + winner color.
 // _resignWinnerColor is set when the human resigns: it stores the color that
 // WINS (i.e. the AI's color). Used by _gameOverStrFromStatus() and _buildPGNString()
 // to produce the correct display text and PGN [Result]/[Termination] tags.
 let showResignConfirm=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowResignConfirm(v){showResignConfirm=v;}
 let _resignWinnerColor=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setResignWinnerColor(v){_resignWinnerColor=v;}
 // v1.0.4 Rev47: Timeout winner color — stores which color WINS by timeout.
 // Used by _gameOverStrFromStatus('timeout') for re-localization on language toggle.
 let _timeoutWinnerColor=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setTimeoutWinnerColor(v){_timeoutWinnerColor=v;}
 // v1.0.4 Round-5 Rev18: PGN cache manager dialog state
 let showPGNCacheManager=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowPGNCacheManager(v){showPGNCacheManager=v;}
 let _pgnCacheList=[]; // [{name, size, mtime, tags}]
 let _pgnCacheSelected=new Set(); // set of names selected for deletion
 // v1.0.4 Round-5 Rev21: Tag filter / search state for PGN cache manager.
@@ -365,6 +446,15 @@ let engineConfigTab='engine';
 // [%clk] comments, etc.) — not just the rebuilt move text from _buildPGNString().
 // Set by importPGN/importPGNFile, cleared by startGame.
 let _cachedOriginalPGN=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setCachedOriginalPGN(v){_cachedOriginalPGN=v;}
 // v1.0.3: Cached FEN from setup mode — when the user sets up a custom position
 // and then plays moves, this FEN is included in the exported PGN as [FEN] and
 // [SetUp "1"] headers. Set by exitSetup, cleared by startGame.
@@ -381,6 +471,15 @@ function _setSetupFEN(v){_setupFEN=v;}
 // instead of "1. Bxf7+ Kxf7 2. Ne5 ...".
 // Default 1 (standard initial position). Reset by startGame.
 let _importedStartMoveNum=1;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setImportedStartMoveNum(v){_importedStartMoveNum=v;}
 let showVariations=false; // 💬显示变例 toggle state
 let _reviewAnalyzeSafetyTimer=null; // Safety timeout for reviewAnalyzeAll (prevents infinite hang)
 // v1.2.3 round-57c (crash-loop terminator): wall-clock timestamp
@@ -441,25 +540,36 @@ function _reviewAnalyzedCount(){
   }catch(e){console.warn('[AIBridge] _reviewAnalyzedCount failed:',e?.message?e.message:e);return 0;}
 }
 
-// v1.2.4 round-101 (A方案 ④): 跨对局键空间净化。
+// v1.2.4 round-103 (T-01/T-02/T-03): 跨对局键空间净化改为**按步失效**。
 //
-// _reviewEvalCache 的 key 只有步序、不含对局身份（ai-bridge.js:61），而缓存会
-//   持久化到 eval_cache.json + localStorage 并在模块构造时同步加载。缓存只在
-//   「新对局 / _resetGameUIState / PGN 导入」三处被清空，enterReview() 还明确
-//   保留它（ui.js:4650）。因此页面重载 / 进程被杀后恢复时，上一局的步序条目
-//   仍在，而 _reviewAnalyzeStep 是 -1 —— 复盘界面分子虚高，甚至可能直接显示
-//   「全部分析完成」。
+// round-101 的做法是「整局一个哈希 token，不匹配就 clear()」。缓存本身是**按步序**
+//   为键的，所以「整局清空」会连带删掉局面并未改变的步骤 —— 三条真实数据丢失路径：
+//   ① 同一局追加一步后 token 变 → 此前已分析且局面未变的步骤全被删；
+//   ② importPGN() 写入 [%eval] 后 enterReview() 看到新局 token → 刚导入的评估被删；
+//   ③ 升级后 token key 缺失（读出 null）→ null !== tok → 首次进复盘即清空旧缓存。
 //
-// 修法：用一个**独立**的持久化 key 记录「这份缓存属于哪一局」，enterReview()
-//   时比对；不一致就整体清空并写入新 token。**不改动缓存本体的序列化格式**
-//   （仍是 JSON.stringify(Array.from(m.entries()))），因此无需迁移、无向后兼容风险。
+// 正确口径：步 i 的评估只依赖「起始局面 + 第 0..i-1 步走法」。因此
+//   · 起始局面变 → 全部失效；
+//   · 否则找出**首个分歧走法索引 j**，只删除 key > j。步 j 本身仍然有效 —— 它只
+//     依赖第 0..j-1 步，而这些步都未变。
+//
+// token 格式（存在独立 key，**缓存本体的序列化格式不变**，因此无需迁移）：
+//   "<起始局面哈希>:<走法哈希>,<走法哈希>,..."
+// 两个 token 的公共前缀长度恰好等于两局一致的走法数 —— 这就是按步失效所需的全部信息。
 const _REVIEW_GAME_TOKEN_KEY='Regalia_reviewEvalCacheGame';
 
+// 起始局面取 reviewBaseState：enterReview()（ui.js:4643）与 importPGN()
+//   （tablebase.js:1505）都先于本函数赋值。旧实现读 reviewStates[0]，但 enterReview()
+//   在绑定前才执行 reviewStates=[]，所以那一分支在这条路径上恒为假 —— 起始局面
+//   从未真正参与过比对。
 function _reviewGameToken(){
-  let h=0;
   try{
+    let _sh=0;
+    if(typeof reviewBaseState!=='undefined'&&reviewBaseState&&typeof computeHash==='function'){
+      _sh=computeHash(reviewBaseState)>>>0;
+    }
     const _n=(typeof moveRecords!=='undefined'&&moveRecords)?moveRecords.length:0;
-    h=(h*31+_n)>>>0;
+    const _mv=new Array(_n);
     for(let i=0;i<_n;i++){
       const mr=moveRecords[i];
       let t='';
@@ -468,38 +578,97 @@ function _reviewGameToken(){
         else if(mr.san) t=String(mr.san);
         else if(mr.from!==undefined&&mr.to!==undefined) t=String(mr.from)+String(mr.to);
       }
+      let h=0;
       for(let k=0;k<t.length;k++)h=(h*31+t.charCodeAt(k))>>>0;
+      _mv[i]=h;
     }
-    if(typeof reviewStates!=='undefined'&&reviewStates&&reviewStates[0]&&typeof computeHash==='function'){
-      h=(h*31+(computeHash(reviewStates[0].state)>>>0))>>>0;
+    return _sh+':'+_mv.join(',');
+  }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);return '0:';}
+}
+
+// 解析 round-103 格式；缺 key 或 round-101/102 的单哈希旧格式一律返回 null，
+//   由调用方决定「采用」还是「清空」。
+function _parseReviewGameToken(tok){
+  if(typeof tok!=='string'||tok==='')return null;
+  const _i=tok.indexOf(':');
+  if(_i<0)return null;
+  const _s=tok.slice(0,_i);
+  if(!/^\d+$/.test(_s))return null;
+  const _rest=tok.slice(_i+1);
+  const _mv=[];
+  if(_rest!==''){
+    const _parts=_rest.split(',');
+    for(let k=0;k<_parts.length;k++){
+      if(!/^\d+$/.test(_parts[k]))return null;
+      _mv.push(Number(_parts[k]));
     }
-  }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);}
-  return String(h);
+  }
+  return {start:Number(_s),moves:_mv};
+}
+
+function _reviewEvalCacheReadToken(){
+  let _prev=null;
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
+      _prev=AndroidBridge.persistentGet(_REVIEW_GAME_TOKEN_KEY);
+    }
+  }catch(e){_prev=null;}
+  if(_prev===null||_prev===undefined){
+    try{_prev=localStorage.getItem(_REVIEW_GAME_TOKEN_KEY);}catch(e){_prev=null;}
+  }
+  return (_prev===null||_prev===undefined||_prev==='')?null:String(_prev);
+}
+
+// 记录「这份缓存属于当前这一局」。importPGN() 在**成功路径**上也调用它，使随后
+//   enterReview() 看到匹配 token 而不再清空刚导入的 [%eval]（T-02）。
+function _reviewEvalCacheWriteToken(tok){
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
+      AndroidBridge.persistentSetSync(_REVIEW_GAME_TOKEN_KEY,tok);
+    }
+  }catch(e){/* best-effort */}
+  try{localStorage.setItem(_REVIEW_GAME_TOKEN_KEY,tok);}catch(e){/* best-effort */}
 }
 
 function _reviewEvalCacheBindGame(){
   try{
     if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache)return;
     const _tok=_reviewGameToken();
-    let _prev=null;
-    try{
-      if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
-        _prev=AndroidBridge.persistentGet(_REVIEW_GAME_TOKEN_KEY);
-      }
-    }catch(e){_prev=null;}
-    if(_prev===null||_prev===undefined){
-      try{_prev=localStorage.getItem(_REVIEW_GAME_TOKEN_KEY);}catch(e){_prev=null;}
+    const _prev=_reviewEvalCacheReadToken();
+    if(_prev===null){
+      // T-03：升级后尚无 token key —— **采用**现有缓存并写入 token。在此处清空
+      //   会静默丢掉用户已经付出引擎时间的评估。
+      _reviewEvalCacheWriteToken(_tok);
+      return;
     }
-    if(_prev!==_tok){
-      // 缓存属于另一局（或首次运行）：整体清空，避免步序键空间跨局污染。
+    const _old=_parseReviewGameToken(_prev);
+    if(!_old){
+      // round-101/102 的 token 是单个哈希、没有逐走法粒度，无法证明这份缓存属于
+      //   哪一局。**清空**：错误评估会误导用户，缺失评估只花引擎时间。
       try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
+      _reviewEvalCacheWriteToken(_tok);
+      return;
     }
-    try{
-      if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
-        AndroidBridge.persistentSetSync(_REVIEW_GAME_TOKEN_KEY,_tok);
+    const _cur=_parseReviewGameToken(_tok);
+    if(_cur===null||_old.start!==_cur.start){
+      try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
+    }else{
+      const _a=_old.moves,_b=_cur.moves;
+      const _n=Math.min(_a.length,_b.length);
+      let _j=_n;
+      for(let i=0;i<_n;i++){if(_a[i]!==_b[i]){_j=i;break;}}
+      if(_j<_a.length||_j<_b.length){
+        // 先收集再删除，避免在迭代 keys() 的同时改动 Map。
+        const _drop=[];
+        try{
+          for(const _k of _reviewEvalCache.keys()){if(Number(_k)>_j)_drop.push(_k);}
+        }catch(e){console.warn('[AIBridge] eval cache key scan failed:',e?.message?e.message:e);}
+        for(let i=0;i<_drop.length;i++){
+          try{_reviewEvalCache.delete(_drop[i]);}catch(e){console.warn('[AIBridge] eval cache drop failed:',e?.message?e.message:e);}
+        }
       }
-    }catch(e){/* best-effort */}
-    try{localStorage.setItem(_REVIEW_GAME_TOKEN_KEY,_tok);}catch(e){/* best-effort */}
+    }
+    _reviewEvalCacheWriteToken(_tok);
   }catch(e){console.warn('[AIBridge] _reviewEvalCacheBindGame failed:',e?.message?e.message:e);}
 }
 // v1.1.1 Phase 65: Export annotation dialog state for handleBackPress integration
@@ -528,6 +697,15 @@ let _batchWriteMode=false;
 //   - PGN cache archives and clipboard copies
 // Persists across sessions via AndroidBridge.persistentSet('Regalia_humanName', ...).
 let _humanPlayerName=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setHumanPlayerName(v){_humanPlayerName=v;}
 // v1.0.4 Rev24 NEW: Explicit player names from PGN import.
 // When set (non-null), _buildPGNString uses these verbatim for [White]/[Black]
 // instead of the default "你"/"AI对手". Cleared by startGame().
@@ -535,7 +713,25 @@ let _humanPlayerName=null;
 //   `let x;` is already undefined by default; explicit `= undefined` is
 //   redundant and can mislead readers into thinking there's special semantics.
 let playerWhite;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPlayerWhite(v){playerWhite=v;}
 let playerBlack;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPlayerBlack(v){playerBlack=v;}
 // v1.0.4 Rev24: Load _humanPlayerName from persistent storage at module init.
 // This runs synchronously, so the name is available before the first render.
 try{
@@ -2581,6 +2777,15 @@ function _convertPVtoSAN(pvString, state){
 // The cache is cleared at the start of each _processDeferredVariations()
 // call (per-search scope) to bound memory usage.
 let _pvCache=new Map();
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPvCache(v){_pvCache=v;}
 const _PV_CACHE_MAX=200; // Bound: ~8 PV lines × ~25 moves = 200 entries max
 
 // Convert a PV to SAN using the prefix cache. `stateHash` is the hash of
@@ -4547,7 +4752,25 @@ function onSettingsImported(result){
 // MultiPV progress callback — receives secondary PV lines during search
 // Used to display alternative engine suggestions in real-time
 let _multiPVLines=[]; // Stores current MultiPV analysis lines
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setMultiPVLines(v){_multiPVLines=v;}
 let _multiPVResult=null; // Stores the final MultiPV result from last search
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setMultiPVResult(v){_multiPVResult=v;}
 function onMultiPVProgress(pvInfo){
   try{
     const info=typeof pvInfo==='string'?JSON.parse(pvInfo):pvInfo;
@@ -4878,11 +5101,29 @@ function _checkPVDivergenceSANs(){
 // If no divergence yet, keep cached (don't display).
 let _pendingEnginePVs=[];
 
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPendingEnginePVs(v){_pendingEnginePVs=v;}
+
 // v1.0.2: _pendingEngineSANs stores engine variations in SAN format (already
 // converted from UCI). These are the mainline + MultiPV predictions that should
 // NOT be displayed immediately — they're cached until divergence.
 // Each entry: {san, fromMoveIdx, firstMoveIsWhite, varMoveNum, matchedUpTo}
 let _pendingEngineSANs=[];
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPendingEngineSANs(v){_pendingEngineSANs=v;}
 
 // Called from onBestMove (via _processDeferredVariations) to register a new
 // PV for divergence tracking. The PV starts from the position BEFORE the
@@ -5175,6 +5416,15 @@ function _clearMultiPVDisplayCache(){
 
 // Store the last engine variation (PV) for move records
 let _lastEngineVariation=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setLastEngineVariation(v){_lastEngineVariation=v;}
 // Store the ponder move from engine's bestmove output
 let _lastPonderMoveFromEngine=null;
 // Ponder move in SAN notation for display (opponent's predicted reply)
@@ -5882,6 +6132,15 @@ function _updateAllEvalDisplays(){_updateEvalDisplay();_updateReviewEvalUI();}
 //   through setHintBarInfo() below; older untouched assignment lines keep
 //   resolving to these same bindings.
 let _aiBarInfo='';
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setAiBarInfo(v){_aiBarInfo=v;}
 let _hintBarInfo='';
 let _ponderBarInfo='';
 function setHintBarInfo(v){_hintBarInfo=v;}

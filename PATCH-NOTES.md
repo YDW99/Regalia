@@ -953,3 +953,101 @@ ROB-05（统计页阈值 UTF-16 估算，D 档）继续不动（仍与“JS 改�
   v13 38/38 需 CI 实测；经典分支保护（非 ruleset）未授权读取（401），以 ruleset
   ＋直推实证替代；`SONAR_TOKEN` 未创建，重加该 workflow 的前置条件已写入
   `BUILDING.md`。
+
+## round-103 — 31 项整改（round-102 遗留 30 项 + 「开始游戏♟️」）+ APK 重建（2026-12-04）
+
+- **决策**：D-103-01 = 本轮重建 APK；D-103-02 = ♟️ 覆盖 zh + en；D-103-03 = 一次性单批 31 项。
+- **T-103-32（新增）**：「新游戏设置」窗口「开始游戏」按钮的 `♟`(U+265F) 追加**字面量 U+FE0F**
+  （zh + en 各一处），与 `ui-interactions.js` 已有的 `♟️ 棋盘已被改动` 先例一致。**`SYM` /
+  `spPieces` / `stats.html` 的 `♟\uFE0E`（VS15 文本样式，棋子需 CSS 上色）保持不动**。
+  渲染未经真机核验（无物理设备），仅逐码点静态核验。
+- **P0（4）**：T-103-01/02/03 评估缓存 token 由「整局单哈希 + 不匹配即 `clear()`」改为
+  **按步失效** —— token 存 `(起始局面哈希, 逐走法哈希数组)`，比对算首个分歧走法索引 `j`
+  并**只删 key > j**（步 j 仍有效）；起始局面变则全删；**token key 缺失（升级）改为采用现有
+  缓存**（round-101 在此处清空，是真实数据丢失）；`importPGN()` 在**成功路径**写 token，
+  使刚导入的 `[%eval]` 不再被 `enterReview()` 清空（写在 try 内会在失败回滚后留下错配 token）。
+  T-103-04 视觉注释回滚改为遍历**快照 `v`**（原来遍历已 `clear()` 的 Map，恢复空却仍报
+  「已恢复」），并去掉 setter 内层 catch 交由外层逐字段处理（其余 68 个 setter 本就如此）。
+- **P1（8）**：T-103-05 回滚在 `_resetGameUIState()` 清 interval **之前**记录其运行状态，
+  restore 后按状态重启 200ms interval（原来只恢复棋钟数值、不重启计时器，限时对局不再倒计时
+  也不再检测超时）。T-103-06 清空 `_reviewEvalCache` 前抓取原局条目到 `_preImportEvalCache`
+  并加入回滚清单（原来失败导入丢失原局评估）。T-103-07 每次导入重置 `_preImport*`、记录
+  本次是否已切换身份、快照未建立时也恢复身份字段、提示文本只反映实际发生的事。T-103-08
+  转义行剥离移到**选定首局之后**（原来 `pgnText=gameBlocks[0]` 把未清理的首局又赋回去）。
+  T-103-09 被吃的车按**指定车列**判定易位权，a/h 角格仅作未记录时的回退。T-103-10 读线程在
+  二次检查通过的**同一 `_discardFlagLock` 块内**清 `_goIssuedForCurrentState`；`engineStop()`
+  在**同一把锁内**读该标志并决定是否置丢弃标志 —— 原来锁外读使 `handleBestMove()` 期间的
+  stop 看到陈旧的 true，置标志并向已空闲引擎发 `stop`，标志残留吞掉下一次合法 bestmove。
+  T-103-11 放弃分支调用 `_invalidateAiRequest()` 使已取消 ID 失效（迟到的 `onEngineGoStarted`
+  不再把 `_currentAiRequestId` 同步回已取消请求）。T-103-12 `_invalidateAiRequest()` 重置
+  `_goAckRetryCount`（undo / redo / enter-review / game-reset / engine 重启共 6 个跨模块调用点
+  原本把剩余重试预算带给下一个请求链）；看门狗自身重试走 `doAIMove()`，不经过它，上限不受影响。
+- **P2（13）**：T-103-13 回滚清单 **62 处跨模块裸赋值改道到声明模块的访问器**（新建 59 个：
+  `ui.js` 36 / `ai-bridge.js` 21 / `game-logic.js` 2；复用 3 个既有 `setTurnStartTime` /
+  `setHintBarInfo` / `setHintText`），**不补 `let`**（会 bundle 级 SyntaxError）、**不用 `NOSONAR`**；
+  剩余 2 处是 `tablebase.js` 本模块声明，无需访问器。T-103-14 `formatEval()` 区分「分析中」
+  (`_evalLoading`) 与「评估不可用」(`!_sfEvalReady`)。T-103-15 10 半回合上限检查移到
+  `_isReachableFromStandardStart()` 之前。T-103-16 已记录的指定车列不是 a/h 角格时
+  `_statsNeedsShredderFEN` 返回 true。T-103-17 BACK 回执移出 `finally`（异常路径保留 250ms
+  兜底，原来异常时仍发回执把用户困在统计页）。T-103-18 按键重置与回执「代次检查+置位」
+  在同一 `backAckLock` 内互斥（保留 `backCloseHandled.set(true)`）。T-103-19 `setAutoConfig`
+  的两次 `sendSetOptionAndWait`（各最长 3 s）移到**后台守护线程**且仍持 `_autoConfigLock`
+  —— JS 桥线程立即返回，round-95 C5「在途检测不得在开关关闭后发布」不变式保留。
+  T-103-20 `handleBackPress()` 顺序改为按真实层叠（body-appended `z-index:10000` 的
+  exit-confirm / r94 先于 `#app` 内的和棋提示）。T-103-21 删除死别名 `consumeStartPending()`
+  （零调用方）。T-103-22 两处空 catch 补忽略原因注释。T-103-23 三处重复字面量就地
+  `private static final JS_EXPORT_FAILED_RECEIPT`（不新建文件）。T-103-24 `extractPvMoves()`
+  抽出 `pvMoveEnd(line,k)`。T-103-25 `emitSearchProgress()` 拆出 `buildMultiPVProgressJson()`
+  与 `buildEngineProgressArgs()`；**S107 的 13 参数剔除**（参数对象需新文件）。
+- **P3（5）**：T-103-26 删除死代码 `_blankRunStart`。T-103-27 快照 getter 空 catch 补原因注释。
+  T-103-28 9 份台账顶部加「当前 bundle 摘要」指针并更正 `newest-first` 的错误描述。
+  **T-103-30 收窄** —— 只删 `BUILDING.md` 那段已过时的「Still outstanding in README.md」
+  blockquote（`README.md:91-92` 自 round-100 起已是 JDK 17 / Build-Tools 35.0.0）；
+  **原后半（`:3704` 六连验冲突）是误报，本轮不做**（round-100 确实 6/6 PASS，该句同时声明
+  16 KB 仍为静态结论，自洽）。T-103-31 `verifier/README.md` 的 round-101
+  「no backward-compatibility risk」补 ERRATUM。
+- **验证**：**token 按步失效 Node vm 差分 8/8 PASS**（同一局无变化 / 追加一步 / 起始局面变 /
+  token 缺失采用 / 旧格式清空 / 第 i 步变 / 对局变短 / 解析器）；**`extractPvMoves` 新旧实现
+  差分 568,457 例 0 差异**（穷举字母表×长度 1..4 + 30 万随机长串 + 10 万 `info … pv …` 形，
+  规划原本要求的「40,041 例模糊测试」在仓库中并不存在，本轮自建测试台）；10 个 `chess.src`
+  模块 + `stats.html` 内联脚本 `node --check` 全过；`build-chess.py` **两次重建逐字节一致**；
+  **Java 用 `javac` + `android.jar` + `BuildConfig`/`R` 桩编译 22 源文件 → 108 class、0 错误**
+  （离线 Gradle 无法解析 AGP 8.7.3，故未走 `assembleRelease`）；v11/v13 `py_compile` 通过。
+- **bundle**：`chess.html` 27003 LF / 1662396 B / SHA-256 `2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889`；v11/v13
+  `BUNDLE_SHA256` 同批前进，旧 pin `106b14051c404e349b848377101885177b11ba98c93efe7ee4690e79f811a48a` / 1627184 B / 26451 LF 保留为历史注释。
+- **边界 / 如实说明**：`♟️` 渲染未做真机核验；Gradle `assembleRelease` 本环境不可用（离线无
+  AGP 缓存），APK 重建与六连验结果见交付说明；v11 27/27、v13 38/38 需 CI 实测。
+
+### round-103 补充：首次上传门禁红与修复（2026-12-04）
+
+首次上传 `upload.zip` 后 `Auto Unzip Folder to Root` #140 的 `verifier_gate` 失败：
+`guardrail verifier/v13/draw-claim-scope-test.js` —— **`draw-claim-scope passed=8 total=9`**，
+`unzip_and_commit` 被跳过。**v11 27/27、v13 38/38 与 `eval-persistence 19/19` 当时都是绿的**，
+所以这不是 HALF-UPGRADED，而是单一 guardrail 的负向断言被破坏。
+
+**根因**：T-103-13 的两个访问器（`setShowDrawClaimPrompt` / `setDrawClaimStatusKey`）被插在
+`ui.js` 三个**连续**的 draw-claim `let` 声明之间。该测试的变异正则
+`/^let showDrawClaimPrompt=false;[^
+]*
+let _drawClaimStatusKey='';[^
+]*
+let _drawClaimPausedClock=false;[^
+]*
+/m`
+要求三行连续；插入后 `MODULE_BLOCK` 匹配失败，`mutateToFunctionLocal()` 抛
+`module-scope draw-claim block not found`，变异 bundle 从未加载，于是
+「mutated bundle still loads」这条断言变红。
+
+**修复**：把这两个访问器移到三行 `let` **之后**并合并成一个块（注释里写明为何不能放在中间）。
+本地复跑 `draw-claim-scope` 回到 **10/10**（含 NEGATIVE SPACE 断言），其余 5 个 guardrail
+（`eval-persistence 19/19` / `rav-flatten-diff 11/11` / `rav-dedup 11/11` / `perft 23/23` /
+`archive-scan-lzma 7/7`）全绿；`build-chess.py` 两次重建逐字节一致。
+
+**代价**：bundle 变化 —— `chess.html` 由 27006 LF / 1662589 B / `0a85e3c3…` 变为
+**27003 LF / 1662396 B / `2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889`**；
+v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释），9 份台账与
+`PATCH-NOTES.md` / `worklog.md` / `BUILDING.md` 的摘要引用同步更新（20 处）。
+
+> **教训**：T-103-13 的访问器是按「声明之后」就近插入的，但项目的负向 guardrail 依赖
+> **声明之间的相对位置**。凡是在既有声明之间插入代码的改动，必须跑一遍完整 guardrail 电池，
+> 不能只靠 `node --check` + 重建一致性 —— 语法与字节都合法，负向断言却会红。

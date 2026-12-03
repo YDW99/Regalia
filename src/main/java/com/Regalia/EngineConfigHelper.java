@@ -263,19 +263,47 @@ public class EngineConfigHelper {
         //   the dead _detectGeneration field it fed. The ON -> OFF guard is
         //   the publish step's isAutoConfigEnabled() re-read UNDER THIS LOCK,
         //   not a counter.
+        // v1.2.4 round-103 (T-19): the manual-value restore no longer runs on the
+        //   CALLER's thread. Each sendSetOptionAndWait waits for its own readyok
+        //   (up to 3s), so turning autoConfig OFF held _autoConfigLock AND the JS
+        //   bridge thread for ~6s - a search already in progress could not get its
+        //   readyok back in time. The switch state is still flipped under the lock
+        //   (the detection publish step re-reads isAutoConfigEnabled() under the
+        //   same lock, so an in-flight detection still cannot publish after the
+        //   switch went OFF); only the UCI restore moves to a background thread.
+        final boolean _restoreManual;
         synchronized (_autoConfigLock) {
             persistField(callbacks.setAutoConfigField(enabled), "autoConfig");
             Log.i(TAG, "Auto config " + (enabled ? "enabled" : "disabled"));
-            // v1.2.4 round-94 (P1-11): turning autoConfig OFF must restore the
-            //   user's MANUAL Threads/Hash to the LIVE engine, not just persist
-            //   a flag.
-            if (!enabled && callbacks.isEngineReady()) {
-                callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(callbacks.getEngineThreads()));
-                callbacks.sendSetOptionAndWait("Hash", String.valueOf(callbacks.getEngineHash()));
-            }
+            _restoreManual = !enabled && callbacks.isEngineReady();
             if (enabled && callbacks.isEngineReady()) {
                 detectHardwareAndConfigureAsync();
             }
+        }
+        if (_restoreManual) {
+            // v1.2.4 round-94 (P1-11): turning autoConfig OFF must restore the
+            //   user's MANUAL Threads/Hash to the LIVE engine, not just persist a
+            //   flag. It still runs UNDER _autoConfigLock so it cannot interleave
+            //   with the detection publish step (round-95 C5 invariant preserved).
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        synchronized (_autoConfigLock) {
+                            if (!callbacks.isEngineReady()) return;
+                            callbacks.sendSetOptionAndWait(OPT_THREADS,
+                                    String.valueOf(callbacks.getEngineThreads()));
+                            callbacks.sendSetOptionAndWait("Hash",
+                                    String.valueOf(callbacks.getEngineHash()));
+                        }
+                    // 有意兜底：后台线程最外层 run() 的保命 catch，防止 Error 逃逸
+                    } catch (Throwable e) {
+                        Log.w(TAG, "autoConfig OFF manual restore failed", e); // mobsf-ignore: android_logging
+                    }
+                }
+            }, "Regalia-AutoConfigRestore");
+            t.setDaemon(true);
+            t.start();
         }
     }
 

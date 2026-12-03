@@ -70,6 +70,10 @@ public class StatsActivity extends Activity {
     private static final String TAG = "Regalia/StatsActivity";
     private static final int REQUEST_CODE_EXPORT_HTML = 2001;
     private static final int REQUEST_CODE_IMPORT_PGN = 2002;
+    // v1.2.4 round-103 (T-23): the export-failure receipt was repeated verbatim
+    //   at three call sites (S1192). In-place constant — no new file.
+    private static final String JS_EXPORT_FAILED_RECEIPT =
+            "if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')";
     private WebView webView;
     // v1.2.1 round-10 (review-E P2): volatile — written in onCreate (main thread)
     //   and read from @JavascriptInterface getStatsPayload() (JS binder thread).
@@ -141,6 +145,12 @@ public class StatsActivity extends Activity {
     //   本次按键的代号；无代次的旧回执 ackStatsBackHandled()（stats.html
     //   仍在调用）不再置位本标志 —— 上一代按键的回执可能晚到，会误取消
     //   本次按键的 250ms 兜底，把用户困在统计页。
+    /** v1.2.4 round-103 (T-18): serialises "re-arm this press" against "accept
+     *  this press's ack". Without it an OLD ack could pass the generation check,
+     *  then a NEW press reset backCloseHandled and bumped the generation, and the
+     *  old ack still set backCloseHandled=true - so the new press's 250ms safety
+     *  net saw "already handled" and never called finish(), trapping the user. */
+    private final Object backAckLock = new Object();
     private final java.util.concurrent.atomic.AtomicBoolean backCloseHandled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private android.os.Handler backFallbackHandler;
@@ -224,8 +234,11 @@ public class StatsActivity extends Activity {
             //   只有当前代次的回执才能取消本次按键的 250ms 兜底；无代次的
             //   旧回执 ackStatsBackHandled() 不再置位该标志，避免上一代回执
             //   误取消本次按键的兜底（用户会被困在统计页）。
-            backCloseHandled.set(false);
-            final int backGeneration = backFallbackGeneration.incrementAndGet();
+            final int backGeneration;
+            synchronized (backAckLock) {
+                backCloseHandled.set(false);
+                backGeneration = backFallbackGeneration.incrementAndGet();
+            }
             // v1.2.4 round-100 (T-53): arm the ack generation BEFORE the
             //   dispatch. The JS side echoes this token back through
             //   ackStatsBackHandledForGeneration(), so only the CURRENT
@@ -233,10 +246,16 @@ public class StatsActivity extends Activity {
             //   (MainActivity's round-94 P1-22 mechanism).
             backAckGeneration.set(-1);
             webView.evaluateJavascript(
+                // v1.2.4 round-103 (T-17): the ack moved OUT of finally. With finally the ack
+                //   was sent even when handleStatsBackPress() THREW, which cancelled this
+                //   press's 250ms safety net - the user stayed trapped on the stats page
+                //   and every repeat press hit the same exception and the same ack. On the
+                //   normal-return path the ack still fires; on an exception the safety net
+                //   stays armed.
                 "if(typeof handleStatsBackPress==='function'){" +
-                "try{handleStatsBackPress();}finally{" +
+                "try{handleStatsBackPress();" +
                 "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackStatsBackHandledForGeneration){" +
-                "try{AndroidBridge.ackStatsBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}}" +
+                "try{AndroidBridge.ackStatsBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}catch(e){}}" +
                 "else if(typeof _statsImportBackDialogVisible!=='undefined'&&_statsImportBackDialogVisible){" +
                 "  _statsImportBackDismiss();" +
                 "} else if(typeof returnToGame==='function'){" +
@@ -412,13 +431,18 @@ public class StatsActivity extends Activity {
              */
             @JavascriptInterface
             public void ackStatsBackHandledForGeneration(int gen) {
-                if (gen != backFallbackGeneration.get()) {
-                    Log.i(TAG, "stale stats BACK ack ignored (gen=" + gen + ", current="
-                            + backFallbackGeneration.get() + ")"); // mobsf-ignore: android_logging
-                    return;
+                // v1.2.4 round-103 (T-18): the generation check and the flag write are
+                //   ONE critical section on backAckLock, so a new press cannot re-arm
+                //   between them. backCloseHandled.set(true) is deliberately KEPT.
+                synchronized (backAckLock) {
+                    if (gen != backFallbackGeneration.get()) {
+                        Log.i(TAG, "stale stats BACK ack ignored (gen=" + gen + ", current="
+                                + backFallbackGeneration.get() + ")"); // mobsf-ignore: android_logging
+                        return;
+                    }
+                    backAckGeneration.set(gen);
+                    backCloseHandled.set(true);
                 }
-                backAckGeneration.set(gen);
-                backCloseHandled.set(true);
             }
 
             // v1.0.2: Haptic feedback for stats page buttons.
@@ -508,7 +532,7 @@ public class StatsActivity extends Activity {
                             //   a receipt. The export never started, so without
                             //   this the JS side never learned that it failed
                             //   and the export UI waited forever.
-                            evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')");
+                            evalJs(JS_EXPORT_FAILED_RECEIPT);
                         }
                     }
                 });
@@ -883,7 +907,7 @@ public class StatsActivity extends Activity {
                 _statsExportInFlight = false;
             }
             if (resultCode != RESULT_OK || data == null || data.getData() == null || html == null) {
-                evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')");
+                evalJs(JS_EXPORT_FAILED_RECEIPT);
                 return;
             }
             // v1.2.4 round-96 (ROB-02): the same UI-thread SAF write as the
@@ -940,7 +964,7 @@ public class StatsActivity extends Activity {
                     } catch (Throwable e) {
                         Log.e(TAG, "Stats HTML export failed", e);
                         if (!_statsDestroyed) {
-                            evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')");
+                            evalJs(JS_EXPORT_FAILED_RECEIPT);
                         }
                     }
                 }

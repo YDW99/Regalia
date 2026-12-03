@@ -173,7 +173,10 @@ function _pgnFirstGameSplit(text){
   //   WebView 84 floor (unlike Array.prototype.at, which needs Chrome 92;
   //   the remaining [x.length-1] index below stays for that reason —
   //   S7755 platform exemption, round68-audit.md T9).
-  const _blankRunStart=(line,idx,run)=>/^\s*$/.test(line)?(run===-1?idx:run):-1;
+  // v1.2.4 round-103 (T-26): the _blankRunStart arrow function declared here was
+  //   never referenced — round-68 moved the blank-run tracker into the local
+  //   helper further down (_run=_isBlank?(_run===-1?_i:_run):-1) and left the
+  //   original behind. Deleted.
   let _i;
   _pos[0]=0;
   for(_i=0;_i<_ls.length;_i++)_pos[_i+1]=_pos[_i]+_ls[_i].length+1;
@@ -259,8 +262,6 @@ function _parsePGN(pgnText){
   //   (a PGN whose escape line sat between two tags kept only the first
   //   tag and the import failed). Splitting first lets the scanner see the
   //   escape line itself and treat it as part of the header block.
-  //   Strip PGN escape lines: lines starting with '%' in column 0 (DroidFish PgnScanner)
-  pgnText=pgnText.replace(/^%.*$/gm,'');
   if(gameBlocks.length>1){
     // v1.2.4 round-86 (P0-27): tell the user that only the first game of a
     //   multi-game PGN is loaded. Previously the truncation was SILENT -- the
@@ -269,6 +270,14 @@ function _parsePGN(pgnText){
     pgnText=gameBlocks[0];
     try{ if(typeof showToast==='function') showToast(T('pgn_multi_game_notice'),5000); }catch(e){}
   }
+  // v1.2.4 round-103 (T-08): strip the escape lines AFTER the first game has been
+  //   selected. The strip used to run first and was then thrown away by
+  //   pgnText=gameBlocks[0], which is the UNSTRIPPED first block — so in a
+  //   multi-game PGN the FEN extraction below still read the "%" lines and
+  //   startFEN could end up as an escape line's text. Single- and multi-game
+  //   PGNs now get the same cleanup.
+  //   Strip PGN escape lines: lines starting with '%' in column 0 (DroidFish PgnScanner)
+  pgnText=pgnText.replace(/^%.*$/gm,'');
 
   // Extract FEN from headers if present (for custom starting positions)
   // Handle both [FEN "..."] and [FEN ...] (missing quotes)
@@ -1190,77 +1199,82 @@ function _executeAndRecord(state,move,notation){
 let _preImportGameVariant=null;
 let _preImportGameSPID=null;
 let _preImportChess960Mode=false;
+// v1.2.4 round-103 (T-06): the ORIGINAL game's review evals, captured BEFORE
+//   importPGN clears the cache. _reviewEvalCache is cleared by the explicit
+//   clear below AND again by _resetGameUIState(), and the manifest never
+//   restored it, so a failed import left the cache empty.
+let _preImportEvalCache=null;
 const _IMPORT_ROLLBACK_FIELDS=[
 // --- game / board state -------------------------------------------------
-['gameState',null,function(){return gameState;},function(v){gameState=v;}],
-['moveRecords',null,function(){return moveRecords;},function(v){moveRecords=v;}],
-['stateHistory',null,function(){return stateHistory;},function(v){stateHistory=v;}],
-['reviewBaseState',null,function(){return reviewBaseState;},function(v){reviewBaseState=v;}],
-['lastMove',null,function(){return lastMove;},function(v){lastMove=v;}],
-['gameOver',null,function(){return gameOver;},function(v){gameOver=v;}],
-['_gameOverStatusKey',null,function(){return _gameOverStatusKey;},function(v){_gameOverStatusKey=v;}],
-['gameOverSoundPlayed',false,function(){return gameOverSoundPlayed;},function(v){gameOverSoundPlayed=v;}],
-['gameClocks',null,function(){return gameClocks;},function(v){gameClocks=v;}],
-['gameClockExpired',null,function(){return gameClockExpired;},function(v){gameClockExpired=v;}],
-['_turnStartTime',0,function(){return _turnStartTime;},function(v){_turnStartTime=v;}],
-['_redoStack',null,function(){return _redoStack;},function(v){_redoStack=v;}],
+['gameState',null,function(){return gameState;},function(v){if(typeof setGameState==='function')setGameState(v);}],
+['moveRecords',null,function(){return moveRecords;},function(v){if(typeof setMoveRecords==='function')setMoveRecords(v);}],
+['stateHistory',null,function(){return stateHistory;},function(v){if(typeof setStateHistory==='function')setStateHistory(v);}],
+['reviewBaseState',null,function(){return reviewBaseState;},function(v){if(typeof setReviewBaseState==='function')setReviewBaseState(v);}],
+['lastMove',null,function(){return lastMove;},function(v){if(typeof setLastMove==='function')setLastMove(v);}],
+['gameOver',null,function(){return gameOver;},function(v){if(typeof setGameOver==='function')setGameOver(v);}],
+['_gameOverStatusKey',null,function(){return _gameOverStatusKey;},function(v){if(typeof setGameOverStatusKey==='function')setGameOverStatusKey(v);}],
+['gameOverSoundPlayed',false,function(){return gameOverSoundPlayed;},function(v){if(typeof setGameOverSoundPlayed==='function')setGameOverSoundPlayed(v);}],
+['gameClocks',null,function(){return gameClocks;},function(v){if(typeof setGameClocks==='function')setGameClocks(v);}],
+['gameClockExpired',null,function(){return gameClockExpired;},function(v){if(typeof setGameClockExpired==='function')setGameClockExpired(v);}],
+['_turnStartTime',0,function(){return _turnStartTime;},function(v){if(typeof setTurnStartTime==='function')setTurnStartTime(v);}],
+['_redoStack',null,function(){return _redoStack;},function(v){if(typeof setRedoStack==='function')setRedoStack(v);}],
 // --- variant identity (T-27) -------------------------------------------
 // The engine-side UCI_Chess960 flag is owned by chess960.js; the manifest
 // reads it through isChess960Mode() and restores it by RE-ISSUING the
 // option through setChess960Mode() (the engine has to be told again).
-['gameVariant',null,function(){return _preImportGameVariant;},function(v){gameVariant=v;}],
-['gameSPID',null,function(){return _preImportGameSPID;},function(v){gameSPID=v;}],
+['gameVariant',null,function(){return _preImportGameVariant;},function(v){if(typeof setGameVariant==='function')setGameVariant(v);}],
+['gameSPID',null,function(){return _preImportGameSPID;},function(v){if(typeof setGameSPID==='function')setGameSPID(v);}],
 ['_engineChess960Mode',false,function(){return _preImportChess960Mode;},function(v){if(typeof setChess960Mode==='function')setChess960Mode(!!v);}],
 // --- player identity / PGN anchors --------------------------------------
-['playerWhite',undefined,function(){return playerWhite;},function(v){playerWhite=v;}],
-['playerBlack',undefined,function(){return playerBlack;},function(v){playerBlack=v;}],
-['_humanPlayerName',undefined,function(){return _humanPlayerName;},function(v){_humanPlayerName=v;}],
+['playerWhite',undefined,function(){return playerWhite;},function(v){if(typeof setPlayerWhite==='function')setPlayerWhite(v);}],
+['playerBlack',undefined,function(){return playerBlack;},function(v){if(typeof setPlayerBlack==='function')setPlayerBlack(v);}],
+['_humanPlayerName',undefined,function(){return _humanPlayerName;},function(v){if(typeof setHumanPlayerName==='function')setHumanPlayerName(v);}],
 ['_setupFEN',null,function(){return _setupFEN;},function(v){if(typeof _setSetupFEN==='function')_setSetupFEN(v);}],
-['_importedStartMoveNum',1,function(){return _importedStartMoveNum;},function(v){_importedStartMoveNum=v;}],
+['_importedStartMoveNum',1,function(){return _importedStartMoveNum;},function(v){if(typeof setImportedStartMoveNum==='function')setImportedStartMoveNum(v);}],
 // --- review state -------------------------------------------------------
-['reviewMode',false,function(){return reviewMode;},function(v){reviewMode=v;}],
-['reviewStep',0,function(){return reviewStep;},function(v){reviewStep=v;}],
-['reviewStates',null,function(){return reviewStates;},function(v){reviewStates=v;}],
-['reviewCritical',null,function(){return reviewCritical;},function(v){reviewCritical=v;}],
-['_preReviewSnapshot',null,function(){return _preReviewSnapshot;},function(v){_preReviewSnapshot=v;}],
+['reviewMode',false,function(){return reviewMode;},function(v){if(typeof setReviewMode==='function')setReviewMode(v);}],
+['reviewStep',0,function(){return reviewStep;},function(v){if(typeof setReviewStep==='function')setReviewStep(v);}],
+['reviewStates',null,function(){return reviewStates;},function(v){if(typeof setReviewStates==='function')setReviewStates(v);}],
+['reviewCritical',null,function(){return reviewCritical;},function(v){if(typeof setReviewCritical==='function')setReviewCritical(v);}],
+['_preReviewSnapshot',null,function(){return _preReviewSnapshot;},function(v){if(typeof setPreReviewSnapshot==='function')setPreReviewSnapshot(v);}],
 // --- UI flags / dialogs -------------------------------------------------
-['setupMode',false,function(){return setupMode;},function(v){setupMode=v;}],
-['showNewGameDialog',false,function(){return showNewGameDialog;},function(v){showNewGameDialog=v;}],
-['showAboutPage',false,function(){return showAboutPage;},function(v){showAboutPage=v;}],
-['showImportDialog',false,function(){return showImportDialog;},function(v){showImportDialog=v;}],
-['showEngineConfig',false,function(){return showEngineConfig;},function(v){showEngineConfig=v;}],
-['showPGNCacheManager',false,function(){return showPGNCacheManager;},function(v){showPGNCacheManager=v;}],
-['showSavePGNPrompt',false,function(){return showSavePGNPrompt;},function(v){showSavePGNPrompt=v;}],
-['showResignConfirm',false,function(){return showResignConfirm;},function(v){showResignConfirm=v;}],
-['showDrawClaimPrompt',false,function(){return showDrawClaimPrompt;},function(v){showDrawClaimPrompt=v;}],
-['_drawClaimStatusKey','',function(){return _drawClaimStatusKey;},function(v){_drawClaimStatusKey=v;}],
-['_resignWinnerColor',null,function(){return _resignWinnerColor;},function(v){_resignWinnerColor=v;}],
-['_timeoutWinnerColor',null,function(){return _timeoutWinnerColor;},function(v){_timeoutWinnerColor=v;}],
+['setupMode',false,function(){return setupMode;},function(v){if(typeof setSetupMode==='function')setSetupMode(v);}],
+['showNewGameDialog',false,function(){return showNewGameDialog;},function(v){if(typeof setShowNewGameDialog==='function')setShowNewGameDialog(v);}],
+['showAboutPage',false,function(){return showAboutPage;},function(v){if(typeof setShowAboutPage==='function')setShowAboutPage(v);}],
+['showImportDialog',false,function(){return showImportDialog;},function(v){if(typeof setShowImportDialog==='function')setShowImportDialog(v);}],
+['showEngineConfig',false,function(){return showEngineConfig;},function(v){if(typeof setShowEngineConfig==='function')setShowEngineConfig(v);}],
+['showPGNCacheManager',false,function(){return showPGNCacheManager;},function(v){if(typeof setShowPGNCacheManager==='function')setShowPGNCacheManager(v);}],
+['showSavePGNPrompt',false,function(){return showSavePGNPrompt;},function(v){if(typeof setShowSavePGNPrompt==='function')setShowSavePGNPrompt(v);}],
+['showResignConfirm',false,function(){return showResignConfirm;},function(v){if(typeof setShowResignConfirm==='function')setShowResignConfirm(v);}],
+['showDrawClaimPrompt',false,function(){return showDrawClaimPrompt;},function(v){if(typeof setShowDrawClaimPrompt==='function')setShowDrawClaimPrompt(v);}],
+['_drawClaimStatusKey','',function(){return _drawClaimStatusKey;},function(v){if(typeof setDrawClaimStatusKey==='function')setDrawClaimStatusKey(v);}],
+['_resignWinnerColor',null,function(){return _resignWinnerColor;},function(v){if(typeof setResignWinnerColor==='function')setResignWinnerColor(v);}],
+['_timeoutWinnerColor',null,function(){return _timeoutWinnerColor;},function(v){if(typeof setTimeoutWinnerColor==='function')setTimeoutWinnerColor(v);}],
 // --- board interaction --------------------------------------------------
-['selectedSquare',null,function(){return selectedSquare;},function(v){selectedSquare=v;}],
-['legalMvs',null,function(){return legalMvs;},function(v){legalMvs=v;}],
-['legalSet',null,function(){return legalSet;},function(v){legalSet=v;}],
-['pendingPromotion',null,function(){return pendingPromotion;},function(v){pendingPromotion=v;}],
-['setupHistory',null,function(){return setupHistory;},function(v){setupHistory=v;}],
-['setupErrors',null,function(){return setupErrors;},function(v){setupErrors=v;}],
-['setupRedoStack',null,function(){return setupRedoStack;},function(v){setupRedoStack=v;}],
+['selectedSquare',null,function(){return selectedSquare;},function(v){if(typeof setSelectedSquare==='function')setSelectedSquare(v);}],
+['legalMvs',null,function(){return legalMvs;},function(v){if(typeof setLegalMvs==='function')setLegalMvs(v);}],
+['legalSet',null,function(){return legalSet;},function(v){if(typeof setLegalSet==='function')setLegalSet(v);}],
+['pendingPromotion',null,function(){return pendingPromotion;},function(v){if(typeof setPendingPromotion==='function')setPendingPromotion(v);}],
+['setupHistory',null,function(){return setupHistory;},function(v){if(typeof setSetupHistory==='function')setSetupHistory(v);}],
+['setupErrors',null,function(){return setupErrors;},function(v){if(typeof setSetupErrors==='function')setSetupErrors(v);}],
+['setupRedoStack',null,function(){return setupRedoStack;},function(v){if(typeof setSetupRedoStack==='function')setSetupRedoStack(v);}],
 // --- AI / hint state ----------------------------------------------------
-['_aiBarInfo','',function(){return _aiBarInfo;},function(v){_aiBarInfo=v;}],
-['_hintBarInfo','',function(){return _hintBarInfo;},function(v){_hintBarInfo=v;}],
-['hintText','',function(){return hintText;},function(v){hintText=v;}],
-['isHintLoading',false,function(){return isHintLoading;},function(v){isHintLoading=v;}],
-['aiThinkInfo','',function(){return aiThinkInfo;},function(v){aiThinkInfo=v;}],
-['isAIThinking',false,function(){return isAIThinking;},function(v){isAIThinking=v;}],
-['_aiRetryCount',0,function(){return _aiRetryCount;},function(v){_aiRetryCount=v;}],
+['_aiBarInfo','',function(){return _aiBarInfo;},function(v){if(typeof setAiBarInfo==='function')setAiBarInfo(v);}],
+['_hintBarInfo','',function(){return _hintBarInfo;},function(v){if(typeof setHintBarInfo==='function')setHintBarInfo(v);}],
+['hintText','',function(){return hintText;},function(v){if(typeof setHintText==='function')setHintText(v);}],
+['isHintLoading',false,function(){return isHintLoading;},function(v){if(typeof setIsHintLoading==='function')setIsHintLoading(v);}],
+['aiThinkInfo','',function(){return aiThinkInfo;},function(v){if(typeof setAiThinkInfo==='function')setAiThinkInfo(v);}],
+['isAIThinking',false,function(){return isAIThinking;},function(v){if(typeof setIsAIThinking==='function')setIsAIThinking(v);}],
+['_aiRetryCount',0,function(){return _aiRetryCount;},function(v){if(typeof setAiRetryCount==='function')setAiRetryCount(v);}],
 // --- ECO switches -------------------------------------------------------
 ['_ecoEnabled',false,function(){return _ecoEnabled;},function(v){if(typeof setEcoEnabled==='function')setEcoEnabled(v);}],
 ['useBookMoves',false,function(){return useBookMoves;},function(v){if(typeof setUseBookMoves==='function')setUseBookMoves(v);}],
 // --- evaluation caches --------------------------------------------------
-['_cachedStatus',null,function(){return _cachedStatus;},function(v){_cachedStatus=v;}],
-['_cachedStatusKey','',function(){return _cachedStatusKey;},function(v){_cachedStatusKey=v;}],
-['cachedCtrlKey','',function(){return cachedCtrlKey;},function(v){cachedCtrlKey=v;}],
-['_reviewEvalRequestedStep',-1,function(){return _reviewEvalRequestedStep;},function(v){_reviewEvalRequestedStep=v;}],
-['_needNewGameForEngine',true,function(){return _needNewGameForEngine;},function(v){_needNewGameForEngine=v;}],
+['_cachedStatus',null,function(){return _cachedStatus;},function(v){if(typeof setCachedStatus==='function')setCachedStatus(v);}],
+['_cachedStatusKey','',function(){return _cachedStatusKey;},function(v){if(typeof setCachedStatusKey==='function')setCachedStatusKey(v);}],
+['cachedCtrlKey','',function(){return cachedCtrlKey;},function(v){if(typeof setCachedCtrlKey==='function')setCachedCtrlKey(v);}],
+['_reviewEvalRequestedStep',-1,function(){return _reviewEvalRequestedStep;},function(v){if(typeof setReviewEvalRequestedStep==='function')setReviewEvalRequestedStep(v);}],
+['_needNewGameForEngine',true,function(){return _needNewGameForEngine;},function(v){if(typeof setNeedNewGameForEngine==='function')setNeedNewGameForEngine(v);}],
 ['_tbLoading',false,function(){return _tbLoading;},function(v){_tbLoading=v;}],
 ['_tbRetryCount',0,function(){return _tbRetryCount;},function(v){_tbRetryCount=v;}],
 // --- per-game caches ----------------------------------------------------
@@ -1275,22 +1289,43 @@ const _IMPORT_ROLLBACK_FIELDS=[
       _m.set(k,(v&&typeof v==='object')?{csl:(v.csl||[]).slice(),cal:(v.cal||[]).slice(),imported:!!v.imported}:v);
     });
     return _m;
-  }catch(e){return null;}
+  }catch(e){
+    // v1.2.4 round-103 (T-27): returning null is the SAFE direction — the
+    //   setter then clears the live Map and restores nothing, so a torn
+    //   snapshot can never write half-built annotation entries back. The
+    //   rollback toast already reports "not restored" via _rollbackOk.
+    return null;
+  }
 },function(v){
-  try{
-    if(!_visualAnnotationsCache)return;
-    _visualAnnotationsCache.clear();
-    if(v)_visualAnnotationsCache.forEach(function(val,k){_visualAnnotationsCache.set(k,val);});
-  }catch(e){console.warn('[Tablebase] visual annotations restore failed:',e?.message?e.message:e);}
+  // v1.2.4 round-103 (T-04): iterate the SNAPSHOT v, not the just-cleared Map.
+  //   The old code walked _visualAnnotationsCache AFTER clear(), so it restored
+  //   nothing while the rollback still reported success — the original game's
+  //   step-0 arrows/highlights were gone and the toast claimed "已恢复".
+  //   No inner catch: the outer per-field try/catch in importPGN already
+  //   isolates a failing field AND marks the rollback as NOT ok, which is what
+  //   the toast now reflects. Every other manifest setter behaves the same way.
+  if(!_visualAnnotationsCache)return;
+  _visualAnnotationsCache.clear();
+  if(v)v.forEach(function(val,k){_visualAnnotationsCache.set(k,val);});
 }],
-['_cachedOriginalPGN',null,function(){return _cachedOriginalPGN;},function(v){_cachedOriginalPGN=v;}],
-['_ecoRecCache',null,function(){return _ecoRecCache;},function(v){_ecoRecCache=v;}],
-['_pvCache',null,function(){return _pvCache;},function(v){_pvCache=v;}],
-['_pendingEngineSANs',null,function(){return _pendingEngineSANs;},function(v){_pendingEngineSANs=v;}],
-['_pendingEnginePVs',null,function(){return _pendingEnginePVs;},function(v){_pendingEnginePVs=v;}],
-['_multiPVLines',null,function(){return _multiPVLines;},function(v){_multiPVLines=v;}],
-['_multiPVResult',null,function(){return _multiPVResult;},function(v){_multiPVResult=v;}],
-['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){_lastEngineVariation=v;}]
+// v1.2.4 round-103 (T-06): a failed import must not destroy the original
+//   game's evals. The getter reads the pre-import holder (same pattern as
+//   _preImportGameVariant) because by snapshot time the cache is already empty.
+['_reviewEvalCache',null,function(){return _preImportEvalCache;},function(v){
+  if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache)return;
+  _reviewEvalCache.clear();
+  if(v&&typeof v.forEach==='function'){
+    v.forEach(function(val,k){_reviewEvalCache.set(k,val);});
+  }
+}],
+['_cachedOriginalPGN',null,function(){return _cachedOriginalPGN;},function(v){if(typeof setCachedOriginalPGN==='function')setCachedOriginalPGN(v);}],
+['_ecoRecCache',null,function(){return _ecoRecCache;},function(v){if(typeof setEcoRecCache==='function')setEcoRecCache(v);}],
+['_pvCache',null,function(){return _pvCache;},function(v){if(typeof setPvCache==='function')setPvCache(v);}],
+['_pendingEngineSANs',null,function(){return _pendingEngineSANs;},function(v){if(typeof setPendingEngineSANs==='function')setPendingEngineSANs(v);}],
+['_pendingEnginePVs',null,function(){return _pendingEnginePVs;},function(v){if(typeof setPendingEnginePVs==='function')setPendingEnginePVs(v);}],
+['_multiPVLines',null,function(){return _multiPVLines;},function(v){if(typeof setMultiPVLines==='function')setMultiPVLines(v);}],
+['_multiPVResult',null,function(){return _multiPVResult;},function(v){if(typeof setMultiPVResult==='function')setMultiPVResult(v);}],
+['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){if(typeof setLastEngineVariation==='function')setLastEngineVariation(v);}]
 ];
 
 function importPGN(pgnText){
@@ -1303,6 +1338,16 @@ function importPGN(pgnText){
   //   silently skip the restore, and still show "restored" to the user.
   //   `let ... = null` also makes a pre-snapshot failure skip the restore.
   let _prevImport=null;
+  // v1.2.4 round-103 (T-07): these holders are module-level. Resetting them per
+  //   call means a failure BEFORE they are assigned can never read a previous
+  //   import's values. _identityTouched records whether THIS call already
+  //   switched the variant identity, so the rollback can restore it even when
+  //   the snapshot was never taken.
+  _preImportGameVariant=null;
+  _preImportGameSPID=null;
+  _preImportChess960Mode=false;
+  _preImportEvalCache=null;
+  let _identityTouched=false;
   try{
   // Reject FEN-only input — Paste PGN only accepts PGN format
   const trimmed=pgnText.trim();
@@ -1351,6 +1396,7 @@ function importPGN(pgnText){
   if(_preIs960){
     if(typeof setChess960Mode==='function')setChess960Mode(true);
     if(gameVariant !== undefined)gameVariant='chess960';
+    _identityTouched=true;
   }
   const result=_parsePGN(pgnText);
   if(!result||!result.moves||!result.moves.length){
@@ -1376,6 +1422,16 @@ function importPGN(pgnText){
   // Clear _reviewEvalCache before importing a new PGN — see _startGameImpl()
   // for rationale (cache is keyed by per-game reviewStep, switching games
   // invalidates the entire key space).
+  // v1.2.4 round-103 (T-06): capture the original game's evals BEFORE the clear.
+  _preImportEvalCache=(function(){
+    try{
+      const _m=new Map();
+      if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
+        for(const _k of _reviewEvalCache.keys()){_m.set(_k,_reviewEvalCache.peek(_k));}
+      }
+      return _m;
+    }catch(e){return null;}
+  })();
   try{
     if(_reviewEvalCache !== undefined&&_reviewEvalCache){
       _reviewEvalCache.clear();
@@ -2138,6 +2194,12 @@ function importPGN(pgnText){
   }
   showToast(T('pgn_imported'),3000);
   requestEngineEval();
+  // v1.2.4 round-103 (T-02): 记录「这份缓存属于刚导入的这一局」。**必须写在成功
+  //   路径上**：写在 [%eval] 写入处（try 内）的话，一旦后续抛错进入回滚，token 会
+  //   停在失败那一局上，与回滚后的原局不匹配，反而把原局评估清掉。
+  if(typeof _reviewGameToken==='function'&&typeof _reviewEvalCacheWriteToken==='function'){
+    _reviewEvalCacheWriteToken(_reviewGameToken());
+  }
   return true;                 // v1.2.4 round-94 (P1-39): explicit success
   }catch(e){
     console.error('importPGN: error during import',e);
@@ -2153,14 +2215,44 @@ function importPGN(pgnText){
     //   failed import therefore destroyed the [SetUp]/[FEN] anchor and the
     //   exported PGN could no longer be replayed.
     let _rollbackOk=true;
+    let _rollbackRestored=false;
     try{
       if(_prevImport){
+      // v1.2.4 round-103 (T-05): _resetGameUIState() clears gameClockTimerId, so
+      //   note whether the tick interval was running BEFORE it runs.
+      const _clockWasRunning=(typeof gameClockTimerId!=='undefined'&&gameClockTimerId!=null);
       if(typeof _resetGameUIState==='function')_resetGameUIState();
       for(const _rf of _IMPORT_ROLLBACK_FIELDS){
         try{_rf[3](_prevImport[_rf[0]]);}
         catch(e){_rollbackOk=false;console.warn('[Tablebase] rollback field "'+_rf[0]+'" failed:',e?.message?e.message:e);}
       }
+      // v1.2.4 round-103 (T-05): the manifest restores the clock VALUES, but the
+      //   tick interval _resetGameUIState() destroyed was never restarted — a
+      //   restored timed game stopped counting down and never detected a flag
+      //   fall. Restart only when it WAS running and the restored game is timed
+      //   and not already expired. Same 200ms setup as initGameClocks() and the
+      //   undo/redo restore in ui-interactions.js.
+      if(_clockWasRunning&&typeof gameClocks!=='undefined'&&gameClocks
+      &&(typeof gameClockExpired==='undefined'||!gameClockExpired)
+      &&typeof _tickGameClock==='function'&&typeof gameClockTimerId!=='undefined'){
+        if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
+        gameClockTimerId=setInterval(_tickGameClock,200);
+      }
       if(typeof render==='function')render();
+      _rollbackRestored=true;
+      }else if(_identityTouched){
+      // v1.2.4 round-103 (T-07): the snapshot was never taken, but THIS call had
+      //   already switched the variant identity (and may have cleared the eval
+      //   cache). Restore just those fields from the pre-import holders instead
+      //   of leaving the game tagged Chess960 with an empty cache.
+      for(const _rf of _IMPORT_ROLLBACK_FIELDS){
+        const _n=_rf[0];
+        if(_n!=='gameVariant'&&_n!=='gameSPID'&&_n!=='_engineChess960Mode'&&_n!=='_reviewEvalCache')continue;
+        try{_rf[3](_rf[2]());}
+        catch(e){_rollbackOk=false;console.warn('[Tablebase] rollback field "'+_n+'" failed:',e?.message?e.message:e);}
+      }
+      if(typeof render==='function')render();
+      _rollbackRestored=true;
       }
     }catch(error){
       _rollbackOk=false;
@@ -2172,7 +2264,10 @@ function importPGN(pgnText){
     //   user's game was left in a hybrid state and nothing was restored.
     //   The "restored" message belongs to the success branch; a failed
     //   rollback gets its own bilingual message.
-    showToast(T(_rollbackOk?'pgn_import_failed_restored':'pgn_import_failed_not_restored'),3000);
+    // v1.2.4 round-103 (T-07): the toast must describe what ACTUALLY happened.
+    //   When _prevImport was null and nothing had been touched, the old code
+    //   still said "已恢复原对局" although NOTHING was restored.
+    showToast(T((_rollbackRestored&&_rollbackOk)?'pgn_import_failed_restored':'pgn_import_failed_not_restored'),3000);
     return false;              // v1.2.4 round-94 (P1-39): explicit failure
   }
 }
