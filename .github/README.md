@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树合入 **round-97**（Kimi 合规选项 A、Critical 编译修复、bundle 全链重建、所有 README.md 内容修正）；当前状态见 `PATCH-NOTES.md` 顶部，历史轮次记录保留在下方（append-only）。
+> **交付轮次**：本树合入 **round-100**（Java 编译阻断静态修复、交付通道编译盲区如实记录、README 目录树与许可台账校准）；当前状态见 `PATCH-NOTES.md` 顶部，历史轮次记录保留在下方（append-only）。
 
 # Regalia ♔
 
@@ -95,8 +95,8 @@ Bilingual, self-contained HTML manuals (open in any browser):
 
 ### Prerequisites
 
-- JDK 21 (e.g. Temurin JDK 21.0.5+11) — provides `javac`
-- Android SDK with API 35 (Android 15), Build-Tools 34.0.0, NDK 27.2.12479018, CMake 3.31.6
+- JDK 17 (e.g. Temurin JDK 17.0.x) — provides `javac`  <!-- round-100: aligned with gradle.properties:16 and build.gradle:294-295 (VERSION_17); the old JDK 21 note was stale -->
+- Android SDK with API 35 (Android 15), Build-Tools 35.0.0, NDK 27.2.12479018, CMake 3.31.6  <!-- round-100: Build-Tools 35.0.0, matching BUILDING.md:102/1399 and verifier v11|v13 verify-apk.py -->
 - Gradle 8.11.1 (wrapper included)
 - Stockfish 19 engine binary for arm64-v8a (universal build)
 
@@ -133,8 +133,16 @@ see [BUILDING.md](../BUILDING.md).
 
 ```
 Regalia/
-├── .github/                    # GitHub CI workflows (12) + dependabot.yml (round-56 NEW) + issue/PR templates + README.license
+├── .github/                    # GitHub CI workflows (13) + dependabot.yml (round-56 NEW) + issue/PR templates + README.md + assets/ + README.license
+│   ├── workflows/              # 13 workflow definitions (android-ci, codeql, greetings, issue-auto-label, kimi-review, mobsf, pmd, release-helper, semgrep, sonarcloud, stale, summary, unzip-folder-optimized)
+│   ├── ISSUE_TEMPLATE/         # bug_report.yml + feature_request.yml
+│   ├── PULL_REQUEST_TEMPLATE-en.md / PULL_REQUEST_TEMPLATE-zh.md
+│   ├── dependabot.yml          # Dependency-update schedule
+│   ├── README.md               # Path-adapted copy of the root README.md (root-relative links gain "../")
+│   ├── assets/                 # screenshot.jpg (copy of assets/screenshot.jpg) + README.license
+│   └── README.license
 ├── .gitignore                  # Git ignore rules (round-56 NEW: signing material / local.properties / build outputs / .gradle-dumps; version.properties is intentionally NOT ignored)
+├── .kimi-review.yml           # Kimi Code Review file-scope config (exclude list + ignore rules; the workflow still sends the excluded files' text to Moonshot — see PRIVACY.md)
 ├── src/main/
 │   ├── assets/
 │   │   ├── chess.src/          # Source files (JS + CSS + HTML template)
@@ -155,28 +163,30 @@ Regalia/
 │   │   ├── AGPLv3_Logo.svg     # AGPL logo for About page
 │   │   ├── GPLv3_Logo.svg      # GPL logo for 💾HTML export dialog
 │   │   └── README.license      # Per-file license classification for this directory
-│   ├── java/com/Regalia/
-│   │   ├── MainActivity.java   # WebView host, immersive mode, lifecycle, SAF file pickers
-│   │   ├── StockfishNative.java # Engine Facade: @JavascriptInterface methods, delegates to managers (v1.2.0 refactored)
-│   │   ├── EngineProcessManager.java # makeExecutable chmod helper (v1.2.0 Phase 73 NEW; v1.2.1 round-4 slimmed to 111 lines; round-9 ChmodProvider interface slimmed to 1 method, 118 lines; round-44 hardening, 171 lines)
-│   │   ├── JsBridgeGateway.java      # Sandbox path validation & UCI whitelist (v1.2.0 Phase 73 NEW)
-│   │   ├── PgnCacheManager.java      # PGN cache CRUD (v1.2.0 Phase 73 NEW)
-│   │   ├── AtomicFileStore.java      # Shared atomic UTF-8 file writer: unique tmp → write → fsync → Os.rename (v1.2.3 round-77 NEW)
-│   │   ├── EngineHealthMonitor.java  # Engine response-time + recovery-count state holder (v1.2.0 Phase 73 NEW; v1.2.1 slimmed to 85 lines; round-32 SystemClock.elapsedRealtime for monotonic timestamps, 97 lines; round-44 recovery-count moved into task execution (A8), 126 lines)
-│   │   ├── FileIoHelper.java         # File I/O operations (v1.2.0 Phase 73+ NEW)
-│   │   ├── PermissionHelper.java     # Runtime permission checks (v1.2.0 Phase 73+ NEW)
-│   │   ├── SafPickerHelper.java      # SAF file picker: export/import settings & PGN (v1.2.0 Phase 73+ NEW)
-│   │   ├── EngineSettingsHelper.java # Engine settings query/export/import (v1.2.0 Phase 73+ NEW)
-│   │   ├── EngineConfigHelper.java   # Engine config: setAutoConfig/detectHardware/configure/setGameDifficulty (v1.2.0 Phase 81 NEW)
-│   │   ├── StatsActivity.java  # Fullscreen WebView for 📊统计 statistics page
-│   │   ├── ChessWebViewClient.java # Page load handler, render-process crash recovery
-│   │   ├── EngineService.java  # Foreground service for engine stability
-│   │   ├── ChessApp.java       # Application class, crash protection
-│   │   ├── HapticManager.java  # Haptic feedback (@JavascriptInterface delegate, vibration waveform API; v1.2.3 round-17 NEW; round-23 PWLE reflection removed → public createWaveform API; round-30 isHapticEnabled 5s setting cache; round-31 SystemClock.elapsedRealtime for cache TTL, 523 lines; round-44 VibratorManager API31+ (D8) + single-Runnable reuse (D11), 546 lines)
-│   │   ├── StabilizationHelper.java # Sensor-fusion board anti-shake (v1.0.5 NEW; round-31 SystemClock.elapsedRealtime for 16ms JS-callback throttle, 386 lines; round-44 Math.exp(-dt/tau) decay (D4) + 33ms throttle/bwrap cache (D12), 430 lines)
-│   │   ├── TlsSecurityHelper.java # TLS 1.2+ enforcement for tablebase API
-│   │   ├── RootDetector.java   # Informational root detection (About dialog)
-│   │   └── README.license      # Per-file license classification for this directory
+│   ├── java/
+│   │   ├── .mobsf              # MobSF scan exemption config — comment-only, carries NO active directives
+│   │   └── com/Regalia/
+│   │       ├── MainActivity.java   # WebView host, immersive mode, lifecycle, SAF file pickers
+│   │       ├── StockfishNative.java # Engine Facade: @JavascriptInterface methods, delegates to managers (v1.2.0 refactored)
+│   │       ├── EngineProcessManager.java # makeExecutable chmod helper (v1.2.0 Phase 73 NEW; v1.2.1 round-4 slimmed to 111 lines; round-9 ChmodProvider interface slimmed to 1 method, 118 lines; round-44 hardening, 171 lines)
+│   │       ├── JsBridgeGateway.java      # Sandbox path validation & UCI whitelist (v1.2.0 Phase 73 NEW)
+│   │       ├── PgnCacheManager.java      # PGN cache CRUD (v1.2.0 Phase 73 NEW)
+│   │       ├── AtomicFileStore.java      # Shared atomic UTF-8 file writer: unique tmp → write → fsync → Os.rename (v1.2.3 round-77 NEW)
+│   │       ├── EngineHealthMonitor.java  # Engine response-time + recovery-count state holder (v1.2.0 Phase 73 NEW; v1.2.1 slimmed to 85 lines; round-32 SystemClock.elapsedRealtime for monotonic timestamps, 97 lines; round-44 recovery-count moved into task execution (A8), 126 lines)
+│   │       ├── FileIoHelper.java         # File I/O operations (v1.2.0 Phase 73+ NEW)
+│   │       ├── PermissionHelper.java     # Runtime permission checks (v1.2.0 Phase 73+ NEW)
+│   │       ├── SafPickerHelper.java      # SAF file picker: export/import settings & PGN (v1.2.0 Phase 73+ NEW)
+│   │       ├── EngineSettingsHelper.java # Engine settings query/export/import (v1.2.0 Phase 73+ NEW)
+│   │       ├── EngineConfigHelper.java   # Engine config: setAutoConfig/detectHardware/configure/setGameDifficulty (v1.2.0 Phase 81 NEW)
+│   │       ├── StatsActivity.java  # Fullscreen WebView for 📊统计 statistics page
+│   │       ├── ChessWebViewClient.java # Page load handler, render-process crash recovery
+│   │       ├── EngineService.java  # Foreground service for engine stability
+│   │       ├── ChessApp.java       # Application class, crash protection
+│   │       ├── HapticManager.java  # Haptic feedback (@JavascriptInterface delegate, vibration waveform API; v1.2.3 round-17 NEW; round-23 PWLE reflection removed → public createWaveform API; round-30 isHapticEnabled 5s setting cache; round-31 SystemClock.elapsedRealtime for cache TTL, 523 lines; round-44 VibratorManager API31+ (D8) + single-Runnable reuse (D11), 546 lines)
+│   │       ├── StabilizationHelper.java # Sensor-fusion board anti-shake (v1.0.5 NEW; round-31 SystemClock.elapsedRealtime for 16ms JS-callback throttle, 386 lines; round-44 Math.exp(-dt/tau) decay (D4) + 33ms throttle/bwrap cache (D12), 430 lines)
+│   │       ├── TlsSecurityHelper.java # TLS 1.2+ enforcement for tablebase API
+│   │       ├── RootDetector.java   # Informational root detection (About dialog)
+│   │       └── README.license      # Per-file license classification for this directory
 │   ├── cpp/
 │   │   ├── engine_jni.cpp      # JNI native chmod (from DroidFish); nativeRenice was removed in round-48 — this file now exports exactly ONE symbol, nativeChmod
 │   │   ├── CMakeLists.txt
@@ -235,6 +245,13 @@ Regalia/
 │   ├── v11/                    # Authoritative source gate since round-72: fixed baseline, recursive archive scan, full manifest, negative + integration tests
 │   ├── v13/                    # Round-77+ gate: atomic writes, NDK/engine identity, license pin, APK + source-zip direct verification
 │   └── runs/                   # Timestamped run artifacts (append-only logs + RESULT.md)
+├── docs/                       # Round deliverables + third-party-review setup docs
+│   ├── kimi-code-reviewer-setup.md        # Kimi Code Review operator guide (setup, secrets, opt-out, §1-§8)
+│   ├── kimi-code-reviewer-app-manifest.json # Android app manifest for the Kimi reviewer app
+│   ├── kimi-code-reviewer-app.env.example   # Env template for the Kimi reviewer app
+│   ├── round96-ROB-01-design-review.md
+│   ├── round96-W5-r67-bench.md
+│   └── round98-sonarcloud-triage.md
 ├── NOTICE                      # Third-party component notices (round-56 rewrite as a true notices document; the former English dev-log content is archived verbatim in worklog.md)
 ├── NOTICE-DroidFish            # Original DroidFish notice
 ├── NOTICE-gradle               # Gradle notice (Apache v2.0)
@@ -252,7 +269,7 @@ Regalia/
 ├── About_v18.x.x_.md           # Historical v18.x.x versioning note
 ├── build.gradle                # Gradle build config (reads version.properties at project root, then ../version.properties fallback; release fails fast when missing; versionCode=max(VERSION_BUILD, major*10000+minor*100+patch)=10204, v1/v2/v3 signing, NDK 27.2, cmake 3.31.6+)
 ├── settings.gradle             # Gradle settings (plugin/repo config)
-├── gradle.properties           # Gradle properties (JDK 21, Xmx4096m; heap dumps → .gradle-dumps/, round-56)
+├── gradle.properties           # Gradle properties (JDK 17, Xmx4096m; heap dumps → .gradle-dumps/, round-56)
 ├── version.properties          # Version single-source-of-truth (round-56 NEW, committed: 1/2/4/124 → versionCode 10204; no secrets)
 ├── build-chess.py              # Python build script (merges JS modules → chess.html)
 ├── proguard-rules.pro          # ProGuard/R8 rules (JS bridge keep, JNI keep, log stripping)
