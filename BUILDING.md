@@ -11,8 +11,8 @@ requirement).
 
 ### APK rebuilt and re-verified (D-103-01)
 
-`build/outputs/apk/release/Regalia-release.apk` — **81,701,544 bytes**, SHA-256
-`eb18853d38a1ba66a6201f2d9621e42cfc99aba8abad2670da468fd803cae0c4`.
+`build/outputs/apk/release/Regalia-release.apk` — **81,701,736 bytes**, SHA-256
+`107f90095960b145795043b271e8a4238f26728543a4db766e69984052fe0a89`.
 
 `verifier/v11/verify-apk.py` and `verifier/v13/verify-apk.py` both report
 `APK-V11-GATE OK` / `APK-V13-GATE OK` on the **actual delivered bytes** —
@@ -33,6 +33,11 @@ ABI (`native-code: 'arm64-v8a'`), baseline permissions, signing blocks, the
 `bundle_sha256` is the **round-103** bundle, which proves the round-103
 `chess.src/` changes actually reached the APK (the round-100 T-44 assertion in
 `build-chess.py` guards the module list, this guards the bytes).
+
+**Rebuilt once more after the round-103 draw-claim-scope fix** (see PATCH-NOTES): the
+first round-103 APK carried the pre-fix bundle and would have failed the
+`verify-apk.py` "current bundle" comparison against the advanced BUNDLE_SHA256.
+The rebuilt APK above carries `bundle_sha256=2eb03b1c…` and re-passes both gates.
 
 Both gates also print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test
 was performed` — the 16 KB-page statement further down this file therefore
