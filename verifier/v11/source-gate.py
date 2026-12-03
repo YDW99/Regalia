@@ -47,6 +47,11 @@ checks = 0
 _NSC_EFFECTIVE_SHA = "eec3bc3a30987422e7dac8533ee843dc3dc9572fd70cb9fb3c62da8f49b1388d"
 
 def _nsc_effective_sha(raw: bytes) -> str:
+    # round-97 (A08): parse the RAW bytes first. ElementTree ignores
+    #   comments, so a genuine comment-only edit still passes, while a
+    #   malformed document (e.g. a comment spliced into a tag name) can
+    #   no longer be 'washed back' into the pinned effective SHA.
+    ET.fromstring(raw)
     s = re.sub(r'<!--.*?-->', '', raw.decode('utf-8'), flags=re.S)
     s = re.sub(r'\s+', ' ', s).strip()
     return hashlib.sha256(s.encode('utf-8')).hexdigest()
@@ -756,6 +761,12 @@ def main() -> None:
 
     allowed_exact = {
         ".github/workflows/codeql.yml", ".github/workflows/mobsf.yml", ".github/dependabot.yml", ".github/README.license",
+        # round-97 (R97-X2): RANGE REGISTRATION for the GitHub-recognised
+        #   README and its screenshot assets. These are documentation only
+        #   and MUST be pushed directly (.github/ is skipped by the upload
+        #   channel); without this entry a direct push fails OUT_OF_SCOPE.
+        #   Not a security relaxation — check() counts stay 27 / 38.
+        ".github/README.md",
         "gradlew", "src/main/README.license", "src/main/java/.mobsf", "src/main/java/com/Regalia/EngineService.java",
         "verifier/v9/round71-acceptance.md",
         "src/main/java/com/Regalia/README.license", "src/main/java/com/Regalia/StatsActivity.java",
@@ -862,7 +873,10 @@ def main() -> None:
         "docs/round96-ROB-01-design-review.md",
         "docs/round96-W5-r67-bench.md",
     }
-    allowed_prefixes = ("verifier/v11/", "verifier/runs/round72", "verifier/runs/recovery-round72", "verifier/runs/v11-", "verifier/runs/2026",
+    allowed_prefixes = (".github/assets/",
+                        # round-97 (R97-X2): .github/assets/ holds the
+                        #   README screenshot and its license ledger.
+                        "verifier/v11/", "verifier/runs/round72", "verifier/runs/recovery-round72", "verifier/runs/v11-", "verifier/runs/2026",
                         # v1.2.3 round-81: every verifier version is a living tool;
                         # runs/ history stays append-only.
                         "verifier/v4/", "verifier/v5/", "verifier/v6/", "verifier/v7/", "verifier/v8/",
@@ -901,7 +915,15 @@ def main() -> None:
     # round-95 (W5-1): comment-only edits are fine; ANY effective-XML change
     #   is out of scope. Folded into the existing check, no new check() call.
     _nsc_path = ROOT / "src/main/res/xml/network_security_config.xml"
-    if _nsc_path.is_file() and _nsc_effective_sha(_nsc_path.read_bytes()) != _NSC_EFFECTIVE_SHA:
+    # round-97 (A09): a MISSING NSC file must fail too — the old
+    #   is_file() guard silently skipped the whole check on deletion.
+    _nsc_bad = True
+    if _nsc_path.is_file():
+        try:
+            _nsc_bad = _nsc_effective_sha(_nsc_path.read_bytes()) != _NSC_EFFECTIVE_SHA
+        except ET.ParseError:
+            _nsc_bad = True
+    if _nsc_bad:
         out_of_scope = sorted(out_of_scope + ["src/main/res/xml/network_security_config.xml: effective XML changed"])
     check("no out-of-scope repository changes against fixed base", not out_of_scope)
     check("round-70 audit erratum appended", "round-71 ERRATUM" in text("verifier/runs/round70-audit.md"))
