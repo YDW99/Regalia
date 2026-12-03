@@ -292,7 +292,15 @@ public class SafPickerHelper {
             //   on the matching channel so the web layer can close the dialog
             //   and offer a retry / clipboard fallback.
             Log.w(TAG, "handleExportResult: invalid data or no pending content");
-            final String failedType = (exportType != null) ? exportType : "settings";
+            // round-98 C-05 (CodeRabbit): after an Activity recreate the
+            //   pending record is gone and exportType falls back to "settings".
+            //   A PGN request (code 1004) would then wrongly report failure on
+            //   onSettingsExported. The request code is the authoritative
+            //   channel; exportType is only a fallback for unknown codes.
+            final String failedType =
+                    (requestCode == REQUEST_CODE_EXPORT_PGN) ? "pgn"
+                    : (requestCode == REQUEST_CODE_EXPORT_SETTINGS) ? "settings"
+                    : ((exportType != null) ? exportType : "settings");
             if ("pgn".equals(failedType)) {
                 callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(false,'');");
             } else {

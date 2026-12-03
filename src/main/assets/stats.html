@@ -434,7 +434,7 @@ let _selectedMoveIdx=-1; // v1.0.2: selected move index for per-position stats
 //   _variationMoves: when non-null, overrides parsed.moves for stats computation.
 //     Built by selectVariationMove() as: mainline[0..k-1] + variation moves up to clicked.
 //   _variationMeta: {mainIdxReplaced: k, varClickedIdx: n} for display in selection banner.
-//   _variations: array of {mainIdxBefore, moves:[SAN], sideAtStart, sanDisplay:[rendered]} 
+//   _variations: array of {mainIdxBefore, moves:[SAN], sideAtStart, sanDisplay:[rendered]}
 //     built by _parsePGNVariations() during renderPGNText().
 let _variationMoves=null;
 let _variationMeta=null;
@@ -3834,7 +3834,7 @@ function _flattenNestedRavToParallel(text){
       while(_hp<_hn&&/\s/.test(text.charAt(_hp)))_hp++;
       if(_hp<_hn&&text.charAt(_hp)==='['){
         var _close=-1;
-        for(var _q=_hp+1;_q<_hn;_q++){
+        for(let _q=_hp+1;_q<_hn;_q++){
           var _ch=text.charAt(_q);
           if(_ch==='\n')break;
           if(_ch===']'){_close=_q;break;}

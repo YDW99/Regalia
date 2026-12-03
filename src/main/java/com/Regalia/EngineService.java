@@ -181,8 +181,10 @@ public class EngineService extends Service {
             //   deferred notice, and the keep-alive silently disappeared.
             //   Register the SAME obligation that start()'s catch sets so
             //   MainActivity.onResume() -> retryStartIfPending() re-arms it.
-            startPending = true;
-            startDeferredNotified = true;
+            // round-98 C-03 (CodeRabbit): publish under the SAME lock that
+            //   stop() uses to clear the obligation, and skip it when a stop
+            //   already won. The static helper also closes Sonar #36 (S2696).
+            publishDeferredStartFailure();
             Log.e(TAG, "startForeground failed in onCreate — stopping service", e);
             try { stopSelf(); } catch (Throwable ignored) {}
             return;
@@ -257,6 +259,17 @@ public class EngineService extends Service {
         }
     }
 
+    /** round-98 C-03 / Sonar #36: static helper so onCreate() no longer writes
+     *  static fields from an instance method; serviceOwnerLock serialises this
+     *  against stop()'s check+clear. */
+    private static void publishDeferredStartFailure() {
+        synchronized (serviceOwnerLock) {
+            if (serviceStopping) return;
+            startPending = true;
+            startDeferredNotified = true;
+        }
+    }
+
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
@@ -325,6 +338,9 @@ public class EngineService extends Service {
         if (!startPending) return;
         if (isRunning && !serviceStopping) {
             startPending = false;
+            // round-98 C-04 (CodeRabbit): do not let an old deferred notice
+            //   surface on a LATER successful start.
+            startDeferredNotified = false;
             return;
         }
         startPending = false;

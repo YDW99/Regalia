@@ -1173,3 +1173,9 @@ For questions about this privacy policy, please open an issue on the GitHub repo
 
 ---
 *AI-GEN*
+
+## AI code review — third-party processing (round-98)
+
+When a pull request is opened or updated, the repository's `Kimi Code Review` workflow may send the PR title, description, diff and the full text of changed files to the Moonshot AI open platform (`https://api.moonshot.cn/v1`) for automated code review. Excluded paths are listed in `.kimi-review.yml`. The API key is a pay-as-you-go open-platform key stored only as an encrypted GitHub Secret; it is never written to the repository, logs or PR comments.
+
+The provider's open-platform privacy policy says personal information is stored within the PRC and is not transferred abroad without separate consent. Its service agreement grants a free licence to use input/output content for model-service optimisation (a help-centre page says API data is not used for training; we take the more conservative agreement-level position). Data retention obligations remain with the repository owner. Contributors may opt out by asking a maintainer to disable the workflow for their PR. Do not put personal data, customer data, NDA material or credentials in a PR. This review is advisory and never a merge gate. Official clauses and verification date: `docs/kimi-code-reviewer-setup.md` §8.

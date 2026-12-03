@@ -46,6 +46,10 @@ let _lang='zh';
 //   tapping 🔃 silently switched sides and made the engine play for the
 //   human. Orientation = (playerColor==='black') XOR boardFlipped.
 let boardFlipped=false;
+// v1.2.4 round-98 (Sonar PR#68 failure #14, Reliability BLOCKER): see the
+//   round-93 note below. All chess.src modules share ONE <script>; route this
+//   cross-module write through a setter so per-file analysis sees only a call.
+function _flipBoardFlipped(){boardFlipped=!boardFlipped;}
 // v1.2.4 round-86 (P0-39): the position whose draw claim the player declined
 //   (empty = none). Keyed by position hash so that a LATER, different position
 //   can legitimately raise the prompt again.
@@ -3689,14 +3693,20 @@ function buildEcoHashMap() {
 //   stuck with no engine dispatch. Guard the empty-history case by the
 //   canonical starting layout; no piece-type string dependency.
 function _isStandardStartBoard(s){
-  const b=s&&s.board;
+  const b=s?.board;
   if(!b||b.length!==8)return false;
-  for(const row of b)if(!row||row.length!==8)return false;
+  // round-98 C-01 (CodeRabbit): checking only piece COLOR accepted custom
+  //   setups (e.g. king/queen swapped on d1/e1) as the canonical start and
+  //   then played an ECO book move that does not fit the position. Verify the
+  //   exact back-rank piece TYPES too. Optional chaining keeps the null guard
+  //   identical (undefined !== expected value -> false).
+  const BACK=['rook','knight','bishop','queen','king','bishop','knight','rook'];
+  for(const row of b)if(row?.length!==8)return false;
   for(let c=0;c<8;c++){
-    if(!b[0][c]||b[0][c].color!=='black')return false;
-    if(!b[1][c]||b[1][c].color!=='black')return false;
-    if(!b[6][c]||b[6][c].color!=='white')return false;
-    if(!b[7][c]||b[7][c].color!=='white')return false;
+    if(b[0][c]?.color!=='black'||b[0][c]?.type!==BACK[c])return false;
+    if(b[1][c]?.color!=='black'||b[1][c]?.type!=='pawn')return false;
+    if(b[6][c]?.color!=='white'||b[6][c]?.type!=='pawn')return false;
+    if(b[7][c]?.color!=='white'||b[7][c]?.type!==BACK[c])return false;
   }
   for(let r=2;r<=5;r++)for(let c=0;c<8;c++)if(b[r][c])return false;
   return s.currentTurn==='white';
@@ -3711,7 +3721,14 @@ function _bookMoveIsLegal(s,mv){
     if(!p||p.color!==s.currentTurn)return false;
     const lm=legalMoves(s,{row:mv.from.row,col:mv.from.col});
     return lm.some(m=>m.row===mv.to.row&&m.col===mv.to.col&&(m.promotion||null)===(mv.promotion||null));
-  }catch(e){return false;}
+  }catch(e){
+    // round-98 (Sonar #29): a malformed book move or a torn board must be
+    //   treated as "not legal" so the caller falls through to the engine
+    //   instead of propagating into the move dispatcher. Intentionally
+    //   returning false; the warning keeps the swallow observable.
+    console.warn('[ECO] book legality probe failed',e?.message?e.message:e);
+    return false;
+  }
 }
 function queryECOBookMove(s) {
   if(!s||!s.board)return null;

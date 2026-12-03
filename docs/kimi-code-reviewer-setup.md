@@ -278,3 +278,55 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 `MOONSHOT_API_KEY`）即可；**不要**恢复 round96 的 UA shim 或会员 key。
 `PATCH-NOTES.md` / `worklog.md` 条目是 append-only 历史，保留不影响门禁。
 **禁止** `git reset --hard` / `git clean -fdx` / `git restore .`。
+
+## 8. round98 合规依据（官方一手原文，核实于 2026-12-03）
+
+以下为**官方明文**；引用时不要把「工程建议」写成「条款」。
+
+| 主题 | 官方原文（节选） | 来源 |
+|---|---|---|
+| 禁伪造客户端身份 | 「不伪造或篡改客户端身份信息……伪造 User-Agent 或使用高风险的 Agent 不利于平台维护整体服务的稳定性。」违规「先评估情况，再根据情节进行**暂停访问**等处理。你会收到 `Access terminated` 报错」 | 《Kimi Code 社区倡议》 https://www.kimi.com/code/docs/kimi-code/community-guidelines.html |
+| 订阅限个人交互式 | 「Kimi Code 订阅仅限个人交互式使用场景。通过脚本批量执行、数据标注等非交互式方式使用，超出了正常使用范畴。」 | 同上 |
+| 开放平台正面授权 | 「本服务主要适用于您作为开发者使用我们提供的应用程序编程接口（API）或其他开发者工具，**开发面向组织内部或终端用户的产品及服务**的使用场景。」 | 《Kimi 开放平台服务协议》更新 2026-08-24 / 生效 2026-08-31 https://platform.moonshot.cn/docs/agreement |
+| Key 保密 | 「不要在客户端代码、公开仓库或日志中暴露」；「不得……将账号擅自转让、出借、出租或提供给他人使用」 | 开放平台《API 概述》 https://platform.moonshot.cn/docs/api/ 、服务协议 |
+| 内容用于优化 | 「您授予我们一项免费的使用权，以在法律允许的范围内将您输入输出之内容及反馈用于模型服务优化。」（中文帮助中心另称「不会被用于训练」，**两处口径冲突，保守取协议层**） | 服务协议； https://www.kimi.com/help/kimi-api/api-data-security |
+| 数据境内 | 「我们将您的个人信息存储于中华人民共和国境内。除非取得您的单独同意……不会向境外提供」 | 开放平台隐私政策 5.1 http://platform.moonshot.cn/docs/agreement/userprivacy |
+| 两类 API 不通用 | 「Kimi Code API 与本平台提供的 API 服务相互独立，不通用」 | https://platform.kimi.com/docs/guide/product-plans |
+| 模型在架 | `kimi-k3.1-pro` / `kimi-k3` 在架；`kimi-k2.5`、`kimi-k2-0905-preview` 已下线；`kimi-k2.6` / `kimi-k2.7-code` 预计 2026-12 月底全面下线 | https://platform.moonshot.cn/docs/pricing/chat-v1 |
+| 速率 | Tier0：并发 1 / RPM 3 / TPD 150 万；Tier1（累计充值 ¥50）：并发 15 / RPM 100；超额返回 429 并带 `X-RateLimit-*` | https://platform.moonshot.cn/docs/pricing/limits |
+| 价格 | `kimi-k3.1-pro` 输入 ¥13/MTok、输出 ¥68/MTok、缓存命中 ¥1.30/MTok | https://platform.moonshot.cn/docs/pricing/chat-k3 |
+
+**未能核实**：`GET /v1/models` 无独立官方文档页；裸 `kimi-k2-0905` 从未出现在官方模型列表；官方无「CI 自动化允许」的逐字条款（只有上面的正面授权）。上线前必须实调 `curl -s https://api.moonshot.cn/v1/models -H "Authorization: Bearer $MOONSHOT_API_KEY"` 确认所选 ID 可用。
+
+### 8.1 合规判定（分层）
+
+- Kimi Code 订阅禁令：已合规（不用会员 key、不伪造 UA、不非交互式消耗订阅）。
+- 开放平台协议：未见违规（用途落在「面向组织内部的产品及服务」正面授权内；key 走 Secret；无共享/转售）。
+- 仓库治理：round98 补齐模型 ID、最小权限、concurrency、内容过滤、第三方处理披露与静态防回归断言。
+
+### 8.2 触发范围与覆盖矩阵（K-10）
+
+`on.pull_request.branches` 过滤 **base** 分支；按 head 过滤只能在 job 级用 `github.head_ref`。
+
+| 情形 | base | head | 覆盖 | 备注 |
+|---|---|---|---|---|
+| PR #68 | main | upload | ✔ 靠 `main` 命中 | 实测 `main` 分支**缺** `kimi-review.yml`（404），`upload` 有 |
+| 合入 upload 的 PR | upload | 任意 | ✔ 靠 `upload` 命中 | round97 FUNC-01 |
+| head=upload、base 为其他分支 | 其他 | upload | ✘ | D7=a 保持 `[main, upload]`，不扩 |
+| fork PR | main/upload | fork | 触发但跳过 | `fork-notice` 显式说明；**禁止**改 `pull_request_target` |
+| draft PR | main/upload | 任意 | 跳过 | `ready_for_review` 已含 |
+| PR `dirty` 有合并冲突 | — | — | 条件性 | `pull_request` 依赖 merge ref；冲突可能抑制 check run，需解冲突后复验 |
+
+**上线排查顺序**：① 确认 `main` 与 `upload` 两端 workflow 同 SHA → ② 看 check runs 是否出现 `Kimi Code Review` → ③ 再看 fork/draft → ④ 再看 PR 冲突状态。
+
+### 8.3 运维与成本
+
+- 充值至 Tier1 并配余额告警；Tier0 并发 1 时靠 `concurrency` 串行，仍建议保留告警。
+- key 每 90 天轮换、人员变动即轮换；泄漏先在控制台删除 key 再清日志。
+- 不要用 `ACTIONS_STEP_DEBUG` 跑 PR 触发的 workflow；调试日志会放大含源码的 prompt 落盘面。
+- 设月预算上限；稳定系统提示前缀可命中上下文缓存（约 1/10 输入价）。
+- App 模式（`src/index.ts`）**只**读 `KIMI_API_KEY` / `KIMI_MODEL` 且不传 `baseUrl`，因此只支持开放平台 endpoint；v2 不支持会员 key。
+
+### 8.4 防回归静态断言
+
+`kimi-review.yml` 不得出现 UA 伪造字面量、`NODE_OPTIONS`、`api.kimi.com`、`pull_request_target`；必须保留 `fail_on: never`、`continue-on-error: true`、顶层 `contents: read`、job 内 `pull-requests: write` + `checks: write`、`branches: [main, upload]`。

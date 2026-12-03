@@ -199,3 +199,5 @@ only records the round-97 state; it does NOT rewrite any historical result.
   receipt generation (ROB-02, needs stats.html-side generation), process-level
   SAF pending holder for BUG-04, and SAF temp-file streaming for ROB-05 —
   all require device/interop validation before a truthful claim.
+
+- round-98 (2026-12-03): chess.html rebuilt after chess.src/ fixes (C-01 standard-start piece-TYPE guard; Sonar PR#68 Reliability BLOCKERs #12/#14 re-routed through accessors; S3504 var->let/const; S2703 cleanup). New 25799 LF / 1586612 B / SHA-256 `4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d`. v11/v13 BUNDLE_SHA256 updated in the SAME atomic batch; previous round-97 pin `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0` retained above as history. Also in this batch: Kimi Code Review compliance (D1=kimi-k3.1-pro, D6/D7=a), 50 SonarCloud OPEN/CONFIRMED annotations triaged (23 fixed / 22 rejected with evidence / 5 deferred), and 8 CodeRabbit findings adopted.

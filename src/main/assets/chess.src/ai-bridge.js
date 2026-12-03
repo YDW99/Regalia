@@ -465,6 +465,10 @@ let _cachedMultiPV=1;
 //   safety-net setTimeout closures. Incremented on each new import so any
 //   pending closures from a previous import become no-ops.
 let _settingsImportGen=0;
+// v1.2.4 round-98 (Sonar PR#68 failure #12, Reliability BLOCKER): route the
+//   cross-module increment through this accessor (round-93 pattern); the
+//   single lexical binding is unchanged, per-file analysis sees only a call.
+function _bumpSettingsImportGen(){_settingsImportGen=Math.trunc(_settingsImportGen)+1;return _settingsImportGen;}
 
 // ===================== HAPTIC FEEDBACK MANAGER =====================
 // 5-level compatibility degradation chain for haptic feedback
@@ -4374,8 +4378,7 @@ function onSettingsImported(result){
       //   only incremented by 1 here), so the two are semantically equivalent
       //   in this codebase — but Math.trunc has no 32-bit truncation risk and
       //   is the SonarCloud-recommended idiom.
-      _settingsImportGen=Math.trunc(_settingsImportGen)+1;
-      const myGen=_settingsImportGen;
+      const myGen=_bumpSettingsImportGen();
       // v1.2.4 round-95 (C3): capture the node owned by THIS import. The old
       //   safety nets removed the FIRST .dov[role=dialog] in document order,
       //   so a dialog opened by the user within the 100–300 ms window was
@@ -4383,7 +4386,7 @@ function onSettingsImported(result){
       //   dialog was then rejected by the re-entrancy guard.
       const myDialog=document.querySelector('.dov[role="dialog"]');
       const _dropOwn=function(){
-        if(myDialog&&myDialog.parentNode)myDialog.parentNode.removeChild(myDialog);
+        if(myDialog)myDialog.remove();
       };
       setTimeout(function(){
         if(myGen!==_settingsImportGen)return;
@@ -4814,9 +4817,9 @@ function _checkPVDivergence(){
         continue;
       }
       if(mrUci===pvMove){
-        // Still matching — advance
+        // Still matching — advance (round-98 Sonar #50: the trailing
+        //   `continue` was a no-op at the end of the loop body).
         pending.matchedUpTo=k;
-        continue;
       }else{
         // Divergence! The actual move (mrUci) differs from PV move (pvMove).
         // The divergence point is at moveRecords[mrIdx].

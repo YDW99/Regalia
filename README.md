@@ -5,7 +5,7 @@
 <!-- AI-GEN: AI assisted
      This document was AI-assisted and has been reviewed for AGPL v3 compliance. -->
 
-A standalone, open-source chess app for Android — play offline against Stockfish 19, analyze your games, and explore openings. No account, no tracking; offline-first — the only network access is the optional Lichess tablebase probe (certificate-pinned, on explicit user request; auto-disabled when offline). Now with **Chess960 (Fischer Random Chess)** support (v1.0.4). The optional tablebase lookup is **manual only** (never an automatic AI-move probe): ≤7 pieces, a cache hit issues no request, and repeated failures arm a 60 s offline flag. Certificate pinning via `network_security_config.xml` applies on **API 24+ only**; API 23 falls back to the system trust store.
+A standalone, open-source chess app for Android — play offline against Stockfish 19, analyze your games, and explore openings. No account, no tracking; offline-first — the only network access is the optional Lichess tablebase probe (certificate-pinned, on explicit user request; auto-disabled when offline). Now with **Chess960 (Fischer Random Chess)** support (v1.0.4). The optional tablebase lookup has **two network paths** (both limited to ≤7 pieces): a user-triggered manual query, and an automatic AI-move probe at **AI level 7** when the position has ≤7 pieces. Other levels and larger positions never query it. A cache hit issues no request, and repeated failures arm a 60 s offline flag. Certificate pinning via `network_security_config.xml` applies on **API 24+ only**; API 23 falls back to the system trust store.
 
 "Regalia" is used solely as a project name for this open-source chess app. No trademark rights are claimed. Anyone is free to fork and rename their own version.
 
@@ -36,7 +36,7 @@ Portrait mode — evaluation bar, move history, AI opponent display with ponder 
 - **Review Mode** — full game replay with evaluation trend chart, move-by-move analysis, move classification (brilliant/good/blunder), and engine evaluation cache
 - **MultiPV Analysis** — 1–8 lines of analysis simultaneously
 - **ECO Opening Classification** — 500+ standard openings with search, category filtering, and book move recommendations
-- **Syzygy Endgame Tablebases** — 7-piece endgame lookup via the Lichess Tablebase API, **user-triggered only** (requires network; auto-disables after repeated failures and recovers after 60 s; cached positions make no request). Certificate pinning is enforced on **API 24+**; API 23 uses the system trust store only.
+- **Syzygy Endgame Tablebases** — 7-piece endgame lookup via the Lichess Tablebase API, **user-triggered or automatically probed at AI level 7** (both only when the position has ≤7 pieces; requires network; auto-disables after repeated failures and recovers after 60 s; cached positions make no request). Certificate pinning is enforced on **API 24+**; API 23 uses the system trust store only.
 - **Position Setup** — custom board editing with FEN copy/import
 - **Ponder Mode** — engine thinks on opponent's time for stronger play
 - **WDL Display** — Win/Draw/Loss probability shown alongside evaluation
@@ -4284,3 +4284,15 @@ AGPL v3). The new `ChessAudioEngine` class is original code embedded in ui.js
 (GPL v3 per DroidFish derivation).
 
 </details>
+
+## Third-party AI code review (round-98 disclosure)
+
+This repository uses `howardpen9/kimi-code-reviewer` (pinned commit `460ade8b…`, upstream tag `v2`) on pull requests. When the review runs, the **PR title, description, diff and the full text of changed files** (minus the exclusions in `.kimi-review.yml`) are sent to the Moonshot AI open platform at `https://api.moonshot.cn/v1` using a pay-as-you-go `MOONSHOT_API_KEY` held as a GitHub encrypted Secret.
+
+- The Moonshot open-platform privacy policy states that personal information is stored within the People's Republic of China and is not transferred abroad without separate consent.
+- The open-platform service agreement grants the provider a free licence to use input/output content for model-service optimisation. A Chinese help-centre page states API data is not used for training; these two statements conflict, so the conservative (agreement-level) interpretation is assumed here.
+- Review is **advisory**: `fail_on: never` and `continue-on-error: true`. It is not a required status check. Fork PRs are skipped explicitly because they cannot receive repository secrets.
+- Contributors who do not want their changes processed by a third party can opt out by asking a maintainer to disable the workflow for that PR, or by not opening a PR to `main` / `upload`.
+- Do not include customer data, personal information, NDA-covered material or secrets in a PR. Enterprise/sensitive deployments should evaluate the provider's zero-data-retention option before enabling this workflow.
+
+See `docs/kimi-code-reviewer-setup.md` §8 for the verbatim official clauses, URLs and verification date.

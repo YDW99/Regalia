@@ -724,7 +724,7 @@ function _r94ShowDialog(opts){
   if(_r94DialogVisible){
     // v1.2.4 round-95 (C3): a stale "visible" flag (an older safety-net
     //   removed our node) must not block EVERY later dialog. Recover.
-    if(!_r94DialogNode||!_r94DialogNode.parentNode){
+    if(!_r94DialogNode?.parentNode){
       _r94DialogVisible=false;
       _r94DialogNode=null;
       _r94DialogNegative=null;
@@ -732,9 +732,9 @@ function _r94ShowDialog(opts){
   }
   // Invalidate any pending onSettingsImported safety-net timers: they were
   //   captured under an older generation and must not remove this dialog.
-  if(typeof _settingsImportGen!=='undefined'){
-    _settingsImportGen=Math.trunc(_settingsImportGen)+1;
-  }
+  // round-98 (Sonar #12): call the accessor declared with the binding in
+  //   ai-bridge.js instead of a bare write to a name this file never declares.
+  if(typeof _bumpSettingsImportGen==='function')_bumpSettingsImportGen();
   _r94DialogVisible=true;
   _r94DialogNegative=(typeof opts.negative==='function')?opts.negative:null;
   const title=T(opts.titleKey);
@@ -869,7 +869,8 @@ function _r94IsFlipped(){
 function _applyFlipViewOnly(){
   try{if(typeof playSound==='function')playSound('flip');}catch(e){}
   _clearAnimationState();
-  if(typeof boardFlipped!=='undefined')boardFlipped=!boardFlipped;
+  // round-98 (Sonar #14): accessor declared with the binding in game-logic.js.
+  if(typeof _flipBoardFlipped==='function')_flipBoardFlipped();
   selectedSquare=null;legalMvs=[];legalSet=new Set();
   _cachedBwrap=null;
   render();

@@ -3,13 +3,13 @@ package com.Regalia;
 /*
  * Regalia - Stockfish Engine Native Interface
  * Copyright (C) 2026 Regalia
- * 
+ *
  * Engine management logic derived from DroidFish
  * Copyright (C) Peter Österlund (original DroidFish logic:
  *   ExternalEngine.java, InternalStockFish.java, UCIEngineBase.java,
  *   EngineUtil.java, DroidComputerPlayer.java patterns)
  * Modifications Copyright (C) 2026 Regalia
- * 
+ *
  * AI-GEN: AI assisted + DroidFish source code logic reference
  * This code was AI-assisted and has been reviewed for GPL v3 compliance.
  *
@@ -304,7 +304,12 @@ public class StockfishNative {
     private volatile boolean _evalDeepBatchRequested = false;
     /** v1.2.4 round-95 (C11): batch identity. An older queued end task must
      *  not clear the active flag of a newer begin task. */
-    private volatile long _evalDeepBatchSeq = 0;
+    // round-98 (BUG-07 / Sonar java:S3078): `++` on a volatile long is a
+    //   read-modify-write and is NOT atomic. Two concurrent beginBatch calls
+    //   could receive the same sequence and let a stale end task clear the
+    //   active flag of a newer batch.
+    private final java.util.concurrent.atomic.AtomicLong _evalDeepBatchSeq =
+            new java.util.concurrent.atomic.AtomicLong(0);
     private volatile long _evalDeepBatchActiveSeq = -1;
 
     private volatile boolean _heartbeatRunning = false;
@@ -448,7 +453,7 @@ public class StockfishNative {
             //   leave the batch flag set forever (subsequent deep evals ran
             //   without eval-mode options and restoreGameplayOptions() was
             //   permanently skipped). Clear both halves of the state here.
-            if ("engineEvalDeepBeginBatch".equals(tag)) {
+            if (TAG_EVAL_DEEP_BEGIN.equals(tag)) {
                 _evalDeepBatchRequested = false;
                 _evalDeepBatchActive = false;
             }
@@ -547,9 +552,19 @@ public class StockfishNative {
 
     // ===================== ENGINE CONFIGURATION FIELDS =====================
 
+    // round-98 (Sonar #2/#7/#22/#35/#42): one constant per command tag. The
+    //   tag is used both for the raced-stop checks and as the queued runnable's
+    //   name; duplicating the literal 3-5 times let them drift apart.
+    private static final String TAG_GO_TIMED = "engineGoTimed";
+    private static final String TAG_HINT = "engineHint";
+    private static final String TAG_EVAL = "engineEval";
+    private static final String TAG_EVAL_DEEP = "engineEvalDeep";
+    private static final String TAG_EVAL_DEEP_BEGIN = "engineEvalDeepBeginBatch";
+    private static final String UNKNOWN_AUTHOR = "Unknown";
+
     // Engine info collected during UCI handshake
     private volatile String engineName = "Stockfish";
-    private volatile String engineAuthor = "Unknown";
+    private volatile String engineAuthor = UNKNOWN_AUTHOR;
     private String engineOptionsJson = "{}";
 
     // P1 FIX: Cached set of UCI option names — populated after UCI handshake.
@@ -1321,8 +1336,8 @@ public class StockfishNative {
                 // v1.2.3 round-33: _callTimeMs is now captured OUTSIDE the runnable
                 //   (above safeExecute) so the queue wait is included.
 
-                if (compensateRacedStop(enqSeq, "engineGoTimed")) return; // v1.2.4 round-94 (P1-03)
-                stopAndWaitForBestmove("engineGoTimed");
+                if (compensateRacedStop(enqSeq, TAG_GO_TIMED)) return; // v1.2.4 round-94 (P1-03)
+                stopAndWaitForBestmove(TAG_GO_TIMED);
 
                 synchronized (stateLock) {
                     currentState = STATE_GO;
@@ -1388,14 +1403,14 @@ public class StockfishNative {
                 long _binc = Math.max(0, bincMs);
                 // UCI go command with time management. Stockfish 18 will allocate
                 // search time intelligently based on remaining clock + increment.
-                if (stopArrivedDuringSetup(enqSeq, "engineGoTimed")) return;
+                if (stopArrivedDuringSetup(enqSeq, TAG_GO_TIMED)) return;
                 sendUciCommand("go wtime " + _wtime + " btime " + _btime +
                                " winc " + _winc + " binc " + _binc);
                 if (setupElapsedMs > 100) {
                     Log.i(TAG, "engineGoTimed: setup took " + setupElapsedMs + "ms, deducted from clock; wtime=" + _wtime + " btime=" + _btime + " margin=" + safetyMarginMs);
                 } // mobsf-ignore: android_logging
             }
-        }, "engineGoTimed");
+        }, TAG_GO_TIMED);
     }
 
     @JavascriptInterface
@@ -1408,18 +1423,18 @@ public class StockfishNative {
                     postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
                     return;
                 }
-                if (compensateRacedStop(enqSeq, "engineHint")) return; // v1.2.4 round-94 (P1-03)
-                stopAndWaitForBestmove("engineHint");
+                if (compensateRacedStop(enqSeq, TAG_HINT)) return; // v1.2.4 round-94 (P1-03)
+                stopAndWaitForBestmove(TAG_HINT);
 
                 synchronized (stateLock) {
                     currentState = STATE_HINT;
                 }
                 forceFullStrength();
-                if (stopArrivedDuringSetup(enqSeq, "engineHint")) return;
+                if (stopArrivedDuringSetup(enqSeq, TAG_HINT)) return;
                 sendPositionFen(fen);
                 sendUciCommand("go movetime 5000");
             }
-        }, "engineHint");
+        }, TAG_HINT);
     }
 
     @JavascriptInterface
@@ -1432,8 +1447,8 @@ public class StockfishNative {
                     postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
                     return;
                 }
-                if (compensateRacedStop(enqSeq, "engineEval")) return; // v1.2.4 round-94 (P1-03)
-                stopAndWaitForBestmove("engineEval");
+                if (compensateRacedStop(enqSeq, TAG_EVAL)) return; // v1.2.4 round-94 (P1-03)
+                stopAndWaitForBestmove(TAG_EVAL);
 
                 synchronized (stateLock) {
                     currentState = STATE_EVAL;
@@ -1454,7 +1469,7 @@ public class StockfishNative {
                 // After the eval, the next gameplay search will re-set MultiPV/Contempt
                 // via setGameDifficulty() / applySettings() as needed.
                 applyEvalModeOptions();
-                if (stopArrivedDuringSetup(enqSeq, "engineEval")) {
+                if (stopArrivedDuringSetup(enqSeq, TAG_EVAL)) {
                     // round-97 (A07 / R97-X1): eval-mode options (Contempt=0,
                     //   MultiPV=1, UCI_AnalyseMode=true) were applied above.
                     //   handleBestMove() never runs on this path, and
@@ -1472,7 +1487,7 @@ public class StockfishNative {
                 sendPositionFen(fen);
                 sendUciCommand("go depth 15");
             }
-        }, "engineEval");
+        }, TAG_EVAL);
     }
 
     @JavascriptInterface
@@ -1485,8 +1500,8 @@ public class StockfishNative {
                     postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
                     return;
                 }
-                if (compensateRacedStop(enqSeq, "engineEvalDeep")) return; // v1.2.4 round-94 (P1-03)
-                stopAndWaitForBestmove("engineEvalDeep");
+                if (compensateRacedStop(enqSeq, TAG_EVAL_DEEP)) return; // v1.2.4 round-94 (P1-03)
+                stopAndWaitForBestmove(TAG_EVAL_DEEP);
 
                 synchronized (stateLock) {
                     currentState = STATE_EVAL;
@@ -1508,7 +1523,7 @@ public class StockfishNative {
                     // Contempt=0, MultiPV=1, UCI_ShowWDL=true for objective deep eval.
                     applyEvalModeOptions();
                 }
-                if (stopArrivedDuringSetup(enqSeq, "engineEvalDeep")) {
+                if (stopArrivedDuringSetup(enqSeq, TAG_EVAL_DEEP)) {
                     // round-97 (A07 / R97-X1): eval-mode options (Contempt=0,
                     //   MultiPV=1, UCI_AnalyseMode=true) were applied above.
                     //   handleBestMove() never runs on this path, and
@@ -1532,7 +1547,7 @@ public class StockfishNative {
                 //   30 min total). No-op when the service/wake lock doesn't exist.
                 EngineService.refreshWakeLock();
             }
-        }, "engineEvalDeep");
+        }, TAG_EVAL_DEEP);
     }
 
     /**
@@ -1548,7 +1563,7 @@ public class StockfishNative {
     @JavascriptInterface
     public void engineEvalDeepBeginBatch() {
         _evalDeepBatchRequested = true;
-        final long beginSeq = ++_evalDeepBatchSeq;   // round-95 (C11)
+        final long beginSeq = _evalDeepBatchSeq.incrementAndGet();   // round-95 (C11) / round-98 B-01
         safeExecute(new Runnable() { // tag: engineEvalDeepBeginBatch
             public void run() {
                 if (!engineReady) {
@@ -1564,7 +1579,7 @@ public class StockfishNative {
                 _evalDeepBatchActive = true;
                 _evalDeepBatchActiveSeq = beginSeq;   // round-95 (C11)
                 // Stop any in-flight gameplay search before changing options.
-                stopAndWaitForBestmove("engineEvalDeepBeginBatch");
+                stopAndWaitForBestmove(TAG_EVAL_DEEP_BEGIN);
                 // v1.2.3 round-58 (ghost-EVAL fix): do NOT set
                 //   currentState = STATE_EVAL here. No search is running yet
                 //   — beginBatch only applies UCI options. The premature
@@ -1589,7 +1604,7 @@ public class StockfishNative {
                 //   so background analysis starts with a full 30-minute budget.
                 EngineService.refreshWakeLock();
             }
-        }, "engineEvalDeepBeginBatch");
+        }, TAG_EVAL_DEEP_BEGIN);
     }
 
     /**
@@ -1606,7 +1621,7 @@ public class StockfishNative {
         //   otherwise an end queued behind a newer begin leaves a finished
         //   batch marked active forever (or a stale begin re-arms it).
         _evalDeepBatchRequested = false;
-        final long endSeq = _evalDeepBatchSeq;
+        final long endSeq = _evalDeepBatchSeq.get();
         safeExecute(new Runnable() { // tag: engineEvalDeepEndBatch
             public void run() {
                 try {
@@ -2141,7 +2156,7 @@ public class StockfishNative {
 
         // Reset engine info before handshake
         engineName = "Stockfish";
-        engineAuthor = "Unknown";
+        engineAuthor = UNKNOWN_AUTHOR;
         engineOptionsJson = "{}";
         supportedOptionNames.clear();
         // v1.2.3 round-18 (bug fix): also reset optionsBuilder — on a
@@ -3886,10 +3901,19 @@ public class StockfishNative {
                     }
                 }
                 } finally {
-                    // round-97 (ROB-01): the old code left _heartbeatRunning
-                    //   true after an uncaught exception, so startHeartbeat()
-                    //   short-circuited forever. Reset on EVERY thread exit.
-                    _heartbeatRunning = false;
+                    // round-97 (ROB-01) / round-98 C-06 (CodeRabbit): an OLD
+                    //   heartbeat thread whose join timed out can exit AFTER a
+                    //   replacement thread was started. Clearing the shared
+                    //   flag unconditionally made the NEW watchdog exit on its
+                    //   first loop. Only the thread that still owns the handle
+                    //   may release it; startHeartbeat() is synchronized on the
+                    //   same monitor, so check+clear is atomic w.r.t. a restart.
+                    synchronized (StockfishNative.this) {
+                        if (_heartbeatThread == Thread.currentThread()) {
+                            _heartbeatRunning = false;
+                            _heartbeatThread = null;
+                        }
+                    }
                 }
             }
         }, "SF-Heartbeat");
@@ -4042,7 +4066,7 @@ public class StockfishNative {
                                 startEngine();
                             } catch (Throwable e) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎重启任务线程因 Error 死亡
                                 Log.e(TAG, "Engine restart failed", e);
-                                postJsCallback("onEngineError(" + escapeJsString((isEnglishMode() ? "Engine restart failed: " : "\u5f15\u64ce\u91cd\u542f\u5931\u8d25: ") + (e.getMessage() != null ? e.getMessage() : "Unknown")) + ")");
+                                postJsCallback("onEngineError(" + escapeJsString((isEnglishMode() ? "Engine restart failed: " : "\u5f15\u64ce\u91cd\u542f\u5931\u8d25: ") + (e.getMessage() != null ? e.getMessage() : UNKNOWN_AUTHOR)) + ")");
                             } finally {
                                 clearRestartInProgress();
                             }
@@ -4072,7 +4096,7 @@ public class StockfishNative {
                         startEngine();
                     } catch (Throwable t) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎重启任务线程因 Error 死亡
                         Log.e(TAG, "Engine restart retry failed", t);
-                        postJsCallback("onEngineError(" + escapeJsString((isEnglishMode() ? "Engine restart failed: " : "\u5f15\u64ce\u91cd\u542f\u5931\u8d25: ") + (t.getMessage() != null ? t.getMessage() : "Unknown")) + ")");
+                        postJsCallback("onEngineError(" + escapeJsString((isEnglishMode() ? "Engine restart failed: " : "\u5f15\u64ce\u91cd\u542f\u5931\u8d25: ") + (t.getMessage() != null ? t.getMessage() : UNKNOWN_AUTHOR)) + ")");
                     } finally {
                         clearRestartInProgress();
                     }

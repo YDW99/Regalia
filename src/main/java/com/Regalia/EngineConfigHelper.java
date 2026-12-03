@@ -63,6 +63,8 @@ import android.util.Log;
  *   - detectBigCoreCount 结果缓存（CPU 拓扑在设备生命周期内不变）
  */
 public class EngineConfigHelper {
+    /** round-98 (Sonar #24): UCI option name, previously duplicated 5x. */
+    private static final String OPT_THREADS = "Threads";
     private static final String TAG = "EngineConfigHelper";
 
     private final Context context;
@@ -261,7 +263,7 @@ public class EngineConfigHelper {
             //   user's MANUAL Threads/Hash to the LIVE engine, not just persist
             //   a flag.
             if (!enabled && callbacks.isEngineReady()) {
-                callbacks.sendSetOptionAndWait("Threads", String.valueOf(callbacks.getEngineThreads()));
+                callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(callbacks.getEngineThreads()));
                 callbacks.sendSetOptionAndWait("Hash", String.valueOf(callbacks.getEngineHash()));
             }
             if (enabled && callbacks.isEngineReady()) {
@@ -368,7 +370,7 @@ public class EngineConfigHelper {
                     return;
                 }
                 if (callbacks.isEngineReady()) {
-                    callbacks.sendSetOptionAndWait("Threads", String.valueOf(optimalThreads));
+                    callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(optimalThreads));
                     callbacks.sendSetOptionAndWait("Hash", String.valueOf(optimalHashMB));
                     // v1.2.4 round-94 (P1-11): NEVER persist detected values
                     //   into the MANUAL preference fields. Auto-detected
@@ -518,8 +520,8 @@ public class EngineConfigHelper {
             detectHardwareAndConfigure();
             if (!callbacks.isEngineReady()) return;
         } else {
-            if (callbacks.engineSupportsOption("Threads")) {
-                callbacks.sendSetOptionAndWait("Threads", String.valueOf(callbacks.getEngineThreads()));
+            if (callbacks.engineSupportsOption(OPT_THREADS)) {
+                callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(callbacks.getEngineThreads()));
                 if (!callbacks.isEngineReady()) return;
             }
             if (callbacks.engineSupportsOption("Hash")) {
@@ -588,7 +590,7 @@ public class EngineConfigHelper {
         //   autoConfig is on. autoConfig's detect pass is re-run on the next
         //   applySettings(); it must not silently swallow an explicit write.
         if (callbacks.isEngineReady()) {
-            callbacks.sendSetOptionAndWait("Threads", String.valueOf(threads));
+            callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(threads));
         }
     }
 

@@ -1343,6 +1343,10 @@ let _lang='zh';
 //   tapping 🔃 silently switched sides and made the engine play for the
 //   human. Orientation = (playerColor==='black') XOR boardFlipped.
 let boardFlipped=false;
+// v1.2.4 round-98 (Sonar PR#68 failure #14, Reliability BLOCKER): see the
+//   round-93 note below. All chess.src modules share ONE <script>; route this
+//   cross-module write through a setter so per-file analysis sees only a call.
+function _flipBoardFlipped(){boardFlipped=!boardFlipped;}
 // v1.2.4 round-86 (P0-39): the position whose draw claim the player declined
 //   (empty = none). Keyed by position hash so that a LATER, different position
 //   can legitimately raise the prompt again.
@@ -4986,14 +4990,20 @@ function buildEcoHashMap() {
 //   stuck with no engine dispatch. Guard the empty-history case by the
 //   canonical starting layout; no piece-type string dependency.
 function _isStandardStartBoard(s){
-  const b=s&&s.board;
+  const b=s?.board;
   if(!b||b.length!==8)return false;
-  for(const row of b)if(!row||row.length!==8)return false;
+  // round-98 C-01 (CodeRabbit): checking only piece COLOR accepted custom
+  //   setups (e.g. king/queen swapped on d1/e1) as the canonical start and
+  //   then played an ECO book move that does not fit the position. Verify the
+  //   exact back-rank piece TYPES too. Optional chaining keeps the null guard
+  //   identical (undefined !== expected value -> false).
+  const BACK=['rook','knight','bishop','queen','king','bishop','knight','rook'];
+  for(const row of b)if(row?.length!==8)return false;
   for(let c=0;c<8;c++){
-    if(!b[0][c]||b[0][c].color!=='black')return false;
-    if(!b[1][c]||b[1][c].color!=='black')return false;
-    if(!b[6][c]||b[6][c].color!=='white')return false;
-    if(!b[7][c]||b[7][c].color!=='white')return false;
+    if(b[0][c]?.color!=='black'||b[0][c]?.type!==BACK[c])return false;
+    if(b[1][c]?.color!=='black'||b[1][c]?.type!=='pawn')return false;
+    if(b[6][c]?.color!=='white'||b[6][c]?.type!=='pawn')return false;
+    if(b[7][c]?.color!=='white'||b[7][c]?.type!==BACK[c])return false;
   }
   for(let r=2;r<=5;r++)for(let c=0;c<8;c++)if(b[r][c])return false;
   return s.currentTurn==='white';
@@ -5008,7 +5018,14 @@ function _bookMoveIsLegal(s,mv){
     if(!p||p.color!==s.currentTurn)return false;
     const lm=legalMoves(s,{row:mv.from.row,col:mv.from.col});
     return lm.some(m=>m.row===mv.to.row&&m.col===mv.to.col&&(m.promotion||null)===(mv.promotion||null));
-  }catch(e){return false;}
+  }catch(e){
+    // round-98 (Sonar #29): a malformed book move or a torn board must be
+    //   treated as "not legal" so the caller falls through to the engine
+    //   instead of propagating into the move dispatcher. Intentionally
+    //   returning false; the warning keeps the swallow observable.
+    console.warn('[ECO] book legality probe failed',e?.message?e.message:e);
+    return false;
+  }
 }
 function queryECOBookMove(s) {
   if(!s||!s.board)return null;
@@ -7566,6 +7583,10 @@ let _cachedMultiPV=1;
 //   safety-net setTimeout closures. Incremented on each new import so any
 //   pending closures from a previous import become no-ops.
 let _settingsImportGen=0;
+// v1.2.4 round-98 (Sonar PR#68 failure #12, Reliability BLOCKER): route the
+//   cross-module increment through this accessor (round-93 pattern); the
+//   single lexical binding is unchanged, per-file analysis sees only a call.
+function _bumpSettingsImportGen(){_settingsImportGen=Math.trunc(_settingsImportGen)+1;return _settingsImportGen;}
 
 // ===================== HAPTIC FEEDBACK MANAGER =====================
 // 5-level compatibility degradation chain for haptic feedback
@@ -11475,8 +11496,7 @@ function onSettingsImported(result){
       //   only incremented by 1 here), so the two are semantically equivalent
       //   in this codebase — but Math.trunc has no 32-bit truncation risk and
       //   is the SonarCloud-recommended idiom.
-      _settingsImportGen=Math.trunc(_settingsImportGen)+1;
-      const myGen=_settingsImportGen;
+      const myGen=_bumpSettingsImportGen();
       // v1.2.4 round-95 (C3): capture the node owned by THIS import. The old
       //   safety nets removed the FIRST .dov[role=dialog] in document order,
       //   so a dialog opened by the user within the 100–300 ms window was
@@ -11484,7 +11504,7 @@ function onSettingsImported(result){
       //   dialog was then rejected by the re-entrancy guard.
       const myDialog=document.querySelector('.dov[role="dialog"]');
       const _dropOwn=function(){
-        if(myDialog&&myDialog.parentNode)myDialog.parentNode.removeChild(myDialog);
+        if(myDialog)myDialog.remove();
       };
       setTimeout(function(){
         if(myGen!==_settingsImportGen)return;
@@ -11915,9 +11935,9 @@ function _checkPVDivergence(){
         continue;
       }
       if(mrUci===pvMove){
-        // Still matching — advance
+        // Still matching — advance (round-98 Sonar #50: the trailing
+        //   `continue` was a no-op at the end of the loop body).
         pending.matchedUpTo=k;
-        continue;
       }else{
         // Divergence! The actual move (mrUci) differs from PV move (pvMove).
         // The divergence point is at moveRecords[mrIdx].
@@ -13090,16 +13110,16 @@ function _parsePGN(pgnText){
   if(!pgnText||typeof pgnText!=='string')return null;
   // Remove BOM (byte order mark)
   try{if(pgnText.charCodeAt(0)===0xFEFF)pgnText=pgnText.substring(1);}catch(e){return null;}
-  
+
   // Normalize line endings: \r\n → \n, \r → \n (Windows/classic Mac support)
   pgnText=pgnText.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
-  
+
   // Strip PGN escape lines: lines starting with '%' in column 0 (DroidFish PgnScanner)
   pgnText=pgnText.replace(/^%.*$/gm,'');
-  
+
   // Replace non-breaking spaces with regular spaces (DroidFish treats \u00a0 as whitespace)
   pgnText=pgnText.replace(/\u00a0/g,' ');
-  
+
   // Handle multiple games: only parse the first game.
   // PGN files with multiple games have header blocks starting with [Event ...].
   // Split on a blank-line run followed by a header tag to isolate the first game.
@@ -13121,7 +13141,7 @@ function _parsePGN(pgnText){
     pgnText=gameBlocks[0];
     try{ if(typeof showToast==='function') showToast(T('pgn_multi_game_notice'),5000); }catch(e){}
   }
-  
+
   // Extract FEN from headers if present (for custom starting positions)
   // Handle both [FEN "..."] and [FEN ...] (missing quotes)
   let startFEN=null;
@@ -13132,7 +13152,7 @@ function _parsePGN(pgnText){
     const fenNoQuoteMatch=pgnText.match(/\[FEN\s+([^\]\n]+)\]/i);
     if(fenNoQuoteMatch){startFEN=fenNoQuoteMatch[1].trim();}
   }
-  
+
   // v1.0.4 NEW: Extract Variant tag for Chess960 detection.
   //   [Variant "Chess960"]  → Fischer Random Chess
   //   [Variant "Fischerandom"] or [Variant "Fisher Random"] → also Chess960
@@ -13146,13 +13166,13 @@ function _parsePGN(pgnText){
       pgnVariant='chess960';
     }
   }
-  
+
   // v1.0.4 NEW: Extract SetUp tag (must be "1" if FEN is present, per spec)
   // We use this to validate the FEN/SetUp pairing, but don't reject malformed
   // PGNs that omit SetUp — auto-correct by treating the FEN as authoritative.
   // (Spec §10: "If the SetUp tag is set to "1", the FEN tag MUST be present.")
   // The inverse (FEN present but SetUp missing) is also auto-corrected silently.
-  
+
   // Remove header tags — handle multi-line headers and various formats.
   // v1.0.9 PHASE 52 CRITICAL FIX: the previous regex /^\[[^\]]*\]/gm used
   //   line-start anchor `^` with the multiline flag. For SINGLE-LINE PGN
@@ -13178,7 +13198,7 @@ function _parsePGN(pgnText){
   let moveText=pgnText.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'').trim(); // v1.2.3 round-29 (PR52 S8786): switch to canonical PGN tag regex (same as pgn-standard.js:696). Eliminates the alternation `[^\]]*?` overlap with `\s*` that produced polynomial backtracking on unclosed-bracket input; the strict pattern is linear and also correctly handles escaped quotes inside values (`[Event "Tournament \"Open\""]`).
   // Remove line continuation markers (\ at end of line)
   moveText=moveText.replace(/\\\s*\n/g,' ');
-  
+
   // v1.0.4 Rev24 NEW: Normalize "1.e4" → "1. e4" and "2...Nf6" → "2... Nf6"
   // BEFORE the eval-extraction loop, so each move is a separate token. Without
   // this, "1.e4" starts with '1' and the loop's /[a-hKQRBNBO]/ check skips it,
@@ -13188,7 +13208,7 @@ function _parsePGN(pgnText){
   //   first 'B' already matches white Bishop; with /i flag it also matches
   //   black bishop 'b'). 'O' is for castling notation (O-O / O-O-O).
   moveText=moveText.replace(/(\d+\.+)(?=[a-hKQRBNO])/gi,'$1 ');
-  
+
   // v1.0.4 Rev24 NEW: Extract [%eval ...] tags from comments BEFORE stripping
   // them, so we can populate the review eval cache and skip engine analysis
   // for those positions. This implements the "instant recovery from PGN
@@ -13503,7 +13523,7 @@ function _parsePGN(pgnText){
     // If no move was seen at all, _pendingEval is lost (acceptable — a PGN
     // with only comments and no moves is malformed anyway).
   }
-  
+
   // Remove comments (brace-style { ... }) — match innermost first for nesting.
   // v1.0.3-p9 audit: iteration cap prevents infinite loop on unmatched `{`.
   // v1.0.4 Rev29: After 10 iterations of innermost-first removal, if any `{`
@@ -13539,7 +13559,7 @@ function _parsePGN(pgnText){
     moveText=moveText.substring(0,_idx);
   }
   moveText=moveText.replace(/;[^\n]*/g,'');
-  
+
   // Strip NAGs ($1, $2, etc.)
   let text=moveText.replace(/\$\d+/g,'');
   // Remove game terminators (comprehensive — handle edge cases like trailing spaces)
@@ -13551,10 +13571,10 @@ function _parsePGN(pgnText){
   text=text.replace(/\b1\s+-\s+0\b/g,'');
   text=text.replace(/\b0\s+-\s+1\b/g,'');
   text=text.replace(/\b1\/2\s+-\s+1\/2\b/g,'');
-  
+
   // Normalize whitespace: collapse multiple spaces/newlines into single space
   text=text.replace(/\s+/g,' ').trim();
-  
+
   // Normalize: ensure space after move number dots (e.g. "1.e4" → "1. e4", "2...Nf6" → "2... Nf6")
   text=text.replace(/(\d+\.+(?=[a-zA-Z]))/g,'$1 ');
   // v1.0.3-p5 audit: removed a buggy regex here that added an extra dot to
@@ -13572,9 +13592,9 @@ function _parsePGN(pgnText){
   // Also strip annotations at start/end of text
   text=text.replace(/^[!?]{1,5}\s/g,'');
   text=text.replace(/\s[!?]{1,5}$/g,'');
-  
+
   if(!text)return null;
-  
+
   // Tokenize: split into tokens while preserving parentheses as separate tokens.
   // CRITICAL FIX: Pad parentheses with spaces BEFORE tokenizing, so "exd5)" becomes
   // "exd5 )" and the regex can properly split them. Without this, \S+ greedily
@@ -13583,7 +13603,7 @@ function _parsePGN(pgnText){
   text=text.replace(/\(/g,' ( ').replace(/\)/g,' ) ');
   const rawTokens=text.match(/\(|\)|\S+/g)||[];
   if(rawTokens.length===0)return null;
-  
+
   // ---- Phase 1: Recursive variation tree parser (PGN RAV spec-compliant) ----
   // PGN spec §8.2.5: "An RAV is a sequence of movetext containing one or more
   // moves enclosed in parentheses... the alternate move sequence given by an
@@ -13699,7 +13719,7 @@ function _parsePGN(pgnText){
   for(const sv of rootFrame.subVars){
     _flattenVariationTree(sv.tree, []);
   }
-  
+
   // ---- Phase 3: Rebuild clean main-line tokens ----
   // Walk rawTokens at depth 0 (outside all variations) and collect main-line SAN moves.
   let mainTokens=[];
@@ -13714,15 +13734,15 @@ function _parsePGN(pgnText){
     const clean=token.replace(moveNumPrefixRe,'').replace(annotRe,'');
     if(clean)mainTokens.push(clean);
   }
-  
+
   if(mainTokens.length===0)return null;
-  
+
   // ---- Phase 4: Replay main-line moves using _applySANMove ----
   let state=startFEN?fenToState(startFEN):initState();
   if(!state)return null;
-  
+
   const moves=[]; // array of { notation, move, state (post-move), mainTokenIdx, skipped?:true }
-  
+
   // v1.0.1 FIX: Track the original mainToken index for each valid move.
   // If a main-line token fails to parse (rare but possible with malformed PGN),
   // it's skipped in `moves` but its index is still used as a key in the
@@ -13783,7 +13803,7 @@ function _parsePGN(pgnText){
     moves.push(result);
     state=result.state;
   }
-  
+
   if(moves.length===0)return null;
   // v1.0.4 Round-5 Rev48: also return the extracted visual annotations and
   // free-text comments so importPGN can populate the visual annotations cache
@@ -13808,7 +13828,7 @@ function _applySANMove(state,san){
   // Clean up the SAN notation: strip check/mate/annotation suffixes
   let cleanSAN=san.replace(/[!?]+$/,'').replace(/[+#]+$/,'');
   if(!cleanSAN)return null;
-  
+
   // Castling — support multiple common notations (O-O, 0-0, o-o, etc.)
   // v1.0.6: Chess960-aware — find the king's ACTUAL column instead of
   // hardcoding col 4 (e1). In Chess960, the king can start on any column
@@ -13834,7 +13854,7 @@ function _applySANMove(state,san){
     if(move)return _executeAndRecord(state,move,'O-O-O');
     return null;
   }
-  
+
   // Parse SAN: [Piece][disambiguation][x][destination][=Promotion]
   // Piece: K, Q, R, B, N (absent for pawn)
   let idx=0;
@@ -13844,7 +13864,7 @@ function _applySANMove(state,san){
   else if(cleanSAN[0]==='R'){pieceType='rook';idx=1;}
   else if(cleanSAN[0]==='B'){pieceType='bishop';idx=1;}
   else if(cleanSAN[0]==='N'){pieceType='knight';idx=1;}
-  
+
   // Check for promotion at the end
   let promotion=null;
   const promoMatch=cleanSAN.match(/=([QRBN])/i);
@@ -13861,7 +13881,7 @@ function _applySANMove(state,san){
       cleanSAN=cleanSAN.slice(0,-1);
     }
   }
-  
+
   // Destination square is always the last two characters
   if(cleanSAN.length<2)return null;
   const destStr=cleanSAN.slice(-2);
@@ -13872,26 +13892,26 @@ function _applySANMove(state,san){
     destRow=8-Number.parseInt(destStr[1],10);
   }catch(e){return null;}
   if(destCol<0||destCol>7||destRow<0||destRow>7||Number.isNaN(destRow))return null;
-  
+
   // Disambiguation: everything between piece letter and destination
   let disambig=cleanSAN.slice(idx,-2);
   // Remove capture markers ('x' and ':' — colon capture notation is rare but valid)
   disambig=disambig.replace(/[x:]/g,'');
-  
+
   let disambigFile=-1,disambigRank=-1;
   for(const ch of disambig){
     if(ch>='a'&&ch<='h')disambigFile=ch.charCodeAt(0)-97;
     else if(ch>='1'&&ch<='8')disambigRank=8-Number.parseInt(ch,10);
   }
-  
+
   // Determine if capture was indicated in original SAN
   const hasCapture=san.includes('x')||san.includes(':');
-  
+
   // Handle pawn capture disambiguation without 'x' (e.g. "ed5" — pawn on e-file takes on d5).
   // When pieceType is pawn, disambigFile is set, and no capture marker was present,
   // treat the file letter as the originating file for a capture move.
   const isPawnCaptureNoX=pieceType==='pawn'&&disambigFile>=0&&!hasCapture;
-  
+
   // Find all legal moves for this piece type to the destination (constraint-based matching)
   const allMoves=legalMoves(state,null);
   let candidates=allMoves.filter(m=>{
@@ -13904,7 +13924,7 @@ function _applySANMove(state,san){
     if(!promotion&&m.promotion&&pieceType==='pawn')return false; // non-promotion pawn move
     return true;
   });
-  
+
   // DroidFish-style: if multiple candidates, try requiring capture
   if(candidates.length>1&&hasCapture){
     const capCandidates=candidates.filter(m=>{
@@ -13913,7 +13933,7 @@ function _applySANMove(state,san){
     });
     if(capCandidates.length===1)candidates=capCandidates;
   }
-  
+
   // Pawn capture without 'x': if we have multiple pawn candidates and disambigFile is set,
   // prefer capture moves (piece on destination or en passant)
   if(candidates.length>1&&isPawnCaptureNoX){
@@ -13923,7 +13943,7 @@ function _applySANMove(state,san){
     });
     if(capCandidates.length===1)candidates=capCandidates;
   }
-  
+
   // If still ambiguous, try matching by moveAlg output (DroidFish-style fallback)
   if(candidates.length>1){
     const sanClean=san.replace(/[+#!?]+$/,'');
@@ -13938,9 +13958,9 @@ function _applySANMove(state,san){
       }catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
     }
   }
-  
+
   if(candidates.length!==1)return null; // Ambiguous or no match
-  
+
   const move=candidates[0];
   // Build proper notation using moveAlg (ensures correct disambiguation)
   try{
@@ -14066,7 +14086,7 @@ function importPGN(pgnText){
     }
     if(typeof _reviewEvalRequestedStep!=='undefined')_reviewEvalRequestedStep=-1;
   }catch(e){console.warn('importPGN: review eval cache clear failed',e);}
-  
+
   // v1.0.4 NEW: Detect Chess960 variant from PGN [Variant] tag.
   // If detected, enable Chess960 engine mode and set gameVariant for PGN round-trip.
   // v1.2.3 round-23 (Q1 fix): unconditionally reset Chess960 identity BEFORE
@@ -14116,7 +14136,7 @@ function importPGN(pgnText){
     if(gameVariant !== undefined)gameVariant=null;
     if(typeof gameSPID!=='undefined')gameSPID=null;
   }
-  
+
   // v1.0.6 FIX: Preserve the imported start FEN so PGN round-trip export
   // includes the [SetUp "1"] and [FEN "..."] headers. Previously, importPGN()
   // consumed result.startFEN to build startState but never assigned it to
@@ -14132,7 +14152,7 @@ function importPGN(pgnText){
     startState.chess960=true;
     if(typeof gameSPID!=='undefined'&&gameSPID!=null)startState.spid=gameSPID;
   }
-  
+
   // v1.0.3: Track the FEN's starting move number so the move list / PGN export
   // can display correct move numbers (e.g., "4. Bxf7+ Kxf7 5. Ne5" instead of
   // "1. Bxf7+ Kxf7 2. Ne5" when the FEN starts at move 4). For the standard
@@ -14140,7 +14160,7 @@ function importPGN(pgnText){
   // v1.1.1 Phase 61: _importedStartMoveNum assignment moved AFTER _resetGameUIState().
   //   We capture the value here and assign it after the reset below.
   const _importedStartMoveNumVal = (startState.fullMoveNumber&&startState.fullMoveNumber>0)?startState.fullMoveNumber:1;
-  
+
   // v1.1.1 Phase 61: _resetGameUIState() now clears ALL per-game caches centrally.
   //   We call it FIRST, then set the PGN-import-specific values AFTER so they
   //   survive the reset.
@@ -14149,9 +14169,11 @@ function importPGN(pgnText){
   //   single throw in moveAlg() left the user's game destroyed on the
   //   PGN's start position with no way back. Snapshot first, restore on
   //   ANY failure below.
-  // Declared with var (function scope) so the catch below can see it even
-  //   though the assignment happens inside the try block.
-  var _prevImport={
+  // round-98 (Sonar #18): `const` is function-scoped here and therefore
+  //   still visible to the rollback catch below; the snapshot is never
+  //   reassigned. `var` hoisting was never required (the old comment was
+  //   inaccurate — the declaration sits outside the try block).
+  const _prevImport={
     gameState:gameState,moveRecords:moveRecords,stateHistory:stateHistory,
     reviewBaseState:(typeof reviewBaseState!=='undefined'?reviewBaseState:null),
     lastMove:(typeof lastMove!=='undefined'?lastMove:null),
@@ -14204,7 +14226,7 @@ function importPGN(pgnText){
   setupHistory=[];setupErrors=[];
   _ecoEnabled=false;
   reviewBaseState=cloneS(gameState);
-  
+
   // v1.0.4 Rev24: Extract player names from PGN headers — used by _buildPGNString
   // for [White "..."]/[Black "..."] tags, and to detect if the human player's
   // name should be updated. We use the global playerWhite/playerBlack variables
@@ -14232,17 +14254,17 @@ function importPGN(pgnText){
       }
     }
   }catch(e){console.warn('importPGN: player name extraction failed',e);}
-  
+
   // v1.0.2 FIX: Black-to-move opening move record fix.
   // If the PGN's [FEN] header (or the start position) has black to move, prepend
   // null placeholder so the first replayed move (black's) lands in the black slot.
   _prependBlackToMovePlaceholder();
-  
+
   // Replay all moves using the _parsePGN results which already have
   // validated moves with correct notation and post-move states.
   let moveIdx=0;
   let replayState=startState;
-  
+
   for(const parsedMove of result.moves){
     // v1.0.3 patch: handle "skipped" placeholder moves (invalid SAN that
     // couldn't be parsed). Push a null moveRecord so moveRecords indices
@@ -14299,7 +14321,7 @@ function importPGN(pgnText){
       moveIdx++;
       continue;
     }
-    
+
     // Save pre-move state for stateHistory and variations
     const preMoveState=cloneS(replayState);
     const undoInfo=makeMvInPlace(replayState,parsedMove.move);
@@ -14322,11 +14344,11 @@ function importPGN(pgnText){
       moveIdx++;
       continue;
     }
-    
+
     // Build proper notation using moveAlg for correct disambiguation per PGN spec
     let properNotation;
     try{properNotation=moveAlg(preMoveState,parsedMove.move,replayState);}catch(e){properNotation=parsedMove.notation||'';}
-    
+
     // Build variations for this move from PGN
     // v1.0.1 FIX: Use parsedMove.mainTokenIdx (original main-line token index)
     // instead of moveIdx (which only counts valid moves). This ensures variations
@@ -14498,7 +14520,7 @@ function importPGN(pgnText){
         _typeBPrefixNum=0;
       }
     }
-    
+
     const capPiece=undoInfo?undoInfo.capPiece:null;
     // Validate from/to: must be valid algebraic strings (posAlg output) for consistent moveRecords format
     let fromAlg=typeof from==='object'&&from!==null&&('row' in from)&&('col' in from)?posAlg(from):String(from);
@@ -14555,7 +14577,7 @@ function importPGN(pgnText){
     _cachedStatus=null;_cachedStatusKey='';
     moveIdx++;
   }
-  
+
   // Validate that moveRecords has proper entries after import
   let _badRecords=0;
   for(let _ri=0;_ri<moveRecords.length;_ri++){
@@ -14568,9 +14590,9 @@ function importPGN(pgnText){
   if(_badRecords>0){
     console.warn('importPGN:',_badRecords,'invalid moveRecords found out of',moveRecords.length);
   }
-  
+
   gameState=replayState;
-  
+
   // v1.0.2 FIX: Post-process PGN variations — relocate each variation to the
   // divergence point where the actual game moves diverge from the variation.
   // The variation's moves are compared against the actual game moves starting
@@ -14715,11 +14737,11 @@ function importPGN(pgnText){
     }
     mr.variations=deduped.length>0?deduped:undefined;
   });
-  
+
   // Check for game over
   const st=gameStatus(gameState);
   if(st&&st!=='play'){_applyGameOver(st);}
-  
+
   // v1.0.4 Rev24: Populate _reviewEvalCache from extracted [%eval ...] tags.
   // This implements the "instant recovery from PGN comments" requirement —
   // when the user enters review mode after import, all positions with
@@ -14826,7 +14848,7 @@ function importPGN(pgnText){
       }
     }
   }catch(e){console.warn('importPGN: comment population failed',e);}
-  
+
   render();
   // v1.0.3: Cache the original PGN text so the stats page can access the
   // complete PGN with all headers ([FEN], [SetUp], [TimeControl], [%clk]
@@ -14917,7 +14939,7 @@ function importPGNAsync(pgnText){
   //   is the only meaningful part and is retained.
   return new Promise(function(resolve){
     setTimeout(function(){
-      var _importResult=false;
+      let _importResult=false;
       try{
         _importResult=(importPGN(pgnText)===true);
       }catch(e){
@@ -16829,7 +16851,7 @@ function _r94ShowDialog(opts){
   if(_r94DialogVisible){
     // v1.2.4 round-95 (C3): a stale "visible" flag (an older safety-net
     //   removed our node) must not block EVERY later dialog. Recover.
-    if(!_r94DialogNode||!_r94DialogNode.parentNode){
+    if(!_r94DialogNode?.parentNode){
       _r94DialogVisible=false;
       _r94DialogNode=null;
       _r94DialogNegative=null;
@@ -16837,9 +16859,9 @@ function _r94ShowDialog(opts){
   }
   // Invalidate any pending onSettingsImported safety-net timers: they were
   //   captured under an older generation and must not remove this dialog.
-  if(typeof _settingsImportGen!=='undefined'){
-    _settingsImportGen=Math.trunc(_settingsImportGen)+1;
-  }
+  // round-98 (Sonar #12): call the accessor declared with the binding in
+  //   ai-bridge.js instead of a bare write to a name this file never declares.
+  if(typeof _bumpSettingsImportGen==='function')_bumpSettingsImportGen();
   _r94DialogVisible=true;
   _r94DialogNegative=(typeof opts.negative==='function')?opts.negative:null;
   const title=T(opts.titleKey);
@@ -16974,7 +16996,8 @@ function _r94IsFlipped(){
 function _applyFlipViewOnly(){
   try{if(typeof playSound==='function')playSound('flip');}catch(e){}
   _clearAnimationState();
-  if(typeof boardFlipped!=='undefined')boardFlipped=!boardFlipped;
+  // round-98 (Sonar #14): accessor declared with the binding in game-logic.js.
+  if(typeof _flipBoardFlipped==='function')_flipBoardFlipped();
   selectedSquare=null;legalMvs=[];legalSet=new Set();
   _cachedBwrap=null;
   render();

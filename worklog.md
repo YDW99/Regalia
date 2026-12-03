@@ -1232,3 +1232,13 @@ round-96 (2026-12-02) — 按 Kimi K3.1 Pro 全仓审查 (a381262) + round96 规
   **未执行**：Android Java 编译（无 SDK）、真机/模拟器、Windows 构建、
   SonarCloud 实时列表、性能 profiling。这些不包装成通过。
 - 本轮只生成本地补丁包与 `upload.zip`，未提交、未推送、未修改远端状态。
+
+## round-98（2026-12-03）
+
+基线：`upload@6a9eaa09b24da3ffe8178d29b8445d9d8619e225`（与 round97 交付树逐字节一致，remote 复核 chess.html / source_archive.py / kimi-review.yml / README.md 全同）。
+
+- 取数：SonarCloud 页面仍为 SPA 骨架、`/api/issues/search` 403 `policy_default_denied`；改走 GitHub check-run `144109772393` 的 annotations API，取到全量 50 条（14 failure / 36 warning，page=2 为空）。PR API 复核：PR#68 = 123 commits / 227 files / +35389 -1854 / `mergeable_state=dirty` / base=main / head=upload。用户贴的 PR 页面（20 commits / 184 files）为**加载失败的旧快照**，不作当前状态证据。
+- 合规：官方《Kimi Code 社区倡议》《开放平台服务协议》《模型列表》《限速》《定价》逐条核实；D1/D6/D7 由用户拍板。
+- 改动：见 PATCH-NOTES 的 round-98 章节；bundle 新 SHA `4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d`。
+- 验证：两次 build-chess.py 逐字节一致；10 个 JS 模块 `node --check`；14 个 workflow YAML + `.kimi-review.yml` 解析通过；B-03 负向/正向自测 8/8。
+- 边界：无 javac/Android SDK/真机；v11 27/27、v13 38/38 需在 CI 实测；未提交、未推送、未做远端写操作。

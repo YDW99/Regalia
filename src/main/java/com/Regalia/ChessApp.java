@@ -132,7 +132,12 @@ public class ChessApp extends Application {
                         w.println("type=" + excType);
                         throwable.printStackTrace(w);
                         w.close();
-                    } catch (Throwable ignored) { }
+                    } catch (Throwable ignored) {
+                        // round-98 (Sonar #33): persisting the last background
+                        //   exception is best-effort. A storage/IO failure here
+                        //   must never mask the original crash or recurse into
+                        //   the handler — intentionally ignored.
+                    }
                     // Don't call defaultHandler — this prevents the crash dialog
                     // The thread will die but the app process continues
                     return;

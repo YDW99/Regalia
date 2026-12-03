@@ -852,3 +852,14 @@ ROB-05（统计页阈值 UTF-16 估算，D 档）继续不动（仍与“JS 改�
   会回退 round90 台账；现已改为在 CI 版上置顶 / 尾追加，历史正文不动。
 - 以上均为**交付方基线选择错误**，不是上传操作错误；旧
   `upload.zip`（36 成员 / 1,507,831 B）**必须丢弃**，改用本轮重出的包。
+
+## round-98 — SonarCloud 集中处置 + Kimi 合规闭环（2026-12-03）
+
+- **W0 决策**：D1=`kimi-k3.1-pro`（官方在架）、D6=a（真缺陷全修；误报仅在 Sonar UI 标 False Positive/Won't Fix 并留书面理由；**禁止无理由 `// NOSONAR`**）、D7=a（保持 `branches: [main, upload]`）；其余按推荐 a。
+- **K-10 / upload PR 覆盖**：实测 `main` 分支缺 `.github/workflows/kimi-review.yml`（404），`upload` 有；PR#68 的 6 个 check runs 中无 Kimi。workflow 已补齐最小权限、concurrency、fork 显式提示、`persist-credentials: false` 与 base 语义注释。**必须直推到 main 与 upload 两端**，SHA 一致。
+- **Kimi 合规**：删净 UA 伪造 / `NODE_OPTIONS`；只用开放平台按量 key；禁 `pull_request_target`；`fail_on: never` + `continue-on-error: true`；`.kimi-review.yml` 扩充 exclude（verifier/docs/二进制/凭据）；README 与 PRIVACY 增第三方处理披露；setup.md §8 收录官方原文、URL、核实日期与「中文协议 vs 帮助中心」口径冲突。模型 ID `kimi-k3.1-pro`（上游 `.env.example` 的 `kimi-k2-0905` 已过时，官方列表无此 ID）。
+- **CodeRabbit 8 条全部采纳**：B-02 env PEM 引号、B-03 v11/v13 `_RO_INTERP` 白名单收窄（`versionPropsFile.text` 现拒绝归一化）、C-01 `_isStandardStartBoard` 补标准 type 排列、C-02 表库双路径表述（**更正 round97 我方「manual only」误判**）、C-03 `EngineService` 失败标志发布移入 owner 锁、C-04 成功重试清旧提示、C-05 SAF 失败回执按 requestCode、C-06 heartbeat `finally` 校验线程身份。
+- **SonarCloud 50 条 OPEN/CONFIRMED 全量筛选**（GitHub check-run `144109772393` annotations，2026-12-03 08:16Z，Quality Gate failed：`C Reliability Rating on New Code`）：**23 条已修 / 22 条剔除（带反证）/ 5 条转后续**。其中 #12 `_settingsImportGen`、#14 `boardFlipped` 是跨模块裸写（声明在 `ai-bridge.js:467` / `game-logic.js:48`），按 round93 setter 模式改道，不补 `let`、不用 `NOSONAR`。逐条分类账见 `docs/round98-sonarcloud-triage.md`。
+- **B-01 / BUG-07**：`volatile long ++_evalDeepBatchSeq` 改 `AtomicLong.incrementAndGet()`（报告 v3 的 P1；与 W7 同文件一次原子写入）。
+- **bundle 全链**：`chess.src/` 改动 → `build-chess.py` 两次重建逐字节一致 → `chess.html` 25799 LF / 1586612 B / SHA-256 `4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d` → v11/v13 `BUNDLE_SHA256` + 7 份 `README.license` + `LICENSES/README.md` 同批；旧 pin `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0` 留作历史。
+- **未闭环 / 如实说明**：Sonar UI 的 False Positive 标注由用户侧在界面执行（本轮不代持 `SONAR_TOKEN`、不写远端）；PR#68 `mergeable_state=dirty` 与 CodeQL/Android CI/PMD check run 需用户侧解决；无 Android SDK，Java 结论为静态契约；5 条 Sonar 简化/重构项转后续轮。
