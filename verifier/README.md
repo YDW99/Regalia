@@ -170,3 +170,32 @@ semantics (comment-only edit passes, active edit fails; 38-check anchor; 19
 checks). All 23 v11/v13 script files gain the project-standard Copyright/AI-GEN/
 AGPL v3 headers they previously lacked. Earlier acceptance and evidence remain
 untouched (append-only).
+
+
+---
+
+## round-97 (2026-12-03) — index continuation (append-only)
+
+Earlier entries and their acceptance evidence above are untouched. This entry
+only records the round-97 state; it does NOT rewrite any historical result.
+
+- v1 / v2 / v3 / v13 gate programs are unchanged in COUNT: v11 **27/27**,
+  v13 **38/38**, source-checks **24/24**, round-94 contract **23/23**.
+- v11/v13 `source-gate.py`: RANGE REGISTRATION for `.github/README.md`
+  (`allowed_exact`) and `.github/assets/` (`allowed_prefixes`); plus A08/A09
+  — `_nsc_effective_sha()` now parses the RAW XML with ElementTree first
+  (a malformed document can no longer be washed into the pinned effective
+  SHA), and a MISSING `network_security_config.xml` now fails instead of
+  skipping the check. Neither change adds or removes a `check()` call.
+- v11/v13 `source_archive.py`: `BUNDLE_SHA256` = `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0`
+  (chess.html 1584899 B / 25775 LF), following the round-97 `chess.src/` fixes.
+- Kimi K3.1 Pro re-check (15 runs: 13 pass / 1 `git diff --check` failure
+  from a trailing space / 1 blocked by missing Android SDK) is acknowledged:
+  `kimi-review.yml` now includes `upload` in PR branches, and the trailing
+  whitespace at README line 3910 is cleaned in BOTH README copies.
+- No Android SDK / Gradle cache in the packaging environment: Java compile,
+  device lifecycle, ANR and battery results are NOT claimed here.
+- Round-97 deferred (not implemented in this package): StatsActivity BACK
+  receipt generation (ROB-02, needs stats.html-side generation), process-level
+  SAF pending holder for BUG-04, and SAF temp-file streaming for ROB-05 —
+  all require device/interop validation before a truthful claim.

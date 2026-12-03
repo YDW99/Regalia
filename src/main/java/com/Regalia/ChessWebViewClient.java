@@ -253,10 +253,13 @@ public class ChessWebViewClient extends WebViewClient {
         if (activity != null) {
             try {
                 // Use recreate() to fully rebuild the Activity + WebView.
-                // This is the simplest and most robust recovery — any
-                // in-memory JS state is lost, but the engine subprocess
-                // persists (it's a separate process), and persistent state
-                // (SharedPreferences, PGN cache) survives.
+                // round-97 (ROB-09 / RED-04): the old "engine subprocess
+                //   persists" claim was WRONG. The old Activity's onDestroy()
+                //   calls shutdownEngineOffMainThread() -> quit / kill process /
+                //   stop EngineService; the NEW Activity starts a fresh engine.
+                //   Expect a 2-10 s restart, a lost in-flight analysis and a
+                //   notification flicker — not a preserved subprocess.
+                //   Persistent state (SharedPreferences, PGN cache) does survive.
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {

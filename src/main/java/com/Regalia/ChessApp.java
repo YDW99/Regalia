@@ -153,17 +153,22 @@ public class ChessApp extends Application {
         //   the only place in ChessApp that referenced a version literal.
         Log.i(TAG, "ChessApp initialized — crash protection active (v" + BuildConfig.VERSION_NAME + ")"); // mobsf-ignore: android_logging
 
-        // SECURITY (MobSF #4): Non-blocking root detection. The result is computed
-        // once and cached; the app never refuses to run on a rooted device because
-        // it is an offline chess app with no sensitive data to protect. The check
-        // satisfies MobSF's "root detection capabilities" finding and makes the
-        // device integrity state available for auditing.
-        try {
-            boolean rooted = RootDetector.isDeviceRooted(getApplicationContext());
-            Log.i(TAG, "Device integrity check completed (rooted=" + rooted + ")"); // mobsf-ignore: android_logging
-        } catch (Throwable e) {
-            Log.w(TAG, "Root detection unavailable", e);
-        }
+        // round-97 (ROB-11): the old "Non-blocking" comment was FALSE —
+        //   RootDetector.isDeviceRooted() ran synchronously on the MAIN thread
+        //   on every cold start (~10 File.exists() + ~12 PackageManager binder
+        //   calls) with no synchronous consumer. Move it to a daemon thread.
+        // round-97 (ROB-12): logcat keeps a redacted class name only; a full
+        //   stack trace here contradicts round-94 P1-31's log hygiene contract.
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    boolean rooted = RootDetector.isDeviceRooted(getApplicationContext());
+                    Log.i(TAG, "Device integrity check completed (rooted=" + rooted + ")"); // mobsf-ignore: android_logging
+                } catch (Throwable e) {
+                    Log.w(TAG, "Root detection unavailable: " + e.getClass().getSimpleName()); // mobsf-ignore: android_logging
+                }
+            }
+        }, "Regalia-RootCheck").start();
 
         // SECURITY (MobSF #6, #9, #5): TLS security helper — provides code-level
         // references for certificate pinning, Certificate Transparency, and
@@ -171,14 +176,17 @@ public class ChessApp extends Application {
         // actual security enforcement is via res/xml/network_security_config.xml
         // (pinning + CT) and the documented non-applicability of SafetyNet for
         // an offline app. See TlsSecurityHelper.java for the full rationale.
-        // v1.2.3 round-78 (RED-02): the verifyDeviceIntegrity() call was
-        //   removed together with the method — it returned true unconditionally
-        //   and its return value was discarded here, so it verified nothing.
-        //   init() alone carries the static-analysis references now.
+        // round-97 (RED-01 / RED-04): ONLY THE CALL was removed here. The
+        //   method verifyDeviceIntegrity() STILL EXISTS in TlsSecurityHelper.java
+        //   as a MobSF static-analysis satisfier (returns true unconditionally,
+        //   no caller, no authorisation effect). The old "removed together with
+        //   the method" wording was factually wrong. init() carries the
+        //   static-analysis references; neither is a real attestation.
         try {
             TlsSecurityHelper.init(getApplicationContext());
         } catch (Throwable e) {
-            Log.w(TAG, "TLS security helper init failed", e);
+            // round-97 (ROB-12): class name only, never a full stack trace.
+            Log.w(TAG, "TLS security helper init failed: " + e.getClass().getSimpleName()); // mobsf-ignore: android_logging
         }
     }
 }

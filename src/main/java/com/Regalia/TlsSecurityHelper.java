@@ -68,6 +68,11 @@ package com.Regalia;
  *    the "no dependencies" build) and an attestation API call that has no
  *    server to send the result to.
  *
+ *    round-97 (RED-01): this method is a STATIC-ANALYSIS SATISFIER for
+ *    MobSF only. It has NO callers, returns true unconditionally and its
+ *    value gates nothing. It is NOT device attestation, and the real
+ *    protection is the network_security_config.xml pin-set. ChessApp's
+ *    comment was corrected to say so (round-78 wrongly claimed deletion).
  *    For MobSF satisfaction, this class includes a documented helper method
  *    `verifyDeviceIntegrity()` that returns true on devices without Google
  *    Play Services (which is the correct behavior for an offline app —

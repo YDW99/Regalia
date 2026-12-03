@@ -355,8 +355,16 @@ public class EngineConfigHelper {
             //   while detection runs. A superseded generation is discarded
             //   wholesale (no setoption, no notifyEngineInfo).
             synchronized (_autoConfigLock) {
-                if (!callbacks.isAutoConfigEnabled() || gen != _detectGeneration.get()) {
-                    Log.i(TAG, "Hardware detection discarded (autoConfig OFF or superseded)");
+                // round-97 (A05): the generation check was WRONG. A second
+                //   setAutoConfig(true) bumps the counter but is de-duplicated
+                //   by _detectInFlight, so the ONLY in-flight detection (gen=1)
+                //   is discarded as "superseded" while the switch is ON —
+                //   leaving Threads/Hash at their defaults. The detected
+                //   values depend only on CPU count and maxMemory(), never on
+                //   the generation; isAutoConfigEnabled() under this lock is
+                //   the correct and sufficient guard for ON -> OFF.
+                if (!callbacks.isAutoConfigEnabled()) {
+                    Log.i(TAG, "Hardware detection discarded (autoConfig OFF)");
                     return;
                 }
                 if (callbacks.isEngineReady()) {

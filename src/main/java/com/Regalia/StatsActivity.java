@@ -818,7 +818,14 @@ public class StatsActivity extends Activity {
                         } catch (Throwable ignored) {}
                         // v1.0.2 FIX: JSON-encode displayName for safe JS
                         //   string passing (handles backslash + quote + newline).
-                        final String jsonName;
+                        // round-97 (B03, CRITICAL): `final` made this a Java
+                        //   definite-assignment error — an uninitialised final
+                        //   local is assigned in BOTH the try and the catch, and
+                        //   the compiler cannot prove they are mutually
+                        //   exclusive. It is not captured by an inner callback
+                        //   (the worker only builds an evalJs string), so the
+                        //   modifier buys nothing and blocks the whole build.
+                        String jsonName;
                         try {
                             jsonName = new org.json.JSONObject().put("name", displayName).toString();
                         } catch (Throwable je) {

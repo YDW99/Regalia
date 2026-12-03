@@ -3282,7 +3282,8 @@ function _requestStockfishMove(){
 if(useBookMoves){
 try{
 const bookMove=queryECOBookMove(gameState);
-if(bookMove){
+// round-97 (BUG-01): an invalid book move must NOT short-circuit the engine.
+if(bookMove&&_bookMoveIsLegal(gameState,bookMove)){
   // v1.0.4 Rev32 FIX (CRITICAL): "Engine sometimes unresponsive" bug.
   // When the ECO book provides a move, the engine is NOT called, so onBestMove
   // never fires. The doAIMove() caller increments _aiRetryCount on EVERY call
@@ -3680,7 +3681,42 @@ function buildEcoHashMap() {
     }
 }
 
+// round-97 (BUG-01): an imported FEN / PGN / Chess960 board can have an
+//   EMPTY moveHistory while being nowhere near the standard array. The ECO
+//   index is keyed only by move-history coordinates, so such a board matched
+//   the first book line (e2e4). executeMove() (round-84 guard) then rejected
+//   it, but _requestStockfishMove() had already `return`ed — leaving the AI
+//   stuck with no engine dispatch. Guard the empty-history case by the
+//   canonical starting layout; no piece-type string dependency.
+function _isStandardStartBoard(s){
+  const b=s&&s.board;
+  if(!b||b.length!==8)return false;
+  for(const row of b)if(!row||row.length!==8)return false;
+  for(let c=0;c<8;c++){
+    if(!b[0][c]||b[0][c].color!=='black')return false;
+    if(!b[1][c]||b[1][c].color!=='black')return false;
+    if(!b[6][c]||b[6][c].color!=='white')return false;
+    if(!b[7][c]||b[7][c].color!=='white')return false;
+  }
+  for(let r=2;r<=5;r++)for(let c=0;c<8;c++)if(b[r][c])return false;
+  return s.currentTurn==='white';
+}
+// round-97 (BUG-01): final safety net at the CALL site. If a book move is
+//   somehow invalid for the live board, FALL THROUGH to the engine instead of
+//   returning after a rejected executeMove() (the AI-stuck symptom).
+function _bookMoveIsLegal(s,mv){
+  try{
+    if(!s||!mv||!mv.from||!mv.to)return false;
+    const p=s.board[mv.from.row][mv.from.col];
+    if(!p||p.color!==s.currentTurn)return false;
+    const lm=legalMoves(s,{row:mv.from.row,col:mv.from.col});
+    return lm.some(m=>m.row===mv.to.row&&m.col===mv.to.col&&(m.promotion||null)===(mv.promotion||null));
+  }catch(e){return false;}
+}
 function queryECOBookMove(s) {
+  if(!s||!s.board)return null;
+  const _hist0=s.moveHistory||[];
+  if(_hist0.length===0&&!_isStandardStartBoard(s))return null;
   _ensureEcoParsed();
   const hist = s.moveHistory || [];
   if (hist.length >= 10) return null;
@@ -3730,7 +3766,10 @@ function queryECOBookMove(s) {
       const from = { row: mv[stepOffset], col: mv[stepOffset+1] };
       const to = { row: mv[stepOffset+2], col: mv[stepOffset+3] };
       const piece = s.board[from.row][from.col];
-      if (piece) candidates.push({ from, to, piece, depth: mv.length / 4 });
+      // round-97 (BUG-01): never return a move the CURRENT side cannot play.
+      if(!piece||piece.color!==s.currentTurn)continue;
+      if(!_bookMoveIsLegal(s,{from,to}))continue;
+      candidates.push({ from, to, piece, depth: mv.length / 4 });
     }
   }
   if (!candidates.length) return null;

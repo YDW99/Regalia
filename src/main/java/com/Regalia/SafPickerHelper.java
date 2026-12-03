@@ -267,8 +267,12 @@ public class SafPickerHelper {
     /** 处理 SAF 导出结果 — 写入内容到用户选择的 URI */
     public void handleExportResult(Intent data, int requestCode) {
         // v1.2.4 round-87 (T-20): take the content bound to THIS request code.
-        // The legacy single slot is the fallback for the callers that do not
-        // carry a request code.
+        // round-97 (RED-05 / BUG-04): the legacy single slot below is a DEAD
+        //   fallback. It lives on this SafPickerHelper INSTANCE, so an Activity
+        //   recreate that empties _pendingExportByCode also creates a fresh
+        //   instance with a null single slot — it can never rescue the result.
+        //   Kept only for the request-code-less callers; the missing-pending
+        //   path now emits an explicit failure receipt instead of relying on it.
         PendingExport pending = _pendingExportByCode.remove(requestCode);
         String content;
         String exportType;
@@ -282,7 +286,18 @@ public class SafPickerHelper {
         _pendingExportContent = null;
         _pendingExportType = "settings"; // 重置为默认
         if (data == null || data.getData() == null || content == null) {
+            // round-97 (BUG-04): DocumentsUI may already have created a 0-byte
+            //   document. A silent `return` left the JS "Exporting..." dialog
+            //   hanging with no receipt at all. Always report a failure back
+            //   on the matching channel so the web layer can close the dialog
+            //   and offer a retry / clipboard fallback.
             Log.w(TAG, "handleExportResult: invalid data or no pending content");
+            final String failedType = (exportType != null) ? exportType : "settings";
+            if ("pgn".equals(failedType)) {
+                callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(false,'');");
+            } else {
+                callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(false,'');");
+            }
             return;
         }
         // v1.2.4 round-96 (ROB-02 / Kimi K3.1 Pro): openOutputStream,

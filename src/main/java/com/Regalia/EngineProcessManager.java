@@ -124,10 +124,16 @@ public class EngineProcessManager {
                     Thread.currentThread().interrupt();
                 } catch (Exception e2) {
                     // v1.2.3 round-44 (C3, evaluated — fallback KEPT): the array
-                    //   form above is already a shell-free invocation, and this
-                    //   sh -c fallback has no injection surface (the path comes
-                    //   from getAbsolutePath() of an engine file inside the
-                    //   app-private directory). It DOES have genuine rescue
+                    //   form above is already a shell-free invocation.
+                    //   round-97 (ROB-10 / RED-04): the old "no injection
+                    //   surface" claim holds ONLY for today's CONSTANT engine
+                    //   path inside the app-private directory. The path is
+                    //   concatenated into a shell string WITHOUT quoting, so a
+                    //   future user-supplied name or a space/$/backtick would
+                    //   be interpreted by `sh -c`. Currently NOT exploitable;
+                    //   quote the path with the same '+'/'\'' scheme as the
+                    //   ProcessBuilder branch, or delete this fallback, before
+                    //   any path becomes dynamic. It DOES have genuine rescue
                     //   value: on ROMs where /system/bin/chmod is not symlinked
                     //   (toybox applet only reachable via the shell's PATH or
                     //   builtin), the absolute-path exec throws while the

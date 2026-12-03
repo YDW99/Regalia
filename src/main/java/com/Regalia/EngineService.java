@@ -175,6 +175,14 @@ public class EngineService extends Service {
                 startForeground(NOTIFICATION_ID, notification);
             }
         } catch (Throwable e) {
+            // round-97 (ROB-03): a failed startForeground() still consumed the
+            //   startForegroundService() call that created this service. The
+            //   old catch only called stopSelf(): no retry obligation, no
+            //   deferred notice, and the keep-alive silently disappeared.
+            //   Register the SAME obligation that start()'s catch sets so
+            //   MainActivity.onResume() -> retryStartIfPending() re-arms it.
+            startPending = true;
+            startDeferredNotified = true;
             Log.e(TAG, "startForeground failed in onCreate — stopping service", e);
             try { stopSelf(); } catch (Throwable ignored) {}
             return;
@@ -492,6 +500,11 @@ public class EngineService extends Service {
             //   so a concurrent start() does not short-circuit on stale
             //   isRunning (which onDestroy clears only asynchronously).
             serviceStopping = true;
+            // round-97 (ROB-03): an explicit stop must also drop any stale
+            //   retry obligation, otherwise a newer engine's onResume could
+            //   revive a foreground service the user just stopped.
+            startPending = false;
+            startDeferredNotified = false;
             try {
                 Intent intent = new Intent(context, EngineService.class);
                 context.stopService(intent);

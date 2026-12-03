@@ -745,6 +745,18 @@ public class MainActivity extends Activity {
         // v1.2.4 round-85 (SonarCloud S3776, PR #64): the guarded teardown and
         //   the fallback layout build live in their own helpers now.
         destroyWebViewForFallback();
+        // round-97 (ROB-06): the fallback screen has NO WebView left, but the
+        //   old code never stopped the sensor-fusion stabiliser. onResume()
+        //   then re-registered it (~50 Hz) against a dead render path.
+        //   Use the same lock onResume/onPause use so there is no start race.
+        synchronized (_stabilizationLock) {
+            if (stabilizationHelper != null) {
+                try { stabilizationHelper.stop(); }
+                catch (Exception se) { Log.w(TAG, "fallback: stabiliser stop failed", se); }
+                stabilizationHelper = null;
+            }
+            stabilizationEnabled = false;
+        }
         try {
             setContentView(buildFallbackLayout(message));
             // v1.2.3 round-31 (PR52 CodeRabbit stability): mark fallback mode

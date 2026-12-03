@@ -13,14 +13,17 @@
 | `EngineService.java:212-216` | `onStartCommand()` 无条件 `return START_STICKY` |
 | `EngineService.java:159-208` | `onCreate()` 构建通知 → 前台化 → 取 **30 分钟** wake lock |
 | `EngineService.java:280-284` | `buildNotification()` 在 `lastStatusInfo` 为空时直接写「引擎分析运行中」 |
-| `EngineService.retryStartIfPending()`（round95 新增） | `MainActivity.onResume()` 主动重试挂起的分析请求 |
+| `EngineService.retryStartIfPending(Context)`（round95 新增） | `MainActivity.onResume()` 只传 `getApplicationContext()`，重试的是**前台服务启动**，不携带任何分析参数（round97 B02 更正；原表述「主动重试挂起的分析请求」不成立） |
 
 两条恢复路径是不同的：
 
 - **STICKY 路径**：进程被系统回收后，Android 用 `intent == null` 重建服务；
   此时没有原始请求参数，服务只能靠自己持久化的状态恢复。
-- **retry 路径**：Activity 回到前台时，由 Activity 拿着明确的请求参数主动调用
-  `retryStartIfPending()`。
+- **retry 路径**：Activity 回到前台时调用 `retryStartIfPending(Context)`。
+  round97 B02 更正：该方法只检查一个**进程级静态 volatile** `startPending`，
+  为 false 就直接返回；为 true 时只重新 `startForegroundService()`，
+  **不携带任何原始分析参数**，也不重建批量分析进度。进程被杀后该标志丢失，
+  所以「批量分析能靠此路径续上」**尚未建立**，只有前台服务保活被重试。
 
 所以「改 `NOT_STICKY` 会破坏 round95 的 retry」这个担心**不成立**：两者不共享
 触发入口。真正会改变的是「**用户没有重新打开 Activity、但系统把进程杀掉后**

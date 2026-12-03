@@ -187,7 +187,11 @@ def main():
         fd, tmp_out = tempfile.mkstemp(
             prefix=os.path.basename(OUT) + ".", suffix=".tmp",
             dir=os.path.dirname(OUT))
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        # round-97 (BUG-06): newline=None enables universal-newline
+        #   TRANSLATION ON WRITE on Windows (\n -> \r\n), producing a
+        #   different chess.html byte sequence and breaking BUNDLE_SHA256 /
+        #   source-archive / APK checks. Pin LF explicitly.
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
             f.write(result)
             f.flush()
             os.fsync(f.fileno())

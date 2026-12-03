@@ -1,11 +1,11 @@
-> **交付轮次**：本树已合入 round-87 + round-88 + round-89 合并补丁；见 `PATCH-NOTES.md` 顶部与 `verifier/runs/round88-89-delivery-report.md`。
+> **交付轮次**：本树合入 **round-97**（Kimi 合规选项 A、Critical 编译修复、bundle 全链重建、所有 README.md 内容修正）；当前状态见 `PATCH-NOTES.md` 顶部，历史轮次记录保留在下方（append-only）。
 
 # Regalia ♔
 
 <!-- AI-GEN: AI assisted
      This document was AI-assisted and has been reviewed for AGPL v3 compliance. -->
 
-A standalone, open-source chess app for Android — play offline against Stockfish 19, analyze your games, and explore openings. No account, no tracking; offline-first — the only network access is the optional Lichess tablebase probe (certificate-pinned, on explicit user request; auto-disabled when offline). Now with **Chess960 (Fischer Random Chess)** support (v1.0.4).
+A standalone, open-source chess app for Android — play offline against Stockfish 19, analyze your games, and explore openings. No account, no tracking; offline-first — the only network access is the optional Lichess tablebase probe (certificate-pinned, on explicit user request; auto-disabled when offline). Now with **Chess960 (Fischer Random Chess)** support (v1.0.4). The optional tablebase lookup is **manual only** (never an automatic AI-move probe): ≤7 pieces, a cache hit issues no request, and repeated failures arm a 60 s offline flag. Certificate pinning via `network_security_config.xml` applies on **API 24+ only**; API 23 falls back to the system trust store.
 
 "Regalia" is used solely as a project name for this open-source chess app. No trademark rights are claimed. Anyone is free to fork and rename their own version.
 
@@ -14,6 +14,8 @@ A standalone, open-source chess app for Android — play offline against Stockfi
 <p align="center">
   <img src="assets/screenshot.jpg" alt="Regalia gameplay screenshot" width="280">
 </p>
+
+> `assets/screenshot.png` is a **byte-identical copy** of `assets/screenshot.jpg` kept as a compatibility filename; despite the `.png` extension its bytes are JPEG. `assets/README.license` documents this. `.github/assets/` holds the same screenshot for `.github/README.md`.
 
 Portrait mode — evaluation bar, move history, AI opponent display with ponder info, and Control heatmap. See the user manual (`Manual/Regalia-v1.2.4-manual-{zh,en}.html`) for wireframe diagrams of every screen.
 
@@ -34,7 +36,7 @@ Portrait mode — evaluation bar, move history, AI opponent display with ponder 
 - **Review Mode** — full game replay with evaluation trend chart, move-by-move analysis, move classification (brilliant/good/blunder), and engine evaluation cache
 - **MultiPV Analysis** — 1–8 lines of analysis simultaneously
 - **ECO Opening Classification** — 500+ standard openings with search, category filtering, and book move recommendations
-- **Syzygy Endgame Tablebases** — 7-piece endgame lookup via Lichess Tablebase API (requires network; auto-disables when offline)
+- **Syzygy Endgame Tablebases** — 7-piece endgame lookup via the Lichess Tablebase API, **user-triggered only** (requires network; auto-disables after repeated failures and recovers after 60 s; cached positions make no request). Certificate pinning is enforced on **API 24+**; API 23 uses the system trust store only.
 - **Position Setup** — custom board editing with FEN copy/import
 - **Ponder Mode** — engine thinks on opponent's time for stronger play
 - **WDL Display** — Win/Draw/Loss probability shown alongside evaluation
@@ -90,6 +92,8 @@ Bilingual, self-contained HTML manuals (open in any browser):
 - Android SDK with API 35 (Android 15), Build-Tools 34.0.0, NDK 27.2.12479018, CMake 3.31.6
 - Gradle 8.11.1 (wrapper included)
 - Stockfish 19 engine binary for arm64-v8a (universal build)
+
+> **Debug builds**: `build.gradle` pins an explicit `../debug.keystore` outside the repository and `.gitignore` ignores `*.keystore`. A clean clone therefore fails `ValidateSigningTask` on `assembleDebug` until you either place that development keystore, remove the explicit debug signingConfig so AGP uses `~/.android/debug.keystore`, or commit a clearly labelled development keystore. CI skips `packageDebug`, so this is only visible locally.
 
 ### Build Steps
 
@@ -172,7 +176,7 @@ Regalia/
 │   │   └── README.license      # Per-file license classification for this directory
 │   ├── res/
 │   │   ├── values/strings.xml  # License header only — app_name is injected by build.gradle resValue (round-44 F4)
-│   │   ├── xml/network_security_config.xml  # TLS + certificate pinning for tablebase API
+│   │   ├── xml/network_security_config.xml  # TLS + certificate pinning for tablebase API (API 24+; API 23 system trust store only)
 │   │   ├── mipmap-{m,h,xh,xxh,xxxh}dpi/     # Launcher icons (ic_launcher, ic_launcher_round, ic_launcher_foreground)
 │   │   └── README.license      # Per-file license classification for this directory
 │   ├── AndroidManifest.xml
@@ -3907,7 +3911,7 @@ Replaced `width:fit-content` (ignored in WebView flex containers) with `display:
 
 ### v1.0.8 Phase 46 (final review: sound-haptic decoupling + importPGNAsync success fix + redundancy cleanup, 2026.7.1)
 
-- Sound effects use independent `if` statements (Web Audio API allows overlap); haptics use mutually-exclusive `if/else if` chain (Android vibrator cancels). 
+- Sound effects use independent `if` statements (Web Audio API allows overlap); haptics use mutually-exclusive `if/else if` chain (Android vibrator cancels).
 - `importPGNAsync` success detection fixed: compare `gameState` reference (not `moveRecords.length`, since `importPGN` clears+repopulates).
 - `_exitSetupImpl` redundancy: removed castling-rights re-validation (already done by `exitSetup()`).
 

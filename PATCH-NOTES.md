@@ -1,5 +1,66 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-97（2026-12-03）
+
+依据 4 份 PR#68 审查邮件 +《Regalia-upload 分支代码审查报告—2026-12-03 复审》
+（固定提交 `693fcd6…`）+《Kimi K3.1 Pro：复查》+《此后上传 upload.zip 需要注意
+些什么？》+《Regalia-round97-任务规划 v2》实施。**Kimi 合规方向由用户拍板选 A**。
+
+- **W1 Kimi 选项 A（合规更正，最高优先）**：保留 v2 升级与 `base_url` 能力；
+  删除 `the removed User-Agent shim step` step、`NODE_OPTIONS` 与
+  `the forged official-client UA` 字面量，清理 4 份文档里的「防御性 UA shim」表述；默认凭据
+  改为开放平台按量付费 key（`MOONSHOT_API_KEY` / `https://api.moonshot.cn/v1`），
+  模型由 `MOONSHOT_MODEL_ID` 仓库变量覆盖、兜底 `kimi-k2-0905`。理由：官方
+  《Kimi Code 社区倡议》禁止伪造 UA（可「暂停访问」/ `Access terminated`），
+  且订阅仅限个人交互式使用 —— CI 自动审查即使删掉 shim 也可能越界。
+  round95「选项 C」在合规层面本来就是对的。
+- **FUNC-01 闭环**：`kimi-review.yml` 的 `pull_request.branches` 从 `[main]`
+  改为 `[main, upload]`。round96 排除 upload 的唯一理由是「会员共享月度配额」，
+  选项 A 改成按量付费后该理由消失。未创建测试 PR，不声称 check-run 已跑过。
+- **B03 CRITICAL 编译阻断**：`StatsActivity.java` 的 `final String jsonName`
+  在 try/catch 各赋值一次，违反 Java 确定赋值；去掉 `final`，两个分支不变。
+- **BUG-02 / BUG-01 / A06 / A07**：批量分析异常终止时清
+  `_pendingOpenStats` / timer / `_evalLoading` 并给拦截分支加 active 条件；
+  ECO book 加标准开局布局守卫 + 合法性校验（导入 FEN 不再让 AI 卡住）；
+  MultiPV index 1 双发 `onEngineProgress` 恢复看门狗 proof-of-life；
+  setup 阶段放弃评估时按 `!_evalDeepBatchActive` 恢复 gameplay 选项
+  （round96 R96-X1 使 `engineStop()` 的恢复分支不可达，见 R97-X1）。
+- **A05 / A08 / A09 / A02–A04 / B02**：EngineConfigHelper 移除错误的代次
+  丢弃；v11/v13 NSC 先验原始 XML、缺失即失败；App 部署文档补
+  `onReviewRequest:false`、默认分支 `.kimi-review.yml`、显式加载 `.env`；
+  ROB-01 设计评审更正 `retryStartIfPending()` 只重试前台服务启动。
+- **三份复审报告误报剔除（不包装成「已修复」）**：BUG-03（round91 已传
+  `requireEngine=false`）、BUG-05（UI 拒绝非法字符 + rename 拒绝覆盖）、
+  ROB-07（round94 已用 `AtomicFileStore.writeUtf8`）。另更正 BUG-01 的影响
+  描述：round84 的 `executeMove` 护栏已阻止非法着法入库，真实症状是 AI 卡住。
+- **R97-X2 门禁范围登记**：`.github/README.md` 与 `.github/assets/` 加入
+  v11/v13 白名单（仅范围登记，check() 27/38 不变）。`.github/` 仍被上传通道
+  结构性跳过，必须直推。
+- **bundle 全链（R97-X7）**：`chess.src/` 改动 → `build-chess.py` 两次重建
+  逐字节一致 → `chess.html` 1584899 B / 25775 LF / SHA-256 `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0`
+  → v11/v13 `BUNDLE_SHA256` + 7 份 `README.license` + `LICENSES/README.md`
+  同批更新，旧 pin `7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2` 留作历史。
+- **所有 README.md 内容修正**：根 `README.md`（交付轮次、Privacy/表库
+  「仅手动查询 / ≤7 子 / 缓存命中不发请求 / 证书固定仅 API 24+」、
+  项目树 `.github/` 与 workflow 数、debug keystore 首屏说明、`screenshot.png`
+  为 JPEG 内容兼容副本、清理第 3910 行行尾空格）；`.github/README.md`
+  （从根同源派生，根相对链接加 `../`，截图保持 `assets/`，无行尾空格）；
+  `LICENSES/README.md`、`verifier/README.md`、7 份 `README.license`
+  均 append-only 追加 round97 条目，历史正文与历史 pin 不改写。
+  387 条重复历史长行**不机械去重**（无权威历史源，另立独立轮）。
+- **未闭环 / 明确延期**：SonarCloud 实时 OPEN 列表（页面仍为 Loading 骨架，
+  不臆造条数）、ROB-01 `START_STICKY` 默认值（只评审不改）、VER-02 的
+  「双函数字节相等」结构约束、Android Java 编译与真机生命周期（本环境无
+  Android SDK / Gradle 缓存）、Windows CRLF 实测、PERF-01/02 设备 profiling。
+- **实施边界（如实标注）**：BUG-04 只落地「pending 缺失 / getData()==null 时发
+  失败回执」，未做进程级 pending holder；ROB-02（StatsActivity BACK 回执代次）
+  未实施 —— 纯 Java 推断会把迟到回执误归属给第二次按键，严谨修法需 stats.html
+  侧传代次；ROB-05（SAF 临时文件流式复制）未实施，需云盘 provider 真机验证；
+  SIM-04 只补双层校验的注释，未改 `sanitizeName` 行为；PERF-01/02 仅列为测量项，
+  本轮未做设备 profiling。以上均转后续轮，不包装成「已修复」。
+- **本轮无远端写操作**；包内成员按仓库相对路径组织，解压即可覆盖。
+
+
 ## v1.2.4 round-96（2026-12-02）
 
 依据《Kimi K3.1 Pro：Regalia-upload 分支代码审查报告》（固定提交 `a381262`，

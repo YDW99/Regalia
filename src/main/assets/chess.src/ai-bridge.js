@@ -1682,7 +1682,9 @@ function openStatsPage(){
       // Guard against double-trigger: if a batch is already running for this
       // purpose, just show a toast and return.
       if(typeof window!=='undefined'){
-        if(window._pendingOpenStats){
+        if(window._pendingOpenStats&&(typeof _reviewAnalyzeAllActive==='undefined'||_reviewAnalyzeAllActive)){
+          // round-97 (BUG-02): only gate while a batch is ACTUALLY running.
+          //   A stale flag left behind by a terminated batch must not block 📊.
           // Already pending — user clicked 📊 again while batch is running.
           // Show progress toast and bail out (don't open stats yet).
           try{
@@ -5421,6 +5423,16 @@ function _terminateBatchAfterRepeatedFailures(reason){
   try{if(typeof _endEvalDeepBatchIfActive==='function')_endEvalDeepBatchIfActive();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   _endBatchWriteMode();
   try{if(typeof _updateReviewAnalyzeBtn==='function')_updateReviewAnalyzeBtn();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  // round-97 (BUG-02): the termination path reset the batch flags but left
+  //   window._pendingOpenStats / its safety timer / _evalLoading intact.
+  //   openStatsPage() then kept answering "analyzing (k/N)" for up to 10 min
+  //   AFTER the batch was already dead. Release all three here.
+  if(typeof window!=='undefined'){
+    window._pendingOpenStats=false;
+    if(window._pendingOpenStatsTimer){clearTimeout(window._pendingOpenStatsTimer);window._pendingOpenStatsTimer=null;}
+  }
+  _evalLoading=false;
+  try{if(typeof _updateAllEvalDisplays==='function')_updateAllEvalDisplays();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   // v1.2.3 round-57c: clearer termination toast — progress is kept and a tap
   //   on Analyze All resumes from the breakpoint (bare 'engine_unavailable'
   //   left users thinking everything was lost).

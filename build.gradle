@@ -207,6 +207,13 @@ android {
 
     signingConfigs {
         debug {
+            // round-97 (ROB-13 / RED-04 / FUNC-03): this EXPLICIT path is a
+            //   repository-external file (../debug.keystore) and .gitignore
+            //   ignores *.keystore. A clean clone running `assembleDebug`
+            //   therefore fails ValidateSigningTask. The README Quick Start
+            //   now states this; CI skips packageDebug so it is never exposed.
+            //   Options: remove this block and let AGP use ~/.android/debug.keystore,
+            //   or commit a clearly labelled development keystore.
             storeFile file('../debug.keystore')
             storePassword 'android'
             keyAlias 'androiddebugkey'

@@ -155,6 +155,17 @@ public class PgnCacheManager {
      * 净化缓存名称：剥离路径分隔符、控制字符，限制长度。
      * @return 净化后的名称，或 null（输入无效）
      */
+    /**
+     * round-97 (SIM-04): this is the DEFENCE-IN-DEPTH layer only. ui.js
+     *   _pgnCacheSaveCurrent() already REJECTS `/ \ : * ? " < > |`, control
+     *   characters and names longer than 60 before calling the bridge, so the
+     *   "a/b vs ab" silent-collision scenario reported as BUG-05 is NOT
+     *   reachable from the UI (see the round-97 triage). Do not replace this
+     *   stripping semantics casually: get/delete/rename/setTags pass names
+     *   that may have been written by older builds. A future
+     *   validateName() + normalizeName() unification must keep BOTH layers
+     *   in sync and migrate existing cache entries, not just change one side.
+     */
     public String sanitizeName(String name) {
         if (name == null) return null;
         String s = name.trim();

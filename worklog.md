@@ -1158,7 +1158,7 @@ v1.2.4 round-94 (2026-12-02) — 代码审查报告 v3 结项（37 条保留项�
   autoConfig 手动/自动分键、BACK ack 代际。R94-P2：读取线程快照、
   7 处 FEN 消毒、FGS 后台提示、传感器守卫、UI 线程编组、私有崩溃日志、
   MultiPV index 1 实时通道。R94-P3：正则、NSC 注释纠错、6 个安全
-  workflow 补 upload、独立行为门禁 23/23。新增 25 个 zh/en 成对键与
+  workflow 补 upload、静态契约检查 23/23（round97 A10 更正：该组为静态文本/结构匹配，非运行时行为验证）。新增 25 个 zh/en 成对键与
   统一双语弹窗框架（BACK=消极选择）。chess.html: 25,637 LF /
   1,576,201 B / SHA-256 250d21cb2ff0149747eddb7d5555b0670a3679dd150f711bf7f1fd01776af433；v11/v13 BUNDLE_SHA256 +
   7 台账同批次同步（round-93 pin 4686d017c6d5c2e6b0c365f1772ae9a59a8c3fc58a3681d70c4a4307913b9766 保留为历史）。
@@ -1197,3 +1197,38 @@ round-96 (2026-12-02) — 按 Kimi K3.1 Pro 全仓审查 (a381262) + round96 规
   6 个 workflow PR 目标补 upload，sonarcloud 加 lcov 路径与显式 warning；
   RED-01/02 纯注释清理。chess.html 25725 LF / 1581974 B / 7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2，双 pin 与 7 台账
   同批次同步。未做：SonarCloud 实时列表、APK 重签、真机验证、远端写操作。
+
+
+---
+
+## round-97（2026-12-03）工作日志
+
+- Kimi 合规方向**用户拍板选 A**：无条件删除 UA shim / `NODE_OPTIONS` /
+  `the forged official-client UA`，默认凭据切回开放平台按量付费 key；保留 v2 的 `base_url`
+  能力；`kimi-review.yml` 加 `upload` PR 分支闭环 FUNC-01。
+- 上游官方《Kimi Code 社区倡议》两条硬约束：禁止伪造 UA（可暂停访问），
+  订阅仅限个人交互式使用（脚本批量执行越界）。因此「删 shim」不够，会员
+  key 跑 CI 本身即需撤回；round95 选项 C 在合规层面本来正确。
+- 4 份邮件 20 条 + 2026-12-03 复审报告 34 条逐条核验；剔除 4 条误报
+  （BUG-03 / BUG-05 / ROB-07 / RED-02 降级）与 2 条 CodeQL 误报；更正
+  BUG-01 影响描述（round84 `executeMove` 护栏已存在，真实症状是 AI 卡住）。
+- Critical `final String jsonName` 去 `final`；BUG-02 终止清理；BUG-01
+  ECO book 标准布局守卫；A06 MultiPV index 1 双发；A07 setup 选项恢复；
+  A05 代次；ROB-01 heartbeat 单次异常不再让看门狗永久失效；ROB-03/06/11/12
+  落地；RED-01/04/05 注释与事实对齐；BUG-06 固定 LF。
+  **ROB-02（StatsActivity BACK 回执代次）未实施**：严谨修法需 stats.html 侧
+  在回执时携带按键代次（纯 Java 侧代次推断会把迟到回执误归属给第二次按键），
+  属跨文件改动且需真机验证，转后续轮；本轮不写半吊子实现。**BUG-04 只落地
+  「失败回执」**，进程级 pending holder + onSaveInstanceState 同样需真机验证，
+  转后续轮。ROB-05（SAF 临时文件中转）、PERF-01/02 设备 profiling 亦未执行。
+- `.github/README.md` 创建后 GitHub 识别已正确（用户确认）；本轮保留整份
+  4,282 行副本，按「根 README 为唯一权威源、副本为路径适配派生」修正内容，
+  并完成 R97-X2 门禁范围登记（否则直推 OUT_OF_SCOPE、放进 upload.zip 白传）。
+- `chess.html` 重建两次逐字节一致：1584899 B / 25775 LF / `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0`；双 pin 与
+  7 台账同批。上传通道纪律：`.github/`、`verifier/v11|v13/`、`gradlew`
+  绝不进 `upload.zip`；根目录只放一份包。
+- 本地验证：`node --check` 10 个 chess.src 模块全通过；`py_compile` 3 个
+  Python 全通过；YAML 可解析；两次重建一致；花括号差值与基线一致。
+  **未执行**：Android Java 编译（无 SDK）、真机/模拟器、Windows 构建、
+  SonarCloud 实时列表、性能 profiling。这些不包装成通过。
+- 本轮只生成本地补丁包与 `upload.zip`，未提交、未推送、未修改远端状态。

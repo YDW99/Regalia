@@ -1040,7 +1040,21 @@ public class StockfishNative {
                 // Without this, deep eval used gameplay Contempt=24 (biased)
                 // and the user's MultiPV (possibly >1, reducing depth).
                 applyEvalModeOptions();
-                if (stopArrivedDuringSetup(enqSeq, "engineGoDepth")) return;
+                if (stopArrivedDuringSetup(enqSeq, "engineGoDepth")) {
+                    // round-97 (A07 / R97-X1): eval-mode options (Contempt=0,
+                    //   MultiPV=1, UCI_AnalyseMode=true) were applied above.
+                    //   handleBestMove() never runs on this path, and
+                    //   engineStop()'s restore is gated by
+                    //   _goIssuedForCurrentState — which round-96 R96-X1 now
+                    //   keeps FALSE throughout setup. Without this call those
+                    //   options leak into the NEXT gameplay search. The batch
+                    //   guard matches handleBestMove()/engineStop().
+                    if (!_evalDeepBatchActive) {
+                        try { restoreGameplayOptions(); }
+                        catch (Exception ro) { Log.w(TAG, "setup abandon: restoreGameplayOptions failed", ro); }
+                    }
+                    return;
+                }
                 sendPositionFen(fen);
                 sendUciCommand("go depth " + safeDepth);
             }
@@ -1440,7 +1454,21 @@ public class StockfishNative {
                 // After the eval, the next gameplay search will re-set MultiPV/Contempt
                 // via setGameDifficulty() / applySettings() as needed.
                 applyEvalModeOptions();
-                if (stopArrivedDuringSetup(enqSeq, "engineEval")) return;
+                if (stopArrivedDuringSetup(enqSeq, "engineEval")) {
+                    // round-97 (A07 / R97-X1): eval-mode options (Contempt=0,
+                    //   MultiPV=1, UCI_AnalyseMode=true) were applied above.
+                    //   handleBestMove() never runs on this path, and
+                    //   engineStop()'s restore is gated by
+                    //   _goIssuedForCurrentState — which round-96 R96-X1 now
+                    //   keeps FALSE throughout setup. Without this call those
+                    //   options leak into the NEXT gameplay search. The batch
+                    //   guard matches handleBestMove()/engineStop().
+                    if (!_evalDeepBatchActive) {
+                        try { restoreGameplayOptions(); }
+                        catch (Exception ro) { Log.w(TAG, "setup abandon: restoreGameplayOptions failed", ro); }
+                    }
+                    return;
+                }
                 sendPositionFen(fen);
                 sendUciCommand("go depth 15");
             }
@@ -1480,7 +1508,21 @@ public class StockfishNative {
                     // Contempt=0, MultiPV=1, UCI_ShowWDL=true for objective deep eval.
                     applyEvalModeOptions();
                 }
-                if (stopArrivedDuringSetup(enqSeq, "engineEvalDeep")) return;
+                if (stopArrivedDuringSetup(enqSeq, "engineEvalDeep")) {
+                    // round-97 (A07 / R97-X1): eval-mode options (Contempt=0,
+                    //   MultiPV=1, UCI_AnalyseMode=true) were applied above.
+                    //   handleBestMove() never runs on this path, and
+                    //   engineStop()'s restore is gated by
+                    //   _goIssuedForCurrentState — which round-96 R96-X1 now
+                    //   keeps FALSE throughout setup. Without this call those
+                    //   options leak into the NEXT gameplay search. The batch
+                    //   guard matches handleBestMove()/engineStop().
+                    if (!_evalDeepBatchActive) {
+                        try { restoreGameplayOptions(); }
+                        catch (Exception ro) { Log.w(TAG, "setup abandon: restoreGameplayOptions failed", ro); }
+                    }
+                    return;
+                }
                 sendPositionFen(fen);
                 sendUciCommand("go depth 22");
                 // v1.2.3 round-51 (BG-2): re-arm the EngineService partial wake lock
@@ -3030,7 +3072,14 @@ public class StockfishNative {
                         } catch (Throwable e) {
                             Log.w(TAG, "Error sending MultiPV progress", e);
                         }
-                    } else {
+                    }
+                    // round-97 (A06): index 1 must ALSO travel on the LIVE
+                    //   onEngineProgress channel. With engineMultiPV>1 the old
+                    //   `else` was unreachable for EVERY info line, so the
+                    //   batch watchdog lost its proof-of-life and killed a
+                    //   healthy >60 s analyze-all search. index>=2 still only
+                    //   emits onMultiPVProgress; single-PV behaviour is intact.
+                    if (engineMultiPV <= 1 || multiPVIndex == 1) {
                         // v1.0.4 Rev33: added seldepth as 9th param to onEngineProgress.
                         postJsCallback("onEngineProgress(" + depth + ", "
                                 + (nodes != null ? nodes : "null") + ", "
@@ -3091,7 +3140,14 @@ public class StockfishNative {
                         } catch (Throwable e) {
                             Log.w(TAG, "Error sending MultiPV progress", e);
                         }
-                    } else {
+                    }
+                    // round-97 (A06): index 1 must ALSO travel on the LIVE
+                    //   onEngineProgress channel. With engineMultiPV>1 the old
+                    //   `else` was unreachable for EVERY info line, so the
+                    //   batch watchdog lost its proof-of-life and killed a
+                    //   healthy >60 s analyze-all search. index>=2 still only
+                    //   emits onMultiPVProgress; single-PV behaviour is intact.
+                    if (engineMultiPV <= 1 || multiPVIndex == 1) {
                         // v1.0.4 Rev33: added seldepth as 9th param to onEngineProgress.
                         postJsCallback("onEngineProgress(" + depth + ", "
                                 + (nodes != null ? nodes : "null") + ", "
@@ -3265,10 +3321,17 @@ public class StockfishNative {
                 // round-95 (C9) / round-96 (R96-X1): mark only AFTER a
                 //   SUCCESSFUL write+flush. round-95 already narrowed it to
                 //   "only when actually written", but the marker was set
-                //   BEFORE write(). An IOException therefore left it true for
-                //   a "go" the engine never received; a subsequent engineStop
-                //   would arm _discardingPonderBestmove for a bestmove that
-                //   can never arrive and swallow the NEXT search's result.
+                //   BEFORE write(), so an IOException left it true.
+                //   round-97 (Kimi K3.1 Pro re-check, NOTE WEAKENED): IOException
+                //   does NOT strictly prove the `go` was never delivered — a
+                //   partial write or a flush failure can happen after some
+                //   bytes reached the pipe. R96-X1 is a source-shape guard for
+                //   the common fail-before-write case, NOT a proof about the
+                //   partial-write interleaving. engineReady=false, runtime
+                //   state cleanup and the existing bestmove guards still
+                //   cover that window; a fault-injection / device test is
+                //   required before claiming otherwise. Tracked as an
+                //   uncovered interleaving, NOT a confirmed new bug.
                 if (command != null && (command.equals("go") || command.startsWith("go "))) {
                     _goIssuedForCurrentState = true;
                 }
@@ -3732,6 +3795,7 @@ public class StockfishNative {
         _heartbeatRunning = true;
         _heartbeatThread = new Thread(new Runnable() {
             public void run() {
+                try {
                 while (_heartbeatRunning && !shutdownRequested) {
                     try {
                         Thread.sleep(HEARTBEAT_INTERVAL_MS);
@@ -3740,6 +3804,9 @@ public class StockfishNative {
                         break;
                     }
                     if (!_heartbeatRunning || shutdownRequested) break;
+                    // round-97 (ROB-01): one unexpected RuntimeException/Error
+                    //   must NOT kill the watchdog for the rest of the process.
+                    try {
 
                     // v1.2.1: Check 0 —— Engine-thread-alive health. SF-Reader /
                     //   SF-Heartbeat 等线程因未捕获异常退出时，ChessApp 的
@@ -3810,6 +3877,19 @@ public class StockfishNative {
                                     "\u5f15\u64ce\u53cd\u590d\u65e0\u54cd\u5e94\uff0c\u8bf7\u5c1d\u8bd5\u624b\u52a8\u91cd\u542f");
                         } // mobsf-ignore: android_logging
                     }
+                    } catch (RuntimeException hbRt) {
+                        // round-97 (ROB-12): class name only, never a full stack
+                        //   trace in logcat (round-94 P1-31 log hygiene).
+                        Log.w(TAG, "heartbeat iteration failed: " + hbRt.getClass().getSimpleName()); // mobsf-ignore: android_logging
+                    } catch (Error hbErr) {
+                        Log.e(TAG, "heartbeat iteration error: " + hbErr.getClass().getSimpleName()); // mobsf-ignore: android_logging
+                    }
+                }
+                } finally {
+                    // round-97 (ROB-01): the old code left _heartbeatRunning
+                    //   true after an uncaught exception, so startHeartbeat()
+                    //   short-circuited forever. Reset on EVERY thread exit.
+                    _heartbeatRunning = false;
                 }
             }
         }, "SF-Heartbeat");
