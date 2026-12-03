@@ -141,7 +141,16 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   T-17/18 comment-only catches, T-19 catch Exception, T-20/21 nested ternaries).
 #   New SHA-256 042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b / 1668520 B / 27090 LF.
 #   Previous round-103 pin 2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889 / 1662396 B / 27003 LF retained above as history.
-BUNDLE_SHA256 = "042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b"
+# v1.2.4 round-105: BUNDLE_SHA256 follows the round-105 rebuilt
+#   chess.html (T-01 tablebase-probe guard after import rollback, T-02
+#   _evalOptionLock ordering batch-begin vs engineStop restore, T-03
+#   _engineOptionSendLock for Threads/Hash sends, T-04 go-marker dispatch/claim
+#   sequence, T-05 license digest suffix, T-06 ledger order wording, T-07 S7741
+#   typeof, T-08 S6582 optional chain, T-09 S4165 redundant isWhite, T-10 S4138
+#   for...of, T-11 S6201 instanceof pattern).
+#   New SHA-256 ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47 / 1670453 B / 27124 LF.
+#   Previous round-104 pin 042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b / 1668520 B / 27090 LF retained above as history.
+BUNDLE_SHA256 = "ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
