@@ -262,10 +262,17 @@ _FALLBACK_IF = re.compile(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{")
 #   `System.exit(0)`, `new Foo()`, `x = 1`, `throw ...` and arbitrary method
 #   calls are all refused. `${missingKeys.join(', ')}` is the one allowed
 #   method call (a pure read of a local list).
+# round-98 B-03 (CodeRabbit): the old second alternative accepted ANY
+#   property chain as "read-only". In Groovy that is false -- `File.text`
+#   performs an implicit file read, so `println "${versionPropsFile.text}"`
+#   was normalised to `__RO_INTERP__` and a real change to the diagnostic
+#   output became invisible to the build-configuration comparison.
+#   Only the interpolation bodies actually used by the verified diagnostic
+#   block are accepted now; everything else makes the block keep its ORIGINAL
+#   text (ok=False), which fails the comparison instead of hiding a change.
 _RO_INTERP = re.compile(
     r"\s*(?:"
-    r"[A-Za-z_]\w*"                                   # computedVersionName
-    r"|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+"             # property chain, NO call
+    r"computedVersionName|computedVersionCode|versionPropsFile|fallbackReason|missingKeys"
     r"|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.join\(\s*'(?:[^'\\]|\\.)*'\s*\)"
     r")\s*"
 )
@@ -1057,6 +1064,10 @@ def main() -> None:
         #   counts stay 27/38 and the fixed-base boundary is unchanged.
         "docs/round96-ROB-01-design-review.md",
         "docs/round96-W5-r67-bench.md",
+        # round-98 (W7 RANGE REGISTRATION): full SonarCloud
+        #   OPEN/CONFIRMED triage ledger. Documentation only; the
+        #   check() counts (27 / 38) are unchanged.
+        "docs/round98-sonarcloud-triage.md",
     }
     # v1.2.3 round-79 (ROB-08 / CodeRabbit PR#60): the heap-dump exclusions
     #   claimed since round-56 actually land in .gitignore this round.
