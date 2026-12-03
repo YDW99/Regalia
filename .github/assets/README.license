@@ -1,3 +1,35 @@
+v1.2.4 round-97 (2026-12-03): location note for this COPY.
+  The authoritative ledger is ../../assets/README.license at the repository
+  root. This copy lives in .github/assets/ so the GitHub-recognised
+  .github/README.md has its screenshot and license ledger alongside it.
+  Path references below are REPOSITORY-ROOT relative (not .github relative).
+  License classification is UNCHANGED; historical entries are append-only.
+
+v1.2.4 round-97 (2026-12-03): compliance correction + source-gate range
+  registration + rebuilt bundle. NO license classification changes.
+  - Kimi Code Review: option A. `kimi-review.yml` drops the `the forged official-client UA`
+    User-Agent shim and `NODE_OPTIONS`, switches to a Moonshot OPEN PLATFORM
+    pay-as-you-go key (`MOONSHOT_API_KEY`, https://api.moonshot.cn/v1) and
+    adds `upload` as a PR target (FUNC-01 closed). Official Kimi Code
+    guidelines forbid UA forgery AND limit subscriptions to personal
+    interactive use, so a membership key must not be the CI default.
+  - `.github/README.md` + `.github/assets/` are registered in v11/v13
+    `allowed_exact` / `allowed_prefixes` (RANGE REGISTRATION only; the 27 / 38
+    check counts are unchanged). `.github/` is still structurally skipped by
+    the upload channel and MUST be pushed directly.
+  - Root `README.md` is the authoritative source; `.github/README.md` is a
+    path-adapted copy (root-relative links gained `../`; the screenshot keeps
+    `assets/screenshot.jpg` because `.github/assets/` holds the copy).
+  - chess.html rebuilt: 25775 LF / 1584899 B / SHA-256 d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0
+  - v11/v13 BUNDLE_SHA256 updated in the SAME atomic batch; previous round-96
+    pin 7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2 retained above as history.
+  - Three findings from the 2026-12-03 re-review report were REJECTED as
+    false positives with source evidence, NOT "fixed": BUG-03 (round-91
+    already passes requireEngine=false), BUG-05 (ui.js rejects illegal
+    characters / rename refuses overwrite), ROB-07 (round-94 already uses
+    AtomicFileStore.writeUtf8).
+  - License classification UNCHANGED; historical entries above are append-only.
+
 v1.2.3 round-78 (2026.11.23): screenshot.png description corrected (RED-01).
   - Version: versionCode=10203, versionName="1.2.3" (unchanged).
   - No asset FILES changed — bytes of screenshot.jpg / screenshot.png are
