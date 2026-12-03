@@ -134,7 +134,16 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   T-32 pawn emoji variation selector).
 #   New SHA-256 2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889 / 1662396 B / 27003 LF.
 #   Previous round-101 pin 106b14051c404e349b848377101885177b11ba98c93efe7ee4690e79f811a48a / 1627184 B / 26451 LF retained above as history.
-BUNDLE_SHA256 = "2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889"
+# v1.2.4 round-104: BUNDLE_SHA256 follows the round-104 rebuilt
+#   chess.html (T-04 rollback AI re-dispatch, T-02 token/cache flush order,
+#   T-03 ack watchdog on all-failed dispatch, T-05 eval-cache restore gating,
+#   T-06 BACK z-order incl. the export/partial-eval/setup dialogs, T-07 lock-held
+#   autoConfig re-read, T-08 eval-option restore race, T-09 S4973 owner-code
+#   refactor, T-10..14 five S2703 accessors, T-15/16 extractPvMoves complexity,
+#   T-17/18 comment-only catches, T-19 catch Exception, T-20/21 nested ternaries).
+#   New SHA-256 042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b / 1668520 B / 27090 LF.
+#   Previous round-103 pin 2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889 / 1662396 B / 27003 LF retained above as history.
+BUNDLE_SHA256 = "042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
