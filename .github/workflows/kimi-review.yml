@@ -88,7 +88,16 @@ jobs:
           model: ${{ vars.MOONSHOT_MODEL_ID || 'kimi-k3.1-pro' }}
           language: zh-CN
           fail_on: never
-          config_path: .kimi-review.yml
+          # round-100 (T-15): the `config_path: .kimi-review.yml` input that
+          #   used to sit here was a DEAD INPUT — upstream v2's config/loader.ts
+          #   hardcodes the file name `.kimi-review.yml` and never reads the
+          #   workflow input. Keeping it suggested a knob that does not exist,
+          #   so it is REMOVED; the loader picks up the repository-root
+          #   `.kimi-review.yml` by default. (See the same note at the top of
+          #   .kimi-review.yml and docs/kimi-code-reviewer-setup.md.)
+          #   Nothing else in this `with:` block changed: kimi_api_key,
+          #   github_token, base_url, model, language and fail_on are byte-
+          #   identical to the previous revision.
 
   # K-10d: fork PRs cannot receive repository secrets. Say so explicitly
   # instead of silently skipping. This job holds NO API key and checks out

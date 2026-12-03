@@ -1239,3 +1239,41 @@ jobs:
             console.log(
               `::notice::dispatched a read-only verifier run on ${ref} ` +
               `for the newly committed SHA (confirm_overwrite=false, no second commit)`);
+
+      - name: Trigger Android CI on the newly pushed commit
+        # round-100 (T-54): the delivery channel's own compile blind spot.
+        #   This job pushes with GITHUB_TOKEN, and GitHub does NOT start a
+        #   workflow run for a GITHUB_TOKEN push — so the repository's ONLY
+        #   Java compilation point (android-ci.yml's `code-checks` job /
+        #   `compileDebugJavaWithJavac`) NEVER ran on the trees this channel
+        #   lands. `verifier_gate` has no compile step, and `submit-gradle` is
+        #   GitHub's built-in Automatic Dependency Submission (Gradle), which
+        #   does not compile either.
+        #   D-01=B: after a successful push, explicitly dispatch android-ci.yml
+        #   on the SAME branch so the Java compilation finally runs.
+        #   `android-ci.yml` already declares `workflow_dispatch:`.
+        #
+        #   TRUTHFUL LIMIT: this can only DISCOVER a broken tree — the bad
+        #   commit is ALREADY on the branch when the dispatch happens, so
+        #   nothing here can stop it from landing. Only plan A (compile inside
+        #   this job BEFORE the push) can PREVENT a bad tree; this step is the
+        #   detection half, not the prevention half.
+        #
+        #   The job already holds `actions: write`, which is what
+        #   `actions.createWorkflowDispatch` needs.
+        if: ${{ steps.commit.outputs.pushed == 'true' }}
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const ref = '${{ github.ref_name }}';
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'android-ci.yml',
+              ref,
+            });
+            console.log(
+              `::notice::dispatched Android CI (code-checks / compileDebugJavaWithJavac) ` +
+              `on ${ref} for the newly committed SHA — this DISCOVERS a broken tree, ` +
+              `it cannot PREVENT one from landing (the commit is already pushed)`);

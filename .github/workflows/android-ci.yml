@@ -67,6 +67,131 @@ jobs:
             --no-daemon \
             --stacktrace
 
+  # round-100 (T-54): a LIGHTWEIGHT STATIC GUARD — the other half of the
+  #   delivery-channel compile blind-spot fix.
+  #
+  #   Background: `unzip-folder-optimized.yml` pushes with GITHUB_TOKEN, and
+  #   GitHub does NOT start a workflow run for a GITHUB_TOKEN push. The
+  #   repository's ONLY Java compilation point (the `code-checks` job above /
+  #   `compileDebugJavaWithJavac`) therefore never ran on the trees that
+  #   channel lands. The channel now dispatches this workflow explicitly after
+  #   the push — that can DISCOVER a broken tree but cannot PREVENT one from
+  #   landing. This job is the belt to that braces: it runs on EVERY push and
+  #   pull_request and needs no JDK, no Gradle and no Android SDK.
+  #
+  #   RULE: a Javadoc block (`/** ... */`) must not contain a NESTED comment
+  #   starter (`/**` or `/*`). The nested `/*` opens a comment inside the
+  #   Javadoc, so the OUTER block ends at the FIRST `*/` and the remainder of
+  #   the intended documentation leaks into the source as code (or the doc is
+  #   silently truncated). That is the shape of this round's two P0 findings,
+  #   and only the Java compiler / Javadoc tool would otherwise surface it —
+  #   which is exactly what the delivery channel never compiled.
+  #
+  #   FAIL-CLOSED WITH DIAGNOSTICS (§9.8): the scan exits non-zero and prints
+  #   one `::error::` annotation per offending occurrence, each naming the
+  #   file, the line and the offending text, so the red check says WHERE to
+  #   fix instead of just turning red. If the scan cannot run (missing source
+  #   directory, no Java sources, or an internal error) it FAILS instead of
+  #   silently passing.
+  #
+  #   No existing job's `name:` is touched: CI check names are referenced by
+  #   the documentation and by the run history.
+  javadoc-nesting-check:
+    name: Javadoc Nesting Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Reject nested comment starters inside Javadoc blocks
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import io, os, re, sys
+
+          SRC = 'src/main/java/com/Regalia'
+
+          if not os.path.isdir(SRC):
+              print('::error::source directory %s is missing — the Javadoc guard cannot scan; failing closed' % SRC)
+              sys.exit(1)
+          files = sorted(f for f in os.listdir(SRC) if f.endswith('.java'))
+          if not files:
+              print('::error::no *.java sources found under %s — the Javadoc guard has nothing to scan; failing closed' % SRC)
+              sys.exit(1)
+
+          def scan(path):
+              # Returns [(line, snippet)] for every nested comment starter found
+              # inside a Javadoc block. String / char literals are skipped so a
+              # literal "/*" cannot raise a false positive.
+              with io.open(path, encoding='utf-8', errors='replace') as fh:
+                  text = fh.read()
+              hits = []
+              i = 0
+              n = len(text)
+              while i < n:
+                  c = text[i]
+                  if c == '/' and i + 1 < n and text[i + 1] == '/':
+                      j = text.find('\n', i)
+                      i = n if j < 0 else j + 1
+                      continue
+                  if c == '/' and i + 1 < n and text[i + 1] == '*':
+                      is_javadoc = (i + 2 < n and text[i + 2] == '*'
+                                    and not (i + 3 < n and text[i + 3] == '/'))
+                      end = text.find('*/', i + 2)
+                      if end < 0:
+                          break
+                      if is_javadoc:
+                          body = text[i + 3:end]
+                          for m in re.finditer(r'/\*', body):
+                              pos = i + 3 + m.start()
+                              line = text.count('\n', 0, pos) + 1
+                              snippet = body[m.start():m.start() + 60].replace('\n', ' ')
+                              hits.append((line, snippet))
+                      i = end + 2
+                      continue
+                  if c == '"':
+                      j = i + 1
+                      while j < n:
+                          if text[j] == '\\':
+                              j += 2
+                              continue
+                          if text[j] == '"':
+                              break
+                          j += 1
+                      i = j + 1
+                      continue
+                  if c == "'":
+                      j = i + 1
+                      while j < n:
+                          if text[j] == '\\':
+                              j += 2
+                              continue
+                          if text[j] == "'":
+                              break
+                          j += 1
+                      i = j + 1
+                      continue
+                  i += 1
+              return hits
+
+          problems = []
+          for fn in files:
+              try:
+                  for line, snippet in scan(os.path.join(SRC, fn)):
+                      problems.append((fn, line, snippet))
+              except Exception as exc:
+                  print('::error::%s: the Javadoc guard failed to scan the file: %s' % (fn, exc))
+                  sys.exit(1)
+
+          if problems:
+              print('::error::%d nested comment starter(s) inside Javadoc blocks under %s' % (len(problems), SRC))
+              for fn, line, snippet in problems:
+                  print('::error file=%s/%s,line=%d::nested comment starter inside a Javadoc block: %s' % (SRC, fn, line, snippet))
+              sys.exit(1)
+          print('OK: no nested comment starter inside any Javadoc block (%d Java files scanned under %s)' % (len(files), SRC))
+          PY
+
   # v1.2.4 round-91 (P0-16): lint was never executed by ANY workflow. This
   #   job makes the 9 error-severity rules in lint.xml actually run and
   #   publish a report. It is advisory on this round because the runner has

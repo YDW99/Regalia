@@ -77,26 +77,43 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}   # Generate a token on Sonarcloud.io, add it to the secrets of this repo with the name SONAR_TOKEN (Settings > Secrets > Actions > add new repository secret)
         with:
           # Additional arguments for the SonarScanner CLI
-          # v1.2.4 round-92 (CodeRabbit 02:46, Major): this job does NOT
-          #   build the Android project, so no .class files exist. The
-          #   round-91 checkout made 20 tracked Java sources visible and
-          #   SonarJava would abort asking for sonar.java.binaries. Exclude
-          #   Java sources explicitly until a dedicated build+binaries round
-          #   lands; JS/HTML/Python/XML analysis and PR decoration stay
-          #   intact. Restoring Java analysis needs a build step plus an
-          #   explicit -Dsonar.java.binaries=<javac output> argument.
+          # round-100 (T-12): the round-92 comment block that USED to sit here
+          #   claimed "Exclude Java sources explicitly until a dedicated build+
+          #   binaries round lands" via `-Dsonar.exclusions=**/*.java`.
+          #   That claim was FALSE and the flag was DEAD CONFIG:
+          #     * SonarCloud analyses this repository with AUTOMATIC ANALYSIS
+          #       (server-side project configuration), not with a CI-run
+          #       scanner, so this `args:` list does not define what is
+          #       analysed;
+          #     * the SERVER-side setting is `sonar.exclusions =
+          #       ["src/main/assets/chess.html"]`;
+          #     * measured 2026-12-03 on the PR #68 analysis: the server
+          #       still produced 13 Java issues, i.e. JAVA **IS** being
+          #       analysed right now.
+          #   The dead `-Dsonar.exclusions=**/*.java` line is therefore
+          #   REMOVED: a line that silently does nothing but reads as if
+          #   Java were excluded is worse than no line at all. The
+          #   exclusions that actually apply live in the SonarCloud project
+          #   settings, not in this file.
           args:
             # Unique keys of your project and organization. You can find them in SonarCloud > Information (bottom-left menu)
             # mandatory
             -Dsonar.projectKey=YDW99_Regalia
             -Dsonar.organization=ydw99
-            -Dsonar.exclusions=**/*.java
             -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
             # round-96 (W4-2): the report path is now configured. It stays
             #   EMPTY until a real test runner writes it. Note the comments
             #   must come AFTER the last -D line: PyYAML/GitHub treat `args`
             #   as a multiline plain scalar and a comment line terminates it.
-            #   Restoring FULL Java analysis still needs a build step plus
+            # round-100 (T-12): because Automatic Analysis owns the analysis
+            #   definition, `sonar.javascript.lcov.reportPaths` here is only a
+            #   hint for a MANUAL scanner invocation; the automatic analysis
+            #   reads the server-side lcov configuration. Either way there is
+            #   still no coverage producer in this repository, so New Code
+            #   coverage stays 0.0%.
+            #   Java IS analysed by the automatic analysis (13 issues on
+            #   PR #68). A scanner-run Java analysis with binaries would
+            #   additionally need a build step plus
             #   -Dsonar.java.binaries=<javac output> (no javac/Android SDK
             #   in this environment), and is a separate round.
             # Comma-separated paths to directories containing main source files.
