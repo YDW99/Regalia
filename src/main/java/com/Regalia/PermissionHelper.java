@@ -90,8 +90,10 @@ public class PermissionHelper {
      *   而本应用从不执行该操作。私有目录可用即返回 true，不再向调用方虚报
      *   “无权限”并诱发不必要的权限弹窗（R77 指控点）。私有目录不可用（外部
      *   存储被移除等）时回落到旧权限检查结果，仅作诊断信号。
-     */
-    /**
+     *
+     * round-99 (Sonar S8491): two consecutive /** ... */ blocks left the
+     *   first dangling; they are now ONE Javadoc block.
+     *
      * v1.2.4 round-94 (P1-27 triage): this method answers "is app-private
      *   storage AVAILABLE", NOT "was a runtime permission GRANTED". Every
      *   real save/load path in Regalia uses getFilesDir()/getExternalFilesDir()

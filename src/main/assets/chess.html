@@ -14018,6 +14018,14 @@ function _executeAndRecord(state,move,notation){
 
 function importPGN(pgnText){
   if(!pgnText||typeof pgnText!=='string')return;
+  // round-99 (CodeRabbit C5 / Sonar S2392): the rollback snapshot MUST be
+  //   declared OUTSIDE the try block. A block-scoped `const` inside `try{}`
+  //   is NOT visible to the matching `catch{}` at line ~1941 -- the old
+  //   round-98 comment claiming "const is function-scoped" was wrong and
+  //   made every failed PGN import raise ReferenceError inside the rollback,
+  //   silently skip the restore, and still show "restored" to the user.
+  //   `let ... = null` also makes a pre-snapshot failure skip the restore.
+  let _prevImport=null;
   try{
   // Reject FEN-only input — Paste PGN only accepts PGN format
   const trimmed=pgnText.trim();
@@ -14169,11 +14177,8 @@ function importPGN(pgnText){
   //   single throw in moveAlg() left the user's game destroyed on the
   //   PGN's start position with no way back. Snapshot first, restore on
   //   ANY failure below.
-  // round-98 (Sonar #18): `const` is function-scoped here and therefore
-  //   still visible to the rollback catch below; the snapshot is never
-  //   reassigned. `var` hoisting was never required (the old comment was
-  //   inaccurate — the declaration sits outside the try block).
-  const _prevImport={
+  // round-99: assigned here, declared above the try (see C5 note).
+  _prevImport={
     gameState:gameState,moveRecords:moveRecords,stateHistory:stateHistory,
     reviewBaseState:(typeof reviewBaseState!=='undefined'?reviewBaseState:null),
     lastMove:(typeof lastMove!=='undefined'?lastMove:null),
@@ -14907,7 +14912,7 @@ function importPGN(pgnText){
       if(typeof _humanPlayerName!=='undefined')_humanPlayerName=_prevImport._humanPlayerName;
       if(typeof render==='function')render();
       }
-    }catch(e2){console.warn('[Tablebase] import rollback failed:',e2?.message?e2.message:e2);}
+    }catch(error){console.warn('[Tablebase] import rollback failed:',error?.message?error.message:error);}
     showToast(T('pgn_import_failed_restored'),3000);
     return false;              // v1.2.4 round-94 (P1-39): explicit failure
   }

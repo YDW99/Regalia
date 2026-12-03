@@ -115,8 +115,11 @@ public class StabilizationHelper implements SensorEventListener {
     //   thread while the integration state is read on the main looper. Plain
     //   float/long fields had NO happens-before, so a stop() reset could be
     //   invisible to the sensor callback (torn / stale displacement).
-    private volatile float velX = 0, velY = 0;
-    private volatile float dispX = 0, dispY = 0;
+    // round-99 (Sonar S1659): one declaration per line.
+    private volatile float velX = 0;
+    private volatile float velY = 0;
+    private volatile float dispX = 0;
+    private volatile float dispY = 0;
 
     private volatile long lastJsCallbackTime = 0;
 

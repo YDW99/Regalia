@@ -627,7 +627,12 @@ public class MainActivity extends Activity {
                                 wv.evaluateJavascript(
                                     "if(typeof _showBridgeUnavailableDialog==='function')" +
                                     "_showBridgeUnavailableDialog();", null);
-                            } catch (Throwable ignored) { }
+                            } catch (Throwable ignored) {
+                                // round-99 (Sonar S108): intentionally ignored —
+                                //   best-effort UI teardown; the caller already
+                                //   holds the fallback path, and propagating a
+                                //   secondary failure would mask the original.
+                            }
                         }
                         // Fall back to the pre-rebuild null field so the retry
                         // / fallback branches below stay reachable.

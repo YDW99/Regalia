@@ -189,8 +189,9 @@ public class EngineService extends Service {
             try { stopSelf(); } catch (Throwable ignored) {}
             return;
         }
-        // round-47 (S2696 kept): isRunning/lastStatusInfo 是进程级 Service 状态，由静态访问器跨组件读取（Service 为单例），有意保持 static 字段写入。
-        isRunning = true;
+        // round-99 (S2696): process-level state stays static but the WRITE
+        //   is funnelled through publishServiceRunning() (see helper above).
+        publishServiceRunning(true);
 
         // Acquire partial wake lock to prevent CPU suspension during analysis.
         // v1.1.0 Phase 57+: Use a bounded timeout (30 min) as a safety net — if the
@@ -229,8 +230,8 @@ public class EngineService extends Service {
     public void onDestroy() {
         super.onDestroy();
         // round-47 (S2696 kept): 同上 —— 进程级 Service 状态复位，有意写入 static 字段。
-        isRunning = false;
-        lastStatusInfo = "";
+        // round-99 (S2696): single synchronized write, same helper as onCreate().
+        publishServiceRunning(false);
 
         // Release wake lock (round-53 (S2696): static synchronized helper).
         releaseEngineWakeLock();
@@ -333,33 +334,60 @@ public class EngineService extends Service {
      *  foreground-service start when the app returns to the foreground.
      *  MainActivity.onResume() only re-initialises engines that are NOT ready,
      *  so an already-ready engine had no retry path at all. Safe to call
-     *  repeatedly; a fresh refusal re-arms the obligation. */
+     *  repeatedly; a fresh refusal re-arms the obligation.
+     *
+     *  round-99 (CodeRabbit C6): the CHECK, the CLEAR and the SUBMIT now all
+     *  happen inside serviceOwnerLock -- the very same monitor stop() uses to
+     *  clear serviceOwner / serviceStopping / startPending and call
+     *  stopService(). Previously a stop() landing between the check at the old
+     *  line 338 and the submit at the old line 350 could be followed by a
+     *  revived foreground service with no owner and a stale notification.
+     *  Under the lock, stop() either wins first (retry returns immediately) or
+     *  runs after and stops the service the retry just started. */
     public static void retryStartIfPending(Context context) {
-        if (!startPending) return;
-        if (isRunning && !serviceStopping) {
+        synchronized (serviceOwnerLock) {
+            if (!startPending) return;
+            if (isRunning && !serviceStopping) {
+                startPending = false;
+                // round-98 C-04 (CodeRabbit): do not let an old deferred notice
+                //   surface on a LATER successful start.
+                startDeferredNotified = false;
+                return;
+            }
+            // An explicit stop() that already won must not be undone by a
+            // deferred retry belonging to the PREVIOUS engine instance.
+            if (serviceStopping) {
+                startPending = false;
+                startDeferredNotified = false;
+                return;
+            }
             startPending = false;
-            // round-98 C-04 (CodeRabbit): do not let an old deferred notice
-            //   surface on a LATER successful start.
-            startDeferredNotified = false;
-            return;
-        }
-        startPending = false;
-        try {
-            Intent intent = new Intent(context, EngineService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent);
-            } else {
-                context.startService(intent);
-            }
-            Log.i(TAG, "Deferred FGS start retried on foreground resume");
-        } catch (Throwable e) {
-            if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
-                startPending = true;
-                Log.w(TAG, "Deferred FGS start still not allowed — retaining retry", e); // mobsf-ignore: android_logging
-            } else {
-                Log.w(TAG, "Deferred FGS retry failed", e);
+            try {
+                Intent intent = new Intent(context, EngineService.class);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent);
+                } else {
+                    context.startService(intent);
+                }
+                Log.i(TAG, "Deferred FGS start retried on foreground resume");
+            } catch (Throwable e) {
+                if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
+                    startPending = true;
+                    Log.w(TAG, "Deferred FGS start still not allowed — retaining retry", e); // mobsf-ignore: android_logging
+                } else {
+                    Log.w(TAG, "Deferred FGS retry failed", e);
+                }
             }
         }
+    }
+
+    /** round-99 / Sonar S2696: instance lifecycle methods must not write
+     *  process-level static state directly. Keep the fields static (cross-
+     *  component readers rely on them) but funnel every write through this
+     *  synchronized helper, matching acquireEngineWakeLock()'s style. */
+    private static synchronized void publishServiceRunning(boolean running) {
+        isRunning = running;
+        if (!running) lastStatusInfo = "";
     }
 
     /**

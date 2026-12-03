@@ -1242,3 +1242,17 @@ round-96 (2026-12-02) — 按 Kimi K3.1 Pro 全仓审查 (a381262) + round96 规
 - 改动：见 PATCH-NOTES 的 round-98 章节；bundle 新 SHA `4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d`。
 - 验证：两次 build-chess.py 逐字节一致；10 个 JS 模块 `node --check`；14 个 workflow YAML + `.kimi-review.yml` 解析通过；B-03 负向/正向自测 8/8。
 - 边界：无 javac/Android SDK/真机；v11 27/27、v13 38/38 需在 CI 实测；未提交、未推送、未做远端写操作。
+
+## round-99（2026-12-03）— Sonar 81 条 + CodeRabbit 7 条合并处置
+
+- 输入：《Regalia_PR68_SonarCloud_Issues_报告.md》（81 条 OPEN，快照 11-29）、
+  CodeRabbit 邮件（12-03 21:33，7 条）、《Regalia-round99-任务规划》；用户全部采纳推荐选项。
+- 口径更正：50 条 = GitHub annotations 单次上限（PR decoration 截断），官方全量 81 条；
+  分类账仅覆盖 61.7%。81 条快照落后于当前 HEAD，W0 重扫为硬前置。
+- 改动：见 PATCH-NOTES 的 round-99 章节；`chess.html` 两次重建逐字节一致，
+  新 SHA `e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0` / 1586950 B / 25804 LF，v11/v13 `BUNDLE_SHA256` 同批前进。
+- 验证：双门禁 `py_compile`；C7 插值回归 20/20（含 `$computedVersionCode.toString()`
+  fail-closed）；静态契约 65/65；10 个 JS 模块 + `stats.html` 内联 `node --check` 全过；
+  YAML 解析通过；Java 括号自平衡；双 pin 与 bundle 一致。
+- 边界：无 javac/Android SDK/真机；v11 27/27、v13 38/38 需 CI 实测；
+  本地无 f783179 固定基线树，未伪造门禁结果；未重扫 Sonar、未写远端。

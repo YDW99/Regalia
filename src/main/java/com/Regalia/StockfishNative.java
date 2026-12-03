@@ -519,7 +519,7 @@ public class StockfishNative {
     private static final Pattern WDL_PATTERN = Pattern.compile("wdl\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)");
     private static final Pattern MULTIPV_PATTERN = Pattern.compile("multipv\\s+(\\d+)");
     private static final Pattern PV_PATTERN = Pattern.compile(
-            "\\bpv\\s+([a-h][1-8][a-h][1-8][qrbn]?\\s*)+",
+            "\\bpv\\s+(([a-h][1-8]){2}[qrbn]?\\s*)+",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -561,6 +561,12 @@ public class StockfishNative {
     private static final String TAG_EVAL_DEEP = "engineEvalDeep";
     private static final String TAG_EVAL_DEEP_BEGIN = "engineEvalDeepBeginBatch";
     private static final String UNKNOWN_AUTHOR = "Unknown";
+    // round-99 (Sonar S1192): the remaining repeated command tags / log texts.
+    //   Keeping them as constants prevents a rename of the queued-runnable
+    //   name from silently diverging from the raced-stop check literal.
+    private static final String TAG_GO_DEPTH = "engineGoDepth";
+    private static final String TAG_GO_INTERNAL = "engineGoInternal";
+    private static final String LOG_SETUP_RESTORE_FAILED = "setup abandon: restoreGameplayOptions failed";
 
     // Engine info collected during UCI handshake
     private volatile String engineName = "Stockfish";
@@ -1038,8 +1044,8 @@ public class StockfishNative {
                     postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
                     return;
                 }
-                if (compensateRacedStop(enqSeq, "engineGoDepth")) return; // v1.2.4 round-94 (P1-03)
-                stopAndWaitForBestmove("engineGoDepth");
+                if (compensateRacedStop(enqSeq, TAG_GO_DEPTH)) return; // v1.2.4 round-94 (P1-03)
+                stopAndWaitForBestmove(TAG_GO_DEPTH);
 
                 synchronized (stateLock) {
                     currentState = STATE_EVAL;
@@ -1055,7 +1061,7 @@ public class StockfishNative {
                 // Without this, deep eval used gameplay Contempt=24 (biased)
                 // and the user's MultiPV (possibly >1, reducing depth).
                 applyEvalModeOptions();
-                if (stopArrivedDuringSetup(enqSeq, "engineGoDepth")) {
+                if (stopArrivedDuringSetup(enqSeq, TAG_GO_DEPTH)) {
                     // round-97 (A07 / R97-X1): eval-mode options (Contempt=0,
                     //   MultiPV=1, UCI_AnalyseMode=true) were applied above.
                     //   handleBestMove() never runs on this path, and
@@ -1066,14 +1072,14 @@ public class StockfishNative {
                     //   guard matches handleBestMove()/engineStop().
                     if (!_evalDeepBatchActive) {
                         try { restoreGameplayOptions(); }
-                        catch (Exception ro) { Log.w(TAG, "setup abandon: restoreGameplayOptions failed", ro); }
+                        catch (Exception ro) { Log.w(TAG, LOG_SETUP_RESTORE_FAILED, ro); }
                     }
                     return;
                 }
                 sendPositionFen(fen);
                 sendUciCommand("go depth " + safeDepth);
             }
-        }, "engineGoDepth");
+        }, TAG_GO_DEPTH);
     }
 
     private void stopAndWaitForBestmove(String callerTag) {
@@ -1229,8 +1235,8 @@ public class StockfishNative {
                     postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
                     return;
                 }
-                if (compensateRacedStop(enqSeq, "engineGoInternal")) return; // v1.2.4 round-94 (P1-03)
-                stopAndWaitForBestmove("engineGoInternal");
+                if (compensateRacedStop(enqSeq, TAG_GO_INTERNAL)) return; // v1.2.4 round-94 (P1-03)
+                stopAndWaitForBestmove(TAG_GO_INTERNAL);
 
                 synchronized (stateLock) {
                     currentState = STATE_GO;
@@ -1272,12 +1278,12 @@ public class StockfishNative {
                 // v1.1.0 Phase 56: Send setGameDifficulty BEFORE position fen
                 //   (consistency with engineGoTimed — cleaner UCI ordering).
                 setGameDifficulty(level);
-                if (stopArrivedDuringSetup(enqSeq, "engineGoInternal")) return;
+                if (stopArrivedDuringSetup(enqSeq, TAG_GO_INTERNAL)) return;
                 sendPositionFen(fen);
                 int movetime = (level >= 1 && level < MOVETIME_MAP.length) ? MOVETIME_MAP[level] : 5000;
                 sendUciCommand("go movetime " + movetime);
             }
-        }, "engineGoInternal");
+        }, TAG_GO_INTERNAL);
     }
 
     /**
@@ -1480,7 +1486,7 @@ public class StockfishNative {
                     //   guard matches handleBestMove()/engineStop().
                     if (!_evalDeepBatchActive) {
                         try { restoreGameplayOptions(); }
-                        catch (Exception ro) { Log.w(TAG, "setup abandon: restoreGameplayOptions failed", ro); }
+                        catch (Exception ro) { Log.w(TAG, LOG_SETUP_RESTORE_FAILED, ro); }
                     }
                     return;
                 }
@@ -1534,7 +1540,7 @@ public class StockfishNative {
                     //   guard matches handleBestMove()/engineStop().
                     if (!_evalDeepBatchActive) {
                         try { restoreGameplayOptions(); }
-                        catch (Exception ro) { Log.w(TAG, "setup abandon: restoreGameplayOptions failed", ro); }
+                        catch (Exception ro) { Log.w(TAG, LOG_SETUP_RESTORE_FAILED, ro); }
                     }
                     return;
                 }

@@ -289,7 +289,7 @@ public class EngineConfigHelper {
             @Override
             public void run() {
                 try {
-                    detectHardwareAndConfigure(gen);
+                    doDetectHardwareAndConfigure();
                 // round-47: 有意兜底，防止 Error 逃逸导致组件死亡（线程最外层 run() 的保命 catch）
                 } catch (Throwable e) {
                     Log.e(TAG, "async hardware detection failed", e);
@@ -313,13 +313,15 @@ public class EngineConfigHelper {
      * ceiling avoids OOM on low-RAM devices.
      */
     public void detectHardwareAndConfigure() {
-        // Synchronous call sites (applySettings) run under the CURRENT
-        //   generation; the publish check below still applies.
-        detectHardwareAndConfigure(_detectGeneration.get());
+        // round-99 (Sonar S1172): the old private overload took a `gen`
+        //   parameter that round-97 (A05) stopped using when it replaced the
+        //   generation check with isAutoConfigEnabled() under _autoConfigLock.
+        //   The dead parameter is removed; behaviour is byte-for-byte the same.
+        doDetectHardwareAndConfigure();
     }
 
-    /** round-95 (C5): generation-tagged detection body. */
-    private void detectHardwareAndConfigure(final long gen) {
+    /** round-95 (C5) / round-99 (S1172): detection body, no dead parameter. */
+    private void doDetectHardwareAndConfigure() {
         try {
             int availableProcessors = Runtime.getRuntime().availableProcessors();
 

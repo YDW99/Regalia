@@ -64,9 +64,11 @@ curl -s https://api.moonshot.cn/v1/models \
   -H "Authorization: Bearer $MOONSHOT_API_KEY" | jq -r '.data[].id'
 ```
 
-workflow 用 `${{ vars.MOONSHOT_MODEL_ID || 'kimi-k2-0905' }}`：
-默认值取自上游 v2 自带 `.env.example` 的开放平台模型 ID；如实测列表
-不同，在仓库变量里设 `MOONSHOT_MODEL_ID` 即可，无需改 workflow。
+workflow 用 `${{ vars.MOONSHOT_MODEL_ID || 'kimi-k3.1-pro' }}`：
+默认值为**官方在架模型**（round-98 D1=a，round-99 C4 同步文档），显式写入
+以绕开上游 v2 自带的过时默认值；如实测列表不同，在仓库变量里设
+`MOONSHOT_MODEL_ID` 即可，无需改 workflow。裸 `kimi-k2-0905` 从未出现在
+官方模型列表，不要把它填回来。
 ⚠️ 不要把会员档位 ID（`k3` / `kimi-for-coding` / …）填到这里。
 
 ---
@@ -238,6 +240,10 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 ## 5. 风险与合规
 
 1. **代码会发到第三方**：256K 上下文读取 PR 全文件并调用云端 API。
+   **round-99 (C3)**：`.kimi-review.yml` 的 `files.exclude` 只收窄逐文件
+   审查范围；上游 v2 仍把未过滤的 `fileContents` Map 与原始 diff 放进
+   prompt，被排除路径的正文/差异**仍会发出**。三份披露（PRIVACY.md、
+   本文件、`.kimi-review.yml`）均按此口径，不把 exclude 当数据边界。
    Regalia 是 AGPL v3 + 多许可证混合项目，启用前确认允许源码出境。
 2. **客户端身份**：本轮**不**设置、不伪造 User-Agent。若上游或代理层需要
    自定义 UA，应如实标识本集成（例如 `Regalia-kimi-reviewer/1.0`），
@@ -294,6 +300,13 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 | 两类 API 不通用 | 「Kimi Code API 与本平台提供的 API 服务相互独立，不通用」 | https://platform.kimi.com/docs/guide/product-plans |
 | 模型在架 | `kimi-k3.1-pro` / `kimi-k3` 在架；`kimi-k2.5`、`kimi-k2-0905-preview` 已下线；`kimi-k2.6` / `kimi-k2.7-code` 预计 2026-12 月底全面下线 | https://platform.moonshot.cn/docs/pricing/chat-v1 |
 | 速率 | Tier0：并发 1 / RPM 3 / TPD 150 万；Tier1（累计充值 ¥50）：并发 15 / RPM 100；超额返回 429 并带 `X-RateLimit-*` | https://platform.moonshot.cn/docs/pricing/limits |
+
+**round-99 (CodeRabbit C2) — concurrency 口径**：`kimi-review.yml` 的
+`concurrency.group` 按 PR 分组，只保证**同一个 PR** 的多次 `synchronize`
+串行（`cancel-in-progress` 仍保留）。PR 68 与 PR 69 同时更新属于不同组，
+**可以并发**调用同一个 API key。GitHub 不提供账户级并发组，所以本配置
+**不实现**上表 Tier0「并发 1」的账户级保证；跨 PR 并发请升级 Tier1 或
+确保账户额度充足。不要把该注释读成全局速率控制。
 | 价格 | `kimi-k3.1-pro` 输入 ¥13/MTok、输出 ¥68/MTok、缓存命中 ¥1.30/MTok | https://platform.moonshot.cn/docs/pricing/chat-k3 |
 
 **未能核实**：`GET /v1/models` 无独立官方文档页；裸 `kimi-k2-0905` 从未出现在官方模型列表；官方无「CI 自动化允许」的逐字条款（只有上面的正面授权）。上线前必须实调 `curl -s https://api.moonshot.cn/v1/models -H "Authorization: Bearer $MOONSHOT_API_KEY"` 确认所选 ID 可用。

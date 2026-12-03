@@ -154,8 +154,10 @@ public class PgnCacheManager {
     /**
      * 净化缓存名称：剥离路径分隔符、控制字符，限制长度。
      * @return 净化后的名称，或 null（输入无效）
-     */
-    /**
+     *
+     * round-99 (Sonar S8491): two consecutive /** ... */ blocks left the
+     *   first dangling; they are now ONE Javadoc block.
+     *
      * round-97 (SIM-04): this is the DEFENCE-IN-DEPTH layer only. ui.js
      *   _pgnCacheSaveCurrent() already REJECTS `/ \ : * ? " < > |`, control
      *   characters and names longer than 60 before calling the bridge, so the

@@ -11,7 +11,11 @@
 #   base_url 指向 Kimi Code 时默认 kimi-for-coding；config 的 model 字段
 #   只用于 App 模式，不会覆盖 Action 模式的 client。写死 kimi-k2.5 反而
 #   会打到已下线的模型。
-# files 仍只用 exclude（排除生成物/文档/二进制）：Regalia 有大量历史台账，
+# round-99 (CodeRabbit C3): `files.exclude` 只收窄「逐文件审查范围」，
+#   并 **不** 阻止被排除路径的正文 / diff 被打包进发往 Moonshot 的请求；
+#   上游 v2 在构造 prompt 时仍遍历未过滤的 fileContents Map 与原始 diff。
+#   数据边界请看 PRIVACY.md 的 round-99 段落，本配置不是隐私边界保证。
+# files 仍只用 exclude（收窄审查范围：生成物/文档/二进制）：Regalia 有大量历史台账，
 #   include 需要逐目录枚举，收益不足以承担漏审风险。审查范围由下方 8 条
 #   rules 的 filePattern 收敛到业务源码。
 # 注意：v2 的 config/loader.ts 硬编码文件名 .kimi-review.yml，workflow 的

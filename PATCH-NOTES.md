@@ -863,3 +863,46 @@ ROB-05（统计页阈值 UTF-16 估算，D 档）继续不动（仍与“JS 改�
 - **B-01 / BUG-07**：`volatile long ++_evalDeepBatchSeq` 改 `AtomicLong.incrementAndGet()`（报告 v3 的 P1；与 W7 同文件一次原子写入）。
 - **bundle 全链**：`chess.src/` 改动 → `build-chess.py` 两次重建逐字节一致 → `chess.html` 25799 LF / 1586612 B / SHA-256 `4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d` → v11/v13 `BUNDLE_SHA256` + 7 份 `README.license` + `LICENSES/README.md` 同批；旧 pin `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0` 留作历史。
 - **未闭环 / 如实说明**：Sonar UI 的 False Positive 标注由用户侧在界面执行（本轮不代持 `SONAR_TOKEN`、不写远端）；PR#68 `mergeable_state=dirty` 与 CodeQL/Android CI/PMD check run 需用户侧解决；无 Android SDK，Java 结论为静态契约；5 条 Sonar 简化/重构项转后续轮。
+
+## round-99 — SonarCloud 81 条 + CodeRabbit 7 条合并处置（2026-12-03）
+
+依据《Regalia_PR68_SonarCloud_Issues_报告.md》（81 条官方 Issues，快照 2026-11-29 22:10 UTC）
+＋ CodeRabbit 邮件 `Re: feat;fix;docs;perf;chore;i18n (PR #68)`（2026-12-03 21:33，7 条 actionable）
+＋《Regalia-round99-任务规划》实施；**用户全部采纳推荐选项**。
+
+- **口径更正**：此前多轮所称「全量 50 条」实为 GitHub Checks API 单次 `output.annotations`
+  上限 50 的 **PR decoration 截断**，不是 Sonar 全量。官方 `/api/issues/search` 全量为 **81 条**；
+  round98 分类账覆盖率仅 50/81 ≈ 61.7%。81 条快照早于 round91–98 全部改动，**W0 重扫**
+  为硬前置；合并前须在最新 HEAD 重跑 Sonar 并按「规则+文件+符号」去重。
+- **报告误报剔除 9 项**：S-01（`tablebase.js` 的 `const _prevImport` 被判「函数级、已修复」
+  实为**方向相反**——声明在 `importPGN()` 的 `try{}` 块内，`catch` 不可见，回滚静默失效
+  却仍弹「已恢复」，改判 P0 回归）、17 条命名 + 9 条 `typeof` + 2 条 S6201 维持前轮剔除、
+  S2310 与「删 p2」不冲突但降 P3、S2486 与 round97 BUG-01 合并（现状已有
+  `console.warn` + `return false`，不重复改）、拆文件/命名空间/CI 门禁转后续。
+- **CodeRabbit 7 条：6 真报 + 1 部分成立（C2 为文档口径）**：
+  C1 移除无效 `workflow_dispatch`；C3 三份披露改为「exclude 只收窄逐文件审查范围，
+  被排除路径正文/原始 diff 仍会发往 Moonshot」（上游 v2 无修复版，`v2` pin 不变）；
+  C4 `setup.md` 默认模型同步 `kimi-k3.1-pro`；**C5 P0 回归修复**；**C6
+  `retryStartIfPending()` 检查/清除/提交整体进 `serviceOwnerLock`**；**C7 v11+v13
+  `_replace_readonly_interpolations` 识别 `$name`/`$name.prop` 并 fail-closed**。
+- **P0 三项同批**：C5 + C6 + C7（同一业务文件/同一门禁入口，禁止分两次重建/两次提交）。
+- **Sonar 采纳项**：S1192 剩余 3 组字面量常量化（就地，不新建文件，免范围登记）、
+  S1172 删除真正未使用的 `gen` 死参、S2696 两处 static 写入收敛为
+  `publishServiceRunning()`、S1659 拆声明、S108 补忽略原因、S8491 合并双 Javadoc、
+  S5843 `pv` 正则合并字符类（保留 `[qrbn]?`）、S2310 改 while 显式索引（保留跳段语义）、
+  S2392/S2814 `_q` 改名、S7718 `e2`→`error`。
+- **明确不纳入**：17 条命名改规则（服务端质量配置，用户侧操作）、9 条 `typeof` 机械替换、
+  2 条 S6201 模式匹配（minSdk/desugar）、S3776×4/S1141 重构（转后续 PR）、
+  Sonar UI 的 False Positive / Won't Fix 标注（不代持 `SONAR_TOKEN`、不写远端）、
+  拆分 `StockfishNative.java`、APK 重签、PR#68 冲突与 0.0% Coverage。
+- **bundle 全链**：`chess.src/tablebase.js` + `stats.html` 改动 → `build-chess.py` **两次
+  重建逐字节一致** → `chess.html` 25804 LF / 1586950 B / SHA-256 `e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0`
+  → v11/v13 `BUNDLE_SHA256` **同批前进** → 9 份台账 append-only 追加。
+- **交付形态**：一个「补丁包」（全量改动，按仓库目录结构）＋ 一个独立的
+  `upload.zip`（上传通道成员）＋ 一份**必须先直推**清单（`.github/` 与
+  `verifier/v11|v13/` 受上传通道 FIX-19 结构性跳过，直推与上传必须同批，
+  顺序反了必现 HALF-UPGRADED `source bundle hash mismatch`）。
+- **未闭环 / 如实说明**：本地无 javac / Android SDK / 真机，Java 结论为静态契约；
+  v11 27/27、v13 38/38、integration 19/19 等需在 CI 实测；无 Sonar 重扫（出站
+  403 `policy_default_denied` + 无 `squ_` User Token），不臆造条数、不写「已清零」；
+  未提交、未推送、未做远端写操作。

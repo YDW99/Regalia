@@ -3834,10 +3834,11 @@ function _flattenNestedRavToParallel(text){
       while(_hp<_hn&&/\s/.test(text.charAt(_hp)))_hp++;
       if(_hp<_hn&&text.charAt(_hp)==='['){
         var _close=-1;
-        for(let _q=_hp+1;_q<_hn;_q++){
-          var _ch=text.charAt(_q);
+        // round-99 (Sonar S2392/S2814): distinct names for the two scans.
+        for(let _ravIdx=_hp+1;_ravIdx<_hn;_ravIdx++){
+          var _ch=text.charAt(_ravIdx);
           if(_ch==='\n')break;
-          if(_ch===']'){_close=_q;break;}
+          if(_ch===']'){_close=_ravIdx;break;}
         }
         if(_close>=0){_hp=_close+1;continue;}
       }
@@ -3890,12 +3891,12 @@ function _flattenNestedRavToParallel(text){
     if(!fm){
       var _fs=header.indexOf('[FEN');
       while(_fs>=0){
-        var _q=_fs+4;
-        if(_q<header.length&&/\s/.test(header.charAt(_q))){
-          while(_q<header.length&&/\s/.test(header.charAt(_q)))_q++;
-          var _fe=header.indexOf(']',_q);
-          var _fnl=header.indexOf('\n',_q);
-          if(_fe>=0&&(_fnl<0||_fe<_fnl)){fm={1:undefined,2:header.slice(_q,_fe)};break;}
+        var _fenIdx=_fs+4;
+        if(_fenIdx<header.length&&/\s/.test(header.charAt(_fenIdx))){
+          while(_fenIdx<header.length&&/\s/.test(header.charAt(_fenIdx)))_fenIdx++;
+          var _fe=header.indexOf(']',_fenIdx);
+          var _fnl=header.indexOf('\n',_fenIdx);
+          if(_fe>=0&&(_fnl<0||_fe<_fnl)){fm={1:undefined,2:header.slice(_fenIdx,_fe)};break;}
         }
         _fs=header.indexOf('[FEN',_fs+4);
       }
@@ -3990,14 +3991,21 @@ function _flattenNestedRavToParallel(text){
     // copied verbatim.
     // round91 (Sonar #30): 'pos' was declared and never read.
     var out=[],si=0;
-    for(var p2=0;p2<n;p2++){
+    // round-99 (Sonar S2310): explicit index advance instead of assigning
+    //   the loop counter inside a `for`. The jump is INTENTIONAL — it skips
+    //   the original top-level RAV block so the flattened replacement is not
+    //   duplicated. Deleting it (or converting to for...of) would regress
+    //   nested-variation flattening; only the control flow is made explicit.
+    var p2=0;
+    while(p2<n){
       if(si<spans.length&&p2===spans[si].s){
         out.push(spans[si].t);
-        p2=spans[si].e-1;         // skip the original RAV block
+        p2=spans[si].e;           // skip to the char AFTER the RAV block
         si++;
         continue;
       }
       out.push(body.charAt(p2));
+      p2++;
     }
     return header+out.join('')+resultMarker;
   }catch(e){
