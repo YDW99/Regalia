@@ -45,7 +45,23 @@ Nothing else compiles Java:
 | `unzip-folder-optimized.yml` → `verifier_gate` (11 steps: Checkout → gate provenance → baseline fetch → zip check → candidate tree → ZIP preflight → overlay → package → freeze artifacts → verifier battery → artifact upload) | runs the Python/JS verifier battery | no |
 | `unzip-folder-optimized.yml` → `unzip_and_commit` | extracts `upload.zip`, commits, pushes | no |
 | GitHub's built-in "Automatic Dependency Submission (Gradle)" (`path = dynamic/dependency-graph/auto-submission`, `event = dynamic`) | submits a dependency graph | no |
-| `sonarcloud.yml` | static analysis only | no |
+
+**`sonarcloud.yml` was removed in round-102 (T-102-29, option C).** It used to
+appear in the table above as `static analysis only` / `no`. Its `Analysis` job
+never succeeded once: all **217** of its runs — `#1` (2026-06-16T12:51:03Z)
+through `#217` (2026-12-03T19:34:00Z) — concluded `failure`. The failing step's
+log is 9 lines and stops at `Set the SONAR_TOKEN env variable.`: `SONAR_TOKEN`
+rendered **empty** in the step's `env:` echo (a set secret renders masked as
+`***`), so the scanner container exited immediately — `Post job cleanup` reports
+`.scannerwork directory not found; nothing to clean up.`, i.e. **the scanner never
+started**. From the `docker run` command to the scanner's own error took 0.20 s
+(run `#217`) / 0.38 s (run `#209`) with zero scanner output. Run `#209` still passed
+`-Dsonar.exclusions=**/*.java`; run `#217` no longer does (round-100 T-12 removed
+it) — yet both fail identically, so that change was never the cause. SonarCloud's
+findings for this repository come from **Automatic Analysis**, not from this CLI
+job. Do not re-add the workflow without first creating `SONAR_TOKEN` **and**
+deciding whether the CLI scan should analyse Java — that needs a build step plus
+`-Dsonar.java.binaries=<javac output>`.
 
 **Why neither compile point runs for the bot's commits.** `unzip_and_commit`
 checks out with `actions/checkout@v4` and **no `token:` override**, so its

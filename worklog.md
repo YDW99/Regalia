@@ -1256,3 +1256,31 @@ round-96 (2026-12-02) — 按 Kimi K3.1 Pro 全仓审查 (a381262) + round96 规
   YAML 解析通过；Java 括号自平衡；双 pin 与 bundle 一致。
 - 边界：无 javac/Android SDK/真机；v11 27/27、v13 38/38 需 CI 实测；
   本地无 f783179 固定基线树，未伪造门禁结果；未重扫 Sonar、未写远端。
+
+## round-102（2026-12-04）— T-102-29：移除 `sonarcloud.yml`
+
+- 输入：用户 2026-12-04 拍板 T-102-29 选项 C（移除），不建 `SONAR_TOKEN`。
+- 取证：GitHub 插件 `actions_list.list_workflow_runs` 全量分页（3 页 × 100）→
+  **217 个 run 全部 `failure`**，`#1` 2026-06-16T12:51:03Z → `#217`
+  2026-12-03T19:34:00Z，该 job 从未成功。REST API 直取 job 日志 403
+  `Must have admin rights to Repository`，改用
+  `actions_get.get_workflow_run_logs_url` 取签名 URL 下载 run #217 / #209 完整
+  日志（存 `data/sc_logs/`、`data/sc209/`）。根因 = `SONAR_TOKEN` 未设置
+  （`env:` 回显为空而非 `***`），scanner 容器启动即退出。
+- 排除 T-12：#209 args 含 `-Dsonar.exclusions=**/*.java`、#217 不含，两者
+  `Set the SONAR_TOKEN env variable.` ＋ `.scannerwork directory not found;
+  nothing to clean up.` 逐字一致 ⇒ 与 round-100 T-12 无关。
+- 规则集核验：`/repos/YDW99/Regalia/rulesets` 两条 active，均无
+  `required_status_checks`；217/217 全红期间 bot 直推 `upload` 持续成功 ⇒
+  SonarCloud 非必需检查，移除不阻断合并。
+- 改动：6 文件 0 新增 —— 删 `.github/workflows/sonarcloud.yml`（7,036 B /
+  126 行 / `d9f8ce17…`）；`README.md` + `.github/README.md` 目录树 13→12 并
+  移除 sonarcloud；`BUILDING.md` 整行删 live 表格行 + 表后补移除说明；
+  `PATCH-NOTES.md` / `worklog.md` append-only 追加。`.github/README.license`
+  未改 —— 它是 `.github/` 的**许可证分类**记录（CI workflows … AGPL v3），
+  删掉一个 workflow 不改变分类结论。
+- 验证：6 路径全部命中 v11/v13 `allowed_exact`；删除在 v13（并集快照）与 v11
+  （`git diff -G.`）两条 changed 计算下均被列出且在白名单内；无针对
+  `sonarcloud.yml` 的存在性断言；未新增文件故不触发 v11 `untracked` 越界。
+- 边界：未提交、未推送、未做远端写操作（待用户确认）；v11 27/27、v13 38/38
+  需 CI 实测；经典分支保护未授权读取（401），以 ruleset ＋直推实证替代。

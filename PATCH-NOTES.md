@@ -906,3 +906,50 @@ ROB-05（统计页阈值 UTF-16 估算，D 档）继续不动（仍与“JS 改�
   v11 27/27、v13 38/38、integration 19/19 等需在 CI 实测；无 Sonar 重扫（出站
   403 `policy_default_denied` + 无 `squ_` User Token），不臆造条数、不写「已清零」；
   未提交、未推送、未做远端写操作。
+
+## round-102 — T-102-29：移除 `sonarcloud.yml` CLI job（2026-12-04）
+
+- **决策**：T-102-29 选项 C —— 不创建 `SONAR_TOKEN`，直接移除该 workflow。
+- **根因（GitHub Actions 日志取证）**：`sonarcloud.yml` 的 `Analysis` job
+  **217 次运行全部 `failure`**（`#1` 2026-06-16T12:51:03Z → `#217`
+  2026-12-03T19:34:00Z，`list_workflow_runs` 全量分页统计，无一次成功）。
+  失败步骤日志仅 9 行，止于 `Set the SONAR_TOKEN env variable.`；步骤 `env:`
+  回显里 `SONAR_TOKEN` 为**空**（已设置的 secret 会掩码为 `***`），scanner
+  容器启动即退出，`Post job cleanup` 报 `.scannerwork directory not found;
+  nothing to clean up.`；从 `docker run` 到 scanner 自身报错仅 0.20 s（#217）/
+  0.38 s（#209），零 scanner 输出。
+- **排除 round-100 T-12**：run `#209`（16:01:40Z）args 仍含
+  `-Dsonar.exclusions=**/*.java`，run `#217`（19:34:17Z）已不含；两者失败形态
+  **逐字一致** ⇒ 与 T-12 无关，CodeRabbit A-1「缺字节码」假设证伪。
+- **SonarCloud 分析不受影响**：结论由 **Automatic Analysis** 产出，该 CLI job
+  从未参与；服务端 `sonar.exclusions` 仍为 `src/main/assets/chess.html`。
+- **改动（6 文件 / 0 新增）**：
+  - 删除 `.github/workflows/sonarcloud.yml`（7,036 B / 126 行 /
+    `d9f8ce17d216195e877ba71af83471abf84ba354b6490472f4dca7e7e955793e`）
+  - `README.md` + `.github/README.md`：目录树 `GitHub CI workflows (13)` →
+    `(12)`；`13 workflow definitions (…)` → 12 并移除 `sonarcloud`
+  - `BUILDING.md`：整行删除 live 表格行
+    `` | `sonarcloud.yml` | static analysis only | no | ``（表格内**不留 HTML
+    注释**，否则截断表格渲染），表后补移除说明段
+  - `PATCH-NOTES.md` / `worklog.md`：append-only 追加本节
+- **门禁核验**：6 个路径全部命中 v11 与 v13 的 `allowed_exact`；v13 `all_changed`
+  取 `base_files.keys() | current_files.keys()` 并集、v11 取
+  `git diff --name-only -z -G.`（7 KB YAML 删除时全部行移除，必然命中 `.`），
+  两条路径都会列出被删文件且均在白名单内；无任何针对 `sonarcloud.yml` 的存在性
+  断言（`is_file()` 仅用于 `LICENSE&NOTICE.zip`、
+  `src/main/res/xml/network_security_config.xml`、
+  `verifier/runs/round72-audit.md`）；**未新增文件**，不触发 v11 `untracked` 越界。
+- **合并安全性**：仓库两条 active 规则集 —— `2026.9.6`（限 `refs/heads/main`：
+  deletion / non_fast_forward / code_quality / copilot_code_review）与 `upload`
+  （限非 main 分支：non_fast_forward / required_linear_history /
+  copilot_code_review）—— **均无 `required_status_checks`**；另有实证：217/217
+  全红期间 bot 直推 `upload` 持续成功，若 SonarCloud 为必需检查则推送会被拒。
+- **交付形态**：直推 2 件（删除 `.github/workflows/sonarcloud.yml` +
+  `.github/README.md`；FIX-17「Every .github/ member is skipped」使上传通道
+  结构性跳过 `.github/`）＋ `upload.zip` 4 件（`README.md`、`BUILDING.md`、
+  `PATCH-NOTES.md`、`worklog.md`）。顺序：① 直推 → ② 等约 1 分钟 → ③ 上传
+  `upload.zip` → ④ 全链绿 → ⑤ bot 自动提交 → ⑥ 只读复核再绿。
+- **边界 / 如实说明**：未提交、未推送、未做远端写操作（待用户确认）；v11 27/27、
+  v13 38/38 需 CI 实测；经典分支保护（非 ruleset）未授权读取（401），以 ruleset
+  ＋直推实证替代；`SONAR_TOKEN` 未创建，重加该 workflow 的前置条件已写入
+  `BUILDING.md`。
