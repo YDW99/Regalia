@@ -140,6 +140,13 @@ public class SafPickerHelper {
     private volatile String _pendingExportContent = null;
     /** 挂起的导出类型 — "settings" 或 "pgn" */
     private volatile String _pendingExportType = "settings";
+    /** v1.2.4 round-104 (T-09): WHICH request code currently owns the legacy
+     *  single slot. Replaces the old content-IDENTITY comparison, which SonarCloud
+     *  reports as java:S4973 (BUG) and which is the ONLY reason the Quality Gate
+     *  is ERROR (new_reliability_rating=3).
+     *  SAF request codes are 1001..1004, so -1 is a safe "no owner" sentinel. */
+    private static final int NO_PENDING_EXPORT_CODE = -1;
+    private volatile int _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
 
     /** 回调接口 — 由 StockfishNative 实现 */
     public interface Callbacks {
@@ -207,6 +214,8 @@ public class SafPickerHelper {
         }
         _pendingExportContent = content;
         _pendingExportType = exportType;
+        // v1.2.4 round-104 (T-09): the legacy slot is now owned by this code.
+        _pendingExportContentCode = requestCode;
         // v1.2.4 round-87 (T-20): bind the pending content to this request
         //   code so a second export cannot take the first one's slot.
         _pendingExportByCode.put(requestCode, new PendingExport(content, exportType));
@@ -221,6 +230,7 @@ public class SafPickerHelper {
             //   sentinel "settings").
             _pendingExportContent = null;
             _pendingExportType = "settings";
+            _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
             _pendingExportByCode.remove(requestCode);
             callbacks.postJsCallback("if(typeof showToast==='function')showToast('Activity unavailable')");
             return;
@@ -250,6 +260,7 @@ public class SafPickerHelper {
                         Log.e(TAG, "SAF export picker failed on UI thread", t); // mobsf-ignore: android_logging
                         _pendingExportContent = null;
                         _pendingExportType = "settings";
+                        _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
                         _pendingExportByCode.remove(requestCodeToUse);
                         showFilePickerUnavailableToast();
                     }
@@ -263,6 +274,7 @@ public class SafPickerHelper {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
             _pendingExportContent = null;
             _pendingExportType = "settings";
+            _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
             _pendingExportByCode.remove(requestCode);
             showFilePickerUnavailableToast();
         }
@@ -305,11 +317,19 @@ public class SafPickerHelper {
             return false;
         }
         // The legacy single slot mirrors the MOST RECENT export and may
-        //   belong to a different request code. Clear it only when it still
-        //   holds THIS export's content (same String instance).
-        if (dropped.content == _pendingExportContent) {
+        //   belong to a different request code. Clear it only when THIS
+        //   request code still owns it.
+        // v1.2.4 round-104 (T-09): compared the OWNER code, not the content
+        //   identity comparison (which SonarCloud reports as java:S4973 BUG,
+
+        //   the sole reason the Quality Gate was ERROR) was also subtly wrong:
+        //   two launches that happened to share one String instance made
+        //   cancelling the OLDER export clear the NEWER one's slot.
+        //   An int == int comparison does not trigger S4973.
+        if (_pendingExportContentCode == requestCode) {
             _pendingExportContent = null;
             _pendingExportType = "settings";
+            _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
         }
         notifyExportCancelled();
         return true;
@@ -328,6 +348,7 @@ public class SafPickerHelper {
     public void cancelPendingExport() {
         _pendingExportContent = null;
         _pendingExportType = "settings";
+        _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
         // v1.2.4 round-87 (T-20): a cancel is global — every pending export
         //   slot is dropped, not just the legacy one.
         _pendingExportByCode.clear();
@@ -365,6 +386,7 @@ public class SafPickerHelper {
         }
         _pendingExportContent = null;
         _pendingExportType = "settings"; // 重置为默认
+        _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
         if (data == null || data.getData() == null || content == null) {
             // round-97 (BUG-04): DocumentsUI may already have created a 0-byte
             //   document. A silent `return` left the JS "Exporting..." dialog
@@ -377,10 +399,16 @@ public class SafPickerHelper {
             //   A PGN request (code 1004) would then wrongly report failure on
             //   onSettingsExported. The request code is the authoritative
             //   channel; exportType is only a fallback for unknown codes.
-            final String failedType =
-                    (requestCode == REQUEST_CODE_EXPORT_PGN) ? "pgn"
-                    : (requestCode == REQUEST_CODE_EXPORT_SETTINGS) ? "settings"
-                    : ((exportType != null) ? exportType : "settings");
+            // v1.2.4 round-104 (T-20): the three-level nested ternary is split
+            //   (SonarCloud java:S3358). Same precedence and same values.
+            final String failedType;
+            if (requestCode == REQUEST_CODE_EXPORT_PGN) {
+                failedType = "pgn";
+            } else if (requestCode == REQUEST_CODE_EXPORT_SETTINGS) {
+                failedType = "settings";
+            } else {
+                failedType = (exportType != null) ? exportType : "settings";
+            }
             if ("pgn".equals(failedType)) {
                 callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(false,'');");
             } else {

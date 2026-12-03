@@ -1051,3 +1051,22 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 > **教训**：T-103-13 的访问器是按「声明之后」就近插入的，但项目的负向 guardrail 依赖
 > **声明之间的相对位置**。凡是在既有声明之间插入代码的改动，必须跑一遍完整 guardrail 电池，
 > 不能只靠 `node --check` + 重建一致性 —— 语法与字节都合法，负向断言却会红。
+
+## round-104 — CodeRabbit 8 条 + SonarCloud 13 条（2026-12-04）
+
+- **输入**：SonarCloud PR#68 实时 **74 条**（分析 commit `0733d3b8`）+ CodeRabbit 邮件 **8 条**
+  （Major 1 + Minor 7，PDF 5 页 / 11,436 字符 / `(cid:)` 残留 0，计数表格栅格化视觉核验）。
+- **判定**：采纳 **21 项**（CodeRabbit 8 全采纳 + SonarCloud 13），剔除 **60 条**（命名 18、
+  `typeof` 12、可选链 9、`java:S125` 6 误报、S100 4、S7758 3、S4165 3、S4138 3、S107 3、S6201 2、S5843 1）。
+- **Quality Gate 的唯一红项**：`new_reliability_rating actual=3 阈值=1`，来源是唯一的 BUG
+  `java:S4973` `SafPickerHelper.java:310`。**D-104-01 = 重构为按 requestCode 追踪**（新增
+  `_pendingExportContentCode`，8 个写入点同步），门禁应转绿。
+- **CodeRabbit 8 条中 6 条指向我 round-103 的工作**（T-02 落盘顺序 / T-04 回滚活性 / T-05 恢复时机 /
+  T-06 返回键顺序 / T-07 锁内重读 / T-08 选项恢复竞争），另有 T-01 是我 round-103 的文档数字漏改。
+- **验证**：token 按步失效差分 8/8（round-103 已跑）；**`extractPvMoves` 新旧差分 568,457 例 0 差异**；
+  10 个 `chess.src` 模块 `node --check` 全过；`build-chess.py` 两次重建逐字节一致；
+  `javac` + `android.jar` + 桩编译 22 源文件 → 108 class、0 错误；6 组 guardrail 全 `passed=total`。
+- **bundle**：`chess.html` 27090 LF / 1668520 B / SHA-256 `042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b`；v11/v13
+  `BUNDLE_SHA256` 同批前进，旧 pin `2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889` / 1662396 B / 27003 LF 保留为历史注释。
+- **边界**：`♟️` 渲染仍未做真机核验；v11 27/27、v13 38/38 需 CI 实测；本轮未触碰 `verifier/v11|v13/`
+  门禁程序（只改 `source_archive.py` 的 pin）。

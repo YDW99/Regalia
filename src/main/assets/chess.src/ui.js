@@ -1976,6 +1976,10 @@ let gameClocks=null;
 //   and only the write is re-routed.
 function setGameClocks(v){gameClocks=v;}
 let gameClockTimerId=null;
+// v1.2.4 round-104 (T-10..14): cross-module write accessors. SonarJS S2703 flags bare
+//   cross-module assignment as an implicit global; round-85/93 established
+//   "single let + accessor". NO duplicate let — the declaration stays here.
+function setGameClockTimerId(v){gameClockTimerId=v;}
 let gameClockExpired=null;
 
 // v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import

@@ -290,14 +290,30 @@ public class EngineConfigHelper {
                 public void run() {
                     try {
                         synchronized (_autoConfigLock) {
+                            // v1.2.4 round-104 (T-07): re-read the switch UNDER THIS LOCK.
+                            //   The user may have turned autoConfig back ON while this
+                            //   restore was still queued; the old code only checked engine
+                            //   readiness, so a stale restore could push MANUAL
+                            //   Threads/Hash AFTER a fresh detection had already published
+                            //   the auto values — leaving the live engine on manual values
+                            //   while the switch says ON. Still OFF -> restore proceeds.
+                            if (callbacks.isAutoConfigEnabled()) return;
                             if (!callbacks.isEngineReady()) return;
                             callbacks.sendSetOptionAndWait(OPT_THREADS,
                                     String.valueOf(callbacks.getEngineThreads()));
                             callbacks.sendSetOptionAndWait("Hash",
                                     String.valueOf(callbacks.getEngineHash()));
                         }
-                    // 有意兜底：后台线程最外层 run() 的保命 catch，防止 Error 逃逸
-                    } catch (Throwable e) {
+                    // v1.2.4 round-104 (T-19): catch Exception, not Throwable — the
+                    //   project's standing convention (ChessWebViewClient:117,
+                    //   HapticManager:117): Errors (OOM / StackOverflow) must NOT be
+                    //   swallowed. This is a daemon thread, so an escaping Error only
+                    //   ends this one restore task. SonarCloud java:S1181 flagged it;
+                    //   the two pre-existing catch (Throwable) sites in this file
+                    //   (:342 thread run() with a finally, :438 method level) are NOT
+                    //   reported because the PR view lists new code only, and they
+                    //   carry a documented round-47 rationale — left untouched here.
+                    } catch (Exception e) {
                         Log.w(TAG, "autoConfig OFF manual restore failed", e); // mobsf-ignore: android_logging
                     }
                 }

@@ -27,6 +27,11 @@
 
 // Stockfish evaluation state (declared first to avoid TDZ issues)
 let _sfEval=0,_sfEvalReady=false,_evalLoading=false;
+// v1.2.4 round-104 (T-10..14): cross-module write accessors. SonarJS S2703 flags bare
+//   cross-module assignment as an implicit global; round-85/93 established
+//   "single let + accessor". NO duplicate let — the declaration stays here.
+function setSfEvalReady(v){_sfEvalReady=v;}
+function setEvalLoading(v){_evalLoading=v;}
 // v1.2.4 round-87 (T-14, IN-06): a review eval that was REQUESTED but never
 //   DISPATCHED (the engine/bridge was not ready) is not a running search.
 //   The 120s engine heartbeat excludes `!_evalLoading` so that a legitimately
@@ -646,6 +651,10 @@ function _reviewEvalCacheBindGame(){
       // round-101/102 的 token 是单个哈希、没有逐走法粒度，无法证明这份缓存属于
       //   哪一局。**清空**：错误评估会误导用户，缺失评估只花引擎时间。
       try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
+      // v1.2.4 round-104 (T-02): flush BEFORE the token write — see the note on
+      //   the main path below. clear() already forces a sync write, but it can
+      //   fail (both backends down), and then the token must not get ahead of it.
+      try{_reviewEvalCache._flushSync();}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
       _reviewEvalCacheWriteToken(_tok);
       return;
     }
@@ -668,6 +677,15 @@ function _reviewEvalCacheBindGame(){
         }
       }
     }
+    // v1.2.4 round-104 (T-02): the per-key delete() above only arms a 150 ms
+    //   DEBOUNCE_MS save (ai-bridge.js:297), while the token write below is
+    //   SYNCHRONOUS. If the app is killed before that debounce fires and without
+    //   onPause / onStop / onDestroy (which would call _flushReviewEvalCache()),
+    //   the disk would hold the NEW token next to the OLD cache — on the next
+    //   bind the tokens match, nothing is deleted, and the review page would
+    //   show the previous game's evals until the game changes. The token must
+    //   never get ahead of the cache mutation, so flush first.
+    try{_reviewEvalCache._flushSync();}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
     _reviewEvalCacheWriteToken(_tok);
   }catch(e){console.warn('[AIBridge] _reviewEvalCacheBindGame failed:',e?.message?e.message:e);}
 }

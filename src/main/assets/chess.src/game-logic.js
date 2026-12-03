@@ -3389,6 +3389,15 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
       console.error('engineGoNewGame fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
+      // v1.2.4 round-104 (T-03): EVERY dispatch branch threw, so the engine never
+      //   received the search command — the ack can never arrive. The watchdog
+      //   armed for this request must be cleared, otherwise it still matches the
+      //   current generation (doAIMove() returns at its cap BEFORE bumping
+      //   _aiMoveRequestId) and fires 30 s later: it would zero _aiRetryCount and
+      //   dispatch again although the UI already showed the timeout toast.
+      //   A SUCCESSFUL fallback dispatch keeps the watchdog on purpose (round-48
+      //   BUG-8) — only the all-failed path disarms it.
+      _clearGoAckWatchdog();
       // v1.2.3 round-55 (PR56 CR follow-up): NO catch-side _aiRetryCount++ —
       //   doAIMove() is the single counter owner (see the engineGo fallback
       //   branch below). Just reschedule; doAIMove's own cap decides give-up.
@@ -3401,6 +3410,15 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
       console.error('engineGo fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
+      // v1.2.4 round-104 (T-03): EVERY dispatch branch threw, so the engine never
+      //   received the search command — the ack can never arrive. The watchdog
+      //   armed for this request must be cleared, otherwise it still matches the
+      //   current generation (doAIMove() returns at its cap BEFORE bumping
+      //   _aiMoveRequestId) and fires 30 s later: it would zero _aiRetryCount and
+      //   dispatch again although the UI already showed the timeout toast.
+      //   A SUCCESSFUL fallback dispatch keeps the watchdog on purpose (round-48
+      //   BUG-8) — only the all-failed path disarms it.
+      _clearGoAckWatchdog();
       // v1.2.3 round-55 (PR56 CR follow-up): single-counter contract.
       //   doAIMove() increments _aiRetryCount on entry and gives up
       //   (ai_timeout + reset) at >=3; a successful dispatch is zeroed via
@@ -3429,8 +3447,8 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
 //   retry disarms the safety timer's guard and strands the game on the AI's
 //   turn. Same retry contract as the timed branches (round-55: no catch-side
 //   increment — doAIMove() owns the counter and the ai_timeout give-up).
-if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
-else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
 }
 console.warn('_requestStockfishMove: engine not available, _engineReady=',_engineReady);
 showToast(T('engine_unavailable_hint'));

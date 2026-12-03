@@ -4686,6 +4686,15 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
       console.error('engineGoNewGame fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
+      // v1.2.4 round-104 (T-03): EVERY dispatch branch threw, so the engine never
+      //   received the search command — the ack can never arrive. The watchdog
+      //   armed for this request must be cleared, otherwise it still matches the
+      //   current generation (doAIMove() returns at its cap BEFORE bumping
+      //   _aiMoveRequestId) and fires 30 s later: it would zero _aiRetryCount and
+      //   dispatch again although the UI already showed the timeout toast.
+      //   A SUCCESSFUL fallback dispatch keeps the watchdog on purpose (round-48
+      //   BUG-8) — only the all-failed path disarms it.
+      _clearGoAckWatchdog();
       // v1.2.3 round-55 (PR56 CR follow-up): NO catch-side _aiRetryCount++ —
       //   doAIMove() is the single counter owner (see the engineGo fallback
       //   branch below). Just reschedule; doAIMove's own cap decides give-up.
@@ -4698,6 +4707,15 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
       console.error('engineGo fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
+      // v1.2.4 round-104 (T-03): EVERY dispatch branch threw, so the engine never
+      //   received the search command — the ack can never arrive. The watchdog
+      //   armed for this request must be cleared, otherwise it still matches the
+      //   current generation (doAIMove() returns at its cap BEFORE bumping
+      //   _aiMoveRequestId) and fires 30 s later: it would zero _aiRetryCount and
+      //   dispatch again although the UI already showed the timeout toast.
+      //   A SUCCESSFUL fallback dispatch keeps the watchdog on purpose (round-48
+      //   BUG-8) — only the all-failed path disarms it.
+      _clearGoAckWatchdog();
       // v1.2.3 round-55 (PR56 CR follow-up): single-counter contract.
       //   doAIMove() increments _aiRetryCount on entry and gives up
       //   (ai_timeout + reset) at >=3; a successful dispatch is zeroed via
@@ -4726,8 +4744,8 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
 //   retry disarms the safety timer's guard and strands the game on the AI's
 //   turn. Same retry contract as the timed branches (round-55: no catch-side
 //   increment — doAIMove() owns the counter and the ai_timeout give-up).
-if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
-else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
 }
 console.warn('_requestStockfishMove: engine not available, _engineReady=',_engineReady);
 showToast(T('engine_unavailable_hint'));
@@ -7344,6 +7362,11 @@ if (typeof window !== 'undefined') {
 
 // Stockfish evaluation state (declared first to avoid TDZ issues)
 let _sfEval=0,_sfEvalReady=false,_evalLoading=false;
+// v1.2.4 round-104 (T-10..14): cross-module write accessors. SonarJS S2703 flags bare
+//   cross-module assignment as an implicit global; round-85/93 established
+//   "single let + accessor". NO duplicate let — the declaration stays here.
+function setSfEvalReady(v){_sfEvalReady=v;}
+function setEvalLoading(v){_evalLoading=v;}
 // v1.2.4 round-87 (T-14, IN-06): a review eval that was REQUESTED but never
 //   DISPATCHED (the engine/bridge was not ready) is not a running search.
 //   The 120s engine heartbeat excludes `!_evalLoading` so that a legitimately
@@ -7963,6 +7986,10 @@ function _reviewEvalCacheBindGame(){
       // round-101/102 的 token 是单个哈希、没有逐走法粒度，无法证明这份缓存属于
       //   哪一局。**清空**：错误评估会误导用户，缺失评估只花引擎时间。
       try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
+      // v1.2.4 round-104 (T-02): flush BEFORE the token write — see the note on
+      //   the main path below. clear() already forces a sync write, but it can
+      //   fail (both backends down), and then the token must not get ahead of it.
+      try{_reviewEvalCache._flushSync();}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
       _reviewEvalCacheWriteToken(_tok);
       return;
     }
@@ -7985,6 +8012,15 @@ function _reviewEvalCacheBindGame(){
         }
       }
     }
+    // v1.2.4 round-104 (T-02): the per-key delete() above only arms a 150 ms
+    //   DEBOUNCE_MS save (ai-bridge.js:297), while the token write below is
+    //   SYNCHRONOUS. If the app is killed before that debounce fires and without
+    //   onPause / onStop / onDestroy (which would call _flushReviewEvalCache()),
+    //   the disk would hold the NEW token next to the OLD cache — on the next
+    //   bind the tokens match, nothing is deleted, and the review page would
+    //   show the previous game's evals until the game changes. The token must
+    //   never get ahead of the cache mutation, so flush first.
+    try{_reviewEvalCache._flushSync();}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
     _reviewEvalCacheWriteToken(_tok);
   }catch(e){console.warn('[AIBridge] _reviewEvalCacheBindGame failed:',e?.message?e.message:e);}
 }
@@ -13739,7 +13775,11 @@ function _pgnFirstGameSplit(text){
       // Movetext (any other non-blank content) ends the tag section.
       _inTags=false;
     }
-    _run=_isBlank?(_run===-1?_i:_run):-1;
+    // v1.2.4 round-104 (T-21): the nested ternary is split (SonarJS S3358).
+    //   Same values: a blank line starts a run at _i unless one is already
+    //   open, any other line closes the run.
+    if(!_isBlank){_run=-1;}
+    else if(_run===-1){_run=_i;}
   }
   if(!_cuts.length)return [text];
   const _out=[text.slice(0,_cuts[0][0])];
@@ -14799,19 +14839,22 @@ const _IMPORT_ROLLBACK_FIELDS=[
 // replaced), so the manifest snapshots a COPY of its entries and restores
 // them into the SAME Map instance (identity preserved).
 ['_visualAnnotationsCache',null,function(){
+  let _m=null;
   try{
-    const _m=new Map();
+    _m=new Map();
     if(_visualAnnotationsCache)_visualAnnotationsCache.forEach(function(v,k){
       _m.set(k,(v&&typeof v==='object')?{csl:(v.csl||[]).slice(),cal:(v.cal||[]).slice(),imported:!!v.imported}:v);
     });
-    return _m;
   }catch(e){
     // v1.2.4 round-103 (T-27): returning null is the SAFE direction — the
     //   setter then clears the live Map and restores nothing, so a torn
     //   snapshot can never write half-built annotation entries back. The
     //   rollback toast already reports "not restored" via _rollbackOk.
-    return null;
+    // v1.2.4 round-104 (T-17): comment-ONLY catch body. SonarJS S2486 accepts a
+    //   catch whose body is comments alone, so the `return` moved below the
+    //   try/catch; _m stays null on a torn snapshot, same value as before.
   }
+  return _m;
 },function(v){
   // v1.2.4 round-103 (T-04): iterate the SNAPSHOT v, not the just-cleared Map.
   //   The old code walked _visualAnnotationsCache AFTER clear(), so it restored
@@ -14864,6 +14907,14 @@ function importPGN(pgnText){
   _preImportChess960Mode=false;
   _preImportEvalCache=null;
   let _identityTouched=false;
+  // v1.2.4 round-104 (T-05): whether THIS import already cleared the eval cache.
+  //   _identityTouched is raised BEFORE _parsePGN(), but the cache is only
+  //   snapshotted+cleared afterwards — so a parse that throws (e.g. a nested
+  //   variation whose recursive flattening blows the stack) leaves
+  //   _preImportEvalCache null while _identityTouched is already true. The local
+  //   rollback then handed null to the restorer, which CLEARED the original game's
+  //   evals and wrote nothing back. This flag keeps the two facts apart.
+  let _evalCacheCleared=false;
   try{
   // Reject FEN-only input — Paste PGN only accepts PGN format
   const trimmed=pgnText.trim();
@@ -14940,13 +14991,18 @@ function importPGN(pgnText){
   // invalidates the entire key space).
   // v1.2.4 round-103 (T-06): capture the original game's evals BEFORE the clear.
   _preImportEvalCache=(function(){
+    let _m=null;
     try{
-      const _m=new Map();
+      _m=new Map();
       if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
         for(const _k of _reviewEvalCache.keys()){_m.set(_k,_reviewEvalCache.peek(_k));}
       }
-      return _m;
-    }catch(e){return null;}
+    }catch(e){
+      // v1.2.4 round-104 (T-18): comment-ONLY catch body (SonarJS S2486). _m
+      //   stays null, which the rollback restorer reads as "restore nothing"
+      //   after clearing — the safe direction, same as the previous return null.
+    }
+    return _m;
   })();
   try{
     if(_reviewEvalCache !== undefined&&_reviewEvalCache){
@@ -14954,6 +15010,9 @@ function importPGN(pgnText){
     }
     if(typeof _reviewEvalRequestedStep!=='undefined')_reviewEvalRequestedStep=-1;
   }catch(e){console.warn('importPGN: review eval cache clear failed',e);}
+  // v1.2.4 round-104 (T-05): from here on the original game's evals are gone, so a
+  //   later failure MUST restore them from the snapshot.
+  _evalCacheCleared=true;
 
   // v1.0.4 NEW: Detect Chess960 variant from PGN [Variant] tag.
   // If detected, enable Chess960 engine mode and set gameVariant for PGN round-trip.
@@ -15751,10 +15810,33 @@ function importPGN(pgnText){
       if(_clockWasRunning&&typeof gameClocks!=='undefined'&&gameClocks
       &&(typeof gameClockExpired==='undefined'||!gameClockExpired)
       &&typeof _tickGameClock==='function'&&typeof gameClockTimerId!=='undefined'){
-        if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
-        gameClockTimerId=setInterval(_tickGameClock,200);
+        if(gameClockTimerId){clearInterval(gameClockTimerId);setGameClockTimerId(null);}
+        setGameClockTimerId(setInterval(_tickGameClock,200));
       }
       if(typeof render==='function')render();
+      // v1.2.4 round-104 (T-04): the rollback restores isAIThinking from the
+      //   snapshot, but _resetGameUIState() already set it false, invalidated the
+      //   AI request epoch and killed the safety timer (ui.js:5613-5620). So a
+      //   restored TRUE means "the AI was thinking when the import started" with NO
+      //   search in flight — and doAIMove() returns early while isAIThinking is true,
+      //   so the original game sat at the AI's turn forever with no pending request.
+      //   Clear the stale flag and re-dispatch; doAIMove() self-guards on gameOver /
+      //   reviewMode / setupMode / currentTurn / showDrawClaimPrompt.
+      //   _aiRetryCount is reset too: the interrupted search's retry budget must not
+      //   make the fresh dispatch give up immediately.
+      if(typeof isAIThinking!=='undefined'&&isAIThinking){
+        try{
+          if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('import-rollback');
+          if(typeof setIsAIThinking==='function')setIsAIThinking(false);
+          else console.warn('[Tablebase] setIsAIThinking missing — AI may stay stuck');
+          if(typeof setAiBarInfo==='function')setAiBarInfo('');
+          if(typeof setAiRetryCount==='function')setAiRetryCount(0);
+          if(typeof render==='function')render();
+          if(typeof doAIMove==='function')doAIMove();
+        }catch(e){
+          console.warn('[Tablebase] rollback AI re-dispatch failed:',e?.message?e.message:e);
+        }
+      }
       _rollbackRestored=true;
       }else if(_identityTouched){
       // v1.2.4 round-103 (T-07): the snapshot was never taken, but THIS call had
@@ -15764,6 +15846,10 @@ function importPGN(pgnText){
       for(const _rf of _IMPORT_ROLLBACK_FIELDS){
         const _n=_rf[0];
         if(_n!=='gameVariant'&&_n!=='gameSPID'&&_n!=='_engineChess960Mode'&&_n!=='_reviewEvalCache')continue;
+        // v1.2.4 round-104 (T-05): only restore the eval cache when THIS import
+        //   actually cleared it. Before that point _preImportEvalCache is still
+        //   null and the restorer would clear the original evals for nothing.
+        if(_n==='_reviewEvalCache'&&!_evalCacheCleared)continue;
         try{_rf[3](_rf[2]());}
         catch(e){_rollbackOk=false;console.warn('[Tablebase] rollback field "'+_n+'" failed:',e?.message?e.message:e);}
       }
@@ -16706,7 +16792,8 @@ function _startGameImpl(){
   //   base, so the base must be the position BEFORE moveRecords[0] —
   //   otherwise the ECO moves were applied twice. Both sites now use the
   //   single source of truth _deriveReviewBaseState() (ui.js).
-  reviewBaseState=(typeof _deriveReviewBaseState==='function')?_deriveReviewBaseState():cloneS(gameState);
+  // v1.2.4 round-104 (T-11): routed through the accessor (S2703).
+  setReviewBaseState((typeof _deriveReviewBaseState==='function')?_deriveReviewBaseState():cloneS(gameState));
   _resetEvalState();
   // v1.0.4 EXPANSION (this round): Initialize the game clocks based on dlgTimeControl.
   // If type === 'off', gameClocks remains null and PGN export will use [%emt] (elapsed
@@ -17632,7 +17719,7 @@ if(typeof _invalidateCachesForUndoneMoves==='function'){
   //   critical-move markers from the shortened moveRecords.
   try{
     if(typeof _findCriticalMoves==='function'){
-      reviewCritical=_findCriticalMoves();
+      setReviewCritical(_findCriticalMoves());
     }
   }catch(e){console.warn('undoMove: reviewCritical recompute failed',e);}
 }
@@ -18297,7 +18384,7 @@ gameState.setupCastleMarks=new Set();
 // a 'play' value that gameStatus() never returns — dead check. Simplified to
 // a direct call which internally decides whether to apply game-over.
 _applyGameOver(gameStatus(gameState));
-_sfEvalReady=false;
+setSfEvalReady(false);
 // v1.2.4 round-100 (T-35): only PRE-SET the "evaluating" flag when the
 //   engine is actually ready. requestEngineEval() returns early while the
 //   engine is not ready (ai-bridge.js) and does NOT clear _evalLoading, so
@@ -18306,7 +18393,7 @@ _sfEvalReady=false;
 //   (ui.js) blinded the restart watchdog for the rest of the session.
 //   When the engine is not ready the flag stays false and the eventual
 //   onEngineReady -> requestEngineEval() re-arms it.
-_evalLoading=!!_engineReady;requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
+setEvalLoading(!!_engineReady);requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
 
 // v1.2.3 round-49 (BUG-13): bilingual strings for the setup-modified confirm
 //   dialog. The canonical _i18n T-table lives in game-logic.js, which is OUT
@@ -18878,20 +18965,24 @@ function _savePGNCancel(){
  *   BACK press feel dead while the browser stayed open.
  */
 function handleBackPress(){
-  // v1.2.4 round-103 (T-20): BACK must close the VISIBLE topmost layer. The
-  //   exit-confirm and r94 dialogs are body-appended position:fixed
-  //   z-index:10000 overlays, so they cover the in-#app draw-claim prompt that
-  //   round-100 (T-38) made topmost WITHIN #app. Checking showDrawClaimPrompt
-  //   first therefore declined an INVISIBLE claim and returned, leaving the
-  //   visible dialog open — the first BACK press felt dead and the draw claim
-  //   was silently rejected. Order now follows the real stacking:
-  //   body-appended z-index:10000 first (exit-confirm is the newest, then
-  //   r94), then the in-#app prompt.
-  // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — topmost priority.
-  //   It is a body-appended z-index:10000 overlay (never co-exists with the
-  //   other body-appended dialogs below, but if it ever did it would be the
-  //   newest). BACK = Cancel (stay in the app), matching its visible Cancel
-  //   button and the backdrop click.
+  // v1.2.4 round-103 (T-20) + round-104 (T-06): BACK must close the VISIBLE
+  //   topmost layer. The draw-claim prompt is rendered INSIDE #app as a plain
+  //   `.dov` (z-index:300, ui.js _renderDrawClaimDialog), so EVERY body-appended
+  //   full-screen overlay covers it. round-103 moved only exit-confirm and r94;
+  //   the export-annotation (z:10000), setup-modified (z:10000) and
+  //   partial-eval (z:100000) dialogs were still checked AFTER the claim, so a
+  //   covered claim was silently declined and the visible dialog stayed open.
+  //   The order below now follows the real stacking — highest z-index first —
+  //   and only then the in-#app prompt.
+  // v1.1.2 Phase 68: Partial-eval-coverage dialog — z-index:100000, the
+  //   topmost overlay of all. BACK = Cancel.
+  if(typeof _pgnPartialEvalDialogActive!=='undefined'&&_pgnPartialEvalDialogActive){
+    if(typeof _pgnPartialEvalDialogDismiss==='function')_pgnPartialEvalDialogDismiss();
+    return;
+  }
+  // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — body-appended
+  //   z-index:10000 overlay. BACK = Cancel (stay in the app), matching its
+  //   visible Cancel button and the backdrop click.
   if(typeof window!=='undefined'&&typeof window._exitConfirmDialogDismiss==='function'){
     window._exitConfirmDialogDismiss();
     return;
@@ -18903,35 +18994,27 @@ function handleBackPress(){
     _r94DialogDismiss();
     return;
   }
-  // v1.2.4 round-100 (T-38): the draw-claim prompt is the TOPMOST layer.
-  //   The renderer (ui.js _renderDialogs) now really draws it LAST (on
-  //   top), so BACK has to close it FIRST — the "topmost" layer must be
-  //   the same one on both paths. It used to be closed LAST, i.e. after
-  //   every other dialog, while the renderer painted it in the middle of
-  //   the stack: BACK dismissed an invisible layer and left the visible
-  //   one open.
+  // v1.1.1 Phase 65: Export annotation dialog — body-appended z-index:10000.
+  //   BACK = Cancel.
+  if(typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive){
+    if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();
+    return;
+  }
+  // v1.2.3 round-49 (BUG-13): setup-modified confirm dialog — body-appended
+  //   z-index:10000. BACK = Cancel (stay in setup mode; matches its visible
+  //   Cancel button).
+  if(typeof window!=='undefined'&&typeof window._setupExitDialogDismiss==='function'){
+    window._setupExitDialogDismiss();
+    return;
+  }
+  // v1.2.4 round-100 (T-38): the draw-claim prompt is the topmost layer WITHIN
+  //   #app — the renderer (ui.js _renderDialogs) draws it LAST there, so once
+  //   every body-appended overlay above is gone BACK has to close it next.
   //   Back press = "Continue Playing" (declining the claim), matching the
   //   dialog's secondary button and the product decision that the Android
   //   back gesture must never silently ACCEPT a draw.
   if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
     _declineDrawClaim();
-    return;
-  }
-  // v1.1.1 Phase 65: Export annotation dialog — back button = Cancel
-  if(typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive){
-    if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();
-    return;
-  }
-  // v1.1.2 Phase 68: Partial-eval-coverage dialog — back button = Cancel
-  //   (matches the export annotation dialog pattern).
-  if(typeof _pgnPartialEvalDialogActive!=='undefined'&&_pgnPartialEvalDialogActive){
-    if(typeof _pgnPartialEvalDialogDismiss==='function')_pgnPartialEvalDialogDismiss();
-    return;
-  }
-  // v1.2.3 round-49 (BUG-13): setup-modified confirm dialog — back = Cancel
-  //   (stay in setup mode; matches the dialog's visible Cancel button).
-  if(typeof window!=='undefined'&&typeof window._setupExitDialogDismiss==='function'){
-    window._setupExitDialogDismiss();
     return;
   }
   // v1.0.8 UI: Promotion dialog takes highest priority — it blocks all other
@@ -21323,6 +21406,10 @@ let gameClocks=null;
 //   and only the write is re-routed.
 function setGameClocks(v){gameClocks=v;}
 let gameClockTimerId=null;
+// v1.2.4 round-104 (T-10..14): cross-module write accessors. SonarJS S2703 flags bare
+//   cross-module assignment as an implicit global; round-85/93 established
+//   "single let + accessor". NO duplicate let — the declaration stays here.
+function setGameClockTimerId(v){gameClockTimerId=v;}
 let gameClockExpired=null;
 
 // v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import

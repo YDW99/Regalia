@@ -248,7 +248,8 @@ function _startGameImpl(){
   //   base, so the base must be the position BEFORE moveRecords[0] —
   //   otherwise the ECO moves were applied twice. Both sites now use the
   //   single source of truth _deriveReviewBaseState() (ui.js).
-  reviewBaseState=(typeof _deriveReviewBaseState==='function')?_deriveReviewBaseState():cloneS(gameState);
+  // v1.2.4 round-104 (T-11): routed through the accessor (S2703).
+  setReviewBaseState((typeof _deriveReviewBaseState==='function')?_deriveReviewBaseState():cloneS(gameState));
   _resetEvalState();
   // v1.0.4 EXPANSION (this round): Initialize the game clocks based on dlgTimeControl.
   // If type === 'off', gameClocks remains null and PGN export will use [%emt] (elapsed

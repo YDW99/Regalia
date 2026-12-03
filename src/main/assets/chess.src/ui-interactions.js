@@ -617,7 +617,7 @@ if(typeof _invalidateCachesForUndoneMoves==='function'){
   //   critical-move markers from the shortened moveRecords.
   try{
     if(typeof _findCriticalMoves==='function'){
-      reviewCritical=_findCriticalMoves();
+      setReviewCritical(_findCriticalMoves());
     }
   }catch(e){console.warn('undoMove: reviewCritical recompute failed',e);}
 }
@@ -1282,7 +1282,7 @@ gameState.setupCastleMarks=new Set();
 // a 'play' value that gameStatus() never returns — dead check. Simplified to
 // a direct call which internally decides whether to apply game-over.
 _applyGameOver(gameStatus(gameState));
-_sfEvalReady=false;
+setSfEvalReady(false);
 // v1.2.4 round-100 (T-35): only PRE-SET the "evaluating" flag when the
 //   engine is actually ready. requestEngineEval() returns early while the
 //   engine is not ready (ai-bridge.js) and does NOT clear _evalLoading, so
@@ -1291,7 +1291,7 @@ _sfEvalReady=false;
 //   (ui.js) blinded the restart watchdog for the rest of the session.
 //   When the engine is not ready the flag stays false and the eventual
 //   onEngineReady -> requestEngineEval() re-arms it.
-_evalLoading=!!_engineReady;requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
+setEvalLoading(!!_engineReady);requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
 
 // v1.2.3 round-49 (BUG-13): bilingual strings for the setup-modified confirm
 //   dialog. The canonical _i18n T-table lives in game-logic.js, which is OUT
@@ -1863,20 +1863,24 @@ function _savePGNCancel(){
  *   BACK press feel dead while the browser stayed open.
  */
 function handleBackPress(){
-  // v1.2.4 round-103 (T-20): BACK must close the VISIBLE topmost layer. The
-  //   exit-confirm and r94 dialogs are body-appended position:fixed
-  //   z-index:10000 overlays, so they cover the in-#app draw-claim prompt that
-  //   round-100 (T-38) made topmost WITHIN #app. Checking showDrawClaimPrompt
-  //   first therefore declined an INVISIBLE claim and returned, leaving the
-  //   visible dialog open — the first BACK press felt dead and the draw claim
-  //   was silently rejected. Order now follows the real stacking:
-  //   body-appended z-index:10000 first (exit-confirm is the newest, then
-  //   r94), then the in-#app prompt.
-  // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — topmost priority.
-  //   It is a body-appended z-index:10000 overlay (never co-exists with the
-  //   other body-appended dialogs below, but if it ever did it would be the
-  //   newest). BACK = Cancel (stay in the app), matching its visible Cancel
-  //   button and the backdrop click.
+  // v1.2.4 round-103 (T-20) + round-104 (T-06): BACK must close the VISIBLE
+  //   topmost layer. The draw-claim prompt is rendered INSIDE #app as a plain
+  //   `.dov` (z-index:300, ui.js _renderDrawClaimDialog), so EVERY body-appended
+  //   full-screen overlay covers it. round-103 moved only exit-confirm and r94;
+  //   the export-annotation (z:10000), setup-modified (z:10000) and
+  //   partial-eval (z:100000) dialogs were still checked AFTER the claim, so a
+  //   covered claim was silently declined and the visible dialog stayed open.
+  //   The order below now follows the real stacking — highest z-index first —
+  //   and only then the in-#app prompt.
+  // v1.1.2 Phase 68: Partial-eval-coverage dialog — z-index:100000, the
+  //   topmost overlay of all. BACK = Cancel.
+  if(typeof _pgnPartialEvalDialogActive!=='undefined'&&_pgnPartialEvalDialogActive){
+    if(typeof _pgnPartialEvalDialogDismiss==='function')_pgnPartialEvalDialogDismiss();
+    return;
+  }
+  // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — body-appended
+  //   z-index:10000 overlay. BACK = Cancel (stay in the app), matching its
+  //   visible Cancel button and the backdrop click.
   if(typeof window!=='undefined'&&typeof window._exitConfirmDialogDismiss==='function'){
     window._exitConfirmDialogDismiss();
     return;
@@ -1888,35 +1892,27 @@ function handleBackPress(){
     _r94DialogDismiss();
     return;
   }
-  // v1.2.4 round-100 (T-38): the draw-claim prompt is the TOPMOST layer.
-  //   The renderer (ui.js _renderDialogs) now really draws it LAST (on
-  //   top), so BACK has to close it FIRST — the "topmost" layer must be
-  //   the same one on both paths. It used to be closed LAST, i.e. after
-  //   every other dialog, while the renderer painted it in the middle of
-  //   the stack: BACK dismissed an invisible layer and left the visible
-  //   one open.
+  // v1.1.1 Phase 65: Export annotation dialog — body-appended z-index:10000.
+  //   BACK = Cancel.
+  if(typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive){
+    if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();
+    return;
+  }
+  // v1.2.3 round-49 (BUG-13): setup-modified confirm dialog — body-appended
+  //   z-index:10000. BACK = Cancel (stay in setup mode; matches its visible
+  //   Cancel button).
+  if(typeof window!=='undefined'&&typeof window._setupExitDialogDismiss==='function'){
+    window._setupExitDialogDismiss();
+    return;
+  }
+  // v1.2.4 round-100 (T-38): the draw-claim prompt is the topmost layer WITHIN
+  //   #app — the renderer (ui.js _renderDialogs) draws it LAST there, so once
+  //   every body-appended overlay above is gone BACK has to close it next.
   //   Back press = "Continue Playing" (declining the claim), matching the
   //   dialog's secondary button and the product decision that the Android
   //   back gesture must never silently ACCEPT a draw.
   if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
     _declineDrawClaim();
-    return;
-  }
-  // v1.1.1 Phase 65: Export annotation dialog — back button = Cancel
-  if(typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive){
-    if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();
-    return;
-  }
-  // v1.1.2 Phase 68: Partial-eval-coverage dialog — back button = Cancel
-  //   (matches the export annotation dialog pattern).
-  if(typeof _pgnPartialEvalDialogActive!=='undefined'&&_pgnPartialEvalDialogActive){
-    if(typeof _pgnPartialEvalDialogDismiss==='function')_pgnPartialEvalDialogDismiss();
-    return;
-  }
-  // v1.2.3 round-49 (BUG-13): setup-modified confirm dialog — back = Cancel
-  //   (stay in setup mode; matches the dialog's visible Cancel button).
-  if(typeof window!=='undefined'&&typeof window._setupExitDialogDismiss==='function'){
-    window._setupExitDialogDismiss();
     return;
   }
   // v1.0.8 UI: Promotion dialog takes highest priority — it blocks all other

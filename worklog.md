@@ -1338,3 +1338,17 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 > **教训**：T-103-13 的访问器是按「声明之后」就近插入的，但项目的负向 guardrail 依赖
 > **声明之间的相对位置**。凡是在既有声明之间插入代码的改动，必须跑一遍完整 guardrail 电池，
 > 不能只靠 `node --check` + 重建一致性 —— 语法与字节都合法，负向断言却会红。
+
+## round-104（2026-12-04）— CodeRabbit 8 条 + SonarCloud 13 条
+
+- 输入：SonarCloud 实时 74 条（分析 commit `0733d3b8`）+ CodeRabbit 邮件 8 条（Major 1 + Minor 7）。
+  CodeRabbit PDF 按 `pdf:pdf` 流程读取，计数表格栅格化视觉核验（Major 1 + Minor 7 与文本提取一致）。
+- 判定：采纳 21 项 / 剔除 60 条。Quality Gate 唯一红项是 `java:S4973`（BUG），D-104-01 重构为按
+  requestCode 追踪。
+- 实施波次：W0（T-04 Major + T-09 门禁红）→ W1（T-02 TLA+ 落盘顺序、T-05、T-03、T-06、T-07、T-01）→
+  W2（T-08 Heavy lift、5 条 S2703、`extractPvMoves` 复杂度、S2486 ×2、S1181、S3358 ×2）→ W3/W4。
+- 验证：`extractPvMoves` 新旧差分 **568,457 例 0 差异**（基线为 round-103 落库态）；10 模块 `node --check`；
+  两次重建逐字节一致；`javac` 108 class 0 错误；6 组 guardrail 全绿。
+- **诚实记录**：CodeRabbit 8 条里 6 条是我 round-103 引入或暴露的。round-103 我做对了门禁与等价性验证，
+  却漏了「异步落盘顺序」「回滚后的状态机活性」「锁内重读开关」三类走查 —— 本轮已把它们写进硬性约束。
+- 边界：未提交、未推送、未做远端写操作（待用户确认）。

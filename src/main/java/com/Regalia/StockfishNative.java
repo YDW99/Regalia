@@ -554,21 +554,16 @@ public class StockfishNative {
         if (line == null) return "";
         final int n = line.length();
         for (int i = 0; i + 1 < n; i++) {
-            final char c0 = line.charAt(i);
-            final char c1 = line.charAt(i + 1);
-            if (!((c0 == 'p' || c0 == 'P') && (c1 == 'v' || c1 == 'V'))) continue;
-            if (i > 0 && isPvWordChar(line.charAt(i - 1))) continue;   // \b
-            int j = i + 2;
-            final int wsStart = j;
-            while (j < n && isPvSpace(line.charAt(j))) j++;           // \s+
-            if (j == wsStart) continue;
-            final int movesStart = j;
-            int movesEnd = j;
-            // v1.2.4 round-103 (T-24): the per-move matcher moved into pvMoveEnd(),
-            //   which returns the index just past ONE move, or its own argument when no
-            //   move starts there. Same single left-to-right pass, no backtracking, no
-            //   recursion, O(1) extra space - the loop only repeats until the helper stops
-            //   advancing.
+            final int movesStart = pvTokenMovesStart(line, i);
+            // v1.2.4 round-104 (T-15): the three token-rejection `continue`s are now
+            //   one -1 from pvTokenMovesStart(). A rejected position AND a position
+            //   whose token carries no move BOTH keep scanning, exactly as before.
+            if (movesStart < 0) continue;
+            int movesEnd = movesStart;
+            // v1.2.4 round-103 (T-24): the per-move matcher lives in pvMoveEnd(),
+            //   which returns the index just past ONE move, or its own argument when
+            //   no move starts there. Same single left-to-right pass, no backtracking,
+            //   no recursion, O(1) extra space.
             int pvNext;
             while ((pvNext = pvMoveEnd(line, movesEnd)) > movesEnd) {   // (...)+
                 movesEnd = pvNext;
@@ -578,6 +573,30 @@ public class StockfishNative {
             }
         }
         return "";
+    }
+
+    /**
+     * v1.2.4 round-104 (T-15): is there a usable `pv` token AT index {@code i}?
+     * Returns the index of the first move after it, or -1 when this position is
+     * not a usable token (not `pv`, or preceded by a word char, or no whitespace
+     * after it). Extracted verbatim from extractPvMoves()'s loop body: identical
+     * character tests in identical order, so the scan is byte-for-byte the same.
+     *
+     * <p>round-103 (T-24) took extractPvMoves() from cognitive complexity 38 to
+     * 19, still above the S3776 limit of 15; this brings it well under.
+     */
+    private static int pvTokenMovesStart(String line, int i) {
+        final int n = line.length();
+        if (i + 1 >= n) return -1;
+        final char c0 = line.charAt(i);
+        final char c1 = line.charAt(i + 1);
+        if (!((c0 == 'p' || c0 == 'P') && (c1 == 'v' || c1 == 'V'))) return -1;
+        if (i > 0 && isPvWordChar(line.charAt(i - 1))) return -1;   // \b
+        int j = i + 2;
+        final int wsStart = j;
+        while (j < n && isPvSpace(line.charAt(j))) j++;           // \s+
+        if (j == wsStart) return -1;
+        return j;
     }
 
     private static boolean isPvWordChar(char c) {
@@ -4748,25 +4767,38 @@ public class StockfishNative {
             } catch (Exception e) {
                 Log.w(TAG, "engineStop: sendUciCommand failed", e);
             }
-            // v1.2.1: 若被打断的是 STATE_EVAL，需要主动恢复 gameplay 选项 ——
-            //   applyEvalModeOptions() 设置的 Contempt=0/MultiPV=1/UCI_AnalyseMode=true
-            //   否则会泄漏到下一次 gameplay 搜索（handleBestMove 的 STATE_EVAL 分支
-            //   才会调用 restoreGameplayOptions()，但 discard 路径不会进入该分支）。
-            // v1.2.4 round-86 (P0-13): mirror handleBestMove()'s guard
-            //   (line 3023: `if (!_evalDeepBatchActive) restoreGameplayOptions();`).
-            //   An analyze-all batch deliberately holds Contempt=0 / MultiPV=1 /
-            //   UCI_AnalyseMode=true for objective analysis. engineStop() is
-            //   exactly how a user aborts a batch (ui.js _prioritizeReviewStep ->
-            //   _engineStopHard), and without this guard the remaining batch
-            //   steps silently inherited the gameplay options -- the very
-            //   distortion the batch design exists to prevent.
-            if (stateBefore == STATE_EVAL && !_evalDeepBatchActive) {
-                try { restoreGameplayOptions(); }
-                catch (Exception t) { Log.w(TAG, "engineStop: restoreGameplayOptions failed", t); }
-            }
             // v1.2.3 round-44 (A5): drop MultiPV rows accumulated by the stopped
             //   search so the next search never displays stale lines.
             _multiPVData.clear();
+        }
+        // v1.2.1: 若被打断的是 STATE_EVAL，需要主动恢复 gameplay 选项 ——
+        //   applyEvalModeOptions() 设置的 Contempt=0/MultiPV=1/UCI_AnalyseMode=true
+        //   否则会泄漏到下一次 gameplay 搜索（handleBestMove 的 STATE_EVAL 分支
+        //   才会调用 restoreGameplayOptions()，但 discard 路径不会进入该分支）。
+        // v1.2.4 round-104 (T-08): this restore used to sit INSIDE `if (_armDiscard)`,
+        //   which left a hole. Interleaving: engineStop() reads STATE_EVAL and sets
+        //   STATE_NONE -> the reader consumes the bestmove and clears
+        //   _goIssuedForCurrentState -> handleBestMove() now reads STATE_NONE, skips the
+        //   STATE_EVAL branch (no restore) -> engineStop() reads the already-cleared flag,
+        //   _armDiscard is false (no restore). BOTH paths missed, so UCI_AnalyseMode=true
+        //   and the eval-mode MultiPV leaked into the next gameplay search — and
+        //   restoreGameplayOptions() is the ONLY place that sets UCI_AnalyseMode=false.
+        //   The restore is now driven by stateBefore, captured in the SAME stateLock
+        //   block as the state transition, so consume + transition + restore hang off
+        //   one decision and no longer depend on _goIssuedForCurrentState alone.
+        //   restoreGameplayOptions() only sends three fixed setoption commands, so a
+        //   double restore in the narrow window where handleBestMove() also restores
+        //   is idempotent and harmless.
+        // v1.2.4 round-86 (P0-13): mirror handleBestMove()'s guard — an analyze-all
+        //   batch deliberately holds Contempt=0 / MultiPV=1 / UCI_AnalyseMode=true for
+        //   objective analysis. engineStop() is exactly how a user aborts a batch
+        //   (ui.js _prioritizeReviewStep -> _engineStopHard), and without this guard the
+        //   remaining batch steps silently inherited the gameplay options -- the very
+        //   distortion the batch design exists to prevent. Batch skip behaviour is
+        //   therefore UNCHANGED.
+        if (stateBefore == STATE_EVAL && !_evalDeepBatchActive) {
+            try { restoreGameplayOptions(); }
+            catch (Exception t) { Log.w(TAG, "engineStop: restoreGameplayOptions failed", t); }
         }
     }
 

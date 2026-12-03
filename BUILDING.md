@@ -3,6 +3,88 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-104 build notes (2026-12-04) — 21-item remediation + APK rebuild
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-104 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### APK rebuilt and re-verified
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,707,502 bytes**, SHA-256
+`165da3769a5f0ab0a75638ce3209053528bd05201aec32691b4d7dd31ac04f8c`.
+
+`verifier/v11/verify-apk.py` and `verifier/v13/verify-apk.py` both report
+`APK-V11-GATE OK` / `APK-V13-GATE OK` on the **actual delivered bytes** —
+release build, **v1+v2+v3** signatures (v3.1 / v4 / SourceStamp: false),
+certificate `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc`,
+`versionCode='10204'` / `versionName='1.2.4'`, `sdkVersion:'23'` /
+`targetSdkVersion:'35'` / `compileSdkVersion='35'`, ABI
+(`native-code: 'arm64-v8a'`), the **eight** baseline permissions, signing
+blocks, the **current bundle** and the **exact engine**.
+
+| property | value |
+|---|---|
+| `engine_bytes` | 100,695,968 |
+| `engine_sha256` | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| `bundle_bytes` | 1,668,520 |
+| `bundle_sha256` | `042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b` |
+| `native_libraries` | `libc++_shared.so`, `libengine_bridge.so`, `libstockfish.so` |
+| `zip_entries` | 34, `crc_ok=true`, `duplicate_entries=0` |
+| signing blocks | `0x7109871a` (v2), `0xf05368c0` (v3), `0x42726577`, `0x504b4453` |
+
+`bundle_sha256` is the **round-104** bundle, which proves the round-104
+`chess.src/` changes actually reached the APK (the round-100 T-44 assertion in
+`build-chess.py` guards the module list, this guards the bytes).
+
+**Build ORDER matters — the round-103 lesson, applied.** The APK was rebuilt
+**after** the v11/v13 `BUNDLE_SHA256` advance to `042c9528…`. A rebuild taken
+before the advance yields an APK whose embedded bundle fails the gate's
+"current bundle" comparison against the advanced pin; round-103 hit exactly
+that and had to rebuild a second time.
+
+Both gates also print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test
+was performed` — the 16 KB-page statement further down this file therefore
+remains **static**; `libstockfish.so` is still the official prebuilt asset and
+deliberately untouched (its `PT_LOAD` segments are not 16 KB-clean and
+re-linking would break the engine byte-pin).
+
+**Build environment**: `GRADLE_USER_HOME=/workspace/round100/gradle-home` — the
+round-100 dependency cache. (The round-103 note above names `/root/.gradle`,
+which no longer exists in this environment; the cache lives at the path named
+here.) JDK 17.0.2, SDK `platforms;android-35` / `build-tools;35.0.0`, NDK
+27.2.12479018, CMake 3.31.6. `BUILD SUCCESSFUL in 2m 53s` — 51 actionable
+tasks (14 executed, 37 up-to-date), **23** `javac` deprecation warnings, all
+pre-existing. The Java sources were additionally compile-checked with `javac` +
+`android.jar` + `BuildConfig`/`R` stubs (**22 sources → 108 classes, 0
+errors**).
+
+### Round-104 local verification (measured in this round, not inherited)
+
+| check | result |
+|---|---|
+| `build-chess.py` determinism | two consecutive rebuilds **byte-identical**, and identical to the pre-rebuild file |
+| bundle identity | 27,090 LF / 1,668,520 B / `042c9528…`, equal to **both** the v11 and v13 pins |
+| `node --check`, 10 `chess.src` modules | 10/10 pass |
+| `node --check`, bundle inline script (25,790 lines) | exit 0 |
+| `javac` + `android.jar` + stubs | 22 sources → 108 classes, 0 errors |
+| `draw-claim-scope-test.js` | `passed=10 total=10` |
+| `eval-persistence-test.js` | `passed=19 total=19` |
+| `rav-flatten-diff.js` | `passed=11 total=11` |
+| `rav-dedup-test.js` | `passed=11 total=11` |
+| `perft-test.js` | `passed=23 total=23` |
+| `archive-scan-lzma-test.py` | `passed=7 total=7` |
+| `extractPvMoves` old-vs-new differential | **568,457 cases, 0 mismatches** |
+| APK six-fold check | v11 + v13 both `OK` on the delivered bytes |
+
+**Not claimed here.** The v11 27/27 and v13 38/38 source gates need the fixed
+baseline tree `f78317919818a02c1fa169a99b85cad6ebf8a1fe`, which is not
+available locally — they remain CI work. `♟️` rendering still has **no**
+physical-device verification. The two `source_archive.py` pin advances must be
+**direct-pushed** (the upload channel structurally skips `verifier/v11/` and
+`verifier/v13/`); uploading `upload.zip` before that push makes the gate
+compare the OLD pin against the NEW bundle and go red.
+
 ## v1.2.4 round-103 build notes (2026-12-04) — 31-item remediation + APK rebuild
 
 **Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-103 is a
@@ -24,7 +106,7 @@ ABI (`native-code: 'arm64-v8a'`), baseline permissions, signing blocks, the
 |---|---|
 | `engine_bytes` | 100,695,968 |
 | `engine_sha256` | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
-| `bundle_bytes` | 1,662,589 |
+| `bundle_bytes` | 1,662,396 |
 | `bundle_sha256` | `2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889` |
 | `native_libraries` | `libc++_shared.so`, `libengine_bridge.so`, `libstockfish.so` |
 | `zip_entries` | 34, `crc_ok=true`, `duplicate_entries=0` |

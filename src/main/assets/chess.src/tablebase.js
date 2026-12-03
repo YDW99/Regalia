@@ -223,7 +223,11 @@ function _pgnFirstGameSplit(text){
       // Movetext (any other non-blank content) ends the tag section.
       _inTags=false;
     }
-    _run=_isBlank?(_run===-1?_i:_run):-1;
+    // v1.2.4 round-104 (T-21): the nested ternary is split (SonarJS S3358).
+    //   Same values: a blank line starts a run at _i unless one is already
+    //   open, any other line closes the run.
+    if(!_isBlank){_run=-1;}
+    else if(_run===-1){_run=_i;}
   }
   if(!_cuts.length)return [text];
   const _out=[text.slice(0,_cuts[0][0])];
@@ -1283,19 +1287,22 @@ const _IMPORT_ROLLBACK_FIELDS=[
 // replaced), so the manifest snapshots a COPY of its entries and restores
 // them into the SAME Map instance (identity preserved).
 ['_visualAnnotationsCache',null,function(){
+  let _m=null;
   try{
-    const _m=new Map();
+    _m=new Map();
     if(_visualAnnotationsCache)_visualAnnotationsCache.forEach(function(v,k){
       _m.set(k,(v&&typeof v==='object')?{csl:(v.csl||[]).slice(),cal:(v.cal||[]).slice(),imported:!!v.imported}:v);
     });
-    return _m;
   }catch(e){
     // v1.2.4 round-103 (T-27): returning null is the SAFE direction — the
     //   setter then clears the live Map and restores nothing, so a torn
     //   snapshot can never write half-built annotation entries back. The
     //   rollback toast already reports "not restored" via _rollbackOk.
-    return null;
+    // v1.2.4 round-104 (T-17): comment-ONLY catch body. SonarJS S2486 accepts a
+    //   catch whose body is comments alone, so the `return` moved below the
+    //   try/catch; _m stays null on a torn snapshot, same value as before.
   }
+  return _m;
 },function(v){
   // v1.2.4 round-103 (T-04): iterate the SNAPSHOT v, not the just-cleared Map.
   //   The old code walked _visualAnnotationsCache AFTER clear(), so it restored
@@ -1348,6 +1355,14 @@ function importPGN(pgnText){
   _preImportChess960Mode=false;
   _preImportEvalCache=null;
   let _identityTouched=false;
+  // v1.2.4 round-104 (T-05): whether THIS import already cleared the eval cache.
+  //   _identityTouched is raised BEFORE _parsePGN(), but the cache is only
+  //   snapshotted+cleared afterwards — so a parse that throws (e.g. a nested
+  //   variation whose recursive flattening blows the stack) leaves
+  //   _preImportEvalCache null while _identityTouched is already true. The local
+  //   rollback then handed null to the restorer, which CLEARED the original game's
+  //   evals and wrote nothing back. This flag keeps the two facts apart.
+  let _evalCacheCleared=false;
   try{
   // Reject FEN-only input — Paste PGN only accepts PGN format
   const trimmed=pgnText.trim();
@@ -1424,13 +1439,18 @@ function importPGN(pgnText){
   // invalidates the entire key space).
   // v1.2.4 round-103 (T-06): capture the original game's evals BEFORE the clear.
   _preImportEvalCache=(function(){
+    let _m=null;
     try{
-      const _m=new Map();
+      _m=new Map();
       if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
         for(const _k of _reviewEvalCache.keys()){_m.set(_k,_reviewEvalCache.peek(_k));}
       }
-      return _m;
-    }catch(e){return null;}
+    }catch(e){
+      // v1.2.4 round-104 (T-18): comment-ONLY catch body (SonarJS S2486). _m
+      //   stays null, which the rollback restorer reads as "restore nothing"
+      //   after clearing — the safe direction, same as the previous return null.
+    }
+    return _m;
   })();
   try{
     if(_reviewEvalCache !== undefined&&_reviewEvalCache){
@@ -1438,6 +1458,9 @@ function importPGN(pgnText){
     }
     if(typeof _reviewEvalRequestedStep!=='undefined')_reviewEvalRequestedStep=-1;
   }catch(e){console.warn('importPGN: review eval cache clear failed',e);}
+  // v1.2.4 round-104 (T-05): from here on the original game's evals are gone, so a
+  //   later failure MUST restore them from the snapshot.
+  _evalCacheCleared=true;
 
   // v1.0.4 NEW: Detect Chess960 variant from PGN [Variant] tag.
   // If detected, enable Chess960 engine mode and set gameVariant for PGN round-trip.
@@ -2235,10 +2258,33 @@ function importPGN(pgnText){
       if(_clockWasRunning&&typeof gameClocks!=='undefined'&&gameClocks
       &&(typeof gameClockExpired==='undefined'||!gameClockExpired)
       &&typeof _tickGameClock==='function'&&typeof gameClockTimerId!=='undefined'){
-        if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
-        gameClockTimerId=setInterval(_tickGameClock,200);
+        if(gameClockTimerId){clearInterval(gameClockTimerId);setGameClockTimerId(null);}
+        setGameClockTimerId(setInterval(_tickGameClock,200));
       }
       if(typeof render==='function')render();
+      // v1.2.4 round-104 (T-04): the rollback restores isAIThinking from the
+      //   snapshot, but _resetGameUIState() already set it false, invalidated the
+      //   AI request epoch and killed the safety timer (ui.js:5613-5620). So a
+      //   restored TRUE means "the AI was thinking when the import started" with NO
+      //   search in flight — and doAIMove() returns early while isAIThinking is true,
+      //   so the original game sat at the AI's turn forever with no pending request.
+      //   Clear the stale flag and re-dispatch; doAIMove() self-guards on gameOver /
+      //   reviewMode / setupMode / currentTurn / showDrawClaimPrompt.
+      //   _aiRetryCount is reset too: the interrupted search's retry budget must not
+      //   make the fresh dispatch give up immediately.
+      if(typeof isAIThinking!=='undefined'&&isAIThinking){
+        try{
+          if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('import-rollback');
+          if(typeof setIsAIThinking==='function')setIsAIThinking(false);
+          else console.warn('[Tablebase] setIsAIThinking missing — AI may stay stuck');
+          if(typeof setAiBarInfo==='function')setAiBarInfo('');
+          if(typeof setAiRetryCount==='function')setAiRetryCount(0);
+          if(typeof render==='function')render();
+          if(typeof doAIMove==='function')doAIMove();
+        }catch(e){
+          console.warn('[Tablebase] rollback AI re-dispatch failed:',e?.message?e.message:e);
+        }
+      }
       _rollbackRestored=true;
       }else if(_identityTouched){
       // v1.2.4 round-103 (T-07): the snapshot was never taken, but THIS call had
@@ -2248,6 +2294,10 @@ function importPGN(pgnText){
       for(const _rf of _IMPORT_ROLLBACK_FIELDS){
         const _n=_rf[0];
         if(_n!=='gameVariant'&&_n!=='gameSPID'&&_n!=='_engineChess960Mode'&&_n!=='_reviewEvalCache')continue;
+        // v1.2.4 round-104 (T-05): only restore the eval cache when THIS import
+        //   actually cleared it. Before that point _preImportEvalCache is still
+        //   null and the restorer would clear the original evals for nothing.
+        if(_n==='_reviewEvalCache'&&!_evalCacheCleared)continue;
         try{_rf[3](_rf[2]());}
         catch(e){_rollbackOk=false;console.warn('[Tablebase] rollback field "'+_n+'" failed:',e?.message?e.message:e);}
       }
