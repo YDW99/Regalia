@@ -133,8 +133,8 @@ see [BUILDING.md](../BUILDING.md).
 
 ```
 Regalia/
-├── .github/                    # GitHub CI workflows (13) + dependabot.yml (round-56 NEW) + issue/PR templates + README.md + assets/ + README.license
-│   ├── workflows/              # 13 workflow definitions (android-ci, codeql, greetings, issue-auto-label, kimi-review, mobsf, pmd, release-helper, semgrep, sonarcloud, stale, summary, unzip-folder-optimized)
+├── .github/                    # GitHub CI workflows (12) + dependabot.yml (round-56 NEW) + issue/PR templates + README.md + assets/ + README.license
+│   ├── workflows/              # 12 workflow definitions (android-ci, codeql, greetings, issue-auto-label, kimi-review, mobsf, pmd, release-helper, semgrep, stale, summary, unzip-folder-optimized)
 │   ├── ISSUE_TEMPLATE/         # bug_report.yml + feature_request.yml
 │   ├── PULL_REQUEST_TEMPLATE-en.md / PULL_REQUEST_TEMPLATE-zh.md
 │   ├── dependabot.yml          # Dependency-update schedule
