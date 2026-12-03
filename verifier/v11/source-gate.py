@@ -265,6 +265,16 @@ def _replace_readonly_interpolations(text: str):
     token scan. A malformed / unverifiable interpolation returns ok=False.
     `bodies` is returned so the caller can apply that scan ONLY to
     interpolation code -- never to free-form warning text.
+
+    round-99 (CodeRabbit C7): Groovy ALSO interpolates the BRACELESS form
+    `$name` / `$name.prop` inside a double-quoted GString. The old extractor
+    only saw `${...}`, so `println "$computedVersionCode.toString()"` produced
+    NO interpolation body, passed _WARNING_STMT unchanged and was normalised
+    as if the diagnostic were byte-identical -- a real build-configuration
+    change became invisible to check 12 (fail-open). We now collect the
+    braceless form, apply the SAME _RO_INTERP whitelist, and return ok=False
+    for anything unrecognised so the ORIGINAL block stays in the comparison.
+    Escaped `\$` and normal `${...}` keep their existing behaviour.
     """
     out = []
     bodies = []
@@ -291,6 +301,26 @@ def _replace_readonly_interpolations(text: str):
             if depth:
                 return "", False, []
             body = text[i + 2:j - 1]
+            if not _RO_INTERP.fullmatch(body):
+                return "", False, []
+            bodies.append(body)
+            out.append("__RO_INTERP__")
+            i = j
+            continue
+        # round-99 / C7: BRACELESS GString interpolation `$name` / `$name.prop`.
+        #   A bare `$` followed by whitespace, a quote or punctuation is plain
+        #   text and is copied verbatim. Anything that LOOKS like an identifier
+        #   must fullmatch the same _RO_INTERP whitelist, or the whole block is
+        #   refused (ok=False) so it keeps its ORIGINAL text in the comparison.
+        if text[i] == "$" and i + 1 < n and (text[i + 1].isalpha() or text[i + 1] == "_"):
+            j = i + 1
+            while j < n and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            while j + 1 < n and text[j] == "." and (text[j + 1].isalpha() or text[j + 1] == "_"):
+                j += 1
+                while j < n and (text[j].isalnum() or text[j] == "_"):
+                    j += 1
+            body = text[i + 1:j]
             if not _RO_INTERP.fullmatch(body):
                 return "", False, []
             bodies.append(body)

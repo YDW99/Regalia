@@ -104,7 +104,11 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   re-routing for the two Reliability BLOCKERs, var->let/const cleanup).
 #   New SHA-256 4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d / 1586612 B / 25799 LF. Previous round-97 pin
 #   d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0 stays above as history (append-only).
-BUNDLE_SHA256 = "4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d"
+    # v1.2.4 round-99: BUNDLE_SHA256 follows the round-99 rebuilt
+    #   chess.html (CodeRabbit C5 rollback snapshot, S2310 RAV while,
+    #   S2392/S2814 index rename). New SHA-256 e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0 / 1586950 B / 25804 LF.
+    #   Previous round-98 pin 4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d / 1586612 B / 25799 LF retained above as history.
+BUNDLE_SHA256 = "e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
