@@ -116,7 +116,14 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
     #   T-37/T-38/T-39/T-40/T-41/T-42 UI fixes).
     #   New SHA-256 0abfdd24dd13bc9db815b8d3696e440df9b68b8300fc051d4f97498a4397446b / 1621526 B / 26350 LF.
     #   Previous round-99 pin e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0 / 1586950 B / 25803 LF retained above as history.
-BUNDLE_SHA256 = "0abfdd24dd13bc9db815b8d3696e440df9b68b8300fc051d4f97498a4397446b"
+    # v1.2.4 round-101: BUNDLE_SHA256 follows the round-101 rebuilt
+    #   chess.html (「已分析数」consistency fix 方案 A: new single source of
+    #   truth _reviewAnalyzedCount() used by BOTH the notification and the
+    #   review UI, plus _reviewEvalCacheBindGame() cross-game key-space
+    #   purge via an independent persisted game token).
+    #   New SHA-256 106b14051c404e349b848377101885177b11ba98c93efe7ee4690e79f811a48a / 1627184 B / 26451 LF.
+    #   Previous round-100 pin 0abfdd24dd13bc9db815b8d3696e440df9b68b8300fc051d4f97498a4397446b / 1621526 B / 26350 LF retained above as history.
+BUNDLE_SHA256 = "106b14051c404e349b848377101885177b11ba98c93efe7ee4690e79f811a48a"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
