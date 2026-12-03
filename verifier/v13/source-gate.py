@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import xml.etree.ElementTree as ET
 
 from source_archive import protected_license_metadata
 
@@ -63,6 +64,11 @@ checks = 0
 _NSC_EFFECTIVE_SHA = "eec3bc3a30987422e7dac8533ee843dc3dc9572fd70cb9fb3c62da8f49b1388d"
 
 def _nsc_effective_sha(raw: bytes) -> str:
+    # round-97 (A08): parse the RAW bytes first. ElementTree ignores
+    #   comments, so a genuine comment-only edit still passes, while a
+    #   malformed document (e.g. a comment spliced into a tag name) can
+    #   no longer be 'washed back' into the pinned effective SHA.
+    ET.fromstring(raw)
     s = re.sub(r'<!--.*?-->', '', raw.decode('utf-8'), flags=re.S)
     s = re.sub(r'\s+', ' ', s).strip()
     return hashlib.sha256(s.encode('utf-8')).hexdigest()
@@ -923,6 +929,12 @@ def main() -> None:
 
     allowed_exact = {
         ".github/workflows/codeql.yml", ".github/workflows/mobsf.yml", ".github/dependabot.yml", ".github/README.license",
+        # round-97 (R97-X2): RANGE REGISTRATION for the GitHub-recognised
+        #   README and its screenshot assets. These are documentation only
+        #   and MUST be pushed directly (.github/ is skipped by the upload
+        #   channel); without this entry a direct push fails OUT_OF_SCOPE.
+        #   Not a security relaxation — check() counts stay 27 / 38.
+        ".github/README.md",
         # v1.2.3 round-79: the unzip upload channel (ROB-06) and the repo-hygiene
         #   / comment-correction files join the allowed set this round.
         ".github/workflows/unzip-folder-optimized.yml", ".gitignore", "build.gradle", "gradle.properties",
@@ -1054,14 +1066,25 @@ def main() -> None:
     # v1.2.3 round-79 (ROB-07 residue): match codeql.yml — never persist git
     #   credentials in the MobSF scan workflow either.
     check("MobSF checkout credentials disabled", "persist-credentials: false" in text(".github/workflows/mobsf.yml"))
-    allowed_prefixes = ("verifier/v4/", "verifier/v5/", "verifier/v6/", "verifier/v7/", "verifier/v8/",
+    allowed_prefixes = (".github/assets/",
+                        # round-97 (R97-X2): .github/assets/ holds the
+                        #   README screenshot and its license ledger.
+                        "verifier/v4/", "verifier/v5/", "verifier/v6/", "verifier/v7/", "verifier/v8/",
                         "verifier/v9/", "verifier/v10/", "verifier/v11/", "verifier/v13/", "verifier/runs/")
     out_of_scope = sorted(rel for rel in all_changed
                           if rel not in allowed_exact and not rel.startswith(allowed_prefixes))
     # round-95 (W5-1): comment-only edits are fine; ANY effective-XML change
     #   is out of scope. Folded into the existing check, no new check() call.
     _nsc_path = ROOT / "src/main/res/xml/network_security_config.xml"
-    if _nsc_path.is_file() and _nsc_effective_sha(_nsc_path.read_bytes()) != _NSC_EFFECTIVE_SHA:
+    # round-97 (A09): a MISSING NSC file must fail too — the old
+    #   is_file() guard silently skipped the whole check on deletion.
+    _nsc_bad = True
+    if _nsc_path.is_file():
+        try:
+            _nsc_bad = _nsc_effective_sha(_nsc_path.read_bytes()) != _NSC_EFFECTIVE_SHA
+        except ET.ParseError:
+            _nsc_bad = True
+    if _nsc_bad:
         out_of_scope = sorted(out_of_scope + ["src/main/res/xml/network_security_config.xml: effective XML changed"])
     if out_of_scope:
         print("OUT_OF_SCOPE " + "\nOUT_OF_SCOPE ".join(out_of_scope))
