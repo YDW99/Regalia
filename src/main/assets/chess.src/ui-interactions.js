@@ -1888,7 +1888,7 @@ function handleBackPress(){
   // v1.2.4 round-94: shared dialogs. BACK always executes the NEGATIVE
   //   choice (cancel / discard / later / no flip / do-not-enable), mirroring
   //   the existing _savePGNCancel / _exitConfirmDialogDismiss pattern.
-  if(typeof _r94DialogVisible!=='undefined'&&_r94DialogVisible){
+  if(_r94DialogVisible!==undefined&&_r94DialogVisible){
     _r94DialogDismiss();
     return;
   }

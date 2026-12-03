@@ -311,6 +311,23 @@ public class StockfishNative {
     private final java.util.concurrent.atomic.AtomicLong _evalDeepBatchSeq =
             new java.util.concurrent.atomic.AtomicLong(0);
     private volatile long _evalDeepBatchActiveSeq = -1;
+    // v1.2.4 round-105 (T-02): serialises "batch begin applies eval options" against
+    //   "engineStop() restores gameplay options". CodeRabbit PR#68 Minor: engineStop()
+    //   read _evalDeepBatchActive and then called restoreGameplayOptions() with NO
+    //   common ordering boundary against the begin task, which sets the flag and only
+    //   THEN applies the eval options. A begin landing between the check and the
+    //   restore let the restore push Contempt / MultiPV / UCI_AnalyseMode back to
+    //   gameplay values while the batch flag was already true -- engineEvalDeep() then
+    //   skipped reconfiguration and the WHOLE batch ran on gameplay options.
+    //   round-104 T-08 moved the restore out of the _armDiscard branch, which is what
+    //   made this path reachable; this lock closes the new hole WITHOUT reopening the
+    //   old one (a non-batch eval still gets its restore).
+    //   Lock order: _evalOptionLock -> _readyOkLock (sendSetOptionAndWait), one
+    //   direction only. engineStop() holds nothing else while waiting here, and
+    //   engineStop() has no internal Java call site, so there is no reentrancy path.
+    //   Cost: engineStop() may wait for a begin task stopAndWaitForBestmove (<= ~1s
+    //   latch) -- bounded, and only when a batch starts at the exact moment of a stop.
+    private final Object _evalOptionLock = new Object();
 
     private volatile boolean _heartbeatRunning = false;
     // v1.0.8 PHASE 49: volatile — written inside synchronized startHeartbeat(),
@@ -774,6 +791,21 @@ public class StockfishNative {
     //   reader therefore performs a SECOND in-lock check immediately before
     //   handleBestMove() (see the reader thread).
     private final Object _discardFlagLock = new Object();
+    // v1.2.4 round-105 (T-04): the go-issued marker must not be re-armed after the
+    //   reader thread has already CLAIMED the result of that same go. CodeRabbit
+    //   PR#68 Minor (TLA+): sendUciCommand() set _goIssuedForCurrentState AFTER
+    //   flush() returned and OUTSIDE _discardFlagLock, while the reader clears it
+    //   INSIDE that lock (:3020). A fast bestmove claimed in that window let the
+    //   sender re-arm the flag; engineStop() then armed _discardingPonderBestmove
+    //   and sent "stop" for an already-consumed search, and that flag swallowed the
+    //   NEXT legitimate bestmove -- JS could only wait for the safety timeout.
+    //   _goDispatchSeq counts go dispatches; _goClaimSeq records the dispatch whose
+    //   result the reader claimed. The sender publishes only while
+    //   _goClaimSeq < _goDispatchSeq, i.e. only if THIS go result is still unclaimed.
+    //   Both are touched ONLY under _discardFlagLock (a leaf lock: none of its six
+    //   blocks acquires another lock, so nesting it inside _writerLock is safe).
+    private long _goDispatchSeq = 0;
+    private long _goClaimSeq = 0;
     // v1.2.1 round-10 (review-D P3): moved from line ~1175 (mid-class) to the
     //   main field block for readability. Holds the pending Chess960 mode so
     //   the flag survives engine restarts and is re-applied by startEngineInternal.
@@ -1728,30 +1760,34 @@ public class StockfishNative {
                 }
                 // Ownership moves to the executor: the flag is set INSIDE the
                 // task, so task rejection can no longer leak a stuck true.
-                _evalDeepBatchActive = true;
-                _evalDeepBatchActiveSeq = beginSeq;   // round-95 (C11)
-                // Stop any in-flight gameplay search before changing options.
-                stopAndWaitForBestmove(TAG_EVAL_DEEP_BEGIN);
-                // v1.2.3 round-58 (ghost-EVAL fix): do NOT set
-                //   currentState = STATE_EVAL here. No search is running yet
-                //   — beginBatch only applies UCI options. The premature
-                //   EVAL state made the FIRST engineEvalDeep()'s
-                //   stopAndWaitForBestmove misread an IDLE engine as
-                //   "search in flight": it sent "stop", waited out the full
-                //   1s latch timeout, and — per the round-52 T6 rule
-                //   (state != STATE_NONE ⇒ a late bestmove is coming) — armed
-                //   _discardingPonderBestmove. No late bestmove existed, so
-                //   the armed flag ate the FIRST batch step's REAL bestmove
-                //   (exactly the failure the T6 comment predicted: "eval
-                //   never completes until the JS safety timer fires"). The
-                //   user saw: batch starts, ~60-75s of silence, step-0
-                //   skipped by the safety timer, then every later step fine
-                //   (the discard had reset state to NONE, so step 2+ took
-                //   the idle fast-path). engineEvalDeep() sets STATE_EVAL
-                //   itself immediately before "go depth 22" — the correct
-                //   moment.
-                forceFullStrength();
-                applyEvalModeOptions();
+                // v1.2.4 round-105 (T-02): flag-set + option application is ONE atomic
+                //   unit against engineStop() restore -- see _evalOptionLock.
+                synchronized (_evalOptionLock) {
+                    _evalDeepBatchActive = true;
+                    _evalDeepBatchActiveSeq = beginSeq;   // round-95 (C11)
+                    // Stop any in-flight gameplay search before changing options.
+                    stopAndWaitForBestmove(TAG_EVAL_DEEP_BEGIN);
+                    // v1.2.3 round-58 (ghost-EVAL fix): do NOT set
+                    //   currentState = STATE_EVAL here. No search is running yet
+                    //   — beginBatch only applies UCI options. The premature
+                    //   EVAL state made the FIRST engineEvalDeep()'s
+                    //   stopAndWaitForBestmove misread an IDLE engine as
+                    //   "search in flight": it sent "stop", waited out the full
+                    //   1s latch timeout, and — per the round-52 T6 rule
+                    //   (state != STATE_NONE ⇒ a late bestmove is coming) — armed
+                    //   _discardingPonderBestmove. No late bestmove existed, so
+                    //   the armed flag ate the FIRST batch step's REAL bestmove
+                    //   (exactly the failure the T6 comment predicted: "eval
+                    //   never completes until the JS safety timer fires"). The
+                    //   user saw: batch starts, ~60-75s of silence, step-0
+                    //   skipped by the safety timer, then every later step fine
+                    //   (the discard had reset state to NONE, so step 2+ took
+                    //   the idle fast-path). engineEvalDeep() sets STATE_EVAL
+                    //   itself immediately before "go depth 22" — the correct
+                    //   moment.
+                    forceFullStrength();
+                    applyEvalModeOptions();
+                }
                 // v1.2.3 round-51 (BG-2): batch start — re-arm the partial wake lock
                 //   so background analysis starts with a full 30-minute budget.
                 EngineService.refreshWakeLock();
@@ -3018,6 +3054,9 @@ public class StockfishNative {
                   //   flag and sent "stop" to an already-idle engine — the flag then survived
                   //   and swallowed the NEXT legitimate bestmove.
                   _goIssuedForCurrentState = false;
+                  // v1.2.4 round-105 (T-04): this go result is now CLAIMED, so the
+                  //   sender must not publish the marker for it afterwards.
+                  _goClaimSeq = _goDispatchSeq;
                 }
                 handleBestMove(bestMove);
                 synchronized (stateLock) {
@@ -3534,6 +3573,17 @@ public class StockfishNative {
                 Log.e(TAG, "Cannot send command - engine writer became null");
                 return;
             }
+            // v1.2.4 round-105 (T-04): declared BEFORE the try so BOTH the publish
+            //   below and the IOException rollback can see it (it was duplicated
+            //   inline twice before this round).
+            final boolean _isGoCommand = command != null
+                    && (command.equals("go") || command.startsWith("go "));
+            if (_isGoCommand) {
+                // Register the dispatch BEFORE any bestmove can exist, so the
+                //   post-flush publish can tell whether the reader already
+                //   claimed THIS go result.
+                synchronized (_discardFlagLock) { _goDispatchSeq++; }
+            }
             try {
                 Log.d(TAG, "Sending UCI: " + command); // mobsf-ignore: android_logging
                 engineWriter.write(command + "\n");
@@ -3552,8 +3602,16 @@ public class StockfishNative {
                 //   cover that window; a fault-injection / device test is
                 //   required before claiming otherwise. Tracked as an
                 //   uncovered interleaving, NOT a confirmed new bug.
-                if (command != null && (command.equals("go") || command.startsWith("go "))) {
-                    _goIssuedForCurrentState = true;
+                if (_isGoCommand) {
+                    // v1.2.4 round-105 (T-04): publish only if the reader has NOT
+                    //   already claimed this go result. Same lock as the claim, so
+                    //   the two writes are ordered. Publishing before write() was
+                    //   rejected: a failed write would then leave the marker true
+                    //   for a go that never produced a bestmove, and engineStop()
+                    //   could arm the discard flag with nothing left to consume it.
+                    synchronized (_discardFlagLock) {
+                        if (_goClaimSeq < _goDispatchSeq) { _goIssuedForCurrentState = true; }
+                    }
                 }
             } catch (IOException e) {
                 // v1.2.3 round-69 (CodeRabbit PR#57 Minor): never log the raw
@@ -3575,8 +3633,10 @@ public class StockfishNative {
                 //   Deliberately does NOT clear an existing discard flag —
                 //   it may legitimately belong to an OLDER search whose late
                 //   bestmove is still in flight.
-                if (command != null && (command.equals("go") || command.startsWith("go "))) {
-                    _goIssuedForCurrentState = false;
+                if (_isGoCommand) {
+                    // round-105 (T-04): rollback now under the same lock, so it cannot
+                    //   interleave with the reader claim.
+                    synchronized (_discardFlagLock) { _goIssuedForCurrentState = false; }
                     synchronized (stateLock) { currentState = STATE_NONE; }
                 }
             }
@@ -4436,8 +4496,8 @@ public class StockfishNative {
     @JavascriptInterface
     public void ackMainBackHandledForGeneration(int gen) {
         Activity activity = activityRef.get();
-        if (activity instanceof MainActivity) {
-            ((MainActivity) activity).notifyBackHandled(gen);
+        if (activity instanceof MainActivity mainActivity) {
+            mainActivity.notifyBackHandled(gen);
         }
     }
 
@@ -4796,9 +4856,13 @@ public class StockfishNative {
         //   remaining batch steps silently inherited the gameplay options -- the very
         //   distortion the batch design exists to prevent. Batch skip behaviour is
         //   therefore UNCHANGED.
-        if (stateBefore == STATE_EVAL && !_evalDeepBatchActive) {
-            try { restoreGameplayOptions(); }
-            catch (Exception t) { Log.w(TAG, "engineStop: restoreGameplayOptions failed", t); }
+        synchronized (_evalOptionLock) {
+            // v1.2.4 round-105 (T-02): check and restore are now ONE atomic decision
+            //   against the batch begin task -- see _evalOptionLock.
+            if (stateBefore == STATE_EVAL && !_evalDeepBatchActive) {
+                try { restoreGameplayOptions(); }
+                catch (Exception t) { Log.w(TAG, "engineStop: restoreGameplayOptions failed", t); }
+            }
         }
     }
 
@@ -5944,8 +6008,8 @@ public class StockfishNative {
     public void toggleStabilization() {
         try {
             Activity activity = activityRef.get();
-            if (activity instanceof MainActivity) {
-                ((MainActivity) activity).toggleStabilization();
+            if (activity instanceof MainActivity mainActivity) {
+                mainActivity.toggleStabilization();
             } else {
                 Log.w(TAG, "toggleStabilization: no MainActivity reference");
             }

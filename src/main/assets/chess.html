@@ -4603,6 +4603,27 @@ syncHash(s);
 // NOTE: All position evaluation comes exclusively from Stockfish18. No JS-side eval code.
 
 
+// v1.2.4 round-105 (T-01): a tablebase probe is ASYNC and NOTHING cancels it.
+//   _invalidateAiRequest() only bumps _aiMoveRequestId and clears the ack
+//   watchdog (game-logic.js:3517-3532); it does NOT abort an in-flight
+//   probeTablebase(). CodeRabbit PR#68 Major: after a FAILED PGN import the
+//   rollback re-dispatches doAIMove() (tablebase.js:2275-2287) while the
+//   pre-import probe is still waiting. When that probe landed it fell through
+//   to _requestStockfishMove(), which does NOT check the side to move -- with
+//   the ECO book enabled it could play an opening move FOR THE PLAYER.
+//   Guard shape mirrors doAIMove() own early returns (:3620-3624).
+//   A stale callback returns WITHOUT touching isAIThinking / _aiBarInfo:
+//   those already belong to the dispatch that superseded this probe, and
+//   clobbering them would strand the live request (round-104 state-machine
+//   liveness rule).
+function _tbProbeStillCurrent(requestId){
+  if(requestId!==_aiMoveRequestId)return false;
+  if(gameOver||reviewMode||setupMode||!isAIThinking)return false;
+  if(gameState.currentTurn===playerColor)return false;
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return false;
+  return true;
+}
+
 function _requestStockfishMove(){
 // Try ECO book move first for instant opening play (only if player enabled it)
 // v1.2.4 round-100 (T-26): the gate is the SINGLE source of truth
@@ -4993,6 +5014,8 @@ const _tbOwnerToken={};setTbLoadingOwner(_tbOwnerToken);
 _aiBarInfo='⏳ '+T('tb_querying');_updateAIThinkDisplay();render();
 // Save board reference BEFORE async call to prevent race condition
 // (gameState may change while tablebase query is in-flight)
+// v1.2.4 round-105 (T-01): capture THIS dispatch request epoch for the probe.
+const _tbRequestId=_aiMoveRequestId;
 const _tbSavedBoard=gameState.board;
 probeTablebase(gameState).then(function(tbData){
 // v1.2.3 round-68 (T5) → round-69: lower the shared loading flag only when
@@ -5000,6 +5023,13 @@ probeTablebase(gameState).then(function(tbData){
 //   query re-armed the flag while this one was in flight (see tablebase.js
 //   for the ownership protocol).
 if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}
+// v1.2.4 round-105 (T-01): a superseded probe must not act on the CURRENT
+//   game -- neither by executing a stale TB move nor by falling back to
+//   _requestStockfishMove(). See _tbProbeStillCurrent above.
+//   PLACED AFTER the loading-flag release on purpose: a stale probe must
+//   still lower the shared flag it owns, or setTbLoading stays true and the
+//   UI is stuck on the tablebase spinner with no probe left to clear it.
+if(!_tbProbeStillCurrent(_tbRequestId))return;
 _tbRetryCount=0;
 if(tbData){
 const tbMove=bestMoveFromTablebase(tbData);
@@ -5025,6 +5055,11 @@ return;
 _requestStockfishMove();
 }).catch(function(){
 if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}
+// v1.2.4 round-105 (T-01): same guard on the rejection path -- the retry
+//   (doAIMove(), which self-guards) and the exhausted-retry fallback both
+//   belong to a probe that may already be void.
+//   Also AFTER the loading-flag release, for the same reason as the .then arm.
+if(!_tbProbeStillCurrent(_tbRequestId))return;
 _tbRetryCount++;
 if(_tbRetryCount<=2){
 isAIThinking=false;_aiBarInfo='';doAIMove();
@@ -5137,7 +5172,7 @@ function buildEcoHashMap() {
 //   canonical starting layout; no piece-type string dependency.
 function _isStandardStartBoard(s){
   const b=s?.board;
-  if(!b||b.length!==8)return false;
+  if(b?.length!==8)return false;
   // round-98 C-01 (CodeRabbit): checking only piece COLOR accepted custom
   //   setups (e.g. king/queen swapped on d1/e1) as the canonical start and
   //   then played an ECO book move that does not fit the position. Verify the
@@ -5176,19 +5211,18 @@ function _isStandardStartBoard(s){
 //   check (_isStandardStartBoard, used for the empty-history case) are
 //   unchanged.
 function _isReachableFromStandardStart(s){
-  const hist=(s&&s.moveHistory)?s.moveHistory:[];
+  const hist=s?.moveHistory??[];
   if(hist.length===0)return _isStandardStartBoard(s);
   let st=null;
   try{st=initState();}catch(e){return false;}
-  for(let i=0;i<hist.length;i++){
-    const h=hist[i];
-    if(!h||!h.from||!h.to)return false;
+  for(const h of hist){
+    if(!h?.from||!h?.to)return false;
     if(!inB(h.from.row,h.from.col)||!inB(h.to.row,h.to.col))return false;
     const p=st.board[h.from.row]?st.board[h.from.row][h.from.col]:null;
     if(!p)return false;
     let ns=null;
     try{ns=makeMv(st,{from:h.from,to:h.to,piece:p,promotion:h.promotion||null});}catch(e){return false;}
-    if(!ns||!ns.board)return false;
+    if(!ns?.board)return false;
     st=ns;
   }
   const a=st.board,b=s.board;
@@ -5209,7 +5243,7 @@ function _isReachableFromStandardStart(s){
 //   returning after a rejected executeMove() (the AI-stuck symptom).
 function _bookMoveIsLegal(s,mv){
   try{
-    if(!s||!mv||!mv.from||!mv.to)return false;
+    if(!s||!mv?.from||!mv?.to)return false;
     const p=s.board[mv.from.row][mv.from.col];
     if(!p||p.color!==s.currentTurn)return false;
     const lm=legalMoves(s,{row:mv.from.row,col:mv.from.col});
@@ -5224,7 +5258,7 @@ function _bookMoveIsLegal(s,mv){
   }
 }
 function queryECOBookMove(s) {
-  if(!s||!s.board)return null;
+  if(!s?.board)return null;
   // v1.2.4 round-100 (T-26): the standard-start guard now runs at EVERY
   //   ply, not only for the empty-history case. The old code checked
   //   _isStandardStartBoard only when moveHistory was EMPTY; from the
@@ -7871,7 +7905,7 @@ let _reviewAnalyzeStep=-1;
 // 分母口径不变：reviewStates.length === moveRecords.length + 1（ui.js:3121-3132）。
 function _reviewAnalyzedCount(){
   try{
-    if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache||typeof _reviewEvalCache.has!=='function')return 0;
+    if(_reviewEvalCache===undefined||!_reviewEvalCache||typeof _reviewEvalCache.has!=='function')return 0;
     const _n=(typeof reviewStates!=='undefined'&&reviewStates&&reviewStates.length>0)?reviewStates.length:0;
     if(_n===0)return 0;
     let _c=0;
@@ -7938,9 +7972,9 @@ function _parseReviewGameToken(tok){
   const _mv=[];
   if(_rest!==''){
     const _parts=_rest.split(',');
-    for(let k=0;k<_parts.length;k++){
-      if(!/^\d+$/.test(_parts[k]))return null;
-      _mv.push(Number(_parts[k]));
+    for(const _part of _parts){
+      if(!/^\d+$/.test(_part))return null;
+      _mv.push(Number(_part));
     }
   }
   return {start:Number(_s),moves:_mv};
@@ -7972,7 +8006,7 @@ function _reviewEvalCacheWriteToken(tok){
 
 function _reviewEvalCacheBindGame(){
   try{
-    if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache)return;
+    if(_reviewEvalCache===undefined||!_reviewEvalCache)return;
     const _tok=_reviewGameToken();
     const _prev=_reviewEvalCacheReadToken();
     if(_prev===null){
@@ -7994,7 +8028,7 @@ function _reviewEvalCacheBindGame(){
       return;
     }
     const _cur=_parseReviewGameToken(_tok);
-    if(_cur===null||_old.start!==_cur.start){
+    if(_old.start!==_cur?.start){
       try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
     }else{
       const _a=_old.moves,_b=_cur.moves;
@@ -8007,8 +8041,8 @@ function _reviewEvalCacheBindGame(){
         try{
           for(const _k of _reviewEvalCache.keys()){if(Number(_k)>_j)_drop.push(_k);}
         }catch(e){console.warn('[AIBridge] eval cache key scan failed:',e?.message?e.message:e);}
-        for(let i=0;i<_drop.length;i++){
-          try{_reviewEvalCache.delete(_drop[i]);}catch(e){console.warn('[AIBridge] eval cache drop failed:',e?.message?e.message:e);}
+        for(const _d of _drop){
+          try{_reviewEvalCache.delete(_d);}catch(e){console.warn('[AIBridge] eval cache drop failed:',e?.message?e.message:e);}
         }
       }
     }
@@ -18990,7 +19024,7 @@ function handleBackPress(){
   // v1.2.4 round-94: shared dialogs. BACK always executes the NEGATIVE
   //   choice (cancel / discard / later / no flip / do-not-enable), mirroring
   //   the existing _savePGNCancel / _exitConfirmDialogDismiss pattern.
-  if(typeof _r94DialogVisible!=='undefined'&&_r94DialogVisible){
+  if(_r94DialogVisible!==undefined&&_r94DialogVisible){
     _r94DialogDismiss();
     return;
   }
@@ -21323,10 +21357,10 @@ function setReviewBaseState(v){reviewBaseState=v;}
 //   Both sites now call this helper, and the misleading comment in
 //   ui-gameflow.js was corrected to match the real behaviour.
 function _deriveReviewBaseState(){
-  if(typeof stateHistory!=='undefined'&&stateHistory&&stateHistory.length>0){
+  if(stateHistory!==undefined&&stateHistory&&stateHistory.length>0){
     const _s0=stateHistory[0];
-    if(_s0&&_s0.state)return cloneS(_s0.state);
-    if(_s0&&_s0.board)return cloneS(_s0);
+    if(_s0?.state)return cloneS(_s0.state);
+    if(_s0?.board)return cloneS(_s0);
   }
   return cloneS(gameState);
 }
@@ -25030,12 +25064,12 @@ function _resetGameUIState(){
   //   suppressed the prompt for the new game's first claimable position.
   //   The clock is resumed first when WE froze it — a frozen clock would
   //   otherwise stay frozen for the whole new game.
-  if(typeof _drawClaimPausedClock!=='undefined'&&_drawClaimPausedClock){
+  if(_drawClaimPausedClock!==undefined&&_drawClaimPausedClock){
     if(typeof _resumeGameClock==='function')_resumeGameClock();
     _drawClaimPausedClock=false;
   }
-  if(typeof showDrawClaimPrompt!=='undefined')showDrawClaimPrompt=false;
-  if(typeof _drawClaimStatusKey!=='undefined')_drawClaimStatusKey='';
+  if(showDrawClaimPrompt!==undefined)showDrawClaimPrompt=false;
+  if(_drawClaimStatusKey!==undefined)_drawClaimStatusKey='';
   if(typeof _setDrawClaimDeclinedHash==='function')_setDrawClaimDeclinedHash('');
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too
@@ -25184,8 +25218,8 @@ function _resetGameUIState(){
     //   _r94DialogNode directly).
     if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog();
     // The PGN partial-eval overlay is owned by THIS module.
-    if(typeof _pgnPartialEvalDialogActive!=='undefined')_pgnPartialEvalDialogActive=false;
-    if(typeof _pgnPartialEvalDialogDismiss!=='undefined')_pgnPartialEvalDialogDismiss=null;
+    if(_pgnPartialEvalDialogActive!==undefined)_pgnPartialEvalDialogActive=false;
+    if(_pgnPartialEvalDialogDismiss!==undefined)_pgnPartialEvalDialogDismiss=null;
     if(typeof _pgnCacheOpInProgress!=='undefined')_pgnCacheOpInProgress=false;
     const _pgnPartialEvalDlg=document.getElementById('_pgnPartialEvalDlg');
     if(_pgnPartialEvalDlg){try{_pgnPartialEvalDlg.remove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}}
@@ -25578,7 +25612,7 @@ function reviewAnalyzeAll(){
   //   priorities), re-dispatch the in-flight step with a NEW generation and
   //   then discard the first search's result as stale. Every other long
   //   operation in this file has an explicit re-entrancy guard.
-  if(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive){
+  if(_reviewAnalyzeAllActive!==undefined&&_reviewAnalyzeAllActive){
     try{showToast(T('analyzing_all'),2500);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;
   }
@@ -25674,7 +25708,7 @@ function _batchWallClockExceeded(){
   const now=performance.now();
   const sinceStep=(typeof _batchLastStepCompletedAt!=='undefined'&&_batchLastStepCompletedAt>0)
     ?now-_batchLastStepCompletedAt:0;
-  const sinceProof=(typeof _batchLastProofOfLifeAt!=='undefined'&&_batchLastProofOfLifeAt>0)
+  const sinceProof=(_batchLastProofOfLifeAt!==undefined&&_batchLastProofOfLifeAt>0)
     ?now-_batchLastProofOfLifeAt:0;
   if(sinceStep>180000&&sinceProof>60000
      &&typeof _terminateBatchAfterRepeatedFailures==='function'){
@@ -26441,7 +26475,7 @@ function _pgnCacheShowPartialEvalDialog(name, includeAnn, totalSteps, cachedCoun
     const _dismiss=function(){
       _pgnPartialEvalDialogActive=false;
       _pgnPartialEvalDialogDismiss=null;
-      if(typeof _pgnCacheOpInProgress!=='undefined')_pgnCacheOpInProgress=false;
+      if(_pgnCacheOpInProgress!==undefined)_pgnCacheOpInProgress=false;
       if(overlay.parentNode)overlay.remove();
     };
     _pgnPartialEvalDialogActive=true;

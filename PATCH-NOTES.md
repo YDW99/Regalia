@@ -1070,3 +1070,40 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
   `BUNDLE_SHA256` 同批前进，旧 pin `2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889` / 1662396 B / 27003 LF 保留为历史注释。
 - **边界**：`♟️` 渲染仍未做真机核验；v11 27/27、v13 38/38 需 CI 实测；本轮未触碰 `verifier/v11|v13/`
   门禁程序（只改 `source_archive.py` 的 pin）。
+## round-105 — CodeRabbit 6 条 + SonarCloud 29 处（2026-12-04）
+
+- **输入**：SonarCloud PR#68 实时 **62 条**（分析 commit `13351d55`，全为 CODE_SMELL，0 BUG /
+  0 BLOCKER / 0 CRITICAL，14 MAJOR + 48 MINOR）+ CodeRabbit 邮件 **6 条**（Major 1 + Minor 5，
+  PDF 3 页 / 5,974 字符 / `(cid:)` 残留 0）。
+- **判定**：采纳 **35 项**（CodeRabbit 6 全采纳 + SonarCloud 29 处），剔除 **33 条**。
+- **round-104 已落库并验证**：`upload` HEAD `13351d55`；Quality Gate 由 ERROR 转 **OK**
+  （`new_reliability_rating` 3→1、`bugs` 1→0、codeSmells 73→62）；`Android CI` #137 的
+  `Java/Kotlin Code Checks` = **success** —— round-100 记录的「交付通道 Java 编译盲区」本轮不成立。
+- **CodeRabbit 6 条中 2 条是 round-104 自身引入的回归**：T-01（Major）残局探测回调在回滚后
+  可能于玩家回合启动引擎搜索；T-02 非批次恢复可能覆盖新批次评估选项。
+- **T-01 修复要点**：新增模块级守卫 `_tbProbeStillCurrent(requestId)`，`.then` / `.catch`
+  两条回调在回退到 `_requestStockfishMove()` 前校验请求标识 + 行棋方。守卫**必须置于共享
+  loading 标志释放之后** —— 放在之前会让过期回调把 `setTbLoading` 永久留在 true（本轮实施中
+  先写错、随即发现并修正）。
+- **T-02 修复要点**：新增 `_evalOptionLock`，批次开始任务的「置标志 → 应用评估选项」与
+  `engineStop()` 的「查标志 → 恢复游戏选项」纳入同一顺序边界；不重开 round-104 T-08 堵掉的洞。
+- **T-03 修复要点**：新增 `_engineOptionSendLock`，持久化在锁外、读+发在锁内；锁序
+  `_autoConfigLock` → `_engineOptionSendLock` → `_readyOkLock` 单向无环。**范围扩展**：`applySettings()`
+  的同型读-然后-发也纳入 —— `importSettings()` 跑在后台线程而 `setEngineThreads()` 是
+  `@JavascriptInterface`，两者确实可并发，只锁恢复任务会让不变量只建立一半。
+- **T-04 修复要点**：新增 `_goDispatchSeq` / `_goClaimSeq`，发送端仅在 `_goClaimSeq < _goDispatchSeq`
+  时发布提交标志；读线程认领时记录序号。保留 round-95/96 的 IOException 回滚语义。
+  **不得**把置位提前到 `write()` 之前 —— 失败的写会留下 true 标志，`engineStop()` 可能为
+  一个永不产生 bestmove 的 go 武装丢弃标志。
+- **T-05**：`verifier/README.license` 第 42/75 行许可归档摘要后缀 `a4cd1d1` → `2dda1d1`
+  （实测归档 `6deebe3a…2dda1d1` / 56,536 B）。
+- **T-06**：7 份台账顶部顺序说明改写为如实的「三段混合」描述（① 历史段大体倒序、② round-91→96
+  正序、③ round-98 起 append-only 正序）；另 2 份（`LICENSES/README.md` / `verifier/README.md`）
+  为纯升序，原说法本就成立，**未改**。**只改说明文字，历史条目不重排。**
+- **验证**：10 个 `chess.src` 模块 `node --check` 10/10；`stats.html` 内联脚本（283,760 字符）
+  `node --check` exit 0；`javac` + `android.jar` + 桩编译 22 源文件 → 106 class、0 错误；
+  6 组 guardrail 全 `passed=total`；`build-chess.py` 两次重建逐字节一致。
+- **bundle**：`chess.html` 27124 LF / 1670453 B / SHA-256 `ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47`；v11/v13
+  `BUNDLE_SHA256` 同批前进，旧 pin `042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b` / 1668520 B / 27090 LF 保留为历史注释。
+- **边界**：`♟️` 渲染仍未做真机核验；v11 27/27、v13 38/38 需 CI 实测；本轮未触碰
+  `verifier/v11|v13/` 门禁程序（只改 `source_archive.py` 的 pin）。

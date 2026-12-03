@@ -1352,3 +1352,24 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **诚实记录**：CodeRabbit 8 条里 6 条是我 round-103 引入或暴露的。round-103 我做对了门禁与等价性验证，
   却漏了「异步落盘顺序」「回滚后的状态机活性」「锁内重读开关」三类走查 —— 本轮已把它们写进硬性约束。
 - 边界：未提交、未推送、未做远端写操作（待用户确认）。
+## round-105（2026-12-04）— CodeRabbit 6 条 + SonarCloud 29 处
+
+- 输入：SonarCloud 实时 62 条（分析 commit `13351d55`，全 CODE_SMELL）+ CodeRabbit 邮件 6 条
+  （Major 1 + Minor 5，PDF 3 页 / 5,974 字符 / `(cid:)` 残留 0）。
+- 判定：采纳 35 项 / 剔除 33 条。**CodeRabbit 6 条逐条实测核验，零误报**。
+- round-104 收尾确认：`upload` HEAD `13351d55`，Quality Gate ERROR→OK（bugs 1→0），
+  `Android CI` #137 的 `Java/Kotlin Code Checks` = success（Java 编译盲区本轮不成立）。
+- 实施波次：W0（T-01 Major，round-104 回归）→ W1（T-02/T-03/T-04 三条并发，同区域同批改）→
+  W2（T-05 摘要后缀 + T-06 台账顺序说明，7 份逐份核验后改写、2 份保留）→
+  W3（T-09 → T-07 → T-08 → T-10 → T-11，SonarCloud 29 处）→ W4。
+- **本轮实施中自查发现并修掉 3 处自己引入的问题**：
+  ① T-01 的守卫先被插到共享 loading 标志释放**之前**（会让 `setTbLoading` 永久卡住）——已移到释放之后；
+  ② T-04 的 `_isGoCommand` 先声明在 `try` 内，`catch` 块不可见（编译错误）——已移到 `try` 之前；
+  ③ T-03 的 `applySettings()` 替换区间多吞一行（`else` 的闭合括号）——已补回。
+  另有一处用 `lines.index('            try {')` 定位时命中了文件中更早的同名行，导致编辑块误插到另一个方法里，已移除并改为按唯一上下文定位。
+- **诚实记录**：CodeRabbit 6 条里 2 条是 round-104 引入的回归。round-104 修好了「AI 停住」却引入
+  「可能替玩家走棋」，修好了「恢复双漏」却引入「恢复覆盖批次」。本轮把「回归引入」当作首要风险，
+  W0/W1 单独验证。
+- 验证：10 模块 `node --check`；`stats.html` 内联脚本 `node --check` exit 0；`javac` 106 class 0 错误；
+  6 组 guardrail 全绿；`build-chess.py` 两次重建逐字节一致。
+- 边界：未提交、未推送、未做远端写操作（待用户确认）。

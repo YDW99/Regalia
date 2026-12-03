@@ -114,6 +114,24 @@ public class EngineConfigHelper {
      *  re-reading isAutoConfigEnabled() UNDER THIS LOCK (see
      *  doDetectHardwareAndConfigure). */
     private final Object _autoConfigLock = new Object();
+    // v1.2.4 round-105 (T-03): every Threads/Hash SEND is serialised here, and
+    //   every read-then-send site reads INSIDE this lock. CodeRabbit PR#68 Minor:
+    //   the background autoConfig-OFF restore read callbacks.getEngineThreads()
+    //   and then called sendSetOptionAndWait, while setEngineThreads() /
+    //   setEngineHash() take NO lock -- so the restore could read 2, an explicit
+    //   write could persist and send 4, and the restore would then still send its
+    //   already-read 2. Manual field 4, live engine 2, until the next apply.
+    //   Rule: persist OUTSIDE the lock (so a reader that wins the lock already
+    //   sees the new value), read + send INSIDE it (so a setter that persists
+    //   later blocks until the reader has sent, and its own send lands last).
+    //   All four interleavings therefore end on the explicit value.
+    //   Lock order: _autoConfigLock -> _engineOptionSendLock -> _readyOkLock.
+    //   One direction only: no site takes _autoConfigLock while holding this.
+    //   _engineOptionSendLock is deliberately NOT _autoConfigLock -- taking that
+    //   in the setters would make the JS bridge thread wait for the whole restore
+    //   task (all sendSetOptionAndWait calls), which is exactly the blocking the
+    //   background restore was introduced to avoid.
+    private final Object _engineOptionSendLock = new Object();
 
     /** 回调接口 — 由 StockfishNative 实现 */
     public interface Callbacks {
@@ -299,10 +317,14 @@ public class EngineConfigHelper {
                             //   while the switch says ON. Still OFF -> restore proceeds.
                             if (callbacks.isAutoConfigEnabled()) return;
                             if (!callbacks.isEngineReady()) return;
-                            callbacks.sendSetOptionAndWait(OPT_THREADS,
-                                    String.valueOf(callbacks.getEngineThreads()));
-                            callbacks.sendSetOptionAndWait("Hash",
-                                    String.valueOf(callbacks.getEngineHash()));
+                            // v1.2.4 round-105 (T-03): read + send atomically w.r.t. the
+                            //   explicit setters -- see _engineOptionSendLock.
+                            synchronized (_engineOptionSendLock) {
+                                callbacks.sendSetOptionAndWait(OPT_THREADS,
+                                        String.valueOf(callbacks.getEngineThreads()));
+                                callbacks.sendSetOptionAndWait("Hash",
+                                        String.valueOf(callbacks.getEngineHash()));
+                            }
                         }
                     // v1.2.4 round-104 (T-19): catch Exception, not Throwable — the
                     //   project's standing convention (ChessWebViewClient:117,
@@ -586,15 +608,21 @@ public class EngineConfigHelper {
             if (!callbacks.isEngineReady()) return;
         } else {
             if (callbacks.engineSupportsOption(OPT_THREADS)) {
-                callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(callbacks.getEngineThreads()));
+                // v1.2.4 round-105 (T-03): same read-then-send shape as the restore
+                //   task, and importSettings() runs it on a BACKGROUND thread while
+                //   setEngineThreads() is reachable from the JS bridge thread.
+                synchronized (_engineOptionSendLock) {
+                    callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(callbacks.getEngineThreads()));
+                }
                 if (!callbacks.isEngineReady()) return;
             }
             if (callbacks.engineSupportsOption("Hash")) {
-                callbacks.sendSetOptionAndWait("Hash", String.valueOf(callbacks.getEngineHash()));
+                synchronized (_engineOptionSendLock) {
+                    callbacks.sendSetOptionAndWait("Hash", String.valueOf(callbacks.getEngineHash()));
+                }
                 if (!callbacks.isEngineReady()) return;
             }
         }
-
         // Common options (applied identically regardless of autoConfig)
         if (callbacks.engineSupportsOption("Move Overhead")) {
             callbacks.sendSetOptionAndWait("Move Overhead", String.valueOf(callbacks.getEngineMoveOverhead()));
@@ -655,7 +683,11 @@ public class EngineConfigHelper {
         //   autoConfig is on. autoConfig's detect pass is re-run on the next
         //   applySettings(); it must not silently swallow an explicit write.
         if (callbacks.isEngineReady()) {
-            callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(threads));
+            // v1.2.4 round-105 (T-03): persist stays OUTSIDE the lock, the send goes
+            //   INSIDE it -- see _engineOptionSendLock.
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(threads));
+            }
         }
     }
 
@@ -678,7 +710,9 @@ public class EngineConfigHelper {
         persistField(callbacks.setHashField(hashMB), "hash");
         // v1.2.4 round-94 (P1-11/12): see setEngineThreads above.
         if (callbacks.isEngineReady()) {
-            callbacks.sendSetOptionAndWait("Hash", String.valueOf(hashMB));
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("Hash", String.valueOf(hashMB));
+            }
         }
     }
 

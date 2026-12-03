@@ -1893,10 +1893,10 @@ function setReviewBaseState(v){reviewBaseState=v;}
 //   Both sites now call this helper, and the misleading comment in
 //   ui-gameflow.js was corrected to match the real behaviour.
 function _deriveReviewBaseState(){
-  if(typeof stateHistory!=='undefined'&&stateHistory&&stateHistory.length>0){
+  if(stateHistory!==undefined&&stateHistory&&stateHistory.length>0){
     const _s0=stateHistory[0];
-    if(_s0&&_s0.state)return cloneS(_s0.state);
-    if(_s0&&_s0.board)return cloneS(_s0);
+    if(_s0?.state)return cloneS(_s0.state);
+    if(_s0?.board)return cloneS(_s0);
   }
   return cloneS(gameState);
 }
@@ -5600,12 +5600,12 @@ function _resetGameUIState(){
   //   suppressed the prompt for the new game's first claimable position.
   //   The clock is resumed first when WE froze it — a frozen clock would
   //   otherwise stay frozen for the whole new game.
-  if(typeof _drawClaimPausedClock!=='undefined'&&_drawClaimPausedClock){
+  if(_drawClaimPausedClock!==undefined&&_drawClaimPausedClock){
     if(typeof _resumeGameClock==='function')_resumeGameClock();
     _drawClaimPausedClock=false;
   }
-  if(typeof showDrawClaimPrompt!=='undefined')showDrawClaimPrompt=false;
-  if(typeof _drawClaimStatusKey!=='undefined')_drawClaimStatusKey='';
+  if(showDrawClaimPrompt!==undefined)showDrawClaimPrompt=false;
+  if(_drawClaimStatusKey!==undefined)_drawClaimStatusKey='';
   if(typeof _setDrawClaimDeclinedHash==='function')_setDrawClaimDeclinedHash('');
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too
@@ -5754,8 +5754,8 @@ function _resetGameUIState(){
     //   _r94DialogNode directly).
     if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog();
     // The PGN partial-eval overlay is owned by THIS module.
-    if(typeof _pgnPartialEvalDialogActive!=='undefined')_pgnPartialEvalDialogActive=false;
-    if(typeof _pgnPartialEvalDialogDismiss!=='undefined')_pgnPartialEvalDialogDismiss=null;
+    if(_pgnPartialEvalDialogActive!==undefined)_pgnPartialEvalDialogActive=false;
+    if(_pgnPartialEvalDialogDismiss!==undefined)_pgnPartialEvalDialogDismiss=null;
     if(typeof _pgnCacheOpInProgress!=='undefined')_pgnCacheOpInProgress=false;
     const _pgnPartialEvalDlg=document.getElementById('_pgnPartialEvalDlg');
     if(_pgnPartialEvalDlg){try{_pgnPartialEvalDlg.remove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}}
@@ -6148,7 +6148,7 @@ function reviewAnalyzeAll(){
   //   priorities), re-dispatch the in-flight step with a NEW generation and
   //   then discard the first search's result as stale. Every other long
   //   operation in this file has an explicit re-entrancy guard.
-  if(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive){
+  if(_reviewAnalyzeAllActive!==undefined&&_reviewAnalyzeAllActive){
     try{showToast(T('analyzing_all'),2500);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;
   }
@@ -6244,7 +6244,7 @@ function _batchWallClockExceeded(){
   const now=performance.now();
   const sinceStep=(typeof _batchLastStepCompletedAt!=='undefined'&&_batchLastStepCompletedAt>0)
     ?now-_batchLastStepCompletedAt:0;
-  const sinceProof=(typeof _batchLastProofOfLifeAt!=='undefined'&&_batchLastProofOfLifeAt>0)
+  const sinceProof=(_batchLastProofOfLifeAt!==undefined&&_batchLastProofOfLifeAt>0)
     ?now-_batchLastProofOfLifeAt:0;
   if(sinceStep>180000&&sinceProof>60000
      &&typeof _terminateBatchAfterRepeatedFailures==='function'){
@@ -7011,7 +7011,7 @@ function _pgnCacheShowPartialEvalDialog(name, includeAnn, totalSteps, cachedCoun
     const _dismiss=function(){
       _pgnPartialEvalDialogActive=false;
       _pgnPartialEvalDialogDismiss=null;
-      if(typeof _pgnCacheOpInProgress!=='undefined')_pgnCacheOpInProgress=false;
+      if(_pgnCacheOpInProgress!==undefined)_pgnCacheOpInProgress=false;
       if(overlay.parentNode)overlay.remove();
     };
     _pgnPartialEvalDialogActive=true;

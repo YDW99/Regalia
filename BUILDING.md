@@ -3,6 +3,96 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-105 build notes (2026-12-04) — 11-item remediation + APK rebuild
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-105 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### APK rebuilt and re-verified
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,711,756 bytes**, SHA-256
+`376e638c8c0dfe47bfdc8a7464b821d58f74c528251341978e198ae5235fcacd`.
+
+`verifier/v11/verify-apk.py` and `verifier/v13/verify-apk.py` both report
+`APK-V11-GATE OK` / `APK-V13-GATE OK` on the **actual delivered bytes** —
+release build, **v1+v2+v3** signatures (v3.1 / v4 / SourceStamp: false),
+certificate `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc`,
+`versionCode='10204'` / `versionName='1.2.4'`, `sdkVersion:'23'` /
+`targetSdkVersion:'35'` / `compileSdkVersion='35'`, ABI
+(`native-code: 'arm64-v8a'`), the **eight** baseline permissions, signing
+blocks, the **current bundle** and the **exact engine**.
+
+| property | value |
+|---|---|
+| `engine_bytes` | 100,695,968 |
+| `engine_sha256` | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| `bundle_bytes` | 1,670,453 |
+| `bundle_sha256` | `ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47` |
+| `native_libraries` | `libc++_shared.so`, `libengine_bridge.so`, `libstockfish.so` |
+| `zip_entries` | 34, `crc_ok=true`, `duplicate_entries=0` |
+| signing blocks | `0x7109871a` (v2), `0xf05368c0` (v3), `0x42726577`, `0x504b4453` |
+
+`bundle_sha256` is the **round-105** bundle, which proves the round-105
+`chess.src/` changes actually reached the APK (the round-100 T-44 assertion in
+`build-chess.py` guards the module list, this guards the bytes).
+
+**Build ORDER matters — the round-103 lesson, applied again.** The APK was
+rebuilt **after** the v11/v13 `BUNDLE_SHA256` advance to `ce6514d0…`.
+
+Both gates also print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test
+was performed` — the 16 KB-page statement further down this file therefore
+remains **static**; `libstockfish.so` is still the official prebuilt asset and
+deliberately untouched.
+
+**Build environment**: `GRADLE_USER_HOME=/workspace/round100/gradle-home` (the
+round-100 dependency cache; `/root/.gradle` no longer exists in this
+environment). JDK 17.0.2, SDK `platforms;android-35` / `build-tools;35.0.0`, NDK
+27.2.12479018, CMake 3.31.6. `BUILD SUCCESSFUL`, gradle exit code 0, **23**
+`javac` deprecation warnings, all pre-existing. The Java sources were
+additionally compile-checked with `javac` + `android.jar` + `BuildConfig`/`R`
+stubs (**22 sources → 106 classes, 0 errors**; the stub `R` carries fewer inner
+classes than the AGP-generated one, hence 106 rather than the round-104 figure).
+
+### Round-105 local verification (measured in this round, not inherited)
+
+| check | result |
+|---|---|
+| `build-chess.py` determinism | two consecutive rebuilds **byte-identical** |
+| bundle identity | 27,124 LF / 1,670,453 B / `ce6514d0…`, equal to **both** the v11 and v13 pins |
+| `node --check`, 10 `chess.src` modules | 10/10 pass |
+| `node --check`, `stats.html` inline script (283,760 chars) | exit 0 |
+| `javac` + `android.jar` + stubs | 22 sources → 106 classes, 0 errors |
+| `draw-claim-scope-test.js` | `passed=10 total=10` |
+| `eval-persistence-test.js` | `passed=19 total=19` |
+| `rav-flatten-diff.js` | `passed=11 total=11` |
+| `rav-dedup-test.js` | `passed=11 total=11` |
+| `perft-test.js` | `passed=23 total=23` |
+| `archive-scan-lzma-test.py` | `passed=7 total=7` |
+| APK six-fold check | v11 + v13 both `OK` on the delivered bytes |
+
+### Two of round-105's six CodeRabbit findings were round-104 regressions
+
+Recorded here because it changes how the round should be read:
+
+- **T-105-01 (Major)** — round-104's T-104-04 fixed "the AI stalls after a failed
+  PGN import" by re-dispatching `doAIMove()`, but the pre-import **tablebase
+  probe** stayed in flight and its callback fell through to
+  `_requestStockfishMove()`, which does NOT check the side to move. With the ECO
+  book enabled that could play an opening move **for the player**.
+- **T-105-02** — round-104's T-104-08 moved the gameplay-option restore out of
+  the `if (_armDiscard)` branch to close a both-paths-missed hole, which made the
+  restore reachable on a path where a batch begin can interleave and have its
+  eval options overwritten.
+
+**Not claimed here.** The v11 27/27 and v13 38/38 source gates need the fixed
+baseline tree `f78317919818a02c1fa169a99b85cad6ebf8a1fe`, which is not
+available locally — they remain CI work. `♟️` rendering still has **no**
+physical-device verification. The two `source_archive.py` pin advances must be
+**direct-pushed** (the upload channel structurally skips `verifier/v11/` and
+`verifier/v13/`); uploading `upload.zip` before that push makes the gate compare
+the OLD pin against the NEW bundle and go red.
+
 ## v1.2.4 round-104 build notes (2026-12-04) — 21-item remediation + APK rebuild
 
 **Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-104 is a

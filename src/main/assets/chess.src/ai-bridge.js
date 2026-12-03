@@ -536,7 +536,7 @@ let _reviewAnalyzeStep=-1;
 // 分母口径不变：reviewStates.length === moveRecords.length + 1（ui.js:3121-3132）。
 function _reviewAnalyzedCount(){
   try{
-    if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache||typeof _reviewEvalCache.has!=='function')return 0;
+    if(_reviewEvalCache===undefined||!_reviewEvalCache||typeof _reviewEvalCache.has!=='function')return 0;
     const _n=(typeof reviewStates!=='undefined'&&reviewStates&&reviewStates.length>0)?reviewStates.length:0;
     if(_n===0)return 0;
     let _c=0;
@@ -603,9 +603,9 @@ function _parseReviewGameToken(tok){
   const _mv=[];
   if(_rest!==''){
     const _parts=_rest.split(',');
-    for(let k=0;k<_parts.length;k++){
-      if(!/^\d+$/.test(_parts[k]))return null;
-      _mv.push(Number(_parts[k]));
+    for(const _part of _parts){
+      if(!/^\d+$/.test(_part))return null;
+      _mv.push(Number(_part));
     }
   }
   return {start:Number(_s),moves:_mv};
@@ -637,7 +637,7 @@ function _reviewEvalCacheWriteToken(tok){
 
 function _reviewEvalCacheBindGame(){
   try{
-    if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache)return;
+    if(_reviewEvalCache===undefined||!_reviewEvalCache)return;
     const _tok=_reviewGameToken();
     const _prev=_reviewEvalCacheReadToken();
     if(_prev===null){
@@ -659,7 +659,7 @@ function _reviewEvalCacheBindGame(){
       return;
     }
     const _cur=_parseReviewGameToken(_tok);
-    if(_cur===null||_old.start!==_cur.start){
+    if(_old.start!==_cur?.start){
       try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
     }else{
       const _a=_old.moves,_b=_cur.moves;
@@ -672,8 +672,8 @@ function _reviewEvalCacheBindGame(){
         try{
           for(const _k of _reviewEvalCache.keys()){if(Number(_k)>_j)_drop.push(_k);}
         }catch(e){console.warn('[AIBridge] eval cache key scan failed:',e?.message?e.message:e);}
-        for(let i=0;i<_drop.length;i++){
-          try{_reviewEvalCache.delete(_drop[i]);}catch(e){console.warn('[AIBridge] eval cache drop failed:',e?.message?e.message:e);}
+        for(const _d of _drop){
+          try{_reviewEvalCache.delete(_d);}catch(e){console.warn('[AIBridge] eval cache drop failed:',e?.message?e.message:e);}
         }
       }
     }

@@ -3306,6 +3306,27 @@ syncHash(s);
 // NOTE: All position evaluation comes exclusively from Stockfish18. No JS-side eval code.
 
 
+// v1.2.4 round-105 (T-01): a tablebase probe is ASYNC and NOTHING cancels it.
+//   _invalidateAiRequest() only bumps _aiMoveRequestId and clears the ack
+//   watchdog (game-logic.js:3517-3532); it does NOT abort an in-flight
+//   probeTablebase(). CodeRabbit PR#68 Major: after a FAILED PGN import the
+//   rollback re-dispatches doAIMove() (tablebase.js:2275-2287) while the
+//   pre-import probe is still waiting. When that probe landed it fell through
+//   to _requestStockfishMove(), which does NOT check the side to move -- with
+//   the ECO book enabled it could play an opening move FOR THE PLAYER.
+//   Guard shape mirrors doAIMove() own early returns (:3620-3624).
+//   A stale callback returns WITHOUT touching isAIThinking / _aiBarInfo:
+//   those already belong to the dispatch that superseded this probe, and
+//   clobbering them would strand the live request (round-104 state-machine
+//   liveness rule).
+function _tbProbeStillCurrent(requestId){
+  if(requestId!==_aiMoveRequestId)return false;
+  if(gameOver||reviewMode||setupMode||!isAIThinking)return false;
+  if(gameState.currentTurn===playerColor)return false;
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return false;
+  return true;
+}
+
 function _requestStockfishMove(){
 // Try ECO book move first for instant opening play (only if player enabled it)
 // v1.2.4 round-100 (T-26): the gate is the SINGLE source of truth
@@ -3696,6 +3717,8 @@ const _tbOwnerToken={};setTbLoadingOwner(_tbOwnerToken);
 _aiBarInfo='⏳ '+T('tb_querying');_updateAIThinkDisplay();render();
 // Save board reference BEFORE async call to prevent race condition
 // (gameState may change while tablebase query is in-flight)
+// v1.2.4 round-105 (T-01): capture THIS dispatch request epoch for the probe.
+const _tbRequestId=_aiMoveRequestId;
 const _tbSavedBoard=gameState.board;
 probeTablebase(gameState).then(function(tbData){
 // v1.2.3 round-68 (T5) → round-69: lower the shared loading flag only when
@@ -3703,6 +3726,13 @@ probeTablebase(gameState).then(function(tbData){
 //   query re-armed the flag while this one was in flight (see tablebase.js
 //   for the ownership protocol).
 if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}
+// v1.2.4 round-105 (T-01): a superseded probe must not act on the CURRENT
+//   game -- neither by executing a stale TB move nor by falling back to
+//   _requestStockfishMove(). See _tbProbeStillCurrent above.
+//   PLACED AFTER the loading-flag release on purpose: a stale probe must
+//   still lower the shared flag it owns, or setTbLoading stays true and the
+//   UI is stuck on the tablebase spinner with no probe left to clear it.
+if(!_tbProbeStillCurrent(_tbRequestId))return;
 _tbRetryCount=0;
 if(tbData){
 const tbMove=bestMoveFromTablebase(tbData);
@@ -3728,6 +3758,11 @@ return;
 _requestStockfishMove();
 }).catch(function(){
 if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}
+// v1.2.4 round-105 (T-01): same guard on the rejection path -- the retry
+//   (doAIMove(), which self-guards) and the exhausted-retry fallback both
+//   belong to a probe that may already be void.
+//   Also AFTER the loading-flag release, for the same reason as the .then arm.
+if(!_tbProbeStillCurrent(_tbRequestId))return;
 _tbRetryCount++;
 if(_tbRetryCount<=2){
 isAIThinking=false;_aiBarInfo='';doAIMove();
@@ -3840,7 +3875,7 @@ function buildEcoHashMap() {
 //   canonical starting layout; no piece-type string dependency.
 function _isStandardStartBoard(s){
   const b=s?.board;
-  if(!b||b.length!==8)return false;
+  if(b?.length!==8)return false;
   // round-98 C-01 (CodeRabbit): checking only piece COLOR accepted custom
   //   setups (e.g. king/queen swapped on d1/e1) as the canonical start and
   //   then played an ECO book move that does not fit the position. Verify the
@@ -3879,19 +3914,18 @@ function _isStandardStartBoard(s){
 //   check (_isStandardStartBoard, used for the empty-history case) are
 //   unchanged.
 function _isReachableFromStandardStart(s){
-  const hist=(s&&s.moveHistory)?s.moveHistory:[];
+  const hist=s?.moveHistory??[];
   if(hist.length===0)return _isStandardStartBoard(s);
   let st=null;
   try{st=initState();}catch(e){return false;}
-  for(let i=0;i<hist.length;i++){
-    const h=hist[i];
-    if(!h||!h.from||!h.to)return false;
+  for(const h of hist){
+    if(!h?.from||!h?.to)return false;
     if(!inB(h.from.row,h.from.col)||!inB(h.to.row,h.to.col))return false;
     const p=st.board[h.from.row]?st.board[h.from.row][h.from.col]:null;
     if(!p)return false;
     let ns=null;
     try{ns=makeMv(st,{from:h.from,to:h.to,piece:p,promotion:h.promotion||null});}catch(e){return false;}
-    if(!ns||!ns.board)return false;
+    if(!ns?.board)return false;
     st=ns;
   }
   const a=st.board,b=s.board;
@@ -3912,7 +3946,7 @@ function _isReachableFromStandardStart(s){
 //   returning after a rejected executeMove() (the AI-stuck symptom).
 function _bookMoveIsLegal(s,mv){
   try{
-    if(!s||!mv||!mv.from||!mv.to)return false;
+    if(!s||!mv?.from||!mv?.to)return false;
     const p=s.board[mv.from.row][mv.from.col];
     if(!p||p.color!==s.currentTurn)return false;
     const lm=legalMoves(s,{row:mv.from.row,col:mv.from.col});
@@ -3927,7 +3961,7 @@ function _bookMoveIsLegal(s,mv){
   }
 }
 function queryECOBookMove(s) {
-  if(!s||!s.board)return null;
+  if(!s?.board)return null;
   // v1.2.4 round-100 (T-26): the standard-start guard now runs at EVERY
   //   ply, not only for the empty-history case. The old code checked
   //   _isStandardStartBoard only when moveHistory was EMPTY; from the

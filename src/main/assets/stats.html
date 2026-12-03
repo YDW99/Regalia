@@ -1178,10 +1178,10 @@ function fenToState(fen){
         let file=-1,isWhite=false;
         if(ch==='K'){file=7;isWhite=true;}
         else if(ch==='Q'){file=0;isWhite=true;}
-        else if(ch==='k'){file=7;isWhite=false;}
-        else if(ch==='q'){file=0;isWhite=false;}
+        else if(ch==='k'){file=7;}
+        else if(ch==='q'){file=0;}
         else if(ch>='A'&&ch<='H'){file=ch.charCodeAt(0)-65;isWhite=true;}
-        else if(ch>='a'&&ch<='h'){file=ch.charCodeAt(0)-97;isWhite=false;}
+        else if(ch>='a'&&ch<='h'){file=ch.charCodeAt(0)-97;}
         else continue; // ignore unknown chars (e.g. '-')
         // Defensive: drop the right if no same-color rook on the indicated file.
         if(!_hasRookOn(isWhite?'white':'black',file))continue;
