@@ -36,7 +36,11 @@ on:
   pull_request:
     branches: [main, upload]
     types: [opened, synchronize, reopened, ready_for_review]
-  workflow_dispatch:
+  # round-99 (CodeRabbit C1): workflow_dispatch was a DEAD ENTRY. Both jobs
+  #   gate on github.event.pull_request.* / event_name == 'pull_request', and
+  #   the upstream v2 Action's 12-step pipeline itself starts from a PR event.
+  #   A manual run skipped both jobs, so it could never perform a review.
+  #   Removed rather than left as a misleading affordance; PR triggers unchanged.
 
 # Least privilege by default; write scopes are granted ONLY to the two jobs
 # that actually need them (S1). The third-party Action never gets contents:write.
