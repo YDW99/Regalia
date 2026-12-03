@@ -150,7 +150,14 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   for...of, T-11 S6201 instanceof pattern).
 #   New SHA-256 ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47 / 1670453 B / 27124 LF.
 #   Previous round-104 pin 042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b / 1668520 B / 27090 LF retained above as history.
-BUNDLE_SHA256 = "ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47"
+# v1.2.4 round-106: BUNDLE_SHA256 follows the round-106 rebuilt
+#   chess.html (T-01 the New Game dialog over-closed .dlg-content, which let
+#   .dlg-btns escape .dlg and become its flex sibling inside .dov -- on a
+#   tablet Cancel/Start rendered BESIDE the card and in portrait the ECO
+#   description line was sliced horizontally).
+#   New SHA-256 511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4 / 1671018 B / 27131 LF.
+#   Previous round-105 pin ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47 / 1670453 B / 27124 LF retained above as history.
+BUNDLE_SHA256 = "511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
