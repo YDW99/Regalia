@@ -412,6 +412,96 @@ let _lastEngineCallbackTime=0; // Monotonic timestamp (performance.now()) of las
 //   - _reviewAnalyzeReturnStep: step to return to after the batch completes
 //     (captured at batch start; user nav during batch doesn't change it).
 let _reviewAnalyzeStep=-1;
+
+// v1.2.4 round-101 (A方案, 「已分析数」不一致): 「本局已分析数」的单一真源。
+//
+// 背景：通知栏与复盘界面此前用两个语义不同的量当分子 —— 通知栏用
+//   _reviewAnalyzeStep+1（当前批次走到的步序，position），复盘界面用
+//   _reviewEvalCache.size（缓存条目总数，count）。二者由 6 个条件触发分歧：
+//   优先插队直接改写 _reviewAnalyzeStep；步骤推进与缓存写入不是同一动作；
+//   PGN [eval] 注释 / 手动单步 / 终局哨兵值都会写缓存；页面重载后跨局缓存残留；
+//   缓存删除与 LRU 淘汰；以及通知栏 1 秒节流 + 相同文本去重。
+//
+// 本函数返回「reviewStates 覆盖范围内实际有缓存的步数」，即用户真正想看到的
+//   「已分析数」。它对上述 6 个条件全部免疫：
+//   - 不依赖 _reviewAnalyzeStep（插队不影响）；
+//   - 按 0..reviewStates.length-1 逐格 has() 计数（非批次写入也计入，符合语义）；
+//   - 越界 key（跨局残留）不在范围内，不计入；
+//   - 删除/淘汰后立即反映。
+//
+// 分母口径不变：reviewStates.length === moveRecords.length + 1（ui.js:3121-3132）。
+function _reviewAnalyzedCount(){
+  try{
+    if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache||typeof _reviewEvalCache.has!=='function')return 0;
+    const _n=(typeof reviewStates!=='undefined'&&reviewStates&&reviewStates.length>0)?reviewStates.length:0;
+    if(_n===0)return 0;
+    let _c=0;
+    for(let i=0;i<_n;i++){if(_reviewEvalCache.has(i))_c++;}
+    return _c;
+  }catch(e){console.warn('[AIBridge] _reviewAnalyzedCount failed:',e?.message?e.message:e);return 0;}
+}
+
+// v1.2.4 round-101 (A方案 ④): 跨对局键空间净化。
+//
+// _reviewEvalCache 的 key 只有步序、不含对局身份（ai-bridge.js:61），而缓存会
+//   持久化到 eval_cache.json + localStorage 并在模块构造时同步加载。缓存只在
+//   「新对局 / _resetGameUIState / PGN 导入」三处被清空，enterReview() 还明确
+//   保留它（ui.js:4650）。因此页面重载 / 进程被杀后恢复时，上一局的步序条目
+//   仍在，而 _reviewAnalyzeStep 是 -1 —— 复盘界面分子虚高，甚至可能直接显示
+//   「全部分析完成」。
+//
+// 修法：用一个**独立**的持久化 key 记录「这份缓存属于哪一局」，enterReview()
+//   时比对；不一致就整体清空并写入新 token。**不改动缓存本体的序列化格式**
+//   （仍是 JSON.stringify(Array.from(m.entries()))），因此无需迁移、无向后兼容风险。
+const _REVIEW_GAME_TOKEN_KEY='Regalia_reviewEvalCacheGame';
+
+function _reviewGameToken(){
+  let h=0;
+  try{
+    const _n=(typeof moveRecords!=='undefined'&&moveRecords)?moveRecords.length:0;
+    h=(h*31+_n)>>>0;
+    for(let i=0;i<_n;i++){
+      const mr=moveRecords[i];
+      let t='';
+      if(mr){
+        if(mr.notation) t=String(mr.notation);
+        else if(mr.san) t=String(mr.san);
+        else if(mr.from!==undefined&&mr.to!==undefined) t=String(mr.from)+String(mr.to);
+      }
+      for(let k=0;k<t.length;k++)h=(h*31+t.charCodeAt(k))>>>0;
+    }
+    if(typeof reviewStates!=='undefined'&&reviewStates&&reviewStates[0]&&typeof computeHash==='function'){
+      h=(h*31+(computeHash(reviewStates[0].state)>>>0))>>>0;
+    }
+  }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);}
+  return String(h);
+}
+
+function _reviewEvalCacheBindGame(){
+  try{
+    if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache)return;
+    const _tok=_reviewGameToken();
+    let _prev=null;
+    try{
+      if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
+        _prev=AndroidBridge.persistentGet(_REVIEW_GAME_TOKEN_KEY);
+      }
+    }catch(e){_prev=null;}
+    if(_prev===null||_prev===undefined){
+      try{_prev=localStorage.getItem(_REVIEW_GAME_TOKEN_KEY);}catch(e){_prev=null;}
+    }
+    if(_prev!==_tok){
+      // 缓存属于另一局（或首次运行）：整体清空，避免步序键空间跨局污染。
+      try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
+    }
+    try{
+      if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
+        AndroidBridge.persistentSetSync(_REVIEW_GAME_TOKEN_KEY,_tok);
+      }
+    }catch(e){/* best-effort */}
+    try{localStorage.setItem(_REVIEW_GAME_TOKEN_KEY,_tok);}catch(e){/* best-effort */}
+  }catch(e){console.warn('[AIBridge] _reviewEvalCacheBindGame failed:',e?.message?e.message:e);}
+}
 // v1.1.1 Phase 65: Export annotation dialog state for handleBackPress integration
 let _pgnExportDialogActive=false;
 let _pgnExportDialogDismiss=null;
@@ -1710,7 +1800,7 @@ function openStatsPage(){
           // Already pending — user clicked 📊 again while batch is running.
           // Show progress toast and bail out (don't open stats yet).
           try{
-            const _cached=_reviewEvalCache.size;
+            const _cached=_reviewAnalyzedCount();
             const _total=_lastStep+1;
             // v1.2.1 round-16: include the 'stats will open after analysis'
             //   hint so the user knows to wait instead of clicking 📊 again.
@@ -1751,7 +1841,7 @@ function openStatsPage(){
       if(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive){
         try{
           // v1.2.1 round-16: include the 'stats will open after analysis' hint.
-          showToast(T('analyzing_progress')+' ('+_reviewEvalCache.size+'/'+(_lastStep+1)+') \u2014 '+T('stats_will_open_after_analysis'));
+          showToast(T('analyzing_progress')+' ('+_reviewAnalyzedCount()+'/'+(_lastStep+1)+') \u2014 '+T('stats_will_open_after_analysis'));
         }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
         return; // existing batch will trigger openStatsPage on completion
       }
@@ -3367,15 +3457,15 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
       //   null check.
       const _bgTotal=(typeof reviewStates!=='undefined'&&reviewStates?.length)?reviewStates.length:0;
       if(_bgTotal>0){
-        // v1.2.3 round-54 (PR56 CR#9): display the CURRENT batch's completed
-        //   count (_reviewAnalyzeStep+1), not _reviewEvalCache.size — the cache
-        //   is persisted across games (round-44 G11), so its size inflated the
-        //   notification progress for later batches (CodeRabbit). Clamp to the
-        //   current game length in case a hijack left the step ahead.
-        //   _reviewAnalyzeStep is declared in THIS module (line ~388), so a
-        //   direct undefined comparison suffices (S7741; the typeof guard was
-        //   copy-paste residue from the cross-module reviewStates guard).
-        const _bgDone=(_reviewAnalyzeStep!==undefined&&_reviewAnalyzeStep>=0)?Math.min(_reviewAnalyzeStep+1,_bgTotal):0;
+        // v1.2.3 round-54 (PR56 CR#9) switched this to _reviewAnalyzeStep+1 to
+        //   stop _reviewEvalCache.size from being inflated by cross-game cache,
+        //   but it only fixed ONE side: ui.js:5812 kept using .size, so the two
+        //   displays diverged permanently (and _reviewAnalyzeStep+1 is a POSITION,
+        //   not a completed count — long-press prioritisation rewrites it).
+        // v1.2.4 round-101 (A方案): both sides now use _reviewAnalyzedCount() —
+        //   the number of steps in 0.._bgTotal-1 that actually hold a cache entry.
+        //   Cross-game residue is removed at the source by _reviewEvalCacheBindGame().
+        const _bgDone=Math.min(_reviewAnalyzedCount(),_bgTotal);
         _updateEngineNotification(T('analyzing_progress')+' ('+_bgDone+'/'+_bgTotal+')');
       }else{
         _updateEngineNotification(T('analyzing_ellipsis'));

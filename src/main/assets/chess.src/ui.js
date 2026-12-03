@@ -4642,6 +4642,13 @@ _preReviewSnapshot={
 //   on top of the base), the game-start one started AFTER the ECO moves.
 reviewBaseState=_deriveReviewBaseState();
 reviewMode=true;reviewStates=[];
+// v1.2.4 round-101 (A方案 ④): 绑定「这份缓存属于哪一局」。缓存 key 只有步序、
+//   不含对局身份，且会持久化并在模块构造时同步加载；缓存只在「新对局 /
+//   _resetGameUIState / PGN 导入」三处清空，本函数又明确保留它（见下方
+//   _reviewEvalRequestedStep=-1 注释）。因此页面重载 / 进程恢复后上一局的步序
+//   条目仍在 —— 复盘界面分子虚高，甚至可能直接显示「全部分析完成」。
+//   这里比对独立持久化的对局 token，不一致就整体清空；同一局重复进入复盘不会清。
+if(typeof _reviewEvalCacheBindGame==='function')_reviewEvalCacheBindGame();
 // v1.2.3 round-48 (BUG-1): pause the game clock while reviewing — the tick
 //   early-returns on reviewMode (ui-gameflow.js), so record the freeze; the
 //   matching exit path (exitReview) rebases the side-to-move's
@@ -5809,7 +5816,11 @@ function reviewGoTo(step){
  */
 function _rvAnalyzeBtnLabel(){
   if(!reviewMode)return '';
-  const _cachedCount=_reviewEvalCache.size;
+  // v1.2.4 round-101 (A方案): 与通知栏统一为 _reviewAnalyzedCount()。
+  //   此前这里用 _reviewEvalCache.size（缓存条目总数），而通知栏用
+  //   _reviewAnalyzeStep+1（批次位置）—— round-54 只改了通知栏一侧，两侧从此
+  //   永久分叉。现在两侧同源，且越界 key / 插队 / 淘汰都不再影响读数。
+  const _cachedCount=_reviewAnalyzedCount();
   const _totalSteps=(moveRecords?moveRecords.length:0)+1;
   const _allCached=_cachedCount>=_totalSteps;
   if(_allCached)return T('all_analyzed');
@@ -6046,7 +6057,7 @@ function reviewAnalyzeAll(){
   //   progress is shown via toast. After the batch completes, we return to
   //   the user's pre-batch step (which is the same as their current step
   //   unless they navigated during the batch).
-  showToast(T('analyzing_all')+' ('+_reviewEvalCache.size+'/'+(_lastStep+1)+')');
+  showToast(T('analyzing_all')+' ('+_reviewAnalyzedCount()+'/'+(_lastStep+1)+')');
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   // Start the batch via _requestBatchEval (always exported by ai-bridge.js).
   _requestBatchEval(startStep);
@@ -6329,7 +6340,7 @@ function _reviewAnalyzeAdvance(){
     const _targetStep=(typeof reviewStep==='number'&&reviewStep>=0&&reviewStep<reviewStates.length)?reviewStep:returnStep;
     if(typeof _targetStep==='number'&&_targetStep>=0&&_targetStep<reviewStates.length){
       reviewGoTo(_targetStep);
-      showToast(T('analysis_done')+' '+_reviewEvalCache.size+' '+T('step'));
+      showToast(T('analysis_done')+' '+_reviewAnalyzedCount()+' '+T('step'));
       // v1.1.2 Phase 67 Task 67.2: trigger pending save AFTER reviewGoTo so
       //   the UI shows the user's pre-batch step (not the last analyzed step).
       // v1.2.3 round-24: pending-save + pending-stats trigger extracted to
@@ -6337,7 +6348,7 @@ function _reviewAnalyzeAdvance(){
       _triggerPendingPostBatchActions(_pendingSave, _pendingStats);
       return;
     }
-    showToast(T('analysis_done')+' '+_reviewEvalCache.size+' '+T('step'));
+    showToast(T('analysis_done')+' '+_reviewAnalyzedCount()+' '+T('step'));
     render();
     // v1.2.3 round-24: pending-save + pending-stats trigger extracted to
     //   _triggerPendingPostBatchActions() (was duplicated in both branches).
@@ -6349,7 +6360,7 @@ function _reviewAnalyzeAdvance(){
   _reviewAnalyzeResetSafetyTimer();
   // Update progress toast periodically (every 3 steps or at end)
   if(nextStep%3===0||nextStep>=_lastStep){
-    const cachedCount=_reviewEvalCache.size;
+    const cachedCount=_reviewAnalyzedCount();
     showToast(T('analyzing_progress')+' ('+cachedCount+'/'+(_lastStep+1)+')');
   }
   // v1.1.2 Phase 68 (Issue 30 P1): Incremental UI update — instead of calling
