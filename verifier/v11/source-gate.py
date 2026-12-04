@@ -894,6 +894,15 @@ def main() -> None:
         #   (the files already exist in the tree unchanged until this round),
         #   not a relaxation of any security check. check() counts stay 27/38.
         ".github/workflows/issue-auto-label.yml",
+        # v1.2.4 round-108 (C-09 REVERT): this entry was removed in the first
+        #   round-108 pass on the reasoning that the file no longer exists, so the
+        #   allow-set entry was dead. That was WRONG: the gate compares the CURRENT
+        #   tree against the FIXED BASELINE, so a path present in the baseline and
+        #   absent now is a DELETION and lands in all_changed — with the entry
+        #   removed it became OUT_OF_SCOPE and reddened the gate (CI run
+        #   47257976459). The entry must stay until the baseline itself no longer
+        #   carries the file.
+        ".github/workflows/sonarcloud.yml",
         "src/main/cpp/engine_jni.cpp",
         # v1.2.4 round-91 REGRESSION FIX (CI run #113): round90 registered
         #   these two ISSUE_TEMPLATE paths. The round91 gate was derived
