@@ -1003,10 +1003,16 @@ jobs:
           fi
           if [ -n "$STAGE_MANIFEST" ]; then
             REGALIA_STAGE_MANIFEST="$STAGE_MANIFEST" python3 verifier/v13/source-gate.py --base "$REGALIA_R77_BASE"
+            # v1.2.4 round-111 (R-07b): v11 now consumes the SAME staged manifest, so the
+            #   tracked UNION staged coverage is asserted there too (fail closed on a
+            #   future --exclude drift). Still LINE-SCOPED on purpose: the
+            #   integration-tests below run source-gate.py in their OWN temporary
+            #   worktrees, which legitimately have no staged members.
+            REGALIA_STAGE_MANIFEST="$STAGE_MANIFEST" python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
           else
             python3 verifier/v13/source-gate.py --base "$REGALIA_R77_BASE"
+            python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
           fi
-          python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
           python3 verifier/v13/integration-tests.py
           python3 verifier/v11/integration-tests.py
 
