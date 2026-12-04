@@ -33,7 +33,6 @@ import hashlib
 
 DEFAULT_BASE = "f78317919818a02c1fa169a99b85cad6ebf8a1fe"
 ROUND72_START = "a245de549b473812aa36f0158f3f8b1a98a4a3e5"
-ROOT = Path(__file__).resolve().parents[2]
 checks = 0
 
 
@@ -44,17 +43,38 @@ checks = 0
 #   cleartextTrafficPermitted can never pass the scope check. Comments may
 #   change freely. This adds NO check() call: a mismatch is folded into the
 #   existing out-of-scope assertion (27/38 counts preserved).
-_NSC_EFFECTIVE_SHA = "eec3bc3a30987422e7dac8533ee843dc3dc9572fd70cb9fb3c62da8f49b1388d"
 
-def _nsc_effective_sha(raw: bytes) -> str:
-    # round-97 (A08): parse the RAW bytes first. ElementTree ignores
-    #   comments, so a genuine comment-only edit still passes, while a
-    #   malformed document (e.g. a comment spliced into a tag name) can
-    #   no longer be 'washed back' into the pinned effective SHA.
-    ET.fromstring(raw)
-    s = re.sub(r'<!--.*?-->', '', raw.decode('utf-8'), flags=re.S)
-    s = re.sub(r'\s+', ' ', s).strip()
-    return hashlib.sha256(s.encode('utf-8')).hexdigest()
+
+# v1.2.4 round-109 (7.6): the shared normalizer / validator mechanism moved to
+#   verifier/v11/_gate_common.py. check() and the checks counter deliberately
+#   stay HERE -- the 27 / 38 statement-level counts are a per-gate contract.
+import sys as _sys
+from pathlib import Path as _Path
+_GATE_COMMON_DIR = str(_Path(__file__).resolve().parents[1] / "v11")
+if _GATE_COMMON_DIR not in _sys.path:
+    _sys.path.insert(0, _GATE_COMMON_DIR)
+from _gate_common import (  # noqa: E402
+    ROOT,
+    _CONT_START,
+    _DANGEROUS,
+    _DIAG_FALLBACKREASON,
+    _DIAG_MISSINGKEYS,
+    _DIAG_START,
+    _FALLBACK_IF,
+    _NSC_EFFECTIVE_SHA,
+    _RO_INTERP,
+    _WARNING_STMT,
+    _continues_line,
+    _fallback_block_end,
+    _group_statements,
+    _normalize_fallback_warnings,
+    _nsc_effective_sha,
+    _properties_natural_lines,
+    _replace_readonly_interpolations,
+    effective_properties,
+    text,
+    v124_bump_normalize,
+)
 
 def check(name: str, condition: bool) -> None:
     global checks
@@ -170,7 +190,6 @@ def manifest_permissions(source: str) -> set[tuple[str, str, str]]:
 #           A repeated, already-verified def name now refuses normalization
 #           for the whole block, leaving the duplicate in the comparison.
 # ---------------------------------------------------------------------------
-_FALLBACK_IF = re.compile(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{")
 
 # READ-ONLY interpolation bodies. `fullmatch` is required, so
 #   `System.exit(0)`, `new Foo()`, `x = 1`, `throw ...` and arbitrary method
@@ -184,349 +203,36 @@ _FALLBACK_IF = re.compile(r"if\s*\(\s*usingFallbackVersion\s*\)\s*\{")
 #   Only the interpolation bodies actually used by the verified diagnostic
 #   block are accepted now; everything else makes the block keep its ORIGINAL
 #   text (ok=False), which fails the comparison instead of hiding a change.
-_RO_INTERP = re.compile(
-    r"\s*(?:"
-    r"computedVersionName|computedVersionCode|versionPropsFile|fallbackReason|missingKeys"
-    r"|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.join\(\s*'(?:[^'\\]|\\.)*'\s*\)"
-    r")\s*"
-)
 
 # A dangerous token anywhere in a candidate statement refuses the block.
 # This is defence-in-depth ON TOP of the strict fullmatch below, not a
 # substitute for it (the third review explicitly warned that merely
 # extending a bad-word list cannot prove an arbitrary RHS is side-effect free).
-_DANGEROUS = re.compile(
-    r"\bthrow\b"
-    r"|\bnew\s+[A-Z]"
-    r"|System\.exit|\bexit\s*\(|ProcessBuilder|Runtime\.getRuntime"
-    r"|compileSdk|minSdk|targetSdk|ndkVersion|buildToolsVersion"
-    r"|\bdependencies\b|apply\s+plugin|\btasks\s*\.|\btask\s+\w+"
-    r"|System\.setProperty|\bdelete\s*\(|\bexec\s*\{|fileTree\s*\("
-    r"|debugFlag\s*=|ext\.|\bSystem\s*\.|\bRuntime\s*\."
-)
 
 # Def statement START -- used ONLY to begin a logical group, never to
 # accept/ignore the statement. The FULL group is validated below.
-_DIAG_START = re.compile(r"def\s+(?:missingKeys|fallbackReason)\s*=")
 
 # Continuation lines may only extend an EXISTING group. A standalone line
 # starting with `"` / `?` / `:` is therefore never silently skipped.
-_CONT_START = ("?", ":", ".", "+", "&&", "||", ",")
 
 # After interpolations are replaced by __RO_INTERP__, these are the ONLY two
 # diagnostic statements allowed. The COMPLETE right-hand side is pinned:
 # renaming a variable, adding `; something`, or changing the expression shape
 # fails fullmatch and keeps the block in the comparison.
-_DIAG_MISSINGKEYS = re.compile(
-    r"def missingKeys = !versionPropsFile\.exists\(\)\s*"
-    r"\? \[\]\s*"
-    r": requiredVersionKeys\.findAll \{ key -> "
-    r"!versionProps\.getProperty\(key\)\?\.trim\(\) \}"
-)
-_DIAG_FALLBACKREASON = re.compile(
-    r"def fallbackReason = !versionPropsFile\.exists\(\)\s*"
-    r"\? \"version\.properties NOT FOUND at __RO_INTERP__\"\s*"
-    r": \"version\.properties is INCOMPLETE — missing or blank: "
-    r"__RO_INTERP__\""
-)
 
 # FIX-40: the OUTPUT SINK is captured, not counted. Gradle's default log
 #   level hides logger.info, so swapping println -> logger.info must be
 #   visible to check 12 even when the message text is byte-identical.
 #   The literal may contain `__RO_INTERP__` (verified above) or a backslash
 #   escape such as `\${...}` (FIX-39: NOT an interpolation).
-_WARNING_STMT = re.compile(
-    r"\s*(?P<sink>"
-    r"println|printf|print"
-    r"|System\.out\.print(?:ln|f)?"
-    r"|System\.err\.print(?:ln|f)?"
-    r"|logger\.(?:warn|info|error|lifecycle|quiet)"
-    r"|log\.(?:warn|info|error)"
-    r")\s*(?:\(\s*)?"
-    # round-95 (CodeQL, 07:33): the __RO_INTERP__ alternative overlapped
-    #   [^\"\\] (every one of its characters matches that class), so
-    #   fullmatch on a long run of _RO_INTERP_ could backtrack exponentially.
-    #   Dropping the redundant alternative is SEMANTICALLY EQUIVALENT —
-    #   __RO_INTERP__ is still matched by [^\"\\] — and keeps FIX-40's
-    #   println -> logger.info detection intact.
-    r"(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')"
-    r"(?:\s*\))?\s*;?\s*"
-)
 
 
-def _replace_readonly_interpolations(text: str):
-    r"""Return (clean_text, ok, bodies).
-
-    FIX-39: a backslash-escaped dollar (`\\${...}`) is LITERAL text in a
-    Groovy GString -- Groovy does not interpolate it. Copy every backslash
-    together with the character it escapes, so `\$` can never start an
-    interpolation. Only an UNESCAPED `${` is brace-matched and required to
-    fullmatch _RO_INTERP; its body is returned for the secondary dangerous
-    token scan. A malformed / unverifiable interpolation returns ok=False.
-    `bodies` is returned so the caller can apply that scan ONLY to
-    interpolation code -- never to free-form warning text.
-
-    round-99 (CodeRabbit C7): Groovy ALSO interpolates the BRACELESS form
-    `$name` / `$name.prop` inside a double-quoted GString. The old extractor
-    only saw `${...}`, so `println "$computedVersionCode.toString()"` produced
-    NO interpolation body, passed _WARNING_STMT unchanged and was normalised
-    as if the diagnostic were byte-identical -- a real build-configuration
-    change became invisible to check 12 (fail-open). We now collect the
-    braceless form, apply the SAME _RO_INTERP whitelist, and return ok=False
-    for anything unrecognised so the ORIGINAL block stays in the comparison.
-    Escaped `\$` and normal `${...}` keep their existing behaviour.
-    """
-    out = []
-    bodies = []
-    i, n = 0, len(text)
-    while i < n:
-        # FIX-39: consume backslash escapes FIRST. `\${...}` is literal;
-        #   `\\${...}` is a literal backslash followed by a REAL interpolation
-        #   (the second `${` is still seen on the next iteration).
-        if text[i] == "\\" and i + 1 < n:
-            out.append(text[i:i + 2])
-            i += 2
-            continue
-        if text[i:i + 2] == "${":
-            depth = 1
-            j = i + 2
-            while j < n and depth:
-                if text[j] == "{":
-                    depth += 1
-                elif text[j] == "}":
-                    depth -= 1
-                elif text[j] == "\\":
-                    j += 1
-                j += 1
-            if depth:
-                return "", False, []
-            body = text[i + 2:j - 1]
-            if not _RO_INTERP.fullmatch(body):
-                return "", False, []
-            bodies.append(body)
-            out.append("__RO_INTERP__")
-            i = j
-            continue
-        # round-99 / C7: BRACELESS GString interpolation `$name` / `$name.prop`.
-        #   A bare `$` followed by whitespace, a quote or punctuation is plain
-        #   text and is copied verbatim. Anything that LOOKS like an identifier
-        #   must fullmatch the same _RO_INTERP whitelist, or the whole block is
-        #   refused (ok=False) so it keeps its ORIGINAL text in the comparison.
-        if text[i] == "$" and i + 1 < n and (text[i + 1].isalpha() or text[i + 1] == "_"):
-            j = i + 1
-            while j < n and (text[j].isalnum() or text[j] == "_"):
-                j += 1
-            while j + 1 < n and text[j] == "." and (text[j + 1].isalpha() or text[j + 1] == "_"):
-                j += 1
-                while j < n and (text[j].isalnum() or text[j] == "_"):
-                    j += 1
-            body = text[i + 1:j]
-            if not _RO_INTERP.fullmatch(body):
-                return "", False, []
-            bodies.append(body)
-            out.append("__RO_INTERP__")
-            i = j
-            continue
-        out.append(text[i])
-        i += 1
-    return "".join(out), True, bodies
 
 
-def _group_statements(body: str):
-    """Group lines into logical statements. A continuation prefix can ONLY
-    extend the most recent group; it can never create a standalone ignored
-    line. Returns a list of single strings (or None if unbalanced)."""
-    groups = []
-    for raw in body.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if groups and line.startswith(_CONT_START):
-            groups[-1].append(line)
-        else:
-            groups.append([line])
-    # Verify brace/paren/bracket balance of each merged statement.
-    for g in groups:
-        s = " ".join(g)
-        pairs = {")": "(", "]": "[", "}": "{"}
-        stack = []
-        quote = None
-        k = 0
-        while k < len(s):
-            ch = s[k]
-            if quote:
-                if ch == "\\":
-                    k += 2
-                    continue
-                if ch == quote:
-                    quote = None
-            elif ch in ('"', "'"):
-                quote = ch
-            elif ch in "([{":
-                stack.append(ch)
-            elif ch in ")]}":
-                if not stack or stack.pop() != pairs[ch]:
-                    return None
-            k += 1
-        if quote or stack:
-            return None
-    return [" ".join(g) for g in groups]
 
 
-def _fallback_block_end(text: str, brace: int):
-    """Index of the `}` closing the `{` at `brace`.
-
-    String-literal aware: a `}` inside a warning message must NOT close the
-    block early. `"${...}"` interpolations are consumed as one unit so their
-    braces do not corrupt the depth counter. Returns None for an unbalanced
-    block (the caller then leaves it untouched, which fails the comparison).
-    """
-    depth = 0
-    i, n = brace, len(text)
-    while i < n:
-        ch = text[i]
-        if ch in ('"', "'"):
-            quote = ch
-            i += 1
-            while i < n:
-                if text[i] == "\\":
-                    i += 2
-                    continue
-                if quote == '"' and text[i:i + 2] == "${":
-                    i += 2
-                    level = 1
-                    while i < n and level:
-                        if text[i] == "{":
-                            level += 1
-                        elif text[i] == "}":
-                            level -= 1
-                        elif text[i] == "\\":
-                            i += 1
-                        i += 1
-                    continue
-                if text[i] == quote:
-                    i += 1
-                    break
-                i += 1
-            continue
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return None
 
 
-def _normalize_fallback_warnings(effective: str) -> str:
-    """Normalize ONLY fully verified diagnostic blocks.
-
-    For each `if (usingFallbackVersion) { ... }`:
-      * group the body into logical statements;
-      * validate EVERY (unescaped) interpolation as read-only;
-      * every statement must fullmatch a pure warning print or one of the
-        two complete diagnostic `def` forms;
-      * warnings contribute ONE token each that KEEPS THE OUTPUT SINK
-        (FIX-40), so both the statement COUNT and the logging method/level
-        still participate in the comparison; only the message body is free;
-      * diagnostic defs stay invisible to the token stream (so the fixed
-        base remains comparable) but a DUPLICATE def name refuses
-        normalization (FIX-41);
-      * ANYTHING else -> print a diagnostic and leave the ENTIRE block
-        verbatim. The fixed base carries the original block, so check 12
-        sees the executable difference and rejects it.
-    """
-    matches = list(_FALLBACK_IF.finditer(effective))
-    if not matches:
-        return effective
-    result = effective
-    # From the END backwards so earlier offsets remain valid.
-    for match in reversed(matches):
-        brace = match.end() - 1
-        end = _fallback_block_end(result, brace)
-        if end is None:
-            continue
-        body = result[brace + 1:end]
-        statements = _group_statements(body)
-        if statements is None:
-            print("FALLBACK_BLOCK_NOT_NORMALIZED: unbalanced statement inside "
-                  "if (usingFallbackVersion)")
-            continue
-        sinks = []
-        seen_defs = set()
-        # round-89 (CodeRabbit 11:06): a diagnostic def can be REMOVED while
-        #   its interpolation survives in a warning. The old code only
-        #   rejected DUPLICATE defs, so deleting `def fallbackReason` produced
-        #   the same five <WARNING:println> tokens and check 12 stayed green --
-        #   yet Groovy reads an unbound variable on the fallback path at
-        #   configuration time. Collect local references and require every
-        #   referenced diagnostic local to be defined in this very block.
-        referenced_defs = set()
-        verified = True
-        for stmt in statements:
-            clean, ok, interp_bodies = _replace_readonly_interpolations(stmt)
-            if not ok:
-                verified = False
-                break
-            for body in interp_bodies:
-                for name in ("missingKeys", "fallbackReason"):
-                    if re.search(r"\b" + name + r"\b", body):
-                        referenced_defs.add(name)
-            # Interpolation bodies ARE executable code: secondary scan here.
-            # _RO_INTERP.fullmatch is the primary guarantee; this is only
-            # defence-in-depth if the whitelist is ever relaxed.
-            if any(_DANGEROUS.search(body) for body in interp_bodies):
-                verified = False
-                break
-            warning = _WARNING_STMT.fullmatch(clean)
-            if warning:
-                # Do NOT scan _DANGEROUS over `clean`: the literal warning
-                # text is FREE-FORM. A message mentioning "compileSdk" or a
-                # legitimate `System.out.println` must still be allowed.
-                sinks.append(warning.group("sink"))
-                continue
-            # Anything that is not a pure warning print is CODE. Scan it.
-            if _DANGEROUS.search(clean):
-                verified = False
-                break
-            if _DIAG_MISSINGKEYS.fullmatch(clean):
-                # FIX-41: Groovy rejects a second `def missingKeys` in the
-                #   same scope at configuration time; hiding it would let a
-                #   build-breaking change slip past check 12.
-                if "missingKeys" in seen_defs:
-                    verified = False
-                    break
-                seen_defs.add("missingKeys")
-                continue
-            if _DIAG_FALLBACKREASON.fullmatch(clean):
-                if "fallbackReason" in seen_defs:
-                    verified = False
-                    break
-                seen_defs.add("fallbackReason")
-                continue
-            # Same-line `; something()`, renamed def, standalone string,
-            # assignment, extra call, unknown statement...
-            verified = False
-            break
-        # round-89: every referenced diagnostic local MUST have a definition
-        #   in this block. `computedVersionName`, `versionPropsFile` etc. are
-        #   script-level bindings and are deliberately NOT tracked here.
-        undefined = sorted(referenced_defs - seen_defs)
-        if undefined:
-            print("FALLBACK_BLOCK_NOT_NORMALIZED: warning references undefined "
-                  "diagnostic local(s): " + ", ".join(undefined))
-            verified = False
-        if not verified:
-            print("FALLBACK_BLOCK_NOT_NORMALIZED: an unverified or dangerous "
-                  "statement is present inside if (usingFallbackVersion); the "
-                  "whole block keeps participating in the build.gradle comparison")
-            continue
-        normalized = ("if (usingFallbackVersion) {"
-                      + "".join("\n<WARNING:" + sink + ">" for sink in sinks)
-                      + "\n}")
-        result = result[:match.start()] + normalized + result[end + 1:]
-    return result
 
 
 def effective_gradle_script(source: str) -> str:
@@ -597,102 +303,41 @@ def effective_gradle_script(source: str) -> str:
     return _normalize_fallback_warnings(effective)
 
 
-def _continues_line(line: str) -> bool:
-    """True when a natural line ends with an ODD number of backslashes — the
-    Java Properties continuation marker."""
-    count = 0
-    for character in reversed(line):
-        if character != "\\":
-            break
-        count += 1
-    return count % 2 == 1
 
 
-def _properties_natural_lines(source: str) -> list[str]:
-    """v1.2.3 round-82 (CodeRabbit PR#60 Minor): java.util.Properties ends a
-    natural line ONLY at CR, LF, or CRLF — str.splitlines() additionally
-    splits on vertical tab, form feed, U+001C..U+001E, NEL, U+2028 and
-    U+2029. A '#' followed by a form feed inserted before an active property
-    made splitlines() see a lone comment line plus the property line (the
-    filter dropped the '#' line and kept the property — effective form
-    unchanged), while Properties reads ONE natural line starting with '#'
-    — the whole property silently left the effective form as a comment.
-    Split on exactly the three terminators so the comparison sees the real
-    configuration.
-    """
-    return re.split(r"\r\n|\r|\n", source)
 
 
-def effective_properties(source: str) -> str:
-    """v1.2.3 round-80 (CodeRabbit PR#60 re-review): the EFFECTIVE form of a
-    Java-properties file — comment lines (# / !) and blank lines removed, every
-    active key=value line kept verbatim. Round-79 asserted gradle.properties
-    with substring checks: keeping
-    `org.gradle.java.installations.auto-download=false` in a comment while
-    adding an ACTIVE `...=true` passed the gate while the configuration had
-    actually changed. The effective comparison rejects that and still lets the
-    round-79 comment corrections through.
-
-    v1.2.3 round-81 (CodeRabbit PR#60 #3): comment recognition now works on
-    LOGICAL lines, not natural lines. A natural line ending in an odd number
-    of backslashes continues the logical line — java.util.Properties folds the
-    following natural lines into the property VALUE, even when they begin with
-    '#' (gradle.properties' org.gradle.jvmargs is written with backslash
-    continuations). The round-80 filter dropped any natural line starting
-    with '#', so a `# note` inserted AFTER a continuation backslash vanished
-    from the effective form on both sides of the comparison while the parsed
-    value actually changed (every JVM arg after the note left the property)
-    — the gate would have waved real configuration changes through. Natural
-    lines inside a continuation are now kept verbatim; the # / ! test applies
-    only to the FIRST natural line of each logical line, so independent
-    comment edits still pass unchanged.
-
-    v1.2.3 round-82 (CodeRabbit PR#60 Minor): natural lines are split ONLY on
-    the three Properties terminators (see _properties_natural_lines), and the
-    blank/comment test strips only the whitespace Properties itself skips
-    before a comment marker — space, tab, and form feed — instead of
-    str.strip()/lstrip(), which treat vertical tab / U+001C as leading
-    whitespace and misclassify lines Properties reads as active keys.
-    Independent comment edits still pass unchanged.
-    """
-    kept: list[str] = []
-    continuing = False
-    for line in _properties_natural_lines(source):
-        first = line.lstrip(" \t\f")
-        if continuing:
-            # Natural line inside a logical line's value — never a comment;
-            # kept verbatim so value changes stay visible to the comparison.
-            kept.append(line)
-        elif first and first[0] not in "#!":
-            kept.append(line)
-        else:
-            # A comment or blank first natural line starts nothing; it also
-            # terminates any dangling continuation state conservatively.
-            continuing = False
-            continue
-        continuing = _continues_line(line)
-    return "\n".join(kept)
 
 
-def text(rel: str) -> str:
-    return (ROOT / rel).read_text(encoding="utf-8")
 
 
 def base_text(base: str, rel: str) -> str:
     return subprocess.check_output(["git", "show", f"{base}:{rel}"], cwd=ROOT).decode("utf-8")
 
 
-def v124_bump_normalize(effective: str) -> str:
-    """v1.2.4 round-83: the ONLY sanctioned effective-form difference against
-    the fixed base is the release version bump itself — the two fallback
-    literals (VERSION_PATCH ?: "4", VERSION_BUILD ?: "124") and the fallback
-    warning string. Mapping exactly these three edits back to their base
-    forms keeps every dependency, task and other configuration line guarded;
-    any other effective change still fails the comparison."""
-    return (effective
-            .replace('?: "4").toInteger()', '?: "3").toInteger()')
-            .replace('?: "124").toInteger()', '?: "123").toInteger()')
-            .replace('USING FALLBACK VERSION 1.2.4', 'USING FALLBACK VERSION 1.2.3'))
+
+
+# round-109 (R-07): mirror v13's FIX-34 forbidden-material predicate. The old v11
+#   inline list only matched the path ROOT (src/main/jnilibs/), only the basename
+#   libstockfish.so (any other .so was invisible) and only .jks/.keystore suffixes.
+_JNILIBS_TRIPLE = ("src", "main", "jnilibs")
+_FORBIDDEN_BASENAMES = ("keystore-info.txt", "keystore.properties",
+                        "local.properties", "libstockfish.so")
+_FORBIDDEN_SUFFIXES = (".so", ".jks", ".keystore")
+
+
+def _path_has_jnilibs_component(rel: str) -> bool:
+    parts = [part.lower() for part in rel.split("/") if part not in ("", ".")]
+    return any(tuple(parts[k:k + 3]) == _JNILIBS_TRIPLE
+               for k in range(max(0, len(parts) - 2)))
+
+
+def is_forbidden_engine_or_signing_path(rel: str) -> bool:
+    low = rel.lower()
+    basename = rel.rsplit("/", 1)[-1].lower()
+    return (_path_has_jnilibs_component(rel)
+            or basename in _FORBIDDEN_BASENAMES
+            or low.endswith(_FORBIDDEN_SUFFIXES))
 
 
 def main() -> None:
@@ -997,7 +642,12 @@ def main() -> None:
                         "verifier/v9/", "verifier/v10/", "verifier/v13/", "verifier/runs/")
     changed = git_paths("diff", "--name-only", "-z", "-G.", base)
     untracked = git_paths("ls-files", "--others", "--exclude-standard", "-z")
-    all_changed = changed | untracked
+    # round-109 (R-06): -G. is a pickaxe over CONTENT hunks, so a pure MODE
+    #   change (chmod +x) produces no hunk and never enters all_changed. v13
+    #   already covers this face; v11 was blind to it. Fold the mode-only paths
+    #   into the EXISTING out-of-scope check -- no new check( call, 27 unchanged.
+    mode_only = git_paths("diff", "--name-only", "-z", base) - changed
+    all_changed = changed | untracked | mode_only
 
     def index_mode(path: str) -> str | None:
         entry = git("ls-files", "-s", "--", path).strip()
@@ -1046,7 +696,15 @@ def main() -> None:
     check("round-72 twenty-comment triage exists", (ROOT / "verifier/runs/round72-audit.md").is_file())
 
     tracked = git_paths("ls-files", "-z")
-    forbidden_tracked = [p for p in tracked if p.lower().startswith("src/main/jnilibs/") or p.endswith("libstockfish.so") or p.lower().endswith((".jks", ".keystore")) or p in ("keystore-info.txt", "keystore.properties", "local.properties")]
+    forbidden_tracked = [p for p in tracked
+                         if is_forbidden_engine_or_signing_path(p)]
+    if forbidden_tracked:
+        print("FORBIDDEN_TRACKED_OR_STAGED " +
+              "\nFORBIDDEN_TRACKED_OR_STAGED ".join(forbidden_tracked))
+    # round-109 (R-07): the check NAME and the 27 count are unchanged -- only
+    #   the predicate is widened to v13's FIX-34 one. In the CI gate tree the
+    #   index already carries tracked UNION staged (FIX-42), so `tracked` here
+    #   already covers what the commit job is about to force-stage.
     check("no engine or signing material tracked", not forbidden_tracked)
     if not (checks == 27):
         raise SystemExit("FAIL: " + str(checks))
