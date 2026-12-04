@@ -817,7 +817,17 @@ def main() -> None:
         "src/main/AndroidManifest.xml", "src/main/cpp/CMakeLists.txt",
         "src/main/assets/README.license", "src/main/assets/chess.src/README.license",
         "src/main/assets/chess.src/ui.js", "src/main/assets/chess.html", "src/main/assets/chess.src/ai-bridge.js",
-        "verifier/runs/round70-audit.md", "build-chess.py", "src/main/README.license",
+        # v1.2.4 round-108 (C-09): two exact duplicates of entries already present
+        #   above were removed here — "verifier/runs/round70-audit.md" (also on the
+        #   line carrying verifier/README.md) and "src/main/README.license" (also on
+        #   the gradlew line). allowed_exact is set-semantic, so duplicates were
+        #   harmless, but they inflated the audit surface: v11 lists 88 entries and
+        #   a reader cannot tell the real boundary from the noise. (The other two
+        #   textual hits for each name are text() calls inside check() statements —
+        #   e.g. check("round-70 audit erratum appended") and
+        #   check("mixed license correction") — not allowed_exact entries, so they
+        #   are untouched.)
+        "build-chess.py",
         "src/main/java/com/Regalia/AtomicFileStore.java", "src/main/java/com/Regalia/PgnCacheManager.java",
         "src/main/java/com/Regalia/ChessApp.java", "src/main/java/com/Regalia/EngineSettingsHelper.java",
         # v1.2.4 round-87 (T-28): the engine-settings persistence now reports
@@ -847,6 +857,18 @@ def main() -> None:
         "src/main/java/com/Regalia/MainActivity.java", "src/main/java/com/Regalia/ChessWebViewClient.java",
         "Manual/Regalia-v1.2.4-manual-en.html", "Manual/Regalia-v1.2.4-manual-zh.html",
         "verifier/v3/round54-pr56-triage.js",
+        # v1.2.4 round-108 (C-07): RANGE REGISTRATION for config/pmd-ruleset.xml.
+        #   The ruleset header carried a stale ACTIVATION instruction telling the
+        #   next maintainer to edit pmd.yml — but pmd.yml has referenced this file
+        #   since round-68 and the two dead PMD-6 alias references were removed in
+        #   the same edit. Left as-is it invites a pointless, risky edit of an
+        #   already-verified workflow. Correcting it requires this path to be in the
+        #   allowed set; it never was, so the edit would be OUT_OF_SCOPE.
+        #   Pure widening — no check( added, 27 statement-level count unchanged.
+        #   check("project PMD ruleset preserved", ...) only asserts two substrings
+        #   ("rulesets/java/quickstart.xml" and the ControlStatementBraces exclude),
+        #   so a comment-only edit cannot break it.
+        "config/pmd-ruleset.xml",
         # v1.2.4 round-96 (W0-1 / VER-01): the v1 watchdog harness is a
         #   LIVING test that must express round-94's dual-clock semantics.
         #   This path is not in any allowed_prefix and was absent from the
@@ -871,7 +893,6 @@ def main() -> None:
         #   These are RANGE REGISTRATIONS against the fixed f783179 base
         #   (the files already exist in the tree unchanged until this round),
         #   not a relaxation of any security check. check() counts stay 27/38.
-        ".github/workflows/sonarcloud.yml",
         ".github/workflows/issue-auto-label.yml",
         "src/main/cpp/engine_jni.cpp",
         # v1.2.4 round-91 REGRESSION FIX (CI run #113): round90 registered
@@ -922,7 +943,16 @@ def main() -> None:
     allowed_prefixes = (".github/assets/",
                         # round-97 (R97-X2): .github/assets/ holds the
                         #   README screenshot and its license ledger.
-                        "verifier/v11/", "verifier/runs/round72", "verifier/runs/recovery-round72", "verifier/runs/v11-", "verifier/runs/2026",
+                        # v1.2.4 round-108 (C-09): the four run-history prefixes that
+                        #   used to sit here ("verifier/runs/round72",
+                        #   "verifier/runs/recovery-round72", "verifier/runs/v11-",
+                        #   "verifier/runs/2026") are all subsumed by the
+                        #   "verifier/runs/" entry at the end of this tuple, added in
+                        #   v1.2.3 round-81. They were dead prefixes — set-semantic
+                        #   again, so no behaviour change, but they made the real
+                        #   boundary unreadable and inflated the apparent size of the
+                        #   allow list.
+                        "verifier/v11/",
                         # v1.2.3 round-81: every verifier version is a living tool;
                         # runs/ history stays append-only.
                         "verifier/v4/", "verifier/v5/", "verifier/v6/", "verifier/v7/", "verifier/v8/",
