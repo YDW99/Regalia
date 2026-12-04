@@ -134,6 +134,52 @@ def _fallback_block_end(text: str, brace: int):
                 return i
         i += 1
     return None
+def _ends_inside_single_line_string(line: str) -> bool:
+    """True when line ends while still inside a PLAIN Groovy string literal.
+
+    round-110 (CodeRabbit PR#68): a plain '...' / "..." string may not span a
+    newline -- Groovy rejects it at parse time. The statement grouper joins a
+    continuation line onto the previous one with a single space, which DELETES
+    that newline and turns the illegal form into a legal-looking one; both gates
+    then emit the same <WARNING:...> token and check 12 stays green on a
+    build-breaking change. Triple-quoted strings MAY legally span lines and are
+    therefore NOT counted.
+    """
+    i, n = 0, len(line)
+    quote = None
+    while i < n:
+        ch = line[i]
+        if quote is None:
+            triple = line[i:i + 3]
+            if triple in ('"""', "'''"):
+                quote = triple
+                i += 3
+                continue
+            if ch in ('"', "'"):
+                quote = ch
+                i += 1
+                continue
+            i += 1
+            continue
+        if len(quote) == 3:
+            if line.startswith(quote, i):
+                quote = None
+                i += 3
+                continue
+            if ch == "\\":
+                i += 2
+                continue
+            i += 1
+            continue
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == quote:
+            quote = None
+        i += 1
+    return quote in ('"', "'")
+
+
 def _group_statements(body: str):
     """Group lines into logical statements. A continuation prefix can ONLY
     extend the most recent group; it can never create a standalone ignored
@@ -147,6 +193,13 @@ def _group_statements(body: str):
             groups[-1].append(line)
         else:
             groups.append([line])
+    # round-110 (CR-C1): a merged group must not have joined a line that ends
+    #   inside a plain string literal -- the join deletes the newline that made
+    #   the form illegal, so the normalizer would accept a build-breaking edit.
+    for g in groups:
+        for line in g[:-1]:
+            if _ends_inside_single_line_string(line):
+                return None
     # Verify brace/paren/bracket balance of each merged statement.
     for g in groups:
         s = " ".join(g)
@@ -346,7 +399,21 @@ def _replace_readonly_interpolations(text: str):
     out = []
     bodies = []
     i, n = 0, len(text)
+    quote = None          # round-110 (CR-C2): None | '"' | "'"
     while i < n:
+        ch = text[i]
+        # round-110 (CR-C2): track the string state so a bare dollar sign can be
+        #   judged against the string type it appears in.
+        if quote is None and ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if quote is not None and ch == quote:
+            quote = None
+            out.append(ch)
+            i += 1
+            continue
         # FIX-39: consume backslash escapes FIRST. `\${...}` is literal;
         #   `\\${...}` is a literal backslash followed by a REAL interpolation
         #   (the second `${` is still seen on the next iteration).
@@ -394,6 +461,16 @@ def _replace_readonly_interpolations(text: str):
             out.append("__RO_INTERP__")
             i = j
             continue
+        # round-110 (CR-C2): an UNESCAPED dollar sign inside a DOUBLE-quoted string
+        #   that starts neither a brace interpolation nor an identifier one is a
+        #   Groovy parse error ("illegal string body character after dollar sign").
+        #   The old code copied it verbatim, _WARNING_STMT then accepted the
+        #   statement and both gates emitted the same token -- a build-breaking edit
+        #   stayed invisible. Refuse the whole block so the ORIGINAL text is
+        #   compared. A dollar sign inside a SINGLE-quoted string is literal and
+        #   stays allowed.
+        if ch == "$" and quote == '"':
+            return "", False, []
         out.append(text[i])
         i += 1
     return "".join(out), True, bodies
