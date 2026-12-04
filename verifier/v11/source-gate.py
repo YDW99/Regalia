@@ -340,6 +340,42 @@ def is_forbidden_engine_or_signing_path(rel: str) -> bool:
             or low.endswith(_FORBIDDEN_SUFFIXES))
 
 
+_STAGE_MANIFEST_ENV = "REGALIA_STAGE_MANIFEST"
+
+
+def staged_manifest_paths() -> set[str]:
+    """The EXACT set of `:(literal)` paths the commit job will `git add -f`.
+
+    round-111 (R-07b): mirrors v13's FIX-34 helper. round-109 (R-07a) only mirrored
+    the forbidden-material PREDICATE and relied on FIX-42 (the gate index already
+    carries tracked UNION staged) to cover the staged paths implicitly. That is an
+    assumption, not an assertion: a future --exclude drift would silently drop a
+    staged path from the gate index and v11 would never notice. This helper plus
+    the widened check below turns it into a fail-closed assertion, exactly as v13
+    has had since FIX-34.
+
+    When the variable is absent the gate behaves exactly as before -- backwards
+    compatible with local runs and with v11/integration-tests.py's temporary
+    worktrees (which legitimately have no staged members).
+    """
+    raw = os.environ.get(_STAGE_MANIFEST_ENV)
+    if not raw:
+        return set()
+    path = Path(raw)
+    if not path.is_file():
+        raise SystemExit(
+            f"FAIL: {_STAGE_MANIFEST_ENV} points to a missing file: {raw}")
+    paths: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        if not line.startswith(":(literal)"):
+            raise SystemExit(
+                f"FAIL: unexpected pathspec in stage manifest: {line!r}")
+        paths.add(line[len(":(literal)"):])
+    return paths
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default=os.environ.get("REGALIA_R71_BASE", DEFAULT_BASE),
@@ -696,16 +732,27 @@ def main() -> None:
     check("round-72 twenty-comment triage exists", (ROOT / "verifier/runs/round72-audit.md").is_file())
 
     tracked = git_paths("ls-files", "-z")
-    forbidden_tracked = [p for p in tracked
+    # round-111 (R-07b): judge the UNION of what this gate tree tracked and what the
+    #   commit job is about to force-stage. A path present in the staging manifest
+    #   but absent from the gate index means the gate never looked at it (exactly
+    #   the --exclude drift v13's FIX-34 guards): fail closed, with a readable
+    #   diagnostic, instead of silently bypassing the source gate.
+    staged = staged_manifest_paths()
+    unverified_staged = sorted(p for p in staged if p not in tracked)
+    if unverified_staged:
+        print("STAGED_NOT_IN_GATE_INDEX " +
+              "\nSTAGED_NOT_IN_GATE_INDEX ".join(unverified_staged))
+    candidates = sorted(tracked | staged)
+    forbidden_tracked = [p for p in candidates
                          if is_forbidden_engine_or_signing_path(p)]
     if forbidden_tracked:
         print("FORBIDDEN_TRACKED_OR_STAGED " +
               "\nFORBIDDEN_TRACKED_OR_STAGED ".join(forbidden_tracked))
-    # round-109 (R-07): the check NAME and the 27 count are unchanged -- only
-    #   the predicate is widened to v13's FIX-34 one. In the CI gate tree the
-    #   index already carries tracked UNION staged (FIX-42), so `tracked` here
-    #   already covers what the commit job is about to force-stage.
-    check("no engine or signing material tracked", not forbidden_tracked)
+    # Keep the check NAME and the total count (27) intact -- see v13's FIX-34
+    #   header. Only the CONDITION is widened (round-109 widened the predicate,
+    #   round-111 adds the staged-coverage assertion).
+    check("no engine or signing material tracked",
+          not forbidden_tracked and not unverified_staged)
     if not (checks == 27):
         raise SystemExit("FAIL: " + str(checks))
     print(f"SOURCE-V11-GATE OK ({checks} checks), fixed_base={base}")
