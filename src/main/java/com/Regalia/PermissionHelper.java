@@ -42,7 +42,7 @@ import java.lang.ref.WeakReference;
  * PermissionHelper — 权限辅助类 (v1.2.0 Phase 73+)
  *
  * 职责:
- *   - 存储权限检查与请求（hasStoragePermission / requestStoragePermission）
+ *   - 存储权限检查（hasStoragePermission）—— requestStoragePermission 已于 round-108 (C-16) 移除
  *   - 通知权限检查与请求（hasNotificationPermission / requestNotificationPermission）
  *
  * 兼容性:
@@ -131,43 +131,23 @@ public class PermissionHelper {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    /**
-     * 根据Android版本请求存储权限。
-     * Android 9 及以下: WRITE_EXTERNAL_STORAGE
-     * Android 10-12: READ_EXTERNAL_STORAGE（对 File API 仍有效）
-     * Android 13+: 无需运行时权限——SAF 处理文件访问
-     */
-    public void requestStoragePermission() {
-        final Activity activity = activityRef.get();
-        if (activity == null) return;
-        // v1.2.4 round-94 (P1-21): requestPermissions is a UI-thread API.
-        //   This method is reached from a @JavascriptInterface call on the
-        //   WebView JavaBridge thread. Every other Activity API in this repo
-        //   (SafPickerHelper pickers, openStatsPage) already marshals to
-        //   runOnUiThread; this one was the sole omission.
-        activity.runOnUiThread(new Runnable() {
-            @Override public void run() {
-                try {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                        activity.requestPermissions(
-                            new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
-                            REQUEST_CODE_STORAGE_PERMISSION
-                        );
-                    } else if (Build.VERSION.SDK_INT < 33) {
-                        activity.requestPermissions(
-                            new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},
-                            REQUEST_CODE_STORAGE_PERMISSION
-                        );
-                    }
-                    // Android 13+: 无需请求
-                } catch (Throwable e) {
-                    // v1.2.4 round-94: the JS side shows the bilingual
-                    //   "permission request failed" toast via onPermissionResult.
-                    Log.w(TAG, "requestStoragePermission failed", e);
-                }
-            }
-        });
-    }
+    // v1.2.4 round-108 (C-16): requestStoragePermission() removed.
+    //   round-87 (T-29) already deleted the runtime-permission request path
+    //   (request code 1002 gone, dialog async with no callback, users stuck in
+    //   an "grant and retry" loop), but the method and its @JavascriptInterface
+    //   wrapper survived. Nothing calls it — src/main/assets greps zero hits.
+    //   It was not merely dead: it was a LIVE ENTRY POINT that would re-create
+    //   the round-87 T-29 loop if anything ever called it, popping a dialog for
+    //   a permission this app does not need (all real writes land in
+    //   getExternalFilesDir, which needs no runtime permission).
+    //   REQUEST_CODE_STORAGE_PERMISSION is kept — MainActivity:1287 still
+    //   references it in onRequestPermissionsResult dispatch. The manifest
+    //   permission declarations are ALSO kept (8 permissions, element-for-element
+    //   identical to the f783179 baseline — a hard constraint).
+    //   hasStoragePermission() is kept as a pure query (no side effects) but is
+    //   noted here: it too has no JS caller today. It was left in place rather
+    //   than deleted because removing it changes the JS-visible bridge method
+    //   set, and whether verifier/ asserts on that set is UNVERIFIED.
 
     /**
      * 检查是否拥有通知权限。

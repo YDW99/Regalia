@@ -326,7 +326,7 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
 .os{font-size:.65rem;color:var(--muted)}
 .dlg-btns{display:flex;gap:10px;margin-top:16px}
 .dlg-btns .btn{flex:1;padding:12px;justify-content:center}
-.prom-dov{position:fixed;inset:0;background:var(--overlay-bg);display:flex;align-items:center;justify-content:center;z-index:110;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.prom-dov{position:fixed;inset:0;background:var(--overlay-bg);display:flex;align-items:center;justify-content:center;z-index:320;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}/* round-108 (B-01/R-03): 110 -> 320. It was the ONLY low-layer modal (110 < .review-overlay 200 < .dov 300), so the BACK route treated the draw-claim prompt as topmost and closed it first while .dov actually painted over .prom-dov. round-100 (T-38) established "paint order == BACK order"; the promotion dialog was never brought into that contract. Raising it to 320 puts it above .dov, which is only safe TOGETHER with the game-over clearing in ui.js/ui-gameflow.js (B-01): otherwise the selector would cover the draw-claim prompt. */
 .prom-dlg{background:var(--card);border:2px solid var(--border2);border-radius:8px;padding:18px;text-align:center;box-shadow:none}
 .prom-dlg h3{margin-bottom:12px;font-family:system-ui,-apple-system,sans-serif;font-size:1rem;color:var(--accent2)}
 .prom-row{display:flex;gap:10px}

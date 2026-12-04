@@ -282,6 +282,32 @@ public class EngineSettingsHelper {
                         // 若显式导入 threads/hash 且 autoConfig 开启，禁用 autoConfig
                         int skippedAutoConfigCount = handleAutoConfigOverride(explicitlySet);
 
+                        // v1.2.4 round-108 (F-04): an import file that sets BOTH
+                        //   engine.autoConfig=true AND engine.threads/hash used to
+                        //   contradict itself. handleAutoConfigOverride honours the
+                        //   explicit autoConfig (the file is the user's final intent),
+                        //   so applySettings() ran the AUTO branch and the live engine
+                        //   got DETECTED Threads/Hash — and then the round-94 P1-12
+                        //   re-assert pushed the imported values back on top. The two
+                        //   intents cancelled each other: the live engine matched the
+                        //   import only until the next applySettings() (engine restart,
+                        //   batch end, any later import), after which the detected
+                        //   values won again while the UI still showed the imported
+                        //   ones. Exporting then produced a file that could not be
+                        //   re-imported to the same live state — the export/import
+                        //   round-trip invariant was broken.
+                        //   Decision: when autoConfig is EXPLICITLY on, the detected
+                        //   values win and Threads/Hash are reported as deferred. That
+                        //   keeps autoConfig meaningful, makes the report truthful, and
+                        //   preserves the round-trip. (The alternative — rejecting an
+                        //   import that sets both — would make the app unable to
+                        //   re-import its own export.)
+                        final boolean deferredToAutoConfig =
+                                explicitlySet.contains(KEY_AUTO_CONFIG) && callbacks.isAutoConfigEnabled();
+                        if (deferredToAutoConfig) {
+                            markDeferredToAutoConfig(perKey);
+                        }
+
                         // 引擎就绪时下发 UCI 命令
                         if (callbacks.isEngineReady()) {
                             try {
@@ -290,18 +316,25 @@ public class EngineSettingsHelper {
                                 Log.w(TAG, "stopAndWaitForBestmove during import failed", t);
                             }
                             callbacks.applySettings();
-                            // v1.2.4 round-94 (P1-12): applySettings() with
-                            //   autoConfig=true calls detectHardwareAndConfigure(),
-                            //   which overwrites the LIVE Threads/Hash with
-                            //   detected values. Re-assert any explicitly
-                            //   imported value afterwards so the per-key
-                            //   "applied:true" report stays truthful.
-                            for (PendingSetting s2 : pending) {
-                                if (KEY_THREADS.equals(s2.key)) {
-                                    callbacks.reassertEngineOption("Threads", String.valueOf(s2.intValue));
-                                } else if (KEY_HASH.equals(s2.key)) {
-                                    callbacks.reassertEngineOption("Hash", String.valueOf(s2.intValue));
+                            if (!deferredToAutoConfig) {
+                                // v1.2.4 round-94 (P1-12): applySettings() with
+                                //   autoConfig=true calls detectHardwareAndConfigure(),
+                                //   which overwrites the LIVE Threads/Hash with
+                                //   detected values. Re-assert any explicitly
+                                //   imported value afterwards so the per-key
+                                //   "applied:true" report stays truthful.
+                                //   (round-108 F-04: skipped entirely when autoConfig
+                                //   was explicitly imported as ON — see above.)
+                                for (PendingSetting s2 : pending) {
+                                    if (KEY_THREADS.equals(s2.key)) {
+                                        callbacks.reassertEngineOption("Threads", String.valueOf(s2.intValue));
+                                    } else if (KEY_HASH.equals(s2.key)) {
+                                        callbacks.reassertEngineOption("Hash", String.valueOf(s2.intValue));
+                                    }
                                 }
+                            } else {
+                                Log.i(TAG, "autoConfig explicitly imported as ON — imported threads/hash "
+                                        + "deferred to hardware detection; live engine keeps detected values");
                             }
                             callbacks.notifyEngineInfo();
                         } else {
@@ -309,7 +342,7 @@ public class EngineSettingsHelper {
                         }
 
                         success = true;
-                        message = buildImportMessage(appliedCount, skippedAutoConfigCount, clampedCount);
+                        message = buildImportMessage(appliedCount, skippedAutoConfigCount, clampedCount, deferredToAutoConfig);
                         perKeyResults = perKey;
                         Log.i(TAG, message); // mobsf-ignore: android_logging
                     }
@@ -343,6 +376,32 @@ public class EngineSettingsHelper {
         } catch (Throwable ignored) {
             // Per-key detail is best-effort; the summary message and
             // counters remain authoritative.
+        }
+    }
+
+    /**
+     * v1.2.4 round-108 (F-04): flip the Threads/Hash per-key entries to
+     * applied=false + deferred="autoConfig" when the import explicitly turned
+     * autoConfig on. The preference fields DO hold the imported values (that is
+     * what makes the export/import round-trip work); what did not happen is the
+     * push to the live engine, because autoConfig owns that. Reporting
+     * applied=true there would be a lie the user could see through the moment
+     * the UI showed threads=4 while the engine ran 2.
+     */
+    private void markDeferredToAutoConfig(org.json.JSONArray perKey) {
+        try {
+            for (int i = 0; i < perKey.length(); i++) {
+                org.json.JSONObject entry = perKey.optJSONObject(i);
+                if (entry == null) continue;
+                String key = entry.optString("key", "");
+                if (KEY_THREADS.equals(key) || KEY_HASH.equals(key)) {
+                    entry.put("applied", false);
+                    entry.put("deferred", "autoConfig");
+                }
+            }
+        } catch (Throwable ignored) {
+            // Per-key detail is best-effort; the summary message and counters
+            // remain authoritative (same contract as appendPerKeyResult).
         }
     }
 
@@ -601,7 +660,8 @@ public class EngineSettingsHelper {
     }
 
     /** 构建导入结果消息 */
-    private String buildImportMessage(int appliedCount, int skippedAutoConfigCount, int clampedCount) {
+    private String buildImportMessage(int appliedCount, int skippedAutoConfigCount, int clampedCount,
+                                      boolean deferredToAutoConfig) {
         String message = "Imported " + appliedCount + " settings successfully";
         if (clampedCount > 0) {
             message += " (" + clampedCount + " clamped to safe ranges)";
@@ -609,18 +669,26 @@ public class EngineSettingsHelper {
         if (skippedAutoConfigCount > 0) {
             message += " (autoConfig disabled to honor explicit threads/hash)";
         }
+        if (deferredToAutoConfig) {
+            // round-108 (F-04): the user imported autoConfig=true together with
+            //   threads/hash, so the values are stored but the live engine keeps
+            //   the detected ones. Say so instead of reporting a plain success.
+            message += " (threads/hash deferred to autoConfig — live engine uses detected values)";
+        }
         if (!callbacks.isEngineReady()) {
             message += " (engine not ready — will apply on next start)";
         }
         return message;
     }
 
-    /** 通知 JS 导入结果 */
-    private void notifyImportResult(boolean success, String message) {
-        // v1.2.4 round-84 (R77 FUNC-03): legacy two-arg form (rejection /
-        //   exception paths — no per-key detail to report).
-        notifyImportResult(success, message, null);
-    }
+    // v1.2.4 round-108 (C-05): the two-arg notifyImportResult(boolean, String)
+    //   overload is removed — it had no caller. The rejection / exception paths
+    //   DO notify JS: :316-323 only set success/message, and :325 then calls the
+    //   three-arg form unconditionally with perKeyResults == null, which the
+    //   `perKey != null && perKey.length() > 0` guard in the three-arg body
+    //   turns into the legacy {success, message} shape. Keeping a dead overload
+    //   whose comment claimed to own those paths invited the misreading that
+    //   rejection was silent.
 
     /**
      * v1.2.4 round-84 (R77 FUNC-03): notify with STRUCTURED per-key results.

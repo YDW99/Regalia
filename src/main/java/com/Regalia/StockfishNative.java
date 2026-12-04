@@ -311,6 +311,36 @@ public class StockfishNative {
     private final java.util.concurrent.atomic.AtomicLong _evalDeepBatchSeq =
             new java.util.concurrent.atomic.AtomicLong(0);
     private volatile long _evalDeepBatchActiveSeq = -1;
+    /**
+     * v1.2.4 round-108 (R-01): whether the batch's eval-mode options have actually
+     * been pushed to the live engine yet.
+     *
+     * round-105 T-02 put "flag-set + stopAndWaitForBestmove + forceFullStrength +
+     * applyEvalModeOptions" inside ONE _evalOptionLock critical section, which
+     * closed a real hole but made engineStop() wait for the whole thing: 1s
+     * (stop latch) + up to 2 x 3s (applyEvalModeOptions' two sendSetOptionAndWait
+     * calls, Contempt and MultiPV) = ~7s worst case on the WebView JavaBridge
+     * thread — every JS->Java call queues behind it.
+     *
+     * R-01 moves the I/O out of the lock. The flag-set stays inside it, so
+     * engineStop()'s "check + restore" is still atomic against it — that is the
+     * only ordering T-02 needed. But moving applyEvalModeOptions out opens a
+     * window where the flag is already true while the live engine still holds
+     * gameplay options, and engineEvalDeep() skips its own apply whenever the
+     * flag is true (the round-58 setoption-storm optimisation). A batch step
+     * landing in that window would run "go depth 22" on gameplay options and
+     * produce a distorted eval — the same class of bug T-02 fixed, reached by a
+     * different interleaving. Verified with
+     * /workspace/round108/verify_r01_interleave.py: moving apply out WITHOUT this
+     * flag yields 2 tainted steps across 5 interleavings; WITH it, 0.
+     *
+     * So the begin task clears this to false before releasing the lock and sets
+     * it to true only after applyEvalModeOptions() returns, and engineEvalDeep()
+     * treats "flag && !_evalOptionsApplied" as "apply myself". Re-applying in that
+     * window is idempotent and costs at most one extra setoption round-trip per
+     * begin — never per step.
+     */
+    private volatile boolean _evalOptionsApplied = false;
     // v1.2.4 round-105 (T-02): serialises "batch begin applies eval options" against
     //   "engineStop() restores gameplay options". CodeRabbit PR#68 Minor: engineStop()
     //   read _evalDeepBatchActive and then called restoreGameplayOptions() with NO
@@ -325,8 +355,15 @@ public class StockfishNative {
     //   Lock order: _evalOptionLock -> _readyOkLock (sendSetOptionAndWait), one
     //   direction only. engineStop() holds nothing else while waiting here, and
     //   engineStop() has no internal Java call site, so there is no reentrancy path.
-    //   Cost: engineStop() may wait for a begin task stopAndWaitForBestmove (<= ~1s
-    //   latch) -- bounded, and only when a batch starts at the exact moment of a stop.
+    //   Cost (v1.2.4 round-108 R-01, corrected): this comment used to claim
+    //   engineStop() waits "<= ~1s". That was WRONG — it counted only
+    //   stopAndWaitForBestmove and ignored the two sendSetOptionAndWait calls
+    //   inside applyEvalModeOptions() in the same critical section (3s deadline
+    //   each), so the real worst case was ~7s. R-01 keeps only the flag writes in
+    //   this lock; stopAndWaitForBestmove / forceFullStrength /
+    //   applyEvalModeOptions now run outside it, so engineStop() waits for a flag
+    //   write, not for engine I/O. See _evalOptionsApplied for why the flag alone
+    //   is not enough once apply is outside the lock.
     private final Object _evalOptionLock = new Object();
 
     private volatile boolean _heartbeatRunning = false;
@@ -473,6 +510,7 @@ public class StockfishNative {
             if (TAG_EVAL_DEEP_BEGIN.equals(tag)) {
                 _evalDeepBatchRequested = false;
                 _evalDeepBatchActive = false;
+                _evalOptionsApplied = false;   // round-108 (R-01): keep the window flag in lockstep
             }
             try {
                 postJsCallback("onEngineError(" + escapeJsString(isEnglishMode() ? "Engine busy, please retry" : "\u5f15\u64ce\u5fd9\uff0c\u8bf7\u91cd\u8bd5") + ")");
@@ -726,7 +764,12 @@ public class StockfishNative {
     // Engine info collected during UCI handshake
     private volatile String engineName = "Stockfish";
     private volatile String engineAuthor = UNKNOWN_AUTHOR;
-    private String engineOptionsJson = "{}";
+    // v1.2.4 round-108 (C-05): engineOptionsJson removed — it was written twice
+    //   (handshake reset + uciok) and never read. engineSupportsOption() uses
+    //   supportedOptionNames (the O(1) set below), so the field was pure debt:
+    //   every handshake still paid a JSONArray.toString() for a string nobody
+    //   consumed. optionsBuilder is kept — it is the intermediate the uciok
+    //   path builds before populating supportedOptionNames.
 
     // P1 FIX: Cached set of UCI option names — populated after UCI handshake.
     // Provides O(1) lookup for engineSupportsOption() instead of re-parsing JSON every call.
@@ -861,7 +904,10 @@ public class StockfishNative {
         //   and is wired here — the real, fully-wired successor of the
         //   removed dead HapticHelper. The @JavascriptInterface delegates
         //   (isHapticEnabled / performHaptic) keep the JS API surface identical.
-        this._hapticManager = new HapticManager(this.context, this.prefs, this.mainHandler);
+        // v1.2.4 round-108 (C-15): the mainHandler argument is gone (HapticManager
+        //   vibrates on the calling thread since round-44 E8). this.mainHandler is
+        //   kept — it has 4 other call sites in this class.
+        this._hapticManager = new HapticManager(this.context, this.prefs);
         this._safPickerHelper = new SafPickerHelper(this.context, this.activityRef, new SafPickerHelper.Callbacks() {
             @Override
             public void postJsCallback(String jsExpression) {
@@ -962,8 +1008,20 @@ public class StockfishNative {
      * Reads from SharedPreferences (written by JS on language toggle).
      */
     private boolean isEnglishMode() {
+        return isEnglishModeFor(prefs);
+    }
+
+    /**
+     * v1.2.4 round-108 (7.5): the single source of truth for "is the app in
+     * English mode". EngineService carried a byte-equivalent copy reading the
+     * same prefs key — and that copy is the one that once read the WRONG prefs
+     * file (see its v1.0.2 FIX comment), which is exactly what two copies of a
+     * language switch invite. Static + parameterised so both callers share it
+     * without either needing an instance of the other.
+     */
+    static boolean isEnglishModeFor(SharedPreferences p) {
         try {
-            String lang = prefs.getString("lang", "");
+            String lang = p.getString("lang", "");
             if (lang != null && !lang.isEmpty()) return "en".equals(lang);
             return !java.util.Locale.getDefault().getLanguage().startsWith("zh");
         } catch (Throwable e) {
@@ -1701,11 +1759,15 @@ public class StockfishNative {
                 //   storm when inside a batch — the batch's begin-hook already
                 //   set these once, and they don't change between steps.
                 //   5 setoptions × N steps = 5N UCI round-trips saved.
-                if (!_evalDeepBatchActive) {
+                if (!_evalDeepBatchActive || !_evalOptionsApplied) {
                     forceFullStrength();
                     // v1.0.4 Rev32 UCI EVAL OPTIMIZATION: same as engineEval —
                     // Contempt=0, MultiPV=1, UCI_ShowWDL=true for objective deep eval.
                     applyEvalModeOptions();
+                    // round-108 (R-01): the batch flag alone is not enough — during the
+                    //   window between the begin task's flag-set and its
+                    //   applyEvalModeOptions() the live engine still holds gameplay
+                    //   options, so a step arriving then must apply for itself.
                 }
                 if (stopArrivedDuringSetup(enqSeq, TAG_EVAL_DEEP)) {
                     // round-97 (A07 / R97-X1): eval-mode options (Contempt=0,
@@ -1756,6 +1818,7 @@ public class StockfishNative {
                     //   options for every later eval on this engine.
                     _evalDeepBatchRequested = false;
                     _evalDeepBatchActive = false;
+                    _evalOptionsApplied = false;   // round-108 (R-01): keep the window flag in lockstep
                     return;
                 }
                 // Ownership moves to the executor: the flag is set INSIDE the
@@ -1763,10 +1826,26 @@ public class StockfishNative {
                 // v1.2.4 round-105 (T-02): flag-set + option application is ONE atomic
                 //   unit against engineStop() restore -- see _evalOptionLock.
                 synchronized (_evalOptionLock) {
+                    // v1.2.4 round-108 (R-01): the critical section is reduced to the
+                    //   flag writes. That is all T-02 needed: engineStop()'s
+                    //   "stateBefore == STATE_EVAL && !_evalDeepBatchActive" check and
+                    //   its restoreGameplayOptions() stay atomic against this flag-set,
+                    //   so a stop landing between them can no longer push gameplay
+                    //   options onto an already-active batch. Everything below
+                    //   (stopAndWaitForBestmove / forceFullStrength /
+                    //   applyEvalModeOptions) is engine I/O and now runs OUTSIDE the
+                    //   lock — engineStop() no longer queues behind ~7s of it.
+                    //   _evalOptionsApplied is cleared here so engineEvalDeep() knows
+                    //   the live engine still holds gameplay options until
+                    //   applyEvalModeOptions() returns.
                     _evalDeepBatchActive = true;
                     _evalDeepBatchActiveSeq = beginSeq;   // round-95 (C11)
-                    // Stop any in-flight gameplay search before changing options.
-                    stopAndWaitForBestmove(TAG_EVAL_DEEP_BEGIN);
+                    _evalOptionsApplied = false;
+                }
+                // ---- everything below runs OUTSIDE _evalOptionLock (round-108 R-01) ----
+                // Stop any in-flight gameplay search before changing options.
+                //   Concurrent with engineStop()'s own stop, which is idempotent.
+                stopAndWaitForBestmove(TAG_EVAL_DEEP_BEGIN);
                     // v1.2.3 round-58 (ghost-EVAL fix): do NOT set
                     //   currentState = STATE_EVAL here. No search is running yet
                     //   — beginBatch only applies UCI options. The premature
@@ -1785,9 +1864,12 @@ public class StockfishNative {
                     //   the idle fast-path). engineEvalDeep() sets STATE_EVAL
                     //   itself immediately before "go depth 22" — the correct
                     //   moment.
-                    forceFullStrength();
-                    applyEvalModeOptions();
-                }
+                forceFullStrength();
+                applyEvalModeOptions();
+                // round-108 (R-01): the window closes only now — the live engine
+                //   finally holds eval options, so a batch step may legitimately skip
+                //   its own apply from here on.
+                _evalOptionsApplied = true;
                 // v1.2.3 round-51 (BG-2): batch start — re-arm the partial wake lock
                 //   so background analysis starts with a full 30-minute budget.
                 EngineService.refreshWakeLock();
@@ -1900,6 +1982,7 @@ public class StockfishNative {
                     //   flag may clear it.
                     if (endSeq == _evalDeepBatchActiveSeq) {
                         _evalDeepBatchActive = false;
+                        _evalOptionsApplied = false;   // round-108 (R-01): keep the window flag in lockstep
                         _evalDeepBatchActiveSeq = -1;
                     }
                 }
@@ -2345,7 +2428,6 @@ public class StockfishNative {
         // Reset engine info before handshake
         engineName = "Stockfish";
         engineAuthor = UNKNOWN_AUTHOR;
-        engineOptionsJson = "{}";
         supportedOptionNames.clear();
         // v1.2.3 round-18 (bug fix): also reset optionsBuilder — on a
         //   handshake retry the previous JSONArray was still live, so every
@@ -2603,7 +2685,7 @@ public class StockfishNative {
      *   Deliberately NOT reset here:
      *   - _pendingChess960: must survive restarts — startEngineInternal
      *     re-applies UCI_Chess960 from it after the handshake.
-     *   - engineOptionsJson / supportedOptionNames: already reset on the
+     *   - supportedOptionNames: already reset on the
      *     success path of startEngineInternal (the handshake re-populates
      *     them); clearing here would briefly expose an empty option set to JS
      *     callers querying during teardown.
@@ -2613,6 +2695,7 @@ public class StockfishNative {
         // round-96 (R96-X1): the go-issued marker is per-runtime state too.
         _goIssuedForCurrentState = false;
         _evalDeepBatchActive = false;
+        _evalOptionsApplied = false;   // round-108 (R-01): keep the window flag in lockstep
         _evalDeepBatchActiveSeq = -1;
         _evalDeepBatchRequested = false;
         synchronized (_discardFlagLock) {
@@ -2899,7 +2982,17 @@ public class StockfishNative {
                     break;
                 }
                 if (shutdownRequested) break;
-                _engineHealthMonitor.onResponseReceived();
+                // v1.2.4 round-108 (C-06): the onResponseReceived() call that
+                //   used to sit here is removed. processEngineLine() already
+                //   calls it as its first statement, so every engine line was
+                //   stamped twice. The call is idempotent today
+                //   (lastResponseTime = SystemClock.elapsedRealtime()), and at
+                //   80-400 lines/sec the duplicate cost is tens of microseconds
+                //   per second — negligible. The real cost is cognitive: one
+                //   responsibility maintained in two places, so any future
+                //   side effect added to onResponseReceived() would fire twice.
+                //   Keeping it in processEngineLine (the inner, "who handles
+                //   output records the time" position) is the right owner.
                 processEngineLine(line.trim());
             }
         } catch (IOException e) {
@@ -2929,7 +3022,6 @@ public class StockfishNative {
 
             if (UCIOK_PATTERN.matcher(line).find()) {
                 if (optionsBuilder != null) {
-                    engineOptionsJson = optionsBuilder.toString();
                     optionsBuilder = null;
                 }
                 CountDownLatch latch = uciOkLatchHolder;
@@ -3371,7 +3463,9 @@ public class StockfishNative {
                 // v1.2.4 round-103 (T-25): the payload moved to buildMultiPVProgressJson()
                 //   so this method's cognitive complexity drops. The StringBuilder sequence
                 //   is byte-identical; only the shape changed.
-                postJsCallback("onMultiPVProgress("
+                // round-108 (P-02): throttled per-index delivery instead of
+                //   postJsCallback (which would take the un-throttled path).
+                postMultiPVProgress(multiPVIndex, "onMultiPVProgress("
                     + buildMultiPVProgressJson(multiPVIndex, depth, seldepth,
                             hasCp, scoreCp, hasMate, scoreMate, wdlW, wdlD, wdlL, pvMoves)
                     + ")");
@@ -3730,6 +3824,72 @@ public class StockfishNative {
     private volatile boolean _progressFlushScheduled = false;
 
     /**
+     * v1.2.4 round-108 (P-02): throttled MultiPV progress, one slot per multipv
+     * index.
+     *
+     * onMultiPVProgress was the ONLY search-frequency channel with no throttle.
+     * round-44 (A11) throttled onEngineProgress, which is the index==1 main
+     * channel; round-103 (T-25) split emitSearchProgress and the MultiPV branch
+     * was never re-assessed. With engineMultiPV > 1 the engine emits N info lines
+     * per depth iteration and EVERY one of them produces an
+     * onMultiPVProgress callback, each costing a buildMultiPVProgressJson
+     * StringBuilder + JSONObject.quote, a mainHandler.post(Runnable) and a
+     * webView.evaluateJavascript. At 10-50 iterations/sec and N=8 that is
+     * 80-400 cross-process JS evaluations per second on the UI thread.
+     *
+     * The single-slot _pendingProgressJs cannot be reused here: dropping "the
+     * previous payload" is only correct when there is exactly one logical
+     * stream. With MultiPV, index 3's line would overwrite index 1's and the UI
+     * would lose lines. Hence one slot per index, flushed together.
+     *
+     * Decision (round-108, robustness first): throttle only — do NOT change the
+     * JS contract. The real fix is merging a whole iteration's N lines into one
+     * callback (as buildMultiPVJson already does at bestmove), which would cut
+     * the load to 10-50/sec, but that is a JS API change and belongs to the
+     * chess.src batch. The throttle bounds the worst case to at most 8 deliveries
+     * per 16 ms window; the steady-state reduction is modest and that is
+     * accepted. The multi-PV callback rate has NOT been measured on a device —
+     * the 80-400/sec figure is derived from the iteration frequency in the
+     * comments above, so measure before deciding whether to merge payloads.
+     */
+    private static final int MULTIPV_SLOTS = 8;
+    private final String[] _pendingMultiPvJs = new String[MULTIPV_SLOTS];
+    private volatile boolean _multiPvFlushScheduled = false;
+
+    /**
+     * v1.2.4 round-108 (P-02): throttled onMultiPVProgress delivery, one slot
+     * per multipv index. See _pendingMultiPvJs for why a per-index slot array is
+     * needed instead of the single-slot onEngineProgress throttle.
+     *
+     * An index outside 1..MULTIPV_SLOTS (defensive — Stockfish indexes start at
+     * 1) falls back to immediate delivery rather than being dropped.
+     */
+    private void postMultiPVProgress(final int multiPvIndex, final String jsExpression) {
+        if (jsExpression == null || jsExpression.trim().isEmpty()) return;
+        final int slot = multiPvIndex - 1;
+        if (slot < 0 || slot >= MULTIPV_SLOTS) {
+            postJsCallbackDirect(jsExpression);
+            return;
+        }
+        _pendingMultiPvJs[slot] = jsExpression;
+        if (!_multiPvFlushScheduled) {
+            _multiPvFlushScheduled = true;
+            mainHandler.postDelayed(new Runnable() {
+                public void run() {
+                    _multiPvFlushScheduled = false;
+                    for (int i = 0; i < MULTIPV_SLOTS; i++) {
+                        final String js = _pendingMultiPvJs[i];
+                        _pendingMultiPvJs[i] = null;
+                        if (js != null) {
+                            postJsCallbackDirect(js);
+                        }
+                    }
+                }
+            }, PROGRESS_THROTTLE_MS);
+        }
+    }
+
+    /**
      * Deliver a JS callback to the WebView via evaluateJavascript.
      */
     private void postJsCallback(final String jsExpression) {
@@ -3782,7 +3942,9 @@ public class StockfishNative {
                         // ROMs (notably HyperOS 3), causing engine-init retries to
                         // crash the process instead of degrading gracefully.
                         Activity activity = activityRef.get();
-                        if (activity != null && (activity.isFinishing() || activity.isDestroyed())) {
+                        // v1.2.4 round-108 (R-13): isActivityDestroyed() — union of
+                        //   MainActivity's own flag and the framework method.
+                        if (activity != null && (activity.isFinishing() || MainActivity.isActivityDestroyed(activity))) {
                             Log.d(TAG, "postJsCallback: host activity is finishing/destroyed, skipping: " + cleanJs); // mobsf-ignore: android_logging
                             return;
                         }
@@ -4544,7 +4706,7 @@ public class StockfishNative {
     /**
      * P1 FIX: Check if the current engine supports a given UCI option name.
      * Uses the cached supportedOptionNames Set for O(1) lookup instead of
-     * re-parsing the engineOptionsJson string on every call.
+     * re-parsing the handshake option JSON on every call.
      *
      * v1.2.0 Phase 81: Retained on StockfishNative (not extracted) because it
      *   is called from many non-config paths (setChess960Mode, startEngine,
@@ -5768,13 +5930,16 @@ public class StockfishNative {
 
     @JavascriptInterface
     public boolean hasStoragePermission() {
+        // v1.2.4 round-108 (C-16): kept as a pure query. No JS caller today
+        //   (src/main/assets greps zero hits), but removing it would change the
+        //   JS-visible bridge method set and whether verifier/ asserts on that
+        //   set is UNVERIFIED. The dangerous sibling requestStoragePermission()
+        //   is gone — see PermissionHelper.
         return _permissionHelper.hasStoragePermission();
     }
 
-    @JavascriptInterface
-    public void requestStoragePermission() {
-        _permissionHelper.requestStoragePermission();
-    }
+    // v1.2.4 round-108 (C-16): the @JavascriptInterface requestStoragePermission()
+    //   wrapper is removed together with PermissionHelper.requestStoragePermission().
 
     // (MANAGE_EXTERNAL_STORAGE methods removed — SAF handles all public-dir I/O, no special permission needed, API 19+.)
 
@@ -5806,6 +5971,15 @@ public class StockfishNative {
      */
     public void cancelPendingExport(int requestCode) {
         _safPickerHelper.cancelPendingExport(requestCode);
+    }
+
+    /**
+     * v1.2.4 round-108 (B-09): drop this request code's pending export record
+     * WITHOUT a cancel receipt — for the onActivityResult early returns that
+     * already report their own error to JS. See SafPickerHelper.
+     */
+    public void releasePendingExport(int requestCode) {
+        _safPickerHelper.releasePendingExport(requestCode);
     }
 
     /** Open SAF export picker for settings (TXT) */

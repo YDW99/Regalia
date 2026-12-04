@@ -47,7 +47,20 @@ final class AtomicFileStore {
             throw new IOException("Target directory is unavailable");
         }
 
-        File temp = File.createTempFile(target.getName() + ".", ".tmp", parent);
+        // v1.2.4 round-108 (R-12): java.io.File.createTempFile 要求 prefix 至少
+        //   3 个字符，否则抛 IllegalArgumentException（不是 IOException）。原实现
+        //   用 target.getName() + "." 作 prefix，1 字符文件名（如 "a"）只有 2 字符
+        //   → 必然抛异常 → 主路径 3 次重试全部失败（writeToFileInternal 的
+        //   catch(Throwable) 吞掉它，日志只留一条 writeTextFile ... failed）
+        //   → 静默落到 getFilesDir()/export/ 后备路径，而 JS 仍收到 true 并向
+        //   用户播报一个错误的路径。IllegalArgumentException 还绕过了
+        //   writeToFileInternal 声明的 throws IOException 契约，使「可重试
+        //   IOException / 不可重试 FileNotFoundException」的分类逻辑失效。
+        //   改用与目标名无关的固定 prefix；目标名放进日志而非文件名（与
+        //   fsyncDirectoryBestEffort 的「只打印目录名不打印路径」日志卫生约定一致）。
+        //   PgnCacheManager 不受影响（目标名恒为 safe + ".pgn" / ".tags.json"，
+        //   prefix ≥ 6 字符）；listCaches() 只列 .pgn，临时文件名改变不影响缓存逻辑。
+        File temp = File.createTempFile(".regalia-", ".tmp", parent);
         boolean replaced = false;
         try {
             try (FileOutputStream stream = new FileOutputStream(temp);

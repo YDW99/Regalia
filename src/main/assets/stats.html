@@ -659,6 +659,8 @@ const _i18n={
   'time_pct':{zh:'%',en:'%'},
   'time_sec_short':{zh:'秒',en:'s'},
   'time_no_data':{zh:'PGN 注释中未识别到用时数据（需 {1.0s ...} 格式注释或带 [TimeControl] 头的 [%clk] 注释）',en:'No time data found in PGN comments (need {1.0s ...} comments or [%clk] with [TimeControl] header)'},
+  // v1.2.4 round-108 (R-11): 未能解析的走法提示。
+  'pgn_partial_parse_notice':{zh:'部分走法未能解析，以下统计可能不完整',en:'Some moves could not be parsed — the statistics below may be incomplete'},
   'time_format_hint':{zh:'已识别每步用时（来自 PGN 注释 {1.0s ...} 格式）',en:'Per-move times extracted from PGN comments ({1.0s ...} format)'},
   'time_format_hint_clk':{zh:'已识别每步用时（由 [TimeControl] 头 + [%clk] 注释推算：用时 = 上次剩余 + 增量 - 本次剩余）',en:'Per-move times derived from [TimeControl] header + [%clk] comments (used = previous clock + increment - current clock)'},
   'time_control_header':{zh:'时间控制',en:'Time Control'},
@@ -1028,8 +1030,20 @@ function parsePGN(pgnText){
   const moves=[];
   let state=startFEN?fenToState(startFEN):initState();
   if(!state)return null;
+  // v1.2.4 round-108 (B-06): 黑先且无 [FEN] 头时，初始局面必须由黑方行棋。
+  //   否则黑方第一着会被 applySANMove 拒绝（掉招），而 moverIsWhite() 的
+  //   奇偶反转又把剩余着法全部归错颜色（走法数少 1 + 黑白整体颠倒）。
+  //   带 [FEN] 的黑先局走 fenToState（从 FEN 读到 'b'），本分支不触发；
+  //   主应用 moveRecords 路径也不经过此处。
+  if(isBlackToMoveStart&&!startFEN)state.currentTurn='black';
   let tokenIdx=0;
   let inVariation=0;
+  // v1.2.4 round-108 (R-11): 记录被 applySANMove 拒绝的 SAN 记号。
+  //   _isKingSafe 是保守判定（只证充分性），被钉住的对方子会被误判为
+  //   攻击者，导致合法着法被吞；本列表让统计页能显式提示「部分走法未能
+  //   解析」，而不是静默给出一份少了着法的统计。
+  //   声明放在 tokenIdx/inVariation 之后 —— 不插入既有连续声明之间。
+  const rejectedSan=[];
   for(const token of tokens){
     if(token==='('){inVariation++;continue;}
     if(token===')'){inVariation=Math.max(0,inVariation-1);continue;}
@@ -1052,10 +1066,12 @@ function parsePGN(pgnText){
         tokenIdx:tokenIdx
       });
       state=result.postState;
+    }else{
+      rejectedSan.push(clean); // round-108 (R-11): 见上方声明
     }
     tokenIdx++;
   }
-  return {headers,moves,startFEN,comments,isBlackToMoveStart,multiGame:_multiGame}; // round-48 (BUG-14): multiGame flag for the truncation notice
+  return {headers,moves,startFEN,comments,isBlackToMoveStart,multiGame:_multiGame,rejectedSan:rejectedSan}; // round-48 (BUG-14): multiGame flag for the truncation notice; round-108 (R-11): rejectedSan
 }
 
 // v1.0.2 FIX: Build parsed moves from authoritative move records sent by the
@@ -2334,6 +2350,17 @@ function renderStats(parsed,evalData){
   }
   h+='</table></div>';
 
+  // v1.2.4 round-108 (R-11): 显式提示未能解析的走法。_isKingSafe 是保守
+  //   判定（只证充分性，不证必要性）—— 被钉住的对方子会被误判为攻击者，
+  //   导致合法着法被吞；掉招后所有后续统计（步数、黑白归属、用时对位、
+  //   准确率与 CPL）都会随之失真。与其静默给出一份少了着法的统计，不如
+  //   明确告诉用户。rejectedSan 由 parsePGN 的 SAN 回退路径填充。
+  if(parsed.rejectedSan&&parsed.rejectedSan.length>0){
+    h+='<div class="section"><div class="loading">'+T('pgn_partial_parse_notice')
+      +' ('+parsed.rejectedSan.length+': '+_escFEN(parsed.rejectedSan.slice(0,5).join(', '))
+      +(parsed.rejectedSan.length>5?' …':'')+')</div></div>';
+  }
+
   // Position statistics
   h+='<div class="section"><h2>'+T('position_stats')+'</h2><div class="stats-grid">';
   h+='<div class="stat-item"><div class="label">'+T('total_moves')+'</div><div class="value">'+moves.length+'</div></div>';
@@ -2668,7 +2695,7 @@ function renderStats(parsed,evalData){
   // sequence as the rest of the stats (effectiveParsed.moves). We slice
   // the times array to match the effective move count.
   if(_payload&&_payload.pgn){
-    const tm=extractMoveTimes(_payload.pgn);
+    const tm=_getMoveTimes(_payload.pgn); // round-108 (P-04): 走缓存
     let times=tm.usedTimes;
     // v1.0.3 FIX: Slice times to match the effective parsed moves length.
     // When a variation is selected, _variationMoves may have a different
@@ -2677,9 +2704,23 @@ function renderStats(parsed,evalData){
     // as effectiveParsed.moves to avoid showing times for moves that aren't
     // in the current selection.
     const effMoveCount=moves.length; // moves = effectiveParsed.moves
-    if(times.length>effMoveCount){
-      times=times.slice(0,effMoveCount);
+    // v1.2.4 round-108 (B-08/C-10): 对位用时。times 按 SAN 记号序编号
+    //   （extractMoveTimes 独立扫描 PGN 文本），moves 按解析结果序编号；
+    //   掉招（applySANMove 返回 null）时两者错位，而原 slice 只对齐长度
+    //   不对齐语义 —— 掉招后每一步的用时都会整体错位一格。
+    //   move.tokenIdx 已是正确的 SAN 记号序（实测：黑先掉招样本 tokenIdx=
+    //   [1,2,3,4] 而 usedTimes 长度 5，精确跳过被吞记号），故用它取用时。
+    //   若任一 tokenIdx 越界（例如 moveRecords 路径的序号与 PGN 记号不同源），
+    //   退回原 slice 行为 —— 要么更准、要么维持现状，不会给出更差的结果。
+    let _aligned=null;
+    for(let i=0;i<effMoveCount;i++){
+      const ti=moves[i]&&moves[i].tokenIdx;
+      if(typeof ti!=='number'||ti<0||ti>=tm.usedTimes.length){_aligned=null;break;}
+      if(!_aligned)_aligned=new Array(effMoveCount);
+      _aligned[i]=tm.usedTimes[ti];
     }
+    if(_aligned)times=_aligned;
+    else if(times.length>effMoveCount)times=times.slice(0,effMoveCount);
     const hasAnyTime=times.some(t=>t!=null);
     h+='<div class="section"><h2>'+T('time_management')+'</h2>';
     if(!hasAnyTime){
@@ -4237,6 +4278,23 @@ function _rawPgnText(){
   return flat;
 }
 
+// v1.2.4 round-108 (P-04): 缓存 extractMoveTimes 的结果。
+//   renderStats 每次渲染都无条件对整份 PGN 做一遍 sticky 正则扫描，而
+//   render() 由 selectMove / selectVariationMove / statsNavFirst/Prev/Next/Last
+//   与两条导入路径触发 —— 用户每点一次导航就重扫一遍全量 PGN。实测 3.1 MB
+//   PGN 单次 465 ms（Node）/ 1-2 s（真机 WebView），导入上限 10 M 字符，
+//   因此可达 ANR 级冻结。同文件的 _getParsed（round-48 PERF-2）与
+//   _rawPgnText（round-86）都已缓存，extractMoveTimes 是唯一遗漏的一处。
+//   extractMoveTimes 是纯函数（只解析文本与 FEN 头，不读 gameVariant），
+//   故 key 只需包含 pgn；导入路径天然换 key，缓存自动失效，无需显式清理。
+let _moveTimesCacheKey=null,_moveTimesCacheResult=null;
+function _getMoveTimes(pgn){
+  if(pgn===_moveTimesCacheKey&&_moveTimesCacheResult)return _moveTimesCacheResult;
+  const r=extractMoveTimes(pgn);
+  _moveTimesCacheKey=pgn;_moveTimesCacheResult=r;
+  return r;
+}
+
 function renderPGNText(parsed,evalData,comments){
   if(!parsed)return '<div class="loading">'+T('no_data')+'</div>';
   let h='<div class="section"><h2>'+T('pgn_text')+'</h2><div class="pgn-display">';
@@ -5185,6 +5243,13 @@ function _statsPastePGN(){
     // parser, which correctly parses the pasted text.
     _payload.moveRecords=null;
     _payload.evals=null;
+    // v1.2.4 round-108 (B-07): 上一局的视觉注解与变体不属于新导入的 PGN。
+    //   renderStats 以 _payload.visualAnnotations 为权威数据源（PGN 文本扫描
+    //   只在其为 null 时才接管），残留会让统计页显示上一局的 [%csl]/[%cal]
+    //   数字；gameVariant 残留会让无 [Variant] 头的标准 PGN 走 Chess960 分支
+    //   （_minDist=1）并让 stateToFEN 输出 Shredder 易位字母。
+    _payload.visualAnnotations=null;
+    _payload.gameVariant=null;
     _selectedMoveIdx=-1;
     _variationMoves=null;
     _variationMeta=null;
@@ -5251,6 +5316,10 @@ function onStatsPGNFileRead(content,truncated,token){
   // replay stale moveRecords instead of parsing the newly imported PGN.
   _payload.moveRecords=null;
   _payload.evals=null;
+  // v1.2.4 round-108 (B-07): 同 _statsPastePGN —— 上一局的视觉注解与变体
+  //   不属于新导入的 PGN，见该处的详细说明。
+  _payload.visualAnnotations=null;
+  _payload.gameVariant=null;
   _selectedMoveIdx=-1;
   _variationMoves=null;
   _variationMeta=null;
@@ -5331,6 +5400,9 @@ function _showStatsImportBackPrompt(){
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
   overlay.setAttribute('aria-label',title);
+  // v1.2.4 round-108 (7.7): 专用身份标记 —— 关闭/跳过逻辑按它判断，不再
+  //   依赖 aria-label 文案。aria-label 继续只承担无障碍语义。
+  overlay.setAttribute('data-dlg','stats-import-back');
   overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px calc(env(safe-area-inset-right) + 3px) 10px env(safe-area-inset-left);box-sizing:border-box;overflow-x:hidden';
   var dlg=document.createElement('div');
   dlg.className='dlg';
@@ -5392,9 +5464,11 @@ function _statsImportBackDismiss(){
   // Remove only the import-back dialog (be careful not to remove other dialogs)
   var overlays=document.querySelectorAll('.dov[role="dialog"]');
   for(var i=0;i<overlays.length;i++){
-    var ariaLabel=overlays[i].getAttribute('aria-label')||'';
-    // v1.2.3 round-38 (SonarCloud S7765): use .includes() instead of .indexOf() >= 0.
-    if(ariaLabel.includes('Import PGN to game')||ariaLabel.includes('将PGN导入到对局')){
+    // v1.2.4 round-108 (7.7): 用专用 data-dlg 标记识别，不再用 aria-label 文案
+    //   匹配。原实现把展示文案当身份标识：改一次措辞/前缀/翻译就会静默失效，
+    //   关闭逻辑会退化为「移除最后一个 .dov」而可能移除错的那个，且没有任何
+    //   断言兜底。
+    if(overlays[i].getAttribute('data-dlg')==='stats-import-back'){
       overlays[i].remove();
       return;
     }
@@ -5413,12 +5487,15 @@ function _statsImportBackDismiss(){
 //   so the legal "handled but stay on page" branches below (dismiss dialog /
 //   close overlay / Cancel in the import-back interceptor) were misjudged as
 //   an unresponsive JS and the user got kicked out 250ms later.
+// v1.2.4 round-108 (C-11): 改为显式 no-op。Java 侧的 ackStatsBackHandled()
+//   自 round-100 T-53 引入代次回执起已降级为 no-op（不再置位 backCloseHandled，
+//   只打一行日志）。真正的回执由 StatsActivity 的派发包装器统一发送
+//   （ackStatsBackHandledForGeneration）。这里保留函数与全部调用点，只把它
+//   变成显式 no-op，避免读者误以为「留在本页」的分支已经回执过。
+//   不要删除调用点：若将来 Java 侧移除包装器里的统一回执，这些调用就是
+//   唯一的回执通道。
 function _ackStatsBack(){
-  try{
-    if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackStatsBackHandled){
-      AndroidBridge.ackStatsBackHandled();
-    }
-  }catch(e){/* best-effort ack */}
+  /* no-op by design — real ack is sent by StatsActivity's dispatch wrapper */
 }
 function handleStatsBackPress(){
   try{
@@ -5433,11 +5510,10 @@ function handleStatsBackPress(){
     if(overlays.length>0){
       // Remove the last (topmost in z-order, since later appends paint above earlier ones)
       var topmost=overlays[overlays.length-1];
-      var ariaLabel=topmost.getAttribute('aria-label')||'';
       // Don't double-handle the import-back dialog (already returned true above
       // when _statsImportBackDialogVisible is true). Defensive: skip it.
-      // v1.2.3 round-38 (SonarCloud S7765): use .includes() instead of .indexOf() < 0.
-      if(!ariaLabel.includes('Import PGN to game')&&!ariaLabel.includes('将PGN导入到对局')){
+      // v1.2.4 round-108 (7.7): 用 data-dlg 标记判断，不再用 aria-label 文案。
+      if(topmost.getAttribute('data-dlg')!=='stats-import-back'){
         topmost.remove();
         _ackStatsBack(); // v1.2.3 round-46 (PR53 CR#26): stay-on-page ack
         return true;
@@ -5455,7 +5531,18 @@ function handleStatsBackPress(){
       _ackStatsBack();
       return true;
     }
-  }catch(e){console.error('handleStatsBackPress failed',e);}
+  }catch(e){
+    // v1.2.4 round-108 (R-10): 不要吞掉异常。Java 侧的派发包装器
+    //   （StatsActivity.java:255-261）会无条件回执 ackStatsBackHandledForGeneration
+    //   把 backCloseHandled 置位，导致 250ms 兜底判定「JS 已响应」而不 finish()。
+    //   于是 BACK 键既没关掉对话框/页面，兜底网也被撤掉 —— 用户被困在统计页，
+    //   只能杀进程。这正是 round-100/round-103 反复修的那一类缺陷，只是从
+    //   「陈旧回执」换成了「异常路径」。
+    //   把异常抛回给 Java 的 catch，包装器就会跳过回执，兜底网保持武装，
+    //   250ms 后 finish() 释放用户。正常路径（return true）完全不受影响。
+    console.error('handleStatsBackPress failed',e);
+    throw e;
+  }
   return false;
 }
 window.handleStatsBackPress=handleStatsBackPress;

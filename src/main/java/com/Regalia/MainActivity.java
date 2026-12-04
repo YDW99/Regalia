@@ -96,7 +96,47 @@ public class MainActivity extends Activity {
     private static final int INIT_MAX_RETRIES = 3;
     private int initRetryCount = 0;
     // OPT: P0 - Track if Activity is destroyed to prevent post-delayed callbacks from executing
-    private volatile boolean isDestroyed = false;
+    // v1.2.4 round-108 (R-13): renamed from `isDestroyed` to `_destroyed`. The old
+    //   name SHADOWED the framework's `public final boolean Activity.isDestroyed()`:
+    //   Java keeps fields and methods in separate namespaces, so inside MainActivity
+    //   a bare `isDestroyed` resolved to THIS field (set on the FIRST line of
+    //   onDestroy), while ChessWebViewClient and StockfishNative calling
+    //   `activity.isDestroyed()` resolved to the FRAMEWORK method — whose
+    //   `mDestroyed` is only set inside performDestroy(), i.e. AFTER onDestroy()
+    //   returns. The two therefore disagreed in exactly the window that matters:
+    //   onDestroy() running, performDestroy() not yet. There, ChessWebViewClient's
+    //   guard (round-87 T-14) saw `false` and let onPageFinished call
+    //   initEngineAfterPermissions() — arming an engine that onDestroy was
+    //   concurrently shutting down, with a foreground service and no consumer.
+    //   The accessor below takes the UNION of both, which is strictly more
+    //   conservative and is what cross-class callers now use.
+    private volatile boolean _destroyed = false;
+
+    /**
+     * v1.2.4 round-108 (R-13): the cross-class "is this Activity gone?" check.
+     * Returns the union of this class's own flag (set at the START of onDestroy,
+     * deliberately earlier than the framework) and the framework's isDestroyed()
+     * (set after onDestroy returns). Union is the safe direction: it can only
+     * refuse an operation the Activity could still have handled, never allow one
+     * after teardown began.
+     */
+    static boolean isActivityDestroyed(Activity activity) {
+        // round-108 (R-13, corrected after the first compile): STATIC with an
+        //   Activity parameter. Two of the three callers hold a plain `Activity`
+        //   reference — ChessWebViewClient:99 and StockfishNative:3944 both
+        //   declare `Activity activity = activityRef.get()` — so an instance
+        //   method on MainActivity was unreachable from them and javac rejected
+        //   both call sites ("cannot find symbol: method isActivityDestroyed()
+        //   location: variable activity of type Activity"). A static helper that
+        //   instanceof-checks keeps ONE definition for all three callers while
+        //   still reading this class's earlier flag when the Activity really is
+        //   a MainActivity.
+        if (activity == null) return false;
+        if (activity instanceof MainActivity) {
+            return ((MainActivity) activity)._destroyed || activity.isDestroyed();
+        }
+        return activity.isDestroyed();
+    }
     // v1.2.4 round-91 (P1-4): generation token so a stale BACK
     //   fallback from an earlier key press cannot finish() the Activity.
     // v1.2.4 round-93 (Sonar #4/#22): ++ on a volatile int is NOT atomic.
@@ -273,7 +313,7 @@ public class MainActivity extends Activity {
                         //   from an earlier BACK press.
                         if (backGeneration == backFallbackGeneration.get()
                                 && backAckGeneration.get() != backGeneration
-                                && !isFinishing() && !isDestroyed) {
+                                && !isFinishing() && !_destroyed) {
                             Log.w(TAG, "BACK fallback: no JS ack within " + BACK_FALLBACK_MS + "ms — finishing");
                             finish();
                         }
@@ -570,7 +610,7 @@ public class MainActivity extends Activity {
             public void run() {
                 // OPT: P0 - Guard against callback executing after Activity is finishing or destroyed.
                 // This prevents crashes when the user exits the app before the delayed callback fires.
-                if (isFinishing() || isDestroyed) {
+                if (isFinishing() || _destroyed) {
                     Log.d(TAG, "Init retry skipped - activity is finishing or destroyed");
                     return;
                 }
@@ -1064,7 +1104,7 @@ public class MainActivity extends Activity {
         //   round closes that gap. The lock is fine-grained (not `this`) so
         //   unrelated main-thread entry points aren't blocked.
         synchronized (_stabilizationLock) {
-            if (isDestroyed) {
+            if (_destroyed) {
                 // Activity is being destroyed — skip (matches onDestroy's
                 // short-circuit in toggleStabilization).
             } else if (stabilizationEnabled && stabilizationHelper != null) {
@@ -1199,6 +1239,29 @@ public class MainActivity extends Activity {
     //   deferred pause moot).
     // round-53 (S116 kept): same `_xxx` project field-naming convention.
     private volatile boolean _webViewPausedForBatch = false;
+    /**
+     * v1.2.4 round-108 (B-10): how long flushAllState waits for the
+     * evaluateJavascript receipt before flushing SharedPreferences anyway.
+     *
+     * The receipt fires once the JS eval-cache flush has actually run, so the
+     * "JS first, prefs second" ordering holds whenever it arrives. It can also
+     * never arrive (WebView being torn down, renderer gone), and the old code
+     * covered that with an UNCONDITIONAL direct flush — which ran BEFORE the JS
+     * flush in practice (evaluateJavascript is async), so it broke the very
+     * ordering it was supposed to protect while ALSO doing the work twice: every
+     * pause/stop did two synchronous full SharedPreferences commits on the UI
+     * thread, and persistentFlush()'s empty editor still writes the whole
+     * in-memory map back to disk (it is NOT a no-op).
+     *
+     * 300 ms: a normal JS eval-cache flush completes in single-digit
+     * milliseconds, so this never pre-empts it; and it is far below the
+     * post-onPause SIGKILL window, so prefs still land. **This value has NOT
+     * been calibrated on a device** — if HyperOS kills faster than 300 ms after
+     * onPause on the target hardware, lower it. The ordering is the contract,
+     * not the exact delay: the two writers touch different files (prefs vs
+     * eval_cache.json), so a pre-empted flush loses ordering but not data.
+     */
+    private static final long FLUSH_RECEIPT_FALLBACK_MS = 300L;
 
     /**
      * v1.2.3 round-44 (B1/B7): unified lifecycle state flush, delegating target
@@ -1228,7 +1291,23 @@ public class MainActivity extends Activity {
             return;
         }
         flushedSinceResume = true;
+        // v1.2.4 round-108 (B-10): one flush, in the documented order.
+        //   The unconditional direct flushSharedPreferencesQueue(reason) that
+        //   used to sit after this block is REMOVED. It ran synchronously before
+        //   the JS flush could possibly have executed (evaluateJavascript is
+        //   async), so it violated the "JS first" ordering it claimed to protect
+        //   while doing the work twice: every pause/stop performed two
+        //   synchronous full SharedPreferences commits on the UI thread, and
+        //   persistentFlush()'s empty editor writes the whole in-memory map back
+        //   to disk — it is not the idempotent no-op the old comment claimed.
+        //   The queue holds real data (Regalia_recovery is a whole game's recovery
+        //   JSON; the legacy eval-cache JSON reaches hundreds of KB), so this was
+        //   main-thread I/O exactly when onPause needs to return fast.
+        //   AtomicBoolean makes the receipt path and the fallback path mutually
+        //   exclusive, so exactly one flush runs.
         if (webView != null) {
+            final java.util.concurrent.atomic.AtomicBoolean flushed =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
             try {
                 webView.evaluateJavascript(
                         "try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){}",
@@ -1239,12 +1318,35 @@ public class MainActivity extends Activity {
                                 //   dispatch completed; chain the SharedPreferences flush
                                 //   AFTER it so the queue ordering actually holds.
                                 Log.d(TAG, "flushAllState(" + reason + "): JS eval-cache flush dispatched"); // mobsf-ignore: android_logging
-                                flushSharedPreferencesQueue(reason);
+                                if (flushed.compareAndSet(false, true)) {
+                                    flushSharedPreferencesQueue(reason);
+                                }
                             }
                         });
-            } catch (Throwable ignored) {}
+                // Safety net for the paths where the receipt never fires (WebView
+                //   being torn down, renderer gone). This is the replacement for
+                //   the removed unconditional call — bounded, and it cannot
+                //   double-flush because it shares the AtomicBoolean.
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (flushed.compareAndSet(false, true)) {
+                            Log.w(TAG, "flushAllState(" + reason + "): no JS flush receipt within "
+                                    + FLUSH_RECEIPT_FALLBACK_MS + "ms — flushing prefs via fallback"); // mobsf-ignore: android_logging
+                            flushSharedPreferencesQueue(reason);
+                        }
+                    }
+                }, FLUSH_RECEIPT_FALLBACK_MS);
+            } catch (Throwable e) {
+                // evaluateJavascript itself threw — there is no receipt to wait
+                //   for, so flush immediately rather than lose the prefs write.
+                if (flushed.compareAndSet(false, true)) {
+                    flushSharedPreferencesQueue(reason);
+                }
+            }
+        } else {
+            // No WebView to wait on — flush directly.
+            flushSharedPreferencesQueue(reason);
         }
-        flushSharedPreferencesQueue(reason);
     }
 
     /**
@@ -1396,7 +1498,7 @@ public class MainActivity extends Activity {
     @Override
     public void onDestroy() {
         // OPT: P0 - Set destroyed flag first so delayed callbacks check it before executing.
-        isDestroyed = true;
+        _destroyed = true;
 
         // v1.2.3 round-48 (BUG-2): unregister the API 33+ back callback so the
         //   dispatcher cannot invoke a destroyed Activity.
@@ -1649,6 +1751,12 @@ public class MainActivity extends Activity {
         }
         // v1.2.3 round-44 (B4): engine bridge missing — notify JS so the
         //   file-picker UI doesn't hang silently.
+        // v1.2.4 round-108 (B-09): no pending-export release here, by
+        //   construction. SafPickerHelper is owned by stockfishEngine, so it is
+        //   unreachable from this branch — and it also cannot hold a record:
+        //   openCreateDocumentPicker is reached only through the engine bridge,
+        //   so a null engine means no export was ever launched. The real leak
+        //   path was the data == null branch below, which is fixed.
         if (stockfishEngine == null) {
             if (webView != null) {
                 try {
@@ -1662,6 +1770,17 @@ public class MainActivity extends Activity {
         //   of scope this wave), so surface the error to JS here at the
         //   forwarding layer instead of dropping it.
         if (data == null) {
+            // v1.2.4 round-108 (B-09): release the pending export record BEFORE
+            //   returning. This early return used to post the JS error and leave
+            //   the record in SafPickerHelper's per-request-code map forever:
+            //   openCreateDocumentPicker's guard then refused EVERY later export
+            //   of the same kind with "export_already_in_progress" until the
+            //   process restarted, and a PGN record pins up to 10 MB
+            //   (FileIoHelper.PGN_MAX_CHARS) in memory. releasePendingExport()
+            //   drops the record without a cancel receipt, because the
+            //   onFilePickerError below is already the JS-facing report.
+            //   stockfishEngine is non-null here (checked above).
+            try { stockfishEngine.releasePendingExport(requestCode); } catch (Exception ignored) {}
             if (webView != null) {
                 try {
                     webView.evaluateJavascript("try{if(typeof onFilePickerError==='function')onFilePickerError('no_data');}catch(e){}", null);
@@ -1736,10 +1855,10 @@ public class MainActivity extends Activity {
         //   leaking sensors that onDestroy() thought it had stopped.
         //   The lock is fine-grained (_stabilizationLock, not `this`) so
         //   unrelated main-thread entry points (onResume, onPause) aren't
-        //   blocked by a long sensor unregister. isDestroyed is checked
+        //   blocked by a long sensor unregister. _destroyed is checked
         //   inside the lock to short-circuit post-destroy toggles.
         synchronized (_stabilizationLock) {
-            if (isDestroyed) {
+            if (_destroyed) {
                 // Activity is being destroyed — drop the toggle silently.
                 Log.i(TAG, "toggleStabilization ignored — Activity destroyed");
                 return;

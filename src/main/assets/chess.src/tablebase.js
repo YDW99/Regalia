@@ -1054,7 +1054,7 @@ function _applySANMove(state,san){
   const isPawnCaptureNoX=pieceType==='pawn'&&disambigFile>=0&&!hasCapture;
 
   // Find all legal moves for this piece type to the destination (constraint-based matching)
-  const allMoves=legalMoves(state,null);
+  const allMoves=allLegalMoves(state);
   let candidates=allMoves.filter(m=>{
     const piece=state.board[m.from.row][m.from.col];
     if(!piece||piece.type!==pieceType||piece.color!==state.currentTurn)return false;
@@ -1115,7 +1115,7 @@ function _applySANMove(state,san){
 }
 
 function _findLegalMove(state,from,to,pieceType){
-  const allMoves=legalMoves(state,null);
+  const allMoves=allLegalMoves(state);
   const _matches=m=>{
     const piece=state.board[m.from.row][m.from.col];
     return piece?.type===pieceType&&piece.color===state.currentTurn&&
@@ -1744,7 +1744,7 @@ function importPGN(pgnText){
             // disambiguation, or check suffixes that confuse _applySANMove).
             // moveAlg-based matching is more forgiving and recovers these cases.
             const fbAState=cloneS(preMoveState);
-            const fbAMoves=legalMoves(fbAState,null);
+            const fbAMoves=allLegalMoves(fbAState);
             let fbAMatch=null;
             for(const vm of fbAMoves){
               const vAlg=moveAlg(fbAState,vm);
@@ -1783,7 +1783,7 @@ function importPGN(pgnText){
               }else{
                 // Fallback Type B: try moveAlg matching from postMoveState
                 const fbState=cloneS(postMoveState);
-                const fbMoves=legalMoves(fbState,null);
+                const fbMoves=allLegalMoves(fbState);
                 let fbMatch=null;
                 for(const vm of fbMoves){
                   const vAlg=moveAlg(fbState,vm);
@@ -1829,7 +1829,7 @@ function importPGN(pgnText){
           const vToken=vTokens[ti];
           const vResult=_applySANMove(vState,vToken);
           if(!vResult){
-            const vAllMoves=legalMoves(vState,null);
+            const vAllMoves=allLegalMoves(vState);
             let vMatched=null;
             const vTokenClean=vToken.replace(/[+#!?]+$/,'');
             for(const vm of vAllMoves){
@@ -2570,6 +2570,17 @@ function setTbLoading(v){_tbLoading=v;}
 function setTbLoadingOwner(v){_tbLoadingOwner=v;}
 let _tbRetryCount=0;
 let _tbLastRequestTime=0;
+// v1.2.4 round-108 (R-05): cross-module WRITE accessor for _tbRetryCount.
+//   game-logic.js:3736/3766/3770 wrote this name bare. Per-file analysis flags a
+//   bare assignment to a name declared in another file as an implicit global
+//   (SonarJS S2703), which is the pattern round-85/93 established the
+//   "single let + accessor" rule to avoid — and which once dragged New Code
+//   Reliability to C and failed the Quality Gate. setTbLoading /
+//   setTbLoadingOwner right above are the same shape; _tbRetryCount was the last
+//   cross-module-write name without one. Reads stay bare (reads are not flagged).
+//   PLACEMENT: after the two adjacent `let` declarations above, never between
+//   them — build-chess.py's MODULE_BLOCK regex depends on the declaration order.
+function setTbRetryCount(v){_tbRetryCount=v;}
 
 // Tablebase result cache (LRU, keyed by FEN, max 50 entries)
 const _tbCache = new Map();

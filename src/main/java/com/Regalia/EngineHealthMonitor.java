@@ -92,21 +92,15 @@ public class EngineHealthMonitor {
      *   clock while lastResponseTime == 0L yields delta = 0, i.e. "skip
      *   judgement until the first onResponseReceived()". The caller-side
      *   alternative (guarding in StockfishNative) is out of scope for this
-     *   wave; hasEverResponded() is provided for that future fix.
+     *   wave.
+     *   v1.2.4 round-108 (C-05): hasEverResponded() was removed — it had no
+     *   caller, and its "provided for that future fix" wording read as if it
+     *   were already wired. The 0L sentinel mapping above is the single source
+     *   of truth for "has not responded yet".
      */
     public long getLastResponseTime() {
         long t = lastResponseTime;
         return (t == 0L) ? SystemClock.elapsedRealtime() : t;
-    }
-
-    /**
-     * v1.2.3 round-44 (C7): @return true once the engine has emitted at least
-     * one response. Provided so a future StockfishNative-side guard can skip
-     * zombie/heartbeat judgement explicitly instead of relying on the
-     * getLastResponseTime() sentinel mapping above.
-     */
-    public boolean hasEverResponded() {
-        return lastResponseTime != 0L;
     }
 
     /** Atomically increment the recovery counter and return the new value. */

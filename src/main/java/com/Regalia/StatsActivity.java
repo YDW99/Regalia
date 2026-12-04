@@ -416,11 +416,18 @@ public class StatsActivity extends Activity {
             //   The generation-tagged ack below supersedes it: the dispatch
             //   wrapper calls it from a JS `finally`, so every branch that
             //   used to rely on this legacy ack is covered. The legacy method
-            //   is kept (stats.html still calls it) but it no longer sets the
-            //   flag the fallback trusts.
+            //   is kept but it no longer sets the flag the fallback trusts.
+            // v1.2.4 round-108 (C-11): stats.html's _ackStatsBack() is now an
+            //   explicit no-op (it no longer calls this method), so this entry
+            //   point has no caller at all. It is kept rather than deleted
+            //   because removing a @JavascriptInterface method changes the
+            //   JS-visible bridge set, and whether verifier/ asserts on that
+            //   set is UNVERIFIED. The log level is dropped from INFO to DEBUG:
+            //   with no caller it was only reachable via the dispatch wrapper's
+            //   generation path, and an INFO line per BACK press is noise.
             @JavascriptInterface
             public void ackStatsBackHandled() {
-                Log.i(TAG, "legacy stats BACK ack ignored — use ackStatsBackHandledForGeneration"); // mobsf-ignore: android_logging
+                Log.d(TAG, "legacy stats BACK ack ignored — use ackStatsBackHandledForGeneration"); // mobsf-ignore: android_logging
             }
 
             /**
@@ -479,8 +486,7 @@ public class StatsActivity extends Activity {
                             if (hm == null) {
                                 hm = new HapticManager(
                                     StatsActivity.this,
-                                    getSharedPreferences("RegaliaEngine", MODE_PRIVATE),
-                                    new android.os.Handler(android.os.Looper.getMainLooper())
+                                    getSharedPreferences("RegaliaEngine", MODE_PRIVATE)
                                 );
                                 _statsHapticManager = hm;
                             }
@@ -1037,8 +1043,11 @@ public class StatsActivity extends Activity {
                             //   into every saved PGN afterwards. The flag now
                             //   travels to the page, which shows the notice.
                         } // mobsf-ignore: android_logging
-                        // Sanitize control characters (keep \n, \t, \r)
-                        content = content.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", "");
+                        // Sanitize control characters (keep \n, \t, \r).
+                        // v1.2.4 round-108 (P-05): 收口到 FileIoHelper —— 原先这里与
+                        //   SafPickerHelper.sanitizePgnContent 各留一份逐字相同的
+                        //   replaceAll，改一处忘另一处会让两条导入路径策略漂移。
+                        content = FileIoHelper.stripPgnControlChars(content);
                         // JSON-encode for safe JS string passing
                         String jsonContent;
                         try {

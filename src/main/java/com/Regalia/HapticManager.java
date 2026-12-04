@@ -28,7 +28,6 @@ package com.Regalia;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
-import android.os.Handler;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -50,13 +49,14 @@ public class HapticManager {
 
     private final Context context;
     private final SharedPreferences prefs;
-    // v1.2.3 round-44 (E8): mainHandler 不再被 performHaptic 使用（振动改为
-    //   当前线程直调）。字段与构造参数保留以维持既有构造签名（StockfishNative
-    //   / StatsActivity 调用方不属本轮修改范围）。
-    @SuppressWarnings("unused")
-    private final Handler mainHandler;
-
-    public HapticManager(Context context, SharedPreferences prefs, Handler mainHandler) {
+    // v1.2.4 round-108 (C-15): the mainHandler field and its constructor
+    //   parameter are removed. round-44 (E8) moved vibration to the calling
+    //   thread, so the field had zero readers — only the assignment. The
+    //   @SuppressWarnings("unused") was itself the marker for "known dead,
+    //   kept only to avoid touching callers". Both callers now pass the
+    //   two-arg form. StockfishNative keeps its OWN mainHandler field (4 other
+    //   call sites: :1856, :3765, :3789, :4466) — only the argument is dropped.
+    public HapticManager(Context context, SharedPreferences prefs) {
         // v1.2.3 round-33 (PR52 v3 #4.2.8): normalize to Application Context
         //   to avoid leaking an Activity reference. StatsActivity passes `this`
         //   (an Activity); retaining it for the manager's lifetime would pin
@@ -69,7 +69,6 @@ public class HapticManager {
         //   the normalization stays as cheap defense-in-depth.)
         this.context = context != null ? context.getApplicationContext() : null;
         this.prefs = prefs;
-        this.mainHandler = mainHandler;
     }
 
     public boolean isHapticEnabled() {
@@ -79,9 +78,11 @@ public class HapticManager {
             //   provider on every call — called on every performHaptic()
             //   invocation (every button press / piece move / slider drag).
             //   At 5-10 haptic events/sec during active use, this was non-
-            //   trivial overhead. The app-side preference is also cached
-            //   (SharedPreferences.getBoolean is fast but still involves a
-            //   synchronized lookup).
+            //   trivial overhead. The app-side preference is read on every
+            //   call (prefs.getBoolean below) — SharedPreferences has an
+            //   in-memory map, but that is platform behaviour, not a cache
+            //   owned by this class. v1.2.4 round-108 (C-15) corrected this
+            //   wording, which previously claimed the preference was cached.
             // v1.2.3 round-31 (PR52 CodeRabbit stability): use
             //   SystemClock.elapsedRealtime() instead of currentTimeMillis().
             //   The wall clock can jump backward (user manually changes date/

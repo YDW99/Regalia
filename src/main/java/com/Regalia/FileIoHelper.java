@@ -132,7 +132,9 @@ public class FileIoHelper {
      *
      * @param path 目标文件路径
      * @param content 文本内容
-     * @return true 表示写入成功（主路径或后备路径）
+     * @return true 表示内容已写入 **path 本身**；false 表示没有（内容可能已落到
+     *         应用私有目录或剪贴板，但不在 path 上）。
+     *         v1.2.4 round-108 (R-14): 后备路径成功不再返回 true —— 见下方说明。
      */
     public boolean writeTextFile(String path, String content) {
         // 主路径：最多 3 次重试
@@ -160,11 +162,35 @@ public class FileIoHelper {
         }
 
         // 后备 1：应用私有导出目录
+        //
+        // v1.2.4 round-108 (R-14): a successful fallback now returns FALSE.
+        //   The old code returned true, and the JS caller (ai-bridge.js
+        //   exportEngineSettings) then toasted "settings exported: " + the path
+        //   it had ASKED for — e.g. /storage/emulated/0/Download/
+        //   Regalia_engine_settings.txt — while the bytes were actually in
+        //   /data/data/com.Regalia/files/export/, a directory the user cannot
+        //   browse. The user went to Downloads, found nothing, and had no way to
+        //   reach the real file.
+        //   A boolean cannot express "written somewhere else", so the honest
+        //   answer is false: the caller falls through to its clipboard branch
+        //   (ai-bridge.js:4610-4612) and the user at least gets the content.
+        //   The full fix — returning the actual path — would require changing
+        //   the @JavascriptInterface signature AND the JS contract, which moves
+        //   this item into the chess.src batch; the boolean contract is kept
+        //   here deliberately.
+        //   Note the first JS call passes getExportPath() (the private dir) as
+        //   `path`, so its primary and fallback paths are the SAME and this
+        //   branch is not reached for it. It is the second call, with
+        //   /storage/emulated/0/Download/... as `path`, that used to hit this
+        //   and mis-report.
         String fallbackPath = new File(context.getFilesDir(), "export")
                 .getAbsolutePath() + "/" + new File(path).getName();
         try {
             if (writeToFileInternal(fallbackPath, content, "fallback (app-specific)")) {
-                return true;
+                Log.w(TAG, "writeTextFile: primary path failed, content written to app-private "
+                        + "fallback instead — reporting failure so the caller can use its own "
+                        + "clipboard fallback rather than announce the wrong path"); // mobsf-ignore: android_logging
+                return false;
             }
         } catch (IOException | SecurityException e) {
             // 已在 writeToFileInternal 内记录；继续走剪贴板后备
@@ -452,7 +478,31 @@ public class FileIoHelper {
             } finally {
                 cursor.close();
             }
+        } catch (SecurityException e) {
+            // v1.2.4 round-108 (F-05): this is the EXPECTED outcome on every
+            //   target platform, and it deserves to say so. The supplement was added
+            //   in round-54 (PR56 CR#12) to surface files that scoped storage hides,
+            //   while a legacy runtime-permission request still existed. round-87
+            //   (T-29) deleted that request path, so the premise is gone but the
+            //   query and its comment stayed:
+            //   - AndroidManifest declares READ_EXTERNAL_STORAGE with
+            //     android:maxSdkVersion="32", and nothing ever requests it at
+            //     runtime, so API 29-32 never grant it and API 33+ do not even
+            //     declare it.
+            //   - src/main/assets greps zero hits for requestStoragePermission.
+            //   The branch therefore always throws and always contributed nothing —
+            //   listFiles() on API 30+ returns only what the File API can see, and
+            //   the file browser looks empty in public directories. That is the
+            //   real behaviour; SAF is the supported route (round-87's conclusion,
+            //   which must not be undone by re-introducing a permission request).
+            //   Logged at INFO with the reason spelled out so the next reader does
+            //   not mistake it for a transient failure.
+            Log.i(TAG, "MediaStore supplement unavailable for " + dirPath
+                    + " — no READ_EXTERNAL_STORAGE grant by design (manifest maxSdkVersion=32, "
+                    + "runtime request removed in round-87 T-29). File API results only; "
+                    + "public directories must be reached through SAF."); // mobsf-ignore: android_logging
         } catch (Throwable e) {
+            // Anything else is genuinely unexpected — keep the warning + stack.
             Log.w(TAG, "MediaStore query failed for: " + dirPath, e); // mobsf-ignore: android_logging
         }
     }
@@ -660,5 +710,34 @@ public class FileIoHelper {
             if (truncatedOut != null && truncatedOut.length > 0) truncatedOut[0] = truncated;
             return sb.toString();
         }
+    }
+
+    // v1.2.4 round-108 (P-05): PGN 控制字符净化收口到此处。
+    //   round-62 把三份重复的「分块有界读循环」合并进了 readCappedText，却漏掉了
+    //   紧随其后的净化步骤 —— SafPickerHelper.sanitizePgnContent 与
+    //   StatsActivity 各留了一份逐字相同的 replaceAll。改一处忘另一处会让两条
+    //   导入路径的控制字符策略漂移（同 round-87 T-10 修过的「上限两处不一致」）。
+    //   性能上：String.replaceAll 每次调用都重新编译 Pattern，并为最多 10 MB
+    //   （PGN_MAX_CHARS = 10,000,000）的输入再分配一个 10 MB 字符串；两次替换
+    //   意味着一次导入最多产生 4 份 10 MB 级 String，在 2 GB 内存的低端机上是
+    //   明确的 OOM 风险区。下面改为单遍扫描：无控制字符时直接返回原串（零拷贝）。
+    //   语义与原正则逐字符等价：丢弃 0x00-0x08 / 0x0B / 0x0C / 0x0F-0x1F，
+    //   保留 \t (0x09) / \n (0x0A) / \r (0x0D)。
+    public static String stripPgnControlChars(String content) {
+        if (content == null || content.isEmpty()) return content;
+        StringBuilder out = null;
+        for (int i = 0; i < content.length(); i++) {
+            char c = content.charAt(i);
+            boolean drop = (c < 0x09) || (c == 0x0B) || (c == 0x0C) || (c > 0x0E && c < 0x20);
+            if (drop) {
+                if (out == null) {
+                    out = new StringBuilder(content.length());
+                    out.append(content, 0, i);
+                }
+            } else if (out != null) {
+                out.append(c);
+            }
+        }
+        return out == null ? content : out.toString();
     }
 }

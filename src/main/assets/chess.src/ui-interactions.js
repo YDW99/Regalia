@@ -281,6 +281,24 @@ const pr=piece.color==='white'?0:7;
 if(to.row===pr){pendingPromotion={from,to,piece};render();return}
 }
 if(!piece)return;
+// v1.2.4 round-108 (B-01): game-over guard at the single move funnel.
+//   The two checks below (turn ownership, legal-move membership) do NOT catch
+//   this: a finished game does not change gameState.currentTurn and does not
+//   make moves illegal, so both still pass. Three reachable paths got here with
+//   gameOver already set:
+//   1. The promotion selector outlives a draw claim — halfMoveClock=100, pick a
+//      pawn, click the 8th rank, then accept the draw: pendingPromotion stays
+//      true and .prom-dov (z-index 110) sits ABOVE .gover (20), so the buttons
+//      stay clickable and doPromotion() calls executeMove directly.
+//   2. The promotion selector outlives a clock timeout.
+//   3. A LATE bestmove callback (round-84 BUG-01 documented exactly this window)
+//      whose move is legal and matches the side to move reaches the promotion
+//      branch INSIDE executeMove, which SETS pendingPromotion itself — so this
+//      path opens the selector with no user action at all.
+//   Each one appended a move after the game ended, corrupting moveRecords and
+//   the exported PGN while gameOver still read "draw"/"timeout".
+//   Reproduced on the real bundle in headless Chromium for paths 1 and 2.
+if(gameOver){console.warn('[executeMove] rejected: the game is already over');return;}
 // Defense-in-depth: only pawns can be promoted — discard spurious promotion
 // from any source (e.g., corrupted UCI parsing, tablebase, etc.)
 if(promotion&&piece.type!=='pawn')promotion=null;
@@ -578,49 +596,18 @@ if(gameState.currentTurn===playerColor)break;
 // re-requested, annotations re-computed).
 if(typeof _invalidateCachesForUndoneMoves==='function'){
   _invalidateCachesForUndoneMoves(moveRecords.length);
-}else{
-  // Inline fallback (in case the function isn't defined yet — defensive).
-  // v1.2.4 round-100 (T-39): this copy had DRIFTED from the authoritative
-  //   implementation (ui.js _invalidateCachesForUndoneMoves): it did not
-  //   skip the '_initial' sentinel of _visualAnnotationsCache (the
-  //   sentinel describes the STARTING position, which does not change on
-  //   undo — the authoritative version always keeps it) and it did not
-  //   recompute reviewCritical (the critical-move markers of the undone
-  //   moves stayed in the list, so review mode showed misaligned
-  //   markers). The fallback now performs EXACTLY the same four steps as
-  //   the authoritative implementation, so the two can no longer diverge.
-  try{
-    if(_reviewEvalCache !== undefined&&_reviewEvalCache){
-      const _keysToDelete=[];
-      if(typeof _reviewEvalCache.keys==='function'){
-        for(const k of _reviewEvalCache.keys()){
-          if(typeof k==='number'&&k>moveRecords.length)_keysToDelete.push(k);
-        }
-      }
-      for(const k of _keysToDelete)_reviewEvalCache.delete(k);
-    }
-  }catch(e){console.warn('undoMove: eval cache invalidation failed',e);}
-  try{
-    if(typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache){
-      const _vaKeysToDelete=[];
-      for(const k of _visualAnnotationsCache.keys()){
-        if(k==='_initial')continue;   // the starting position never changes
-        if(typeof k==='number'&&k>=moveRecords.length)_vaKeysToDelete.push(k);
-      }
-      for(const k of _vaKeysToDelete)_visualAnnotationsCache.delete(k);
-    }
-  }catch(e){console.warn('undoMove: visual annotation cache invalidation failed',e);}
-  try{
-    if(typeof _cachedOriginalPGN!=='undefined')_cachedOriginalPGN=null;
-  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  // v1.2.4 round-100 (T-39): the missing fourth step — recompute the
-  //   critical-move markers from the shortened moveRecords.
-  try{
-    if(typeof _findCriticalMoves==='function'){
-      setReviewCritical(_findCriticalMoves());
-    }
-  }catch(e){console.warn('undoMove: reviewCritical recompute failed',e);}
 }
+// v1.2.4 round-108 (C-01): the 43-line "Inline fallback" else-branch that used
+//   to sit here is REMOVED. _invalidateCachesForUndoneMoves is a function
+//   DECLARATION in ui.js, and build-chess.py concatenates every module into one
+//   <script>, so declarations hoist across the whole bundle — the
+//   typeof guard was always 'function' and the else branch was 100% unreachable
+//   in the shipped bundle. round-100 (T-39) had already recorded that this copy
+//   had DRIFTED from the authoritative implementation (it missed the
+//   '_initial' sentinel and the reviewCritical recompute) and was hand-fixed
+//   back into agreement — i.e. the same logic was maintained twice, which is the
+//   drift mechanism itself. A bundle-level load failure would mean no script runs
+//   at all, so there is nothing to defend against here.
 // After undo, select the piece at the player's original (from) position.
 // This is the position the piece was at BEFORE the player moved it, so the user
 // can see its legal moves and potentially make a different move.

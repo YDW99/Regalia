@@ -93,7 +93,10 @@ public class ChessWebViewClient extends WebViewClient {
                 //   user feedback. The lifecycle check routes such cases to
                 //   the Application Context fallback path (which works because
                 //   FLAG_ACTIVITY_NEW_TASK was set above).
-                if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                // v1.2.4 round-108 (R-13): isActivityDestroyed() instead of the
+                //   framework's isDestroyed() — see MainActivity for why the
+                //   framework method is too permissive during onDestroy().
+                if (activity != null && !activity.isFinishing() && !MainActivity.isActivityDestroyed(activity)) {
                     activity.startActivity(intent);
                 } else {
                     // v1.2.3 round-13 (P2): Activity was destroyed — fall back
@@ -167,7 +170,13 @@ public class ChessWebViewClient extends WebViewClient {
             //   would then arm an engine that nothing owns any more -- a
             //   foreground service with no consumer, i.e. exactly the leak
             //   the fallback path had to clean up by hand.
-            if (activity.isFinishing() || activity.isDestroyed()) {
+            // v1.2.4 round-108 (R-13): isActivityDestroyed() — the union of
+            //   MainActivity's own flag (set at the START of onDestroy) and the
+            //   framework's isDestroyed() (set after onDestroy returns). The
+            //   framework method alone returned false in exactly the window this
+            //   guard exists for, letting initEngineAfterPermissions() arm an
+            //   engine while onDestroy was shutting one down.
+            if (activity.isFinishing() || MainActivity.isActivityDestroyed(activity)) {
                 Log.d(TAG, "onPageFinished: Activity is finishing/destroyed — skipping engine init"); // mobsf-ignore: android_logging
                 return;
             }

@@ -4022,3 +4022,15 @@ certificate `45bc6d36…`, v1+v2+v3 signatures, three native libs, eight permiss
 `minSdk 23` / `targetSdk 35` / `compileSdk 35`, arm64-v8a only, not debuggable)
 passes the six-fold check. No physical 16 KB-page device was available, so this
 remains a **static** compatibility statement.
+
+### round-108 (2026-12-04) — bundle advanced, APK rebuild deferred
+
+`chess.html` was rebuilt by the round-108a+b+c batch: **27292 LF / 1682884 B /
+SHA-256 `bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518`**, and the v11/v13
+`BUNDLE_SHA256` advanced with it (previous round-106 pin `511b8430…` / 1671018 B / 27131 LF is
+retained in `source_archive.py` as history).
+
+**The APK has NOT been rebuilt yet** — the rebuild is deferred until all three batches are complete.
+The `bundle_bytes` / `bundle_sha256` rows in the table above are therefore still the **round-106 APK
+measurements** and must not be read as round-108 values. When the APK is rebuilt it must be built
+**after** this pin advance, and its embedded `assets/chess.html` must hash to `bdab55e4…`.

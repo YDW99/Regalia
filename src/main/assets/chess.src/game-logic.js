@@ -2069,27 +2069,46 @@ return mv}
  * @returns {Array} Array of legal move target positions [{row, col, promotion?}]
  */
 function legalMoves(s,pos){
+  // v1.2.4 round-108 (7.2): this function used to return TWO different shapes
+  //   depending on whether pos was null — full move objects ({from,to,piece,
+  //   promotion}) for null, target squares ({row,col,promotion}) otherwise. All
+  //   14 call sites were correct, but nothing stopped the next one from calling
+  //   legalMoves(state,null) and reading .row/.col: mv.row is undefined,
+  //   m.row*8+m.col is NaN, and NaN goes into legalSet without any error. That is
+  //   a silent wrong answer, which is why the shapes are split now.
+  //   pos is REQUIRED; pass a null by mistake and you get a loud error instead of
+  //   a silently different return type. Use allLegalMoves(s) for the full list.
   if(pos===null||pos===undefined){
-    const all=[];
-    for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-      const p=s.board[r][c];
-      if(p?.color===s.currentTurn){
-        const pm=pseudoMoves(s,{row:r,col:c});
-        for(const m of pm){
-          const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};
-          const undo=makeMvInPlace(s,mv);
-          if(!undo)continue;
-          // v1.2.3 round-36 (dedup): use _kingPosAfterMove (shared with hasLegalMoves/moveAlg).
-          const kPos=_kingPosAfterMove(s, p, m);
-          const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;
-          unmakeMv(s,undo);
-          if(isLegal)all.push(mv);
-        }
-      }
-    }
-    return all;
+    throw new Error('legalMoves(s,pos): pos is required — call allLegalMoves(s) for every legal move in the position');
   }
   const pm=pseudoMoves(s,pos),p=s.board[pos.row][pos.col];if(!p){return[];}const legal=[];for(const m of pm){const mv={from:{row:pos.row,col:pos.col},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo);if(isLegal)legal.push(m)}return legal}
+
+/**
+ * v1.2.4 round-108 (7.2): every legal move in the position, as full move objects.
+ * Split out of legalMoves() so that function has exactly one return shape.
+ * @param {Object} s - Game state
+ * @returns {Array} Array of {from:{row,col}, to:{row,col}, piece, promotion}
+ */
+function allLegalMoves(s){
+  const all=[];
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=s.board[r][c];
+    if(p?.color===s.currentTurn){
+      const pm=pseudoMoves(s,{row:r,col:c});
+      for(const m of pm){
+        const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};
+        const undo=makeMvInPlace(s,mv);
+        if(!undo)continue;
+        // v1.2.3 round-36 (dedup): use _kingPosAfterMove (shared with hasLegalMoves/moveAlg).
+        const kPos=_kingPosAfterMove(s, p, m);
+        const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;
+        unmakeMv(s,undo);
+        if(isLegal)all.push(mv);
+      }
+    }
+  }
+  return all;
+}
 // Fast game-over check: returns true as soon as ONE legal move is found
 // v1.2.3 round-36 (dedup): uses _kingPosAfterMove (shared with legalMoves/moveAlg).
 function hasLegalMoves(s){for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=s.board[r][c];if(p?.color===s.currentTurn){const pm=pseudoMoves(s,{row:r,col:c});for(const m of pm){const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const legal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo);if(legal)return true}}}}return false}
@@ -3733,7 +3752,7 @@ if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);
 //   still lower the shared flag it owns, or setTbLoading stays true and the
 //   UI is stuck on the tablebase spinner with no probe left to clear it.
 if(!_tbProbeStillCurrent(_tbRequestId))return;
-_tbRetryCount=0;
+setTbRetryCount(0);
 if(tbData){
 const tbMove=bestMoveFromTablebase(tbData);
 if(tbMove){
@@ -3763,11 +3782,11 @@ if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);
 //   belong to a probe that may already be void.
 //   Also AFTER the loading-flag release, for the same reason as the .then arm.
 if(!_tbProbeStillCurrent(_tbRequestId))return;
-_tbRetryCount++;
+setTbRetryCount(_tbRetryCount+1);   // round-108 (R-05): read stays bare, write goes through the accessor
 if(_tbRetryCount<=2){
 isAIThinking=false;_aiBarInfo='';doAIMove();
 }else{
-_tbRetryCount=0;
+setTbRetryCount(0);
 _requestStockfishMove();
 }
 });
@@ -3814,7 +3833,7 @@ function queryECO(s, openingId) {
   if (!hist.length) return null;
   const ck = hist.length + ':' + hist.map(h => '' + h.from.row + h.from.col + h.to.row + h.to.col).join(',');
   if (ck === _ecoCacheKey) return _ecoCacheResult;
-  _ecoCacheKey = ck;
+  setEcoCacheKey(ck);
   // Use hash index to narrow search by first move
   let searchSet = ECO_OPENINGS;
   if (hist.length >= 1 && ecoHashMap) {
@@ -3834,15 +3853,13 @@ function queryECO(s, openingId) {
     }
     if (match && mv.length / 4 > maxLen) { maxLen = mv.length / 4; bestMatch = o; }
   }
-  _ecoCacheResult = bestMatch;
+  setEcoCacheResult(bestMatch);
   return bestMatch;
 }
 
 function buildEcoHashMap() {
     _ensureEcoParsed();
-    ecoHashMap = new Map();
-    ecoHashMap2 = new Map();
-    ecoHashMap3 = new Map();
+    setEcoHashMaps(new Map(),new Map(),new Map());
     for (const o of ECO_OPENINGS) {
         const mv = o.moves;
         // Level 1: index by first move (4 values)
@@ -4161,4 +4178,4 @@ function _prependBlackToMovePlaceholder(){
 //   exported there). Exporting symbols not declared in this module is a
 //   link-time SyntaxError in source-module mode; bundled mode strips this
 //   line so production was unaffected, but the list was misleading.
-export {PV,OPP_COLOR,SQ_LIGHT,SQ_DARK,SQ_SEL,LBL_LIGHT,LBL_DARK,LBL_STROKE_LIGHT,LBL_STROKE_DARK,SYM,PN,PN_EN,_KING_PIECE_STYLE,pieceName,_principlesHTML,KNIGHT_OFFSETS,DIR_ROOK,DIR_BISHOP,DIR_QUEEN,ELO_MATCH,getAI_LEVELS,CELL,REVIEW_CELL,zobrist,initBoard,attacked,initState,validateSetupPosition,cloneB,cloneS,sqAttackedFast,inCheck,pseudoMoves,legalMoves,hasLegalMoves,moveAlg,getCtrlMap,makeMv,makeMvInPlace,unmakeMv,gameStatus,isDeadPosition,winnerLacksMatingMaterial,posAlg,algPos,inB,pieceZobristIdx,computeHash,syncHash,_refreshStateAfterSetup,_recalcCellSize,getEffectiveAILevel,posEmoji,T,toggleLang,_lang,_i18n,_prependBlackToMovePlaceholder,_reattachActiveAnimations,_activeAnimEls,computeVisibleCastleMarks,computeVisibleEpMark};
+export {PV,OPP_COLOR,SQ_LIGHT,SQ_DARK,SQ_SEL,LBL_LIGHT,LBL_DARK,LBL_STROKE_LIGHT,LBL_STROKE_DARK,SYM,PN,PN_EN,_KING_PIECE_STYLE,pieceName,_principlesHTML,KNIGHT_OFFSETS,DIR_ROOK,DIR_BISHOP,DIR_QUEEN,ELO_MATCH,getAI_LEVELS,CELL,REVIEW_CELL,zobrist,initBoard,attacked,initState,validateSetupPosition,cloneB,cloneS,sqAttackedFast,inCheck,pseudoMoves,legalMoves,allLegalMoves,hasLegalMoves,moveAlg,getCtrlMap,makeMv,makeMvInPlace,unmakeMv,gameStatus,isDeadPosition,winnerLacksMatingMaterial,posAlg,algPos,inB,pieceZobristIdx,computeHash,syncHash,_refreshStateAfterSetup,_recalcCellSize,getEffectiveAILevel,posEmoji,T,toggleLang,_lang,_i18n,_prependBlackToMovePlaceholder,_reattachActiveAnimations,_activeAnimEls,computeVisibleCastleMarks,computeVisibleEpMark};

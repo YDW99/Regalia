@@ -1558,6 +1558,26 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
   const result=_deriveGameResult();
   const strInfo=_buildStrInfo(result);
   const strLines=sevenTagRoster(strInfo).split('\n');
+  // v1.2.4 round-108 (F-01): [ECO] / [Opening] tags for the exported PGN.
+  //   buildSupplementaryTagsObject has supported ctx.eco / ctx.opening since
+  //   v1.0.4 (pgn-standard.js:636-637), but no call site ever passed them — so
+  //   an exported PGN could never be auto-classified by Lichess / Chessbase even
+  //   though the side panel already shows the opening (ui.js:3535 renders
+  //   queryECO(gameState) as the "📖 ECO 开局识别" card). Same data, never wired.
+  //   The gate is the SAME one ui.js uses, and it matters: queryECO matches by
+  //   move coordinates and has no _isReachableFromStandardStart check (unlike
+  //   queryECOBookMove, round-100 T-26), so without _ecoEnabled + the Chess960
+  //   exclusion a FEN-imported or Chess960 game would get a standard opening
+  //   name attached. _ecoEnabled is false after FEN import (tablebase.js:117) and
+  //   after PGN import (tablebase.js:1580); read through getEcoEnabled() so this
+  //   cross-module read goes through the accessor.
+  let _ecoTag=null;
+  try{
+    if(typeof getEcoEnabled==='function'&&getEcoEnabled()&&!(gameVariant!==undefined&&gameVariant==='chess960')){
+      const eco=queryECO(gameState);
+      if(eco&&eco.id){_ecoTag={eco:eco.id,opening:eco.name};}
+    }
+  }catch(e){/* ECO 标签是可选的 —— 识别失败不应让整份导出失败 */}
   // v1.0.4: Build supplementary tags
   const supObj=buildSupplementaryTagsObject({
     variant:(gameVariant !== undefined)?gameVariant:null,
@@ -1570,7 +1590,11 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
     // v1.2.3 round-18 (bug fix): PlyCount must count actual half-moves.
     //   For black-to-move starts moveRecords[0] is an intentional null
     //   placeholder, so raw .length overcounts by one.
-    plyCount:moveRecords.reduce(function(n,m){return n+(m?1:0);},0)
+    plyCount:moveRecords.reduce(function(n,m){return n+(m?1:0);},0),
+    // round-108 (F-01): null is skipped by supplementaryTags (falsy check), so a
+    //   game with no recognised opening simply gets no [ECO]/[Opening] tag.
+    eco:_ecoTag?_ecoTag.eco:null,
+    opening:_ecoTag?_ecoTag.opening:null
   });
   // v1.2.0 Phase 76+: Shredder FEN conversion logic extracted
   _applyShredderFENIfNeeded(supObj);
@@ -1658,16 +1682,24 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
       const emtTag=typeof formatEmtTag==='function'?formatEmtTag(Number.parseFloat(mr.time)):null;
       if(emtTag)commentParts.push(emtTag);
     }
-    // [%clk] for timed games — we need the post-move remaining time.
-    // For the export to be accurate, we'd need to track the clock history per
-    // move. Since gameClocks only has the CURRENT remaining, we approximate by
-    // walking forward from the initial clock. To keep this simple and avoid
-    // drift, we emit the CURRENT remaining as the [%clk] for the LAST move only,
-    // and for earlier moves we omit [%clk] (the user can re-import the PGN and
-    // the [%emt] tags from moveRecords[i].time will still be available).
-    // For now: if this is the last move AND the game is timed, emit [%clk].
-    if(gameClocks&&i===moveRecords.length-1){
-      const clkSec=color==='white'?_clkWhite:_clkBlack;
+    // [%clk] for timed games — the post-move REMAINING time of each move.
+    // v1.2.4 round-108 (F-02): the old code emitted [%clk] for the LAST move
+    //   only, because gameClocks holds just the CURRENT remaining and the
+    //   per-move history was never recorded. The comment claimed the [%emt] tags
+    //   from moveRecords[i].time would still cover earlier moves, but that is only
+    //   true for UNTIMED games — the [%emt] branch above is gated on !gameClocks,
+    //   so a timed game exported with exactly one [%clk] and nothing else. Every
+    //   importer shows "unknown" for the rest, and the user loses the clock
+    //   history they could see in the app.
+    //   recordMoveEnd() now snapshots clock.remainingSec onto moveRecords[i]
+    //   .clockSec at the moment the move completes, so every move carries its own
+    //   post-move remaining. Records written before this round (imported PGNs,
+    //   restored games) have no clockSec — those fall back to the previous
+    //   behaviour for the final move only, so old data still exports.
+    if(gameClocks){
+      const clkSec=(typeof mr.clockSec==='number')
+        ?mr.clockSec
+        :((i===moveRecords.length-1)?(color==='white'?_clkWhite:_clkBlack):null);
       if(clkSec!=null&&typeof formatClkTag==='function'){
         const clkTag=formatClkTag(clkSec);
         if(clkTag)commentParts.push(clkTag);
@@ -3366,7 +3398,15 @@ function onBestMove(uciMove){
 
   // v1.2.1: uciMove / coords / piece 已在函数入口验证（line 2242-2257），
   //   此处保留 coords 解析以提取 from/to/promotion 字段供 executeMove 使用。
-  const coords=uciToCoords(uciMove);
+  // v1.2.4 round-108 (7.1): that second parse is GONE — _bmCoords was computed
+  //   at the top of this same function and nothing between the two call sites
+  //   mutates gameState (only logging, the _aiSafetyTimerId cleanup, ponder-state
+  //   cleanup and a getLastPonderMove() JNI read), so the two results were always
+  //   identical. uciToCoords reads gameState.board to rewrite Chess960
+  //   "king-takes-own-rook" castling, so this was a real second computation, not
+  //   just a re-parse. Re-adding any move-applying statement between the two
+  //   sites would require re-evaluating this.
+  const coords=_bmCoords;
   const from=coords.from, to=coords.to;
   // v1.2.3 round-18 (bug fix): discard the bestmove if the game has already
   //   ended (timeout forfeit / resignation) while the engine was thinking.
@@ -4623,8 +4663,13 @@ function onSettingsExported(success,fileName){
 }
 // v1.2.3 round-49 (BUG-19): SAF IMPORT-cancel callback — called from Java
 //   (MainActivity.onActivityResult) when the user cancels the settings/PGN
-//   import picker. Symmetric counterpart to the export-cancel notification
-//   (onExportCancelled, fired by SafPickerHelper.cancelPendingExport).
+//   import picker. It USED to have an export-side counterpart comment claiming
+//   "onExportCancelled, fired by SafPickerHelper.cancelPendingExport" — but no
+//   onExportCancelled function exists anywhere in the bundle (the only other hit
+//   was that comment), so SafPickerHelper's receipt was a permanent no-op behind
+//   its typeof guard. v1.2.4 round-108 (C-14) removed the Java-side receipt and
+//   corrected this comment: there is no export-cancel notification any more, and
+//   the symmetry is only in the import direction. See SafPickerHelper.
 //   GLOBAL-SCOPE RULE: name must stay globally unique in the inlined bundle
 //   (grep-verified unique at introduction). Log-only by design: neither
 //   import chain sets a pending/"importing" flag before opening the picker
@@ -5402,7 +5447,19 @@ function _updateMultiPVDisplay(){
     let pvPreview='';
     if(hasPV){
       try{
-        const _conv=_convertPVtoSAN(pv.pv,gameState);
+        // v1.2.4 round-108 (P-01): prefix-cached conversion. _convertPVtoSAN
+        //   runs makeMv per PV ply, and each makeMv cloneS()s the whole state
+        //   including a posCount Map copy — so displaying the FIRST FOUR SAN
+        //   moves was paying for the entire 10+ ply PV. _convertPVtoSANCached
+        //   (defined for exactly this, with a comment noting "8 MultiPV lines of
+        //   10+ moves each = 80+ redundant state clones") was already used by
+        //   _processDeferredVariations but never wired into this display path;
+        //   the sig-string cache above only avoids recomputing when nothing
+        //   changed, which never holds while the engine is deepening.
+        //   Safe by construction: the cache key starts with the start-position
+        //   hash, so a miss after executeMove advances the position falls back to
+        //   the uncached result rather than returning a wrong one.
+        const _conv=_convertPVtoSANCached(pv.pv,gameState,gameState.hash||0);
         pvPreview=_conv.sanMoves.split(/\s+/).slice(0,4).join(' ');
       }catch(e){
         pvPreview=pv.pv.split(/\s+/).slice(0,4).join(' ');

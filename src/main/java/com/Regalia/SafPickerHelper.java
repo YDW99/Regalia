@@ -137,16 +137,20 @@ public class SafPickerHelper {
     private final java.util.Map<Integer,PendingExport> _pendingExportByCode =
             new java.util.concurrent.ConcurrentHashMap<>();
 
-    private volatile String _pendingExportContent = null;
-    /** 挂起的导出类型 — "settings" 或 "pgn" */
-    private volatile String _pendingExportType = "settings";
-    /** v1.2.4 round-104 (T-09): WHICH request code currently owns the legacy
-     *  single slot. Replaces the old content-IDENTITY comparison, which SonarCloud
-     *  reports as java:S4973 (BUG) and which is the ONLY reason the Quality Gate
-     *  is ERROR (new_reliability_rating=3).
-     *  SAF request codes are 1001..1004, so -1 is a safe "no owner" sentinel. */
-    private static final int NO_PENDING_EXPORT_CODE = -1;
-    private volatile int _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
+    // v1.2.4 round-108 (C-13): the legacy single slot is GONE.
+    //   _pendingExportContent / _pendingExportType / _pendingExportContentCode
+    //   (and the NO_PENDING_EXPORT_CODE sentinel) are removed, together with the
+    //   seven places that had to keep them in lockstep with the per-request-code
+    //   map. round-97 (RED-05) already documented that the slot could never
+    //   rescue a result — it lives on the SafPickerHelper INSTANCE, so an
+    //   Activity recreate that empties the map also creates a fresh instance
+    //   with a null slot — and handleExportResult(Intent, int) requires a
+    //   request code, so there is no request-code-less caller for it to serve.
+    //   It was pure dead state that still had to be maintained in 7 places, and
+    //   round-104 (T-09) had to add an owner field to make cancelling it
+    //   S4973-clean. Deleting it removes both the maintenance burden and the
+    //   java:S4973 surface that made this file the Quality Gate's only red item.
+    //   _pendingExportByCode is now the single source of truth.
 
     /** 回调接口 — 由 StockfishNative 实现 */
     public interface Callbacks {
@@ -212,10 +216,6 @@ public class SafPickerHelper {
             showExportAlreadyInProgressToast();
             return;
         }
-        _pendingExportContent = content;
-        _pendingExportType = exportType;
-        // v1.2.4 round-104 (T-09): the legacy slot is now owned by this code.
-        _pendingExportContentCode = requestCode;
         // v1.2.4 round-87 (T-20): bind the pending content to this request
         //   code so a second export cannot take the first one's slot.
         _pendingExportByCode.put(requestCode, new PendingExport(content, exportType));
@@ -226,11 +226,7 @@ public class SafPickerHelper {
             //   leaving _pendingExport* set would keep the state machine in
             //   "picker in flight" with a possibly large PGN string pinned in
             //   memory — and it diverged from the catch-path cleanup below.
-            //   Mirror the catch path exactly (type resets to the default
-            //   sentinel "settings").
-            _pendingExportContent = null;
-            _pendingExportType = "settings";
-            _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
+            //   Mirror the catch path exactly.
             _pendingExportByCode.remove(requestCode);
             callbacks.postJsCallback("if(typeof showToast==='function')showToast('Activity unavailable')");
             return;
@@ -258,9 +254,6 @@ public class SafPickerHelper {
                         Log.i(TAG, "SAF export file picker opened: " + exportTypeForLog); // mobsf-ignore: android_logging
                     } catch (Throwable t) {
                         Log.e(TAG, "SAF export picker failed on UI thread", t); // mobsf-ignore: android_logging
-                        _pendingExportContent = null;
-                        _pendingExportType = "settings";
-                        _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
                         _pendingExportByCode.remove(requestCodeToUse);
                         showFilePickerUnavailableToast();
                     }
@@ -272,9 +265,6 @@ public class SafPickerHelper {
             //   without the explicit return.
         } catch (Throwable e) {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
-            _pendingExportContent = null;
-            _pendingExportType = "settings";
-            _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
             _pendingExportByCode.remove(requestCode);
             showFilePickerUnavailableToast();
         }
@@ -311,27 +301,16 @@ public class SafPickerHelper {
     public boolean cancelPendingExport(int requestCode) {
         PendingExport dropped = _pendingExportByCode.remove(requestCode);
         if (dropped == null) {
-            // Nothing was pending for this request code — do not touch the
-            // legacy slot and do not emit a cancel receipt (no export of
-            //   this kind was in flight).
+            // Nothing was pending for this request code — do not emit a cancel
+            //   receipt (no export of this kind was in flight).
             return false;
         }
-        // The legacy single slot mirrors the MOST RECENT export and may
-        //   belong to a different request code. Clear it only when THIS
-        //   request code still owns it.
-        // v1.2.4 round-104 (T-09): compared the OWNER code, not the content
-        //   identity comparison (which SonarCloud reports as java:S4973 BUG,
-
-        //   the sole reason the Quality Gate was ERROR) was also subtly wrong:
-        //   two launches that happened to share one String instance made
-        //   cancelling the OLDER export clear the NEWER one's slot.
-        //   An int == int comparison does not trigger S4973.
-        if (_pendingExportContentCode == requestCode) {
-            _pendingExportContent = null;
-            _pendingExportType = "settings";
-            _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
-        }
-        notifyExportCancelled();
+        // round-108 (C-13): the legacy-slot owner check that used to sit here is
+        //   gone with the slot. The map remove above is the whole operation, and
+        //   it is already scoped to this request code — an export of a different
+        //   kind keeps its record.
+        // round-108 (C-14): the JS cancel receipt is gone — see above. The boolean
+        //   return value is the contract callers use.
         return true;
     }
 
@@ -346,24 +325,43 @@ public class SafPickerHelper {
      *   content of an export of a DIFFERENT kind that is still in flight.
      */
     public void cancelPendingExport() {
-        _pendingExportContent = null;
-        _pendingExportType = "settings";
-        _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
         // v1.2.4 round-87 (T-20): a cancel is global — every pending export
-        //   slot is dropped, not just the legacy one.
+        //   record is dropped.
         _pendingExportByCode.clear();
-        notifyExportCancelled();
     }
 
-    /** v1.2.4 round-100 (T-51): the JS cancel receipt, extracted so the
-     *  scoped and the global cancel paths emit exactly the same receipt. */
-    private void notifyExportCancelled() {
-        try {
-            callbacks.postJsCallback("if(typeof onExportCancelled==='function')onExportCancelled();");
-        } catch (Exception ignored) {
-            // 通知 JS 失败不阻塞流程
-        }
+    /**
+     * v1.2.4 round-108 (B-09): drop this request code's pending export record
+     * WITHOUT emitting a cancel receipt.
+     *
+     * cancelPendingExport(int) is the right call when the user dismissed the
+     * picker — it must tell JS the export was cancelled. But MainActivity's two
+     * early returns in onActivityResult (engine gone; RESULT_OK with null data)
+     * already post their own error to JS (onFilePickerError), so a cancel receipt
+     * on top would double-report. They still have to release the record: the
+     * guard in openCreateDocumentPicker refuses a second export of the same kind
+     * while a record exists, so a leaked record permanently disables that export
+     * until the process restarts — and a PGN record pins up to 10 MB.
+     *
+     * @param requestCode the SAF request code whose record must be dropped.
+     */
+    public void releasePendingExport(int requestCode) {
+        _pendingExportByCode.remove(requestCode);
     }
+
+    // v1.2.4 round-108 (C-14): notifyExportCancelled() removed.
+    //   It posted "if(typeof onExportCancelled==='function')onExportCancelled()"
+    //   and onExportCancelled does not exist anywhere in the bundle — grep over
+    //   src/main/assets hits exactly one line, and that line is a COMMENT claiming
+    //   the callback exists (corrected in ai-bridge.js in the same round). So this
+    //   receipt was a permanent no-op behind its typeof guard: it never threw, so
+    //   the failure was completely silent, and the comment in ai-bridge.js gave
+    //   the next reader a false fact to rely on.
+    //   The export flow has no pending UI state to clear on cancel (ai-bridge.js
+    //   exportEngineSettings only calls openExportFilePicker + safeCopyToClipboard),
+    //   so nothing is lost by removing it. A dead hook that reads as a live
+    //   contract is worse than no hook. The IMPORT side keeps its real
+    //   onImportCancelled callback (MainActivity:1643).
 
     /** 处理 SAF 导出结果 — 写入内容到用户选择的 URI */
     public void handleExportResult(Intent data, int requestCode) {
@@ -374,19 +372,23 @@ public class SafPickerHelper {
         //   instance with a null single slot — it can never rescue the result.
         //   Kept only for the request-code-less callers; the missing-pending
         //   path now emits an explicit failure receipt instead of relying on it.
+        // v1.2.4 round-108 (B-09/C-13): this still REMOVES the record — the
+        //   normal path consumes it exactly once. What changed is that the two
+        //   early returns in MainActivity.onActivityResult (stockfishEngine ==
+        //   null, and RESULT_OK with data == null) now release the record
+        //   themselves via releasePendingExport(requestCode), so no path can
+        //   leave it behind. Previously those returns only posted a JS error and
+        //   the record stayed forever: the guard at openCreateDocumentPicker
+        //   then refused EVERY later export of that kind with
+        //   "export_already_in_progress" until the process restarted, and a PGN
+        //   record pins up to 10 MB (FileIoHelper.PGN_MAX_CHARS) in memory.
+        //   The legacy-slot fallback is gone with the slot (C-13): a missing
+        //   record now yields content == null and falls into the failure
+        //   receipt below, whose channel is decided by requestCode — the
+        //   authoritative source per round-98 C-05.
         PendingExport pending = _pendingExportByCode.remove(requestCode);
-        String content;
-        String exportType;
-        if (pending != null) {
-            content = pending.content;
-            exportType = pending.type;   // never null — same record as content
-        } else {
-            content = _pendingExportContent;
-            exportType = _pendingExportType;
-        }
-        _pendingExportContent = null;
-        _pendingExportType = "settings"; // 重置为默认
-        _pendingExportContentCode = NO_PENDING_EXPORT_CODE;
+        String content = (pending != null) ? pending.content : null;
+        String exportType = (pending != null) ? pending.type : null;
         if (data == null || data.getData() == null || content == null) {
             // round-97 (BUG-04): DocumentsUI may already have created a 0-byte
             //   document. A silent `return` left the JS "Exporting..." dialog
@@ -674,9 +676,9 @@ public class SafPickerHelper {
         return content;
     }
 
-    /** 过滤控制字符（保留换行、制表符、回车） */
+    /** 过滤控制字符（保留换行、制表符、回车）。round-108 (P-05): 收口到 FileIoHelper。 */
     private String sanitizePgnContent(String content) {
-        return content.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", "");
+        return FileIoHelper.stripPgnControlChars(content);
     }
 
     /** 将 PGN 内容编码为 JSON，安全传递到 JS */

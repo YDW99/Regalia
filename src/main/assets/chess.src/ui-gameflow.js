@@ -465,6 +465,10 @@ function _onGameClockExpired(color){
   // v1.2.3 round-42 (42-1): banner wording finalized in game-logic.js
   //   (key 'pgn_timeout_draw_insufficient') to strict FIDE 6.9 semantics —
   //   no possible legal mating sequence → draw.
+  // v1.2.4 round-108 (B-01): drop the promotion selector on timeout too — it
+  //   otherwise stays clickable above .gover (z-index 110 vs 20) and its buttons
+  //   call doPromotion() -> executeMove() on a finished game.
+  pendingPromotion=null;
   if(_isDrawByInsufficientMaterial){
     if(typeof _timeoutWinnerColor!=='undefined')_timeoutWinnerColor=null;
     _gameOverStatusKey='timeout';
@@ -517,6 +521,20 @@ function recordMoveEnd(color){
   }
   clock.displayRemainingSec=clock.remainingSec;
   clock.lastMoveTimestamp=now;
+  // v1.2.4 round-108 (F-02): snapshot the post-move remaining onto the move
+  //   record, so the PGN export can emit [%clk] for EVERY move instead of only
+  //   the last one. recordMoveEnd() is called by executeMove() right AFTER the
+  //   move is applied, so moveRecords' last entry is the move that just
+  //   completed. The `!_lastRec.clockSec` guard keeps a second call (e.g. a
+  //   re-entrant path) from overwriting the original snapshot.
+  //   gameClocks itself only ever holds the CURRENT remaining, which is why the
+  //   export previously had nothing to work with for earlier moves.
+  try{
+    if(typeof moveRecords!=='undefined'&&moveRecords&&moveRecords.length){
+      const _lastRec=moveRecords[moveRecords.length-1];
+      if(_lastRec&&typeof _lastRec.clockSec!=='number')_lastRec.clockSec=clock.remainingSec;
+    }
+  }catch(e){/* 时钟快照是导出增强，不应让落子失败 */}
   // Reset the OTHER side's timestamp too (it'll start ticking from now)
   const otherColor=color==='white'?'black':'white';
   if(gameClocks[otherColor])gameClocks[otherColor].lastMoveTimestamp=now;

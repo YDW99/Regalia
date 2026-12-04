@@ -184,6 +184,16 @@ function searchEco(query){
 }
 let _ecoCacheKey='';let _ecoCacheResult=null;
 let ecoHashMap=null,ecoHashMap2=null,ecoHashMap3=null;
+// v1.2.4 round-108 (R-05): cross-module WRITE accessors for the ECO cache/index
+//   names. game-logic.js:3817/3837/3843-3845 wrote all five bare. These names ARE
+//   listed in this module's export list, so the author knew they were
+//   cross-module — but only the source-module export was done, never the
+//   bundle-mode write guard. Same S2703 shape as _tbRetryCount; see
+//   tablebase.js setTbRetryCount for the full rationale.
+//   PLACEMENT: after the declarations above, never between them.
+function setEcoCacheKey(v){_ecoCacheKey=v;}
+function setEcoCacheResult(v){_ecoCacheResult=v;}
+function setEcoHashMaps(a,b,c){ecoHashMap=a;ecoHashMap2=b;ecoHashMap3=c;}
 
 
 // ---- Exports ----

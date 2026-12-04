@@ -1134,3 +1134,32 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **顺带关闭一条长期遗留**：`开始游戏 ♟` 按钮上的 `♟` 在 Redmi K Pad 真机上**确实渲染**
   （横竖屏均可见）—— round-103 起的「`♟️` 未做真机核验」自此关闭。
 - **边界**：v11 27/27、v13 38/38 需 CI 实测；本轮未触碰 `verifier/v11|v13/` 门禁程序（只改 pin）。
+
+## round-108（2026-12-04）— round-107 全量走查 58 项发现分三批落地
+
+- **来源**：`Regalia-round107-全量代码走查报告.md`（1,610 行 / 13 章 / 58 项）+ PMD `CloseResource` 1 项。
+  分批依据是**交付通道成本**而非严重度：a 批不触发 bundle 链、b 批碰已闭环并发修复、c 批共用一次 bundle 重建。
+- **a 批 27 项（零 bundle 风险）**：stats.html 9 项（B-06 黑先丢首着 / B-07 导入失效 / B-08+C-10 用时对位 / P-04 缓存 /
+  R-10 BACK 兜底 / R-11 被拒 SAN 提示 / C-11 no-op / 7.7 data-dlg）、Java 10 项（B-02 探测加锁 / R-02 `start()` 清标志 /
+  R-12 `createTempFile` prefix / C-05 三处死代码 / C-06 重复调用 / C-15 / C-16 / P-05 过滤器收口 / `CloseResource`
+  `try-with-resources` / C-11 Java 侧）、cpp 1 项（C-12）、通道 A 8 项（F-03 接线 5 个护栏 / B-05 退役 pin / R-08 递归 /
+  R-09 信任锚记录 / C-07 RANGE REGISTRATION / C-08 版本条款 / C-09 允许集 / P-03 `tar --exclude=.git`）。
+- **b 批 11 项（触碰已闭环并发修复）**：R-01 `_evalOptionLock` I/O 移出锁（`engineStop()` 最坏等待 ~7s → 一次 flag 写；
+  **必须引入 `_evalOptionsApplied`**，否则重现 round-105 T-02 回归 —— 交错模拟器实测方案 A 失真 2 步 / 方案 B 失真 0 步）；
+  B-03 7 个 UCI 选项锁内读+发（锁外发送点 0）；B-09+C-13 SAF 记账归属统一 + 删 legacy 单槽；B-10 单一 flush 路径；
+  R-13 `isDestroyed` 遮蔽消除；R-14 后备成功返 `false`；F-04 deferred 语义；F-05 诊断明确化；P-02 分槽节流；7.5 收口。
+- **c 批 16 项（`chess.src`，共用一次 bundle 重建）**：B-01 `executeMove()` 终局守卫（三处一起改：漏斗守卫 + 终局清
+  `pendingPromotion` + `.prom-dov` z-index 110→320）+ R-04 fallback castle-rook + R-05 跨模块 setter + C-01..C-04 清理 +
+  7.1 / 7.2（`legalMoves`/`allLegalMoves` 拆分，14 调用点 + perft-test 3 处，**perft 23/23 验证棋规未变**）/
+  7.3（**收口已发生的分叉**：整页路径缺 Phase 53 王过滤而悬停路径有）/ 7.4（S4624 七处摊平，输出字节不变）+
+  P-01 / F-01 / F-02 / C-14。
+- **bundle**：`chess.html` 27292 LF / 1682884 B / SHA-256 `bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518`；
+  v11/v13 `BUNDLE_SHA256` 同批前进，旧 pin `511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4` /
+  1671018 B / 27131 LF 保留为历史注释。9 份台账（7 份 `README.license` + `LICENSES/README.md` + `verifier/README.md`）
+  顶部指针与末尾条目同批更新。
+- **验证**：`check(` 计数 v11 **27** / v13 **38**（未新增任何 `check(`）；10 模块 `node --check` 10/10；
+  `stats.html` 内联脚本 `node --check` PASS；**stats.html 行为回归 16/16**；**R-01 交错模拟器方案 B 失真 0/5**；
+  **perft 23/23**；guardrail 6 组全 `passed=total`；Java 20 文件括号全配平；文件权限 vs 落库树零差异；新增文件 0。
+- **未落地 4 项**（`f783179` 固定基线不可达）：B-04 / 7.6 / R-06 / R-07。
+- **边界**：APK 重建与上传按用户指示推迟到三批全部完成（**本轮 APK 尚未重建**，BUILDING.md 的
+  `bundle_bytes`/`bundle_sha256` 表格仍是 round-106 的 APK 实测值，未改动）。v11 27/27、v13 38/38 需 CI 实测。

@@ -457,8 +457,23 @@ public class EngineConfigHelper {
                     return;
                 }
                 if (callbacks.isEngineReady()) {
-                    callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(optimalThreads));
-                    callbacks.sendSetOptionAndWait("Hash", String.valueOf(optimalHashMB));
+                    // v1.2.4 round-108 (B-02): 探测发布也必须走
+                    //   _engineOptionSendLock。round-105 T-03 声明的不变量是
+                    //   "every Threads/Hash SEND is serialised here, and every
+                    //   read-then-send site reads INSIDE this lock"，但探测发布
+                    //   路径只持 _autoConfigLock，与 setEngineThreads() /
+                    //   setEngineHash() 之间没有任何互斥 —— 开着 autoConfig 改
+                    //   一次线程数就可能让探测值覆盖显式值（终态：偏好=4 /
+                    //   活引擎=2，正是 T-03 注释里描述的失败形态）。
+                    //   applySettings() 的自动分支（:606）也走本方法，所以引擎
+                    //   启动时的 Step-6 配置同样暴露在这个窗口里。
+                    //   锁序 _autoConfigLock → _engineOptionSendLock → _readyOkLock
+                    //   与 :128 的声明一致，不产生环。notifyEngineInfo() 留在
+                    //   锁外 —— 它会 post 到主线程。
+                    synchronized (_engineOptionSendLock) {
+                        callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(optimalThreads));
+                        callbacks.sendSetOptionAndWait("Hash", String.valueOf(optimalHashMB));
+                    }
                     // v1.2.4 round-94 (P1-11): NEVER persist detected values
                     //   into the MANUAL preference fields. Auto-detected
                     //   values are transient live-engine state only.
@@ -624,31 +639,73 @@ public class EngineConfigHelper {
             }
         }
         // Common options (applied identically regardless of autoConfig)
+        //
+        // v1.2.4 round-108 (B-03): every option's read-then-send is now atomic
+        //   against its explicit setter. round-105 T-03 gave Threads/Hash that
+        //   treatment and left these seven bare, on the assumption that "manual
+        //   fields never fight each other". That assumption does not hold:
+        //   applySettings() runs on three paths that are NOT free of concurrent
+        //   writers — StockfishNative:2415 (Step-6 engine start),
+        //   EngineSettingsHelper:292 (import) and StockfishNative:1907
+        //   (engineEvalDeepEndBatch) — while setEngineMultiPV / setEngineSkillLevel
+        //   / setEngineLimitElo / setEngineMoveOverhead are @JavascriptInterface
+        //   methods on the JS bridge thread. Interleaving: applySettings reads 1,
+        //   the setter persists 4 and sends 4, applySettings then sends 1 — the
+        //   user's change is silently rolled back on the live engine until the
+        //   next applySettings().
+        //   Each option takes the lock SEPARATELY rather than wrapping all seven
+        //   in one critical section: that keeps the worst-case hold at one
+        //   sendSetOptionAndWait deadline (3s) instead of 7 x 3s = 21s, and it
+        //   is sufficient because each option only has to be atomic against its
+        //   OWN setter, not against the others.
+        //   callbacks.isEngineReady() stays OUTSIDE the lock — it must not hold
+        //   the send lock while probing engine state.
         if (callbacks.engineSupportsOption("Move Overhead")) {
-            callbacks.sendSetOptionAndWait("Move Overhead", String.valueOf(callbacks.getEngineMoveOverhead()));
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("Move Overhead", String.valueOf(callbacks.getEngineMoveOverhead()));
+            }
             if (!callbacks.isEngineReady()) return;
         }
         if (callbacks.engineSupportsOption("MultiPV")) {
-            callbacks.sendSetOptionAndWait("MultiPV", String.valueOf(callbacks.getEngineMultiPV()));
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("MultiPV", String.valueOf(callbacks.getEngineMultiPV()));
+            }
             if (!callbacks.isEngineReady()) return;
         }
         if (callbacks.engineSupportsOption("Ponder")) {
-            callbacks.sendSetOptionAndWait("Ponder", String.valueOf(callbacks.getEnginePonder()));
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("Ponder", String.valueOf(callbacks.getEnginePonder()));
+            }
             if (!callbacks.isEngineReady()) return;
         }
         if (callbacks.engineSupportsOption("UCI_ShowWDL")) {
-            callbacks.sendSetOptionAndWait("UCI_ShowWDL", String.valueOf(callbacks.getEngineShowWDL()));
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("UCI_ShowWDL", String.valueOf(callbacks.getEngineShowWDL()));
+            }
             if (!callbacks.isEngineReady()) return;
         }
         if (callbacks.engineSupportsOption("Skill Level")) {
-            callbacks.sendSetOptionAndWait("Skill Level", String.valueOf(callbacks.getEngineSkillLevel()));
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("Skill Level", String.valueOf(callbacks.getEngineSkillLevel()));
+            }
             if (!callbacks.isEngineReady()) return;
         }
         if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
-            callbacks.sendSetOptionAndWait("UCI_LimitStrength", String.valueOf(callbacks.getEngineLimitElo()));
+            // round-108 (B-03): getEngineLimitElo() used to be read TWICE here —
+            //   once for the UCI_LimitStrength value and once for the UCI_Elo
+            //   gate — so a setter landing between the two reads could leave the
+            //   engine with UCI_LimitStrength=false and UCI_Elo still sent (or
+            //   vice versa). One read inside the lock now feeds both.
+            final boolean limitElo;
+            synchronized (_engineOptionSendLock) {
+                limitElo = callbacks.getEngineLimitElo();
+                callbacks.sendSetOptionAndWait("UCI_LimitStrength", String.valueOf(limitElo));
+            }
             if (!callbacks.isEngineReady()) return;
-            if (callbacks.getEngineLimitElo() && callbacks.engineSupportsOption("UCI_Elo")) {
-                callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(callbacks.getEngineElo()));
+            if (limitElo && callbacks.engineSupportsOption("UCI_Elo")) {
+                synchronized (_engineOptionSendLock) {
+                    callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(callbacks.getEngineElo()));
+                }
             }
         }
 
@@ -728,7 +785,12 @@ public class EngineConfigHelper {
         if (ms > 1000) ms = 1000;
         persistField(callbacks.setMoveOverheadField(ms), "moveOverhead");
         if (callbacks.isEngineReady()) {
-            callbacks.sendSetOptionAndWait("Move Overhead", String.valueOf(ms));
+            // round-108 (B-03): the send is serialised against applySettings()'s
+            //   read-then-send of the same option. persistField stays OUTSIDE the
+            //   lock, per the round-105 T-03 protocol (persist outside, send inside).
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("Move Overhead", String.valueOf(ms));
+            }
         }
     }
 
@@ -744,7 +806,12 @@ public class EngineConfigHelper {
         if (multiPV > 8) multiPV = 8;
         persistField(callbacks.setMultiPVField(multiPV), "multiPV");
         if (callbacks.isEngineReady()) {
-            callbacks.sendSetOptionAndWait("MultiPV", String.valueOf(multiPV));
+            // round-108 (B-03): the send is serialised against applySettings()'s
+            //   read-then-send of the same option. persistField stays OUTSIDE the
+            //   lock, per the round-105 T-03 protocol (persist outside, send inside).
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("MultiPV", String.valueOf(multiPV));
+            }
         }
     }
 
@@ -752,7 +819,12 @@ public class EngineConfigHelper {
     public void setEnginePonder(boolean enabled) {
         persistField(callbacks.setPonderField(enabled), "ponder");
         if (callbacks.isEngineReady()) {
-            callbacks.sendSetOptionAndWait("Ponder", String.valueOf(enabled));
+            // round-108 (B-03): the send is serialised against applySettings()'s
+            //   read-then-send of the same option. persistField stays OUTSIDE the
+            //   lock, per the round-105 T-03 protocol (persist outside, send inside).
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("Ponder", String.valueOf(enabled));
+            }
         }
     }
 
@@ -760,7 +832,12 @@ public class EngineConfigHelper {
     public void setEngineShowWDL(boolean enabled) {
         persistField(callbacks.setShowWDLField(enabled), "showWDL");
         if (callbacks.isEngineReady()) {
-            callbacks.sendSetOptionAndWait("UCI_ShowWDL", String.valueOf(enabled));
+            // round-108 (B-03): the send is serialised against applySettings()'s
+            //   read-then-send of the same option. persistField stays OUTSIDE the
+            //   lock, per the round-105 T-03 protocol (persist outside, send inside).
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("UCI_ShowWDL", String.valueOf(enabled));
+            }
         }
     }
 
@@ -785,7 +862,12 @@ public class EngineConfigHelper {
         if (level > 20) level = 20;
         persistField(callbacks.setSkillLevelField(level), "skillLevel");
         if (callbacks.isEngineReady()) {
-            callbacks.sendSetOptionAndWait("Skill Level", String.valueOf(level));
+            // round-108 (B-03): the send is serialised against applySettings()'s
+            //   read-then-send of the same option. persistField stays OUTSIDE the
+            //   lock, per the round-105 T-03 protocol (persist outside, send inside).
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("Skill Level", String.valueOf(level));
+            }
         }
     }
 
@@ -814,9 +896,15 @@ public class EngineConfigHelper {
         persistField(callbacks.setLimitEloField(enabled), PREF_LIMIT_ELO);
         persistField(callbacks.setEloField(elo), "elo");
         if (callbacks.isEngineReady()) {
-            callbacks.sendSetOptionAndWait("UCI_LimitStrength", String.valueOf(enabled));
-            if (enabled) {
-                callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(elo));
+            // round-108 (B-03): UCI_LimitStrength and UCI_Elo go out under ONE
+            //   lock hold. Splitting them would let applySettings() interleave
+            //   between the two sends and leave the engine with a LimitStrength
+            //   flag and an Elo that disagree.
+            synchronized (_engineOptionSendLock) {
+                callbacks.sendSetOptionAndWait("UCI_LimitStrength", String.valueOf(enabled));
+                if (enabled) {
+                    callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(elo));
+                }
             }
         }
     }
@@ -836,8 +924,17 @@ public class EngineConfigHelper {
         if (elo < 500) elo = 500;
         if (elo > 3500) elo = 3500;
         persistField(callbacks.setEloField(elo), "elo");
-        if (callbacks.isEngineReady() && callbacks.getEngineLimitElo()) {
-            callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(elo));
+        // round-108 (B-03): the getEngineLimitElo() gate used to be evaluated
+        //   OUTSIDE any lock, so applySettings() could flip UCI_LimitStrength
+        //   between the gate read and this send — leaving the engine with an Elo
+        //   it was not supposed to receive, or missing one it was. Gate + send
+        //   now share the lock; isEngineReady() stays outside it.
+        if (callbacks.isEngineReady()) {
+            synchronized (_engineOptionSendLock) {
+                if (callbacks.getEngineLimitElo()) {
+                    callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(elo));
+                }
+            }
         }
     }
 

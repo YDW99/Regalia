@@ -127,11 +127,24 @@ public class ChessApp extends Application {
                                 "crash/last-bg-exception.txt");
                         java.io.File parent = f.getParentFile();
                         if (parent != null) parent.mkdirs();
-                        java.io.PrintWriter w = new java.io.PrintWriter(f, "UTF-8");
-                        w.println("thread=" + threadName);
-                        w.println("type=" + excType);
-                        throwable.printStackTrace(w);
-                        w.close();
+                        // v1.2.4 round-108 (CloseResource): try-with-resources.
+                        //   The old code called w.close() by hand after
+                        //   printStackTrace(w), so any throw from println /
+                        //   printStackTrace (e.g. OutOfMemoryError while
+                        //   formatting a deep trace) skipped close() and leaked
+                        //   the file handle. This path runs for NON-main thread
+                        //   exceptions, which deliberately do NOT kill the
+                        //   process (:141-143) — so the leak accumulates across
+                        //   the app's lifetime instead of being reclaimed at exit.
+                        //   This was the only resource-creation site in the whole
+                        //   repo not already using try-with-resources (13 of 14
+                        //   are; StockfishNative's engineReader/engineWriter are
+                        //   process-lifetime streams and correctly excluded).
+                        try (java.io.PrintWriter w = new java.io.PrintWriter(f, "UTF-8")) {
+                            w.println("thread=" + threadName);
+                            w.println("type=" + excType);
+                            throwable.printStackTrace(w);
+                        }
                     } catch (Throwable ignored) {
                         // round-98 (Sonar #33): persisting the last background
                         //   exception is best-effort. A storage/IO failure here

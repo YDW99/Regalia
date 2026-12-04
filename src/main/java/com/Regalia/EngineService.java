@@ -122,16 +122,26 @@ public class EngineService extends Service {
      *     requestCode is created — keeps the intent fresh.
      *   - On API 23+ we use FLAG_IMMUTABLE; on older devices FLAG_UPDATE_CURRENT only.
      */
-    private PendingIntent buildContentIntent() {
+    private static PendingIntent buildContentIntent(Context ctx) {
+        // v1.2.4 round-108 (7.5): made static so BOTH callers share one copy — the
+        //   instance path (onCreate -> buildNotification) and the static
+        //   updateNotification (JS bridge). They used to be two byte-equivalent
+        //   copies whose only difference was `this` vs `context`; and
+        //   PendingIntent.getActivity's token depends on context.getPackageName()
+        //   (identical for both), requestCode is 0 and FLAG_UPDATE_CURRENT updates
+        //   the SAME PendingIntent — so the two were semantically one object built
+        //   twice. Any future change to the notification-tap behaviour (e.g. adding
+        //   FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) had to be made in both places, and
+        //   notification-tap behaviour is exactly the kind of thing that drifts.
         try {
-            Intent intent = new Intent(this, MainActivity.class);
+            Intent intent = new Intent(ctx, MainActivity.class);
             intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
                     | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 flags |= PendingIntent.FLAG_IMMUTABLE;
             }
-            return PendingIntent.getActivity(this, 0, intent, flags);
+            return PendingIntent.getActivity(ctx, 0, intent, flags);
         } catch (Throwable e) {
             Log.w(TAG, "buildContentIntent failed", e);
             return null;
@@ -283,19 +293,17 @@ public class EngineService extends Service {
     }
 
     private boolean isEnglishMode() {
-        try {
-            // v1.0.2 FIX: Read from PREFS_NAME ("RegaliaEngine") to match
-            // StockfishNative.saveLangPref(). Previously read from "Regalia_prefs"
-            // which is never written — caused the notification language to always
-            // fall back to system default, ignoring the user's in-app choice.
-            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            String lang = prefs.getString("lang", "");
-            if (lang != null && !lang.isEmpty()) return "en".equals(lang);
-            // Fallback: detect system language
-            return !java.util.Locale.getDefault().getLanguage().startsWith("zh");
-        } catch (Throwable e) {
-            return false;
-        }
+        // v1.2.4 round-108 (7.5): delegated to StockfishNative.isEnglishModeFor(),
+        //   the single source of truth. This used to be a byte-equivalent copy
+        //   reading the same prefs key — and the v1.0.2 FIX comment below records
+        //   that it once read the WRONG prefs file, which is precisely the failure
+        //   mode two copies invite. PREFS_NAME here is "RegaliaEngine", the same
+        //   file StockfishNative.saveLangPref() writes.
+        // v1.0.2 FIX: Read from PREFS_NAME ("RegaliaEngine") to match
+        //   StockfishNative.saveLangPref(). Previously read from "Regalia_prefs"
+        //   which is never written — caused the notification language to always
+        //   fall back to system default, ignoring the user in-app choice.
+        return StockfishNative.isEnglishModeFor(getSharedPreferences(PREFS_NAME, MODE_PRIVATE));
     }
 
     /** round-98 C-03 / Sonar #36: static helper so onCreate() no longer writes
@@ -343,7 +351,7 @@ public class EngineService extends Service {
             contentText = en ? "Engine analysis running" : "引擎分析运行中";
         }
 
-        PendingIntent contentIntent = buildContentIntent();
+        PendingIntent contentIntent = buildContentIntent(this);
         // v1.0.5 Rev55: Use the shared notification-builder helper to avoid
         // duplicating the builder configuration between buildNotification()
         // and updateNotification(). Both methods construct identical
@@ -561,6 +569,18 @@ public class EngineService extends Service {
                     context.startService(intent);
                 }
                 Log.i(TAG, "Engine service start requested");
+                // v1.2.4 round-108 (R-02): 启动成功即不再欠任何东西。round-100
+                //   T-03 已把这条规则写进 retryStartIfPending() 的三条出口
+                //   （:407/410、:416/417、:420/425）与 stop()（:616/617），但
+                //   start() 的成功路径一个都不清 —— 而 start() 才是每次引擎
+                //   （重）启动都会走的路径。陈旧的 startPending 会让下一次
+                //   onResume 误判「仍需重试」并叠加一次 startForegroundService；
+                //   陈旧的 startDeferredNotified 会弹出与事实不符的「保活已延迟」
+                //   提示（onCreate 失败路径置位后不会被当次消费，会滞留到下一次
+                //   startEngineInternal，那时 start() 已成功、保活正常工作）。
+                //   两个标志的其它写入者都在同一把 serviceOwnerLock 下，无需额外同步。
+                startPending = false;
+                startDeferredNotified = false;
             } catch (Throwable e) {
                 // v1.2.4 round-94 (P1-15): Android 12+ (API 31) throws
                 //   ForegroundServiceStartNotAllowedException when a
@@ -650,17 +670,11 @@ public class EngineService extends Service {
             String title = "Regalia";
 
             // v1.0.5 Rev55: Build PendingIntent to open MainActivity on tap.
-            PendingIntent contentIntent = null;
-            try {
-                Intent intent = new Intent(context, MainActivity.class);
-                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    piFlags |= PendingIntent.FLAG_IMMUTABLE;
-                }
-                contentIntent = PendingIntent.getActivity(context, 0, intent, piFlags);
-            } catch (Throwable e) { /* fallback: no content intent */ }
+            // v1.2.4 round-108 (7.5): the inline copy is replaced by the shared
+            //   static builder. The old inline block swallowed its own failure as
+            //   "fallback: no content intent"; the shared builder logs and returns
+            //   null, which buildNotificationWithContent already accepts.
+            PendingIntent contentIntent = buildContentIntent(context);
 
             // v1.0.5 Rev55: Use the shared helper (was duplicated inline here).
             Notification notification = buildNotificationWithContent(context, title, info, contentIntent);

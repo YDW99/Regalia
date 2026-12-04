@@ -327,7 +327,7 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
 .os{font-size:.65rem;color:var(--muted)}
 .dlg-btns{display:flex;gap:10px;margin-top:16px}
 .dlg-btns .btn{flex:1;padding:12px;justify-content:center}
-.prom-dov{position:fixed;inset:0;background:var(--overlay-bg);display:flex;align-items:center;justify-content:center;z-index:110;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.prom-dov{position:fixed;inset:0;background:var(--overlay-bg);display:flex;align-items:center;justify-content:center;z-index:320;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}/* round-108 (B-01/R-03): 110 -> 320. It was the ONLY low-layer modal (110 < .review-overlay 200 < .dov 300), so the BACK route treated the draw-claim prompt as topmost and closed it first while .dov actually painted over .prom-dov. round-100 (T-38) established "paint order == BACK order"; the promotion dialog was never brought into that contract. Raising it to 320 puts it above .dov, which is only safe TOGETHER with the game-over clearing in ui.js/ui-gameflow.js (B-01): otherwise the selector would cover the draw-claim prompt. */
 .prom-dlg{background:var(--card);border:2px solid var(--border2);border-radius:8px;padding:18px;text-align:center;box-shadow:none}
 .prom-dlg h3{margin-bottom:12px;font-family:system-ui,-apple-system,sans-serif;font-size:1rem;color:var(--accent2)}
 .prom-row{display:flex;gap:10px}
@@ -3366,27 +3366,46 @@ return mv}
  * @returns {Array} Array of legal move target positions [{row, col, promotion?}]
  */
 function legalMoves(s,pos){
+  // v1.2.4 round-108 (7.2): this function used to return TWO different shapes
+  //   depending on whether pos was null — full move objects ({from,to,piece,
+  //   promotion}) for null, target squares ({row,col,promotion}) otherwise. All
+  //   14 call sites were correct, but nothing stopped the next one from calling
+  //   legalMoves(state,null) and reading .row/.col: mv.row is undefined,
+  //   m.row*8+m.col is NaN, and NaN goes into legalSet without any error. That is
+  //   a silent wrong answer, which is why the shapes are split now.
+  //   pos is REQUIRED; pass a null by mistake and you get a loud error instead of
+  //   a silently different return type. Use allLegalMoves(s) for the full list.
   if(pos===null||pos===undefined){
-    const all=[];
-    for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-      const p=s.board[r][c];
-      if(p?.color===s.currentTurn){
-        const pm=pseudoMoves(s,{row:r,col:c});
-        for(const m of pm){
-          const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};
-          const undo=makeMvInPlace(s,mv);
-          if(!undo)continue;
-          // v1.2.3 round-36 (dedup): use _kingPosAfterMove (shared with hasLegalMoves/moveAlg).
-          const kPos=_kingPosAfterMove(s, p, m);
-          const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;
-          unmakeMv(s,undo);
-          if(isLegal)all.push(mv);
-        }
-      }
-    }
-    return all;
+    throw new Error('legalMoves(s,pos): pos is required — call allLegalMoves(s) for every legal move in the position');
   }
   const pm=pseudoMoves(s,pos),p=s.board[pos.row][pos.col];if(!p){return[];}const legal=[];for(const m of pm){const mv={from:{row:pos.row,col:pos.col},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo);if(isLegal)legal.push(m)}return legal}
+
+/**
+ * v1.2.4 round-108 (7.2): every legal move in the position, as full move objects.
+ * Split out of legalMoves() so that function has exactly one return shape.
+ * @param {Object} s - Game state
+ * @returns {Array} Array of {from:{row,col}, to:{row,col}, piece, promotion}
+ */
+function allLegalMoves(s){
+  const all=[];
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=s.board[r][c];
+    if(p?.color===s.currentTurn){
+      const pm=pseudoMoves(s,{row:r,col:c});
+      for(const m of pm){
+        const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};
+        const undo=makeMvInPlace(s,mv);
+        if(!undo)continue;
+        // v1.2.3 round-36 (dedup): use _kingPosAfterMove (shared with hasLegalMoves/moveAlg).
+        const kPos=_kingPosAfterMove(s, p, m);
+        const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;
+        unmakeMv(s,undo);
+        if(isLegal)all.push(mv);
+      }
+    }
+  }
+  return all;
+}
 // Fast game-over check: returns true as soon as ONE legal move is found
 // v1.2.3 round-36 (dedup): uses _kingPosAfterMove (shared with legalMoves/moveAlg).
 function hasLegalMoves(s){for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=s.board[r][c];if(p?.color===s.currentTurn){const pm=pseudoMoves(s,{row:r,col:c});for(const m of pm){const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const legal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo);if(legal)return true}}}}return false}
@@ -5030,7 +5049,7 @@ if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);
 //   still lower the shared flag it owns, or setTbLoading stays true and the
 //   UI is stuck on the tablebase spinner with no probe left to clear it.
 if(!_tbProbeStillCurrent(_tbRequestId))return;
-_tbRetryCount=0;
+setTbRetryCount(0);
 if(tbData){
 const tbMove=bestMoveFromTablebase(tbData);
 if(tbMove){
@@ -5060,11 +5079,11 @@ if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);
 //   belong to a probe that may already be void.
 //   Also AFTER the loading-flag release, for the same reason as the .then arm.
 if(!_tbProbeStillCurrent(_tbRequestId))return;
-_tbRetryCount++;
+setTbRetryCount(_tbRetryCount+1);   // round-108 (R-05): read stays bare, write goes through the accessor
 if(_tbRetryCount<=2){
 isAIThinking=false;_aiBarInfo='';doAIMove();
 }else{
-_tbRetryCount=0;
+setTbRetryCount(0);
 _requestStockfishMove();
 }
 });
@@ -5111,7 +5130,7 @@ function queryECO(s, openingId) {
   if (!hist.length) return null;
   const ck = hist.length + ':' + hist.map(h => '' + h.from.row + h.from.col + h.to.row + h.to.col).join(',');
   if (ck === _ecoCacheKey) return _ecoCacheResult;
-  _ecoCacheKey = ck;
+  setEcoCacheKey(ck);
   // Use hash index to narrow search by first move
   let searchSet = ECO_OPENINGS;
   if (hist.length >= 1 && ecoHashMap) {
@@ -5131,15 +5150,13 @@ function queryECO(s, openingId) {
     }
     if (match && mv.length / 4 > maxLen) { maxLen = mv.length / 4; bestMatch = o; }
   }
-  _ecoCacheResult = bestMatch;
+  setEcoCacheResult(bestMatch);
   return bestMatch;
 }
 
 function buildEcoHashMap() {
     _ensureEcoParsed();
-    ecoHashMap = new Map();
-    ecoHashMap2 = new Map();
-    ecoHashMap3 = new Map();
+    setEcoHashMaps(new Map(),new Map(),new Map());
     for (const o of ECO_OPENINGS) {
         const mv = o.moves;
         // Level 1: index by first move (4 values)
@@ -8927,6 +8944,26 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
   const result=_deriveGameResult();
   const strInfo=_buildStrInfo(result);
   const strLines=sevenTagRoster(strInfo).split('\n');
+  // v1.2.4 round-108 (F-01): [ECO] / [Opening] tags for the exported PGN.
+  //   buildSupplementaryTagsObject has supported ctx.eco / ctx.opening since
+  //   v1.0.4 (pgn-standard.js:636-637), but no call site ever passed them — so
+  //   an exported PGN could never be auto-classified by Lichess / Chessbase even
+  //   though the side panel already shows the opening (ui.js:3535 renders
+  //   queryECO(gameState) as the "📖 ECO 开局识别" card). Same data, never wired.
+  //   The gate is the SAME one ui.js uses, and it matters: queryECO matches by
+  //   move coordinates and has no _isReachableFromStandardStart check (unlike
+  //   queryECOBookMove, round-100 T-26), so without _ecoEnabled + the Chess960
+  //   exclusion a FEN-imported or Chess960 game would get a standard opening
+  //   name attached. _ecoEnabled is false after FEN import (tablebase.js:117) and
+  //   after PGN import (tablebase.js:1580); read through getEcoEnabled() so this
+  //   cross-module read goes through the accessor.
+  let _ecoTag=null;
+  try{
+    if(typeof getEcoEnabled==='function'&&getEcoEnabled()&&!(gameVariant!==undefined&&gameVariant==='chess960')){
+      const eco=queryECO(gameState);
+      if(eco&&eco.id){_ecoTag={eco:eco.id,opening:eco.name};}
+    }
+  }catch(e){/* ECO 标签是可选的 —— 识别失败不应让整份导出失败 */}
   // v1.0.4: Build supplementary tags
   const supObj=buildSupplementaryTagsObject({
     variant:(gameVariant !== undefined)?gameVariant:null,
@@ -8939,7 +8976,11 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
     // v1.2.3 round-18 (bug fix): PlyCount must count actual half-moves.
     //   For black-to-move starts moveRecords[0] is an intentional null
     //   placeholder, so raw .length overcounts by one.
-    plyCount:moveRecords.reduce(function(n,m){return n+(m?1:0);},0)
+    plyCount:moveRecords.reduce(function(n,m){return n+(m?1:0);},0),
+    // round-108 (F-01): null is skipped by supplementaryTags (falsy check), so a
+    //   game with no recognised opening simply gets no [ECO]/[Opening] tag.
+    eco:_ecoTag?_ecoTag.eco:null,
+    opening:_ecoTag?_ecoTag.opening:null
   });
   // v1.2.0 Phase 76+: Shredder FEN conversion logic extracted
   _applyShredderFENIfNeeded(supObj);
@@ -9027,16 +9068,24 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
       const emtTag=typeof formatEmtTag==='function'?formatEmtTag(Number.parseFloat(mr.time)):null;
       if(emtTag)commentParts.push(emtTag);
     }
-    // [%clk] for timed games — we need the post-move remaining time.
-    // For the export to be accurate, we'd need to track the clock history per
-    // move. Since gameClocks only has the CURRENT remaining, we approximate by
-    // walking forward from the initial clock. To keep this simple and avoid
-    // drift, we emit the CURRENT remaining as the [%clk] for the LAST move only,
-    // and for earlier moves we omit [%clk] (the user can re-import the PGN and
-    // the [%emt] tags from moveRecords[i].time will still be available).
-    // For now: if this is the last move AND the game is timed, emit [%clk].
-    if(gameClocks&&i===moveRecords.length-1){
-      const clkSec=color==='white'?_clkWhite:_clkBlack;
+    // [%clk] for timed games — the post-move REMAINING time of each move.
+    // v1.2.4 round-108 (F-02): the old code emitted [%clk] for the LAST move
+    //   only, because gameClocks holds just the CURRENT remaining and the
+    //   per-move history was never recorded. The comment claimed the [%emt] tags
+    //   from moveRecords[i].time would still cover earlier moves, but that is only
+    //   true for UNTIMED games — the [%emt] branch above is gated on !gameClocks,
+    //   so a timed game exported with exactly one [%clk] and nothing else. Every
+    //   importer shows "unknown" for the rest, and the user loses the clock
+    //   history they could see in the app.
+    //   recordMoveEnd() now snapshots clock.remainingSec onto moveRecords[i]
+    //   .clockSec at the moment the move completes, so every move carries its own
+    //   post-move remaining. Records written before this round (imported PGNs,
+    //   restored games) have no clockSec — those fall back to the previous
+    //   behaviour for the final move only, so old data still exports.
+    if(gameClocks){
+      const clkSec=(typeof mr.clockSec==='number')
+        ?mr.clockSec
+        :((i===moveRecords.length-1)?(color==='white'?_clkWhite:_clkBlack):null);
       if(clkSec!=null&&typeof formatClkTag==='function'){
         const clkTag=formatClkTag(clkSec);
         if(clkTag)commentParts.push(clkTag);
@@ -10735,7 +10784,15 @@ function onBestMove(uciMove){
 
   // v1.2.1: uciMove / coords / piece 已在函数入口验证（line 2242-2257），
   //   此处保留 coords 解析以提取 from/to/promotion 字段供 executeMove 使用。
-  const coords=uciToCoords(uciMove);
+  // v1.2.4 round-108 (7.1): that second parse is GONE — _bmCoords was computed
+  //   at the top of this same function and nothing between the two call sites
+  //   mutates gameState (only logging, the _aiSafetyTimerId cleanup, ponder-state
+  //   cleanup and a getLastPonderMove() JNI read), so the two results were always
+  //   identical. uciToCoords reads gameState.board to rewrite Chess960
+  //   "king-takes-own-rook" castling, so this was a real second computation, not
+  //   just a re-parse. Re-adding any move-applying statement between the two
+  //   sites would require re-evaluating this.
+  const coords=_bmCoords;
   const from=coords.from, to=coords.to;
   // v1.2.3 round-18 (bug fix): discard the bestmove if the game has already
   //   ended (timeout forfeit / resignation) while the engine was thinking.
@@ -11992,8 +12049,13 @@ function onSettingsExported(success,fileName){
 }
 // v1.2.3 round-49 (BUG-19): SAF IMPORT-cancel callback — called from Java
 //   (MainActivity.onActivityResult) when the user cancels the settings/PGN
-//   import picker. Symmetric counterpart to the export-cancel notification
-//   (onExportCancelled, fired by SafPickerHelper.cancelPendingExport).
+//   import picker. It USED to have an export-side counterpart comment claiming
+//   "onExportCancelled, fired by SafPickerHelper.cancelPendingExport" — but no
+//   onExportCancelled function exists anywhere in the bundle (the only other hit
+//   was that comment), so SafPickerHelper's receipt was a permanent no-op behind
+//   its typeof guard. v1.2.4 round-108 (C-14) removed the Java-side receipt and
+//   corrected this comment: there is no export-cancel notification any more, and
+//   the symmetry is only in the import direction. See SafPickerHelper.
 //   GLOBAL-SCOPE RULE: name must stay globally unique in the inlined bundle
 //   (grep-verified unique at introduction). Log-only by design: neither
 //   import chain sets a pending/"importing" flag before opening the picker
@@ -12771,7 +12833,19 @@ function _updateMultiPVDisplay(){
     let pvPreview='';
     if(hasPV){
       try{
-        const _conv=_convertPVtoSAN(pv.pv,gameState);
+        // v1.2.4 round-108 (P-01): prefix-cached conversion. _convertPVtoSAN
+        //   runs makeMv per PV ply, and each makeMv cloneS()s the whole state
+        //   including a posCount Map copy — so displaying the FIRST FOUR SAN
+        //   moves was paying for the entire 10+ ply PV. _convertPVtoSANCached
+        //   (defined for exactly this, with a comment noting "8 MultiPV lines of
+        //   10+ moves each = 80+ redundant state clones") was already used by
+        //   _processDeferredVariations but never wired into this display path;
+        //   the sig-string cache above only avoids recomputing when nothing
+        //   changed, which never holds while the engine is deepening.
+        //   Safe by construction: the cache key starts with the start-position
+        //   hash, so a miss after executeMove advances the position falls back to
+        //   the uncached result rather than returning a wrong one.
+        const _conv=_convertPVtoSANCached(pv.pv,gameState,gameState.hash||0);
         pvPreview=_conv.sanMoves.split(/\s+/).slice(0,4).join(' ');
       }catch(e){
         pvPreview=pv.pv.split(/\s+/).slice(0,4).join(' ');
@@ -14640,7 +14714,7 @@ function _applySANMove(state,san){
   const isPawnCaptureNoX=pieceType==='pawn'&&disambigFile>=0&&!hasCapture;
 
   // Find all legal moves for this piece type to the destination (constraint-based matching)
-  const allMoves=legalMoves(state,null);
+  const allMoves=allLegalMoves(state);
   let candidates=allMoves.filter(m=>{
     const piece=state.board[m.from.row][m.from.col];
     if(!piece||piece.type!==pieceType||piece.color!==state.currentTurn)return false;
@@ -14701,7 +14775,7 @@ function _applySANMove(state,san){
 }
 
 function _findLegalMove(state,from,to,pieceType){
-  const allMoves=legalMoves(state,null);
+  const allMoves=allLegalMoves(state);
   const _matches=m=>{
     const piece=state.board[m.from.row][m.from.col];
     return piece?.type===pieceType&&piece.color===state.currentTurn&&
@@ -15330,7 +15404,7 @@ function importPGN(pgnText){
             // disambiguation, or check suffixes that confuse _applySANMove).
             // moveAlg-based matching is more forgiving and recovers these cases.
             const fbAState=cloneS(preMoveState);
-            const fbAMoves=legalMoves(fbAState,null);
+            const fbAMoves=allLegalMoves(fbAState);
             let fbAMatch=null;
             for(const vm of fbAMoves){
               const vAlg=moveAlg(fbAState,vm);
@@ -15369,7 +15443,7 @@ function importPGN(pgnText){
               }else{
                 // Fallback Type B: try moveAlg matching from postMoveState
                 const fbState=cloneS(postMoveState);
-                const fbMoves=legalMoves(fbState,null);
+                const fbMoves=allLegalMoves(fbState);
                 let fbMatch=null;
                 for(const vm of fbMoves){
                   const vAlg=moveAlg(fbState,vm);
@@ -15415,7 +15489,7 @@ function importPGN(pgnText){
           const vToken=vTokens[ti];
           const vResult=_applySANMove(vState,vToken);
           if(!vResult){
-            const vAllMoves=legalMoves(vState,null);
+            const vAllMoves=allLegalMoves(vState);
             let vMatched=null;
             const vTokenClean=vToken.replace(/[+#!?]+$/,'');
             for(const vm of vAllMoves){
@@ -16156,6 +16230,17 @@ function setTbLoading(v){_tbLoading=v;}
 function setTbLoadingOwner(v){_tbLoadingOwner=v;}
 let _tbRetryCount=0;
 let _tbLastRequestTime=0;
+// v1.2.4 round-108 (R-05): cross-module WRITE accessor for _tbRetryCount.
+//   game-logic.js:3736/3766/3770 wrote this name bare. Per-file analysis flags a
+//   bare assignment to a name declared in another file as an implicit global
+//   (SonarJS S2703), which is the pattern round-85/93 established the
+//   "single let + accessor" rule to avoid — and which once dragged New Code
+//   Reliability to C and failed the Quality Gate. setTbLoading /
+//   setTbLoadingOwner right above are the same shape; _tbRetryCount was the last
+//   cross-module-write name without one. Reads stay bare (reads are not flagged).
+//   PLACEMENT: after the two adjacent `let` declarations above, never between
+//   them — build-chess.py's MODULE_BLOCK regex depends on the declaration order.
+function setTbRetryCount(v){_tbRetryCount=v;}
 
 // Tablebase result cache (LRU, keyed by FEN, max 50 entries)
 const _tbCache = new Map();
@@ -16564,6 +16649,16 @@ function searchEco(query){
 }
 let _ecoCacheKey='';let _ecoCacheResult=null;
 let ecoHashMap=null,ecoHashMap2=null,ecoHashMap3=null;
+// v1.2.4 round-108 (R-05): cross-module WRITE accessors for the ECO cache/index
+//   names. game-logic.js:3817/3837/3843-3845 wrote all five bare. These names ARE
+//   listed in this module's export list, so the author knew they were
+//   cross-module — but only the source-module export was done, never the
+//   bundle-mode write guard. Same S2703 shape as _tbRetryCount; see
+//   tablebase.js setTbRetryCount for the full rationale.
+//   PLACEMENT: after the declarations above, never between them.
+function setEcoCacheKey(v){_ecoCacheKey=v;}
+function setEcoCacheResult(v){_ecoCacheResult=v;}
+function setEcoHashMaps(a,b,c){ecoHashMap=a;ecoHashMap2=b;ecoHashMap3=c;}
 
 
 // ---- Exports ----
@@ -17043,6 +17138,10 @@ function _onGameClockExpired(color){
   // v1.2.3 round-42 (42-1): banner wording finalized in game-logic.js
   //   (key 'pgn_timeout_draw_insufficient') to strict FIDE 6.9 semantics —
   //   no possible legal mating sequence → draw.
+  // v1.2.4 round-108 (B-01): drop the promotion selector on timeout too — it
+  //   otherwise stays clickable above .gover (z-index 110 vs 20) and its buttons
+  //   call doPromotion() -> executeMove() on a finished game.
+  pendingPromotion=null;
   if(_isDrawByInsufficientMaterial){
     if(typeof _timeoutWinnerColor!=='undefined')_timeoutWinnerColor=null;
     _gameOverStatusKey='timeout';
@@ -17095,6 +17194,20 @@ function recordMoveEnd(color){
   }
   clock.displayRemainingSec=clock.remainingSec;
   clock.lastMoveTimestamp=now;
+  // v1.2.4 round-108 (F-02): snapshot the post-move remaining onto the move
+  //   record, so the PGN export can emit [%clk] for EVERY move instead of only
+  //   the last one. recordMoveEnd() is called by executeMove() right AFTER the
+  //   move is applied, so moveRecords' last entry is the move that just
+  //   completed. The `!_lastRec.clockSec` guard keeps a second call (e.g. a
+  //   re-entrant path) from overwriting the original snapshot.
+  //   gameClocks itself only ever holds the CURRENT remaining, which is why the
+  //   export previously had nothing to work with for earlier moves.
+  try{
+    if(typeof moveRecords!=='undefined'&&moveRecords&&moveRecords.length){
+      const _lastRec=moveRecords[moveRecords.length-1];
+      if(_lastRec&&typeof _lastRec.clockSec!=='number')_lastRec.clockSec=clock.remainingSec;
+    }
+  }catch(e){/* 时钟快照是导出增强，不应让落子失败 */}
   // Reset the OTHER side's timestamp too (it'll start ticking from now)
   const otherColor=color==='white'?'black':'white';
   if(gameClocks[otherColor])gameClocks[otherColor].lastMoveTimestamp=now;
@@ -17417,6 +17530,24 @@ const pr=piece.color==='white'?0:7;
 if(to.row===pr){pendingPromotion={from,to,piece};render();return}
 }
 if(!piece)return;
+// v1.2.4 round-108 (B-01): game-over guard at the single move funnel.
+//   The two checks below (turn ownership, legal-move membership) do NOT catch
+//   this: a finished game does not change gameState.currentTurn and does not
+//   make moves illegal, so both still pass. Three reachable paths got here with
+//   gameOver already set:
+//   1. The promotion selector outlives a draw claim — halfMoveClock=100, pick a
+//      pawn, click the 8th rank, then accept the draw: pendingPromotion stays
+//      true and .prom-dov (z-index 110) sits ABOVE .gover (20), so the buttons
+//      stay clickable and doPromotion() calls executeMove directly.
+//   2. The promotion selector outlives a clock timeout.
+//   3. A LATE bestmove callback (round-84 BUG-01 documented exactly this window)
+//      whose move is legal and matches the side to move reaches the promotion
+//      branch INSIDE executeMove, which SETS pendingPromotion itself — so this
+//      path opens the selector with no user action at all.
+//   Each one appended a move after the game ended, corrupting moveRecords and
+//   the exported PGN while gameOver still read "draw"/"timeout".
+//   Reproduced on the real bundle in headless Chromium for paths 1 and 2.
+if(gameOver){console.warn('[executeMove] rejected: the game is already over');return;}
 // Defense-in-depth: only pawns can be promoted — discard spurious promotion
 // from any source (e.g., corrupted UCI parsing, tablebase, etc.)
 if(promotion&&piece.type!=='pawn')promotion=null;
@@ -17714,49 +17845,18 @@ if(gameState.currentTurn===playerColor)break;
 // re-requested, annotations re-computed).
 if(typeof _invalidateCachesForUndoneMoves==='function'){
   _invalidateCachesForUndoneMoves(moveRecords.length);
-}else{
-  // Inline fallback (in case the function isn't defined yet — defensive).
-  // v1.2.4 round-100 (T-39): this copy had DRIFTED from the authoritative
-  //   implementation (ui.js _invalidateCachesForUndoneMoves): it did not
-  //   skip the '_initial' sentinel of _visualAnnotationsCache (the
-  //   sentinel describes the STARTING position, which does not change on
-  //   undo — the authoritative version always keeps it) and it did not
-  //   recompute reviewCritical (the critical-move markers of the undone
-  //   moves stayed in the list, so review mode showed misaligned
-  //   markers). The fallback now performs EXACTLY the same four steps as
-  //   the authoritative implementation, so the two can no longer diverge.
-  try{
-    if(_reviewEvalCache !== undefined&&_reviewEvalCache){
-      const _keysToDelete=[];
-      if(typeof _reviewEvalCache.keys==='function'){
-        for(const k of _reviewEvalCache.keys()){
-          if(typeof k==='number'&&k>moveRecords.length)_keysToDelete.push(k);
-        }
-      }
-      for(const k of _keysToDelete)_reviewEvalCache.delete(k);
-    }
-  }catch(e){console.warn('undoMove: eval cache invalidation failed',e);}
-  try{
-    if(typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache){
-      const _vaKeysToDelete=[];
-      for(const k of _visualAnnotationsCache.keys()){
-        if(k==='_initial')continue;   // the starting position never changes
-        if(typeof k==='number'&&k>=moveRecords.length)_vaKeysToDelete.push(k);
-      }
-      for(const k of _vaKeysToDelete)_visualAnnotationsCache.delete(k);
-    }
-  }catch(e){console.warn('undoMove: visual annotation cache invalidation failed',e);}
-  try{
-    if(typeof _cachedOriginalPGN!=='undefined')_cachedOriginalPGN=null;
-  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  // v1.2.4 round-100 (T-39): the missing fourth step — recompute the
-  //   critical-move markers from the shortened moveRecords.
-  try{
-    if(typeof _findCriticalMoves==='function'){
-      setReviewCritical(_findCriticalMoves());
-    }
-  }catch(e){console.warn('undoMove: reviewCritical recompute failed',e);}
 }
+// v1.2.4 round-108 (C-01): the 43-line "Inline fallback" else-branch that used
+//   to sit here is REMOVED. _invalidateCachesForUndoneMoves is a function
+//   DECLARATION in ui.js, and build-chess.py concatenates every module into one
+//   <script>, so declarations hoist across the whole bundle — the
+//   typeof guard was always 'function' and the else branch was 100% unreachable
+//   in the shipped bundle. round-100 (T-39) had already recorded that this copy
+//   had DRIFTED from the authoritative implementation (it missed the
+//   '_initial' sentinel and the reviewCritical recompute) and was hand-fixed
+//   back into agreement — i.e. the same logic was maintained twice, which is the
+//   drift mechanism itself. A bundle-level load failure would mean no script runs
+//   at all, so there is nothing to defend against here.
 // After undo, select the piece at the player's original (from) position.
 // This is the position the piece was at BEFORE the player moved it, so the user
 // can see its legal moves and potentially make a different move.
@@ -21178,6 +21278,11 @@ function _applyGameOver(cachedSt){
   }
   const goStr=_gameOverStrFromStatus(st);
   if(goStr){gameOver=goStr;_gameOverStatusKey=st;
+    // v1.2.4 round-108 (B-01): drop the promotion selector when the game ends,
+    //   so it cannot be clicked afterwards. _resetGameUIState() already does the
+    //   same on a new game. Together with the executeMove guard this closes the
+    //   "selector outlives the game" half of B-01.
+    pendingPromotion=null;
     // v1.2.3 P1 (Round 18 i18n-P1-2): Use _gameOverStatusKey instead of
     //   `goStr.includes('将杀')` — the localized text varies with language,
     //   but the status key is language-independent. Patching the move
@@ -21689,8 +21794,13 @@ function getCapturedPieces(board, color, moveRecordsArg) {
  * captured row (which becomes line 3 of the AI bar, left-aligned). The
  * player bar keeps the original single-row wrap behavior (unchanged).
  * The `splitAt` parameter controls the split point (0 = no split).
+ *
+ * v1.2.4 round-108 (C-02): the `playerColor` parameter is removed — it had zero
+ * references in the body, yet both callers passed it. An unused parameter makes
+ * callers believe the value matters; the perspective is expressed by `pieceColor`
+ * alone. Both call sites updated accordingly.
  */
-function capturedPiecesHtml(board, pieceColor, playerColor, splitAt) {
+function capturedPiecesHtml(board, pieceColor, splitAt) {
   // v1.0.4 FIX: pass moveRecords (global) as the authoritative source
   const captured = getCapturedPieces(board, pieceColor, (moveRecords !== undefined) ? moveRecords : null);
   if (!captured.length) return '';
@@ -21858,7 +21968,13 @@ function _renderNewGameDialog(h){
 h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('new_game_settings')}" onclick="if(event.target===this){showNewGameDialog=false;render()}"><div class="dlg"><h2>⚔️ ${T('new_game_settings')}</h2><div class="dlg-content">`;
 h+=`<div class="dlg-sec"><h3>${T('play_color')}</h3><div class="clr-row"><button class="clr-btn${dlgPlayerColor==='white'?' act':''}" onclick="dlgPlayerColor='white';render()"><span style="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text;font-size:1.6rem">♔&#xFE0E;</span>${T('white_first')}</button><button class="clr-btn${dlgPlayerColor==='black'?' act':''}" onclick="dlgPlayerColor='black';render()"><span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text;font-size:1.6rem">♚&#xFE0E;</span>${T('black_second')}</button></div></div>`;
 const _ch960Grayed=dlgBookMoves;
-h+=`<div class="dlg-sec"><h3>${T('chess960_label')}</h3><div class="toggle" onclick="${_ch960Grayed?'':`dlgChess960=!dlgChess960;HapticManager.fire(dlgChess960?'TOGGLE_ON':'TOGGLE_OFF');if(dlgChess960){dlgOpeningId=null;}render()`}" style="margin-bottom:10px;${_ch960Grayed?'opacity:.4;pointer-events:none':''}"><span>${T('chess960_enable')}</span><div class="toggle-sw${dlgChess960?' on':''}"></div></div>${_ch960Grayed?`<div style="font-size:.7rem;color:var(--red);margin-top:-4px;margin-bottom:6px">${T('gray_disabled_by_eco_book')}</div>`:''}</div>`;
+// v1.2.4 round-108 (7.4): javascript:S4624 — the nested template literals are
+//   lifted into named consts so the outer literal holds only ${var} references.
+//   Output is byte-identical; this is the shape the rule asks for.
+const _ch960Onclick=_ch960Grayed?'':`dlgChess960=!dlgChess960;HapticManager.fire(dlgChess960?'TOGGLE_ON':'TOGGLE_OFF');if(dlgChess960){dlgOpeningId=null;}render()`;
+const _ch960GrayStyle=_ch960Grayed?'opacity:.4;pointer-events:none':'';
+const _ch960GrayNote=_ch960Grayed?`<div style="font-size:.7rem;color:var(--red);margin-top:-4px;margin-bottom:6px">${T('gray_disabled_by_eco_book')}</div>`:'';
+h+=`<div class="dlg-sec"><h3>${T('chess960_label')}</h3><div class="toggle" onclick="${_ch960Onclick}" style="margin-bottom:10px;${_ch960GrayStyle}"><span>${T('chess960_enable')}</span><div class="toggle-sw${dlgChess960?' on':''}"></div></div>${_ch960GrayNote}</div>`;
 h+=`<div class="dlg-sec"><h3>${T('time_control_label')}</h3>`;
 h+=`<select id="timeControlType" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;cursor:pointer;margin-bottom:10px" onchange="HapticManager.fire('BUTTON_PRESS');dlgTimeControl.type=this.value;render()">`;
 const _tcTypes=[['off','time_control_off'],['sudden','time_control_sudden'],['fischer','time_control_fischer'],['bronstein','time_control_bronstein'],['usdelay','time_control_usdelay']];
@@ -21885,7 +22001,11 @@ const _ecoGrayed=dlgChess960;
 //   inside it, pushed the card off-centre, and in portrait squeezed the desc
 //   line into a horizontally sliced sliver (Redmi K Pad, 2026-12-04). The stray
 //   closing tag is gone: the note now sits inside .dlg-sec and the section closes once.
-h+=`<div class="dlg-sec"><h3>${T('ai_book')}</h3><div class="toggle" onclick="${_ecoGrayed?'':`dlgBookMoves=!dlgBookMoves;HapticManager.fire(dlgBookMoves?'TOGGLE_ON':'TOGGLE_OFF');render()`}" style="margin-bottom:10px;${_ecoGrayed?'opacity:.4;pointer-events:none':''}"><span>${T('book_moves')}</span><div class="toggle-sw${dlgBookMoves?' on':''}"></div></div>${_ecoGrayed?`<div style="font-size:.7rem;color:var(--red);margin-top:-4px;margin-bottom:6px">${T('gray_disabled_by_chess960')}</div>`:''}<div style="font-size:.72rem;color:var(--muted);margin-bottom:10px">${T('eco_book_desc')}</div></div>`;
+// round-108 (7.4): S4624 — same lift as the Chess960 toggle above.
+const _ecoBookOnclick=_ecoGrayed?'':`dlgBookMoves=!dlgBookMoves;HapticManager.fire(dlgBookMoves?'TOGGLE_ON':'TOGGLE_OFF');render()`;
+const _ecoGrayStyle=_ecoGrayed?'opacity:.4;pointer-events:none':'';
+const _ecoGrayNote=_ecoGrayed?`<div style="font-size:.7rem;color:var(--red);margin-top:-4px;margin-bottom:6px">${T('gray_disabled_by_chess960')}</div>`:'';
+h+=`<div class="dlg-sec"><h3>${T('ai_book')}</h3><div class="toggle" onclick="${_ecoBookOnclick}" style="margin-bottom:10px;${_ecoGrayStyle}"><span>${T('book_moves')}</span><div class="toggle-sw${dlgBookMoves?' on':''}"></div></div>${_ecoGrayNote}<div style="font-size:.72rem;color:var(--muted);margin-bottom:10px">${T('eco_book_desc')}</div></div>`;
 if(dlgChess960&&!dlgBookMoves){
   h=_renderChess960Settings(h);
 }else{
@@ -21941,7 +22061,10 @@ function _renderChess960Settings(h){
  * Extracted from _renderNewGameDialog to further reduce cognitive complexity.
  */
 function _renderClassicOpeningsList(h){
-  h+=`<div class="dlg-sec"><div class="portrait-stack" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><form onsubmit="event.preventDefault();if(!_ecoComposing){_ecoDoSearch()}" style="flex:1;min-width:160px;display:flex;gap:4px"><input id="ecoSearch" type="text" inputmode="search" aria-label="${T('eco_search_ph')}" placeholder="${T('eco_search_ph')}" style="flex:1;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;touch-action:manipulation" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" oninput="if(!_ecoComposing){setEcoQuery(this.value)}" onfocus="_ecoSearchFocused=true;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}" onblur="_ecoBlurTimer=setTimeout(function(){_ecoSearchFocused=false;_ecoBlurTimer=0},200)" oncompositionstart="_ecoComposing=true" oncompositionend="_ecoComposing=false;setEcoQuery(this.value)" onkeydown="if((event.key==='Enter'||event.keyCode===13)&&!event.isComposing&&!_ecoComposing){event.preventDefault();setEcoQuery(this.value);_ecoDoSearch()}" value="${(window.ecoSearchQuery||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c]))}"></form><select id="ecoFamily" style="padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;cursor:pointer;flex-shrink:0" onchange="window.ecoFamilyFilter=this.value;ecoShowCount=30;_ecoUpdateResults()"><option value="">${T('all_categories')}</option>${Object.keys(ECO_BY_FAMILY).sort((a,b)=>a.localeCompare(b)).map(f=>`<option value="${f}"${(window.ecoFamilyFilter||'')===f?' selected':''}>${f}</option>`).join('')}</select></div><div class="op-list"><button class="op-btn${!dlgOpeningId?' act':''}" onclick="dlgOpeningId=null;window.ecoSearchQuery='';window.ecoFamilyFilter='';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${T('free_opening_btn')}</div><div class="os">${T('from_start')}</div></button>`;
+  // round-108 (7.4): S4624 — the per-family <option> map is built first, then
+  //   spliced into the outer literal. Byte-identical output.
+  const _ecoFamilyOpts=Object.keys(ECO_BY_FAMILY).sort((a,b)=>a.localeCompare(b)).map(f=>`<option value="${f}"${(window.ecoFamilyFilter||'')===f?' selected':''}>${f}</option>`).join('');
+  h+=`<div class="dlg-sec"><div class="portrait-stack" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><form onsubmit="event.preventDefault();if(!_ecoComposing){_ecoDoSearch()}" style="flex:1;min-width:160px;display:flex;gap:4px"><input id="ecoSearch" type="text" inputmode="search" aria-label="${T('eco_search_ph')}" placeholder="${T('eco_search_ph')}" style="flex:1;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;touch-action:manipulation" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" oninput="if(!_ecoComposing){setEcoQuery(this.value)}" onfocus="_ecoSearchFocused=true;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}" onblur="_ecoBlurTimer=setTimeout(function(){_ecoSearchFocused=false;_ecoBlurTimer=0},200)" oncompositionstart="_ecoComposing=true" oncompositionend="_ecoComposing=false;setEcoQuery(this.value)" onkeydown="if((event.key==='Enter'||event.keyCode===13)&&!event.isComposing&&!_ecoComposing){event.preventDefault();setEcoQuery(this.value);_ecoDoSearch()}" value="${(window.ecoSearchQuery||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c]))}"></form><select id="ecoFamily" style="padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;cursor:pointer;flex-shrink:0" onchange="window.ecoFamilyFilter=this.value;ecoShowCount=30;_ecoUpdateResults()"><option value="">${T('all_categories')}</option>${_ecoFamilyOpts}</select></div><div class="op-list"><button class="op-btn${!dlgOpeningId?' act':''}" onclick="dlgOpeningId=null;window.ecoSearchQuery='';window.ecoFamilyFilter='';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${T('free_opening_btn')}</div><div class="os">${T('from_start')}</div></button>`;
   _ensureEcoParsed();ecoDisplayList=ECO_OPENINGS;
   if(window.ecoSearchQuery){const q=window.ecoSearchQuery.trim().toUpperCase();ecoDisplayList=searchEco(q)}
   else if(window.ecoFamilyFilter){ecoDisplayList=ECO_BY_FAMILY[window.ecoFamilyFilter]||[]}
@@ -22438,7 +22561,7 @@ render();return{h,done:true}}
 //   last move is displayed via the move list, not the board renderer).
 const rBoard=rs.state.board;
 h+='<div class="review-overlay">';
-h+=`<div class="review-hdr"><h2>${T('review_analysis')}</h2><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="toggle" style="padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div><button class="btn" onclick="showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" title="${T('ctrl_range')}">${showCtrlMap?'🌈':'🌗'}</button><button class="btn" onclick="copyReviewPGN()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" onclick="exportPGNToFile()" title="${T('export_pgn')||'Export PGN to file'}">💾</button><button class="btn" onclick="openPGNCacheManager()" title="${T('pgn_cache_manager')}" style="font-weight:700">📚</button><button class="btn" onclick="copyReviewFEN()" title="${T('copy_review_fen')}">📝 FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="${T('import_label')}">🗃️</button><button class="btn" onclick="openStatsPage()" title="${T('stats')}">📊</button><button class="btn" onclick="exitReview()">${T('return_game')}</button></div></div>`;
+h+=`<div class="review-hdr"><h2>${T('review_analysis')}</h2><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="toggle" style="padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div><button class="btn" onclick="showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" title="${T('ctrl_range')}">${showCtrlMap?'🌈':'🌗'}</button><button class="btn" onclick="copyReviewPGN()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" onclick="openPGNCacheManager()" title="${T('pgn_cache_manager')}" style="font-weight:700">📚</button><button class="btn" onclick="copyReviewFEN()" title="${T('copy_review_fen')}">📝 FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="${T('import_label')}">🗃️</button><button class="btn" onclick="openStatsPage()" title="${T('stats')}">📊</button><button class="btn" onclick="exitReview()">${T('return_game')}</button></div></div>`;
 // v1.2.3 round-24 (God Function split): board metrics extracted to
 //   _computeRvBoardMetrics() — pure function, no side effects.
 const _rvM=_computeRvBoardMetrics();
@@ -22829,8 +22952,12 @@ return{h,done:false};
  * @returns {string} h with board grid HTML appended
  */
 function _renderBoardGrid(h, flip, cm){
-h+=`<div class="flbl" style="margin-left:28px">${(flip?'hgfedcba':'abcdefgh').split('').map(f=>`<span style="width:${CELL}px">${f}</span>`).join('')}</div>`;
-h+=`<div style="display:flex"><div class="rlbl">${(flip?'12345678':'87654321').split('').map(r=>`<span style="height:${CELL}px">${r}</span>`).join('')}</div>`;
+// round-108 (7.4): S4624 — the per-file span map is built first, then spliced.
+const _fileLblSpans=(flip?'hgfedcba':'abcdefgh').split('').map(f=>`<span style="width:${CELL}px">${f}</span>`).join('');
+h+=`<div class="flbl" style="margin-left:28px">${_fileLblSpans}</div>`;
+// round-108 (7.4): S4624 — same lift for the rank labels.
+const _rankLblSpans=(flip?'12345678':'87654321').split('').map(r=>`<span style="height:${CELL}px">${r}</span>`).join('');
+h+=`<div style="display:flex"><div class="rlbl">${_rankLblSpans}</div>`;
 h+=`<div class="bwrap"><div class="bgrid" id="board-grid" role="grid" aria-label="${T('board')}" style="grid-template-columns:repeat(8,${CELL}px);grid-template-rows:repeat(8,${CELL}px)">`;
 // Determine check state for king highlighting
 let _checkKingPos=getCheckKingPos(gameState);
@@ -22943,7 +23070,11 @@ h+=`<div class="setup-row" style="justify-content:center;gap:8px;margin-top:2px"
 h+=`<div class="setup-row"><span class="setup-label">${T('color')}</span><button class="setup-clr${setupColor==='white'?' act':''}" onclick="setupColor='white';render()">${T('white_side')}</button><button class="setup-clr${setupColor==='black'?' act':''}" onclick="setupColor='black';render()">${T('black_side')}</button></div>`;
 h+=`<div class="setup-row"><span class="setup-label">${T('turn_side')}</span><button class="setup-clr${gameState.currentTurn==='white'?' act':''}" onclick="gameState.currentTurn='white';_refreshStateAfterSetup(gameState);render()">${T('white_side')}</button><button class="setup-clr${gameState.currentTurn==='black'?' act':''}" onclick="gameState.currentTurn='black';_refreshStateAfterSetup(gameState);render()">${T('black_side')}</button></div>`;
 h+=`<div class="setup-row" style="justify-content:center;gap:12px"><button class="btn" onclick="undoSetupClick()"${setupHistory.length===0?' disabled style="opacity:0.4"':''}><span style="font-size:1.4rem">↩️</span> ${T('undo_setup')}</button><button class="btn" onclick="redoSetupClick()"${setupRedoStack.length===0?' disabled style="opacity:0.4"':''}><span style="font-size:1.4rem">↪️</span> ${T('redo_setup')}</button><button class="btn" onclick="gameState=initState();gameState.moveHistory=[];setupErrors=[];setupHistory=[];setupRedoStack=[];gameState.setupCastleMarks=new Set([String(7*8+0),String(7*8+7),String(0*8+0),String(0*8+7)]);gameState.setupEpMark=null;render()"><span style="font-size:1.4rem">♻️</span> ${T('reset_board')}</button><button class="btn" onclick="for(let r=0;r<8;r++)for(let c=0;c<8;c++)gameState.board[r][c]=null;gameState.wk=null;gameState.bk=null;gameState.enPassantTarget=null;gameState.halfMoveClock=0;gameState.setupCastleMarks=new Set();gameState.setupEpMark=null;_refreshStateAfterSetup(gameState);setupErrors=[];setupHistory=[];setupRedoStack=[];render()"><span style="font-size:1.4rem">🧹</span> ${T('clear_board')}</button></div><div class="setup-row" style="justify-content:center;gap:8px;margin-top:6px"><button class="btn" onclick="copyFEN()"><span style="font-size:1.4rem">📝</span> ${T('copy_fen_btn')}</button><button class="btn" onclick="_importFENWithSaveCheck()"><span style="font-size:1.4rem">📋</span> ${T('import_fen_btn')}</button></div></div>`;
-if(setupErrors.length>0)h+=`<div class="setup-errors"><strong>${T('setup_error_title')}</strong><ul>${setupErrors.map(e=>`<li>${_esc(e)}</li>`).join('')}</ul><button class="btn" onclick="setupErrors=[];render()" style="margin-top:4px">${T('understood')}</button></div>`;
+// round-108 (7.4): S4624 — the <li> map is built first. It is still built even
+//   when setupErrors is empty (an empty array maps to an empty string), which
+//   matches the original expression's evaluation exactly.
+const _setupErrItems=setupErrors.map(e=>`<li>${_esc(e)}</li>`).join('');
+if(setupErrors.length>0)h+=`<div class="setup-errors"><strong>${T('setup_error_title')}</strong><ul>${_setupErrItems}</ul><button class="btn" onclick="setupErrors=[];render()" style="margin-top:4px">${T('understood')}</button></div>`;
 }
 return h;
 } // end _renderSetupPanel
@@ -22968,21 +23099,59 @@ return h;
  * @param {string} oppC - Opponent color ('white' or 'black')
  * @returns {string} h with side panel HTML appended
  */
+// v1.2.4 round-108 (7.3): the control-info card body, shared by the full-page
+//   renderer (_renderSidePanel) and the lightweight hover path
+//   (_updateCtrlInfoPanel). They had each built the same card independently —
+//   card-t + five .crow rows + the .plist controller list — and they had ALREADY
+//   DIVERGED: only the lightweight path carried the v1.1.0 Phase 53 king filter
+//   ("Exclude a king from the control list if the target square is controlled by
+//   the opposite color — the king cannot legally move there, so listing it as a
+//   controller would misrepresent an illegal king move as a valid control").
+//   So a full render listed such a king as a controller while a hover on the same
+//   square did not — and the symptom only appeared on the lightweight path (hover,
+//   then refresh to see it change), which is why it went unnoticed.
+//   The shared function carries the filter, so the Phase 53 intent is now the
+//   behaviour of BOTH paths.
+//   This is the same class of drift round-100 (T-39) hit in undoMove's inline
+//   fallback, and the reason two copies of a template are a liability even when
+//   they start identical.
+function _ctrlInfoCardHTML(infoSq, infoCtrl, oppC){
+  if(!infoSq)return `<div class="card-t"><span class="ico">📍</span>${T('ctrl_info')}</div><div style="color:#64748b;font-size:.85rem">${T('click_sq')}</div>`;
+  const al=posAlg(infoSq);const pc=gameState.board[infoSq.row][infoSq.col];
+  const wt=infoCtrl?infoCtrl.white.length:0;const bt=infoCtrl?infoCtrl.black.length:0;
+  const myCtrl=playerColor==='white'?wt:bt;const opCtrl=playerColor==='white'?bt:wt;const netCtrl=myCtrl-opCtrl;
+  let h=`<div class="card-t"><span class="ico">📍</span>${T('ctrl_info')}</div>`;
+  h+=`<div class="crow"><span class="lb">${T('cur_square')}</span><span class="vl">${al} ${pc?pieceName(pc.type):''}</span></div>`;
+  h+=`<div class="crow"><span class="lb">${T('total_ctrl')}</span><span class="vl">${wt+bt}</span></div>`;
+  h+=`<div class="crow"><span class="lb">${T('my_ctrl')}</span><span class="vl b">${myCtrl}</span></div>`;
+  h+=`<div class="crow"><span class="lb">${T('op_ctrl')}</span><span class="vl r">${opCtrl}</span></div>`;
+  h+=`<div class="crow"><span class="lb">${T('net_ctrl')}</span><span class="vl ${netCtrl>0?'b':netCtrl<0?'r':''}">${netCtrl>0?'+':''}${netCtrl}</span></div>`;
+  if(infoCtrl){
+    h+=`<div class="plist">`;
+    // v1.1.0 Phase 53 (revision): exclude a king from the control list when the
+    //   target square is controlled by the opposite colour — the king cannot
+    //   legally move there, so listing it would misrepresent an illegal king move
+    //   as a valid control.
+    for(const c of infoCtrl[playerColor]){
+      if(c.piece.type==='king' && infoCtrl[oppC].length>0)continue;
+      h+=`<div class="pitem"><span class="dot2 b"></span>${pieceName(c.piece.type)}@${posAlg(c.position)}</div>`;
+    }
+    for(const c of infoCtrl[oppC]){
+      if(c.piece.type==='king' && infoCtrl[playerColor].length>0)continue;
+      h+=`<div class="pitem"><span class="dot2 r"></span>${pieceName(c.piece.type)}@${posAlg(c.position)}</div>`;
+    }
+    h+=`</div>`;
+  }
+  return h;
+}
 function _renderSidePanel(h, infoSq, infoCtrl, oppC){
 h+=`<div class="panel" role="complementary">`;
 // Control info
 if(showCtrlMap){
-h+=`<div class="card" id="ctrl-info-card"><div class="card-t"><span class="ico">📍</span>${T('ctrl_info')}</div>`;
-if(infoSq){const al=posAlg(infoSq);const pc=gameState.board[infoSq.row][infoSq.col];const wt=infoCtrl?infoCtrl.white.length:0;const bt=infoCtrl?infoCtrl.black.length:0;
-const myCtrl=playerColor==='white'?wt:bt;const opCtrl=playerColor==='white'?bt:wt;const netCtrl=myCtrl-opCtrl;
-h+=`<div class="crow"><span class="lb">${T('cur_square')}</span><span class="vl">${al} ${pc?pieceName(pc.type):''}</span></div>`;
-h+=`<div class="crow"><span class="lb">${T('total_ctrl')}</span><span class="vl">${wt+bt}</span></div>`;
-h+=`<div class="crow"><span class="lb">${T('my_ctrl')}</span><span class="vl b">${myCtrl}</span></div>`;
-h+=`<div class="crow"><span class="lb">${T('op_ctrl')}</span><span class="vl r">${opCtrl}</span></div>`;
-h+=`<div class="crow"><span class="lb">${T('net_ctrl')}</span><span class="vl ${netCtrl>0?'b':netCtrl<0?'r':''}">${netCtrl>0?'+':''}${netCtrl}</span></div>`;
-if(infoCtrl){h+=`<div class="plist">`;for(const c of infoCtrl[playerColor]){h+=`<div class="pitem"><span class="dot2 b"></span>${pieceName(c.piece.type)}@${posAlg(c.position)}</div>`;}for(const c of infoCtrl[oppC]){h+=`<div class="pitem"><span class="dot2 r"></span>${pieceName(c.piece.type)}@${posAlg(c.position)}</div>`;}h+=`</div>`}}
-else{h+=`<div style="color:#64748b;font-size:.85rem">${T('click_sq')}</div>`}
-h+=`</div>`;}
+// round-108 (7.3): body comes from the shared helper; this path only wraps it in
+//   the card element. The helper now applies the Phase 53 king filter here too —
+//   this path previously omitted it while the hover path applied it.
+h+=`<div class="card" id="ctrl-info-card">`+_ctrlInfoCardHTML(infoSq,infoCtrl,oppC)+`</div>`;}
 // ECO Opening Info (only when _ecoEnabled)
 // v1.0.6: Also suppress in Chess960 mode (no fixed opening theory).
 if(_ecoEnabled&&!(gameVariant !== undefined&&gameVariant==='chess960')){
@@ -22991,7 +23160,7 @@ if(ecoInfo){h+=`<div class="card"><div class="card-t"><span class="ico">📖</sp
 }
 
 // Move history
-h+=`<div class="card"><div class="card-t"><span class="ico">📜</span>${T('move_history')}<button class="btn" style="margin-left:auto;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="copyMoveHistory()" title="${T('pgn_copied')||'Copy PGN'}">📝 PGN</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="exportPGNToFile()" title="${T('export_pgn')||'Export PGN to file'}">💾</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="openStatsPage()" title="${T('stats')}">📊</button><div class="toggle" style="margin-left:6px;padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div></div><div class="mlist">`;
+h+=`<div class="card"><div class="card-t"><span class="ico">📜</span>${T('move_history')}<button class="btn" style="margin-left:auto;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="copyMoveHistory()" title="${T('pgn_copied')}">📝 PGN</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="openStatsPage()" title="${T('stats')}">📊</button><div class="toggle" style="margin-left:6px;padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div></div><div class="mlist">`;
 // v1.0.3: Use _importedStartMoveNum as the move-pair number offset, so PGN
 // imports with [FEN "... w ... 4"] display "4. <move> 5. <move>" instead of
 // "1. <move> 2. <move>". Defaults to 1 (standard initial position).
@@ -23166,7 +23335,7 @@ function _clockSpanHtml(id,color){
 
 function _renderAIBar(h, oppC){
 // v1.0.4 Rev37: AI bar captured pieces split at 7 — pieces 8+ go to line 3.
-{const _aiCapHtml=capturedPiecesHtml(gameState.board,oppC,playerColor,7);
+{const _aiCapHtml=capturedPiecesHtml(gameState.board,oppC,7);
 // v1.0.4 FIX (this round): render the AI's clock display element when the game is timed.
 // The element has id="clock-black" or "clock-white" depending on which color the AI plays.
 // _updateClockDisplay() updates its textContent live (200ms poll) without full re-render.
@@ -23223,7 +23392,7 @@ return h;
  * @returns {string} h with quick toolbar + player bar HTML appended
  */
 function _renderPlayerBar(h){
-{const _plCapHtml=capturedPiecesHtml(gameState.board,playerColor,playerColor);
+{const _plCapHtml=capturedPiecesHtml(gameState.board,playerColor);
 // v1.0.4 FIX (this round): render the player's clock display element when timed.
 const _plClockColor=playerColor;
 const _plClockId=_plClockColor==='white'?'clock-white':'clock-black';
@@ -23348,7 +23517,7 @@ h+=`<div style="padding:6px 12px;background:var(--card);border:1px solid var(--p
 // Ponder move is now displayed inline in hintText (set by onHintMove)
 // when the engine provides "bestmove X ponder Y". No separate display needed here.
 // Show MultiPV alternative lines if available
-if(_multiPVLines.length>=1){h+='<div style="margin-top:6px;border-top:1px solid rgba(212,160,23,.15);padding-top:6px"><div style="font-size:.65rem;color:var(--muted);margin-bottom:4px">'+T('multi_analysis')+'</div>';for(const pv of _multiPVLines){let scoreStr='';const _isBTM=gameState&&gameState.currentTurn==='black';if(pv.scoreMate!=null&&pv.scoreMate!==null){const m=Number.parseInt(pv.scoreMate,10);if(!Number.isNaN(m)){const _wM=_isBTM?-m:m;scoreStr=_wM>0?'#+'+Math.abs(_wM):_wM<0?'#-'+Math.abs(_wM):(_isBTM?'#+0':'#-0');}}else{if(pv.scoreCp!=null&&pv.scoreCp!==null){const _wCp=_isBTM?-pv.scoreCp:pv.scoreCp;const pd=(_wCp/100).toFixed(1);scoreStr=(_wCp>0?'+':'')+pd;}} /* v1.2.3 (R1/R3): White-POV scores */ let pvSAN='';if(pv.pv){try{const _conv=_convertPVtoSAN(pv.pv,gameState);pvSAN=_conv.sanMoves.split(/\s+/).slice(0,3).join(' ');}catch(e){pvSAN=pv.pv.split(/\s+/).slice(0,3).join(' ');}} h+='<div style="font-size:.65rem;color:'+(pv.index===1?'var(--accent2)':'var(--muted)')+';margin-bottom:2px">'+(pv.index===1?'⭐':'·')+' '+scoreStr+(pvSAN?' <span style="font-family:monospace;font-size:.6rem">'+_esc(pvSAN)+'</span>':'')+'</div>';}h+='</div>';} h+='</div>';}}// Player bar
+if(_multiPVLines.length>=1){h+='<div style="margin-top:6px;border-top:1px solid rgba(212,160,23,.15);padding-top:6px"><div style="font-size:.65rem;color:var(--muted);margin-bottom:4px">'+T('multi_analysis')+'</div>';for(const pv of _multiPVLines){let scoreStr='';const _isBTM=gameState&&gameState.currentTurn==='black';if(pv.scoreMate!=null){const m=Number.parseInt(pv.scoreMate,10);if(!Number.isNaN(m)){const _wM=_isBTM?-m:m;scoreStr=_wM>0?'#+'+Math.abs(_wM):_wM<0?'#-'+Math.abs(_wM):(_isBTM?'#+0':'#-0');}}else{if(pv.scoreCp!=null){const _wCp=_isBTM?-pv.scoreCp:pv.scoreCp;const pd=(_wCp/100).toFixed(1);scoreStr=(_wCp>0?'+':'')+pd;}} /* v1.2.3 (R1/R3): White-POV scores */ let pvSAN='';if(pv.pv){try{const _conv=_convertPVtoSAN(pv.pv,gameState);pvSAN=_conv.sanMoves.split(/\s+/).slice(0,3).join(' ');}catch(e){pvSAN=pv.pv.split(/\s+/).slice(0,3).join(' ');}} h+='<div style="font-size:.65rem;color:'+(pv.index===1?'var(--accent2)':'var(--muted)')+';margin-bottom:2px">'+(pv.index===1?'⭐':'·')+' '+scoreStr+(pvSAN?' <span style="font-family:monospace;font-size:.6rem">'+_esc(pvSAN)+'</span>':'')+'</div>';}h+='</div>';} h+='</div>';}}// Player bar
 return h;
 } // end _renderInfoBars
 
@@ -23755,6 +23924,13 @@ function updateAfterMove(){requestEngineEval();
     // v1.0.8 PHASE 3: compute visible markers once per fallback rebuild
     const _fbCastleMarks=(typeof computeVisibleCastleMarks==='function')?computeVisibleCastleMarks(gameState):new Set();
     const _fbEpMark=(typeof computeVisibleEpMark==='function')?computeVisibleEpMark(gameState):null;
+    // v1.2.4 round-108 (R-04): the castling-rook set was the ONE thing this
+    //   fallback path never computed, so it produced squares without the
+    //   `castle-rook` class, without `.castle-ring`, and with the plain legal-move
+    //   dot/ring — i.e. a green capture ring where the golden castling marker
+    //   belongs. The comment at _updateSingleSq claims "all four render paths
+    //   produce identical output for castling-rook squares"; only three did.
+    const _fbCastlingRookSet=(typeof _computeCastlingRookSetForSelection==='function')?_computeCastlingRookSetForSelection(selectedSquare,legalMvs):new Set();
     for(let r=0;r<8;r++){for(let c=0;c<8;c++){
       const rr=flip?7-r:r;const cc=flip?7-c:c;
       const p=gameState.board[rr][cc];const isL=(r+c)%2===0;
@@ -23764,14 +23940,18 @@ function updateAfterMove(){requestEngineEval();
       const lastTo=lastMove?.to.row===rr&&lastMove.to.col===cc;
       const isCheckSq=_checkKingPos&&rr===_checkKingPos.row&&cc===_checkKingPos.col;
       const isLegal=legalSet.has(rr*8+cc);
+      const isCastlingRook=_fbCastlingRookSet.has(rr*8+cc);
       const _hasCM=_fbCastleMarks.has(String(rr*8+cc));
       const _hasEM=_fbEpMark?.row===rr&&_fbEpMark.col===cc;
       const lbl=String.fromCodePoint(97+cc)+(8-rr);
-      bh+=`<div class="sq${lastFrom?' last-from':''}${lastTo?' last-to':''}${isCheckSq?' in-check':''}" style="background:${isSel?SQ_SEL:bg}" data-r="${rr}" data-c="${cc}" onclick="sqClick(${rr},${cc})">`;
+      bh+=`<div class="sq${lastFrom?' last-from':''}${lastTo?' last-to':''}${isCheckSq?' in-check':''}${isCastlingRook?' castle-rook':''}" style="background:${isSel?SQ_SEL:bg}" data-r="${rr}" data-c="${cc}" onclick="sqClick(${rr},${cc})">`;
       bh+=`<span class="lbl" style="color:${isL?LBL_LIGHT:LBL_DARK};-webkit-text-stroke:.6px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK};paint-order:stroke fill;text-shadow:0 0 2px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK}">${lbl}</span>`;
       if(p){bh+=`<span class="pc ${p.color==='white'?'w':'bk'}">${SYM[p.color][p.type]}</span>`;}
-      if(isLegal&&!p)bh+=`<div class="dot"></div>`;
-      if(isLegal&&p)bh+=`<div class="ring"></div>`;
+      // round-108 (R-04): the !isCastlingRook guards match the other three paths —
+      //   a castling rook square must not also get the plain legal-move marker.
+      if(isLegal&&!p&&!isCastlingRook)bh+=`<div class="dot"></div>`;
+      if(isLegal&&p&&!isCastlingRook)bh+=`<div class="ring"></div>`;
+      if(isCastlingRook)bh+=`<div class="castle-ring"></div>`;
       if(_hasCM)bh+=`<span class="setup-castle-mark" aria-hidden="true">🔁</span>`;
       if(_hasEM)bh+=`<span class="setup-ep-mark" aria-hidden="true">⚡</span>`;
       bh+=`</div>`}}
@@ -24139,44 +24319,23 @@ function _updateBoardLightweight(){
 function _updateCtrlInfoPanel(){
   const ctrlCard=document.getElementById('ctrl-info-card');
   if(!ctrlCard)return;
-  if(!showCtrlMap){ctrlCard.style.display='none';return;}
-  ctrlCard.style.display='';
+  // round-108 (7.3): the `if(!showCtrlMap){ctrlCard.style.display='none';return;}`
+  //   branch that used to sit here is REMOVED as unreachable. #ctrl-info-card is
+  //   only rendered when showCtrlMap is true (see _renderSidePanel), and any
+  //   change to showCtrlMap is followed by a render() that rebuilds the whole
+  //   #app DOM — so with showCtrlMap false the element does not exist and the
+  //   `if(!ctrlCard)return;` above has already returned. Keeping both branches
+  //   meant the visibility contract was expressed in two places, one of which
+  //   could never run.
   const infoSq=hoveredSquare||selectedSquare;
   const cm=showCtrlMap?cachedCtrlMap:null;
   let infoCtrl=null;
   // v1.0.2 FIX (audit): reuse the control-map entry directly (no new object).
   if(infoSq&&cm){const e=cm[infoSq.row][infoSq.col];if(e)infoCtrl=e;}
   const oppC=OPP_COLOR[playerColor];
-  if(infoSq){
-    const al=posAlg(infoSq);const pc=gameState.board[infoSq.row][infoSq.col];
-    const wt=infoCtrl?infoCtrl.white.length:0;const bt=infoCtrl?infoCtrl.black.length:0;
-    const myCtrl=playerColor==='white'?wt:bt;const opCtrl=playerColor==='white'?bt:wt;const netCtrl=myCtrl-opCtrl;
-    let h=`<div class="card-t"><span class="ico">📍</span>${T('ctrl_info')}</div>`;
-    h+=`<div class="crow"><span class="lb">${T('cur_square')}</span><span class="vl">${al} ${pc?pieceName(pc.type):''}</span></div>`;
-    h+=`<div class="crow"><span class="lb">${T('total_ctrl')}</span><span class="vl">${wt+bt}</span></div>`;
-    h+=`<div class="crow"><span class="lb">${T('my_ctrl')}</span><span class="vl b">${myCtrl}</span></div>`;
-    h+=`<div class="crow"><span class="lb">${T('op_ctrl')}</span><span class="vl r">${opCtrl}</span></div>`;
-    h+=`<div class="crow"><span class="lb">${T('net_ctrl')}</span><span class="vl ${netCtrl>0?'b':netCtrl<0?'r':''}">${netCtrl>0?'+':''}${netCtrl}</span></div>`;
-    if(infoCtrl){
-      h+=`<div class="plist">`;
-      // v1.1.0 Phase 53 (revision): Exclude a king from the control list if
-      //   the target square (infoSq) is controlled by the opposite color —
-      //   the king cannot legally move there, so listing it as a controller
-      //   would misrepresent an illegal king move as a valid control.
-      for(const c of infoCtrl[playerColor]){
-        if(c.piece.type==='king' && infoCtrl[oppC].length>0)continue;
-        h+=`<div class="pitem"><span class="dot2 b"></span>${pieceName(c.piece.type)}@${posAlg(c.position)}</div>`;
-      }
-      for(const c of infoCtrl[oppC]){
-        if(c.piece.type==='king' && infoCtrl[playerColor].length>0)continue;
-        h+=`<div class="pitem"><span class="dot2 r"></span>${pieceName(c.piece.type)}@${posAlg(c.position)}</div>`;
-      }
-      h+=`</div>`;
-    }
-    ctrlCard.innerHTML=h;
-  }else{
-    ctrlCard.innerHTML=`<div class="card-t"><span class="ico">📍</span>${T('ctrl_info')}</div><div style="color:#64748b;font-size:.85rem">${T('click_sq')}</div>`;
-  }
+  // round-108 (7.3): body from the shared helper — identical to the full-page
+  //   path by construction, which is the entire point.
+  ctrlCard.innerHTML=_ctrlInfoCardHTML(infoSq,infoCtrl,oppC);
 }
 
 
@@ -24645,8 +24804,8 @@ function _computeCheckArrows(cm, postState, oppKingPos, moverColor, oppColor, mo
     }
   }
   try{
-    const allLegalMoves=legalMoves(postState, null);
-    for(const m of allLegalMoves){
+    const _postLegalMoves=allLegalMoves(postState);
+    for(const m of _postLegalMoves){
       if(m.from.row===oppKingPos.row&&m.from.col===oppKingPos.col){
         cal.push({color:'G',from:posAlg(oppKingPos),to:posAlg(m.to)});
       }
@@ -24655,7 +24814,7 @@ function _computeCheckArrows(cm, postState, oppKingPos, moverColor, oppColor, mo
       const checkers=cm[oppKingPos.row][oppKingPos.col][moverColor]||[];
       if(checkers.length>0){
         const movesByDest=new Map();
-        for(const m of allLegalMoves){
+        for(const m of _postLegalMoves){
           const k=m.to.row+','+m.to.col;
           let list=movesByDest.get(k);
           if(!list){list=[];movesByDest.set(k,list);}
@@ -26256,14 +26415,14 @@ function _pgnCacheSaveCurrent(){
   //   文件系统危险字符 / \ : * ? " < > | 与控制字符。否则恶意/误输入可能
   //   逃逸出沙箱路径或破坏 PGN 缓存索引。
   if(name.length>60){
-    try{showToast(T('pgn_cache_name_too_long')||'Name too long (max 60)');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{showToast(T('pgn_cache_name_too_long'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;
   }
   // v1.2.3 round-38 (SonarCloud S6535): inside a character class, '/' does
   //   not need escaping (only ']', '\\', '^' at start, and '-' in certain
   //   positions need escaping inside []). Removed the unnecessary '\\/' → '/'.
   if(/[/\\:*?"<>|\x00-\x1f\x7f]/.test(name)){
-    try{showToast(T('pgn_cache_name_invalid')||'Name contains invalid characters');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{showToast(T('pgn_cache_name_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;
   }
   _pgnCacheOpInProgress=true;
@@ -26881,9 +27040,11 @@ function _renderPGNCacheManager(){
     const filterActive=_pgnCacheFilter!=='';
     // Encode current filter input for safe embedding in the input value attribute
     const filterInputEsc=_escapeHTML(_pgnCacheFilterInput);
+    // round-108 (7.4): S4624 — the conditional clear button is built first.
+    const _pgnClearBtn=filterActive?`<button class="btn" style="padding:5px 10px;font-size:.75rem;color:#ff8080;border-color:rgba(255,100,100,.4)" onclick="_pgnCacheClearFilter()" title="${T('pgn_cache_search_clear')}">✕</button>`:'';
     filterHtml=`<div style="display:flex;gap:6px;margin:8px 0;align-items:center;flex-wrap:wrap">
       <input type="search" id="_pgnCacheSearchInput" placeholder="${T('pgn_cache_search_placeholder')}" value="${filterInputEsc}" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" oninput="_pgnCacheOnSearchInput(this.value)" onkeydown="if(event.key==='Enter'||event.keyCode===13){event.preventDefault();_pgnCacheApplyFilter()}" style="flex:1;min-width:120px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:.78rem;font-family:inherit" />
-      ${filterActive?`<button class="btn" style="padding:5px 10px;font-size:.75rem;color:#ff8080;border-color:rgba(255,100,100,.4)" onclick="_pgnCacheClearFilter()" title="${T('pgn_cache_search_clear')}">✕</button>`:''}
+      ${_pgnClearBtn}
     </div>`;
     // Tag-chip quick filter row — always show (even if no tags yet) so the
     // "All" + "Tagged" + "Untagged" buttons are always available.
