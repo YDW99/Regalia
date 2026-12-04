@@ -51,13 +51,13 @@ for(const m of MODULES){
   c=c.replace(/^export\s*\{[^}]*\}\s*;?\s*$/gm,'').replace(/^export\s+default\s+.*$/gm,'');
   combined+=c+'\n';
 }
-vm.runInContext(combined+'\n;globalThis.__api={fenToState,legalMoves,makeMvInPlace,unmakeMv,gameStatus,computeHash,initState};',ctx,{filename:'chess.src.js'});
+vm.runInContext(combined+'\n;globalThis.__api={fenToState,legalMoves,allLegalMoves,makeMvInPlace,unmakeMv,gameStatus,computeHash,initState};',ctx,{filename:'chess.src.js'});
 const G=ctx.__api;
 
 function perft(state,depth){
   if(depth===0)return 1;
   let n=0;
-  for(const mv of G.legalMoves(state,null)){
+  for(const mv of G.allLegalMoves(state)){
     const undo=G.makeMvInPlace(state,mv);
     if(!undo)continue;
     n+=perft(state,depth-1);
@@ -109,12 +109,12 @@ const CHESS960='bqnb1rkr/pp3ppp/3ppn2/2p5/5P2/P2P4/NPP1P1PP/BQ1BNRKR w HFhf - 2 
 {
   const st=G.fenToState('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1');
   const hashBefore=st.hash, halfBefore=st.halfMoveClock, fullBefore=st.fullMoveNumber;
-  const movesBefore=G.legalMoves(st,null).length;
+  const movesBefore=G.allLegalMoves(st).length;
   perft(st,3);
   check(st.hash===hashBefore,'the position hash is unchanged after the tree walk');
   check(st.halfMoveClock===halfBefore,'the half-move clock is unchanged after the tree walk');
   check(st.fullMoveNumber===fullBefore,'the full-move number is unchanged after the tree walk');
-  check(G.legalMoves(st,null).length===movesBefore,'the legal move count is unchanged after the tree walk');
+  check(G.allLegalMoves(st).length===movesBefore,'the legal move count is unchanged after the tree walk');
 }
 
 console.log(`perft passed=${passed} total=${total}`);
