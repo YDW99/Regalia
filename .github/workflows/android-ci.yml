@@ -115,7 +115,23 @@ jobs:
           if not os.path.isdir(SRC):
               print('::error::source directory %s is missing — the Javadoc guard cannot scan; failing closed' % SRC)
               sys.exit(1)
-          files = sorted(f for f in os.listdir(SRC) if f.endswith('.java'))
+          # v1.2.4 round-108 (R-08): os.listdir is NOT recursive, so this scan
+          #   silently covered only the top level. The step's own comment claims
+          #   "FAIL-CLOSED WITH DIAGNOSTICS (§9.8): ... If the scan cannot run
+          #   (missing source directory, no Java sources, or an internal error) it
+          #   FAILS instead of silently passing" — but "a new subpackage was added"
+          #   is a third case: neither "cannot run" nor "fully passed", just
+          #   quietly scanning less. This guard exists for round-100's two P0s
+          #   (nested /* closing a Javadoc early, docs leaking into code) and is the
+          #   only check that can catch that shape without a JDK, so its coverage
+          #   must not shrink as the tree grows. Today there are 20 .java files and
+          #   no subdirectory, so behaviour is identical — the change only makes the
+          #   scan keep up with the tree.
+          files = sorted(
+              os.path.join(dirpath, f)[len(SRC) + 1:]
+              for dirpath, _dirs, names in os.walk(SRC)
+              for f in names if f.endswith('.java')
+          )
           if not files:
               print('::error::no *.java sources found under %s — the Javadoc guard has nothing to scan; failing closed' % SRC)
               sys.exit(1)

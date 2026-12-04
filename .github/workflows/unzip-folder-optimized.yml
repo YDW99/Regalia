@@ -344,8 +344,19 @@ jobs:
           done
           rm -rf /tmp/candidate /tmp/channel /tmp/frozen /tmp/bundle /tmp/trusted-verifier /tmp/gate
           mkdir -p /tmp/candidate /tmp/channel /tmp/frozen /tmp/bundle /tmp/trusted-verifier /tmp/gate
-          cp -a ./. /tmp/candidate/
-          rm -rf /tmp/candidate/.git
+          # v1.2.4 round-108 (P-03): exclude .git from the copy instead of
+          #   copying it and deleting it. The job checks out with fetch-depth: 0,
+          #   so cp -a was duplicating the ENTIRE object database and then throwing
+          #   it away on the next line. The only consumers of .git (git ls-files -z,
+          #   the FIX-43 diagnostic and :912) run in the original checkout, not in
+          #   the candidate copy.
+          #   tar --exclude is relative-path matched; `.git` here is the top-level
+          #   entry, and everything else keeps its `./` prefix, so only the repo
+          #   metadata is skipped. This is verified by the candidate tree never
+          #   needing git history (FIX-42 rebuilds the gate index with its own
+          #   `git init -q`, which would reuse a leaked .git and change semantics).
+          mkdir -p /tmp/candidate
+          tar -cf - --exclude=.git . | tar -xf - -C /tmp/candidate
           # FIX-6: upload.zip is a channel artifact, not repository content.
           #   v13 source-gate digests EVERY file, and the clean baseline has
           #   no upload.zip — leaving it in the gate tree would red the gate.
@@ -998,7 +1009,10 @@ jobs:
           python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
           python3 verifier/v13/integration-tests.py
           python3 verifier/v11/integration-tests.py
-          node verifier/v13/eval-persistence-test.js
+          # v1.2.4 round-108 (F-03): switched from a bare call to run_guard so a
+          #   missing file emits ::notice:: instead of aborting the whole step
+          #   with "command not found".
+          run_guard verifier/v13/eval-persistence-test.js node
 
           # FIX-2: round-87 guardrails are produced by T-01 / T-27 / T-37.
           #   Until each script lands, its segment is simply not active —
@@ -1027,6 +1041,40 @@ jobs:
           run_guard verifier/v13/rav-flatten-diff.js node
           run_guard verifier/v13/rav-dedup-test.js node
           run_guard verifier/v13/perft-test.js node
+          # v1.2.4 round-108 (F-03): five more guardrails that already landed in
+          #   this directory but were never wired into any workflow. The run_guard
+          #   mechanism above exists for exactly this (FIX-2: "a missing guardrail
+          #   must NOT red the gate, but a PRESENT one that fails must"), and 5 of
+          #   the 10 landed scripts were already wired — the 6th-10th were not.
+          #   .github/ greps zero hits for all five.
+          #   Without this, two v13 acceptance criteria are only ever checked by
+          #   hand:
+          #   - A04 (actual production AtomicFileStore.java passes new-file /
+          #     overwrite / Unicode / injected rename-failure tests, 8 assertions
+          #     incl. 96 concurrent writes) -> atomic-file-store-test.py. An atomic
+          #     publish regression (temp file leak / old bytes overwritten) would
+          #     not turn CI red.
+          #   - A07 (40 pairs of concurrent web builds all exit 0, identical
+          #     chess.html, no temp files; all modified JS + generated inline
+          #     scripts pass syntax checks) -> build-concurrency.py (80 processes +
+          #     leftover temp scan) and syntax-checks.py (10 JS modules + generated
+          #     inline scripts via node --check). A JS syntax error could otherwise
+          #     walk all the way into the APK.
+          #   negative-tests.py is the repo's tightest security regression suite
+          #   (32 cases: central-directory precheck, ZIP64 decoy, signal/process
+          #   group, licence archive budget order) and also existed only on the
+          #   manual path.
+          #   build-concurrency.py really rewrites src/main/assets/chess.html, so
+          #   it is placed AFTER the two source-gate calls to avoid tangling with
+          #   the gate's snapshot order; its output is byte-deterministic (two
+          #   consecutive builds verified identical).
+          #   No new mechanism, no new check( — the 27/38 statement-level counts
+          #   are untouched.
+          run_guard verifier/v13/syntax-checks.py python3
+          run_guard verifier/v13/source-checks.py python3
+          run_guard verifier/v13/atomic-file-store-test.py python3
+          run_guard verifier/v13/build-concurrency.py python3
+          run_guard verifier/v11/negative-tests.py python3
 
       - name: Upload the gated candidate tree
         if: github.event_name != 'pull_request' && steps.check_zip.outputs.exists == 'true'
