@@ -1182,3 +1182,12 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
   - **CR-1 相邻缺陷** BUILDING.md 追加 round-108 APK 记录（原文仍写「APK 未重建」）。
 - **验证**：`check(` 计数 v11 **27** / v13 **38**（未新增任何 `check(`）；四路验证 v11 27/27 · v13 38/38 · 两个 integration-tests 19/19；B-04 / R-06 / R-07 三个回归测试全绿；bundle 两次重建逐字节一致 `dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645…` / 1684305 B / 27321 LF；双 pin + 9 份台账同批前进。
 - **边界**：R-07b（`staged_manifest_paths()` 全量对齐）需改 `.github/workflows/unzip-folder-optimized.yml`，本轮未做；CR-6 只做最小缓解。
+
+## round-110（2026-12-04）— CodeRabbit PR #68 第二轮复审 4 项
+
+- **C1** `_group_statements` 拒绝「某行结束于普通字符串内部」的续行合并 —— 跨行单行字符串是 Groovy 解析错误，原实现把它并成合法形式，两个门禁产出相同 token（实测 fail-open）。
+- **C2** `_replace_readonly_interpolations` 追踪字符串状态：双引号内未转义且既非花括号插值也非标识符插值的 `$`（如 `$5`）整块拒绝规范化（实测 fail-open）。
+- **D2** round-109 的 CR-6 在 arm discard 时未用 claim 检查 —— 已改为只在结果未被 claim 时 arm，避免吞掉下一个合法 bestmove。
+- **D1** BUILDING.md：round-108 段的「current bundle」改为「round-108 bundle」，并补记 round-109 APK。
+- **未采纳**：PMD `AvoidCatchingThrowable`（205 处既有判定）· CodeQL 路径表达式（路径来自 App 常量或经 `sanitizeName()` 净化，且非本轮引入）。
+- **验证**：`check(` 27/38 未变；两门禁 + 两个 integration-tests 全绿；APK 六连验双通道。

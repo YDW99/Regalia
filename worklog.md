@@ -1420,3 +1420,15 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **CR-6 已覆盖窗口**：stop 在 dispatch 登记后、`write()` 之前 → 取消 go（不写出）；stop 在 `write()` 期间 → 发布后立即补发 stop 并 arm discard。**残余窗口**：stop 在补发之后才到达 → 走 `engineStop()` 常规路径（此时 `_goIssuedForCurrentState` 已为 true）。
 - 验证：`check(` 27/38 未变；B-04 / R-06 / R-07 三个回归测试全绿；bundle 两次重建逐字节一致 `dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645…` / 1684305 B / 27321 LF；双 pin + 9 份台账同批前进。
 - 边界：本轮未做远端写操作（待用户确认）；R-07b 需改 workflow，未做。
+
+## round-110（2026-12-04）
+
+- CodeRabbit PR #68 第二轮复审 4 封邮件共 6 条：4 条采纳、1 条误报（CodeQL 路径表达式）、1 条不值得采纳（PMD `AvoidCatchingThrowable`，205 处既有判定）。
+- C1 / C2 都是**实测复现**的 fail-open：合法与非法两种 `build.gradle` 写法产出完全相同的 effective form。
+- **D2 覆盖矩阵**（round-109 CR-6 的补强）：
+  - stop 在 dispatch 后 / `write()` 前 → 取消 go（不写出）
+  - stop 在 `write()` 期间 / **结果未 claim** → arm discard + 补发 stop
+  - stop 在 `write()` 期间 / **结果已 claim** → **什么都不做**（搜索已结束，flag 不得污染下一次）
+  - stop 在补发之后 → 走 `engineStop()` 常规路径（此时 `_goIssuedForCurrentState` 已为 true）
+- 验证：`check(` 27/38 未变；v13 38/38 · v11 27/27 · 两个 integration-tests 19/19；APK 六连验双通道。
+- 边界：本轮不触碰 `chess.src/` → 不重建 bundle、不前进双 pin、不 append 9 份台账。

@@ -4046,8 +4046,23 @@ The rebuild deferred above was carried out once all three batches were complete.
 build, v1+v2+v3 signatures, certificate `45bc6d36…`, `versionCode='10204'` /
 `versionName='1.2.4'`, `sdkVersion:'23'` / `targetSdkVersion:'35'` /
 `compileSdkVersion:'35'`, ABI `native-code: 'arm64-v8a'`, the eight baseline
-permissions, signing blocks, the **current bundle** (`bdab55e4…`, 1,682,884 B)
+permissions, signing blocks, the **round-108 bundle** (`bdab55e4…`, 1,682,884 B — the
+round-108 pin; round-109 advanced it to `dcbc83f8…`, so this record does NOT prove the
+round-109 APK was verified — see the round-109 section below)
 and the **exact engine** (100,695,968 B / `ffd8fc20…`); `zip_entries=34 crc_ok=true`.
 
 The `bundle_bytes` / `bundle_sha256` rows in the table above are the round-106
 APK measurements (historical); this section is the round-108 record.
+
+### round-109 APK (2026-12-04) — rebuilt after the round-109 pin advance
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,739,684 bytes**, SHA-256
+`7f4ed4f706daa86602bfc11faf5d9ac1eee1971b01ab3e8fcd1060cbd575ef71`.
+
+`verifier/v13/verify-apk.py` and `verifier/v11/verify-apk.py` both report
+`APK-V13-GATE OK` / `APK-V11-GATE OK` on the **actual delivered bytes** — release
+build, v1+v2+v3 signatures, certificate `45bc6d36…`, `versionCode='10204'` /
+`versionName='1.2.4'`, `sdkVersion:'23'` / `targetSdkVersion:'35'` /
+`compileSdkVersion:'35'`, ABI `native-code: 'arm64-v8a'`, the eight baseline
+permissions, signing blocks, the **round-109 bundle** (`dcbc83f8…`, 1,684,305 B)
+and the **exact engine** (100,695,968 B / `ffd8fc20…`); `zip_entries=34 crc_ok=true`.

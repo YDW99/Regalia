@@ -3725,13 +3725,14 @@ public class StockfishNative {
                     //   for a go that never produced a bestmove, and engineStop()
                     //   could arm the discard flag with nothing left to consume it.
                     synchronized (_discardFlagLock) {
-                        if (_goClaimSeq < _goDispatchSeq) { _goIssuedForCurrentState = true; }
-                        // round-109 (CR-6): a stop that arrived DURING the write must still
-                        //   terminate the search -- arm the discard flag so the bestmove it
-                        //   produces is not consumed as a legitimate result, and send stop
-                        //   right after this block. A stop that arrives LATER still takes
-                        //   engineStop()'s normal path (the marker is true by then).
-                        if (_stopRequestedSeq != _stopSeqAtDispatch) {
+                        // round-110 (CR-D2): the discard flag may only be armed while THIS go's
+                        //   result is still UNCLAIMED. If the reader already consumed a bestmove
+                        //   for it, arming now would leave a flag with no matching bestmove and
+                        //   the NEXT legitimate bestmove would be swallowed (the caller then
+                        //   waits for its timeout). Same claim check as the publish above.
+                        final boolean _unclaimed = _goClaimSeq < _goDispatchSeq;
+                        if (_unclaimed) { _goIssuedForCurrentState = true; }
+                        if (_unclaimed && _stopRequestedSeq != _stopSeqAtDispatch) {
                             _discardingPonderBestmove = true;
                             _stopAfterGoWrite = true;
                         }
