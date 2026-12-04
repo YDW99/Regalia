@@ -945,6 +945,18 @@ def main() -> None:
         #   REPORT whether the value was accepted for persistence, and a
         #   rejected write is reported to the user (see the round-87 ledger).
         "src/main/java/com/Regalia/EngineConfigHelper.java",
+        # v1.2.4 round-108 (RANGE REGISTRATION): two more Java files enter the
+        #   allowed set. EngineHealthMonitor lost hasEverResponded() (C-05a, zero
+        #   callers, its "provided for that future fix" wording read as if it
+        #   were already wired); HapticManager lost the mainHandler field and its
+        #   constructor parameter (C-15, dead since round-44 E8 moved vibration to
+        #   the calling thread). Both are pure deletions.
+        #   This entry was MISSING in the first round-108 pass, which reddened
+        #   CI run 47259145773 at check("Java changes are an allowed subset").
+        #   check( count is unchanged (27 / 38) — only the SET grows.
+        "src/main/java/com/Regalia/EngineHealthMonitor.java",
+        "src/main/java/com/Regalia/HapticManager.java",
+
     }
     check("Java changes are an allowed subset", java_changed <= allowed_java)
 
