@@ -1163,3 +1163,22 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **未落地 4 项**（`f783179` 固定基线不可达）：B-04 / 7.6 / R-06 / R-07。
 - **边界**：APK 重建与上传按用户指示推迟到三批全部完成（**本轮 APK 尚未重建**，BUILDING.md 的
   `bundle_bytes`/`bundle_sha256` 表格仍是 round-106 的 APK 实测值，未改动）。v11 27/27、v13 38/38 需 CI 实测。
+
+## round-109（2026-12-04）— 门禁 4 项 + CodeRabbit PR #68 复审 6 条
+
+依据《round-107 全量代码走查报告》搁置的 4 项（`f783179` 固定基线本轮已可取，U-05 / U-06 / U-07 / U-08 四条前置全部实测关闭）+ CodeRabbit PR #68 复审邮件（6 条 actionable）实施。
+
+- **门禁 4 项**：
+  - **B-04** fallback 归一化器补 `def` 顺序校验 —— v11 + v13 同一份补丁。补丁前交换两个 `def` 完全不可见，补丁后两份门禁都拒绝规范化；check 12 仍绿（基线块根本没有那两个 `def`，空顺序是合法子序列）。
+  - **R-06** v11 把模式-only 变更折进既有 out-of-scope 断言（`mode_only = git diff --name-only base - changed`）。3 条历史模式差异全部已在允许集内，无需 RANGE REGISTRATION。
+  - **R-07a** v11 镜像 v13 的 FIX-34 禁止材料判定（任意深度 `(src,main,jniLibs)` 三元组、任意 `.so`、基名黑名单）；`check(` 名字与 27 计数不变。
+  - **7.6** 共享机制抽到 `verifier/v11/_gate_common.py`（461 行 / 20 个逐字节相同的名字；`check()` 与 `checks` 故意留在各门禁）。v11 1057→715 行、v13 1228→850 行。
+- **CodeRabbit PR #68 复审 6 条**（逐条对已落地代码核实，1 条误报 + 5 条真缺陷，其中 2 条是 round-108 自己引入的回归）：
+  - **CR-2**（必修）恢复 `_updateCtrlInfoPanel` 的同步隐藏 —— round-108 注释写「unreachable」是错的，`render()` 会延后（动画最多 2s，或 8ms rAF 节流一帧）。
+  - **CR-3**（必修）导出 `[ECO]`/`[Opening]` 改用新增的 `queryECOCompleted()` —— 只认已完整走出的线路（1.e4 由 C97 变为 B00）；侧栏继续用 `queryECO()`。
+  - **CR-4** `retryStartIfPending()` 失败路径对任何 Throwable 都调 `publishDeferredStartFailure()`，与 `start()` / `onCreate()` 一致。
+  - **CR-5** MultiPV 槽位改 `AtomicReferenceArray` + `getAndSet(i, null)`，消除「读后置空」窗口与可见性问题。
+  - **CR-6**（最小缓解）新增 `_stopRequestedSeq`：写前到达的 stop 取消 go；写入期间到达的 stop 在发布后补发 stop 并 arm discard。残余窗口见 worklog.md。
+  - **CR-1 相邻缺陷** BUILDING.md 追加 round-108 APK 记录（原文仍写「APK 未重建」）。
+- **验证**：`check(` 计数 v11 **27** / v13 **38**（未新增任何 `check(`）；四路验证 v11 27/27 · v13 38/38 · 两个 integration-tests 19/19；B-04 / R-06 / R-07 三个回归测试全绿；bundle 两次重建逐字节一致 `dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645…` / 1684305 B / 27321 LF；双 pin + 9 份台账同批前进。
+- **边界**：R-07b（`staged_manifest_paths()` 全量对齐）需改 `.github/workflows/unzip-folder-optimized.yml`，本轮未做；CR-6 只做最小缓解。

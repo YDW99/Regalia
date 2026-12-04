@@ -4034,3 +4034,20 @@ retained in `source_archive.py` as history).
 The `bundle_bytes` / `bundle_sha256` rows in the table above are therefore still the **round-106 APK
 measurements** and must not be read as round-108 values. When the APK is rebuilt it must be built
 **after** this pin advance, and its embedded `assets/chess.html` must hash to `bdab55e4…`.
+
+### round-108 APK (2026-12-04) — rebuilt after the pin advance
+
+The rebuild deferred above was carried out once all three batches were complete.
+`build/outputs/apk/release/Regalia-release.apk` — **81,737,155 bytes**, SHA-256
+`c36cb977ebf224875bc24fabf46f6cf070b74ad8af5771160df037d820736717`.
+
+`verifier/v13/verify-apk.py` and `verifier/v11/verify-apk.py` both report
+`APK-V13-GATE OK` / `APK-V11-GATE OK` on the **actual delivered bytes** — release
+build, v1+v2+v3 signatures, certificate `45bc6d36…`, `versionCode='10204'` /
+`versionName='1.2.4'`, `sdkVersion:'23'` / `targetSdkVersion:'35'` /
+`compileSdkVersion:'35'`, ABI `native-code: 'arm64-v8a'`, the eight baseline
+permissions, signing blocks, the **current bundle** (`bdab55e4…`, 1,682,884 B)
+and the **exact engine** (100,695,968 B / `ffd8fc20…`); `zip_entries=34 crc_ok=true`.
+
+The `bundle_bytes` / `bundle_sha256` rows in the table above are the round-106
+APK measurements (historical); this section is the round-108 record.

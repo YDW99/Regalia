@@ -4755,14 +4755,14 @@ function _updateBoardLightweight(){
 function _updateCtrlInfoPanel(){
   const ctrlCard=document.getElementById('ctrl-info-card');
   if(!ctrlCard)return;
-  // round-108 (7.3): the `if(!showCtrlMap){ctrlCard.style.display='none';return;}`
-  //   branch that used to sit here is REMOVED as unreachable. #ctrl-info-card is
-  //   only rendered when showCtrlMap is true (see _renderSidePanel), and any
-  //   change to showCtrlMap is followed by a render() that rebuilds the whole
-  //   #app DOM — so with showCtrlMap false the element does not exist and the
-  //   `if(!ctrlCard)return;` above has already returned. Keeping both branches
-  //   meant the visibility contract was expressed in two places, one of which
-  //   could never run.
+  // round-109 (CodeRabbit PR#68 #2): the synchronous hide is NOT unreachable.
+  //   render() defers in two ways -- animationInProgress (up to 10 x 200ms
+  //   retries, 2s self-heal) and the 'now-lastRenderTime<8' rAF throttle -- so
+  //   after 'showCtrlMap=false;render()' the OLD #ctrl-info-card can survive for
+  //   that window. A hover / selection change in it reaches this function and
+  //   would write an empty control map into a card that must be hidden.
+  //   round-108 (7.3) removed this branch as "unreachable"; that was wrong.
+  if(!showCtrlMap){ctrlCard.style.display='none';return;}
   const infoSq=hoveredSquare||selectedSquare;
   const cm=showCtrlMap?cachedCtrlMap:null;
   let infoCtrl=null;

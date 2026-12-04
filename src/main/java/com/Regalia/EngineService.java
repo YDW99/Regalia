@@ -440,12 +440,21 @@ public class EngineService extends Service {
                 }
                 Log.i(TAG, "Deferred FGS start retried on foreground resume");
             } catch (Throwable e) {
+                // round-109 (CodeRabbit PR#68 #4): start() (:597-602) and onCreate() (:197)
+                //   register the retry obligation for ANY Throwable (round-100 T-17 made
+                //   BOTH branches do it). This deferred-retry path re-armed only for
+                //   ForegroundServiceStartNotAllowedException, so an OEM
+                //   IllegalStateException / RuntimeException here silently dropped the
+                //   keep-alive: :428 had already cleared startPending, so onResume()
+                //   never asked again. Keep the classification logs; register the
+                //   obligation unconditionally. publishDeferredStartFailure() re-enters
+                //   serviceOwnerLock (reentrant) and skips when a stop() already won.
                 if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
-                    startPending = true;
                     Log.w(TAG, "Deferred FGS start still not allowed — retaining retry", e); // mobsf-ignore: android_logging
                 } else {
                     Log.w(TAG, "Deferred FGS retry failed", e);
                 }
+                publishDeferredStartFailure();
             }
         }
     }

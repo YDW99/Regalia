@@ -3856,6 +3856,32 @@ function queryECO(s, openingId) {
   setEcoCacheResult(bestMatch);
   return bestMatch;
 }
+// round-109 (CodeRabbit PR#68 #3): export-grade ECO lookup. queryECO()'s
+//   auto-detect branch keeps the longest PREFIX-compatible line, so a game that
+//   only played 1.e4 resolves to C97 (83 plies) -- and round-108 (F-01) wired
+//   that into the exported [ECO] / [Opening] tags. An exported PGN must not
+//   claim an opening the game never reached. This variant requires the candidate
+//   line to be FULLY played and returns the longest such line. The side panel
+//   deliberately keeps queryECO() (its "best guess" behaviour is unchanged).
+function queryECOCompleted(s){
+  _ensureEcoParsed();
+  const hist=(s&&s.moveHistory)||[];
+  if(!hist.length)return null;
+  let best=null,maxLen=0;
+  for(const o of ECO_OPENINGS){
+    const mv=o.moves;
+    const plies=mv.length/4;
+    if(plies>hist.length)continue;      // line not fully played -> not a fact
+    if(plies<=maxLen)continue;
+    let match=true;
+    for(let i=0;i<plies;i++){
+      const h=hist[i],j=i*4;
+      if(h.from.row!==mv[j]||h.from.col!==mv[j+1]||h.to.row!==mv[j+2]||h.to.col!==mv[j+3]){match=false;break;}
+    }
+    if(match){maxLen=plies;best=o;}
+  }
+  return best;
+}
 
 function buildEcoHashMap() {
     _ensureEcoParsed();

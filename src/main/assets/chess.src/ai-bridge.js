@@ -1574,7 +1574,10 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
   let _ecoTag=null;
   try{
     if(typeof getEcoEnabled==='function'&&getEcoEnabled()&&!(gameVariant!==undefined&&gameVariant==='chess960')){
-      const eco=queryECO(gameState);
+      // round-109 (CR-3): the export path uses queryECOCompleted(), NOT queryECO() --
+      // queryECO keeps the longest PREFIX-compatible line (1.e4 -> C97), which is
+      // a useful guess for the side panel but misinformation in an exported tag.
+      const eco=queryECOCompleted(gameState);
       if(eco&&eco.id){_ecoTag={eco:eco.id,opening:eco.name};}
     }
   }catch(e){/* ECO 标签是可选的 —— 识别失败不应让整份导出失败 */}

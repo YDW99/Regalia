@@ -849,6 +849,11 @@ public class StockfishNative {
     //   blocks acquires another lock, so nesting it inside _writerLock is safe).
     private long _goDispatchSeq = 0;
     private long _goClaimSeq = 0;
+    // round-109 (CodeRabbit PR#68 #6): engineStop() must be able to cancel a go that is
+    //   dispatched but not yet published. _goDispatchSeq already counts dispatches; this
+    //   counts stop requests, so sendUciCommand() can tell whether a stop arrived during
+    //   its own write. Touched ONLY under _discardFlagLock (same leaf-lock discipline).
+    private long _stopRequestedSeq = 0;
     // v1.2.1 round-10 (review-D P3): moved from line ~1175 (mid-class) to the
     //   main field block for readability. Holds the pending Chess960 mode so
     //   the flag survives engine restarts and is re-applied by startEngineInternal.
@@ -3649,6 +3654,9 @@ public class StockfishNative {
      *   monitor is retained for command ordering (only one command at a time).
      */
     private synchronized void sendUciCommand(String command) {
+        // round-109 (CR-6): stop-vs-commit bookkeeping for a go command.
+        long _stopSeqAtDispatch = 0;
+        boolean _stopAfterGoWrite = false;
         if (engineWriter == null) {
             Log.e(TAG, "Cannot send command - engine writer is null");
             return;
@@ -3676,7 +3684,20 @@ public class StockfishNative {
                 // Register the dispatch BEFORE any bestmove can exist, so the
                 //   post-flush publish can tell whether the reader already
                 //   claimed THIS go result.
-                synchronized (_discardFlagLock) { _goDispatchSeq++; }
+                synchronized (_discardFlagLock) {
+                    _goDispatchSeq++;
+                    _stopSeqAtDispatch = _stopRequestedSeq;
+                }
+                // round-109 (CR-6): a stop that arrived BEFORE the bytes went out wins --
+                //   do not submit the search at all. engineStop() has already put the
+                //   state into STATE_NONE and cleared _isPondering, so returning here
+                //   leaves the state consistent with a stopped engine.
+                synchronized (_discardFlagLock) {
+                    if (_stopRequestedSeq != _stopSeqAtDispatch) {
+                        Log.i(TAG, "go cancelled before write - a stop arrived during setup");
+                        return;
+                    }
+                }
             }
             try {
                 Log.d(TAG, "Sending UCI: " + command); // mobsf-ignore: android_logging
@@ -3705,6 +3726,21 @@ public class StockfishNative {
                     //   could arm the discard flag with nothing left to consume it.
                     synchronized (_discardFlagLock) {
                         if (_goClaimSeq < _goDispatchSeq) { _goIssuedForCurrentState = true; }
+                        // round-109 (CR-6): a stop that arrived DURING the write must still
+                        //   terminate the search -- arm the discard flag so the bestmove it
+                        //   produces is not consumed as a legitimate result, and send stop
+                        //   right after this block. A stop that arrives LATER still takes
+                        //   engineStop()'s normal path (the marker is true by then).
+                        if (_stopRequestedSeq != _stopSeqAtDispatch) {
+                            _discardingPonderBestmove = true;
+                            _stopAfterGoWrite = true;
+                        }
+                    }
+                    if (_stopAfterGoWrite) {
+                        _stopAfterGoWrite = false;
+                        try { sendUciCommand("stop"); } catch (Exception ex) {
+                            Log.w(TAG, "post-write stop failed", ex);
+                        }
                     }
                 }
             } catch (IOException e) {
@@ -3853,7 +3889,8 @@ public class StockfishNative {
      * comments above, so measure before deciding whether to merge payloads.
      */
     private static final int MULTIPV_SLOTS = 8;
-    private final String[] _pendingMultiPvJs = new String[MULTIPV_SLOTS];
+    private final java.util.concurrent.atomic.AtomicReferenceArray<String> _pendingMultiPvJs =
+            new java.util.concurrent.atomic.AtomicReferenceArray<>(MULTIPV_SLOTS);
     private volatile boolean _multiPvFlushScheduled = false;
 
     /**
@@ -3871,15 +3908,20 @@ public class StockfishNative {
             postJsCallbackDirect(jsExpression);
             return;
         }
-        _pendingMultiPvJs[slot] = jsExpression;
+        _pendingMultiPvJs.set(slot, jsExpression);
         if (!_multiPvFlushScheduled) {
             _multiPvFlushScheduled = true;
             mainHandler.postDelayed(new Runnable() {
                 public void run() {
                     _multiPvFlushScheduled = false;
                     for (int i = 0; i < MULTIPV_SLOTS; i++) {
-                        final String js = _pendingMultiPvJs[i];
-                        _pendingMultiPvJs[i] = null;
+                        // round-109 (CodeRabbit PR#68 #5): getAndSet makes "take and clear"
+                        //   atomic. The old read-then-null let the reader thread write B into
+                        //   the slot between the two statements, and the null-ing then deleted
+                        //   B -- that progress line was neither delivered nor retained. The
+                        //   atomic array also gives the main thread a visibility guarantee the
+                        //   plain String[] never had.
+                        final String js = _pendingMultiPvJs.getAndSet(i, null);
                         if (js != null) {
                             postJsCallbackDirect(js);
                         }
@@ -4978,6 +5020,7 @@ public class StockfishNative {
         //   reading it outside the lock let a stop observe a stale true.
         boolean _armDiscard;
         synchronized (_discardFlagLock) {
+          _stopRequestedSeq++;
           _armDiscard = stateBefore != STATE_NONE && _goIssuedForCurrentState;
           if (_armDiscard) {
             _discardingPonderBestmove = true;

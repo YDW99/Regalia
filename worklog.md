@@ -1411,3 +1411,12 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - bundle：`bdab55e4…` / 1682884 B / 27292 LF；双 pin + 9 份台账同批前进。
 - 未落地：B-04 / 7.6 / R-06 / R-07（`f783179` 基线不可达）。
 - **边界**：APK 重建与上传按用户指示推迟到三批全部完成；本轮未做远端写操作。
+
+## round-109（2026-12-04）
+
+- 依据 round-107 报告搁置的 4 项（固定基线 `f783179` 本轮已可按 SHA 取到）+ CodeRabbit PR #68 复审邮件 6 条。
+- 门禁 4 项：B-04（v11+v13 的 `def` 顺序校验）/ R-06（v11 模式面）/ R-07a（v11 禁止材料判定）/ 7.6（共享机制抽取到 `verifier/v11/_gate_common.py`）。四项叠加终验全绿：v11 27/27 · v13 38/38 · integration 19/19×2。
+- CodeRabbit 6 条逐条核实：#1 字面要求已由 round-108 段落满足（误报），但暴露 BUILDING.md 仍写「APK 未重建」而 round-108 APK 实际已交付 → 补记；#2 / #3 是 round-108 自己引入的回归 → 必修；#4 / #5 / #6 经核实成立。
+- **CR-6 已覆盖窗口**：stop 在 dispatch 登记后、`write()` 之前 → 取消 go（不写出）；stop 在 `write()` 期间 → 发布后立即补发 stop 并 arm discard。**残余窗口**：stop 在补发之后才到达 → 走 `engineStop()` 常规路径（此时 `_goIssuedForCurrentState` 已为 true）。
+- 验证：`check(` 27/38 未变；B-04 / R-06 / R-07 三个回归测试全绿；bundle 两次重建逐字节一致 `dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645…` / 1684305 B / 27321 LF；双 pin + 9 份台账同批前进。
+- 边界：本轮未做远端写操作（待用户确认）；R-07b 需改 workflow，未做。
