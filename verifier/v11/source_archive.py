@@ -159,7 +159,13 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   description line was sliced horizontally).
 #   New SHA-256 511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4 / 1671018 B / 27131 LF.
 #   Previous round-105 pin ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47 / 1670453 B / 27124 LF retained above as history.
-BUNDLE_SHA256 = "511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4"
+# v1.2.4 round-108: BUNDLE_SHA256 follows the round-108a+b+c rebuilt
+#   chess.html (a=27 items zero-bundle-risk, b=11 concurrency fixes,
+#   c=16 chess.src changes incl. B-01 executeMove game-over guard, 7.2
+#   legalMoves/allLegalMoves split, 7.4 S4624 template flattening).
+#   New SHA-256 bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518 / 1682884 B / 27292 LF.
+#   Previous round-106 pin 511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4 / 1671018 B / 27131 LF retained above as history.
+BUNDLE_SHA256 = "bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
