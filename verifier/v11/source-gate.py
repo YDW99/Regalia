@@ -960,6 +960,23 @@ def main() -> None:
         #   OPEN/CONFIRMED triage ledger. Documentation only; the
         #   check() counts (27 / 38) are unchanged.
         "docs/round98-sonarcloud-triage.md",
+        # v1.2.4 round-108 (RANGE REGISTRATION, second pass): three paths that
+        #   round-108 CHANGED are absent from THIS set. The first pass registered
+        #   the two Java files in allowed_java only and eco-data.js nowhere at
+        #   all -- but the out-of-scope boundary reads allowed_exact +
+        #   allowed_prefixes, a DIFFERENT set, so all three stayed invisible until
+        #   that boundary was actually reached. CI run 47259145773 aborted earlier,
+        #   at check("Java changes are an allowed subset"), and never got here.
+        #   A local replay of the gate tree against the fixed f783179 base
+        #   reproduced exactly these three OUT_OF_SCOPE lines.
+        #   Pure widening -- no check( added, the 27 statement-level count is
+        #   unchanged. EngineHealthMonitor.java / HapticManager.java: the C-05a /
+        #   C-15 deletions already registered in allowed_java. eco-data.js: the
+        #   R-05 cross-module WRITE accessors (setEcoCacheKey / setEcoCacheResult
+        #   / setEcoHashMaps) shipped in upload.zip.
+        "src/main/java/com/Regalia/EngineHealthMonitor.java",
+        "src/main/java/com/Regalia/HapticManager.java",
+        "src/main/assets/chess.src/eco-data.js",
     }
     allowed_prefixes = (".github/assets/",
                         # round-97 (R97-X2): .github/assets/ holds the
