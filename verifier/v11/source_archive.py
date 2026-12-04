@@ -165,7 +165,13 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   legalMoves/allLegalMoves split, 7.4 S4624 template flattening).
 #   New SHA-256 bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518 / 1682884 B / 27292 LF.
 #   Previous round-106 pin 511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4 / 1671018 B / 27131 LF retained above as history.
-BUNDLE_SHA256 = "bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518"
+# v1.2.4 round-109: BUNDLE_SHA256 follows the round-109 rebuilt chess.html
+#   (CR-2 restored the synchronous ctrl-card hide in ui.js; CR-3 added
+#   queryECOCompleted() in game-logic.js and switched the exported [ECO] /
+#   [Opening] tags in ai-bridge.js to it).
+#   New SHA-256 dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645 / 1684305 B / 27321 LF.
+#   Previous round-108 pin bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518 / 1682884 B / 27292 LF retained above as history.
+BUNDLE_SHA256 = "dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
