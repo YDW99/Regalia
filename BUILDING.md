@@ -3,6 +3,105 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-106 build notes (2026-12-04) — dialog structure fix + APK rebuild
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-106 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### APK rebuilt and re-verified
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,713,683 bytes**, SHA-256
+`773818c5405c28375141cb6fbdc25c3a50f411b152efe8ba16bd7f9f9022a39e`.
+
+`verifier/v11/verify-apk.py` and `verifier/v13/verify-apk.py` both report
+`APK-V11-GATE OK` / `APK-V13-GATE OK` on the **actual delivered bytes** —
+release build, **v1+v2+v3** signatures, certificate `45bc6d36…`,
+`versionCode='10204'` / `versionName='1.2.4'`, `sdkVersion:'23'` /
+`targetSdkVersion:'35'` / `compileSdkVersion:'35'`, ABI
+(`native-code: 'arm64-v8a'`), the **eight** baseline permissions, signing
+blocks, the **current bundle** and the **exact engine**.
+
+| property | value |
+|---|---|
+| `engine_bytes` | 100,695,968 |
+| `engine_sha256` | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| `bundle_bytes` | 1,671,018 |
+| `bundle_sha256` | `511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4` |
+| `native_libraries` | `libc++_shared.so`, `libengine_bridge.so`, `libstockfish.so` |
+| `zip_entries` | 34, `crc_ok=true`, `duplicate_entries=0` |
+
+**Build ORDER matters.** The APK was rebuilt **after** the v11/v13
+`BUNDLE_SHA256` advance to `511b8430…`.
+
+**Build environment**: `GRADLE_USER_HOME=/workspace/round100/gradle-home`, JDK
+17.0.2, SDK `platforms;android-35` / `build-tools;35.0.0`, NDK 27.2.12479018,
+CMake 3.31.6. `BUILD SUCCESSFUL in 1m`, gradle exit code 0, 51 actionable tasks
+(8 executed, 43 up-to-date). **No Java source changed in round-106**, so the
+`javac` compile-check was not re-run.
+
+### T-106-01 — the New Game dialog over-closed `.dlg-content` (Redmi K Pad)
+
+Found from two real-device screenshots (landscape 3008×1880 / portrait
+1880×3008). **Pre-existing defect, NOT introduced by round-105** — the round-105
+baseline has the identical per-line div counts.
+
+`_renderNewGameDialog`'s AI-opening-book section closed its `.dlg-sec`, THEN
+emitted the `eco_book_desc` note, THEN closed once more. The stray closing tag
+closed `.dlg-content` early, so `.dlg-btns` escaped `.dlg` and became its flex
+**sibling** inside `.dov` (which is `display:flex; justify-content:center`).
+
+Observed on the device:
+
+- **Landscape** — Cancel / Start rendered **beside** the card instead of inside
+  it; the card sat off-centre; the bottom content was clipped by the base
+  `max-height:85vh` (`自由开局` cut off).
+- **Portrait** — `.dlg` lost its `flex-direction:column` fullscreen layout (the
+  `.dlg:not([style*="max-width"]) > .dlg-content` / `> .dlg-btns` rules are
+  direct-child selectors), so the `eco_book_desc` line became a bare flex item of
+  `.dlg`, got squeezed, and was **sliced horizontally** — only the top half of
+  the glyphs was visible.
+
+Fix: delete the stray closing tag (5 characters). The note now sits inside
+`.dlg-sec` and the section closes exactly once.
+
+**Structural assertion, before → after** (measured on the BUILT bundle, not just
+the source):
+
+| measure | round-105 | round-106 |
+|---|---|---|
+| `.dlg-btns` depth inside `.dov` | **2** (escaped `.dlg`) | **3** (`.dov > .dlg > .dlg-btns`) |
+| `_renderNewGameDialog` div depth | **−1** | **0** |
+
+### Round-106 local verification (measured in this round)
+
+| check | result |
+|---|---|
+| `build-chess.py` determinism | two consecutive rebuilds **byte-identical** |
+| bundle identity | 27,131 LF / 1,671,018 B / `511b8430…`, equal to **both** pins |
+| `node --check`, 10 `chess.src` modules | 10/10 pass |
+| `draw-claim-scope-test.js` | `passed=10 total=10` |
+| `eval-persistence-test.js` | `passed=19 total=19` |
+| `rav-flatten-diff.js` | `passed=11 total=11` |
+| `rav-dedup-test.js` | `passed=11 total=11` |
+| `perft-test.js` | `passed=23 total=23` |
+| `archive-scan-lzma-test.py` | `passed=7 total=7` |
+| APK six-fold check | v11 + v13 both `OK` on the delivered bytes |
+
+### A long-standing open item is now closed
+
+The `开始游戏 ♟` button's `♟` **does render on a real device** — visible in both
+the landscape and the portrait Redmi K Pad screenshots. The "`♟️` rendering has
+no physical-device verification" caveat carried since round-103 is therefore
+resolved. (This round changed no glyph; the screenshots simply provide the
+verification that was missing.)
+
+**Not claimed here.** The v11 27/27 and v13 38/38 source gates need the fixed
+baseline tree `f78317919818a02c1fa169a99b85cad6ebf8a1fe`, which is not
+available locally — they remain CI work. `HYPEROS3-STATIC-ONLY` still prints, so
+the 16 KB-page statement remains **static**. The two `source_archive.py` pin
+advances must be **direct-pushed** before `upload.zip` is uploaded.
+
 ## v1.2.4 round-105 build notes (2026-12-04) — 11-item remediation + APK rebuild
 
 **Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-105 is a

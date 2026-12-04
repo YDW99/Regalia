@@ -2414,7 +2414,14 @@ if(dlgTimeControl.type!=='off'){
 h+=`<div style="font-size:.7rem;color:var(--muted);margin-top:4px">${T('time_control_note')}</div>`;
 h+=`</div>`;
 const _ecoGrayed=dlgChess960;
-h+=`<div class="dlg-sec"><h3>${T('ai_book')}</h3><div class="toggle" onclick="${_ecoGrayed?'':`dlgBookMoves=!dlgBookMoves;HapticManager.fire(dlgBookMoves?'TOGGLE_ON':'TOGGLE_OFF');render()`}" style="margin-bottom:10px;${_ecoGrayed?'opacity:.4;pointer-events:none':''}"><span>${T('book_moves')}</span><div class="toggle-sw${dlgBookMoves?' on':''}"></div></div>${_ecoGrayed?`<div style="font-size:.7rem;color:var(--red);margin-top:-4px;margin-bottom:6px">${T('gray_disabled_by_chess960')}</div>`:''}</div><div style="font-size:.72rem;color:var(--muted);margin-bottom:10px">${T('eco_book_desc')}</div></div>`;
+// v1.2.4 round-106 (T-01): the AI-book section used to close its .dlg-sec BEFORE
+//   emitting the eco_book_desc note and then closed ONCE MORE, which over-closed
+//   .dlg-content -- .dlg-btns (below) escaped .dlg and became its flex SIBLING
+//   inside .dov. On a tablet that put Cancel/Start BESIDE the card instead of
+//   inside it, pushed the card off-centre, and in portrait squeezed the desc
+//   line into a horizontally sliced sliver (Redmi K Pad, 2026-12-04). The stray
+//   closing tag is gone: the note now sits inside .dlg-sec and the section closes once.
+h+=`<div class="dlg-sec"><h3>${T('ai_book')}</h3><div class="toggle" onclick="${_ecoGrayed?'':`dlgBookMoves=!dlgBookMoves;HapticManager.fire(dlgBookMoves?'TOGGLE_ON':'TOGGLE_OFF');render()`}" style="margin-bottom:10px;${_ecoGrayed?'opacity:.4;pointer-events:none':''}"><span>${T('book_moves')}</span><div class="toggle-sw${dlgBookMoves?' on':''}"></div></div>${_ecoGrayed?`<div style="font-size:.7rem;color:var(--red);margin-top:-4px;margin-bottom:6px">${T('gray_disabled_by_chess960')}</div>`:''}<div style="font-size:.72rem;color:var(--muted);margin-bottom:10px">${T('eco_book_desc')}</div></div>`;
 if(dlgChess960&&!dlgBookMoves){
   h=_renderChess960Settings(h);
 }else{

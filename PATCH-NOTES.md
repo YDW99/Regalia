@@ -1107,3 +1107,30 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
   `BUNDLE_SHA256` 同批前进，旧 pin `042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b` / 1668520 B / 27090 LF 保留为历史注释。
 - **边界**：`♟️` 渲染仍未做真机核验；v11 27/27、v13 38/38 需 CI 实测；本轮未触碰
   `verifier/v11|v13/` 门禁程序（只改 `source_archive.py` 的 pin）。
+## round-106 — Redmi K Pad 真机截屏暴露的 dialog 结构缺陷（2026-12-04）
+
+- **输入**：Redmi K Pad 真机截屏 2 张（横屏 3008×1880 / 竖屏 1880×3008），无外部评审意见。
+- **判定**：1 项任务（T-106-01）。**既有缺陷，非 round-105 引入** —— round-105 基线逐行 div 计数完全相同。
+- **现象（真机实测）**：
+  - 横屏：「取消 / 开始游戏」渲染在 dialog 卡片**右侧外部**；卡片左偏（未居中）；底部内容被
+    `max-height:85vh` 裁掉（`自由开局` 被切断）；toast 压在卡片内容上。
+  - 竖屏：`eco_book_desc`（「开启后，AI将优先从ECO开局库中选择开局走法，使开局更规范」）
+    **被横向切片**，只剩上半截字形；卡片贴左、按钮浮在右侧。
+- **根因**：`ui.js` `_renderNewGameDialog` 的 AI 开局库段（`.dlg-sec`）先闭合自身、再输出
+  `eco_book_desc` 说明 div、最后**又闭合一次**。多出的闭合标签把 `.dlg-content` 提前关掉，
+  于是 `2424`/`.dlg-btns` 逃出 `.dlg`，变成 `.dov` 里的 flex **兄弟节点** —— `.dov` 是
+  `display:flex; justify-content:center`，所以卡片与按钮**并排**。整函数 `<div>`=20 / `</div>`=21，
+  **差 −1**；它调用的 `_renderChess960Settings` / `_renderClassicOpeningsList` 均配平。
+- **连锁后果**：竖屏下 `.dlg` 失去 `flex-direction:column` 全屏布局（`.dlg:not([style*="max-width"])`
+  那组规则以 `> .dlg-content` / `> .dlg-btns` 为直接子选择器），`eco_book_desc` 变成 `.dlg` 的裸 flex
+  子项被挤压 → 文字被横向切片。
+- **修法**：删除那个多余闭合标签（5 字符），`eco_book_desc` 回到 `.dlg-sec` 内、该段只闭合一次。
+- **结构断言（修复前后对比）**：`.dlg-btns` 在 `.dov` 内的 div 深度 **2 → 3**
+  （`.dov > .dlg > .dlg-btns`）；`_renderNewGameDialog` 的 div 深度 **−1 → 0**。
+- **验证**：10 个 `chess.src` 模块 `node --check` 10/10；6 组 guardrail 全 `passed=total`；
+  `build-chess.py` 两次重建逐字节一致；`javac` 未涉及（本轮无 Java 改动）。
+- **bundle**：`chess.html` 27131 LF / 1671018 B / SHA-256 `511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4`；v11/v13
+  `BUNDLE_SHA256` 同批前进，旧 pin `ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47` / 1670453 B / 27124 LF 保留为历史注释。
+- **顺带关闭一条长期遗留**：`开始游戏 ♟` 按钮上的 `♟` 在 Redmi K Pad 真机上**确实渲染**
+  （横竖屏均可见）—— round-103 起的「`♟️` 未做真机核验」自此关闭。
+- **边界**：v11 27/27、v13 38/38 需 CI 实测；本轮未触碰 `verifier/v11|v13/` 门禁程序（只改 pin）。
