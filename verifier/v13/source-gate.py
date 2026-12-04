@@ -1031,6 +1031,18 @@ def main() -> None:
         ".github/workflows/release-helper.yml",
         "Manual/Regalia-v1.2.4-manual-en.html", "Manual/Regalia-v1.2.4-manual-zh.html",
         "verifier/v3/round54-pr56-triage.js",
+        # v1.2.4 round-108 (C-07): RANGE REGISTRATION for config/pmd-ruleset.xml.
+        #   The ruleset header carried a stale ACTIVATION instruction telling the
+        #   next maintainer to edit pmd.yml — but pmd.yml has referenced this file
+        #   since round-68 and the two dead PMD-6 alias references were removed in
+        #   the same edit. Left as-is it invites a pointless, risky edit of an
+        #   already-verified workflow. Correcting it requires this path to be in the
+        #   allowed set; it never was, so the edit would be OUT_OF_SCOPE.
+        #   Pure widening — no check( added, 38 statement-level count unchanged.
+        #   check("project PMD ruleset preserved", ...) only asserts two substrings
+        #   ("rulesets/java/quickstart.xml" and the ControlStatementBraces exclude),
+        #   so a comment-only edit cannot break it.
+        "config/pmd-ruleset.xml",
         # v1.2.4 round-96 (W0-1 / VER-01): the v1 watchdog harness is a
         #   LIVING test that must express round-94's dual-clock semantics.
         #   This path is not in any allowed_prefix and was absent from the
@@ -1056,7 +1068,6 @@ def main() -> None:
         # v1.2.4 round-91: three reviewed paths join the allowed boundary.
         #   RANGE REGISTRATION against the fixed f783179 base (not a
         #   relaxation of any security check); check() counts stay 27/38.
-        ".github/workflows/sonarcloud.yml",
         ".github/workflows/issue-auto-label.yml",
         "src/main/cpp/engine_jni.cpp",
         # v1.2.4 round-91 REGRESSION FIX (CI run #113): round90 registered
