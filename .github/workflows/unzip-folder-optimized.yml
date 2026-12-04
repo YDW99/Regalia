@@ -1009,10 +1009,6 @@ jobs:
           python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
           python3 verifier/v13/integration-tests.py
           python3 verifier/v11/integration-tests.py
-          # v1.2.4 round-108 (F-03): switched from a bare call to run_guard so a
-          #   missing file emits ::notice:: instead of aborting the whole step
-          #   with "command not found".
-          run_guard verifier/v13/eval-persistence-test.js node
 
           # FIX-2: round-87 guardrails are produced by T-01 / T-27 / T-37.
           #   Until each script lands, its segment is simply not active —
@@ -1036,6 +1032,11 @@ jobs:
               echo "::notice::guardrail not landed yet (segment inactive): $file"
             fi
           }
+
+          # v1.2.4 round-108 (F-03): switched from a bare call to run_guard so a
+          #   missing file emits ::notice:: instead of aborting the whole step
+          #   with "command not found".
+          run_guard verifier/v13/eval-persistence-test.js node
           run_guard verifier/v13/draw-claim-scope-test.js node
           run_guard verifier/v13/archive-scan-lzma-test.py python3
           run_guard verifier/v13/rav-flatten-diff.js node
