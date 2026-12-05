@@ -17,7 +17,7 @@
 |---|---|
 | Java → 引擎 | `ProcessBuilder("libstockfish.so")`，命令写入 stdin，**由单线程执行器串行发出** |
 | 引擎 → Java | stdout 由独立读取线程逐行读取，解析 `info` / `bestmove` / `option` / `id` |
-| JS → Java | `AndroidBridge.<方法>()`，当前 **127 个** `@JavascriptInterface` 方法 |
+| JS → Java | `AndroidBridge.<方法>()`，当前 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明 |
 | Java → JS | `postJsCallback("<jsFn>(<payload>)")` |
 
 **串行化是刻意的**：UCI 命令若交叉，引擎会收到非法序列。SF-Exec 单线程执行器保证 `go` / `stop` / `setoption` / `isready` 不交叉。
