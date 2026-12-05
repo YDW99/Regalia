@@ -78,7 +78,7 @@ WebView 只加载本地 asset，并禁用：
 - `setAllowUniversalAccessFromFileURLs(false)`
 - `setMixedContentMode(MIXED_CONTENT_NEVER_ALLOW)`
 
-**这构成一条重要的安全前提**：桥接面（当前 **127 个** `@JavascriptInterface` 方法）之所以可信，是因为页面内永不出现 XSS。因此"桥接面最小化"与"回调契约对齐"是安全属性，见 [架构](Architecture) 的「跨域契约」。
+**这构成一条重要的安全前提**：桥接面（当前 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明）之所以可信，是因为页面内永不出现 XSS。因此"桥接面最小化"与"回调契约对齐"是安全属性，见 [架构](Architecture) 的「跨域契约」。
 
 ## 文件写入
 
