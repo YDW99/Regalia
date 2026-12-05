@@ -37,22 +37,22 @@ Regalia 是**四个执行域共享同一份状态**的架构：WebView(JS) ⇄ J
 
 | 层 | 规模 |
 |---|---|
-| Java（`src/main/java/com/Regalia/*.java`） | 20 个文件 / **17,240 行** |
+| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->17,240<!-- /fact --> 行** |
 | 其中 `StockfishNative.java` | **6,243 行** |
 | JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | 10 模块 + 模板 / **27,354 行** |
-| 生成物 `chess.html` | **27,321 行 / 1,684,305 字节** |
+| 生成物 `chess.html` | **<!-- fact:bundle-lines -->27,321<!-- /fact --> 行 / <!-- fact:bundle-bytes -->1,684,305<!-- /fact --> 字节** |
 
 ## 桥接面是安全面
 
-`StockfishNative` 暴露的 `@JavascriptInterface` 方法当前为 **127 个**（复算：`grep -rhoE "@(android\\.webkit\\.)?JavascriptInterface" src/main/java/com/Regalia/*.java | wc -l`）。它们全部对页面内任意 JS 可见。**该数字自 round-96 的 100 增长到 127** —— 桥接面在扩大。
+全仓带 `@JavascriptInterface` 注解的方法声明当前共 **<!-- fact:bridge-methods -->105<!-- /fact --> 个**，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**（复算：`python3 verifier/v13/wiki-facts.py`）。它们全部对页面内任意 JS 可见。**注意口径**：直接 `grep -o` 注解名会得到 128，因为注释里也写了 23 处 `@JavascriptInterface` —— 那是文本出现次数，不是方法数。
 
-WebView 侧的加固是正确的：禁 `file://` 访问、禁 universal access、CSP `default-src 'none'`。**因此"桥接面最小化"与"回调契约对齐"是安全属性，不只是整洁问题** —— 一旦页面内出现 XSS，这 127 个方法就是攻击面。
+WebView 侧的加固是正确的：禁 `file://` 访问、禁 universal access、CSP `default-src 'none'`。**因此"桥接面最小化"与"回调契约对齐"是安全属性，不只是整洁问题** —— 一旦页面内出现 XSS，这 <!-- fact:bridge-methods -->105<!-- /fact --> 个方法就是攻击面。
 
 具体加固措施见 [安全姿态](Security-Posture)。
 
 ## JS 模块与拼接顺序
 
-`chess.html` 由 `build-chess.py` 把 10 个模块按**固定顺序**拼进 `index.html.tpl` 生成：
+`chess.html` 由 `build-chess.py` 把 <!-- fact:js-module-count -->10<!-- /fact --> 个模块按**固定顺序**拼进 `index.html.tpl` 生成：
 
 ```
 game-logic → chess960 → pgn-standard → state-store → ai-bridge
@@ -67,7 +67,7 @@ game-logic → chess960 → pgn-standard → state-store → ai-bridge
 python3 build-chess.py     # 两次运行必须逐字节一致
 ```
 
-当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → `dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645`。
+当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → `<!-- fact:bundle-sha256 -->dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645<!-- /fact -->`。
 
 > 历史文档里写过多个互相矛盾的"当前" bundle 指纹。round-110 已把 `BUILDING.md` 的措辞改为「round-N bundle」并注明**不代表下一轮已验证**。唯一可信的仍是 `verifier/v13/source_archive.py` 里钉住的值，因为它由构建流程校验。**永远以复算结果为准**。
 
