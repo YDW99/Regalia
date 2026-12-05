@@ -28,7 +28,7 @@
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | v1.2.4，versionCode `10204`（`version.properties`：MAJOR=1 MINOR=2 PATCH=4 BUILD=124） |
+| 当前版本 | v<!-- fact:version-name -->1.2.4<!-- /fact -->，versionCode `<!-- fact:version-code -->10204<!-- /fact -->`（`version.properties`：MAJOR=1 MINOR=2 PATCH=4 BUILD=124） |
 | 最低系统 | Android 6.0（API 23） |
 | 目标 / 编译 SDK | API 35（Android 15） |
 | 支持架构 | 仅 `arm64-v8a` |
