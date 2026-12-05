@@ -1,0 +1,40 @@
+License classification for this directory (docs/wiki/)
+======================================================
+
+All files in this directory are original Regalia project work, licensed under
+AGPL v3 (see the root LICENSE file for the full text).
+
+These 18 files are the SOURCE of the project's GitHub wiki. The
+`.github/workflows/publish-wiki.yml` job mirrors them into the separate
+`YDW99/Regalia.wiki.git` repository on every push that touches this directory,
+so the wiki is a generated artefact of this repository — edit here, never in
+the wiki web UI.
+
+  - Home.md                  entry page / reading routes / quick facts
+  - Installation.md          install and first launch
+  - Manual-Index.md          index into the shipped manuals
+  - Troubleshooting.md       common failures
+  - Architecture.md          module and data-flow overview
+  - Code-Map.md              file-by-file map
+  - Building.md              build from source
+  - Verification.md          verifier gates and the CI battery
+  - Contributing.md          contribution guide
+  - Engine-Integration.md    Stockfish 19 integration
+  - Security-Posture.md      security posture and audit notes
+  - License.md               licensing summary
+  - Known-Issues.md          known issues and in-flight items
+  - Releases.md              release history
+  - Glossary.md              ubiquitous-language glossary
+  - _Sidebar.md              wiki sidebar (GitHub wiki convention)
+  - _Footer.md               wiki footer (GitHub wiki convention)
+  - _Page-Template.md        wiki page template (GitHub wiki convention)
+
+No third-party source, no generated artefact and no binary is stored here.
+
+AI-GEN: AI assisted
+These files were AI-assisted and have been reviewed for AGPL v3 compliance.
+
+(v1.2.4 round-112: created with the wiki source pages. Registering the directory
+required a v11/v13 allowed_prefixes RANGE REGISTRATION ("docs/wiki/"), which is
+a scope registration only: the 27 / 38 check counts are unchanged and no
+security assertion was relaxed.)
