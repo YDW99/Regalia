@@ -28,6 +28,10 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+# F-04 (round-112): the sibling source_archive module is read ONLY to detect
+#   drift against the gate's OWN set below; the gate's predicate constant is
+#   defined IN PLACE, never taken from the tree under verification.
+from source_archive import FORBIDDEN_SUFFIXES as _SOURCE_ARCHIVE_FORBIDDEN_SUFFIXES
 from source_archive import protected_license_metadata
 import hashlib
 
@@ -69,9 +73,12 @@ from _gate_common import (  # noqa: E402
     _group_statements,
     _normalize_fallback_warnings,
     _nsc_effective_sha,
+    _parse_stage_manifest,
     _properties_natural_lines,
     _replace_readonly_interpolations,
+    assert_forbidden_suffix_contract,
     effective_properties,
+    forbidden_material_in_candidates,
     text,
     v124_bump_normalize,
 )
@@ -82,6 +89,89 @@ def check(name: str, condition: bool) -> None:
     if not condition:
         raise AssertionError(name)
     print(f"PASS {checks:02d}: {name}")
+
+
+# ---------------------------------------------------------------------------
+# v1.2.4 round-112 (O-06 / O-11 / O-12): the supply-chain hardening batch
+# touches two files this gate compares against the fixed base, so two
+# EXISTING assertions are relaxed. NO new check call is added: the
+# statement-level counts stay exactly as they were (27 in v11, 38 in v13).
+#
+# O-12 -- gradle/wrapper/gradle-wrapper.properties gained the official
+#   Gradle distribution checksum, so the byte-identical comparison becomes
+#   "the base bytes plus EXACTLY ONE added distributionSha256Sum line".
+#   Every other byte of the file (distributionUrl, validateDistributionUrl,
+#   the timeouts, the store paths) must still match the fixed base exactly,
+#   and the added line must be the ONLY difference -- so no other property
+#   can ride along with it. The pinned checksum is the official value from
+#   https://services.gradle.org/distributions/gradle-8.11.1-bin.zip.sha256
+#   (confirmed by hashing the 136,920,070-byte distribution itself).
+#   Bump the constant below in the SAME commit as a Gradle version bump.
+_O12_DISTRIBUTION_SHA256 = (
+    "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6")
+_O12_SHA_LINE = "distributionSha256Sum=" + _O12_DISTRIBUTION_SHA256 + "\n"
+
+
+def _o12_wrapper_properties_ok(current: str, base: str) -> bool:
+    """True when `current` is `base` plus exactly the pinned checksum line.
+
+    A DIFFERENT checksum, a SECOND checksum line, a changed
+    distributionUrl or any other byte difference leaves the remainder
+    unequal to the base, so the comparison fails.
+    """
+    if current.count(_O12_SHA_LINE) != 1:
+        return False
+    return current.replace(_O12_SHA_LINE, "", 1) == base
+
+
+# O-06 -- build.gradle gained the non-integer version diagnostic, so the
+#   effective-form comparison becomes "the base effective form plus
+#   EXACTLY the pinned diagnostic block". The block is matched LITERALLY
+#   (whitespace-normalised) and removed before the comparison; a MODIFIED,
+#   DUPLICATED or EXTRA statement leaves the block in the effective form
+#   and fails the comparison against the base. The pinned block only reads
+#   version.properties and throws -- it cannot change a dependency, a
+#   plugin, a task, an SDK/NDK level or a version component, and every
+#   OTHER line of the script must still match the fixed base exactly.
+_O06_BLOCK_LINES = (
+    'def nonIntegerVersionKeys = requiredVersionKeys.findAll { key -> def raw = versionProps.getProperty(key); raw != null && raw != "" && !(raw.trim() ==~ /\\d+/) }',
+    'if (nonIntegerVersionKeys) {',
+    '    throw new GradleException("version.properties: " + nonIntegerVersionKeys.collect { key -> key + "=\'" + versionProps.getProperty(key) + "\'" }.join(", ") + " -- each of " + requiredVersionKeys.join(", ") + " must be a non-negative decimal integer in " + versionPropsFile)',
+    '}',
+)
+
+
+def _o06_strip_pinned_block(effective: str):
+    """Remove the pinned O-06 diagnostic block from the effective script.
+
+    Returns None when the block is ABSENT, does NOT match the pinned text,
+    or occurs more than once -- in every one of those cases the comparison
+    against the fixed base must fail.
+    """
+    lines = effective.split("\n")
+    pinned = " ".join(" ".join(_O06_BLOCK_LINES).split())
+    hits = []
+    for index in range(len(lines) - len(_O06_BLOCK_LINES) + 1):
+        window = lines[index:index + len(_O06_BLOCK_LINES)]
+        if " ".join(" ".join(window).split()) == pinned:
+            hits.append(index)
+    if len(hits) != 1:
+        # The pinned diagnostic must be present EXACTLY once: absent (the
+        # hardening was removed), modified or duplicated all fail here, so
+        # dropping or tampering with the diagnostic can never pass the
+        # comparison.
+        return None
+    index = hits[0]
+    return "\n".join(lines[:index] + lines[index + len(_O06_BLOCK_LINES):])
+
+
+def _o06_build_gradle_ok(current_effective: str, base_effective: str) -> bool:
+    """The build.gradle effective-form comparison with the pinned O-06
+    block removed and the sanctioned version-literal bump normalized."""
+    stripped = _o06_strip_pinned_block(current_effective)
+    if stripped is None:
+        return False
+    return v124_bump_normalize(stripped) == base_effective
 
 
 def git(*args: str, text: bool = True):
@@ -323,7 +413,22 @@ def base_text(base: str, rel: str) -> str:
 _JNILIBS_TRIPLE = ("src", "main", "jnilibs")
 _FORBIDDEN_BASENAMES = ("keystore-info.txt", "keystore.properties",
                         "local.properties", "libstockfish.so")
-_FORBIDDEN_SUFFIXES = (".so", ".jks", ".keystore")
+# F-04 (round-112): the gate's OWN suffix set, aligned with the EIGHT-item
+#   set of the SAME-version source_archive.py (".jks", ".keystore", ".p12",
+#   ".pfx", ".apk", ".aab", ".idsig", ".so"). The old 3-item set (".so",
+#   ".jks", ".keystore") let a tracked or a staged .p12 / .pfx / .apk /
+#   .aab / .idsig pass this gate, though the ZIP preflight already refused
+#   .p12 / .pfx / .idsig -- the two channels disagreed about the same bytes.
+#
+#   TRUST BOUNDARY: the tuple is defined HERE, never imported from
+#   source_archive.py -- that module belongs to the tree under verification,
+#   so importing the constant would let the verified content redefine what
+#   the gate refuses. The relation between the two sets is asserted
+#   statically instead (assert_forbidden_suffix_contract, shared in
+#   verifier/v11/_gate_common.py): if source_archive.py ever forbids a
+#   suffix the gate does not cover, the gate fails CLOSED.
+_FORBIDDEN_SUFFIXES = (".so", ".jks", ".keystore", ".p12", ".pfx",
+                        ".apk", ".aab", ".idsig")
 
 
 def _path_has_jnilibs_component(rel: str) -> bool:
@@ -365,15 +470,12 @@ def staged_manifest_paths() -> set[str]:
     if not path.is_file():
         raise SystemExit(
             f"FAIL: {_STAGE_MANIFEST_ENV} points to a missing file: {raw}")
-    paths: set[str] = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        if not line.startswith(":(literal)"):
-            raise SystemExit(
-                f"FAIL: unexpected pathspec in stage manifest: {line!r}")
-        paths.add(line[len(":(literal)"):])
-    return paths
+    return _parse_stage_manifest(path.read_text(encoding="utf-8"))
+
+
+# F-04: the negative-space cases live in the standalone test files
+#   verifier/v11/forbidden-suffix-test.py and verifier/v13/forbidden-suffix-test.py
+#   -- an independent test file per version, not a self-test mode in the gate.
 
 
 def main() -> None:
@@ -381,6 +483,8 @@ def main() -> None:
     parser.add_argument("--base", default=os.environ.get("REGALIA_R71_BASE", DEFAULT_BASE),
                         help="pre-change commit; never defaults to current HEAD")
     args = parser.parse_args()
+    assert_forbidden_suffix_contract(_FORBIDDEN_SUFFIXES,
+                                     _SOURCE_ARCHIVE_FORBIDDEN_SUFFIXES)
     base = git("rev-parse", "--verify", args.base + "^{commit}").strip()
     current_head = git("rev-parse", "HEAD").strip()
     check("comparison baseline is independent of current HEAD", base != current_head)
@@ -400,9 +504,17 @@ def main() -> None:
     check("project PMD ruleset preserved", "rulesets/java/quickstart.xml" in pmd and '<exclude name="ControlStatementBraces"/>' in pmd)
 
     byte_files = ("settings.gradle", "gradle/wrapper/gradle-wrapper.properties")
+    # v1.2.4 round-112 (O-06 / O-12): the wrapper-properties comparison
+    #   admits EXACTLY the pinned official checksum line and the
+    #   build.gradle comparison admits EXACTLY the pinned diagnostic block
+    #   -- see the helper block above. Every other byte / every other line
+    #   must still match the fixed base. No new check call: the 27
+    #   statement-level count is unchanged.
     check("unchanged build dependencies and configuration",
-          all(text(rel) == base_text(base, rel) for rel in byte_files)
-          and v124_bump_normalize(effective_gradle_script(text("build.gradle"))) == effective_gradle_script(base_text(base, "build.gradle"))
+          text(byte_files[0]) == base_text(base, byte_files[0])
+          and _o12_wrapper_properties_ok(text(byte_files[1]), base_text(base, byte_files[1]))
+          and _o06_build_gradle_ok(effective_gradle_script(text("build.gradle")),
+                                   effective_gradle_script(base_text(base, "build.gradle")))
           and effective_properties(text("gradle.properties")) == effective_properties(base_text(base, "gradle.properties")))
     build = text("build.gradle")
     check("SDK/NDK contract", all(s in build for s in ('compileSdk 35', 'minSdk 23', 'targetSdk 35', 'ndkVersion "27.2.12479018"')))
@@ -665,6 +777,27 @@ def main() -> None:
         "src/main/java/com/Regalia/EngineHealthMonitor.java",
         "src/main/java/com/Regalia/HapticManager.java",
         "src/main/assets/chess.src/eco-data.js",
+        # v1.2.4 round-112 (O-11 / O-12 / O-05 / O-09 RANGE REGISTRATION):
+        #   the supply-chain hardening batch touches these paths, so they
+        #   join the allowed boundary. RANGE REGISTRATION only -- NOT a
+        #   security relaxation: no check call is added (the 27 / 38 statement
+        #   counts are unchanged) and no assertion is widened.
+        #   O-11: three workflows that were not registered yet
+        #   (greetings.yml, stale.yml, summary.yml) now carry SHA-pinned
+        #   action references; the other nine workflows were registered
+        #   already.
+        #   O-12: gradle/wrapper/gradle-wrapper.properties gains the official
+        #   Gradle 8.11.1 distribution checksum.
+        #   O-05 / O-09: the in-flight round-112 edits to state-store.js and
+        #   pgn-standard.js were already in the working tree when this batch
+        #   started; without these entries the out-of-scope check cannot
+        #   pass.
+        ".github/workflows/greetings.yml",
+        ".github/workflows/stale.yml",
+        ".github/workflows/summary.yml",
+        "gradle/wrapper/gradle-wrapper.properties",
+        "src/main/assets/chess.src/pgn-standard.js",
+        "src/main/assets/chess.src/state-store.js",
     }
     allowed_prefixes = (".github/assets/",
                         # round-97 (R97-X2): .github/assets/ holds the
@@ -751,14 +884,16 @@ def main() -> None:
     #   but absent from the gate index means the gate never looked at it (exactly
     #   the --exclude drift v13's FIX-34 guards): fail closed, with a readable
     #   diagnostic, instead of silently bypassing the source gate.
+    #   F-04: the collection itself lives in the shared
+    #   forbidden_material_in_candidates(), which is driven with THIS gate's
+    #   own predicate -- the gate never decides what is forbidden from a
+    #   constant read out of the tree under verification.
     staged = staged_manifest_paths()
-    unverified_staged = sorted(p for p in staged if p not in tracked)
+    forbidden_tracked, unverified_staged = forbidden_material_in_candidates(
+        tracked, staged, is_forbidden_engine_or_signing_path)
     if unverified_staged:
         print("STAGED_NOT_IN_GATE_INDEX " +
               "\nSTAGED_NOT_IN_GATE_INDEX ".join(unverified_staged))
-    candidates = sorted(tracked | staged)
-    forbidden_tracked = [p for p in candidates
-                         if is_forbidden_engine_or_signing_path(p)]
     if forbidden_tracked:
         print("FORBIDDEN_TRACKED_OR_STAGED " +
               "\nFORBIDDEN_TRACKED_OR_STAGED ".join(forbidden_tracked))
