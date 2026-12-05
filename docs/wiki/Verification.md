@@ -15,7 +15,7 @@
 
 | 目录 | 内容 |
 |---|---|
-| `verifier/v1` … `v13` | 12 个版本的验证脚本（**没有 v12**）。当前主用 **v11 + v13 双门禁**：v11 `source-gate.py` **762 行**、v13 **850 行**，另有 round-109 抽出的共享模块 `verifier/v11/_gate_common.py` **538 行**（20 个逐字节相同的名字，**不含 `check(`**） |
+| `verifier/v1` … `v13` | 12 个版本的验证脚本（**没有 v12**）。当前主用 **v11 + v13 双门禁**：v11 `source-gate.py` **<!-- fact:v11-gate-lines -->776<!-- /fact --> 行**、v13 **<!-- fact:v13-gate-lines -->864<!-- /fact --> 行**，另有 round-109 抽出的共享模块 `verifier/v11/_gate_common.py` **<!-- fact:gate-common-lines -->538<!-- /fact --> 行**（20 个逐字节相同的名字，**不含 `check(`**） |
 | `verifier/runs/` | 历史运行日志，**409 个顶层条目** |
 | `verifier/README.md` | 逐版本追加的索引（append-only，本身就是一份"变更日志"） |
 
@@ -39,7 +39,7 @@
 
 ## CI 触发面（当前真实状态）
 
-`upload` 分支当前 **12 个** workflow（`sonarcloud.yml` 在 `main` 上存在、在 `upload` 上已被删除，因此 SonarCloud **不再在 `upload` 上运行**）：
+`upload` 分支当前 **<!-- fact:workflow-count -->13<!-- /fact --> 个** workflow（`sonarcloud.yml` 在 `main` 上存在、在 `upload` 上已被删除，因此 SonarCloud **不再在 `upload` 上运行**）：
 
 | Workflow | 触发分支 |
 |---|---|
