@@ -1,0 +1,91 @@
+# 发布索引
+
+> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **事实来源**：仓库 `PATCH-NOTES.md`、`worklog.md`、GitHub Releases
+> **最后核对**：2026-12-05 · 核对方式：`curl -s https://api.github.com/repos/YDW99/Regalia/releases`
+
+<!-- AI-GEN: AI assisted. This document was AI-assisted and has been
+     reviewed for AGPL v3 compliance. -->
+
+## 一句话结论
+
+本页是**索引**，不是发布日志全文。每一版的完整说明在仓库的 `PATCH-NOTES.md` 与 GitHub Releases。
+
+## 已发布的版本
+
+GitHub Releases 当前有 **17 个** release：
+
+```
+v1.2.3  2026-11-23   ← 最新已发布
+v1.2.2  2026-07-14
+v1.2.1  2026-07-14
+v1.2.0  2026-07-12
+v1.1.2  2026-07-05
+v1.1.1  2026-07-05
+v1.1.0  2026-07-05
+v1.0.9  2026-07-02
+v1.0.8  2026-07-02
+v1.0.7  2026-06-29
+v1.0.6  2026-06-27
+v1.0.5  2026-06-27
+v1.0.4  2026-06-25
+v1.0.3  2026-06-21
+v1.0.2  2026-06-19
+v1.0.1  2026-06-16
+v1.0.0  2026-06-15
+```
+
+每个 release 附带 `release.apk`、`README.zip`、`LICENSE.NOTICE.zip` 与中英双语手册。
+
+> ⚠️ **注意版本号的差异**：仓库 `version.properties` 当前是 **v1.2.4 / 10204**，但 GitHub Releases 的最新发布仍是 **v1.2.3**。v1.2.4 的代码在 `upload` 分支上，**尚未发布为 Release**（`PATCH-NOTES.md` 的 round-96 条目里明确写了"1.2.4 APK 重签"属于"未做"事项）。**普通用户请下载 v1.2.3**。
+
+查询命令：
+
+```bash
+curl -s https://api.github.com/repos/YDW99/Regalia/releases \
+  | python3 -c "import json,sys;[print(r['tag_name'], r['published_at'][:10]) for r in json.load(sys.stdin)]"
+```
+
+## 当前开发状态
+
+| 项 | 值 |
+|---|---|
+| 开发分支 | `upload`（出包分支） |
+| `main` 分支 | 落后于 `upload` |
+| 开发版本 | v1.2.4 / versionCode 10204 |
+| 最新内部轮次 | **round-110 已落库**（CI #157 push + #158 只读复核双绿）；**round-111（R-07b）在途** |
+
+分支：
+
+```
+main      # 稳定分支
+upload    # 实际开发与出包分支
+```
+
+## 版本号规则
+
+`version.properties` 是唯一真源：
+
+```
+VERSION_MAJOR=1
+VERSION_MINOR=2
+VERSION_PATCH=4
+VERSION_BUILD=124
+```
+
+`versionCode = max(VERSION_BUILD, MAJOR*10000 + MINOR*100 + PATCH)` = `max(124, 10204)` = **10204**，保证 versionCode 永不回退。
+
+## 去哪看历史
+
+| 想找什么 | 去哪 |
+|---|---|
+| 某一轮改了什么 | `PATCH-NOTES.md`（仓库根目录） |
+| 开发过程记录 | `worklog.md`（仓库根目录，按轮次倒序） |
+| 验证与验收记录 | `verifier/runs/` |
+| 下载某版 APK | GitHub Releases |
+
+**这三份都是 append-only 的流水账**——它们会一直增长，这是它们的职责。Wiki 则相反：只描述当前状态，不追加历史。两者互补。
+
+## 相关页面
+
+- [安装与首次启动](Installation) · [从源码构建](Building) · [贡献指南](Contributing)
