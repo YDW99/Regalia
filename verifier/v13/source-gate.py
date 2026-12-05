@@ -738,6 +738,13 @@ def main() -> None:
         #   .kimi-review.yml, and three docs/ deployment templates. The
         #   old gate derived its allowlist before they existed, so a PR
         #   carrying them would be OUT_OF_SCOPE. check() counts stay 27/38.
+        # v1.2.4 round-112 (wiki CI): the wiki publisher workflow joins the
+        #   allowed boundary. RANGE REGISTRATION only — NOT a security
+        #   relaxation; the statement-level check() count is unchanged and no
+        #   assertion is widened. The App has no workflows: write, so the file
+        #   is uploaded by the maintainer; registering it here keeps the next
+        #   gate run from going OUT_OF_SCOPE once it lands.
+        ".github/workflows/publish-wiki.yml",
         ".github/workflows/kimi-review.yml",
         ".kimi-review.yml",
         "docs/kimi-code-reviewer-setup.md",
@@ -787,7 +794,14 @@ def main() -> None:
                         # round-97 (R97-X2): .github/assets/ holds the
                         #   README screenshot and its license ledger.
                         "verifier/v4/", "verifier/v5/", "verifier/v6/", "verifier/v7/", "verifier/v8/",
-                        "verifier/v9/", "verifier/v10/", "verifier/v11/", "verifier/v13/", "verifier/runs/")
+                        "verifier/v9/", "verifier/v10/", "verifier/v11/", "verifier/v13/", "verifier/runs/",
+                        # v1.2.4 round-112 (wiki CI): docs/wiki/ holds the 18 wiki
+                        #   source pages plus their license record; publish-wiki.yml
+                        #   mirrors them into the separate wiki repository. A prefix
+                        #   rather than 19 exact entries keeps adding a page from
+                        #   needing a gate edit. Documentation only — RANGE
+                        #   REGISTRATION, the 38 count is unchanged.
+                        "docs/wiki/")
     out_of_scope = sorted(rel for rel in all_changed
                           if rel not in allowed_exact and not rel.startswith(allowed_prefixes))
     # round-95 (W5-1): comment-only edits are fine; ANY effective-XML change
