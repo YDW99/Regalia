@@ -1,0 +1,109 @@
+# 安全姿态
+
+> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **事实来源**：`src/main/AndroidManifest.xml`、`src/main/res/xml/network_security_config.xml`、`src/main/assets/chess.html`、`src/main/assets/stats.html`
+> **最后核对**：2026-12-05 · 核对方式：`grep -n "uses-permission" src/main/AndroidManifest.xml`
+
+<!-- AI-GEN: AI assisted. This document was AI-assisted and has been
+     reviewed for AGPL v3 compliance. -->
+
+## 一句话结论
+
+Regalia 的安全姿态**正确且经过多轮加固**：离线优先、无埋点、无广告 SDK、WebView 锁死文件与跨域访问、CSP `default-src 'none'`、残局库证书固定、原子写落盘。
+
+## 权限清单
+
+`AndroidManifest.xml` 当前声明 8 项权限：
+
+| 权限 | 用途 |
+|---|---|
+| `INTERNET` | 仅用于可选的 Lichess 残局库查询 |
+| `WAKE_LOCK` | 前台服务在分析期间保持唤醒 |
+| `VIBRATE` | 触觉反馈 |
+| `WRITE_EXTERNAL_STORAGE`（`maxSdkVersion=28`） | 旧版本导出 |
+| `READ_EXTERNAL_STORAGE`（`maxSdkVersion=32`） | 读取 PGN / 设置文件 |
+| `FOREGROUND_SERVICE` | 引擎后台分析 |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | 同上（Android 14+ 的细分类型要求） |
+| `POST_NOTIFICATIONS` | 前台服务通知 |
+
+**没有** 位置、通讯录、相机、麦克风等敏感权限。
+
+## 网络
+
+- **全局禁止明文**：`cleartextTrafficPermitted="false"`，且 `usesCleartextTraffic="false"` 覆盖 API 23。
+- **残局库证书固定**：`tablebase.lichess.ovh` 钉住 Let's Encrypt E7 中间证书 + ISRG Root X1 / X2 根证书（备份），**过期日 2028-12-31**。过期后以及在 API 23 设备上（平台 pin-set 需 API 24+），由设备自身的受信任 CA 决定。
+- **调试包可信任用户 CA**：`<debug-overrides>` 让 debug 构建信任用户添加的 CA，便于抓包排查；release 构建不受影响。
+
+> ⚠️ `TlsSecurityHelper.java` 是**参考实现**：它的 pins 与配置镜像一致，仅作静态分析文档，**不做运行时强制**。真正的强制来自 `network_security_config.xml`。
+
+## Content Security Policy
+
+**主页面 `chess.html`**：
+
+```
+default-src 'none';
+script-src 'unsafe-inline' blob:;
+style-src 'unsafe-inline';
+connect-src https://tablebase.lichess.ovh;
+img-src data: blob:;
+base-uri 'self';
+form-action 'none';
+object-src 'none'
+```
+
+**统计页 `stats.html`**：
+
+```
+default-src 'none';
+script-src 'unsafe-inline' blob:;
+style-src 'unsafe-inline';
+img-src data:;
+worker-src blob:;
+connect-src 'none';
+base-uri 'self';
+form-action 'none';
+object-src 'none'
+```
+
+统计页 `connect-src 'none'` —— **它完全无法发起任何网络请求**。页内热力图计算走 inline Web Worker（`worker-src blob:`）。
+
+两页都 `object-src 'none'`、`form-action 'none'`、`base-uri 'self'`。
+
+## WebView 加固
+
+WebView 只加载本地 asset，并禁用：
+
+- `setAllowFileAccess(false)`
+- `setAllowFileAccessFromFileURLs(false)`
+- `setAllowUniversalAccessFromFileURLs(false)`
+- `setMixedContentMode(MIXED_CONTENT_NEVER_ALLOW)`
+
+**这构成一条重要的安全前提**：桥接面（当前 **127 个** `@JavascriptInterface` 方法）之所以可信，是因为页面内永不出现 XSS。因此"桥接面最小化"与"回调契约对齐"是安全属性，见 [架构](Architecture) 的「跨域契约」。
+
+## 文件写入
+
+持久化走共享的 `AtomicFileStore`：
+
+```
+同目录唯一临时文件 → 写入 → fsync 数据 → Os.rename() → fsync 目录
+```
+
+**同目录**保证 rename 是原子的（同文件系统）；fsync 保证掉电后数据落盘。`verifier/v13/atomic-file-store-test.py` 用故障注入验证了"重命名失败时旧字节完整保留且不残留临时文件"。
+
+> ✅ 复算（`grep -rn 'FileOutputStream\|FileWriter\|Files.write' src/main/java/com/Regalia/*.java`）在 `AtomicFileStore` **之外**已找不到原地写入 —— round-96 记录的「绕过原子写」缺陷已闭合。
+
+## 隐私
+
+不收集任何个人数据，无账号、无埋点、无广告 SDK。完整法定口径见仓库的 [PRIVACY.md](https://github.com/YDW99/Regalia/blob/upload/PRIVACY.md)。
+
+残局库查询的**两个触发路径**（用户应知情）：
+
+1. 用户**显式点击**残局库查询按钮；
+2. **自动探测**：AI 难度等级为 7、局面剩子数 ≤ 7 且本地缓存未命中时，在 AI 走棋前自动查询。
+
+第 2 条不经过单独的用户操作——缓存命中则不发请求，但"进入残局且等级为 7"实质上等同于选择了该路径。发送的只有局面 FEN，不含任何个人信息。
+
+## 相关页面
+
+- [架构](Architecture) · [验证与门禁](Verification) · [许可](License)
+- [已知问题](Known-Issues) · [常见故障](Troubleshooting)
