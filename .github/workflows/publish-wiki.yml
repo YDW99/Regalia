@@ -1,0 +1,92 @@
+name: Publish wiki
+
+# Publishes docs/wiki/ into the project's GitHub wiki.
+#
+# The wiki is a SEPARATE git repository (OWNER/REPO.wiki.git). GitHub only
+# creates it once at least one page has been saved through the web UI, and it
+# is NOT reachable through the REST/GraphQL API, so this job publishes with git.
+#
+# Credential: secrets.REGALIA_WIKI_TOKEN when present, otherwise the automatic
+# GITHUB_TOKEN. GITHUB_TOKEN is an installation token scoped to the API-visible
+# repository, and the wiki repo is not API-visible, so the push is expected to
+# be refused (403) until a repository secret is added. The job log names the
+# secret to add when that happens.
+#
+# Mirror semantics: docs/wiki/ is the source of truth. Every root-level *.md in
+# the wiki repository is replaced by the current docs/wiki/ set, so a page edited
+# in the wiki web UI is overwritten on the next publish.
+
+on:
+  push:
+    branches:
+      - upload
+    paths:
+      - 'docs/wiki/**'
+      # The workflow's own path is listed so that adding it triggers the first
+      # publish without needing a separate manual dispatch.
+      - '.github/workflows/publish-wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-wiki
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    name: Publish docs/wiki to the wiki repository
+    runs-on: ubuntu-latest
+    # contents: write only so the GITHUB_TOKEN fallback has a chance to work;
+    # the job never pushes to this repository.
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Publish docs/wiki
+        env:
+          WIKI_TOKEN: ${{ secrets.REGALIA_WIKI_TOKEN || github.token }}
+          WIKI_REPO: ${{ github.repository }}.wiki.git
+          HAS_SECRET: ${{ secrets.REGALIA_WIKI_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+
+          if [ ! -d docs/wiki ]; then
+            echo "::notice::docs/wiki is absent on this ref — nothing to publish"
+            exit 0
+          fi
+          pages=$(ls -1 docs/wiki/*.md 2>/dev/null | wc -l)
+          if [ "$pages" -eq 0 ]; then
+            echo "::error::docs/wiki contains no .md page"
+            exit 1
+          fi
+          if [ "$HAS_SECRET" = "true" ]; then
+            echo "credential: secrets.REGALIA_WIKI_TOKEN"
+          else
+            echo "credential: GITHUB_TOKEN (add secrets.REGALIA_WIKI_TOKEN if the push is refused)"
+          fi
+
+          rm -rf .wiki
+          git -c "credential.helper=!f() { echo username=x-access-token; echo password=$WIKI_TOKEN; }; f" \
+              clone "https://github.com/${WIKI_REPO}" .wiki
+          cd .wiki
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config "credential.helper" "!f() { echo username=x-access-token; echo password=$WIKI_TOKEN; }; f"
+
+          find . -maxdepth 1 -type f -name '*.md' -delete
+          cp ../docs/wiki/*.md .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "wiki already matches docs/wiki — nothing to publish"
+            exit 0
+          fi
+          git commit -m "docs(wiki): publish ${pages} pages from ${GITHUB_SHA}"
+          if ! git push origin HEAD; then
+            echo "::error::wiki push refused. Add a repository secret named REGALIA_WIKI_TOKEN (fine-grained PAT with Contents: Read and write on this repository), then re-run this job."
+            exit 1
+          fi
+          echo "published ${pages} pages to https://github.com/${GITHUB_REPOSITORY}/wiki"
