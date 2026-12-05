@@ -24,13 +24,22 @@ Every name here was byte-identical in both gates before the extraction. The
 per-gate parts stay where they are on purpose: check() and the checks counter
 (the 27 / 38 statement-level contract), effective_gradle_script(), git(),
 git_paths(), manifest_permissions() and main() all differ between the two
-generations and MUST NOT be unified here."""
+generations and MUST NOT be unified here.
+
+v1.2.4 round-112 (F-04): the forbidden-suffix CONTRACT and the candidate
+collection join that shared mechanism. Both gates had grown a byte-identical
+262-line copy of the same mechanism; the copy is gone and the single
+implementation below is PARAMETERIZED: each gate passes its OWN suffix
+tuple and its OWN predicate, so the shared code never decides what is
+refused -- it only carries the mechanism.
+"""
 from __future__ import annotations
 
 import hashlib
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[2]
 _CONT_START = ("?", ":", ".", "+", "&&", "||", ",")
@@ -536,3 +545,86 @@ def v124_bump_normalize(effective: str) -> str:
             .replace('?: "4").toInteger()', '?: "3").toInteger()')
             .replace('?: "124").toInteger()', '?: "123").toInteger()')
             .replace('USING FALLBACK VERSION 1.2.4', 'USING FALLBACK VERSION 1.2.3'))
+
+
+# ---------------------------------------------------------------------------
+# v1.2.4 round-112 (F-04): the forbidden-suffix contract and the candidate
+# collection -- shared by verifier/v11/source-gate.py and
+# verifier/v13/source-gate.py.
+#
+# TRUST BOUNDARY: each gate defines its OWN suffix tuple IN PLACE (the
+# trusted side of the boundary) and passes it in here together with the
+# sibling source_archive set, which belongs to the tree UNDER VERIFICATION
+# and may therefore only ever be READ -- to detect drift, never to decide
+# what the gate refuses. Weakening source_archive.py therefore cannot make
+# the gate accept a .p12; adding a suffix there makes the gate refuse to
+# run at all.
+# ---------------------------------------------------------------------------
+
+
+def _parse_stage_manifest(manifest: str) -> set[str]:
+    """The `:(literal)` paths carried by a stage manifest.
+
+    Split out of the gates' staged_manifest_paths() so the F-04
+    negative-space tests can exercise the parser in memory, without a
+    manifest file on disk.
+    """
+    paths: set[str] = set()
+    for line in manifest.splitlines():
+        if not line.strip():
+            continue
+        if not line.startswith(":(literal)"):
+            raise SystemExit(
+                f"FAIL: unexpected pathspec in stage manifest: {line!r}")
+        paths.add(line[len(":(literal)"):])
+    return paths
+
+
+def forbidden_suffix_contract_violations(
+        gate_suffixes: tuple[str, ...],
+        archive_suffixes: tuple[str, ...]) -> list[str]:
+    """Suffixes source_archive.py forbids but the gate's own set misses.
+
+    `gate_suffixes` is the trusted, in-place tuple of the calling gate;
+    `archive_suffixes` is the set read from the sibling source_archive
+    module, i.e. from the tree under verification. Only the DIFFERENCE is
+    reported -- the gate never adopts the archive's set.
+    """
+    return sorted(set(archive_suffixes) - set(gate_suffixes))
+
+
+def assert_forbidden_suffix_contract(
+        gate_suffixes: tuple[str, ...],
+        archive_suffixes: tuple[str, ...]) -> None:
+    """Fail closed when the gate's suffix set stops covering source_archive's.
+
+    A STATIC contract, not a per-tree assertion: it adds NO statement-level
+    assertion, so the 27 / 38 counts stay exactly as they are. `raise
+    SystemExit` (not `assert`) so `python -O` cannot strip the guard -- the
+    repo convention since round-59.
+    """
+    violations = forbidden_suffix_contract_violations(gate_suffixes,
+                                                      archive_suffixes)
+    if violations:
+        raise SystemExit(
+            "FAIL: gate forbidden-suffix set does not cover source_archive: "
+            + ", ".join(violations))
+    print(f"FORBIDDEN_SUFFIX_CONTRACT ok gate={len(gate_suffixes)} "
+          f"source_archive={len(set(archive_suffixes))}")
+
+
+def forbidden_material_in_candidates(
+        tracked: set[str], staged: set[str],
+        predicate: Callable[[str], bool]) -> tuple[list[str], list[str]]:
+    """The forbidden paths among tracked UNION staged, plus the staged paths
+    the gate index never saw.
+
+    The PREDICATE is supplied by the calling gate: it is that gate's own
+    `is_forbidden_engine_or_signing_path`, bound to the suffix tuple the
+    gate defines in place. The shared mechanism therefore never re-decides
+    what is forbidden.
+    """
+    candidates = sorted(tracked | staged)
+    forbidden = [path for path in candidates if predicate(path)]
+    unverified = sorted(path for path in staged if path not in tracked)
+    return forbidden, unverified
