@@ -42,35 +42,35 @@ Regalia 是**双许可组合作品**：原创应用层 AGPL v3，DroidFish 衍�
 
 ## 逐文件台账
 
-每个源码目录带一份 `README.license`，登记该目录每个文件的许可分类：
+每个源码目录带一份 `README.license`，登记该目录每个文件的许可分类。仓库当前共 **<!-- fact:license-ledger-count -->15<!-- /fact --> 份**：
 
 ```
+.github/README.license
+.github/assets/README.license
+Manual/README.license
+assets/README.license
+config/README.license
+docs/README.license
+docs/wiki/README.license
+lib/arm64-v8a/README.license
 src/main/README.license
-src/main/java/com/Regalia/README.license
 src/main/assets/README.license
 src/main/assets/chess.src/README.license
 src/main/cpp/README.license
+src/main/java/com/Regalia/README.license
 src/main/res/README.license
-.github/README.license
-Manual/README.license
-assets/README.license
-LICENSES/README.md
+verifier/README.license
 ```
 
-**新增文件必须同时更新对应台账**，否则归档时无法证明其许可归属。
+**新增文件必须同时更新对应台账**，否则归档时无法证明其许可归属。`python3 verifier/v13/wiki-ledger.py` 会核对 `docs/` 与 `docs/wiki/` 两份台账与实际文件一一对应。
 
-### ⚠️ 已知漂移
+### 台账里的旧文件数不是缺陷
 
-`src/main/README.license:40` 仍写着 `java/*.java (16 files`，而实际是 **20** 个 Java 文件；台账中另外还残留若干已删除文件名。
+`src/main/README.license` 是**只追加的历史台账**：每条记录写的是「当时的版本号 + 当时的文件数」。其中 `java/*.java (16 files` 属于 v1.2.3 round-77 条目、`(15 files` 属于 round-71 条目 —— 它们是历史记录，不是当前声明，v13 门禁也**有意钉住**这两个字符串（`Round-71 historical license counts retained`）。台账顶部写明「本行是唯一的「当前值」指针」。
 
-复算：
+所以**不要**拿这些历史计数去和今天的 20 个文件比对，那是把历史当现状。真正要保证的是**每个现存文件都有许可归属记录** —— 实测 20 个 `src/main/java/com/Regalia/*.java` **全部**已在 `src/main/java/com/Regalia/README.license` 中登记；另有 10 个已删除文件的名字留在历史条目里，属正常。
 
-```bash
-ls src/main/java/com/Regalia/*.java | wc -l        # 20
-grep -n 'java/\*.java (16 files' src/main/README.license
-```
-
-这是**许可合规面的实际缺陷**，不只是文档瑕疵——台账是证明每个文件许可归属的依据。修复方式见 [验证与门禁](Verification) 的门禁设计。
+当前值由门禁守住：`python3 verifier/v13/wiki-ledger.py` 核对台账顶部的 bundle 指针（SHA-256 / 字节 / 行数）与真实 `chess.html` 一致。
 
 ## 商标
 
