@@ -9,11 +9,11 @@
 
 ## 一句话结论
 
-"我要改 X，该动哪个文件"——本表按职责列出全部产品源码（20 个 Java 文件 / 10 个 JS 模块）。
+"我要改 X，该动哪个文件"——本表按职责列出全部产品源码（<!-- fact:java-files -->20<!-- /fact --> 个 Java 文件 / <!-- fact:js-module-count -->10<!-- /fact --> 个 JS 模块）。
 
 ## Java 层（`src/main/java/com/Regalia/`）
 
-**17,240 行**，20 个文件。
+**<!-- fact:java-lines -->17,240<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。
 
 | 文件 | 行数 | 职责 |
 |---|---|---|
