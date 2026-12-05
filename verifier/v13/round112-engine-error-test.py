@@ -185,6 +185,11 @@ try:
                               capture_output=True, text=True, check=True).stdout
 except Exception:
     baseline = None
+candidate_src = (ROOT / 'src/main/java/com/Regalia/StockfishNative.java').read_text(encoding='utf-8')
+if baseline and baseline == candidate_src:
+    print('NOTE SKIP A/B: HEAD already carries the round-112 StockfishNative.java, '
+          'so this tree has no pre-change baseline to A/B against.')
+    baseline = None
 if baseline:
     base_calls = scan_calls(baseline, 'onEngineError')
     base_raw = [c for c in base_calls if 'getMessage()' in c]
