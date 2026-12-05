@@ -17,16 +17,22 @@ name: Publish wiki
 # the wiki repository is replaced by the current docs/wiki/ set, so a page edited
 # in the wiki web UI is overwritten on the next publish.
 #
-# The trigger is deliberately NOT filtered to docs/wiki/**: the whole point of
-# the three gates below is to catch a wiki that went stale because the CODE
-# changed (a new Java file, a rebuilt bundle, a new workflow), and such a push
-# never touches docs/wiki/. Running on every push to upload is what makes the
-# wiki impossible to drift silently.
+# The trigger is filtered to docs/wiki/** (plus this file). Cross-channel drift
+# is verified in the BATTERY instead: the battery runs once BOTH channels have
+# landed, so it is the only place where "wiki vs code" can be judged without
+# reddening on an intermediate direct push of verifier/ or .github/. An
+# unfiltered trigger here turned every channel-A push red until upload.zip
+# landed (runs #50-#52).
 
 on:
   push:
     branches:
       - upload
+    paths:
+      - 'docs/wiki/**'
+      # Listed so that changing this workflow still triggers one verification
+      # run, which is also how a first publish gets kicked off.
+      - '.github/workflows/publish-wiki.yml'
   workflow_dispatch:
 
 permissions:

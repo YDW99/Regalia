@@ -1102,6 +1102,15 @@ jobs:
           run_guard verifier/v13/round112-o03-batch-test.py python3
           run_guard verifier/v13/round112-o03-ab-diff-test.py python3
 
+          # v1.2.4 round-112: the three wiki gates belong HERE as well. The
+          #   battery is the only job that runs once BOTH channels have landed,
+          #   so it is where "wiki vs code" drift can be judged without
+          #   reddening on an intermediate direct push. publish-wiki.yml keeps
+          #   running them too, right before it mirrors docs/wiki/ out.
+          run_guard verifier/v13/wiki-facts.py python3
+          run_guard verifier/v13/wiki-links.py python3
+          run_guard verifier/v13/wiki-ledger.py python3
+
       - name: Upload the gated candidate tree
         if: github.event_name != 'pull_request' && steps.check_zip.outputs.exists == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
