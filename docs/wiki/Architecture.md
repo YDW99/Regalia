@@ -1,0 +1,118 @@
+# 架构
+
+> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **事实来源**：`src/main/java/com/Regalia/StockfishNative.java`、`src/main/assets/chess.src/*.js`、`src/main/assets/chess.html`
+> **最后核对**：2026-12-05 · 核对方式：`wc -l src/main/java/com/Regalia/*.java`、`sha256sum src/main/assets/chess.html`
+
+<!-- AI-GEN: AI assisted. This document was AI-assisted and has been
+     reviewed for AGPL v3 compliance. -->
+
+## 一句话结论
+
+Regalia 是**四个执行域共享同一份状态**的架构：WebView(JS) ⇄ Java 桥接线程 ⇄ UCI 命令线程 ⇄ 引擎 stdout 读取线程。任何"改一处状态"的需求，都要先确认它在哪个域、由谁拥有。
+
+## 四个执行域
+
+```
+┌──────────── src/main/assets/chess.html（WebView 主线程 / JS）────────────┐
+│  game-logic · chess960 · pgn-standard · state-store · ai-bridge         │
+│  tablebase · eco-data · ui-gameflow · ui-interactions · ui             │
+└──────▲────────────────────────────────────────────┬─────────────────────┘
+       │ AndroidBridge.<方法>                        │ Java→JS 回调
+┌──────┴──────── Java 桥接后台线程 ────────────────▼─────────────────────┐
+│  StockfishNative（5582 行）—— 桥接 + 引擎生命周期 + UCI 解析 + 偏好    │
+│  EngineService · EngineConfigHelper · EngineSettingsHelper              │
+│  EngineProcessManager · EngineHealthMonitor · FileIoHelper              │
+│  PgnCacheManager · SafPickerHelper · AtomicFileStore                   │
+│  PermissionHelper · TlsSecurityHelper · HapticManager                   │
+│  StabilizationHelper · RootDetector                                    │
+└──────┬─────────────── ProcessBuilder + UCI over stdin/stdout ──────────┘
+┌──────▼──── SF-Exec 单线程执行器 ────┐  ┌──── SF-Reader 读取线程 ──────┐
+│  go / stop / setoption / isready     │  │  逐行解析 info / bestmove      │
+│  （串行，保证 UCI 命令不交叉）        │  │  / option                      │
+└───────────────────────────────────────┘  └───────────────────────────────┘
+```
+
+## 规模（复算命令见本页顶部）
+
+| 层 | 规模 |
+|---|---|
+| Java（`src/main/java/com/Regalia/*.java`） | 20 个文件 / **17,240 行** |
+| 其中 `StockfishNative.java` | **6,243 行** |
+| JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | 10 模块 + 模板 / **27,354 行** |
+| 生成物 `chess.html` | **27,321 行 / 1,684,305 字节** |
+
+## 桥接面是安全面
+
+`StockfishNative` 暴露的 `@JavascriptInterface` 方法当前为 **127 个**（复算：`grep -rhoE "@(android\\.webkit\\.)?JavascriptInterface" src/main/java/com/Regalia/*.java | wc -l`）。它们全部对页面内任意 JS 可见。**该数字自 round-96 的 100 增长到 127** —— 桥接面在扩大。
+
+WebView 侧的加固是正确的：禁 `file://` 访问、禁 universal access、CSP `default-src 'none'`。**因此"桥接面最小化"与"回调契约对齐"是安全属性，不只是整洁问题** —— 一旦页面内出现 XSS，这 127 个方法就是攻击面。
+
+具体加固措施见 [安全姿态](Security-Posture)。
+
+## JS 模块与拼接顺序
+
+`chess.html` 由 `build-chess.py` 把 10 个模块按**固定顺序**拼进 `index.html.tpl` 生成：
+
+```
+game-logic → chess960 → pgn-standard → state-store → ai-bridge
+→ tablebase → eco-data → ui-gameflow → ui-interactions → ui
+```
+
+顺序不是随意的：`state-store.js` 必须在 `ui.js` 之前（全局状态存储先于消费方），其余模块均为**纯函数声明**，靠函数提升保证加载顺序无关——这使得拆分 `ui.js` 时不需要担心 TDZ/时序回归。
+
+**`chess.html` 是生成物，不要手改。** 改 `chess.src/` 下的源文件，然后：
+
+```bash
+python3 build-chess.py     # 两次运行必须逐字节一致
+```
+
+当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → `dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645`。
+
+> 历史文档里写过多个互相矛盾的"当前" bundle 指纹。round-110 已把 `BUILDING.md` 的措辞改为「round-N bundle」并注明**不代表下一轮已验证**。唯一可信的仍是 `verifier/v13/source_archive.py` 里钉住的值，因为它由构建流程校验。**永远以复算结果为准**。
+
+## 引擎二进制不在仓库内
+
+`src/main/jniLibs/` **不在版本控制中**（当前 HEAD 中该目录不存在）。引擎需自行下载，见 [从源码构建](Building)。
+
+APK 最终的原生载荷恰好三个：`libstockfish.so`（引擎）、`libengine_bridge.so`（NDK 编译的 JNI shim，只做 chmod）、`libc++_shared.so`（NDK C++ 运行时）。后两者是构建产物，从不提交。
+
+## 跨域契约：三条必须守住的规则
+
+Java 与 JS 通过桥接双向通信。历史上多次缺陷来自这里，因此规则是硬性的：
+
+1. **Java 发出的回调名，JS 必须定义**；JS 调用的方法名，Java 必须存在。
+2. **载荷类型必须两端一致**——Java 侧发对象字面量，JS 侧就不能再 `JSON.parse`。
+3. **参数个数必须一致**。
+
+这三条不是风格问题。规则 2 曾导致"导入失败被报告为成功"（Java 发对象、JS 按字符串解析、`JSON.parse` 抛异常被 catch 吞掉后展示成功文案）；规则 3 曾导致统计页 HTML 导出回执调用了不存在的 JS 函数，导出静默失败。
+
+修改桥接时，用仓库里已验证的方式做双向差集：
+
+```python
+# Java 侧：两种注解写法都要匹配
+pat = r'@(?:android\.webkit\.)?JavascriptInterface\s*(?:@\w+\s*)*(?:public|private|protected)?\s*([\w<>\[\].]+)\s+(\w+)\s*\(([^)]*)\)'
+# JS 侧：四种前缀都要扫
+r'(?:AndroidBridge|RegaliaBridge|bridge|StatsBridge)\.(\w+)\s*\('
+# 扫描范围：chess.src/*.js + index.html.tpl + stats.html + chess.html
+```
+
+⚠️ 差集结果里"JS 无调用点"**只是审计线索，不等于死代码** —— `@JavascriptInterface` 方法也可能被 Java 侧内部调用。
+
+## 状态所有权
+
+当前实现里，有几处状态存在**两个写入者**，是已知缺陷温床（详见 [已知问题](Known-Issues)）：
+
+| 状态 | 位置 |
+|---|---|
+| 引擎生命周期开关 `shutdownRequested` | `StockfishNative.java` 多处复位点 |
+| 批量分析标志 `_evalDeepBatchActive` | Java 侧与 JS 侧各持一份 |
+| BACK 确认标志 `backCloseHandled` | 缺代际标记 |
+| 引擎配置偏好（threads / hash） | Java 持久化值与 JS 缓存值 |
+
+**改动前先确认唯一所有者**——这是本项目最省事的自查方式。
+
+## 相关页面
+
+- [代码地图](Code-Map) · [引擎集成](Engine-Integration) · [安全姿态](Security-Posture)
+- [从源码构建](Building) · [验证与门禁](Verification)
