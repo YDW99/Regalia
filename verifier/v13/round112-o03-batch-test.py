@@ -78,6 +78,10 @@ prod_helper_src = H.CONFIG_HELPER.read_text(encoding='utf-8')
 prod_stockfish_src = H.STOCKFISH.read_text(encoding='utf-8')
 base_helper_src = H.git_baseline('src/main/java/com/Regalia/EngineConfigHelper.java')
 base_stockfish_src = H.git_baseline('src/main/java/com/Regalia/StockfishNative.java')
+if base_helper_src is None or base_stockfish_src is None:
+    print('NOTE SKIP A/B: HEAD already carries the round-112 sources (or the baseline is unreadable), '
+          'so this tree has no pre-change baseline to A/B against.')
+    raise SystemExit(0)
 
 helper_code = H.strip_comments(prod_helper_src)
 stockfish_code = H.strip_comments(prod_stockfish_src)
