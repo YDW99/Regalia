@@ -1,6 +1,7 @@
 name: Publish wiki
 
-# Publishes docs/wiki/ into the project's GitHub wiki.
+# Publishes docs/wiki/ into the project's GitHub wiki, after verifying that the
+# wiki still matches the repository.
 #
 # The wiki is a SEPARATE git repository (OWNER/REPO.wiki.git). GitHub only
 # creates it once at least one page has been saved through the web UI, and it
@@ -8,23 +9,24 @@ name: Publish wiki
 #
 # Credential: secrets.REGALIA_WIKI_TOKEN when present, otherwise the automatic
 # GITHUB_TOKEN. GITHUB_TOKEN is an installation token scoped to the API-visible
-# repository, and the wiki repo is not API-visible, so the push is expected to
-# be refused (403) until a repository secret is added. The job log names the
-# secret to add when that happens.
+# repository, and the wiki repo is not API-visible, so the push is expected to be
+# refused (403) until a repository secret is added. The job log names the secret
+# to add when that happens.
 #
 # Mirror semantics: docs/wiki/ is the source of truth. Every root-level *.md in
 # the wiki repository is replaced by the current docs/wiki/ set, so a page edited
 # in the wiki web UI is overwritten on the next publish.
+#
+# The trigger is deliberately NOT filtered to docs/wiki/**: the whole point of
+# the three gates below is to catch a wiki that went stale because the CODE
+# changed (a new Java file, a rebuilt bundle, a new workflow), and such a push
+# never touches docs/wiki/. Running on every push to upload is what makes the
+# wiki impossible to drift silently.
 
 on:
   push:
     branches:
       - upload
-    paths:
-      - 'docs/wiki/**'
-      # The workflow's own path is listed so that adding it triggers the first
-      # publish without needing a separate manual dispatch.
-      - '.github/workflows/publish-wiki.yml'
   workflow_dispatch:
 
 permissions:
@@ -36,7 +38,7 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish docs/wiki to the wiki repository
+    name: Verify the wiki sources, then publish
     runs-on: ubuntu-latest
     # contents: write only so the GITHUB_TOKEN fallback has a chance to work;
     # the job never pushes to this repository.
@@ -45,6 +47,17 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
+
+      - name: Verify the wiki sources
+        run: |
+          set -euo pipefail
+          if [ ! -d docs/wiki ]; then
+            echo "::notice::docs/wiki is absent on this ref — nothing to verify or publish"
+            exit 0
+          fi
+          python3 verifier/v13/wiki-facts.py
+          python3 verifier/v13/wiki-links.py
+          python3 verifier/v13/wiki-ledger.py
 
       - name: Publish docs/wiki
         env:
