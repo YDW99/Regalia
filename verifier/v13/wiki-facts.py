@@ -114,6 +114,14 @@ def _bridge() -> tuple[int, int]:
     return declarations, len(names)
 
 
+def _bridge_in_file(name: str) -> int:
+    """Annotated method declarations in ONE Java file (the per-WebView split)."""
+    path = JAVA_DIR / name
+    if not path.is_file():
+        return 0
+    return len(DECLARATION.findall(path.read_text(encoding="utf-8")))
+
+
 def _version() -> tuple[str, int]:
     values: dict[str, int] = {}
     for line in (ROOT / "version.properties").read_text(encoding="utf-8").splitlines():
@@ -151,6 +159,8 @@ def facts() -> dict[str, str]:
         "bundle-lines": str(_lines(BUNDLE)),
         "bridge-methods": str(declarations),
         "bridge-method-names": str(names),
+        "bridge-methods-stockfish": str(_bridge_in_file("StockfishNative.java")),
+        "bridge-methods-stats": str(_bridge_in_file("StatsActivity.java")),
         "version-name": version_name,
         "version-code": str(version_code),
         "v11-gate-lines": str(_lines(ROOT / "verifier/v11/source-gate.py")),
@@ -164,14 +174,22 @@ def facts() -> dict[str, str]:
 # quietly degrade into a no-op after a page rewrite.
 REQUIRED = {
     "java-files",
+    "java-lines",
     "js-module-count",
     "workflow-count",
     "bundle-sha256",
     "bundle-bytes",
     "bundle-lines",
     "bridge-methods",
+    "bridge-method-names",
+    "bridge-methods-stockfish",
+    "bridge-methods-stats",
     "version-name",
     "version-code",
+    "v11-gate-lines",
+    "v13-gate-lines",
+    "gate-common-lines",
+    "license-ledger-count",
 }
 
 
