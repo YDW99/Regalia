@@ -10,6 +10,7 @@ AGPL v3 (see the root LICENSE file for the full text):
   - round96-ROB-01-design-review.md      round-96 design review record
   - round96-W5-r67-bench.md              round-96 benchmark record
   - round98-sonarcloud-triage.md         round-98 SonarCloud triage ledger
+  - wiki/                                 18 wiki source pages; see wiki/README.license
 
 No third-party source, no generated artefact and no binary is stored here.
 The Kimi Code Reviewer action itself is consumed from upstream at a pinned
@@ -18,6 +19,11 @@ configuration and documentation about it live here.
 
 AI-GEN: AI assisted
 These files were AI-assisted and have been reviewed for AGPL v3 compliance.
+
+(v1.2.4 round-112: docs/wiki/ joined this directory. Its own README.license
+carries the per-page classification and this record only points at it. The
+addition is an allowed_prefixes RANGE REGISTRATION in v11/v13 — scope
+registration only, the 27 / 38 check counts are unchanged.)
 
 (v1.2.4 round-100: created — this directory previously had no license record.
 Registering it required a v11/v13 allowed_exact RANGE REGISTRATION entry,
