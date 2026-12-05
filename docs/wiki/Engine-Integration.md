@@ -15,12 +15,25 @@
 
 | 方向 | 载体 |
 |---|---|
-| Java → 引擎 | `ProcessBuilder("libstockfish.so")`，命令写入 stdin，**由单线程执行器串行发出** |
+| Java → 引擎 | `ProcessBuilder("libstockfish.so")`，命令写入 stdin；**go 型命令**（`go` / `go ponder`）经单线程执行器（SF-Exec）**排队串行发出**，而 `stop` / `ponderhit` **绕过**执行器、在调用线程直写管道 |
 | 引擎 → Java | stdout 由独立读取线程逐行读取，解析 `info` / `bestmove` / `option` / `id` |
-| JS → Java | `AndroidBridge.<方法>()`，当前 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明 |
+| JS → Java | `AndroidBridge.<方法>()`，当前 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明（按 WebView 拆分：`StockfishNative` 92 + `StatsActivity` 13 = 105；来源：CodeRabbit PR #68 实测，与逐个复算吻合，**复算命令待补**） |
 | Java → JS | `postJsCallback("<jsFn>(<payload>)")` |
 
-**串行化是刻意的**：UCI 命令若交叉，引擎会收到非法序列。SF-Exec 单线程执行器保证 `go` / `stop` / `setoption` / `isready` 不交叉。
+**串行化是刻意的**：UCI 命令若交叉，引擎会收到非法序列。但「串行」发生在**三个层次**（第三层由两把各管一件事的锁构成），保证强度各不相同：
+
+| 层 | 机制 | 保护对象 | 保证 |
+|---|---|---|---|
+| 一 | SF-Exec（`_engineExecutor` 单线程执行器） | 在队列里执行的 **go 型命令**（`go` / `go ponder`） | 同一时刻只有一个任务在跑，go 型命令之间不会交叉 |
+| 二 | `sendUciCommand`（`private synchronized`） | **单条**命令的管道写入 | 两次写入不会互相撕裂；**不保证**多条命令作为一个整体相邻出现 |
+| 三·读+发 | `_engineOptionSendLock`（`EngineConfigHelper`） | Threads / Hash 等选项的「读 + 发」 | 持久化在锁外、读与发在锁内，选项发送串行化 |
+| 三·latch | `_readyOkLock`（`StockfishNative`） | readyok **latch** | 同时至多一个线程等待 `readyok`；它**不**保证命令在线上的顺序 |
+
+⚠️ **不是所有命令都过 SF-Exec**：`engineStop()` / `ponderHit()` / `stopPonder()` 明确**绕过** `_engineExecutor`，在**调用线程**里直接向管道写 `stop` / `ponderhit`（低延迟优先；`stopPonder()` 同样是在调用线程发 stop）。因此「SF-Exec 保证 UCI 命令不交叉」这句话**不覆盖**这三类命令。
+
+✅ **stop-before-go 是显式补偿出来的**：直发的 `stop` 可能越过排队中的 `go`，让引擎在空闲时收到 stop、而排队的 go 照样开跑。修复是序号化：每个入队的 go 型任务在**入队时**打上 `_cmdSeq`；直发 stop 的方法把当前计数器快照进 `_lastStopSeq`（ponderhit 对应 `_lastPonderHitSeq`）。当某个已入队任务的序号 ≤ `_lastStopSeq` 时，它会在自己的 `go` **之前补发一条 `stop`**，恢复线上「stop 在 go 之前」的顺序（对空闲引擎补发 `stop` 是 UCI no-op，安全）。
+
+⚠️ **`setoption` → `isready` 不是原子对**：`sendSetOptionAndWait` 里的 `setoption` 与 `isready` 是**两次独立的 `sendUciCommand` 调用**，各自进一次 `synchronized` 方法、各自写一次管道——两者之间存在窗口，其它线程的命令可以插在中间。`_readyOkLock` 保护的是 **latch 本身**（谁在等 `readyok`）以及「多个 setoption 对之间不互相覆盖 latch」，**不保证**这两条命令在线上连续出现。不要把「`setoption` 后面跟一条 `isready`」当成不可分割的事务。
 
 ## 选项解析
 

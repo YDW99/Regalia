@@ -100,6 +100,20 @@ def requiredVersionKeys = ['VERSION_MAJOR', 'VERSION_MINOR', 'VERSION_PATCH', 'V
 if (!usingFallbackVersion) {
     usingFallbackVersion = requiredVersionKeys.any { key -> !versionProps.getProperty(key)?.trim() }
 }
+// v1.2.4 round-112 (O-06): a PRESENT but NON-INTEGER version component used
+//   to die inside Groovy's .toInteger() with a bare NumberFormatException
+//   ("For input string: 2.x"), which names neither the offending KEY nor the
+//   file to fix -- and it fired BEFORE the SEC-1 warning block below could
+//   name the key, so the build died with no actionable output at all. The
+//   check below runs FIRST and fails with a message that names the key, the
+//   raw value and the file to fix.
+//   The legal path is untouched: an ABSENT key still falls back (the SEC-1
+//   warning block names it), an EMPTY value still falls back (the Groovy `?:`
+//   treats "" as absent) and a present INTEGER key keeps its exact value.
+def nonIntegerVersionKeys = requiredVersionKeys.findAll { key -> def raw = versionProps.getProperty(key); raw != null && raw != "" && !(raw.trim() ==~ /\d+/) }
+if (nonIntegerVersionKeys) {
+    throw new GradleException("version.properties: " + nonIntegerVersionKeys.collect { key -> key + "='" + versionProps.getProperty(key) + "'" }.join(", ") + " -- each of " + requiredVersionKeys.join(", ") + " must be a non-negative decimal integer in " + versionPropsFile)
+}
 def versionMajor = (versionProps['VERSION_MAJOR'] ?: "1").toInteger()
 def versionMinor = (versionProps['VERSION_MINOR'] ?: "2").toInteger()
 def versionPatch = (versionProps['VERSION_PATCH'] ?: "4").toInteger()

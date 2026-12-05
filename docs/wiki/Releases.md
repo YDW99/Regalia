@@ -35,7 +35,7 @@ v1.0.1  2026-06-16
 v1.0.0  2026-06-15
 ```
 
-每个 release 附带 `release.apk`、`README.zip`、`LICENSE.NOTICE.zip` 与中英双语手册。
+每个 release 附带 `Regalia-<版本>-release.apk`（如最新一版的 `Regalia-v1.2.3-release.apk`）、`README.zip`、`LICENSE.NOTICE.zip` 与中英双语手册（`Regalia-v<版本>-manual-{zh,en}.html`）。
 
 > ⚠️ **注意版本号的差异**：仓库 `version.properties` 当前是 **v1.2.4 / 10204**，但 GitHub Releases 的最新发布仍是 **v1.2.3**。v1.2.4 的代码在 `upload` 分支上，**尚未发布为 Release**（`PATCH-NOTES.md` 的 round-96 条目里明确写了"1.2.4 APK 重签"属于"未做"事项）。**普通用户请下载 v1.2.3**。
 

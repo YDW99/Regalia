@@ -1551,6 +1551,38 @@ function _buildTerminationTag(){
   return null;
 }
 
+/**
+ * Resolve the [%clk] value of a move record in a TIMED game.
+ *
+ * v1.2.4 round-112 (WORK-02): this used to be a nested ternary inside
+ * _buildPGNString() (`(typeof mr.clockSec==='number') ? mr.clockSec :
+ * ((i===moveRecords.length-1) ? (color==='white'?_clkWhite:_clkBlack) : null)`).
+ * The behaviour is unchanged, the contract is now written down in one place:
+ *
+ *   1. A record that carries its own post-move remaining time wins. The
+ *      value 0 is a VALID value (the player just flagged) and must not be
+ *      treated as "missing" -- hence the explicit `typeof === 'number'` test.
+ *   2. A legacy record (imported PGN, restored game -- written before
+ *      recordMoveEnd() started snapshotting the clock) has no clockSec. Only
+ *      the LAST move may fall back to the live clock of that colour; every
+ *      other move is exported without a [%clk] tag (there is no data for it).
+ *   3. Untimed games never reach this function -- the caller gates on
+ *      gameClocks.
+ *
+ * @param {Object} mr - the move record
+ * @param {number} index - 0-based index of the move
+ * @param {number} total - number of move records
+ * @param {string} color - 'white' | 'black'
+ * @param {number|null} clkWhite - live white clock (seconds)
+ * @param {number|null} clkBlack - live black clock (seconds)
+ * @returns {number|null} the [%clk] value in seconds, or null for "no tag"
+ */
+function _resolveClkSec(mr,index,total,color,clkWhite,clkBlack){
+  if(mr&&typeof mr.clockSec==='number')return mr.clockSec;
+  if(index!==total-1)return null;
+  return color==='white'?clkWhite:clkBlack;
+}
+
 function _buildPGNString(forceIncludeVariations, includeAnnotations){
   if(includeAnnotations===undefined)includeAnnotations=true; // default: include
   if(!moveRecords||!moveRecords.length)return '';
@@ -1700,9 +1732,9 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
     //   restored games) have no clockSec — those fall back to the previous
     //   behaviour for the final move only, so old data still exports.
     if(gameClocks){
-      const clkSec=(typeof mr.clockSec==='number')
-        ?mr.clockSec
-        :((i===moveRecords.length-1)?(color==='white'?_clkWhite:_clkBlack):null);
+      // v1.2.4 round-112 (WORK-02): the nested ternary became a named helper
+      // with an explicit contract -- see _resolveClkSec().
+      const clkSec=_resolveClkSec(mr,i,moveRecords.length,color,_clkWhite,_clkBlack);
       if(clkSec!=null&&typeof formatClkTag==='function'){
         const clkTag=formatClkTag(clkSec);
         if(clkTag)commentParts.push(clkTag);
@@ -4545,8 +4577,18 @@ function restartCurrentEngine(){
 //   requireEngine=false restores the Java contract.
 function setConfigThreads(v){v=Math.max(1,Math.min(64,Number.parseInt(v)||1));if(engineSettingsData){engineSettingsData.threads=v;}_bridgeCall(function(bridge){bridge.setEngineThreads(v);},null,false);renderEngineConfigAndUpdate();}
 function setConfigHash(v){v=Math.max(1,Math.min(4096,Number.parseInt(v)||64));if(engineSettingsData){engineSettingsData.hash=v;}_bridgeCall(function(bridge){bridge.setEngineHash(v);},null,false);renderEngineConfigAndUpdate();}
+// v1.2.4 round-112 (F-05b): drop the MultiPV lines that are above the
+// current MultiPV setting. Applied to BOTH the in-progress lines
+// (_multiPVLines) and the final result (_multiPVResult), so a downgrade
+// never leaves phantom lines behind. Entries without an index are kept
+// (they cannot be attributed to a MultiPV slot).
+function _pruneMultiPVLines(lines,maxIndex){
+  if(!lines||!Array.isArray(lines))return lines;
+  return lines.filter(function(pv){return !(pv&&typeof pv.index==='number'&&pv.index>maxIndex);});
+}
 function setConfigMultiPV(v){
   v=Math.max(1,Math.min(8,Number.parseInt(v)||1));
+  const _oldMultiPV=_cachedMultiPV;
   if(engineSettingsData)engineSettingsData.multiPV=v;
   _cachedMultiPV=v;
   // v1.0.5 Rev56 BUG FIX: When MultiPV is toggled OFF (set to 1) mid-search,
@@ -4555,8 +4597,22 @@ function setConfigMultiPV(v){
   // _updateMultiPVDisplay. They were only cleared on the NEXT onBestMove,
   // which could be seconds away. Now we clear immediately when MultiPV is
   // disabled, so the display reverts to single-line mode instantly.
-  if(v<=1){
-    _multiPVLines=[];
+  //
+  // v1.2.4 round-112 (F-05b): the same must happen for EVERY downgrade, not
+  // only for "MultiPV off". With 8 -> 4 the lines 5..8 kept being displayed
+  // as phantom lines: the per-line display cache still held their
+  // signatures, so _updateMultiPVDisplay() reported "nothing changed" and
+  // never rewrote the bar. Any downgrade now prunes the lines above the new
+  // limit (both the in-progress list and the final result) and forces a
+  // dirty refresh. An UPGRADE clears nothing at all.
+  if(v<_oldMultiPV){
+    if(v<=1){
+      // MultiPV switched off: drop every in-progress line (legacy behaviour).
+      _multiPVLines=[];
+    }else{
+      _multiPVLines=_pruneMultiPVLines(_multiPVLines,v);
+    }
+    _multiPVResult=_pruneMultiPVLines(_multiPVResult,v);
     _clearMultiPVDisplayCache();
     // Trigger a display refresh so the stale secondary lines disappear now
     // rather than on the next progress tick (which won't come if MultiPV
@@ -5391,6 +5447,13 @@ function _attachDivergentPV(divergeAtIdx,pvRemainder,pending){
 // The signature is `(pv, scoreCp, scoreMate, index)` — if all four match the
 // cached values, the line's display text is reused verbatim.
 let _multiPVDisplayCache = {}; // {index: {sig, text}}
+// v1.2.4 round-112 (F-05b): the SET of displayed lines is part of the
+//   display-cache key. When lines are REMOVED (MultiPV downgraded 8 -> 4)
+//   the surviving lines keep their signatures, so the per-line cache alone
+//   reports "nothing changed" and the stale text (still containing the
+//   removed lines) stays on screen. This signature detects that change and
+//   forces a dirty refresh even when no single line changed.
+let _multiPVDisplayIndexSig = '';
 function _updateMultiPVDisplay(){
   if(_multiPVLines.length<1)return; // Show even single line when MultiPV enabled
   // v1.0.5 Round-6 Rev62 (2026.6.27) PERF: early-exit when !isHintLoading.
@@ -5404,12 +5467,25 @@ function _updateMultiPVDisplay(){
   // Build hint text with all PV lines
   let hintParts=[];
   let cacheDirty=false;
+  // v1.2.4 round-112 (F-05b): keep only the lines that belong to the CURRENT
+  //   MultiPV setting. The old literal upper bound (50) let the phantom
+  //   lines of a larger MultiPV setting through; the real limit is
+  //   _cachedMultiPV (1..8).
+  const _shownLines=[];
   for(const pv of _multiPVLines){
     // v1.0.8 PHASE 49: filter out-of-range MultiPV indices defensively.
     //   pv.index comes from the engine's "info ... multipv N" line; a parser
     //   hiccup or a stale line from a previous (larger) MultiPV setting could
     //   yield an index > _cachedMultiPV, which would render a phantom line.
-    if(pv.index!=null&&(pv.index<1||pv.index>50))continue;
+    if(pv.index!=null&&(pv.index<1||pv.index>_cachedMultiPV))continue;
+    _shownLines.push(pv);
+  }
+  // The displayed line set changed (lines added OR removed) -> the cached
+  //   text of the bar is stale even if every surviving line kept its
+  //   signature.
+  const _idxSig=_shownLines.map(pv=>pv.index).join(',');
+  if(_idxSig!==_multiPVDisplayIndexSig){cacheDirty=true;_multiPVDisplayIndexSig=_idxSig;}
+  for(const pv of _shownLines){
     // v1.0.5 Rev56: skip lines with no PV content — they contribute nothing
     // to the display except an empty score string, and would trigger a
     // wasteful _convertPVtoSAN('') call.
@@ -5490,6 +5566,9 @@ function _updateMultiPVDisplay(){
 // (false cache hit).
 function _clearMultiPVDisplayCache(){
   _multiPVDisplayCache = {};
+  // v1.2.4 round-112 (F-05b): the index signature must be reset as well, so
+  //   the next render is treated as a changed line set (dirty refresh).
+  _multiPVDisplayIndexSig = '';
 }
 
 // Store the last engine variation (PV) for move records

@@ -1037,6 +1037,14 @@ function getHint(){
   _ponderGen++;_ponderBarInfo='';_ponderMoveSAN='';_pendingPonderMoveUCI=null;
   // Clear previous MultiPV data
   _multiPVLines=[];_multiPVResult=null;
+  // v1.2.4 round-112 (F-05a): the MultiPV DISPLAY cache must be cleared as
+  //   well. The per-line display cache (_multiPVDisplayCache) is keyed by
+  //   the line signature; the first progress tick of the new hint search
+  //   produces the SAME signature as the previous search (same position,
+  //   same PV), so the cache reported "nothing changed" and the hint bar
+  //   stayed stuck on "思考中..." instead of showing the new line.
+  //   Only the DISPLAY cache is cleared here -- no engine state is touched.
+  _clearMultiPVDisplayCache();
   _updateAIThinkDisplay();
   render();
   setTimeout(()=>{

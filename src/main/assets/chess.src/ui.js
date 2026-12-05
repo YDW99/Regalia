@@ -283,17 +283,253 @@ function _onMlistScroll(e){
 })();
 
 // Auto-recover from localStorage on startup
-// v1.2.1 round-9: This IIFE previously loaded recovery data and parsed it
-// but the if-block body was EMPTY (dead code) — data was never applied to
-// gameState/moveRecords. The save side in _installErrorBoundary (line 408)
-// was therefore wasted effort. Rather than implement an unsafe late-restore
-// (which would race with normal init paths and could resurrect a stale
-// gameState that caused the original crash), we keep the IIFE for its
-// STILL-USEFUL cleanup behavior (clearing stale recovery data after 5s if
-// the engine started successfully) and document that the load-and-apply
-// path is intentionally not implemented. The save side is retained as a
-// diagnostic artifact — developers can inspect localStorage/Java persistent
-// store after a crash to see what state triggered it.
+// ==========================================================================
+// v1.2.4 round-112 (O-07): crash recovery is now an EXPLICIT, USER-CONFIRMED
+//   flow.
+//
+//   BASELINE (v1.2.1 round-9): _tryRecovery parsed and validated the crash
+//   snapshot and then deliberately did NOT apply it ("silent discard"): a
+//   late restore would race with the normal init path and could resurrect the
+//   very state that caused the original crash. The snapshot stayed in storage
+//   for 5s as a diagnostic artifact and was cleared afterwards.
+//
+//   NOW: a VALID snapshot opens a bilingual confirm dialog ("上次异常退出，是否
+//   恢复？"). ONLY an explicit user confirmation applies the snapshot. A
+//   refusal, a timeout, or the user taking over (new game / PGN import)
+//   discards it AND clears the storage key — no stale state survives.
+//
+//   The DEFAULT is still "do not restore": without an explicit confirmation
+//   nothing is ever applied, so the crash-resurrection risk the baseline
+//   avoided is unchanged. The validation logic is unchanged too — a snapshot
+//   without a gameState, an unparsable one, or one older than 1h is still
+//   discarded silently and WITHOUT a dialog.
+//
+//   The snapshot cannot be applied while this IIFE runs: `gameState`,
+//   `moveRecords`, `playerColor` and `aiLevel` are declared ~1500 lines
+//   BELOW this block (the "GAME STATE" section) and are still in their
+//   temporal dead zone. The prompt is therefore deferred to a macrotask,
+//   which runs after the whole bundle has been evaluated.
+// ==========================================================================
+
+// The recovery namespace lives on `window`: the bundle concatenates every
+// module into ONE script scope, and the round-98/100 convention is that a NEW
+// module-level binding must not be added to that scope (see
+// window._animRetryTimerId). Every field is cleared on every terminal path,
+// so no recovery state survives a decision.
+(function _initRecoveryState(){
+  if(typeof window==='undefined')return;
+  if(window._recovery)return;
+  window._recovery={
+    promptTimeoutMs:30000, // how long the user has to decide
+    active:false,          // a prompt is on screen / a decision is pending
+    cancelled:false,       // the user took over — never offer the snapshot
+    snapshot:null,         // the validated snapshot awaiting the decision
+    timerId:0,             // the prompt timeout timer
+    applying:false,        // we are inside the apply path
+    stateRef:null,         // live gameState identity at prompt time
+    recordsRef:null        // live moveRecords identity at prompt time
+  };
+})();
+
+// v1.2.4 round-112 (O-07): the four new UI strings. The canonical _i18n table
+//   lives in game-logic.js, which is OUT OF SCOPE for this round, so the keys
+//   are registered into it at load time — ADDITIVE and idempotent (an
+//   existing key is never overwritten). Everything is still resolved through
+//   the normal T() bridge, so the dialog is bilingual in both languages. The
+//   keys are listed in the round-112 delivery report and MUST be moved into
+//   the static _i18n table in game-logic.js in the next round; this runtime
+//   registration then becomes a no-op.
+(function _registerRecoveryI18n(){
+  if(typeof _i18n==='undefined'||!_i18n)return;
+  const add={
+    recovery_prompt_title:{zh:'上次异常退出',en:'Previous session ended unexpectedly'},
+    recovery_prompt_msg:{zh:'检测到上次异常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from the previous unexpected exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
+    recovery_btn_restore:{zh:'恢复对局',en:'Restore game'},
+    recovery_restore_failed:{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'}
+  };
+  for(const k of Object.keys(add)){if(!_i18n[k])_i18n[k]=add[k];}
+})();
+
+/**
+ * Remove the crash snapshot from BOTH stores (localStorage and the Java
+ * persistent store). Best effort: a throwing bridge must not prevent the
+ * localStorage cleanup.
+ */
+function _recoveryClearSnapshot(){
+  try{localStorage.removeItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentRemove)AndroidBridge.persistentRemove('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+}
+
+/**
+ * Give up on a PENDING recovery prompt because the user took over (new game /
+ * PGN import / FEN import / setup complete — every one of them funnels
+ * through _resetGameUIState()). The snapshot is discarded and the storage
+ * key cleared: a crash snapshot must never survive a fresh game.
+ *
+ * The "cancelled" latch also covers the window BEFORE the prompt appears:
+ * if the user starts a new game first, the deferred prompt creation sees the
+ * latch and offers nothing at all.
+ */
+function _recoveryCancelPrompt(){
+  const R=(typeof window!=='undefined')?window._recovery:null;
+  if(!R)return;
+  R.cancelled=true;
+  if(R.active){
+    R.active=false;
+    R.snapshot=null;R.stateRef=null;R.recordsRef=null;
+    if(R.timerId){clearTimeout(R.timerId);R.timerId=0;}
+  }
+  _recoveryClearSnapshot();
+}
+
+/**
+ * Apply a validated crash snapshot to the LIVE game state.
+ *
+ * @param {Object} snap - {gameState,moveRecords,playerColor,aiLevel}
+ * @returns {boolean} true when the snapshot was applied
+ */
+function _recoveryApplySnapshot(snap){
+  if(!snap||!snap.gameState||typeof snap.gameState!=='object'||Array.isArray(snap.gameState))return false;
+  const board=snap.gameState.board;
+  // A snapshot whose board is not 8x8 is corrupt: applying it would break the
+  // renderer — the very failure the baseline avoided by discarding it.
+  if(!Array.isArray(board)||board.length!==8||!board.every(function(r){return Array.isArray(r)&&r.length===8;}))return false;
+  const R=window._recovery;
+  try{
+    // Deep copy: the live state must never alias the pending snapshot.
+    const restored=JSON.parse(JSON.stringify(snap.gameState));
+    // A JSON snapshot cannot carry the Map/Set fields of a live state
+    // (JSON.stringify(new Map()) === '{}'), so they are rebuilt here. The
+    // repetition counter therefore restarts from the restored position —
+    // the snapshot format itself cannot carry it (see the delivery report).
+    const pc=new Map();
+    if(restored.posCount&&typeof restored.posCount.get==='function'){
+      for(const kv of restored.posCount)pc.set(kv[0],kv[1]);
+    }else{
+      pc.set(restored.hash||0,1);
+    }
+    restored.posCount=pc;
+    if(restored.setupCastleMarks&&!(restored.setupCastleMarks instanceof Set)){
+      restored.setupCastleMarks=new Set(Object.keys(restored.setupCastleMarks));
+    }
+    R.applying=true;
+    try{
+      // The restored game is a NEW game for every per-game cache: reset the
+      // UI state first (the same entry point a new game / PGN import uses),
+      // then install the restored state.
+      _resetGameUIState();
+      // Live assignments — ui.js owns these bindings.
+      gameState=restored;
+      moveRecords=Array.isArray(snap.moveRecords)?snap.moveRecords:[];
+      if(typeof snap.playerColor==='string')playerColor=snap.playerColor;
+      if(typeof snap.aiLevel==='number')aiLevel=snap.aiLevel;
+      // A Chess960 game carries its variant on the state (the same pairing
+      // tablebase.js uses when it sets gameState.chess960 and gameVariant).
+      // Without it the restored game would be exported as standard chess.
+      if(restored.chess960){
+        gameVariant='chess960';
+        if(restored.spid!=null)gameSPID=restored.spid;
+      }
+    }finally{R.applying=false;}
+    render();
+    try{if(typeof requestEngineEval==='function')requestEngineEval();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    // If the engine is already up and it is the AI's turn, let the AI move.
+    // (When the engine is not up yet, onEngineReady() does it instead.)
+    if(typeof _engineReady!=='undefined'&&_engineReady&&!gameOver&&gameState.currentTurn!==playerColor){
+      try{doAIMove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    }
+    return true;
+  }catch(e){console.warn('[UI] recovery apply failed:',e?.message?e.message:e);return false;}
+}
+
+/**
+ * The user's decision about the crash snapshot.
+ *
+ * @param {string} kind - 'restore' | 'discard' | 'timeout'
+ * @returns {boolean} true when the snapshot was applied
+ */
+function _recoveryDecision(kind){
+  const R=(typeof window!=='undefined')?window._recovery:null;
+  if(!R||!R.active)return false;
+  R.active=false;
+  if(R.timerId){clearTimeout(R.timerId);R.timerId=0;}
+  const snap=R.snapshot;
+  const stateRef=R.stateRef;
+  const recordsRef=R.recordsRef;
+  R.snapshot=null;R.stateRef=null;R.recordsRef=null;
+  let applied=false;
+  if(kind==='restore'&&snap){
+    // Identity guard: the user may have started a new game or imported a PGN
+    // between the prompt and the click. The live game is then NOT the one the
+    // snapshot was captured from — restoring would clobber it.
+    if(gameState===stateRef&&moveRecords===recordsRef){
+      applied=_recoveryApplySnapshot(snap);
+    }
+  }
+  // The snapshot is consumed on EVERY terminal path (applied / refused /
+  // timed out): leaving it behind would re-prompt on the next launch and
+  // keep a stale state alive.
+  _recoveryClearSnapshot();
+  if(kind==='restore'&&!applied){
+    try{showToast(T('recovery_restore_failed'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
+  return applied;
+}
+
+/**
+ * Show the crash-recovery confirm dialog.
+ *
+ * The shared r94 dialog framework is used on purpose: it is body-appended
+ * (z-index 10000, above every #app dialog), it is bilingual (T()), and
+ * handleBackPress() treats BACK / the backdrop click as the NEGATIVE choice
+ * — which here means "do not restore".
+ *
+ * @param {Object} snap - the validated snapshot
+ * @returns {boolean} true when the prompt was shown
+ */
+function _showRecoveryPrompt(snap){
+  const R=(typeof window!=='undefined')?window._recovery:null;
+  if(!R||typeof _r94ShowDialog!=='function')return false;
+  _r94ShowDialog({
+    titleKey:'recovery_prompt_title',
+    msgKey:'recovery_prompt_msg',
+    negative:function(){_recoveryDecision('discard');},
+    buttons:[
+      {key:'recovery_btn_restore',primary:true,action:function(){_recoveryDecision('restore');}},
+      {key:'btn_discard',primary:false,action:function(){_recoveryDecision('discard');}}
+    ]
+  });
+  // The shared framework refuses to open a second dialog on top of an open
+  // one; without a dialog there is nobody to confirm, so the snapshot is
+  // discarded (the default is always "do not restore").
+  if(typeof _r94DialogVisible!=='undefined'&&!_r94DialogVisible){
+    _recoveryClearSnapshot();
+    return false;
+  }
+  R.active=true;
+  R.snapshot=snap;
+  R.stateRef=gameState;
+  R.recordsRef=moveRecords;
+  // The user has a bounded window to decide. Without an answer the snapshot
+  // is discarded and cleared — the default is ALWAYS "do not restore".
+  R.timerId=setTimeout(function(){
+    R.timerId=0;
+    // Close the dialog WITHOUT running the r94 negative action a second
+    // time: the timeout IS the discard decision.
+    if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog();
+    _recoveryDecision('timeout');
+  },R.promptTimeoutMs);
+  return true;
+}
+
+// Auto-recover from localStorage on startup
+// v1.2.1 round-9: the load-and-apply path was intentionally NOT implemented
+// (a late restore would race with the normal init path and could resurrect the
+// stale gameState that caused the crash).
+// v1.2.4 round-112 (O-07): the silent discard became an EXPLICIT,
+// USER-CONFIRMED flow — see the block comment above. The validation logic
+// below is UNCHANGED, and so is the "no apply without a confirmation"
+// default.
 (function _tryRecovery() {
   try {
     let saved = localStorage.getItem('Regalia_recovery');
@@ -301,26 +537,36 @@ function _onMlistScroll(e){
     if(!saved){
       try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){const persisted=AndroidBridge.persistentGet('Regalia_recovery');if(persisted){saved=persisted;try{localStorage.setItem('Regalia_recovery',persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}}}}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     }
-    if (saved) {
-      // v1.2.1 round-9: Parse to validate the data shape, but do NOT apply
-      // it to gameState/moveRecords — late restoration would race with the
-      // normal init path and could resurrect the very state that caused the
-      // original crash. The data is retained in storage for 5s (below) as a
-      // diagnostic artifact, then cleared if the engine started successfully.
-      let data = null;
-      try { data = JSON.parse(saved); } catch(e){console.warn('[UI]',e?.message?e.message:e);}
-      if (data?.gameState && Date.now() - data.timestamp < 3600000) {
-        // Recovery data is valid and fresh — available for inspection via
-        // DevTools if needed, but intentionally not auto-applied.
-      }
-      // Clear recovery data after successful load
-      setTimeout(function() {
-        if (typeof _engineReady !== 'undefined' && (_engineReady || document.getElementById('board-grid'))) {
-          try{localStorage.removeItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-          try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentRemove)AndroidBridge.persistentRemove('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-        }
-      }, 5000);
+    if (!saved) return;
+    // v1.2.1 round-9: Parse to validate the data shape — UNCHANGED.
+    let data = null;
+    try { data = JSON.parse(saved); } catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    if (data?.gameState && Date.now() - data.timestamp < 3600000) {
+      // VALID and fresh: ask the user before touching the live game. The
+      // decision (restore / discard / timeout) owns the cleanup from here on.
+      // Deferred to a macrotask: `gameState` / `moveRecords` are declared
+      // far BELOW this code and are still in their temporal dead zone while
+      // the bundle is being evaluated.
+      setTimeout(function(){
+        try{
+          const R=(typeof window!=='undefined')?window._recovery:null;
+          if(!R)return;
+          // The user took over before the prompt appeared (new game / PGN
+          // import): the snapshot is stale and must not be offered.
+          if(R.cancelled){_recoveryClearSnapshot();return;}
+          if(R.active)return;
+          if(!_showRecoveryPrompt(data))_recoveryClearSnapshot();
+        }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      },0);
+      return;
     }
+    // INVALID / corrupt / stale: discard it silently, exactly as the baseline
+    // did — no dialog, no apply.
+    setTimeout(function() {
+      if (typeof _engineReady !== 'undefined' && (_engineReady || document.getElementById('board-grid'))) {
+        _recoveryClearSnapshot();
+      }
+    }, 5000);
   } catch(e){console.warn('[UI]',e?.message?e.message:e);}
 })();
 
@@ -3885,6 +4131,84 @@ return h;
  * @param {string} h - Current HTML string
  * @returns {string} h with info bars HTML appended
  */
+/**
+ * v1.2.4 round-112 (WORK-03): the MultiPV score text of the info bar.
+ *
+ * The score is always shown from WHITE's point of view: the engine reports
+ * the score from the side to move, so a black-to-move score has to be
+ * negated. A mate score keeps its sign the same way. Mate 0 means "the side
+ * to move is mated", which renders as '#+0' when Black is to move and '#-0'
+ * when White is to move.
+ *
+ * @param {Object} pv - a MultiPV line ({scoreCp, scoreMate})
+ * @param {boolean} isBTM - true when Black is to move
+ * @returns {string} the score text ('' when the line carries no usable score)
+ */
+function _multiPVScoreText(pv,isBTM){
+  if(pv.scoreMate!=null){
+    const m=Number.parseInt(pv.scoreMate,10);
+    if(!Number.isNaN(m)){
+      const wM=isBTM?-m:m;
+      return wM>0?'#+'+Math.abs(wM):wM<0?'#-'+Math.abs(wM):(isBTM?'#+0':'#-0');
+    }
+    // A malformed mate score yields no text at all (the centipawn score of
+    // the same line is NOT used as a fallback -- that was the old
+    // behaviour too).
+    return '';
+  }
+  if(pv.scoreCp!=null){
+    const wCp=isBTM?-pv.scoreCp:pv.scoreCp;
+    const pd=(wCp/100).toFixed(1);
+    return (wCp>0?'+':'')+pd;
+  }
+  return '';
+}
+
+/**
+ * v1.2.4 round-112 (WORK-03): the first three moves of a MultiPV line.
+ *
+ * SAN is the pretty form. When the conversion throws (an illegal move in the
+ * PV, a malformed PV string) the raw UCI moves are shown instead: the
+ * information is still worth displaying, so the failure degrades the preview
+ * instead of hiding the whole line.
+ *
+ * @param {Object} pv - a MultiPV line ({pv: "<uci moves>"})
+ * @returns {string} up to three moves, SAN when available, UCI otherwise
+ */
+function _multiPVPreviewText(pv){
+  if(!pv||!pv.pv)return '';
+  try{
+    const conv=_convertPVtoSAN(pv.pv,gameState);
+    return conv.sanMoves.split(/\s+/).slice(0,3).join(' ');
+  }catch(e){
+    return pv.pv.split(/\s+/).slice(0,3).join(' ');
+  }
+}
+
+/**
+ * v1.2.4 round-112 (WORK-03): the MultiPV block of the info bar.
+ *
+ * Extracted from _renderInfoBars() -- the block used to be one 1149-character
+ * line that mixed the score formatting, the SAN preview and the HTML
+ * assembly. The behaviour is unchanged: the primary line (index 1) is
+ * highlighted, the preview is HTML-escaped, and an empty line set renders
+ * nothing at all.
+ *
+ * @returns {string} the HTML ('' when there is no MultiPV line)
+ */
+function _multiPVInfoBarHtml(){
+  if(!_multiPVLines||_multiPVLines.length<1)return '';
+  const isBTM=gameState&&gameState.currentTurn==='black';
+  let h='<div style="margin-top:6px;border-top:1px solid rgba(212,160,23,.15);padding-top:6px"><div style="font-size:.65rem;color:var(--muted);margin-bottom:4px">'+T('multi_analysis')+'</div>';
+  for(const pv of _multiPVLines){
+    const scoreStr=_multiPVScoreText(pv,isBTM);
+    const pvSAN=_multiPVPreviewText(pv);
+    h+='<div style="font-size:.65rem;color:'+(pv.index===1?'var(--accent2)':'var(--muted)')+';margin-bottom:2px">'+(pv.index===1?'⭐':'·')+' '+scoreStr+(pvSAN?' <span style="font-family:monospace;font-size:.6rem">'+_esc(pvSAN)+'</span>':'')+'</div>';
+  }
+  h+='</div>';
+  return h;
+}
+
 function _renderInfoBars(h){
 // Tablebase status bar (player turn only, ≤7 pieces, manual query)
 // v1.2.3 round-18: typeof guard for cross-module symbol (round-11 defensive
@@ -3953,7 +4277,7 @@ h+=`<div style="padding:6px 12px;background:var(--card);border:1px solid var(--p
 // Ponder move is now displayed inline in hintText (set by onHintMove)
 // when the engine provides "bestmove X ponder Y". No separate display needed here.
 // Show MultiPV alternative lines if available
-if(_multiPVLines.length>=1){h+='<div style="margin-top:6px;border-top:1px solid rgba(212,160,23,.15);padding-top:6px"><div style="font-size:.65rem;color:var(--muted);margin-bottom:4px">'+T('multi_analysis')+'</div>';for(const pv of _multiPVLines){let scoreStr='';const _isBTM=gameState&&gameState.currentTurn==='black';if(pv.scoreMate!=null){const m=Number.parseInt(pv.scoreMate,10);if(!Number.isNaN(m)){const _wM=_isBTM?-m:m;scoreStr=_wM>0?'#+'+Math.abs(_wM):_wM<0?'#-'+Math.abs(_wM):(_isBTM?'#+0':'#-0');}}else{if(pv.scoreCp!=null){const _wCp=_isBTM?-pv.scoreCp:pv.scoreCp;const pd=(_wCp/100).toFixed(1);scoreStr=(_wCp>0?'+':'')+pd;}} /* v1.2.3 (R1/R3): White-POV scores */ let pvSAN='';if(pv.pv){try{const _conv=_convertPVtoSAN(pv.pv,gameState);pvSAN=_conv.sanMoves.split(/\s+/).slice(0,3).join(' ');}catch(e){pvSAN=pv.pv.split(/\s+/).slice(0,3).join(' ');}} h+='<div style="font-size:.65rem;color:'+(pv.index===1?'var(--accent2)':'var(--muted)')+';margin-bottom:2px">'+(pv.index===1?'⭐':'·')+' '+scoreStr+(pvSAN?' <span style="font-family:monospace;font-size:.6rem">'+_esc(pvSAN)+'</span>':'')+'</div>';}h+='</div>';} h+='</div>';}}// Player bar
+h+=_multiPVInfoBarHtml(); h+='</div>';}}// Player bar
 return h;
 } // end _renderInfoBars
 
@@ -5633,6 +5957,17 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
 }
 
 function _resetGameUIState(){
+  // v1.2.4 round-112 (O-07): cancel a pending crash-recovery prompt.
+  // EVERY game-start entry point funnels through this function
+  // (_startGameImpl / quickFreeOpening / _exitSetupImpl / _applyImportedFEN /
+  // importPGN), so "the user took over" is exactly this hook: the prompt is
+  // dismissed, the snapshot is discarded and the storage key is cleared — a
+  // crash snapshot must never survive a fresh game, and the recovery prompt
+  // must not reappear on top of it. The recovery APPLY path sets
+  // window._recovery.applying and is therefore NOT cancelled here.
+  if(typeof window!=='undefined'&&window._recovery&&!window._recovery.applying){
+    _recoveryCancelPrompt();
+  }
   selectedSquare=null;
   legalMvs=[];
   legalSet=new Set();

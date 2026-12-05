@@ -1983,6 +1983,16 @@ const _i18n={
 //   second launch is now rejected; this notice tells the user why.
 'export_already_in_progress':{zh:'导出正在进行中，请先完成当前导出',en:'An export is already in progress; finish it first'},
 'stats_export_in_progress':{zh:'导出正在进行中，请先完成当前导出',en:'An export is already in progress; finish it first'},
+// v1.2.4 round-112 (L-01): the two SAF picker strings used to be hardcoded English.
+'activity_unavailable':{zh:'当前界面不可用',en:'Activity unavailable'},
+'file_picker_unavailable':{zh:'文件选择器不可用',en:'File picker unavailable'},
+// v1.2.4 round-112 (O-07): the explicit crash-recovery prompt. ui.js registers
+//   these idempotently at load time, so with the entries present that
+//   registration becomes a no-op.
+'recovery_prompt_title':{zh:'上次异常退出',en:'Previous session ended unexpectedly'},
+'recovery_prompt_msg':{zh:'检测到上次异常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from the previous unexpected exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
+'recovery_btn_restore':{zh:'恢复对局',en:'Restore game'},
+'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
 // Auto-detect language on startup
 (function(){
@@ -3616,6 +3626,93 @@ function _computeEpTarget(board, from, to, pieceColor){
 }
 
 /**
+ * F-01 (v1.2.4 round-112): the en-passant component of the REPETITION hash.
+ *
+ * FIDE 9.2.2 / Appendix C ("same position"): two positions are the same if
+ * the side to move, the pieces and the castling rights are the same AND the
+ * set of possible moves is the same. An en-passant target therefore only
+ * makes a position DIFFERENT when the en-passant capture is actually LEGAL.
+ * When the only candidate capture is illegal (the capturing pawn is pinned),
+ * the position is the SAME as the identical position without the en-passant
+ * target -- the en-passant right exists on paper only.
+ *
+ * The old code XORed zobrist.enPassant[..] into the hash for EVERY position
+ * that carried an enPassantTarget. A pinned en-passant target therefore
+ * split ONE FIDE position into TWO different hashes, and the repetition
+ * counter (state.posCount) under-counted: the position right after the
+ * double push was counted separately from the identical position reached
+ * later in the game. The threefold/fivefold thresholds were then reached
+ * too late (or not at all).
+ *
+ * This function is PURE: it never mutates the state it is given and never
+ * touches state.posCount. It returns the zobrist.enPassant index the
+ * repetition hash must contain, or null when the en-passant target must NOT
+ * be part of the hash.
+ *
+ * The legality trial clones the board, moves the capturing pawn, removes the
+ * captured pawn and then asks inCheck(). makeMv()/makeMvInPlace() must NOT
+ * be used for the trial -- they write state.posCount.
+ *
+ * @param {Object} s - Game state (read-only)
+ * @returns {number|null} index into zobrist.enPassant, or null for "no EP component"
+ */
+function _repetitionEpKey(s){
+  const ep=s&&s.enPassantTarget;
+  if(!ep)return null;
+  const r=ep.row,c=ep.col;
+  // The en-passant target is the square SKIPPED by the double push:
+  //   row 2 (rank 6) -> White may capture;  row 5 (rank 3) -> Black may.
+  // The capturing pawn and the captured pawn share a rank: for White that is
+  // row r+1 (the capturing pawn stands on r+1 and captures on r), for Black
+  // row r-1.
+  let capColor,pawnRow;
+  if(r===2){capColor='white';pawnRow=r+1;}
+  else if(r===5){capColor='black';pawnRow=r-1;}
+  else return null;
+  const keyIdx=(r===2)?c:8+c;
+  for(const dc of[-1,1]){
+    const fromCol=c+dc;
+    if(!inB(pawnRow,fromCol))continue;
+    const p=s.board[pawnRow][fromCol];
+    if(!p||p.type!=='pawn'||p.color!==capColor)continue;
+    const captured=s.board[pawnRow][c];
+    if(!captured||captured.type!=='pawn'||captured.color===capColor)continue;
+    if(_epCaptureIsLegal(s,pawnRow,fromCol,r,c,capColor))return keyIdx;
+  }
+  return null;
+}
+
+/**
+ * Trial an en-passant capture on a CLONE of the board and report whether it
+ * is legal (the capturing side's king must not be left in check).
+ * Pure: the input state is never modified.
+ *
+ * @param {Object} s - Game state (read-only)
+ * @param {number} pawnRow - row of the capturing pawn
+ * @param {number} pawnCol - column of the capturing pawn
+ * @param {number} toRow - row of the en-passant target square
+ * @param {number} toCol - column of the en-passant target square
+ * @param {string} capColor - color of the capturing side
+ * @returns {boolean} true when the en-passant capture is legal
+ */
+function _epCaptureIsLegal(s,pawnRow,pawnCol,toRow,toCol,capColor){
+  const b=[];
+  for(let r=0;r<8;r++)b.push(s.board[r].slice());
+  b[toRow][toCol]=b[pawnRow][pawnCol];
+  b[pawnRow][pawnCol]=null;
+  b[pawnRow][toCol]=null;
+  let k=null;
+  for(let r=0;r<8;r++)for(let cc=0;cc<8;cc++){
+    const q=b[r][cc];
+    if(q&&q.type==='king'&&q.color===capColor)k={row:r,col:cc};
+  }
+  // No king on the board (setup-mode edge case): nothing can be in check, so
+  // the capture counts as available -- the pre-F-01 behaviour.
+  if(!k)return true;
+  return !inCheck(b,capColor,k);
+}
+
+/**
  * Apply king-move side effects: update the king-position cache (s.wk/s.bk)
  * and clear ALL castling rights for the moving color (king move forfeits
  * both kingside and queenside rights). Pure mutation of the passed-in state.
@@ -3839,8 +3936,16 @@ if(_cs&&_rookFrom>=0&&_rookTo>=0){
 // 6. Toggle side to move
 h^=zobrist.side;
 // 7. Update en passant file
-if(s.enPassantTarget)h^=zobrist.enPassant[s.enPassantTarget.row===2?s.enPassantTarget.col:8+s.enPassantTarget.col];
-if(ns.enPassantTarget)h^=zobrist.enPassant[ns.enPassantTarget.row===2?ns.enPassantTarget.col:8+ns.enPassantTarget.col];
+// F-01 (v1.2.4 round-112): the en-passant component belongs to the hash only
+// when the en-passant capture is actually LEGAL. The old code XORed the
+// en-passant key in for every position that carried an enPassantTarget, so a
+// PINNED en-passant target split one FIDE position into two hashes and the
+// repetition counter under-counted. _repetitionEpKey() is the single source
+// of truth for both this incremental update and computeHash().
+const _oldEpKey=_repetitionEpKey(s);
+const _newEpKey=_repetitionEpKey(ns);
+if(_oldEpKey!==null)h^=zobrist.enPassant[_oldEpKey];
+if(_newEpKey!==null)h^=zobrist.enPassant[_newEpKey];
 // 8. Update castling rights (only false transitions)
 if(s.castlingRights.whiteKingside&&!ns.castlingRights.whiteKingside)h^=zobrist.castling[0];
 if(s.castlingRights.whiteQueenside&&!ns.castlingRights.whiteQueenside)h^=zobrist.castling[1];
@@ -3930,11 +4035,18 @@ if(!_cs && capPiece && capPiece.type==='rook' && typeof findCastlingRooks==='fun
   }
 }
 // Capture undo info
+// F-01 (v1.2.4 round-112): oldEpKey is the en-passant component of the
+// PRE-move repetition hash. It MUST be evaluated here, before the board is
+// mutated below -- once the capturing pawn has left its square (or the
+// captured pawn has been removed) the trial would see the wrong board and
+// return the wrong key.
+const oldEpKey=_repetitionEpKey(s);
 const undo={
 from:{r:from.row,c:from.col},to:{r:to.row,c:to.col},
 piece:{type:piece.type,color:piece.color},
 capPiece:capPiece?{type:capPiece.type,color:capPiece.color}:null,
 epCaptured:null,castlingRook:null,
+oldEpKey:oldEpKey,
 oldWk:s.wk?{r:s.wk.row,c:s.wk.col}:null,
 oldBk:s.bk?{r:s.bk.row,c:s.bk.col}:null,
 oldCastling:{...s.castlingRights},
@@ -4066,8 +4178,13 @@ h^=zobrist.pieceTable[from.row*8+_rookTo][rookIdx];
 // Side to move hash
 h^=zobrist.side;
 // En passant file hash
-if(undo.oldEnPassant)h^=zobrist.enPassant[undo.oldEnPassant.r===2?undo.oldEnPassant.c:8+undo.oldEnPassant.c];
-if(s.enPassantTarget)h^=zobrist.enPassant[s.enPassantTarget.row===2?s.enPassantTarget.col:8+s.enPassantTarget.col];
+// F-01 (v1.2.4 round-112): same contract as in makeMv() -- the en-passant
+// component is part of the repetition hash only when the en-passant capture
+// is legal. undo.oldEpKey was evaluated on the PRE-move board (see below);
+// the new key is evaluated on the post-move board.
+if(undo.oldEpKey!==null&&undo.oldEpKey!==undefined)h^=zobrist.enPassant[undo.oldEpKey];
+const _newEpKey=_repetitionEpKey(s);
+if(_newEpKey!==null)h^=zobrist.enPassant[_newEpKey];
 // Castling rights hash
 if(undo.oldCastling.whiteKingside&&!s.castlingRights.whiteKingside)h^=zobrist.castling[0];
 if(undo.oldCastling.whiteQueenside&&!s.castlingRights.whiteQueenside)h^=zobrist.castling[1];
@@ -4586,7 +4703,10 @@ function computeHash(s){
   if(s.castlingRights.whiteQueenside)h^=zobrist.castling[1];
   if(s.castlingRights.blackKingside)h^=zobrist.castling[2];
   if(s.castlingRights.blackQueenside)h^=zobrist.castling[3];
-  if(s.enPassantTarget)h^=zobrist.enPassant[s.enPassantTarget.row===2?s.enPassantTarget.col:8+s.enPassantTarget.col];
+  // F-01 (v1.2.4 round-112): the en-passant component is included only when
+  // the en-passant capture is legal -- see _repetitionEpKey().
+  const _epKey=_repetitionEpKey(s);
+  if(_epKey!==null)h^=zobrist.enPassant[_epKey];
   return (h>>>0);
 }
 // Hash synchronization: recomputes Zobrist hash from scratch
@@ -6559,6 +6679,25 @@ function nagToSymbol(nagStr){
  * @param {string} sym — e.g. "!", "+/-"
  * @returns {string|null} e.g. "$1", "$15", or null if no mapping
  */
+/**
+ * The highest STANDARD NAG code (PGN spec §8.2.5: the 140 symbolic
+ * annotations are numbered 0..139).
+ *
+ * v1.2.4 round-112 (O-09): formatNagToken() accepts two different ranges on
+ * purpose, and the contract now lives here instead of being spread over the
+ * two branches of the function:
+ *
+ *   - NUMERIC input is limited to the standard range 0..139. A number
+ *     outside it is rejected (returns '').
+ *   - TEXT input accepts ANY "$<digits>" token verbatim, including the
+ *     extension NAGs above 139 ("$140" and up). The extension support must
+ *     NOT be dropped: other tools write extension NAGs, and the importer
+ *     has to be able to round-trip them.
+ *
+ * Both behaviours are pinned by verifier/v13/pgn-clock-nag-test.js.
+ */
+const NAG_STANDARD_MAX = 139;
+
 function symbolToNag(sym){
   if(!sym)return null;
   return NAG_MAP[sym]||null;
@@ -6569,17 +6708,31 @@ function symbolToNag(sym){
  * Per spec §8.2.4, NAGs come AFTER the move's SAN and AFTER any suffix
  * annotations (!, ?, !!, ??, !?, ?!) but BEFORE the comment {}.
  *
+ * v1.2.4 round-112 (O-09): the accepted range depends on the INPUT TYPE and
+ * the contract is documented in ONE place -- see NAG_STANDARD_MAX above.
+ *
+ *   - number: the STANDARD range only (0..139). Outside it -> ''.
+ *   - string: any "$<digits>" token is accepted verbatim, extension NAGs
+ *     above 139 included; a non-"$N" string is looked up in the symbolic
+ *     table ("!", "??", ...).
+ *
+ * The asymmetry is intentional and must not be "fixed" by dropping the
+ * extension support -- that would break the import of PGNs written by other
+ * tools.
+ *
  * @param {string|number} nag — NAG code as "$N" string or N as number
  * @returns {string} e.g. "$1" or "" if invalid
  */
 function formatNagToken(nag){
   if(!nag)return '';
   if(typeof nag==='number'){
-    if(nag<0||nag>139)return '';
+    // Standard range only (see NAG_STANDARD_MAX).
+    if(nag<0||nag>NAG_STANDARD_MAX)return '';
     return '$'+nag;
   }
   if(typeof nag==='string'){
-    // Already a $N string?
+    // Already a $N string? Extension NAGs (> 139) are kept verbatim so the
+    // import/export round-trip does not lose them.
     if(/^\$\d+$/.test(nag))return nag;
     // Symbolic form → look up
     const converted=symbolToNag(nag);
@@ -7051,8 +7204,14 @@ const Store = (function() {
         // never pass it.
         if (typeof _depth !== 'number') _depth = 0;
         if (_depth > DEEP_CLONE_MAX_DEPTH) {
+            // v1.2.4 round-112 (O-05): the warning used to say "returning
+            // shallow copy", but the branch returns the ORIGINAL object --
+            // there is no copy at all. The message now describes what the
+            // code actually does. The behaviour itself is unchanged on
+            // purpose: this is a depth guard, not a rejection contract, and
+            // no cycle detection (WeakMap) was introduced.
             if (typeof console !== 'undefined' && console.warn) {
-                console.warn('[Store] _deepClone exceeded max depth, returning shallow copy');
+                console.warn('[Store] _deepClone exceeded max depth, returning the original object (no copy)');
             }
             return obj;
         }
@@ -8963,6 +9122,38 @@ function _buildTerminationTag(){
   return null;
 }
 
+/**
+ * Resolve the [%clk] value of a move record in a TIMED game.
+ *
+ * v1.2.4 round-112 (WORK-02): this used to be a nested ternary inside
+ * _buildPGNString() (`(typeof mr.clockSec==='number') ? mr.clockSec :
+ * ((i===moveRecords.length-1) ? (color==='white'?_clkWhite:_clkBlack) : null)`).
+ * The behaviour is unchanged, the contract is now written down in one place:
+ *
+ *   1. A record that carries its own post-move remaining time wins. The
+ *      value 0 is a VALID value (the player just flagged) and must not be
+ *      treated as "missing" -- hence the explicit `typeof === 'number'` test.
+ *   2. A legacy record (imported PGN, restored game -- written before
+ *      recordMoveEnd() started snapshotting the clock) has no clockSec. Only
+ *      the LAST move may fall back to the live clock of that colour; every
+ *      other move is exported without a [%clk] tag (there is no data for it).
+ *   3. Untimed games never reach this function -- the caller gates on
+ *      gameClocks.
+ *
+ * @param {Object} mr - the move record
+ * @param {number} index - 0-based index of the move
+ * @param {number} total - number of move records
+ * @param {string} color - 'white' | 'black'
+ * @param {number|null} clkWhite - live white clock (seconds)
+ * @param {number|null} clkBlack - live black clock (seconds)
+ * @returns {number|null} the [%clk] value in seconds, or null for "no tag"
+ */
+function _resolveClkSec(mr,index,total,color,clkWhite,clkBlack){
+  if(mr&&typeof mr.clockSec==='number')return mr.clockSec;
+  if(index!==total-1)return null;
+  return color==='white'?clkWhite:clkBlack;
+}
+
 function _buildPGNString(forceIncludeVariations, includeAnnotations){
   if(includeAnnotations===undefined)includeAnnotations=true; // default: include
   if(!moveRecords||!moveRecords.length)return '';
@@ -9112,9 +9303,9 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
     //   restored games) have no clockSec — those fall back to the previous
     //   behaviour for the final move only, so old data still exports.
     if(gameClocks){
-      const clkSec=(typeof mr.clockSec==='number')
-        ?mr.clockSec
-        :((i===moveRecords.length-1)?(color==='white'?_clkWhite:_clkBlack):null);
+      // v1.2.4 round-112 (WORK-02): the nested ternary became a named helper
+      // with an explicit contract -- see _resolveClkSec().
+      const clkSec=_resolveClkSec(mr,i,moveRecords.length,color,_clkWhite,_clkBlack);
       if(clkSec!=null&&typeof formatClkTag==='function'){
         const clkTag=formatClkTag(clkSec);
         if(clkTag)commentParts.push(clkTag);
@@ -11957,8 +12148,18 @@ function restartCurrentEngine(){
 //   requireEngine=false restores the Java contract.
 function setConfigThreads(v){v=Math.max(1,Math.min(64,Number.parseInt(v)||1));if(engineSettingsData){engineSettingsData.threads=v;}_bridgeCall(function(bridge){bridge.setEngineThreads(v);},null,false);renderEngineConfigAndUpdate();}
 function setConfigHash(v){v=Math.max(1,Math.min(4096,Number.parseInt(v)||64));if(engineSettingsData){engineSettingsData.hash=v;}_bridgeCall(function(bridge){bridge.setEngineHash(v);},null,false);renderEngineConfigAndUpdate();}
+// v1.2.4 round-112 (F-05b): drop the MultiPV lines that are above the
+// current MultiPV setting. Applied to BOTH the in-progress lines
+// (_multiPVLines) and the final result (_multiPVResult), so a downgrade
+// never leaves phantom lines behind. Entries without an index are kept
+// (they cannot be attributed to a MultiPV slot).
+function _pruneMultiPVLines(lines,maxIndex){
+  if(!lines||!Array.isArray(lines))return lines;
+  return lines.filter(function(pv){return !(pv&&typeof pv.index==='number'&&pv.index>maxIndex);});
+}
 function setConfigMultiPV(v){
   v=Math.max(1,Math.min(8,Number.parseInt(v)||1));
+  const _oldMultiPV=_cachedMultiPV;
   if(engineSettingsData)engineSettingsData.multiPV=v;
   _cachedMultiPV=v;
   // v1.0.5 Rev56 BUG FIX: When MultiPV is toggled OFF (set to 1) mid-search,
@@ -11967,8 +12168,22 @@ function setConfigMultiPV(v){
   // _updateMultiPVDisplay. They were only cleared on the NEXT onBestMove,
   // which could be seconds away. Now we clear immediately when MultiPV is
   // disabled, so the display reverts to single-line mode instantly.
-  if(v<=1){
-    _multiPVLines=[];
+  //
+  // v1.2.4 round-112 (F-05b): the same must happen for EVERY downgrade, not
+  // only for "MultiPV off". With 8 -> 4 the lines 5..8 kept being displayed
+  // as phantom lines: the per-line display cache still held their
+  // signatures, so _updateMultiPVDisplay() reported "nothing changed" and
+  // never rewrote the bar. Any downgrade now prunes the lines above the new
+  // limit (both the in-progress list and the final result) and forces a
+  // dirty refresh. An UPGRADE clears nothing at all.
+  if(v<_oldMultiPV){
+    if(v<=1){
+      // MultiPV switched off: drop every in-progress line (legacy behaviour).
+      _multiPVLines=[];
+    }else{
+      _multiPVLines=_pruneMultiPVLines(_multiPVLines,v);
+    }
+    _multiPVResult=_pruneMultiPVLines(_multiPVResult,v);
     _clearMultiPVDisplayCache();
     // Trigger a display refresh so the stale secondary lines disappear now
     // rather than on the next progress tick (which won't come if MultiPV
@@ -12803,6 +13018,13 @@ function _attachDivergentPV(divergeAtIdx,pvRemainder,pending){
 // The signature is `(pv, scoreCp, scoreMate, index)` — if all four match the
 // cached values, the line's display text is reused verbatim.
 let _multiPVDisplayCache = {}; // {index: {sig, text}}
+// v1.2.4 round-112 (F-05b): the SET of displayed lines is part of the
+//   display-cache key. When lines are REMOVED (MultiPV downgraded 8 -> 4)
+//   the surviving lines keep their signatures, so the per-line cache alone
+//   reports "nothing changed" and the stale text (still containing the
+//   removed lines) stays on screen. This signature detects that change and
+//   forces a dirty refresh even when no single line changed.
+let _multiPVDisplayIndexSig = '';
 function _updateMultiPVDisplay(){
   if(_multiPVLines.length<1)return; // Show even single line when MultiPV enabled
   // v1.0.5 Round-6 Rev62 (2026.6.27) PERF: early-exit when !isHintLoading.
@@ -12816,12 +13038,25 @@ function _updateMultiPVDisplay(){
   // Build hint text with all PV lines
   let hintParts=[];
   let cacheDirty=false;
+  // v1.2.4 round-112 (F-05b): keep only the lines that belong to the CURRENT
+  //   MultiPV setting. The old literal upper bound (50) let the phantom
+  //   lines of a larger MultiPV setting through; the real limit is
+  //   _cachedMultiPV (1..8).
+  const _shownLines=[];
   for(const pv of _multiPVLines){
     // v1.0.8 PHASE 49: filter out-of-range MultiPV indices defensively.
     //   pv.index comes from the engine's "info ... multipv N" line; a parser
     //   hiccup or a stale line from a previous (larger) MultiPV setting could
     //   yield an index > _cachedMultiPV, which would render a phantom line.
-    if(pv.index!=null&&(pv.index<1||pv.index>50))continue;
+    if(pv.index!=null&&(pv.index<1||pv.index>_cachedMultiPV))continue;
+    _shownLines.push(pv);
+  }
+  // The displayed line set changed (lines added OR removed) -> the cached
+  //   text of the bar is stale even if every surviving line kept its
+  //   signature.
+  const _idxSig=_shownLines.map(pv=>pv.index).join(',');
+  if(_idxSig!==_multiPVDisplayIndexSig){cacheDirty=true;_multiPVDisplayIndexSig=_idxSig;}
+  for(const pv of _shownLines){
     // v1.0.5 Rev56: skip lines with no PV content — they contribute nothing
     // to the display except an empty score string, and would trigger a
     // wasteful _convertPVtoSAN('') call.
@@ -12902,6 +13137,9 @@ function _updateMultiPVDisplay(){
 // (false cache hit).
 function _clearMultiPVDisplayCache(){
   _multiPVDisplayCache = {};
+  // v1.2.4 round-112 (F-05b): the index signature must be reset as well, so
+  //   the next render is treated as a changed line set (dirty refresh).
+  _multiPVDisplayIndexSig = '';
 }
 
 // Store the last engine variation (PV) for move records
@@ -13924,8 +14162,31 @@ function _pgnFirstGameSplit(text){
   _out.push(text.slice(_cuts[_cuts.length-1][1]));
   return _out;
 }
-function _parsePGN(pgnText){
+// v1.2.4 round-112 (O-04): the PGN parse is split into two stages.
+//   _parsePGNText  — the pure TEXT stage: game splitting, header stripping,
+//     comment / [%eval] / [%csl] / [%cal] extraction, tokenizing and the RAV
+//     tree. It touches no game state and needs no move generator, so it can
+//     run inside a Web Worker (see _pgnWorkerSource).
+//   _replayPGNText — the REPLAY stage: the SAN moves are applied with
+//     _applySANMove to build the post-move states. Those states are live
+//     game states, so the replay stays on the MAIN thread.
+//   _parsePGN      — the composition of the two. It stays the single
+//     synchronous entry point, so every existing caller keeps working.
+//   The object _parsePGN returns has exactly the same shape as before the
+//   split (moves/startFEN/variations/variant/extractedEvals/
+//   extractedAnnotations/extractedComments); verifier/v13/o04-pgn-worker-
+//   test.js pins that against the pre-O-04 baseline.
+function _parsePGNText(pgnText){
   if(!pgnText||typeof pgnText!=='string')return null;
+  // v1.2.4 round-112 (O-04): _warnings collects the diagnostics this stage
+  //   would print. The stage runs inside a Web Worker, whose console is not
+  //   the page console — the caller replays the collected messages on the
+  //   main thread, so the user still sees the same text.
+  const _warnings=[];
+  // v1.2.4 round-112 (O-04): the multi-game notice is raised by the CALLER
+  //   (showToast/T do not exist inside a worker). The flag carries the fact
+  //   across the worker boundary.
+  let _multiGame=false;
   // Remove BOM (byte order mark)
   try{if(pgnText.charCodeAt(0)===0xFEFF)pgnText=pgnText.substring(1);}catch(e){return null;}
 
@@ -13961,7 +14222,9 @@ function _parsePGN(pgnText){
     //   user saw a "successful" import of a file whose remaining games had
     //   silently vanished.
     pgnText=gameBlocks[0];
-    try{ if(typeof showToast==='function') showToast(T('pgn_multi_game_notice'),5000); }catch(e){}
+    // v1.2.4 round-112 (O-04): the toast itself moved to the caller (the
+    //   text stage may run in a worker, where showToast/T do not exist).
+    _multiGame=true;
   }
   // v1.2.4 round-103 (T-08): strip the escape lines AFTER the first game has been
   //   selected. The strip used to run first and was then thrown away by
@@ -14384,7 +14647,10 @@ function _parsePGN(pgnText){
   // This is the PGN spec's tolerant behavior: an unclosed comment consumes
   // the rest of the movetext. We log a warning so the user knows.
   if(moveText.includes('{')){
-    console.warn('_parsePGN: unclosed brace comment detected — truncating movetext from first unclosed {');
+    // v1.2.4 round-112 (O-04): collected, not printed — see _warnings above.
+    //   The caller replays it on the main thread (console.warn of the very
+    //   same message), so the user-visible output is unchanged.
+    _warnings.push('_parsePGN: unclosed brace comment detected — truncating movetext from first unclosed {');
     const _idx=moveText.indexOf('{');
     moveText=moveText.substring(0,_idx);
   }
@@ -14567,6 +14833,28 @@ function _parsePGN(pgnText){
 
   if(mainTokens.length===0)return null;
 
+  // v1.2.4 round-112 (O-04): the TEXT stage ends here. Everything above is
+  //   pure string processing — it touches no game state and needs no move
+  //   generator — so it can run inside a Web Worker. The SAN replay below
+  //   produces the post-move states that importPGN stores, so it stays on
+  //   the main thread.
+  return{startFEN,variant:pgnVariant,mainTokens,variations,
+         extractedEvals:_extractedEvals,
+         extractedAnnotations:_extractedAnnotations,
+         extractedComments:_extractedComments,
+         multiGame:_multiGame,warnings:_warnings};
+}
+
+// v1.2.4 round-112 (O-04): Phase 4 — replay the main-line SAN moves and
+//   build the post-move states. Split out of _parsePGN so the text stage
+//   above can run in a worker while the replay stays on the main thread
+//   (the states it produces are live game states).
+//   The returned object has exactly the same shape as the pre-O-04
+//   _parsePGN result.
+function _replayPGNText(_text){
+  const startFEN=_text.startFEN;
+  const mainTokens=_text.mainTokens;
+  const variations=_text.variations;
   // ---- Phase 4: Replay main-line moves using _applySANMove ----
   let state=startFEN?fenToState(startFEN):initState();
   if(!state)return null;
@@ -14638,10 +14926,22 @@ function _parsePGN(pgnText){
   // v1.0.4 Round-5 Rev48: also return the extracted visual annotations and
   // free-text comments so importPGN can populate the visual annotations cache
   // and mr.comment field — preserving all {} comment information.
-  return{moves,startFEN,variations,variant:pgnVariant,
-         extractedEvals:_extractedEvals,
-         extractedAnnotations:_extractedAnnotations,
-         extractedComments:_extractedComments};
+  return{moves,startFEN,variations,variant:_text.variant,
+         extractedEvals:_text.extractedEvals,
+         extractedAnnotations:_text.extractedAnnotations,
+         extractedComments:_text.extractedComments};
+}
+
+// v1.2.4 round-112 (O-04): the synchronous entry point — text stage + replay.
+//   The multi-game notice and the collected diagnostics are raised HERE, on
+//   the main thread, in the same order as before the split: the notice
+//   first, then the warnings.
+function _parsePGN(pgnText){
+  const _text=_parsePGNText(pgnText);
+  if(!_text)return null;
+  _pgnNotifyMultiGame(_text.multiGame);
+  _pgnLogParseWarnings(_text.warnings);
+  return _replayPGNText(_text);
 }
 
 // Apply a single SAN move to a game state, returning the new state + notation + move
@@ -15024,7 +15324,12 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){if(typeof setLastEngineVariation==='function')setLastEngineVariation(v);}]
 ];
 
-function importPGN(pgnText){
+// v1.2.4 round-112 (O-04): `preText` is an optional, already-computed text
+//   stage result (the Web Worker's output). When it is present AND provably
+//   belongs to pgnText, the parse reuses it instead of re-running the text
+//   stage; the SAN replay and everything below are unchanged. When it is
+//   absent (or does not match), the import behaves exactly as before.
+function importPGN(pgnText,preText){
   if(!pgnText||typeof pgnText!=='string')return;
   // round-99 (CodeRabbit C5 / Sonar S2392): the rollback snapshot MUST be
   //   declared OUTSIDE the try block. A block-scoped `const` inside `try{}`
@@ -15045,7 +15350,7 @@ function importPGN(pgnText){
   _preImportEvalCache=null;
   let _identityTouched=false;
   // v1.2.4 round-104 (T-05): whether THIS import already cleared the eval cache.
-  //   _identityTouched is raised BEFORE _parsePGN(), but the cache is only
+  //   _identityTouched is raised BEFORE the parse, but the cache is only
   //   snapshotted+cleared afterwards — so a parse that throws (e.g. a nested
   //   variation whose recursive flattening blows the stack) leaves
   //   _preImportEvalCache null while _identityTouched is already true. The local
@@ -15057,7 +15362,14 @@ function importPGN(pgnText){
   const trimmed=pgnText.trim();
   // Robust FEN detection: FEN has exactly 8 ranks separated by '/',
   // no PGN header tags, no move numbers, and no parenthesized variations
-  const firstLine=trimmed.split('\n')[0].trim();
+  // v1.2.4 round-112 (O-04): the first line is taken with indexOf/slice
+  //   instead of split('\n')[0]. split() allocates an array holding EVERY
+  //   line of the file — for a 9 MB PGN that was ~10 ms of main-thread
+  //   work before the import even started, i.e. exactly the kind of block
+  //   O-04 removes. The result is identical: both expressions yield the
+  //   text up to the first '\n' (or the whole string when there is none).
+  const _firstNl=trimmed.indexOf('\n');
+  const firstLine=(_firstNl<0?trimmed:trimmed.slice(0,_firstNl)).trim();
   const looksLikeFEN=firstLine.includes('/')&&firstLine.split('/').length===8&&!firstLine.includes('[')&&!firstLine.includes('(')&&!firstLine.match(/\d+\./);
   if(looksLikeFEN){
     showToast(T('pgn_fen_rejected'),3750);
@@ -15102,7 +15414,7 @@ function importPGN(pgnText){
     if(gameVariant !== undefined)gameVariant='chess960';
     _identityTouched=true;
   }
-  const result=_parsePGN(pgnText);
+  const result=_importPGNParse(pgnText,preText);
   if(!result||!result.moves||!result.moves.length){
     if(_preIs960)_restorePreParseVariant();
     showToast(T('pgn_invalid'),3000);return;
@@ -16011,6 +16323,206 @@ function importPGN(pgnText){
   }
 }
 
+// ---------------------------------------------------------------------------
+// v1.2.4 round-112 (O-04): the Web Worker that parses large PGNs.
+// ---------------------------------------------------------------------------
+// The worker source is built from the LIVE source text of the two pure
+// functions that make up the parse's text stage (_pgnFirstGameSplit +
+// _parsePGNText). Function.prototype.toString() is specified to return the
+// function's source text, so the worker runs BYTE-IDENTICAL code to the main
+// thread — there is no second copy of the parser that could drift.
+// The SAN replay stays on the main thread: it produces the post-move states
+// that importPGN stores, and those are live game states.
+//
+// Why a Blob URL and not a separate worker file:
+//   chess.html is loaded from file:///android_asset/chess.html, where
+//   `new Worker('file://...')` is refused by the WebView (a file:// document
+//   has an opaque origin and may not load a file:// script), and
+//   build-chess.py's module list is fixed — no new asset may be added.
+//   A blob: URL is minted by the page itself, so it inherits the page's
+//   origin and needs no extra asset.
+//   The pattern is already in production in this app: stats.html runs its
+//   heatmap worker from a blob: URL under file:///android_asset/stats.html.
+//   stats.html keeps an explicit `worker-src blob:` CSP directive; chess.html
+//   has no worker-src, so the CSP fallback chain applies
+//   (worker-src -> child-src -> script-src -> default-src) and chess.html's
+//   script-src already allows blob:.
+//   If the worker cannot be created (old WebView, blocked blob:, no Worker)
+//   the import falls back to the synchronous parser — identical behaviour to
+//   the pre-O-04 path, only slower.
+const _PGN_WORKER_MIN_BYTES=65536;   // below this the synchronous fast path wins
+const _PGN_WORKER_TIMEOUT_MS=30000;  // the historical workerParsePGN budget
+let _pgnWorker=null;
+let _pgnWorkerUrl=null;
+let _pgnWorkerReqId=0;
+let _pgnWorkerSupported=(typeof Worker!=='undefined')&&(typeof Blob!=='undefined')&&
+                        (typeof URL!=='undefined')&&(typeof URL.createObjectURL==='function');
+// v1.2.4 round-112 (O-04): the import generation. Every importPGNAsync call
+//   claims a generation; an async import that resolves after a newer import
+//   has started is STALE and is DISCARDED instead of being applied over the
+//   newer game. This is the same "discard the outdated result" contract the
+//   PGN-cache importer uses at its call site (ui.js _pgnCacheImportEpoch) —
+//   but it now covers the parse itself, which is the part that became
+//   asynchronous.
+let _pgnImportGeneration=0;
+
+// v1.2.4 round-112 (O-04): the worker source. The two functions below are the
+//   LIVE source of the main-thread parser; they are self-contained (the text
+//   stage calls nothing but _pgnFirstGameSplit and the standard built-ins),
+//   which is what lets them run in a worker with no other bundle code.
+function _pgnWorkerSource(){
+  return [
+    "'use strict';",
+    _pgnFirstGameSplit.toString(),
+    _parsePGNText.toString(),
+    "self.onmessage=function(e){",
+    "  var d=(e&&e.data)||{};",
+    "  try{",
+    "    var r=_parsePGNText(d.text);",
+    "    self.postMessage({ok:true,id:d.id,len:d.len,head:d.head,result:r});",
+    "  }catch(err){",
+    "    self.postMessage({ok:false,id:d.id,len:d.len,head:d.head,error:String((err&&err.message)||err)});",
+    "  }",
+    "};"
+  ].join('\n');
+}
+
+// v1.2.4 round-112 (O-04): the (lazily created, reused) PGN worker.
+function _getPgnWorker(){
+  if(!_pgnWorkerSupported)return null;
+  if(_pgnWorker)return _pgnWorker;
+  try{
+    const _blob=new Blob([_pgnWorkerSource()],{type:'application/javascript'});
+    const _url=URL.createObjectURL(_blob);
+    const _w=new Worker(_url);
+    _pgnWorker=_w;
+    _pgnWorkerUrl=_url;
+    return _w;
+  }catch(e){
+    // A failed worker is not fatal: the import falls back to the synchronous
+    // parser (same behaviour as before O-04, only slower).
+    console.warn('[Tablebase] PGN worker unavailable — falling back to the synchronous parser:',e?.message?e.message:e);
+    _pgnWorkerSupported=false;
+    return null;
+  }
+}
+
+// v1.2.4 round-112 (O-04): stop the worker and release its blob URL.
+function _pgnTerminateWorker(){
+  const _w=_pgnWorker;
+  _pgnWorker=null;
+  if(_w){try{_w.terminate();}catch(e){}}
+  if(_pgnWorkerUrl){
+    try{URL.revokeObjectURL(_pgnWorkerUrl);}catch(e){}
+    _pgnWorkerUrl=null;
+  }
+}
+
+// v1.2.4 round-112 (O-04): run the text stage in the worker.
+//   Resolves with {ok:true,result,len,head} on success, or null when the
+//   worker is unavailable / failed / timed out — the caller then uses the
+//   synchronous parser, so a worker problem can never break an import.
+function _pgnParseInWorker(pgnText){
+  return new Promise(function(resolve){
+    const _w=_getPgnWorker();
+    if(!_w){resolve(null);return;}
+    const _id=++_pgnWorkerReqId;
+    let _done=false,_timer=null,_onMessage=null,_onError=null;
+    const _cleanup=function(){
+      if(_timer!==null){try{clearTimeout(_timer);}catch(e){} _timer=null;}
+      if(_onMessage){try{_w.removeEventListener('message',_onMessage);}catch(e){} _onMessage=null;}
+      if(_onError){try{_w.removeEventListener('error',_onError);}catch(e){} _onError=null;}
+    };
+    const _finish=function(_value){
+      if(_done)return;
+      _done=true;
+      _cleanup();
+      resolve(_value);
+    };
+    _timer=setTimeout(function(){
+      console.warn('[Tablebase] PGN worker timed out — falling back to the synchronous parser');
+      _finish(null);
+    },_PGN_WORKER_TIMEOUT_MS);
+    _onMessage=function(e){
+      const _d=(e&&e.data)||{};
+      if(_d.id!==_id)return;                 // a stale reply from an older request
+      if(!_d.ok){
+        console.warn('[Tablebase] PGN worker reported a parse error — falling back to the synchronous parser:',_d.error);
+        _finish(null);
+        return;
+      }
+      _finish({ok:true,result:_d.result,len:_d.len,head:_d.head});
+    };
+    _onError=function(e){
+      console.warn('[Tablebase] PGN worker failed — falling back to the synchronous parser:',(e&&e.message)||e);
+      _finish(null);
+    };
+    _w.addEventListener('message',_onMessage);
+    _w.addEventListener('error',_onError);
+    try{
+      _w.postMessage({id:_id,text:pgnText,len:pgnText.length,head:pgnText.slice(0,256)});
+    }catch(e){
+      console.warn('[Tablebase] PGN worker postMessage failed — falling back to the synchronous parser:',e?.message?e.message:e);
+      _finish(null);
+    }
+  });
+}
+
+// v1.2.4 round-112 (O-04): the multi-game notice, raised on the MAIN thread
+//   (the text stage may run in a worker, where showToast/T do not exist).
+function _pgnNotifyMultiGame(multiGame){
+  if(!multiGame)return;
+  try{ if(typeof showToast==='function') showToast(T('pgn_multi_game_notice'),5000); }catch(e){}
+}
+
+// v1.2.4 round-112 (O-04): replay the diagnostics the text stage collected
+//   (it runs in a worker, whose console is not the page console).
+function _pgnLogParseWarnings(warnings){
+  if(!warnings||!warnings.length)return;
+  for(const _w of warnings){
+    try{console.warn(_w);}catch(e){}
+  }
+}
+
+// v1.2.4 round-112 (O-04): pick the parse source. `preText` is a
+//   worker-produced text-stage result; it is used ONLY when it provably
+//   belongs to this pgnText (same length AND same first 256 characters),
+//   otherwise the synchronous parse runs. A stale or mismatched result can
+//   therefore never be applied to the wrong game.
+function _importPGNParse(pgnText,preText){
+  if(preText&&preText.result&&preText.len===pgnText.length&&preText.head===pgnText.slice(0,256)){
+    const _t=preText.result;
+    _pgnNotifyMultiGame(_t.multiGame);
+    _pgnLogParseWarnings(_t.warnings);
+    return _replayPGNText(_t);
+  }
+  return _parsePGN(pgnText);
+}
+
+// v1.2.4 round-112 (O-04): the synchronous import wrapper. `preText` is the
+//   worker-produced text-stage result (null → parse it here).
+function _importPGNSync(pgnText,preText){
+  try{
+    return (importPGN(pgnText,preText)===true);
+  }catch(e){
+    console.error('importPGNAsync: sync import failed',e);
+    try{showToast(T('pgn_invalid'),3000);}catch(_e){}
+    return false;
+  }
+}
+
+// v1.2.4 round-112 (O-04): cancel an in-flight PGN import.
+//   Bumping the generation makes every pending import stale, so its result is
+//   discarded instead of being applied; the worker is terminated so the parse
+//   stops burning CPU. The user's game is left exactly as it was.
+//   Returns true — the cancellation was applied (every pending import is now
+//   stale). Calling it with no import in flight is a harmless no-op.
+function cancelPGNImport(){
+  _pgnImportGeneration++;
+  _pgnTerminateWorker();
+  return true;
+}
+
 // v1.0.8 PHASE 34: Async PGN import with worker offloading + loading indicator.
 //   v1.0.8 PHASE 35: now resolves with a boolean success flag so callers can
 //     distinguish success from failure (importPGN returns void but shows its
@@ -16018,39 +16530,39 @@ function importPGN(pgnText){
 //     a misleading success toast).
 //   Returns Promise<boolean>: true = import succeeded, false = import failed
 //   (invalid PGN). The caller should check the flag before showing success UI.
+//   v1.2.4 round-112 (O-04): the text stage of a LARGE PGN is parsed in a Web
+//     Worker, so the UI thread stays responsive. Small PGNs keep the
+//     synchronous fast path (a worker round-trip costs more than parsing a
+//     few hundred bytes). Both paths produce the same result — the worker
+//     runs the very same source text.
 function importPGNAsync(pgnText){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);
-  // v1.2.3 round-56 (E1): worker-pool.js removed — the typeof workerParsePGN
-  //   guard is gone with it. The toast + 50ms paint-yield + synchronous import
-  //   below was ALREADY the effective path since v1.0.8 PHASE 49 (the worker
-  //   round-trip's result was discarded in both branches), so removing the
-  //   module changes nothing for users.
+  // v1.2.4 round-112 (O-04): claim this import's generation. An import that
+  //   resolves after a newer one started is stale and is discarded.
+  const _gen=++_pgnImportGeneration;
   // Show loading indicator
   try{showToast(T('importing_pgn'),4500);}catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
-  // v1.0.8 PHASE 49: removed the dead workerParsePGN round-trip. The old code
-  //   called workerParsePGN(pgnText,30000) but discarded its result in BOTH
-  //   .then and .catch — both branches ran the SAME synchronous importPGN(pgnText)
-  //   afterward. The worker therefore burned CPU + memory tokenizing the PGN
-  //   only for the result to be thrown away, then the main thread re-parsed
-  //   it synchronously. Net effect: slower + more memory, zero offloading.
-  //   The 50ms setTimeout yield (so the toast paints before the heavy parse)
-  //   is the only meaningful part and is retained.
-  return new Promise(function(resolve){
-    setTimeout(function(){
-      let _importResult=false;
-      try{
-        _importResult=(importPGN(pgnText)===true);
-      }catch(e){
-        console.error('importPGNAsync: sync import failed',e);
-        try{showToast(T('pgn_invalid'),3000);}catch(_e){}
-        resolve(false);
-        return;
-      }
-      // v1.2.4 round-94 (P1-39): gameState!==_beforeState was a side-effect
-      //   of the PRE-import state swap, so a half-failed import still
-      //   resolved(true) and the caller showed "imported" on a broken game.
-      resolve(_importResult);
-    },50); // 50ms yield for UI paint
+  // v1.2.4 round-112 (O-04): small PGN → the synchronous fast path. The
+  //   50ms setTimeout yield (so the toast paints before the heavy parse) is
+  //   retained.
+  if(pgnText.length<=_PGN_WORKER_MIN_BYTES){
+    return new Promise(function(resolve){
+      setTimeout(function(){
+        if(_gen!==_pgnImportGeneration){resolve(false);return;}   // superseded
+        resolve(_importPGNSync(pgnText,null));
+      },50); // 50ms yield for UI paint
+    });
+  }
+  // v1.2.4 round-112 (O-04): large PGN → the text stage runs in the worker.
+  //   If the worker is unavailable or fails, the synchronous parser takes
+  //   over, so the import outcome is the same either way.
+  return _pgnParseInWorker(pgnText).then(function(_pre){
+    if(_gen!==_pgnImportGeneration)return false;                  // superseded
+    if(_pre&&_pre.ok)return _importPGNSync(pgnText,_pre);
+    return _importPGNSync(pgnText,null);
+  },function(){
+    if(_gen!==_pgnImportGeneration)return false;
+    return _importPGNSync(pgnText,null);
   });
 }
 
@@ -18315,6 +18827,14 @@ function getHint(){
   _ponderGen++;_ponderBarInfo='';_ponderMoveSAN='';_pendingPonderMoveUCI=null;
   // Clear previous MultiPV data
   _multiPVLines=[];_multiPVResult=null;
+  // v1.2.4 round-112 (F-05a): the MultiPV DISPLAY cache must be cleared as
+  //   well. The per-line display cache (_multiPVDisplayCache) is keyed by
+  //   the line signature; the first progress tick of the new hint search
+  //   produces the SAME signature as the previous search (same position,
+  //   same PV), so the cache reported "nothing changed" and the hint bar
+  //   stayed stuck on "思考中..." instead of showing the new line.
+  //   Only the DISPLAY cache is cleared here -- no engine state is touched.
+  _clearMultiPVDisplayCache();
   _updateAIThinkDisplay();
   render();
   setTimeout(()=>{
@@ -19876,17 +20396,253 @@ function _onMlistScroll(e){
 })();
 
 // Auto-recover from localStorage on startup
-// v1.2.1 round-9: This IIFE previously loaded recovery data and parsed it
-// but the if-block body was EMPTY (dead code) — data was never applied to
-// gameState/moveRecords. The save side in _installErrorBoundary (line 408)
-// was therefore wasted effort. Rather than implement an unsafe late-restore
-// (which would race with normal init paths and could resurrect a stale
-// gameState that caused the original crash), we keep the IIFE for its
-// STILL-USEFUL cleanup behavior (clearing stale recovery data after 5s if
-// the engine started successfully) and document that the load-and-apply
-// path is intentionally not implemented. The save side is retained as a
-// diagnostic artifact — developers can inspect localStorage/Java persistent
-// store after a crash to see what state triggered it.
+// ==========================================================================
+// v1.2.4 round-112 (O-07): crash recovery is now an EXPLICIT, USER-CONFIRMED
+//   flow.
+//
+//   BASELINE (v1.2.1 round-9): _tryRecovery parsed and validated the crash
+//   snapshot and then deliberately did NOT apply it ("silent discard"): a
+//   late restore would race with the normal init path and could resurrect the
+//   very state that caused the original crash. The snapshot stayed in storage
+//   for 5s as a diagnostic artifact and was cleared afterwards.
+//
+//   NOW: a VALID snapshot opens a bilingual confirm dialog ("上次异常退出，是否
+//   恢复？"). ONLY an explicit user confirmation applies the snapshot. A
+//   refusal, a timeout, or the user taking over (new game / PGN import)
+//   discards it AND clears the storage key — no stale state survives.
+//
+//   The DEFAULT is still "do not restore": without an explicit confirmation
+//   nothing is ever applied, so the crash-resurrection risk the baseline
+//   avoided is unchanged. The validation logic is unchanged too — a snapshot
+//   without a gameState, an unparsable one, or one older than 1h is still
+//   discarded silently and WITHOUT a dialog.
+//
+//   The snapshot cannot be applied while this IIFE runs: `gameState`,
+//   `moveRecords`, `playerColor` and `aiLevel` are declared ~1500 lines
+//   BELOW this block (the "GAME STATE" section) and are still in their
+//   temporal dead zone. The prompt is therefore deferred to a macrotask,
+//   which runs after the whole bundle has been evaluated.
+// ==========================================================================
+
+// The recovery namespace lives on `window`: the bundle concatenates every
+// module into ONE script scope, and the round-98/100 convention is that a NEW
+// module-level binding must not be added to that scope (see
+// window._animRetryTimerId). Every field is cleared on every terminal path,
+// so no recovery state survives a decision.
+(function _initRecoveryState(){
+  if(typeof window==='undefined')return;
+  if(window._recovery)return;
+  window._recovery={
+    promptTimeoutMs:30000, // how long the user has to decide
+    active:false,          // a prompt is on screen / a decision is pending
+    cancelled:false,       // the user took over — never offer the snapshot
+    snapshot:null,         // the validated snapshot awaiting the decision
+    timerId:0,             // the prompt timeout timer
+    applying:false,        // we are inside the apply path
+    stateRef:null,         // live gameState identity at prompt time
+    recordsRef:null        // live moveRecords identity at prompt time
+  };
+})();
+
+// v1.2.4 round-112 (O-07): the four new UI strings. The canonical _i18n table
+//   lives in game-logic.js, which is OUT OF SCOPE for this round, so the keys
+//   are registered into it at load time — ADDITIVE and idempotent (an
+//   existing key is never overwritten). Everything is still resolved through
+//   the normal T() bridge, so the dialog is bilingual in both languages. The
+//   keys are listed in the round-112 delivery report and MUST be moved into
+//   the static _i18n table in game-logic.js in the next round; this runtime
+//   registration then becomes a no-op.
+(function _registerRecoveryI18n(){
+  if(typeof _i18n==='undefined'||!_i18n)return;
+  const add={
+    recovery_prompt_title:{zh:'上次异常退出',en:'Previous session ended unexpectedly'},
+    recovery_prompt_msg:{zh:'检测到上次异常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from the previous unexpected exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
+    recovery_btn_restore:{zh:'恢复对局',en:'Restore game'},
+    recovery_restore_failed:{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'}
+  };
+  for(const k of Object.keys(add)){if(!_i18n[k])_i18n[k]=add[k];}
+})();
+
+/**
+ * Remove the crash snapshot from BOTH stores (localStorage and the Java
+ * persistent store). Best effort: a throwing bridge must not prevent the
+ * localStorage cleanup.
+ */
+function _recoveryClearSnapshot(){
+  try{localStorage.removeItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentRemove)AndroidBridge.persistentRemove('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+}
+
+/**
+ * Give up on a PENDING recovery prompt because the user took over (new game /
+ * PGN import / FEN import / setup complete — every one of them funnels
+ * through _resetGameUIState()). The snapshot is discarded and the storage
+ * key cleared: a crash snapshot must never survive a fresh game.
+ *
+ * The "cancelled" latch also covers the window BEFORE the prompt appears:
+ * if the user starts a new game first, the deferred prompt creation sees the
+ * latch and offers nothing at all.
+ */
+function _recoveryCancelPrompt(){
+  const R=(typeof window!=='undefined')?window._recovery:null;
+  if(!R)return;
+  R.cancelled=true;
+  if(R.active){
+    R.active=false;
+    R.snapshot=null;R.stateRef=null;R.recordsRef=null;
+    if(R.timerId){clearTimeout(R.timerId);R.timerId=0;}
+  }
+  _recoveryClearSnapshot();
+}
+
+/**
+ * Apply a validated crash snapshot to the LIVE game state.
+ *
+ * @param {Object} snap - {gameState,moveRecords,playerColor,aiLevel}
+ * @returns {boolean} true when the snapshot was applied
+ */
+function _recoveryApplySnapshot(snap){
+  if(!snap||!snap.gameState||typeof snap.gameState!=='object'||Array.isArray(snap.gameState))return false;
+  const board=snap.gameState.board;
+  // A snapshot whose board is not 8x8 is corrupt: applying it would break the
+  // renderer — the very failure the baseline avoided by discarding it.
+  if(!Array.isArray(board)||board.length!==8||!board.every(function(r){return Array.isArray(r)&&r.length===8;}))return false;
+  const R=window._recovery;
+  try{
+    // Deep copy: the live state must never alias the pending snapshot.
+    const restored=JSON.parse(JSON.stringify(snap.gameState));
+    // A JSON snapshot cannot carry the Map/Set fields of a live state
+    // (JSON.stringify(new Map()) === '{}'), so they are rebuilt here. The
+    // repetition counter therefore restarts from the restored position —
+    // the snapshot format itself cannot carry it (see the delivery report).
+    const pc=new Map();
+    if(restored.posCount&&typeof restored.posCount.get==='function'){
+      for(const kv of restored.posCount)pc.set(kv[0],kv[1]);
+    }else{
+      pc.set(restored.hash||0,1);
+    }
+    restored.posCount=pc;
+    if(restored.setupCastleMarks&&!(restored.setupCastleMarks instanceof Set)){
+      restored.setupCastleMarks=new Set(Object.keys(restored.setupCastleMarks));
+    }
+    R.applying=true;
+    try{
+      // The restored game is a NEW game for every per-game cache: reset the
+      // UI state first (the same entry point a new game / PGN import uses),
+      // then install the restored state.
+      _resetGameUIState();
+      // Live assignments — ui.js owns these bindings.
+      gameState=restored;
+      moveRecords=Array.isArray(snap.moveRecords)?snap.moveRecords:[];
+      if(typeof snap.playerColor==='string')playerColor=snap.playerColor;
+      if(typeof snap.aiLevel==='number')aiLevel=snap.aiLevel;
+      // A Chess960 game carries its variant on the state (the same pairing
+      // tablebase.js uses when it sets gameState.chess960 and gameVariant).
+      // Without it the restored game would be exported as standard chess.
+      if(restored.chess960){
+        gameVariant='chess960';
+        if(restored.spid!=null)gameSPID=restored.spid;
+      }
+    }finally{R.applying=false;}
+    render();
+    try{if(typeof requestEngineEval==='function')requestEngineEval();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    // If the engine is already up and it is the AI's turn, let the AI move.
+    // (When the engine is not up yet, onEngineReady() does it instead.)
+    if(typeof _engineReady!=='undefined'&&_engineReady&&!gameOver&&gameState.currentTurn!==playerColor){
+      try{doAIMove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    }
+    return true;
+  }catch(e){console.warn('[UI] recovery apply failed:',e?.message?e.message:e);return false;}
+}
+
+/**
+ * The user's decision about the crash snapshot.
+ *
+ * @param {string} kind - 'restore' | 'discard' | 'timeout'
+ * @returns {boolean} true when the snapshot was applied
+ */
+function _recoveryDecision(kind){
+  const R=(typeof window!=='undefined')?window._recovery:null;
+  if(!R||!R.active)return false;
+  R.active=false;
+  if(R.timerId){clearTimeout(R.timerId);R.timerId=0;}
+  const snap=R.snapshot;
+  const stateRef=R.stateRef;
+  const recordsRef=R.recordsRef;
+  R.snapshot=null;R.stateRef=null;R.recordsRef=null;
+  let applied=false;
+  if(kind==='restore'&&snap){
+    // Identity guard: the user may have started a new game or imported a PGN
+    // between the prompt and the click. The live game is then NOT the one the
+    // snapshot was captured from — restoring would clobber it.
+    if(gameState===stateRef&&moveRecords===recordsRef){
+      applied=_recoveryApplySnapshot(snap);
+    }
+  }
+  // The snapshot is consumed on EVERY terminal path (applied / refused /
+  // timed out): leaving it behind would re-prompt on the next launch and
+  // keep a stale state alive.
+  _recoveryClearSnapshot();
+  if(kind==='restore'&&!applied){
+    try{showToast(T('recovery_restore_failed'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
+  return applied;
+}
+
+/**
+ * Show the crash-recovery confirm dialog.
+ *
+ * The shared r94 dialog framework is used on purpose: it is body-appended
+ * (z-index 10000, above every #app dialog), it is bilingual (T()), and
+ * handleBackPress() treats BACK / the backdrop click as the NEGATIVE choice
+ * — which here means "do not restore".
+ *
+ * @param {Object} snap - the validated snapshot
+ * @returns {boolean} true when the prompt was shown
+ */
+function _showRecoveryPrompt(snap){
+  const R=(typeof window!=='undefined')?window._recovery:null;
+  if(!R||typeof _r94ShowDialog!=='function')return false;
+  _r94ShowDialog({
+    titleKey:'recovery_prompt_title',
+    msgKey:'recovery_prompt_msg',
+    negative:function(){_recoveryDecision('discard');},
+    buttons:[
+      {key:'recovery_btn_restore',primary:true,action:function(){_recoveryDecision('restore');}},
+      {key:'btn_discard',primary:false,action:function(){_recoveryDecision('discard');}}
+    ]
+  });
+  // The shared framework refuses to open a second dialog on top of an open
+  // one; without a dialog there is nobody to confirm, so the snapshot is
+  // discarded (the default is always "do not restore").
+  if(typeof _r94DialogVisible!=='undefined'&&!_r94DialogVisible){
+    _recoveryClearSnapshot();
+    return false;
+  }
+  R.active=true;
+  R.snapshot=snap;
+  R.stateRef=gameState;
+  R.recordsRef=moveRecords;
+  // The user has a bounded window to decide. Without an answer the snapshot
+  // is discarded and cleared — the default is ALWAYS "do not restore".
+  R.timerId=setTimeout(function(){
+    R.timerId=0;
+    // Close the dialog WITHOUT running the r94 negative action a second
+    // time: the timeout IS the discard decision.
+    if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog();
+    _recoveryDecision('timeout');
+  },R.promptTimeoutMs);
+  return true;
+}
+
+// Auto-recover from localStorage on startup
+// v1.2.1 round-9: the load-and-apply path was intentionally NOT implemented
+// (a late restore would race with the normal init path and could resurrect the
+// stale gameState that caused the crash).
+// v1.2.4 round-112 (O-07): the silent discard became an EXPLICIT,
+// USER-CONFIRMED flow — see the block comment above. The validation logic
+// below is UNCHANGED, and so is the "no apply without a confirmation"
+// default.
 (function _tryRecovery() {
   try {
     let saved = localStorage.getItem('Regalia_recovery');
@@ -19894,26 +20650,36 @@ function _onMlistScroll(e){
     if(!saved){
       try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){const persisted=AndroidBridge.persistentGet('Regalia_recovery');if(persisted){saved=persisted;try{localStorage.setItem('Regalia_recovery',persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}}}}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     }
-    if (saved) {
-      // v1.2.1 round-9: Parse to validate the data shape, but do NOT apply
-      // it to gameState/moveRecords — late restoration would race with the
-      // normal init path and could resurrect the very state that caused the
-      // original crash. The data is retained in storage for 5s (below) as a
-      // diagnostic artifact, then cleared if the engine started successfully.
-      let data = null;
-      try { data = JSON.parse(saved); } catch(e){console.warn('[UI]',e?.message?e.message:e);}
-      if (data?.gameState && Date.now() - data.timestamp < 3600000) {
-        // Recovery data is valid and fresh — available for inspection via
-        // DevTools if needed, but intentionally not auto-applied.
-      }
-      // Clear recovery data after successful load
-      setTimeout(function() {
-        if (typeof _engineReady !== 'undefined' && (_engineReady || document.getElementById('board-grid'))) {
-          try{localStorage.removeItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-          try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentRemove)AndroidBridge.persistentRemove('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-        }
-      }, 5000);
+    if (!saved) return;
+    // v1.2.1 round-9: Parse to validate the data shape — UNCHANGED.
+    let data = null;
+    try { data = JSON.parse(saved); } catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    if (data?.gameState && Date.now() - data.timestamp < 3600000) {
+      // VALID and fresh: ask the user before touching the live game. The
+      // decision (restore / discard / timeout) owns the cleanup from here on.
+      // Deferred to a macrotask: `gameState` / `moveRecords` are declared
+      // far BELOW this code and are still in their temporal dead zone while
+      // the bundle is being evaluated.
+      setTimeout(function(){
+        try{
+          const R=(typeof window!=='undefined')?window._recovery:null;
+          if(!R)return;
+          // The user took over before the prompt appeared (new game / PGN
+          // import): the snapshot is stale and must not be offered.
+          if(R.cancelled){_recoveryClearSnapshot();return;}
+          if(R.active)return;
+          if(!_showRecoveryPrompt(data))_recoveryClearSnapshot();
+        }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      },0);
+      return;
     }
+    // INVALID / corrupt / stale: discard it silently, exactly as the baseline
+    // did — no dialog, no apply.
+    setTimeout(function() {
+      if (typeof _engineReady !== 'undefined' && (_engineReady || document.getElementById('board-grid'))) {
+        _recoveryClearSnapshot();
+      }
+    }, 5000);
   } catch(e){console.warn('[UI]',e?.message?e.message:e);}
 })();
 
@@ -23478,6 +24244,84 @@ return h;
  * @param {string} h - Current HTML string
  * @returns {string} h with info bars HTML appended
  */
+/**
+ * v1.2.4 round-112 (WORK-03): the MultiPV score text of the info bar.
+ *
+ * The score is always shown from WHITE's point of view: the engine reports
+ * the score from the side to move, so a black-to-move score has to be
+ * negated. A mate score keeps its sign the same way. Mate 0 means "the side
+ * to move is mated", which renders as '#+0' when Black is to move and '#-0'
+ * when White is to move.
+ *
+ * @param {Object} pv - a MultiPV line ({scoreCp, scoreMate})
+ * @param {boolean} isBTM - true when Black is to move
+ * @returns {string} the score text ('' when the line carries no usable score)
+ */
+function _multiPVScoreText(pv,isBTM){
+  if(pv.scoreMate!=null){
+    const m=Number.parseInt(pv.scoreMate,10);
+    if(!Number.isNaN(m)){
+      const wM=isBTM?-m:m;
+      return wM>0?'#+'+Math.abs(wM):wM<0?'#-'+Math.abs(wM):(isBTM?'#+0':'#-0');
+    }
+    // A malformed mate score yields no text at all (the centipawn score of
+    // the same line is NOT used as a fallback -- that was the old
+    // behaviour too).
+    return '';
+  }
+  if(pv.scoreCp!=null){
+    const wCp=isBTM?-pv.scoreCp:pv.scoreCp;
+    const pd=(wCp/100).toFixed(1);
+    return (wCp>0?'+':'')+pd;
+  }
+  return '';
+}
+
+/**
+ * v1.2.4 round-112 (WORK-03): the first three moves of a MultiPV line.
+ *
+ * SAN is the pretty form. When the conversion throws (an illegal move in the
+ * PV, a malformed PV string) the raw UCI moves are shown instead: the
+ * information is still worth displaying, so the failure degrades the preview
+ * instead of hiding the whole line.
+ *
+ * @param {Object} pv - a MultiPV line ({pv: "<uci moves>"})
+ * @returns {string} up to three moves, SAN when available, UCI otherwise
+ */
+function _multiPVPreviewText(pv){
+  if(!pv||!pv.pv)return '';
+  try{
+    const conv=_convertPVtoSAN(pv.pv,gameState);
+    return conv.sanMoves.split(/\s+/).slice(0,3).join(' ');
+  }catch(e){
+    return pv.pv.split(/\s+/).slice(0,3).join(' ');
+  }
+}
+
+/**
+ * v1.2.4 round-112 (WORK-03): the MultiPV block of the info bar.
+ *
+ * Extracted from _renderInfoBars() -- the block used to be one 1149-character
+ * line that mixed the score formatting, the SAN preview and the HTML
+ * assembly. The behaviour is unchanged: the primary line (index 1) is
+ * highlighted, the preview is HTML-escaped, and an empty line set renders
+ * nothing at all.
+ *
+ * @returns {string} the HTML ('' when there is no MultiPV line)
+ */
+function _multiPVInfoBarHtml(){
+  if(!_multiPVLines||_multiPVLines.length<1)return '';
+  const isBTM=gameState&&gameState.currentTurn==='black';
+  let h='<div style="margin-top:6px;border-top:1px solid rgba(212,160,23,.15);padding-top:6px"><div style="font-size:.65rem;color:var(--muted);margin-bottom:4px">'+T('multi_analysis')+'</div>';
+  for(const pv of _multiPVLines){
+    const scoreStr=_multiPVScoreText(pv,isBTM);
+    const pvSAN=_multiPVPreviewText(pv);
+    h+='<div style="font-size:.65rem;color:'+(pv.index===1?'var(--accent2)':'var(--muted)')+';margin-bottom:2px">'+(pv.index===1?'⭐':'·')+' '+scoreStr+(pvSAN?' <span style="font-family:monospace;font-size:.6rem">'+_esc(pvSAN)+'</span>':'')+'</div>';
+  }
+  h+='</div>';
+  return h;
+}
+
 function _renderInfoBars(h){
 // Tablebase status bar (player turn only, ≤7 pieces, manual query)
 // v1.2.3 round-18: typeof guard for cross-module symbol (round-11 defensive
@@ -23546,7 +24390,7 @@ h+=`<div style="padding:6px 12px;background:var(--card);border:1px solid var(--p
 // Ponder move is now displayed inline in hintText (set by onHintMove)
 // when the engine provides "bestmove X ponder Y". No separate display needed here.
 // Show MultiPV alternative lines if available
-if(_multiPVLines.length>=1){h+='<div style="margin-top:6px;border-top:1px solid rgba(212,160,23,.15);padding-top:6px"><div style="font-size:.65rem;color:var(--muted);margin-bottom:4px">'+T('multi_analysis')+'</div>';for(const pv of _multiPVLines){let scoreStr='';const _isBTM=gameState&&gameState.currentTurn==='black';if(pv.scoreMate!=null){const m=Number.parseInt(pv.scoreMate,10);if(!Number.isNaN(m)){const _wM=_isBTM?-m:m;scoreStr=_wM>0?'#+'+Math.abs(_wM):_wM<0?'#-'+Math.abs(_wM):(_isBTM?'#+0':'#-0');}}else{if(pv.scoreCp!=null){const _wCp=_isBTM?-pv.scoreCp:pv.scoreCp;const pd=(_wCp/100).toFixed(1);scoreStr=(_wCp>0?'+':'')+pd;}} /* v1.2.3 (R1/R3): White-POV scores */ let pvSAN='';if(pv.pv){try{const _conv=_convertPVtoSAN(pv.pv,gameState);pvSAN=_conv.sanMoves.split(/\s+/).slice(0,3).join(' ');}catch(e){pvSAN=pv.pv.split(/\s+/).slice(0,3).join(' ');}} h+='<div style="font-size:.65rem;color:'+(pv.index===1?'var(--accent2)':'var(--muted)')+';margin-bottom:2px">'+(pv.index===1?'⭐':'·')+' '+scoreStr+(pvSAN?' <span style="font-family:monospace;font-size:.6rem">'+_esc(pvSAN)+'</span>':'')+'</div>';}h+='</div>';} h+='</div>';}}// Player bar
+h+=_multiPVInfoBarHtml(); h+='</div>';}}// Player bar
 return h;
 } // end _renderInfoBars
 
@@ -25226,6 +26070,17 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
 }
 
 function _resetGameUIState(){
+  // v1.2.4 round-112 (O-07): cancel a pending crash-recovery prompt.
+  // EVERY game-start entry point funnels through this function
+  // (_startGameImpl / quickFreeOpening / _exitSetupImpl / _applyImportedFEN /
+  // importPGN), so "the user took over" is exactly this hook: the prompt is
+  // dismissed, the snapshot is discarded and the storage key is cleared — a
+  // crash snapshot must never survive a fresh game, and the recovery prompt
+  // must not reappear on top of it. The recovery APPLY path sets
+  // window._recovery.applying and is therefore NOT cancelled here.
+  if(typeof window!=='undefined'&&window._recovery&&!window._recovery.applying){
+    _recoveryCancelPrompt();
+  }
   selectedSquare=null;
   legalMvs=[];
   legalSet=new Set();

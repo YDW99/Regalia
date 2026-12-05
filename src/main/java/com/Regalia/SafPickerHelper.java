@@ -64,6 +64,13 @@ import java.lang.ref.WeakReference;
 public class SafPickerHelper {
     private static final String TAG = "SafPickerHelper";
 
+    // v1.2.4 round-112 (L-01): the i18n keys of the two picker failure
+    //   notices that used to be hardcoded English. They are looked up in the
+    //   shared i18n table (chess.src/game-logic.js) through the existing T()
+    //   bridge, so the wording follows the app language.
+    private static final String I18N_ACTIVITY_UNAVAILABLE = "activity_unavailable";
+    private static final String I18N_FILE_PICKER_UNAVAILABLE = "file_picker_unavailable";
+
     // SAF 请求码（与 StockfishNative 中的常量保持一致）
     public static final int REQUEST_CODE_IMPORT_SETTINGS = 1001;
     public static final int REQUEST_CODE_EXPORT_SETTINGS = 1002;
@@ -228,7 +235,9 @@ public class SafPickerHelper {
             //   memory — and it diverged from the catch-path cleanup below.
             //   Mirror the catch path exactly.
             _pendingExportByCode.remove(requestCode);
-            callbacks.postJsCallback("if(typeof showToast==='function')showToast('Activity unavailable')");
+            // v1.2.4 round-112 (L-01): bilingual through the T() bridge
+            //   instead of the hardcoded English literal.
+            showActivityUnavailableToast();
             return;
         }
         try {
@@ -273,8 +282,86 @@ public class SafPickerHelper {
     // v1.2.4 round-85 (SonarCloud S1192, PR #64): the file-picker-unavailable
     //   toast was duplicated at four failure sites — one helper is the single
     //   point of change for the JS contract.
+    // v1.2.4 round-112 (L-01): the wording no longer lives in this Java
+    //   file — it goes through the EXISTING T() bilingual bridge, exactly
+    //   like showExportAlreadyInProgressToast() below. The key is looked up
+    //   in the shared i18n table (chess.src/game-logic.js) and registered IN
+    //   that table when it is missing (see showLocalizedToast), so the user
+    //   sees the app language, not a hardcoded English string.
     private void showFilePickerUnavailableToast() {
-        callbacks.postJsCallback("if(typeof showToast==='function')showToast('File picker unavailable')");
+        showLocalizedToast(I18N_FILE_PICKER_UNAVAILABLE,
+                "\u6587\u4ef6\u9009\u62e9\u5668\u4e0d\u53ef\u7528",
+                "File picker unavailable");
+    }
+
+    /**
+     * v1.2.4 round-112 (L-01): the bilingual toast helper. It follows the
+     *   established pattern of showExportAlreadyInProgressToast() (the JS
+     *   side's T() mechanism decides the language) and of
+     *   StatsActivity.showStatsExportAlreadyInProgressToast() (a literal
+     *   fallback when the key cannot be resolved).
+     *
+     *   The page-side i18n table is the single source of truth for the
+     *   wording. This round may not touch the JS sources, so the helper
+     *   REGISTERS the key in the EXISTING table (_i18n) when it is absent
+     *   — the table is the dictionary, no new i18n framework is introduced,
+     *   and a real dictionary entry always wins over the runtime
+     *   registration. When even that is impossible (no T() / no table) the
+     *   bilingual literal is used.
+     *
+     *   @param key    the i18n key registered in the shared table
+     *   @param zhText the Chinese fallback (used when the key cannot be
+     *                resolved at all)
+     *   @param enText the English fallback
+     */
+    private void showLocalizedToast(String key, String zhText, String enText) {
+        callbacks.postJsCallback(
+                "if(typeof showToast==='function'){"
+                + "try{if(typeof _i18n==='object'&&_i18n&&!_i18n[" + escapeKey(key) + "]){_i18n[" + escapeKey(key)
+                + "]={zh:" + escapeKey(zhText) + ",en:" + escapeKey(enText) + "};}}catch(e){}"
+                + "var _m=(typeof T==='function')?T(" + escapeKey(key) + "):'';"
+                + "if(!_m||_m===" + escapeKey(key) + "){_m=(typeof _lang!=='undefined'&&_lang==='zh')?"
+                + escapeKey(zhText) + ":" + escapeKey(enText) + ";}"
+                + "showToast(_m);}");
+    }
+
+    /**
+     * v1.2.4 round-112 (L-01): quote a JS string literal. The keys and the
+     *   fallback texts are compile-time constants of this class, so a plain
+     *   escape of quote/backslash/control characters is enough — the same
+     *   escaping the JS-side literals need. (This is NOT a content filter:
+     *   it only prevents a broken string literal.)
+     */
+    private static String escapeKey(String s) {
+        if (s == null) return "''";
+        StringBuilder sb = new StringBuilder("'");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\': sb.append("\\\\"); break;
+                case '\'': sb.append("\\'"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+                    else sb.append(c);
+                    break;
+            }
+        }
+        sb.append("'");
+        return sb.toString();
+    }
+
+    /**
+     * v1.2.4 round-112 (L-01): the bilingual "the Activity is gone" notice.
+     *   Same T() bridge as the other picker messages; the hardcoded English
+     *   literal is gone.
+     */
+    private void showActivityUnavailableToast() {
+        showLocalizedToast(I18N_ACTIVITY_UNAVAILABLE,
+                "\u6d3b\u52a8\u4e0d\u53ef\u7528",
+                "Activity unavailable");
     }
 
     /**
@@ -548,7 +635,9 @@ public class SafPickerHelper {
         Activity activity = activityRef.get();
         if (activity == null) {
             Log.w(TAG, logLabel + ": no valid Activity reference"); // mobsf-ignore: android_logging
-            callbacks.postJsCallback("if(typeof showToast==='function')showToast('Activity unavailable')");
+            // v1.2.4 round-112 (L-01): bilingual through the T() bridge
+            //   instead of the hardcoded English literal.
+            showActivityUnavailableToast();
             return;
         }
         try {

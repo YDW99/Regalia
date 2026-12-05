@@ -66,7 +66,7 @@ grep -n 'java/\*.java (16 files' src/main/README.license
 
 ## 五、桥接面审计线索
 
-当前 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**（复算：`python3 verifier/v13/wiki-facts.py`）。**口径**：`grep -o` 注解名会得到 128，其中 23 处写在注释里，不是方法。桥接面在扩大 —— 见 [架构](Architecture) 的「桥接面是安全面」。
+当前 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**（复算：`python3 verifier/v13/wiki-facts.py`）。**口径**：`grep -o` 注解名会得到 128，其中 23 处写在注释里，不是方法。**按 WebView 拆分**：`StockfishNative` **92** 个 + `StatsActivity` **13** 个 = **105** 个声明（来源：CodeRabbit PR #68 实测，与按注解声明逐个复算吻合；**复算命令待补**）。桥接面在扩大 —— 见 [架构](Architecture) 的「桥接面是安全面」。
 
 - 13 个 JS 侧完全未提及
 - 5 个被 JS 同名函数遮蔽（`exportEngineSettings`、`importEngineSettings`、`isChess960Mode`、`requestEngineEval`、`scanEngines`）
@@ -81,11 +81,12 @@ grep -n 'java/\*.java (16 files' src/main/README.license
 
 **唯一可信来源**是 `verifier/v13/source_archive.py` 里钉住的值，因为它由构建流程校验。
 
-当前 HEAD 的真实值：
+当前 HEAD 的真实值（由 `wiki-facts.py` 复算校验）：
+
+<!-- fact:bundle-sha256 -->220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html
-# <!-- fact:bundle-sha256 -->dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645<!-- /fact -->
 ```
 
 **实践建议**：永远复算，不要引用文档里的历史指纹。这也是 [验证与门禁](Verification) 中 `wiki-facts.py` 要固化的行为。

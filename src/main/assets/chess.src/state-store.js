@@ -162,8 +162,14 @@ const Store = (function() {
         // never pass it.
         if (typeof _depth !== 'number') _depth = 0;
         if (_depth > DEEP_CLONE_MAX_DEPTH) {
+            // v1.2.4 round-112 (O-05): the warning used to say "returning
+            // shallow copy", but the branch returns the ORIGINAL object --
+            // there is no copy at all. The message now describes what the
+            // code actually does. The behaviour itself is unchanged on
+            // purpose: this is a depth guard, not a rejection contract, and
+            // no cycle detection (WeakMap) was introduced.
             if (typeof console !== 'undefined' && console.warn) {
-                console.warn('[Store] _deepClone exceeded max depth, returning shallow copy');
+                console.warn('[Store] _deepClone exceeded max depth, returning the original object (no copy)');
             }
             return obj;
         }

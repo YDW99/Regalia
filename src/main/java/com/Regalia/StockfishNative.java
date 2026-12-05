@@ -1001,6 +1001,13 @@ public class StockfishNative {
             @Override public boolean setAutoConfigField(boolean v) { autoConfigEnabled = v; return saveBoolSetting("autoConfig", v); }
             @Override public boolean engineSupportsOption(String name) { return StockfishNative.this.engineSupportsOption(name); }
             @Override public void sendSetOptionAndWait(String name, String value) { StockfishNative.this.sendSetOptionAndWait(name, value); }
+            // v1.2.4 round-112 (O-03): the batched setoption write — ONE
+            //   isready/readyok for the whole list and NO blocking wait on the
+            //   readyok (a running search does not answer isready, and blocking
+            //   there is what parks the JS bridge thread until its deadline).
+            @Override public EngineConfigHelper.OptionBatchResult sendSetOptionBatch(java.util.List<EngineConfigHelper.OptionRequest> options) {
+                return StockfishNative.this.sendSetOptionBatch(options);
+            }
             @Override public void sendUciCommand(String command) { StockfishNative.this.sendUciCommand(command); }
             @Override public void notifyEngineInfo() { StockfishNative.this.notifyEngineInfo(); }
             @Override public void postJsCallback(String jsExpression) { StockfishNative.this.postJsCallback(jsExpression); }
@@ -1032,6 +1039,64 @@ public class StockfishNative {
         } catch (Throwable e) {
             return false;
         }
+    }
+
+    // ===================== ENGINE ERROR SURFACE (round-112 WORK-CQ-01) =====================
+    // v1.2.4 round-112 (WORK-CQ-01): the page must never receive a RAW
+    //   exception message. Every onEngineError send site used to concatenate
+    //   e.getMessage() into the JS payload, and the JS layer shows that text
+    //   to the user (toast) AND puts it into the persistent notification bar
+    //   — so an IOException/exception message (file paths, engine output,
+    //   internal state) was handed to the page and displayed verbatim.
+    //   escapeJsString() only prevents CODE INJECTION (it escapes quotes and
+    //   control characters); it does NOT minimize what is disclosed. Those are
+    //   two different jobs and only the second one is fixed here.
+    //   The page now receives a STABLE, BILINGUAL, generic message chosen
+    //   from a FINITE set of error codes. The original exception stays in the
+    //   CONTROLLED JAVA LOG (class + stack trace) so diagnostics survive.
+    //   Nothing here may carry PGN text, a FEN, a full JS callback payload
+    //   or signing material into the log.
+    private static final String ENGINE_ERROR_INIT = "engine_init_failed";
+    private static final String ENGINE_ERROR_START = "engine_start_failed";
+    private static final String ENGINE_ERROR_RESTART = "engine_restart_failed";
+
+    /**
+     * v1.2.4 round-112 (WORK-CQ-01): the stable, bilingual text for an engine
+     *   error code. The set is FINITE and the wording never embeds an
+     *   exception message, a path or any other runtime detail.
+     */
+    private String engineErrorText(String code) {
+        boolean en = isEnglishMode();
+        if (ENGINE_ERROR_INIT.equals(code)) {
+            return en ? "Engine initialization failed" : "\u5f15\u64ce\u521d\u59cb\u5316\u5931\u8d25";
+        }
+        if (ENGINE_ERROR_START.equals(code)) {
+            return en ? "Engine start failed" : "\u5f15\u64ce\u542f\u52a8\u5931\u8d25";
+        }
+        if (ENGINE_ERROR_RESTART.equals(code)) {
+            return en ? "Engine restart failed" : "\u5f15\u64ce\u91cd\u542f\u5931\u8d25";
+        }
+        return en ? "Engine error" : "\u5f15\u64ce\u9519\u8bef";
+    }
+
+    /**
+     * v1.2.4 round-112 (WORK-CQ-01): the SINGLE sink for engine failures that
+     *   reach the page.
+     *
+     *   @param code  a stable error code from the finite set above; it is
+     *                logged (never rendered) so a log reader can tell the
+     *                failure classes apart.
+     *   @param cause the original exception. It is recorded in the CONTROLLED
+     *                JAVA LOG (class + stack trace) and NEVER forwarded to the
+     *                page — the page only ever sees engineErrorText(code).
+     *
+     *   The call TIMING and the state cleanup around it (initStarted /
+     *   engineReady / clearRestartInProgress) are unchanged: this helper only
+     *   replaces the PAYLOAD.
+     */
+    private void postEngineError(String code, Throwable cause) {
+        Log.e(TAG, "engine error (" + code + ")", cause); // mobsf-ignore: android_logging
+        postJsCallback("onEngineError(" + escapeJsString(engineErrorText(code)) + ")");
     }
 
     private volatile boolean initStarted = false;
@@ -1129,11 +1194,15 @@ public class StockfishNative {
                     try {
                         startEngine();
                     } catch (Throwable e) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，吞掉 Error 也要复位状态并通知 JS，防止引擎初始化线程因 Error 死亡
-                        Log.e(TAG, "Failed to initialize engine", e);
                         initStarted = false;
                         engineReady = false;
                         clearRestartInProgress();
-                        postJsCallback("onEngineError(" + escapeJsString(e.getMessage() != null ? e.getMessage() : "Unknown error") + ")");
+                        // v1.2.4 round-112 (WORK-CQ-01): the page gets the
+                        //   stable bilingual INIT code — never the raw
+                        //   exception message. The throwable itself is still
+                        //   recorded by postEngineError in the controlled
+                        //   Java log, so diagnostics survive.
+                        postEngineError(ENGINE_ERROR_INIT, e);
                     }
                 }
             });
@@ -1145,11 +1214,12 @@ public class StockfishNative {
                     try {
                         startEngine();
                     } catch (Throwable t) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎初始化重试线程因 Error 死亡
-                        Log.e(TAG, "initEngine retry failed", t);
                         initStarted = false;
                         engineReady = false;
                         clearRestartInProgress();
-                        postJsCallback("onEngineError(" + escapeJsString(t.getMessage() != null ? t.getMessage() : "Unknown error") + ")");
+                        // v1.2.4 round-112 (WORK-CQ-01): stable bilingual INIT
+                        //   code on the page; raw message stays in the log.
+                        postEngineError(ENGINE_ERROR_INIT, t);
                     }
                 }
             });
@@ -2592,10 +2662,13 @@ public class StockfishNative {
                 engineProcess = pb.start();
                 Log.i(TAG, "Started via /system/bin/sh -c");
             } catch (IOException e2) {
-                Log.w(TAG, "sh -c fallback also failed: " + e2.getMessage()); // mobsf-ignore: android_logging
                 // v1.0.8 PHASE 30: use e2 (the fallback failure), not e1 (the original failure)
-                postJsCallback("onEngineError(" + escapeJsString(
-                        "\u65e0\u6cd5\u542f\u52a8\u5f15\u64ce\u8fdb\u7a0b: " + e2.getMessage()) + ")");
+                // v1.2.4 round-112 (WORK-CQ-01): the page receives the stable
+                //   bilingual START code; the raw IOException message (which
+                //   carries the engine path and the OS error text) stays in
+                //   the CONTROLLED JAVA LOG inside postEngineError and never
+                //   reaches the page.
+                postEngineError(ENGINE_ERROR_START, e2);
                 return false;
             }
         }
@@ -2672,6 +2745,30 @@ public class StockfishNative {
     //   operations on this lock so that at most one thread is waiting for
     //   readyok at a time.
     private final Object _readyOkLock = new Object();
+
+    // v1.2.4 round-112 (O-03): how long a batched setoption write waits for
+    //   its confirming readyok before the watchdog reports it as
+    //   unconfirmed. Same 3s budget as ONE sendSetOptionAndWait call — the
+    //   batch replaces N such deadlines with a single one.
+    private static final long OPTION_BATCH_CONFIRM_TIMEOUT_MS = 3000L;
+    // v1.2.4 round-112 (O-03): the batched setoption writes that are waiting
+    //   for their confirming readyok, oldest first.
+    //
+    //   The confirmation is ASYNCHRONOUS on purpose: the writer must never
+    //   block on the engine (a search does not answer isready, and blocking
+    //   there is what parks the JS bridge thread until the deadline expires
+    //   while the running search starves — the 3s/10s deadlock the blocking
+    //   waiters warn about). So the pending batches live here until the
+    //   reader thread sees the readyok (onEngineReadyOk) or the watchdog
+    //   gives up on them.
+    //
+    //   This queue is deliberately NOT the shared readyOkLatchHolder slot:
+    //   that slot belongs to the blocking waiters (sendSetOptionAndWait, the
+    //   init handshake, awaitReadyAfterNewGame) and the engine emits exactly
+    //   ONE readyok per isready. A batch that took that slot could make a
+    //   blocking waiter time out (10s on the init path).
+    private final java.util.concurrent.ConcurrentLinkedQueue<EngineConfigHelper.OptionBatchResult> _pendingOptionBatches =
+            new java.util.concurrent.ConcurrentLinkedQueue<EngineConfigHelper.OptionBatchResult>();
 
     // ===================== R1/R2 FIX: Extracted recovery helpers =====================
 
@@ -3043,6 +3140,10 @@ public class StockfishNative {
                 } else {
                     Log.d(TAG, "readyok received but no latch waiting");
                 }
+                // v1.2.4 round-112 (O-03): a batched setoption write is
+                //   confirmed by this readyok. It has its own queue, so it
+                //   neither releases nor is released by a blocking waiter.
+                onEngineReadyOk();
                 return;
             }
 
@@ -3454,6 +3555,15 @@ public class StockfishNative {
      *   allocation strategy (v1.0.2 PERF), same catch/log on failure. The
      *   `engineMultiPV > 1 && multiPVIndex >= 1` guard moved INTO this
      *   method so the two call sites stay a single line each.
+     *
+     * v1.2.4 round-112 (WORK-04): the parameter-object variant of this
+     *   method (ONE immutable snapshot instead of thirteen positional
+     *   parameters) was implemented and measured; it was byte-equivalent but
+     *   measurably slower on the info-line path, so the parameter lists
+     *   stay. The measurement, the candidate and the equivalence proof live
+     *   in verifier/v13/round112-progress-snapshot-test.py and
+     *   verifier/v13/round112-progress-benchmark.py; the rationale is
+     *   recorded next to the helpers below.
      */
     private void emitSearchProgress(int multiPVIndex, int depth, int seldepth,
                                     boolean hasCp, int scoreCp, boolean hasMate, int scoreMate,
@@ -3499,6 +3609,12 @@ public class StockfishNative {
      * v1.2.4 round-103 (T-25): the MultiPV progress payload, extracted from
      * emitSearchProgress(). Same StringBuilder append sequence and the same
      * v1.0.2 PERF rationale (no JSONObject allocation per info line).
+     *
+     * v1.2.4 round-112 (WORK-04): the immutable-snapshot variant of this
+     *   builder was measured and rejected (see the note next to the
+     *   helpers below), so the parameter list stays. The emitted string is
+     *   byte-identical to the baseline — proved for every field combination
+     *   by verifier/v13/round112-progress-snapshot-test.py.
      */
     private String buildMultiPVProgressJson(int multiPVIndex, int depth, int seldepth,
                                           boolean hasCp, int scoreCp, boolean hasMate, int scoreMate,
@@ -3523,6 +3639,12 @@ public class StockfishNative {
      * v1.2.4 round-103 (T-25): the onEngineProgress() argument list, extracted
      * from emitSearchProgress(). Identical concatenation order and identical
      * null handling, so the emitted JS call string is unchanged.
+     *
+     * v1.2.4 round-112 (WORK-04): the immutable-snapshot variant of this
+     *   builder was measured and rejected (see the note next to the
+     *   helpers below), so the parameter list stays. The emitted argument
+     *   list is byte-identical to the baseline — proved by
+     *   verifier/v13/round112-progress-snapshot-test.py.
      */
     private String buildEngineProgressArgs(int depth, Long nodes, Long nps,
                                          boolean hasCp, int scoreCp, boolean hasMate, int scoreMate,
@@ -3535,6 +3657,30 @@ public class StockfishNative {
                 + wdlW + ", " + wdlD + ", " + wdlL + ", "
                 + seldepth;
     }
+
+    // v1.2.4 round-112 (WORK-04): the parameter-object variant of these
+    //   three helpers was IMPLEMENTED, MEASURED and REJECTED — the current
+    //   parameter lists stay. The candidate replaced the 13 / 11 / 11
+    //   positional parameters with one private immutable SearchProgressSnapshot
+    //   (one object per parsed info line). It was byte-equivalent (see
+    //   verifier/v13/round112-progress-snapshot-test.py, which still carries
+    //   the candidate and compares it against the baseline), but the hot-path
+    //   benchmark in verifier/v13/round112-progress-benchmark.py measured a
+    //   REGRESSION on the info-line path: the snapshot is one more object per
+    //   info line (+40..112 B) and the candidate was never FASTER than the
+    //   parameter lists (in the runs where the JIT treated both variants
+    //   alike it was +1%..+9% slower; the absolute difference is a few
+    //   nanoseconds per info line).
+    //
+    //   The v1.0.2 PERF note above is explicit that per-info-line allocations
+    //   are "significant at 10-50 info lines/sec", so a per-info-line object
+    //   is NOT free here: the clarity win does not pay for the extra
+    //   allocation and the extra indirection on the hottest loop of the
+    //   engine. The parameter lists therefore stay, and the two risk points
+    //   they carry (two adjacent ints of the same type could be transposed by
+    //   a future edit) are mitigated by the byte-equivalence gate in
+    //   verifier/v13/round112-progress-snapshot-test.py, which compares the
+    //   emitted bytes of every channel against the recorded baseline.
 
     private void handleBestMove(String uciMove) {
         int state;
@@ -3652,19 +3798,24 @@ public class StockfishNative {
      *   to be consistent with cleanupEngineResources/shutdown/heartbeat — prevents
      *   the writer being closed mid-write by a concurrent cleanup path. The `this`
      *   monitor is retained for command ordering (only one command at a time).
+     * v1.2.4 round-112 (O-03): the return value reports whether the command
+     *   actually reached the engine. The batched setoption writer needs it to
+     *   name the ONE option whose write failed — a batch must stay as
+     *   diagnosable as the per-option writes it replaces. Callers that do not
+     *   care about the outcome keep ignoring it (the behaviour is unchanged).
      */
-    private synchronized void sendUciCommand(String command) {
+    private synchronized boolean sendUciCommand(String command) {
         // round-109 (CR-6): stop-vs-commit bookkeeping for a go command.
         long _stopSeqAtDispatch = 0;
         boolean _stopAfterGoWrite = false;
         if (engineWriter == null) {
             Log.e(TAG, "Cannot send command - engine writer is null");
-            return;
+            return false;
         }
         if (engineProcess == null || !isProcessAlive()) {
             Log.e(TAG, "Cannot send command - engine process is not alive");
             engineReady = false;
-            return;
+            return false;
         }
         // v1.1.1 Phase 60: Acquire _writerLock for the actual write so that
         //   cleanup paths (which now also use _writerLock) cannot close the
@@ -3673,7 +3824,7 @@ public class StockfishNative {
         synchronized (_writerLock) {
             if (engineWriter == null) {
                 Log.e(TAG, "Cannot send command - engine writer became null");
-                return;
+                return false;
             }
             // v1.2.4 round-105 (T-04): declared BEFORE the try so BOTH the publish
             //   below and the IOException rollback can see it (it was duplicated
@@ -3695,7 +3846,7 @@ public class StockfishNative {
                 synchronized (_discardFlagLock) {
                     if (_stopRequestedSeq != _stopSeqAtDispatch) {
                         Log.i(TAG, "go cancelled before write - a stop arrived during setup");
-                        return;
+                        return false;
                     }
                 }
             }
@@ -3744,6 +3895,9 @@ public class StockfishNative {
                         }
                     }
                 }
+                // v1.2.4 round-112 (O-03): the bytes are out — the command
+                //   reached the engine.
+                return true;
             } catch (IOException e) {
                 // v1.2.3 round-69 (CodeRabbit PR#57 Minor): never log the raw
                 //   command here. UCI commands include "position fen ..." which
@@ -3770,6 +3924,9 @@ public class StockfishNative {
                     synchronized (_discardFlagLock) { _goIssuedForCurrentState = false; }
                     synchronized (stateLock) { currentState = STATE_NONE; }
                 }
+                // v1.2.4 round-112 (O-03): the write failed — the command did
+                //   not reach the engine.
+                return false;
             }
         }
     }
@@ -3835,6 +3992,129 @@ public class StockfishNative {
                 readyOkLatchHolder = null;
             }
         }
+    }
+
+    /**
+     * v1.2.4 round-112 (O-03): send a BATCH of setoption commands with ONE
+     * isready/readyok round-trip.
+     *
+     * Why this exists (round-44 C9 design debt, closed here): applySettings()
+     * used to call sendSetOptionAndWait() once per option, and each of those
+     * calls wrote its own "isready" and then WAITED for its own "readyok".
+     * Nine options meant nine round trips on a path that runs on the JS
+     * bridge thread — up to 9 x 3s of blocking, and a search that was
+     * already running could not get its own readyok back in time.
+     *
+     * Protocol (the old one, minus the intermediate handshakes):
+     *     setoption name Threads value 4
+     *     setoption name Hash value 64
+     *     ...
+     *     isready              <- ONE round trip for the whole batch
+     * The engine applies the options in the order they were written and the
+     * single readyok confirms that it drained the whole batch, so the UCI
+     * command sequence is equivalent to the old one minus the intermediate
+     * isready/readyok pairs.
+     *
+     * NON-BLOCKING (round-112 constraint): the caller does NOT wait for the
+     * readyok. The engine does not answer isready while a search is running,
+     * so a blocking wait here would park the caller until its deadline
+     * expired while the running search starved. The confirmation is observed
+     * asynchronously instead: the reader thread resolves the batch when the
+     * readyok arrives (onEngineReadyOk) and a watchdog resolves it with a
+     * per-option ledger when the engine never answers.
+     *
+     * PER-OPTION DIAGNOSABILITY: UCI has no per-option acknowledgement
+     * channel — Stockfish silently ignores an unknown option name and clamps
+     * an out-of-range value — so the only failure a single option can
+     * produce is a failed WRITE. The batch records the outcome of every
+     * item: the item whose write failed is reported by name and value, the
+     * items after it are reported as not sent, and a batch that was written
+     * but never confirmed is reported with the full per-option ledger
+     * instead of one opaque "the batch failed".
+     *
+     * Lock order: the caller holds _engineOptionSendLock (and possibly
+     * _autoConfigLock) around this call, so the chain stays
+     * _autoConfigLock -> _engineOptionSendLock -> _readyOkLock. This method
+     * holds _readyOkLock for the WRITES only — it never waits inside it, so
+     * it cannot extend the hold of a blocking readyok waiter.
+     */
+    private EngineConfigHelper.OptionBatchResult sendSetOptionBatch(
+            java.util.List<EngineConfigHelper.OptionRequest> options) {
+        final EngineConfigHelper.OptionBatchResult result =
+                new EngineConfigHelper.OptionBatchResult(options);
+        final int n = options.size();
+        if (n == 0) return result;
+        // v1.2.3 round-46 (PR53 CR#16): initConfigInProgress counts as ready
+        //   (same gate as sendSetOptionAndWait).
+        if ((!engineReady && !initConfigInProgress) || engineWriter == null) {
+            Log.w(TAG, "Cannot set " + n + " engine options - engine not ready"); // mobsf-ignore: android_logging
+            return result;
+        }
+        synchronized (_readyOkLock) {
+            for (int i = 0; i < n; i++) {
+                final EngineConfigHelper.OptionRequest opt = options.get(i);
+                // v1.2.1 / round-17 P1-2: the same CR/LF stripping as
+                //   sendSetOptionAndWait — a value must never be able to
+                //   inject an extra UCI line.
+                final String safeName = stripNewlines(opt.name);
+                final String safeValue = stripNewlines(opt.value);
+                if (!sendUciCommand("setoption name " + safeName + " value " + safeValue)) {
+                    result.markWriteFailed(i);
+                    Log.w(TAG, "Failed to set option '" + safeName + "' (value " + safeValue
+                            + ") — batch position " + (i + 1) + "/" + n
+                            + "; the " + (n - i - 1) + " option(s) after it were not sent"); // mobsf-ignore: android_logging
+                    return result;
+                }
+                result.markSent(i);
+            }
+            // Arm the confirmation BEFORE the isready goes out: the engine can
+            //   answer the isready before this method returns, and that answer
+            //   must find the pending batch.
+            _pendingOptionBatches.add(result);
+            if (!sendUciCommand("isready")) {
+                _pendingOptionBatches.remove(result);
+                Log.w(TAG, "Could not send the confirming isready for " + n
+                        + " engine options: " + result.describe()); // mobsf-ignore: android_logging
+                return result;
+            }
+            scheduleOptionBatchWatchdog(result);
+        }
+        return result;
+    }
+
+    /**
+     * v1.2.4 round-112 (O-03): the readyok of a batched setoption write
+     * arrived — resolve the oldest pending batch.
+     *
+     * The batch confirmation never touches the shared readyOkLatchHolder
+     * slot (see _pendingOptionBatches), so it can neither release a blocking
+     * waiter nor be released by one.
+     */
+    private void onEngineReadyOk() {
+        final EngineConfigHelper.OptionBatchResult batch = _pendingOptionBatches.poll();
+        if (batch == null) return;
+        batch.setConfirmed(true);
+    }
+
+    /**
+     * v1.2.4 round-112 (O-03): the batch was written but the engine never
+     * confirmed it. Report it with the per-option ledger so the failure
+     * stays attributable to an option instead of degrading into one opaque
+     * "the batch failed".
+     */
+    private void scheduleOptionBatchWatchdog(final EngineConfigHelper.OptionBatchResult batch) {
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                // Already confirmed -> the reader thread took it out of the
+                //   queue first; nothing to report.
+                if (!_pendingOptionBatches.remove(batch)) return;
+                Log.w(TAG, "Engine option batch not confirmed after " + OPTION_BATCH_CONFIRM_TIMEOUT_MS
+                        + " ms (no readyok): " + batch.describe()
+                        + " — the engine was busy or stalled; the last option written was '"
+                        + batch.lastName() + "' = '" + batch.lastValue() + "'"); // mobsf-ignore: android_logging
+            }
+        }, OPTION_BATCH_CONFIRM_TIMEOUT_MS);
     }
 
     /**
@@ -4558,8 +4838,10 @@ public class StockfishNative {
                             try {
                                 startEngine();
                             } catch (Throwable e) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎重启任务线程因 Error 死亡
-                                Log.e(TAG, "Engine restart failed", e);
-                                postJsCallback("onEngineError(" + escapeJsString((isEnglishMode() ? "Engine restart failed: " : "\u5f15\u64ce\u91cd\u542f\u5931\u8d25: ") + (e.getMessage() != null ? e.getMessage() : UNKNOWN_AUTHOR)) + ")");
+                                // v1.2.4 round-112 (WORK-CQ-01): stable bilingual
+                                //   RESTART code on the page; the raw message
+                                //   stays in the controlled Java log.
+                                postEngineError(ENGINE_ERROR_RESTART, e);
                             } finally {
                                 clearRestartInProgress();
                             }
@@ -4588,8 +4870,10 @@ public class StockfishNative {
                         cleanupEngineResources();
                         startEngine();
                     } catch (Throwable t) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎重启任务线程因 Error 死亡
-                        Log.e(TAG, "Engine restart retry failed", t);
-                        postJsCallback("onEngineError(" + escapeJsString((isEnglishMode() ? "Engine restart failed: " : "\u5f15\u64ce\u91cd\u542f\u5931\u8d25: ") + (t.getMessage() != null ? t.getMessage() : UNKNOWN_AUTHOR)) + ")");
+                        // v1.2.4 round-112 (WORK-CQ-01): stable bilingual
+                        //   RESTART code on the page; the raw message stays
+                        //   in the controlled Java log.
+                        postEngineError(ENGINE_ERROR_RESTART, t);
                     } finally {
                         clearRestartInProgress();
                     }
@@ -5338,6 +5622,21 @@ public class StockfishNative {
     public boolean saveEvalCacheSync(String json) {
         if (json == null) return false;
         try {
+            // v1.2.4 round-112 (O-02): the cap check itself used to CREATE the
+            //   peak it was meant to prevent — getBytes() materialises a full
+            //   UTF-8 copy of the payload (up to 3 bytes per char) before the
+            //   comparison runs, so an oversized payload was allocated in
+            //   full just to be rejected. The cheap check comes FIRST: the
+            //   UTF-8 byte count is always >= the UTF-16 code-unit count
+            //   (1 char = 1-3 bytes; a surrogate pair = 2 chars = 4 bytes),
+            //   so a length above the cap implies a byte count above the cap
+            //   and the refusal is conservative. The exact byte check stays
+            //   below it, so the ACCEPT/REJECT boundary and the atomic
+            //   publish are unchanged — only the wasted allocation is gone.
+            if (json.length() > MAX_EVAL_CACHE_WRITE_BYTES) {
+                Log.w(TAG, "saveEvalCacheSync refused: payload exceeds per-file cap (" + json.length() + " chars)"); // mobsf-ignore: android_logging
+                return false;
+            } // mobsf-ignore: android_logging
             long jsonBytes = json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
             if (jsonBytes > MAX_EVAL_CACHE_WRITE_BYTES) {
                 Log.w(TAG, "saveEvalCacheSync refused: payload exceeds per-file cap (" + jsonBytes + " bytes)"); // mobsf-ignore: android_logging

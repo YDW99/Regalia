@@ -686,6 +686,16 @@ const _i18n={
 //   second launch is now rejected; this notice tells the user why.
 'export_already_in_progress':{zh:'导出正在进行中，请先完成当前导出',en:'An export is already in progress; finish it first'},
 'stats_export_in_progress':{zh:'导出正在进行中，请先完成当前导出',en:'An export is already in progress; finish it first'},
+// v1.2.4 round-112 (L-01): the two SAF picker strings used to be hardcoded English.
+'activity_unavailable':{zh:'当前界面不可用',en:'Activity unavailable'},
+'file_picker_unavailable':{zh:'文件选择器不可用',en:'File picker unavailable'},
+// v1.2.4 round-112 (O-07): the explicit crash-recovery prompt. ui.js registers
+//   these idempotently at load time, so with the entries present that
+//   registration becomes a no-op.
+'recovery_prompt_title':{zh:'上次异常退出',en:'Previous session ended unexpectedly'},
+'recovery_prompt_msg':{zh:'检测到上次异常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from the previous unexpected exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
+'recovery_btn_restore':{zh:'恢复对局',en:'Restore game'},
+'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
 // Auto-detect language on startup
 (function(){
@@ -2319,6 +2329,93 @@ function _computeEpTarget(board, from, to, pieceColor){
 }
 
 /**
+ * F-01 (v1.2.4 round-112): the en-passant component of the REPETITION hash.
+ *
+ * FIDE 9.2.2 / Appendix C ("same position"): two positions are the same if
+ * the side to move, the pieces and the castling rights are the same AND the
+ * set of possible moves is the same. An en-passant target therefore only
+ * makes a position DIFFERENT when the en-passant capture is actually LEGAL.
+ * When the only candidate capture is illegal (the capturing pawn is pinned),
+ * the position is the SAME as the identical position without the en-passant
+ * target -- the en-passant right exists on paper only.
+ *
+ * The old code XORed zobrist.enPassant[..] into the hash for EVERY position
+ * that carried an enPassantTarget. A pinned en-passant target therefore
+ * split ONE FIDE position into TWO different hashes, and the repetition
+ * counter (state.posCount) under-counted: the position right after the
+ * double push was counted separately from the identical position reached
+ * later in the game. The threefold/fivefold thresholds were then reached
+ * too late (or not at all).
+ *
+ * This function is PURE: it never mutates the state it is given and never
+ * touches state.posCount. It returns the zobrist.enPassant index the
+ * repetition hash must contain, or null when the en-passant target must NOT
+ * be part of the hash.
+ *
+ * The legality trial clones the board, moves the capturing pawn, removes the
+ * captured pawn and then asks inCheck(). makeMv()/makeMvInPlace() must NOT
+ * be used for the trial -- they write state.posCount.
+ *
+ * @param {Object} s - Game state (read-only)
+ * @returns {number|null} index into zobrist.enPassant, or null for "no EP component"
+ */
+function _repetitionEpKey(s){
+  const ep=s&&s.enPassantTarget;
+  if(!ep)return null;
+  const r=ep.row,c=ep.col;
+  // The en-passant target is the square SKIPPED by the double push:
+  //   row 2 (rank 6) -> White may capture;  row 5 (rank 3) -> Black may.
+  // The capturing pawn and the captured pawn share a rank: for White that is
+  // row r+1 (the capturing pawn stands on r+1 and captures on r), for Black
+  // row r-1.
+  let capColor,pawnRow;
+  if(r===2){capColor='white';pawnRow=r+1;}
+  else if(r===5){capColor='black';pawnRow=r-1;}
+  else return null;
+  const keyIdx=(r===2)?c:8+c;
+  for(const dc of[-1,1]){
+    const fromCol=c+dc;
+    if(!inB(pawnRow,fromCol))continue;
+    const p=s.board[pawnRow][fromCol];
+    if(!p||p.type!=='pawn'||p.color!==capColor)continue;
+    const captured=s.board[pawnRow][c];
+    if(!captured||captured.type!=='pawn'||captured.color===capColor)continue;
+    if(_epCaptureIsLegal(s,pawnRow,fromCol,r,c,capColor))return keyIdx;
+  }
+  return null;
+}
+
+/**
+ * Trial an en-passant capture on a CLONE of the board and report whether it
+ * is legal (the capturing side's king must not be left in check).
+ * Pure: the input state is never modified.
+ *
+ * @param {Object} s - Game state (read-only)
+ * @param {number} pawnRow - row of the capturing pawn
+ * @param {number} pawnCol - column of the capturing pawn
+ * @param {number} toRow - row of the en-passant target square
+ * @param {number} toCol - column of the en-passant target square
+ * @param {string} capColor - color of the capturing side
+ * @returns {boolean} true when the en-passant capture is legal
+ */
+function _epCaptureIsLegal(s,pawnRow,pawnCol,toRow,toCol,capColor){
+  const b=[];
+  for(let r=0;r<8;r++)b.push(s.board[r].slice());
+  b[toRow][toCol]=b[pawnRow][pawnCol];
+  b[pawnRow][pawnCol]=null;
+  b[pawnRow][toCol]=null;
+  let k=null;
+  for(let r=0;r<8;r++)for(let cc=0;cc<8;cc++){
+    const q=b[r][cc];
+    if(q&&q.type==='king'&&q.color===capColor)k={row:r,col:cc};
+  }
+  // No king on the board (setup-mode edge case): nothing can be in check, so
+  // the capture counts as available -- the pre-F-01 behaviour.
+  if(!k)return true;
+  return !inCheck(b,capColor,k);
+}
+
+/**
  * Apply king-move side effects: update the king-position cache (s.wk/s.bk)
  * and clear ALL castling rights for the moving color (king move forfeits
  * both kingside and queenside rights). Pure mutation of the passed-in state.
@@ -2542,8 +2639,16 @@ if(_cs&&_rookFrom>=0&&_rookTo>=0){
 // 6. Toggle side to move
 h^=zobrist.side;
 // 7. Update en passant file
-if(s.enPassantTarget)h^=zobrist.enPassant[s.enPassantTarget.row===2?s.enPassantTarget.col:8+s.enPassantTarget.col];
-if(ns.enPassantTarget)h^=zobrist.enPassant[ns.enPassantTarget.row===2?ns.enPassantTarget.col:8+ns.enPassantTarget.col];
+// F-01 (v1.2.4 round-112): the en-passant component belongs to the hash only
+// when the en-passant capture is actually LEGAL. The old code XORed the
+// en-passant key in for every position that carried an enPassantTarget, so a
+// PINNED en-passant target split one FIDE position into two hashes and the
+// repetition counter under-counted. _repetitionEpKey() is the single source
+// of truth for both this incremental update and computeHash().
+const _oldEpKey=_repetitionEpKey(s);
+const _newEpKey=_repetitionEpKey(ns);
+if(_oldEpKey!==null)h^=zobrist.enPassant[_oldEpKey];
+if(_newEpKey!==null)h^=zobrist.enPassant[_newEpKey];
 // 8. Update castling rights (only false transitions)
 if(s.castlingRights.whiteKingside&&!ns.castlingRights.whiteKingside)h^=zobrist.castling[0];
 if(s.castlingRights.whiteQueenside&&!ns.castlingRights.whiteQueenside)h^=zobrist.castling[1];
@@ -2633,11 +2738,18 @@ if(!_cs && capPiece && capPiece.type==='rook' && typeof findCastlingRooks==='fun
   }
 }
 // Capture undo info
+// F-01 (v1.2.4 round-112): oldEpKey is the en-passant component of the
+// PRE-move repetition hash. It MUST be evaluated here, before the board is
+// mutated below -- once the capturing pawn has left its square (or the
+// captured pawn has been removed) the trial would see the wrong board and
+// return the wrong key.
+const oldEpKey=_repetitionEpKey(s);
 const undo={
 from:{r:from.row,c:from.col},to:{r:to.row,c:to.col},
 piece:{type:piece.type,color:piece.color},
 capPiece:capPiece?{type:capPiece.type,color:capPiece.color}:null,
 epCaptured:null,castlingRook:null,
+oldEpKey:oldEpKey,
 oldWk:s.wk?{r:s.wk.row,c:s.wk.col}:null,
 oldBk:s.bk?{r:s.bk.row,c:s.bk.col}:null,
 oldCastling:{...s.castlingRights},
@@ -2769,8 +2881,13 @@ h^=zobrist.pieceTable[from.row*8+_rookTo][rookIdx];
 // Side to move hash
 h^=zobrist.side;
 // En passant file hash
-if(undo.oldEnPassant)h^=zobrist.enPassant[undo.oldEnPassant.r===2?undo.oldEnPassant.c:8+undo.oldEnPassant.c];
-if(s.enPassantTarget)h^=zobrist.enPassant[s.enPassantTarget.row===2?s.enPassantTarget.col:8+s.enPassantTarget.col];
+// F-01 (v1.2.4 round-112): same contract as in makeMv() -- the en-passant
+// component is part of the repetition hash only when the en-passant capture
+// is legal. undo.oldEpKey was evaluated on the PRE-move board (see below);
+// the new key is evaluated on the post-move board.
+if(undo.oldEpKey!==null&&undo.oldEpKey!==undefined)h^=zobrist.enPassant[undo.oldEpKey];
+const _newEpKey=_repetitionEpKey(s);
+if(_newEpKey!==null)h^=zobrist.enPassant[_newEpKey];
 // Castling rights hash
 if(undo.oldCastling.whiteKingside&&!s.castlingRights.whiteKingside)h^=zobrist.castling[0];
 if(undo.oldCastling.whiteQueenside&&!s.castlingRights.whiteQueenside)h^=zobrist.castling[1];
@@ -3289,7 +3406,10 @@ function computeHash(s){
   if(s.castlingRights.whiteQueenside)h^=zobrist.castling[1];
   if(s.castlingRights.blackKingside)h^=zobrist.castling[2];
   if(s.castlingRights.blackQueenside)h^=zobrist.castling[3];
-  if(s.enPassantTarget)h^=zobrist.enPassant[s.enPassantTarget.row===2?s.enPassantTarget.col:8+s.enPassantTarget.col];
+  // F-01 (v1.2.4 round-112): the en-passant component is included only when
+  // the en-passant capture is legal -- see _repetitionEpKey().
+  const _epKey=_repetitionEpKey(s);
+  if(_epKey!==null)h^=zobrist.enPassant[_epKey];
   return (h>>>0);
 }
 // Hash synchronization: recomputes Zobrist hash from scratch

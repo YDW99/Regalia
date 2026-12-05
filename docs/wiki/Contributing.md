@@ -22,6 +22,7 @@
 ```bash
 # 1. Fork 并克隆
 git clone https://github.com/<你的账号>/Regalia.git
+cd Regalia
 
 # 2. 建分支
 git checkout -b feature/你的主题
@@ -34,10 +35,13 @@ python3 build-chess.py
 # 5. 本地验证
 ./gradlew assembleRelease
 
-# 6. 提交并开 PR
+# 6. 暂存、提交并推送
+git add -A
 git commit -m "type(scope): 简短描述"
 git push origin feature/你的主题
 ```
+
+⚠️ 第 6 步的 `git add -A` 不能省，也不能用 `git commit -a` 顶替：`commit -a` 只暂存**已跟踪**文件的改动，**新增文件永远不会被提交**。
 
 ## Commit 规范
 
@@ -53,7 +57,7 @@ scope 可选，用于指明影响范围（`engine`、`ui`、`pgn`、`build` 等�
 - [ ] `git diff` 中没有意外改动的生成物
 - [ ] 新增/修改的文件的许可台账已更新
 - [ ] 注释描述的是**当前行为**，不是历史状态（见下方）
-- [ ] `./gradlew assembleRelease` 通过，**且 APK 的 sha256 / mtime 确实变了**（Gradle 可能「假成功」——从上一轮复制工作树后任务会被判为 up-to-date）
+- [ ] `./gradlew assembleRelease` 通过；**仅当本次改动预期影响 APK 输入时**（Java / JS 源、引擎二进制、`build.gradle`、`chess.html` 等），才要求 APK 的 sha256 / mtime 确实变化——Gradle 输入未变时**合法跳过打包**，指纹不变是正常的；但若本次改动本应影响 APK、指纹却没变，说明踩到了 Gradle 的「假成功」（从上一轮复制工作树后任务会被判为 up-to-date）
 - [ ] 在**真机**上验证过（尤其小米 HyperOS 3）
 
 ## 写代码时的两条硬规矩

@@ -233,6 +233,18 @@ public class EngineConfigHelper {
         // ----- 引擎操作 -----
         boolean engineSupportsOption(String name);
         void sendSetOptionAndWait(String name, String value);
+        /**
+         * v1.2.4 round-112 (O-03): send a BATCH of options with ONE
+         * isready/readyok round-trip.
+         *
+         * The call does NOT wait for the readyok: blocking on the engine
+         * while a search is running is what parks the caller until its
+         * deadline expires while the running search starves for its own
+         * readyok. The returned result carries the per-option outcome, so a
+         * failed option can still be named instead of the whole batch
+         * degrading into one opaque failure.
+         */
+        OptionBatchResult sendSetOptionBatch(java.util.List<OptionRequest> options);
         void sendUciCommand(String command);
         void notifyEngineInfo();
         void postJsCallback(String jsExpression);
@@ -240,6 +252,128 @@ public class EngineConfigHelper {
         //   JSONArray so callers don't need to manually escape/concatenate.
         //   Matches StockfishNative.postJsCallback(String, Object...).
         void postJsCallback(String eventName, Object... args);
+    }
+
+    /**
+     * v1.2.4 round-112 (O-03): one option of a batched setoption write.
+     *
+     * The batch replaces one "setoption + isready + wait for readyok" round
+     * trip PER OPTION with a single round trip for the whole list, so the
+     * options are collected first and written in one go. Name and value are
+     * exactly what the per-option write used to send.
+     */
+    public static final class OptionRequest {
+        public final String name;
+        public final String value;
+
+        public OptionRequest(String name, String value) {
+            this.name = name;
+            this.value = value;
+        }
+    }
+
+    /**
+     * v1.2.4 round-112 (O-03): the per-option outcome of a batched
+     * setoption write.
+     *
+     * A batch must stay as diagnosable as the per-option writes it replaces:
+     * a failure has to name the option that failed, not degrade into one
+     * opaque "the batch failed". Every option therefore carries its own
+     * status plus its name and value.
+     */
+    public static final class OptionBatchResult {
+        /** The option was written to the engine. */
+        public static final int SENT = 0;
+        /** The write of this option failed (the engine was gone). */
+        public static final int WRITE_FAILED = 1;
+        /** The option was not written — the batch was aborted before it. */
+        public static final int NOT_SENT = 2;
+
+        public final int count;
+        private final int[] status;
+        private final String[] names;
+        private final String[] values;
+        private volatile boolean confirmed = false;
+
+        OptionBatchResult(java.util.List<OptionRequest> options) {
+            this.count = options.size();
+            this.status = new int[this.count];
+            this.names = new String[this.count];
+            this.values = new String[this.count];
+            for (int i = 0; i < this.count; i++) {
+                this.status[i] = NOT_SENT;
+                this.names[i] = options.get(i).name;
+                this.values[i] = options.get(i).value;
+            }
+        }
+
+        void markSent(int index) {
+            if (index >= 0 && index < count) status[index] = SENT;
+        }
+
+        void markWriteFailed(int index) {
+            if (index >= 0 && index < count) status[index] = WRITE_FAILED;
+        }
+
+        /** Index of the option whose write failed, or -1 when there was none. */
+        public int failedIndex() {
+            for (int i = 0; i < count; i++) {
+                if (status[i] == WRITE_FAILED) return i;
+            }
+            return -1;
+        }
+
+        /** Name of the option whose write failed, or null. */
+        public String failedName() {
+            final int i = failedIndex();
+            return i < 0 ? null : names[i];
+        }
+
+        /** Value of the option whose write failed, or null. */
+        public String failedValue() {
+            final int i = failedIndex();
+            return i < 0 ? null : values[i];
+        }
+
+        /** How many options actually reached the engine. */
+        public int sentCount() {
+            int sent = 0;
+            for (int i = 0; i < count; i++) {
+                if (status[i] == SENT) sent++;
+            }
+            return sent;
+        }
+
+        /** True once the engine confirmed the whole batch with its readyok. */
+        public boolean isConfirmed() {
+            return confirmed;
+        }
+
+        void setConfirmed(boolean value) {
+            this.confirmed = value;
+        }
+
+        /** Name of the last option of the batch (the failure boundary). */
+        public String lastName() {
+            return count == 0 ? null : names[count - 1];
+        }
+
+        /** Value of the last option of the batch (the failure boundary). */
+        public String lastValue() {
+            return count == 0 ? null : values[count - 1];
+        }
+
+        /** The per-option ledger, e.g. "Threads=4 | Hash=64 (WRITE FAILED)". */
+        public String describe() {
+            final StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < count; i++) {
+                if (i > 0) sb.append(" | ");
+                sb.append(names[i]).append('=').append(values[i]);
+                if (status[i] == WRITE_FAILED) sb.append(" (WRITE FAILED)");
+                else if (status[i] == NOT_SENT) sb.append(" (NOT SENT)");
+            }
+            return sb.toString();
+        }
     }
 
     public EngineConfigHelper(Context context, Callbacks callbacks) {
@@ -320,10 +454,17 @@ public class EngineConfigHelper {
                             // v1.2.4 round-105 (T-03): read + send atomically w.r.t. the
                             //   explicit setters -- see _engineOptionSendLock.
                             synchronized (_engineOptionSendLock) {
-                                callbacks.sendSetOptionAndWait(OPT_THREADS,
-                                        String.valueOf(callbacks.getEngineThreads()));
-                                callbacks.sendSetOptionAndWait("Hash",
-                                        String.valueOf(callbacks.getEngineHash()));
+                                // v1.2.4 round-112 (O-03): ONE batch, ONE round
+                                //   trip. The restore used to wait for two
+                                //   readyoks (up to 6s) on this background
+                                //   thread; it now only writes the options.
+                                final java.util.List<OptionRequest> restore =
+                                        new java.util.ArrayList<OptionRequest>();
+                                restore.add(new OptionRequest(OPT_THREADS,
+                                        String.valueOf(callbacks.getEngineThreads())));
+                                restore.add(new OptionRequest("Hash",
+                                        String.valueOf(callbacks.getEngineHash())));
+                                callbacks.sendSetOptionBatch(restore);
                             }
                         }
                     // v1.2.4 round-104 (T-19): catch Exception, not Throwable — the
@@ -471,8 +612,13 @@ public class EngineConfigHelper {
                     //   与 :128 的声明一致，不产生环。notifyEngineInfo() 留在
                     //   锁外 —— 它会 post 到主线程。
                     synchronized (_engineOptionSendLock) {
-                        callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(optimalThreads));
-                        callbacks.sendSetOptionAndWait("Hash", String.valueOf(optimalHashMB));
+                        // v1.2.4 round-112 (O-03): ONE batch, ONE round trip —
+                        //   the publish used to wait for two readyoks.
+                        final java.util.List<OptionRequest> publish =
+                                new java.util.ArrayList<OptionRequest>();
+                        publish.add(new OptionRequest(OPT_THREADS, String.valueOf(optimalThreads)));
+                        publish.add(new OptionRequest("Hash", String.valueOf(optimalHashMB)));
+                        callbacks.sendSetOptionBatch(publish);
                     }
                     // v1.2.4 round-94 (P1-11): NEVER persist detected values
                     //   into the MANUAL preference fields. Auto-detected
@@ -603,44 +749,37 @@ public class EngineConfigHelper {
      * were applied identically in both branches — duplicated ~50 lines.
      */
     public void applySettings() {
-        // v1.2.3 round-44 (C9, design debt): this method issues
-        //   sendSetOptionAndWait per option (each waits for its own engine
-        //   readyok handshake). The ideal fix is a "batch setoption + single
-        //   handshake wait" protocol in StockfishNative to shorten the startup
-        //   configuration window; that requires changing StockfishNative's
-        //   waiting protocol (cross-file, out of scope for this wave), so it
-        //   is recorded here as design debt.
+        // v1.2.4 round-112 (O-03): the options are sent as ONE BATCH now.
+        //   The old code called sendSetOptionAndWait() once per option, and
+        //   each of those calls wrote its own "isready" and then WAITED for
+        //   its own "readyok" — nine options meant nine round trips on a
+        //   path that runs on the JS bridge thread (round-44 C9 design
+        //   debt). The batch writes every setoption back to back and
+        //   confirms the whole batch with ONE isready/readyok; the options
+        //   themselves, their order and their values are unchanged.
+        //   The batched write does NOT wait for the readyok (see
+        //   StockfishNative.sendSetOptionBatch): a blocking wait there is
+        //   what parks the caller until its deadline expires while a
+        //   running search starves for its own readyok.
         if (!callbacks.isEngineReady()) {
             Log.w(TAG, "Cannot apply settings - engine not ready");
             return;
         }
 
-        Log.i(TAG, "Applying engine settings (autoConfig=" + callbacks.isAutoConfigEnabled() + ")"); // mobsf-ignore: android_logging
+        final boolean autoConfig = callbacks.isAutoConfigEnabled();
+        Log.i(TAG, "Applying engine settings (autoConfig=" + autoConfig + ")");
 
         // Threads + Hash: source depends on autoConfig
-        if (callbacks.isAutoConfigEnabled()) {
+        if (autoConfig) {
+            // The detection publishes Threads/Hash itself — it MUST publish
+            //   under _autoConfigLock (round-95 C5) — and it now does that
+            //   with a batch of its own, so this path costs ONE round trip
+            //   instead of two.
             detectHardwareAndConfigure();
             if (!callbacks.isEngineReady()) return;
-        } else {
-            if (callbacks.engineSupportsOption(OPT_THREADS)) {
-                // v1.2.4 round-105 (T-03): same read-then-send shape as the restore
-                //   task, and importSettings() runs it on a BACKGROUND thread while
-                //   setEngineThreads() is reachable from the JS bridge thread.
-                synchronized (_engineOptionSendLock) {
-                    callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(callbacks.getEngineThreads()));
-                }
-                if (!callbacks.isEngineReady()) return;
-            }
-            if (callbacks.engineSupportsOption("Hash")) {
-                synchronized (_engineOptionSendLock) {
-                    callbacks.sendSetOptionAndWait("Hash", String.valueOf(callbacks.getEngineHash()));
-                }
-                if (!callbacks.isEngineReady()) return;
-            }
         }
-        // Common options (applied identically regardless of autoConfig)
         //
-        // v1.2.4 round-108 (B-03): every option's read-then-send is now atomic
+        // v1.2.4 round-108 (B-03): every option's read-then-send is atomic
         //   against its explicit setter. round-105 T-03 gave Threads/Hash that
         //   treatment and left these seven bare, on the assumption that "manual
         //   fields never fight each other". That assumption does not hold:
@@ -653,60 +792,75 @@ public class EngineConfigHelper {
         //   the setter persists 4 and sends 4, applySettings then sends 1 — the
         //   user's change is silently rolled back on the live engine until the
         //   next applySettings().
-        //   Each option takes the lock SEPARATELY rather than wrapping all seven
-        //   in one critical section: that keeps the worst-case hold at one
-        //   sendSetOptionAndWait deadline (3s) instead of 7 x 3s = 21s, and it
-        //   is sufficient because each option only has to be atomic against its
-        //   OWN setter, not against the others.
+        //
+        //   round-112 (O-03): the whole read+send sequence is now ONE
+        //   critical section. B-03 took the lock SEPARATELY per option to
+        //   keep the worst-case hold at one sendSetOptionAndWait deadline
+        //   (3s) instead of 7 x 3s = 21s; the batched write does not wait
+        //   for anything, so the hold is the write time (milliseconds) and a
+        //   single section is both cheaper and stricter than seven.
+        //   The explicit setters keep their own read+send section, so the
+        //   latest-wins property is unchanged: a setter that lands after
+        //   the batch still sends last. The difficulty write deliberately
+        //   stays OUT of this atomic domain (R-02) — pulling it in here
+        //   would mean taking _autoConfigLock on the difficulty path.
         //   callbacks.isEngineReady() stays OUTSIDE the lock — it must not hold
         //   the send lock while probing engine state.
-        if (callbacks.engineSupportsOption("Move Overhead")) {
-            synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("Move Overhead", String.valueOf(callbacks.getEngineMoveOverhead()));
-            }
-            if (!callbacks.isEngineReady()) return;
-        }
-        if (callbacks.engineSupportsOption("MultiPV")) {
-            synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("MultiPV", String.valueOf(callbacks.getEngineMultiPV()));
-            }
-            if (!callbacks.isEngineReady()) return;
-        }
-        if (callbacks.engineSupportsOption("Ponder")) {
-            synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("Ponder", String.valueOf(callbacks.getEnginePonder()));
-            }
-            if (!callbacks.isEngineReady()) return;
-        }
-        if (callbacks.engineSupportsOption("UCI_ShowWDL")) {
-            synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("UCI_ShowWDL", String.valueOf(callbacks.getEngineShowWDL()));
-            }
-            if (!callbacks.isEngineReady()) return;
-        }
-        if (callbacks.engineSupportsOption("Skill Level")) {
-            synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("Skill Level", String.valueOf(callbacks.getEngineSkillLevel()));
-            }
-            if (!callbacks.isEngineReady()) return;
-        }
-        if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
-            // round-108 (B-03): getEngineLimitElo() used to be read TWICE here —
-            //   once for the UCI_LimitStrength value and once for the UCI_Elo
-            //   gate — so a setter landing between the two reads could leave the
-            //   engine with UCI_LimitStrength=false and UCI_Elo still sent (or
-            //   vice versa). One read inside the lock now feeds both.
-            final boolean limitElo;
-            synchronized (_engineOptionSendLock) {
-                limitElo = callbacks.getEngineLimitElo();
-                callbacks.sendSetOptionAndWait("UCI_LimitStrength", String.valueOf(limitElo));
-            }
-            if (!callbacks.isEngineReady()) return;
-            if (limitElo && callbacks.engineSupportsOption("UCI_Elo")) {
-                synchronized (_engineOptionSendLock) {
-                    callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(callbacks.getEngineElo()));
+        final OptionBatchResult result;
+        synchronized (_engineOptionSendLock) {
+            final java.util.List<OptionRequest> batch = new java.util.ArrayList<OptionRequest>();
+            if (!autoConfig) {
+                // v1.2.4 round-105 (T-03): same read-then-send shape as the restore
+                //   task, and importSettings() runs it on a BACKGROUND thread while
+                //   setEngineThreads() is reachable from the JS bridge thread.
+                if (callbacks.engineSupportsOption(OPT_THREADS)) {
+                    batch.add(new OptionRequest(OPT_THREADS, String.valueOf(callbacks.getEngineThreads())));
+                }
+                if (callbacks.engineSupportsOption("Hash")) {
+                    batch.add(new OptionRequest("Hash", String.valueOf(callbacks.getEngineHash())));
                 }
             }
+            // Common options (applied identically regardless of autoConfig)
+            if (callbacks.engineSupportsOption("Move Overhead")) {
+                batch.add(new OptionRequest("Move Overhead", String.valueOf(callbacks.getEngineMoveOverhead())));
+            }
+            if (callbacks.engineSupportsOption("MultiPV")) {
+                batch.add(new OptionRequest("MultiPV", String.valueOf(callbacks.getEngineMultiPV())));
+            }
+            if (callbacks.engineSupportsOption("Ponder")) {
+                batch.add(new OptionRequest("Ponder", String.valueOf(callbacks.getEnginePonder())));
+            }
+            if (callbacks.engineSupportsOption("UCI_ShowWDL")) {
+                batch.add(new OptionRequest("UCI_ShowWDL", String.valueOf(callbacks.getEngineShowWDL())));
+            }
+            if (callbacks.engineSupportsOption("Skill Level")) {
+                batch.add(new OptionRequest("Skill Level", String.valueOf(callbacks.getEngineSkillLevel())));
+            }
+            if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
+                // round-108 (B-03): getEngineLimitElo() used to be read TWICE here —
+                //   once for the UCI_LimitStrength value and once for the UCI_Elo
+                //   gate — so a setter landing between the two reads could leave the
+                //   engine with UCI_LimitStrength=false and UCI_Elo still sent (or
+                //   vice versa). One read inside the lock now feeds both.
+                final boolean limitElo = callbacks.getEngineLimitElo();
+                batch.add(new OptionRequest("UCI_LimitStrength", String.valueOf(limitElo)));
+                if (limitElo && callbacks.engineSupportsOption("UCI_Elo")) {
+                    batch.add(new OptionRequest("UCI_Elo", String.valueOf(callbacks.getEngineElo())));
+                }
+            }
+            result = callbacks.sendSetOptionBatch(batch);
+        }
+        if (!callbacks.isEngineReady()) return;
+        if (result != null && result.sentCount() < result.count) {
+            // v1.2.4 round-112 (O-03): a failed option is still NAMED — the
+            //   batch never degrades into one opaque "the batch failed". The
+            //   ledger names every option and marks the ones that never went
+            //   out, so the failure stays attributable.
+            final String where = result.failedIndex() >= 0
+                    ? ("option '" + result.failedName() + "' (value " + result.failedValue()
+                       + ", position " + (result.failedIndex() + 1) + "/" + result.count + ")")
+                    : ("no named failure (" + result.sentCount() + "/" + result.count + " sent)");
+            Log.w(TAG, "Engine option batch failed at " + where + ": " + result.describe()); // mobsf-ignore: android_logging
         }
 
         Log.i(TAG, "Engine settings applied successfully");

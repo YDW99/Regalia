@@ -78,17 +78,19 @@ WebView 只加载本地 asset，并禁用：
 - `setAllowUniversalAccessFromFileURLs(false)`
 - `setMixedContentMode(MIXED_CONTENT_NEVER_ALLOW)`
 
-**这构成一条重要的安全前提**：桥接面（当前 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明）之所以可信，是因为页面内永不出现 XSS。因此"桥接面最小化"与"回调契约对齐"是安全属性，见 [架构](Architecture) 的「跨域契约」。
+**这构成一条重要的安全前提**：桥接面（当前 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明；按 WebView 拆分为 `StockfishNative` 92 + `StatsActivity` 13 = 105，来源：CodeRabbit PR #68 实测，与逐个复算吻合，**复算命令待补**）之所以可信，是因为页面内永不出现 XSS。因此"桥接面最小化"与"回调契约对齐"是安全属性，见 [架构](Architecture) 的「跨域契约」。
 
 ## 文件写入
 
 持久化走共享的 `AtomicFileStore`：
 
 ```
-同目录唯一临时文件 → 写入 → fsync 数据 → Os.rename() → fsync 目录
+同目录唯一临时文件 → 写入 → fsync 数据 → Os.rename() → fsync 目录（**尽力执行**）
 ```
 
-**同目录**保证 rename 是原子的（同文件系统）；fsync 保证掉电后数据落盘。`verifier/v13/atomic-file-store-test.py` 用故障注入验证了"重命名失败时旧字节完整保留且不残留临时文件"。
+**同目录**保证 rename 是原子的（同文件系统）——这是**硬保证**。**文件数据**在 rename 之前已 `fsync`，保证数据本身落盘；但**目录 fsync 是尽力执行**的：`AtomicFileStore.fsyncDirectoryBestEffort()` 捕获 `Throwable` 后只记日志并继续（其 javadoc 自述「Never throws: … a filesystem that refuses directory fsync only costs the rename's **crash-durability**, not the operation's result」）。因此**目录 fsync 失败既不会让写入失败，也不会回滚已经成功的 rename**，最坏只是损失该次 rename 的**掉电持久性**（极端掉电时新的目录项未必落盘）。
+
+`verifier/v13/atomic-file-store-test.py` 用故障注入验证了"重命名失败时旧字节完整保留且不残留临时文件"——它**不覆盖**掉电持久性。
 
 > ✅ 复算（`grep -rn 'FileOutputStream\|FileWriter\|Files.write' src/main/java/com/Regalia/*.java`）在 `AtomicFileStore` **之外**已找不到原地写入 —— round-96 记录的「绕过原子写」缺陷已闭合。
 

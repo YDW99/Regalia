@@ -327,6 +327,25 @@ function nagToSymbol(nagStr){
  * @param {string} sym — e.g. "!", "+/-"
  * @returns {string|null} e.g. "$1", "$15", or null if no mapping
  */
+/**
+ * The highest STANDARD NAG code (PGN spec §8.2.5: the 140 symbolic
+ * annotations are numbered 0..139).
+ *
+ * v1.2.4 round-112 (O-09): formatNagToken() accepts two different ranges on
+ * purpose, and the contract now lives here instead of being spread over the
+ * two branches of the function:
+ *
+ *   - NUMERIC input is limited to the standard range 0..139. A number
+ *     outside it is rejected (returns '').
+ *   - TEXT input accepts ANY "$<digits>" token verbatim, including the
+ *     extension NAGs above 139 ("$140" and up). The extension support must
+ *     NOT be dropped: other tools write extension NAGs, and the importer
+ *     has to be able to round-trip them.
+ *
+ * Both behaviours are pinned by verifier/v13/pgn-clock-nag-test.js.
+ */
+const NAG_STANDARD_MAX = 139;
+
 function symbolToNag(sym){
   if(!sym)return null;
   return NAG_MAP[sym]||null;
@@ -337,17 +356,31 @@ function symbolToNag(sym){
  * Per spec §8.2.4, NAGs come AFTER the move's SAN and AFTER any suffix
  * annotations (!, ?, !!, ??, !?, ?!) but BEFORE the comment {}.
  *
+ * v1.2.4 round-112 (O-09): the accepted range depends on the INPUT TYPE and
+ * the contract is documented in ONE place -- see NAG_STANDARD_MAX above.
+ *
+ *   - number: the STANDARD range only (0..139). Outside it -> ''.
+ *   - string: any "$<digits>" token is accepted verbatim, extension NAGs
+ *     above 139 included; a non-"$N" string is looked up in the symbolic
+ *     table ("!", "??", ...).
+ *
+ * The asymmetry is intentional and must not be "fixed" by dropping the
+ * extension support -- that would break the import of PGNs written by other
+ * tools.
+ *
  * @param {string|number} nag — NAG code as "$N" string or N as number
  * @returns {string} e.g. "$1" or "" if invalid
  */
 function formatNagToken(nag){
   if(!nag)return '';
   if(typeof nag==='number'){
-    if(nag<0||nag>139)return '';
+    // Standard range only (see NAG_STANDARD_MAX).
+    if(nag<0||nag>NAG_STANDARD_MAX)return '';
     return '$'+nag;
   }
   if(typeof nag==='string'){
-    // Already a $N string?
+    // Already a $N string? Extension NAGs (> 139) are kept verbatim so the
+    // import/export round-trip does not lose them.
     if(/^\$\d+$/.test(nag))return nag;
     // Symbolic form → look up
     const converted=symbolToNag(nag);

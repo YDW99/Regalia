@@ -31,8 +31,10 @@ x86 / x86_64 模拟器与老旧 32 位设备无法安装。
 ### 首次启动
 
 - 应用**不需要注册、不需要登录**。
-- 首次启动会从 APK 内解出引擎二进制（约 100 MB），**首次启动需要一点时间**——这一步无法跳过，因为引擎不随应用预置在 APK 里。
-- 解出后会显示前台服务通知（引擎保活）。
+- **引擎二进制就在 APK 里**：`src/main/jniLibs/` 被打包为 `lib/arm64-v8a/libstockfish.so`（约 100 MB）。**安装时**由系统完成提取——`AndroidManifest.xml` 的 `android:extractNativeLibs="true"` 配合 `build.gradle` 的 `useLegacyPackaging true`，使 `.so` 以压缩形式存放在 APK 内、由系统在**安装期**解压到应用私有 native 库目录。
+- 运行期还有一条**兜底路径**：若 native 库目录里找不到可执行文件，`StockfishNative.resolveEngineBinary()` 会**直接从 APK 的 zip 里解出引擎**（第 4 优先级）。所以「引擎在 APK 里」是常态，「运行期再解压」只是备份路径。
+- **首次启动需要一点时间**，主要花在**引擎初始化与 UCI 握手**（拉起进程 → `uci` / `isready` → 等待 `readyok`），而不是解压。
+- 引擎就绪后会显示前台服务通知（引擎保活）。
 
 ### 关于签名证书变更（重要）
 

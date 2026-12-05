@@ -13,7 +13,7 @@
 
 ## Java 层（`src/main/java/com/Regalia/`）
 
-**<!-- fact:java-lines -->17,240<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。
+**<!-- fact:java-lines -->17,898<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。
 
 | 文件 | 行数 | 职责 |
 |---|---|---|

@@ -235,8 +235,31 @@ function _pgnFirstGameSplit(text){
   _out.push(text.slice(_cuts[_cuts.length-1][1]));
   return _out;
 }
-function _parsePGN(pgnText){
+// v1.2.4 round-112 (O-04): the PGN parse is split into two stages.
+//   _parsePGNText  — the pure TEXT stage: game splitting, header stripping,
+//     comment / [%eval] / [%csl] / [%cal] extraction, tokenizing and the RAV
+//     tree. It touches no game state and needs no move generator, so it can
+//     run inside a Web Worker (see _pgnWorkerSource).
+//   _replayPGNText — the REPLAY stage: the SAN moves are applied with
+//     _applySANMove to build the post-move states. Those states are live
+//     game states, so the replay stays on the MAIN thread.
+//   _parsePGN      — the composition of the two. It stays the single
+//     synchronous entry point, so every existing caller keeps working.
+//   The object _parsePGN returns has exactly the same shape as before the
+//   split (moves/startFEN/variations/variant/extractedEvals/
+//   extractedAnnotations/extractedComments); verifier/v13/o04-pgn-worker-
+//   test.js pins that against the pre-O-04 baseline.
+function _parsePGNText(pgnText){
   if(!pgnText||typeof pgnText!=='string')return null;
+  // v1.2.4 round-112 (O-04): _warnings collects the diagnostics this stage
+  //   would print. The stage runs inside a Web Worker, whose console is not
+  //   the page console — the caller replays the collected messages on the
+  //   main thread, so the user still sees the same text.
+  const _warnings=[];
+  // v1.2.4 round-112 (O-04): the multi-game notice is raised by the CALLER
+  //   (showToast/T do not exist inside a worker). The flag carries the fact
+  //   across the worker boundary.
+  let _multiGame=false;
   // Remove BOM (byte order mark)
   try{if(pgnText.charCodeAt(0)===0xFEFF)pgnText=pgnText.substring(1);}catch(e){return null;}
 
@@ -272,7 +295,9 @@ function _parsePGN(pgnText){
     //   user saw a "successful" import of a file whose remaining games had
     //   silently vanished.
     pgnText=gameBlocks[0];
-    try{ if(typeof showToast==='function') showToast(T('pgn_multi_game_notice'),5000); }catch(e){}
+    // v1.2.4 round-112 (O-04): the toast itself moved to the caller (the
+    //   text stage may run in a worker, where showToast/T do not exist).
+    _multiGame=true;
   }
   // v1.2.4 round-103 (T-08): strip the escape lines AFTER the first game has been
   //   selected. The strip used to run first and was then thrown away by
@@ -695,7 +720,10 @@ function _parsePGN(pgnText){
   // This is the PGN spec's tolerant behavior: an unclosed comment consumes
   // the rest of the movetext. We log a warning so the user knows.
   if(moveText.includes('{')){
-    console.warn('_parsePGN: unclosed brace comment detected — truncating movetext from first unclosed {');
+    // v1.2.4 round-112 (O-04): collected, not printed — see _warnings above.
+    //   The caller replays it on the main thread (console.warn of the very
+    //   same message), so the user-visible output is unchanged.
+    _warnings.push('_parsePGN: unclosed brace comment detected — truncating movetext from first unclosed {');
     const _idx=moveText.indexOf('{');
     moveText=moveText.substring(0,_idx);
   }
@@ -878,6 +906,28 @@ function _parsePGN(pgnText){
 
   if(mainTokens.length===0)return null;
 
+  // v1.2.4 round-112 (O-04): the TEXT stage ends here. Everything above is
+  //   pure string processing — it touches no game state and needs no move
+  //   generator — so it can run inside a Web Worker. The SAN replay below
+  //   produces the post-move states that importPGN stores, so it stays on
+  //   the main thread.
+  return{startFEN,variant:pgnVariant,mainTokens,variations,
+         extractedEvals:_extractedEvals,
+         extractedAnnotations:_extractedAnnotations,
+         extractedComments:_extractedComments,
+         multiGame:_multiGame,warnings:_warnings};
+}
+
+// v1.2.4 round-112 (O-04): Phase 4 — replay the main-line SAN moves and
+//   build the post-move states. Split out of _parsePGN so the text stage
+//   above can run in a worker while the replay stays on the main thread
+//   (the states it produces are live game states).
+//   The returned object has exactly the same shape as the pre-O-04
+//   _parsePGN result.
+function _replayPGNText(_text){
+  const startFEN=_text.startFEN;
+  const mainTokens=_text.mainTokens;
+  const variations=_text.variations;
   // ---- Phase 4: Replay main-line moves using _applySANMove ----
   let state=startFEN?fenToState(startFEN):initState();
   if(!state)return null;
@@ -949,10 +999,22 @@ function _parsePGN(pgnText){
   // v1.0.4 Round-5 Rev48: also return the extracted visual annotations and
   // free-text comments so importPGN can populate the visual annotations cache
   // and mr.comment field — preserving all {} comment information.
-  return{moves,startFEN,variations,variant:pgnVariant,
-         extractedEvals:_extractedEvals,
-         extractedAnnotations:_extractedAnnotations,
-         extractedComments:_extractedComments};
+  return{moves,startFEN,variations,variant:_text.variant,
+         extractedEvals:_text.extractedEvals,
+         extractedAnnotations:_text.extractedAnnotations,
+         extractedComments:_text.extractedComments};
+}
+
+// v1.2.4 round-112 (O-04): the synchronous entry point — text stage + replay.
+//   The multi-game notice and the collected diagnostics are raised HERE, on
+//   the main thread, in the same order as before the split: the notice
+//   first, then the warnings.
+function _parsePGN(pgnText){
+  const _text=_parsePGNText(pgnText);
+  if(!_text)return null;
+  _pgnNotifyMultiGame(_text.multiGame);
+  _pgnLogParseWarnings(_text.warnings);
+  return _replayPGNText(_text);
 }
 
 // Apply a single SAN move to a game state, returning the new state + notation + move
@@ -1335,7 +1397,12 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){if(typeof setLastEngineVariation==='function')setLastEngineVariation(v);}]
 ];
 
-function importPGN(pgnText){
+// v1.2.4 round-112 (O-04): `preText` is an optional, already-computed text
+//   stage result (the Web Worker's output). When it is present AND provably
+//   belongs to pgnText, the parse reuses it instead of re-running the text
+//   stage; the SAN replay and everything below are unchanged. When it is
+//   absent (or does not match), the import behaves exactly as before.
+function importPGN(pgnText,preText){
   if(!pgnText||typeof pgnText!=='string')return;
   // round-99 (CodeRabbit C5 / Sonar S2392): the rollback snapshot MUST be
   //   declared OUTSIDE the try block. A block-scoped `const` inside `try{}`
@@ -1356,7 +1423,7 @@ function importPGN(pgnText){
   _preImportEvalCache=null;
   let _identityTouched=false;
   // v1.2.4 round-104 (T-05): whether THIS import already cleared the eval cache.
-  //   _identityTouched is raised BEFORE _parsePGN(), but the cache is only
+  //   _identityTouched is raised BEFORE the parse, but the cache is only
   //   snapshotted+cleared afterwards — so a parse that throws (e.g. a nested
   //   variation whose recursive flattening blows the stack) leaves
   //   _preImportEvalCache null while _identityTouched is already true. The local
@@ -1368,7 +1435,14 @@ function importPGN(pgnText){
   const trimmed=pgnText.trim();
   // Robust FEN detection: FEN has exactly 8 ranks separated by '/',
   // no PGN header tags, no move numbers, and no parenthesized variations
-  const firstLine=trimmed.split('\n')[0].trim();
+  // v1.2.4 round-112 (O-04): the first line is taken with indexOf/slice
+  //   instead of split('\n')[0]. split() allocates an array holding EVERY
+  //   line of the file — for a 9 MB PGN that was ~10 ms of main-thread
+  //   work before the import even started, i.e. exactly the kind of block
+  //   O-04 removes. The result is identical: both expressions yield the
+  //   text up to the first '\n' (or the whole string when there is none).
+  const _firstNl=trimmed.indexOf('\n');
+  const firstLine=(_firstNl<0?trimmed:trimmed.slice(0,_firstNl)).trim();
   const looksLikeFEN=firstLine.includes('/')&&firstLine.split('/').length===8&&!firstLine.includes('[')&&!firstLine.includes('(')&&!firstLine.match(/\d+\./);
   if(looksLikeFEN){
     showToast(T('pgn_fen_rejected'),3750);
@@ -1413,7 +1487,7 @@ function importPGN(pgnText){
     if(gameVariant !== undefined)gameVariant='chess960';
     _identityTouched=true;
   }
-  const result=_parsePGN(pgnText);
+  const result=_importPGNParse(pgnText,preText);
   if(!result||!result.moves||!result.moves.length){
     if(_preIs960)_restorePreParseVariant();
     showToast(T('pgn_invalid'),3000);return;
@@ -2322,6 +2396,206 @@ function importPGN(pgnText){
   }
 }
 
+// ---------------------------------------------------------------------------
+// v1.2.4 round-112 (O-04): the Web Worker that parses large PGNs.
+// ---------------------------------------------------------------------------
+// The worker source is built from the LIVE source text of the two pure
+// functions that make up the parse's text stage (_pgnFirstGameSplit +
+// _parsePGNText). Function.prototype.toString() is specified to return the
+// function's source text, so the worker runs BYTE-IDENTICAL code to the main
+// thread — there is no second copy of the parser that could drift.
+// The SAN replay stays on the main thread: it produces the post-move states
+// that importPGN stores, and those are live game states.
+//
+// Why a Blob URL and not a separate worker file:
+//   chess.html is loaded from file:///android_asset/chess.html, where
+//   `new Worker('file://...')` is refused by the WebView (a file:// document
+//   has an opaque origin and may not load a file:// script), and
+//   build-chess.py's module list is fixed — no new asset may be added.
+//   A blob: URL is minted by the page itself, so it inherits the page's
+//   origin and needs no extra asset.
+//   The pattern is already in production in this app: stats.html runs its
+//   heatmap worker from a blob: URL under file:///android_asset/stats.html.
+//   stats.html keeps an explicit `worker-src blob:` CSP directive; chess.html
+//   has no worker-src, so the CSP fallback chain applies
+//   (worker-src -> child-src -> script-src -> default-src) and chess.html's
+//   script-src already allows blob:.
+//   If the worker cannot be created (old WebView, blocked blob:, no Worker)
+//   the import falls back to the synchronous parser — identical behaviour to
+//   the pre-O-04 path, only slower.
+const _PGN_WORKER_MIN_BYTES=65536;   // below this the synchronous fast path wins
+const _PGN_WORKER_TIMEOUT_MS=30000;  // the historical workerParsePGN budget
+let _pgnWorker=null;
+let _pgnWorkerUrl=null;
+let _pgnWorkerReqId=0;
+let _pgnWorkerSupported=(typeof Worker!=='undefined')&&(typeof Blob!=='undefined')&&
+                        (typeof URL!=='undefined')&&(typeof URL.createObjectURL==='function');
+// v1.2.4 round-112 (O-04): the import generation. Every importPGNAsync call
+//   claims a generation; an async import that resolves after a newer import
+//   has started is STALE and is DISCARDED instead of being applied over the
+//   newer game. This is the same "discard the outdated result" contract the
+//   PGN-cache importer uses at its call site (ui.js _pgnCacheImportEpoch) —
+//   but it now covers the parse itself, which is the part that became
+//   asynchronous.
+let _pgnImportGeneration=0;
+
+// v1.2.4 round-112 (O-04): the worker source. The two functions below are the
+//   LIVE source of the main-thread parser; they are self-contained (the text
+//   stage calls nothing but _pgnFirstGameSplit and the standard built-ins),
+//   which is what lets them run in a worker with no other bundle code.
+function _pgnWorkerSource(){
+  return [
+    "'use strict';",
+    _pgnFirstGameSplit.toString(),
+    _parsePGNText.toString(),
+    "self.onmessage=function(e){",
+    "  var d=(e&&e.data)||{};",
+    "  try{",
+    "    var r=_parsePGNText(d.text);",
+    "    self.postMessage({ok:true,id:d.id,len:d.len,head:d.head,result:r});",
+    "  }catch(err){",
+    "    self.postMessage({ok:false,id:d.id,len:d.len,head:d.head,error:String((err&&err.message)||err)});",
+    "  }",
+    "};"
+  ].join('\n');
+}
+
+// v1.2.4 round-112 (O-04): the (lazily created, reused) PGN worker.
+function _getPgnWorker(){
+  if(!_pgnWorkerSupported)return null;
+  if(_pgnWorker)return _pgnWorker;
+  try{
+    const _blob=new Blob([_pgnWorkerSource()],{type:'application/javascript'});
+    const _url=URL.createObjectURL(_blob);
+    const _w=new Worker(_url);
+    _pgnWorker=_w;
+    _pgnWorkerUrl=_url;
+    return _w;
+  }catch(e){
+    // A failed worker is not fatal: the import falls back to the synchronous
+    // parser (same behaviour as before O-04, only slower).
+    console.warn('[Tablebase] PGN worker unavailable — falling back to the synchronous parser:',e?.message?e.message:e);
+    _pgnWorkerSupported=false;
+    return null;
+  }
+}
+
+// v1.2.4 round-112 (O-04): stop the worker and release its blob URL.
+function _pgnTerminateWorker(){
+  const _w=_pgnWorker;
+  _pgnWorker=null;
+  if(_w){try{_w.terminate();}catch(e){}}
+  if(_pgnWorkerUrl){
+    try{URL.revokeObjectURL(_pgnWorkerUrl);}catch(e){}
+    _pgnWorkerUrl=null;
+  }
+}
+
+// v1.2.4 round-112 (O-04): run the text stage in the worker.
+//   Resolves with {ok:true,result,len,head} on success, or null when the
+//   worker is unavailable / failed / timed out — the caller then uses the
+//   synchronous parser, so a worker problem can never break an import.
+function _pgnParseInWorker(pgnText){
+  return new Promise(function(resolve){
+    const _w=_getPgnWorker();
+    if(!_w){resolve(null);return;}
+    const _id=++_pgnWorkerReqId;
+    let _done=false,_timer=null,_onMessage=null,_onError=null;
+    const _cleanup=function(){
+      if(_timer!==null){try{clearTimeout(_timer);}catch(e){} _timer=null;}
+      if(_onMessage){try{_w.removeEventListener('message',_onMessage);}catch(e){} _onMessage=null;}
+      if(_onError){try{_w.removeEventListener('error',_onError);}catch(e){} _onError=null;}
+    };
+    const _finish=function(_value){
+      if(_done)return;
+      _done=true;
+      _cleanup();
+      resolve(_value);
+    };
+    _timer=setTimeout(function(){
+      console.warn('[Tablebase] PGN worker timed out — falling back to the synchronous parser');
+      _finish(null);
+    },_PGN_WORKER_TIMEOUT_MS);
+    _onMessage=function(e){
+      const _d=(e&&e.data)||{};
+      if(_d.id!==_id)return;                 // a stale reply from an older request
+      if(!_d.ok){
+        console.warn('[Tablebase] PGN worker reported a parse error — falling back to the synchronous parser:',_d.error);
+        _finish(null);
+        return;
+      }
+      _finish({ok:true,result:_d.result,len:_d.len,head:_d.head});
+    };
+    _onError=function(e){
+      console.warn('[Tablebase] PGN worker failed — falling back to the synchronous parser:',(e&&e.message)||e);
+      _finish(null);
+    };
+    _w.addEventListener('message',_onMessage);
+    _w.addEventListener('error',_onError);
+    try{
+      _w.postMessage({id:_id,text:pgnText,len:pgnText.length,head:pgnText.slice(0,256)});
+    }catch(e){
+      console.warn('[Tablebase] PGN worker postMessage failed — falling back to the synchronous parser:',e?.message?e.message:e);
+      _finish(null);
+    }
+  });
+}
+
+// v1.2.4 round-112 (O-04): the multi-game notice, raised on the MAIN thread
+//   (the text stage may run in a worker, where showToast/T do not exist).
+function _pgnNotifyMultiGame(multiGame){
+  if(!multiGame)return;
+  try{ if(typeof showToast==='function') showToast(T('pgn_multi_game_notice'),5000); }catch(e){}
+}
+
+// v1.2.4 round-112 (O-04): replay the diagnostics the text stage collected
+//   (it runs in a worker, whose console is not the page console).
+function _pgnLogParseWarnings(warnings){
+  if(!warnings||!warnings.length)return;
+  for(const _w of warnings){
+    try{console.warn(_w);}catch(e){}
+  }
+}
+
+// v1.2.4 round-112 (O-04): pick the parse source. `preText` is a
+//   worker-produced text-stage result; it is used ONLY when it provably
+//   belongs to this pgnText (same length AND same first 256 characters),
+//   otherwise the synchronous parse runs. A stale or mismatched result can
+//   therefore never be applied to the wrong game.
+function _importPGNParse(pgnText,preText){
+  if(preText&&preText.result&&preText.len===pgnText.length&&preText.head===pgnText.slice(0,256)){
+    const _t=preText.result;
+    _pgnNotifyMultiGame(_t.multiGame);
+    _pgnLogParseWarnings(_t.warnings);
+    return _replayPGNText(_t);
+  }
+  return _parsePGN(pgnText);
+}
+
+// v1.2.4 round-112 (O-04): the synchronous import wrapper. `preText` is the
+//   worker-produced text-stage result (null → parse it here).
+function _importPGNSync(pgnText,preText){
+  try{
+    return (importPGN(pgnText,preText)===true);
+  }catch(e){
+    console.error('importPGNAsync: sync import failed',e);
+    try{showToast(T('pgn_invalid'),3000);}catch(_e){}
+    return false;
+  }
+}
+
+// v1.2.4 round-112 (O-04): cancel an in-flight PGN import.
+//   Bumping the generation makes every pending import stale, so its result is
+//   discarded instead of being applied; the worker is terminated so the parse
+//   stops burning CPU. The user's game is left exactly as it was.
+//   Returns true — the cancellation was applied (every pending import is now
+//   stale). Calling it with no import in flight is a harmless no-op.
+function cancelPGNImport(){
+  _pgnImportGeneration++;
+  _pgnTerminateWorker();
+  return true;
+}
+
 // v1.0.8 PHASE 34: Async PGN import with worker offloading + loading indicator.
 //   v1.0.8 PHASE 35: now resolves with a boolean success flag so callers can
 //     distinguish success from failure (importPGN returns void but shows its
@@ -2329,39 +2603,39 @@ function importPGN(pgnText){
 //     a misleading success toast).
 //   Returns Promise<boolean>: true = import succeeded, false = import failed
 //   (invalid PGN). The caller should check the flag before showing success UI.
+//   v1.2.4 round-112 (O-04): the text stage of a LARGE PGN is parsed in a Web
+//     Worker, so the UI thread stays responsive. Small PGNs keep the
+//     synchronous fast path (a worker round-trip costs more than parsing a
+//     few hundred bytes). Both paths produce the same result — the worker
+//     runs the very same source text.
 function importPGNAsync(pgnText){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);
-  // v1.2.3 round-56 (E1): worker-pool.js removed — the typeof workerParsePGN
-  //   guard is gone with it. The toast + 50ms paint-yield + synchronous import
-  //   below was ALREADY the effective path since v1.0.8 PHASE 49 (the worker
-  //   round-trip's result was discarded in both branches), so removing the
-  //   module changes nothing for users.
+  // v1.2.4 round-112 (O-04): claim this import's generation. An import that
+  //   resolves after a newer one started is stale and is discarded.
+  const _gen=++_pgnImportGeneration;
   // Show loading indicator
   try{showToast(T('importing_pgn'),4500);}catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
-  // v1.0.8 PHASE 49: removed the dead workerParsePGN round-trip. The old code
-  //   called workerParsePGN(pgnText,30000) but discarded its result in BOTH
-  //   .then and .catch — both branches ran the SAME synchronous importPGN(pgnText)
-  //   afterward. The worker therefore burned CPU + memory tokenizing the PGN
-  //   only for the result to be thrown away, then the main thread re-parsed
-  //   it synchronously. Net effect: slower + more memory, zero offloading.
-  //   The 50ms setTimeout yield (so the toast paints before the heavy parse)
-  //   is the only meaningful part and is retained.
-  return new Promise(function(resolve){
-    setTimeout(function(){
-      let _importResult=false;
-      try{
-        _importResult=(importPGN(pgnText)===true);
-      }catch(e){
-        console.error('importPGNAsync: sync import failed',e);
-        try{showToast(T('pgn_invalid'),3000);}catch(_e){}
-        resolve(false);
-        return;
-      }
-      // v1.2.4 round-94 (P1-39): gameState!==_beforeState was a side-effect
-      //   of the PRE-import state swap, so a half-failed import still
-      //   resolved(true) and the caller showed "imported" on a broken game.
-      resolve(_importResult);
-    },50); // 50ms yield for UI paint
+  // v1.2.4 round-112 (O-04): small PGN → the synchronous fast path. The
+  //   50ms setTimeout yield (so the toast paints before the heavy parse) is
+  //   retained.
+  if(pgnText.length<=_PGN_WORKER_MIN_BYTES){
+    return new Promise(function(resolve){
+      setTimeout(function(){
+        if(_gen!==_pgnImportGeneration){resolve(false);return;}   // superseded
+        resolve(_importPGNSync(pgnText,null));
+      },50); // 50ms yield for UI paint
+    });
+  }
+  // v1.2.4 round-112 (O-04): large PGN → the text stage runs in the worker.
+  //   If the worker is unavailable or fails, the synchronous parser takes
+  //   over, so the import outcome is the same either way.
+  return _pgnParseInWorker(pgnText).then(function(_pre){
+    if(_gen!==_pgnImportGeneration)return false;                  // superseded
+    if(_pre&&_pre.ok)return _importPGNSync(pgnText,_pre);
+    return _importPGNSync(pgnText,null);
+  },function(){
+    if(_gen!==_pgnImportGeneration)return false;
+    return _importPGNSync(pgnText,null);
   });
 }
 
@@ -2802,4 +3076,4 @@ _updateBoardLightweight();
 //     cause a ReferenceError; in bundled mode build-chess.py strips the
 //     `export {}` line so there was no production impact, but the list
 //     was incomplete/misleading.
-export {isTbOffline,countPieces,pieceCountLE7,probeTablebase,bestMoveFromTablebase,_triggerTbQuery,autoSelectTablebaseMove,importFEN,importPGN,importPGNFile,onPGNFileRead,_applyImportedFEN,copyFEN,copyReviewFEN,fenToState};
+export {isTbOffline,countPieces,pieceCountLE7,probeTablebase,bestMoveFromTablebase,_triggerTbQuery,autoSelectTablebaseMove,importFEN,importPGN,importPGNAsync,cancelPGNImport,importPGNFile,onPGNFileRead,_applyImportedFEN,copyFEN,copyReviewFEN,fenToState};

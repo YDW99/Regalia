@@ -253,10 +253,14 @@ public class PgnCacheManager {
             //   REFUSED, because a wrong tag set on a game is worse than a
             //   refused save. An OVERWRITE of an existing game keeps its
             //   tags — they belong to that game.
-            File tagsFile = new File(getCacheDir(), safe + ".tags.json");
-            // v1.2.4 round-93 (Sonar #15): merge the nested ifs. Short-circuit
-            //   && keeps delete() gated on exactly the same two conditions.
-            if (!file.exists() && tagsFile.exists() && !tagsFile.delete()) {
+            // v1.2.4 round-112 (F-03): the orphan-sidecar rule now lives in
+            //   ONE place — clearOrphanTagsIfPresent() — which
+            //   renameWithStatus() uses as well, so the two paths can never
+            //   drift apart again. Semantics unchanged: a name whose .pgn is
+            //   absent but whose .tags.json survived gets the orphan tags
+            //   removed FIRST, and the save is REFUSED when they cannot be
+            //   removed (wrong tags on a game are worse than a refused save).
+            if (!clearOrphanTagsIfPresent(safe)) {
                 Log.w(TAG, "save refused: orphan tags for a reused name could not be removed: " + safe); // mobsf-ignore: android_logging
                 return false;
             } // mobsf-ignore: android_logging
@@ -476,6 +480,15 @@ public class PgnCacheManager {
      *   旧布尔返回把 PARTIAL 与 FAILED 折叠为同一个 false，JS 只能报
      *   “重命名失败”——而此时新名字其实已经在磁盘上。结构化状态让
      *   UI 能准确告知“已改名但标签丢失”并刷新列表。
+     *
+     * v1.2.4 round-112 (F-03): 两条 sidecar 不变量在改名「之前」落地 ——
+     *   1) 源无标签 + 目标存在孤儿 <newSafe>.tags.json → 先删孤儿；
+     *      删不掉则在改名发生前返回 FAILED（旧名原样保留，可重试）。
+     *      否则孤儿标签会被永久绑定到新名字上（evictIfNeeded 只回收
+     *      「同名 .pgn 不存在」的孤儿，此时 .pgn 已经存在）。
+     *   2) 源有标签时，目标标签必须被源标签完整替换（孤儿先删，再迁移）。
+     *   另：外层 catch 不再谎报 FAILED —— 若异常发生时改名已提交
+     *      （newFile 存在且 oldFile 已消失），返回 PARTIAL。
      */
     public String renameWithStatus(String oldName, String newName) {
         if (oldName == null || newName == null) return STATUS_FAILED;
@@ -483,11 +496,30 @@ public class PgnCacheManager {
         String newSafe = sanitizeName(newName);
         if (oldSafe == null || newSafe == null) return STATUS_FAILED;
         if (oldSafe.equals(newSafe)) return STATUS_OK; // 空操作
+        // v1.2.4 round-112 (F-03): declared OUTSIDE the try block so the
+        //   catch block below can tell whether the rename already happened
+        //   (the file is on disk under the NEW name) or not.
+        File oldFile = new File(getCacheDir(), oldSafe + ".pgn");
+        File newFile = new File(getCacheDir(), newSafe + ".pgn");
         try {
-            File oldFile = new File(getCacheDir(), oldSafe + ".pgn");
-            File newFile = new File(getCacheDir(), newSafe + ".pgn");
             if (!oldFile.exists()) return STATUS_FAILED;
             if (newFile.exists()) return STATUS_FAILED; // 拒绝覆盖
+            // v1.2.4 round-112 (F-03): the SHARED sidecar invariant — a
+            //   <name>.tags.json must never outlive its <name>.pgn. The new
+            //   name has no .pgn (checked above), so a <newSafe>.tags.json
+            //   found here is an ORPHAN: left in place it would be bound to
+            //   the renamed game and show the WRONG tag set (evictIfNeeded
+            //   only reclaims an orphan while the .pgn is still missing).
+            //   The orphan is removed BEFORE the rename commits; if it cannot
+            //   be removed the rename is REFUSED while the old name is still
+            //   intact — a refused rename is recoverable, a rename that binds
+            //   the wrong tags is not. This is the SAME rule save() applies
+            //   to a reused name (clearOrphanTagsIfPresent), so the two
+            //   paths cannot drift apart again.
+            if (!clearOrphanTagsIfPresent(newSafe)) {
+                Log.w(TAG, "rename refused: orphan tags for the target name could not be removed: " + newSafe); // mobsf-ignore: android_logging
+                return STATUS_FAILED;
+            }
             if (!oldFile.renameTo(newFile)) {
                 Log.w(TAG, "rename: renameTo failed " + oldSafe + " -> " + newSafe);
                 return STATUS_FAILED;
@@ -512,8 +544,47 @@ public class PgnCacheManager {
             return STATUS_OK;
         } catch (Throwable e) {
             Log.w(TAG, "rename failed: " + oldSafe + " -> " + newSafe, e);
+            // v1.2.4 round-112 (F-03): the rename may ALREADY have committed
+            //   before the exception (the tags migration is the only step
+            //   after it that can throw). Reporting FAILED then would be a
+            //   lie: the game IS on disk under the NEW name. PARTIAL is the
+            //   honest status — renamed, tags uncertain — and it is the same
+            //   status the tags-lost path reports.
+            if (newFile.exists() && !oldFile.exists()) {
+                return STATUS_PARTIAL;
+            }
             return STATUS_FAILED;
         } // mobsf-ignore: android_logging
+    }
+
+    /**
+     * v1.2.4 round-112 (F-03): the SHARED sidecar invariant — a
+     *   &lt;name&gt;.tags.json belongs to &lt;name&gt;.pgn and to nothing else.
+     *   When the .pgn is absent but the .tags.json is still there, the
+     *   tags file is an ORPHAN and must be removed before the name can be
+     *   (re)used; if it cannot be removed the caller must REFUSE the
+     *   operation instead of binding the orphan's tags to another game.
+     *
+     *   Both callers share this one implementation so the rule cannot drift
+     *   apart again:
+     *     - save(): a name whose .pgn was deleted out of band (or whose
+     *       rename left the sidecar behind) is reused — the orphan tags are
+     *       removed first, and the save is REFUSED if they cannot be.
+     *     - renameWithStatus(): the TARGET name has no .pgn (the overwrite
+     *       is refused earlier), so a &lt;newSafe&gt;.tags.json found there is
+     *       an orphan as well — removed BEFORE the rename commits.
+     *
+     * @param safeName sanitized cache name (without extensions)
+     * @return true when no orphan sidecar blocks the name (nothing to do,
+     *         or the orphan was removed); false when the orphan could NOT
+     *         be removed and the caller must refuse the operation.
+     */
+    private boolean clearOrphanTagsIfPresent(String safeName) {
+        File tagsFile = new File(getCacheDir(), safeName + ".tags.json");
+        if (!tagsFile.exists()) return true;              // 没有标签文件 —— 无孤儿
+        File pgnFile = new File(getCacheDir(), safeName + ".pgn");
+        if (pgnFile.exists()) return true;                // 标签属于一个活着的条目 —— 不是孤儿
+        return tagsFile.delete();
     }
 
     /**

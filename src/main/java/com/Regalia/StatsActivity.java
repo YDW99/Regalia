@@ -74,6 +74,15 @@ public class StatsActivity extends Activity {
     //   at three call sites (S1192). In-place constant — no new file.
     private static final String JS_EXPORT_FAILED_RECEIPT =
             "if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')";
+    // v1.2.4 round-112 (O-08): the size cap for loadAssetAsBase64(). The
+    //   bridge read an asset of ANY size into a ByteArrayOutputStream and
+    //   then base64-encoded it (1.33x the size) — a single large asset could
+    //   pin tens of MB in the JS bridge thread and take the app down with an
+    //   OOM. The only assets served this way are the two license logos
+    //   (AGPLv3_Logo.svg ~26 KB, GPLv3_Logo.svg ~30 KB), so 1 MiB is a
+    //   conservative cap: it is ~30x the largest real asset and bounds the
+    //   base64 payload to ~1.4 MB.
+    private static final int MAX_ASSET_BASE64_BYTES = 1024 * 1024; // 1 MiB
     private WebView webView;
     // v1.2.1 round-10 (review-E P2): volatile — written in onCreate (main thread)
     //   and read from @JavascriptInterface getStatsPayload() (JS binder thread).
@@ -640,11 +649,23 @@ public class StatsActivity extends Activity {
                 }
                 // v1.0.5 Rev61: try-with-resources guarantees InputStream is closed
                 // even if baos.write throws (e.g. OOM on a huge asset).
+                // v1.2.4 round-112 (O-08): the read is now BOUNDED. The cap
+                //   is checked BEFORE each chunk is appended (the same
+                //   "check before append" pattern the PGN/tags readers use),
+                //   so an oversized asset is refused instead of being
+                //   materialised in full. The segment-wise path-traversal
+                //   guard above is unchanged.
                 try (java.io.InputStream is = getAssets().open(assetPath)) {
                     java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
                     byte[] buffer = new byte[4096];
                     int len;
+                    int total = 0;
                     while ((len = is.read(buffer)) != -1) {
+                        if (total + len > MAX_ASSET_BASE64_BYTES) {
+                            Log.w(TAG, "loadAssetAsBase64 refused: asset exceeds the size cap: " + assetPath); // mobsf-ignore: android_logging
+                            return null;
+                        }
+                        total += len;
                         baos.write(buffer, 0, len);
                     }
                     return android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP);

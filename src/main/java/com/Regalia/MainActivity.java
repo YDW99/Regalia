@@ -1780,7 +1780,22 @@ public class MainActivity extends Activity {
             //   drops the record without a cancel receipt, because the
             //   onFilePickerError below is already the JS-facing report.
             //   stockfishEngine is non-null here (checked above).
-            try { stockfishEngine.releasePendingExport(requestCode); } catch (Exception ignored) {}
+            // v1.2.4 round-112 (WORK-01): this cleanup is BEST-EFFORT. The
+            //   pending-export record lives in the engine bridge; a failure
+            //   here must NOT abort the handler, because the JS error
+            //   receipt below is what closes the picker UI — swallowing it
+            //   would leave the user staring at a dialog that never
+            //   resolves. The exception is therefore caught and the flow
+            //   continues.
+            //   The log line is STATIC on purpose: no PGN text, no URI, no
+            //   export content and no exception detail (an exception
+            //   message is not content-free by construction) may reach
+            //   logcat from this path.
+            try {
+                stockfishEngine.releasePendingExport(requestCode);
+            } catch (Exception ignored) {
+                Log.w(TAG, "releasePendingExport: best-effort pending-export cleanup failed; continuing");
+            }
             if (webView != null) {
                 try {
                     webView.evaluateJavascript("try{if(typeof onFilePickerError==='function')onFilePickerError('no_data');}catch(e){}", null);

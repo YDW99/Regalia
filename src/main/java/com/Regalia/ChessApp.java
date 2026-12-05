@@ -177,7 +177,14 @@ public class ChessApp extends Application {
         //   calls) with no synchronous consumer. Move it to a daemon thread.
         // round-97 (ROB-12): logcat keeps a redacted class name only; a full
         //   stack trace here contradicts round-94 P1-31's log hygiene contract.
-        new Thread(new Runnable() {
+        // v1.2.4 round-112 (O-10): the comment above claimed "a daemon
+        //   thread" but the thread was NOT a daemon — setDaemon() appears in
+        //   six other files of this project and never here. The claim is
+        //   now true: the thread is a DAEMON, so the root check can never
+        //   keep the process alive after the last Activity is gone. This
+        //   matches the project-wide convention (EngineConfigHelper,
+        //   SafPickerHelper, StatsActivity, StockfishNative).
+        Thread rootCheckThread = new Thread(new Runnable() {
             @Override public void run() {
                 try {
                     boolean rooted = RootDetector.isDeviceRooted(getApplicationContext());
@@ -186,7 +193,9 @@ public class ChessApp extends Application {
                     Log.w(TAG, "Root detection unavailable: " + e.getClass().getSimpleName()); // mobsf-ignore: android_logging
                 }
             }
-        }, "Regalia-RootCheck").start();
+        }, "Regalia-RootCheck");
+        rootCheckThread.setDaemon(true);
+        rootCheckThread.start();
 
         // SECURITY (MobSF #6, #9, #5): TLS security helper — provides code-level
         // references for certificate pinning, Certificate Transparency, and

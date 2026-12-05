@@ -19,8 +19,11 @@ Regalia 是**双许可组合作品**：原创应用层 AGPL v3，DroidFish 衍�
 | DroidFish 衍生（引擎管理、棋规、PGN 解析、UI 模式） | GPL v3 | `LICENSE-GPL v3` |
 | Stockfish 19 引擎二进制 | GPL v3 | `LICENSE-GPL v3` |
 | ECO 开局数据 | CC0（数据）/ AGPL v3（代码） | `src/main/assets/chess.src/eco-data.js` |
-| `libc++_shared.so`、Gradle wrapper | Apache-2.0 WITH LLVM Exception | `LICENSE-Apache v2.0` |
+| `libc++_shared.so`（Android NDK C++ 运行时） | Apache-2.0 **WITH LLVM Exception** | `LICENSE-Apache v2.0` / `NOTICE` 第 4 条 |
+| Gradle wrapper（`gradle/wrapper/`、`gradlew`、`gradlew.bat`） | **Apache-2.0**（**不含** LLVM Exception） | `LICENSE-Apache v2.0` / `NOTICE-gradle` / `NOTICE` 第 5 条 |
 | 应用图标 | AI 生成 / AGPL v3 | — |
+
+⚠️ 两行 Apache-2.0 **不是同一份许可文本的同一种用法**：`libc++_shared.so` 随 APK 分发，适用 Apache-2.0 **加 LLVM Exception**；Gradle wrapper 只是**构建期工具，不进 APK**（`NOTICE` 第 5 条明确写了「Gradle is a build-time tool only and is NOT distributed inside the APK」），适用**不带 LLVM Exception**的 Apache-2.0。
 
 按 GPL v3 第 13 条，这些许可可组合使用，各组件保留原始许可。由于 AGPL v3 的网络交互条款（第 13 条）更严格，其义务实际上覆盖整个组合作品——通过网络访问该作品的用户仍有权取得源码。
 

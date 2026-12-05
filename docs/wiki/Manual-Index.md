@@ -17,7 +17,7 @@
 |---|---|---|
 | `Manual/Regalia-v1.2.4-manual-zh.html` | 中文 | v1.2.4（当前） |
 | `Manual/Regalia-v1.2.4-manual-en.html` | English | v1.2.4（当前） |
-| `Manual/Regalia-v1.2.4-manual-{zh,en}.html` | — | 旧版本 v1.2.3 亦保留在仓库 |
+| `Manual/Regalia-v1.2.3-manual-{zh,en}.html` | — | 旧版本 v1.2.3 亦保留在仓库 |
 
 每份约 1.2–1.3 MB，**完全自包含**（含样式与图示），可离线打开。
 
