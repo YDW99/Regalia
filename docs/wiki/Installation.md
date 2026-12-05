@@ -1,0 +1,74 @@
+# 安装与首次启动
+
+> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **事实来源**：仓库 `README.md` 的 Download / Requirements 章节、`Manual/Regalia-v1.2.4-manual-zh.html`
+> **最后核对**：2026-12-05 · 核对方式：`grep -n -A20 "## Download" README.md`
+
+<!-- AI-GEN: AI assisted. This document was AI-assisted and has been
+     reviewed for AGPL v3 compliance. -->
+
+## 一句话结论
+
+从 [GitHub Releases](https://github.com/YDW99/Regalia/releases) 下载 APK → 允许"安装未知来源应用" → 安装。仅支持 arm64 设备，Android 6.0 以上。
+
+## 系统要求
+
+| 项 | 要求 |
+|---|---|
+| 系统版本 | Android 6.0（API 23）及以上 |
+| 架构 | **仅 arm64-v8a**（`abiFilters 'arm64-v8a'`） |
+| 存储 | 约 200 MB |
+
+x86 / x86_64 模拟器与老旧 32 位设备无法安装。
+
+## 下载与安装
+
+1. 打开 <https://github.com/YDW99/Regalia/releases>
+2. 下载 `Regalia-<版本>-release.apk`
+3. 在系统设置里允许来自该来源的应用安装（"未知来源"权限）
+4. 安装
+
+### 首次启动
+
+- 应用**不需要注册、不需要登录**。
+- 首次启动会从 APK 内解出引擎二进制（约 100 MB），**首次启动需要一点时间**——这一步无法跳过，因为引擎不随应用预置在 APK 里。
+- 解出后会显示前台服务通知（引擎保活）。
+
+### 关于签名证书变更（重要）
+
+v1.2.3 round-21 起，发布签名密钥已更换，**证书指纹与早期版本不同**。Android 不允许跨签名证书原地升级。
+
+- **正常升级**：直接安装新版本即可，无需任何操作。
+- **只有当安装器明确报"签名不匹配"**：才需要先卸载旧版再装新版。
+
+⚠️ **卸载会删除应用的全部本地数据**——存档、PGN 缓存、设置。**卸载前请先导出**（PGN / 设置文件）。日常升级**不需要**卸载。
+
+### 已知兼容性
+
+小米 HyperOS 3 的兼容性已做静态核验（SDK / arm64-v8a ABI / 16 KB 页对齐原生库 / 非 debuggable release）。APK 采用 v1+v2+v3 签名。
+
+## 功能一览
+
+| 分类 | 能力 |
+|---|---|
+| 对局 | 与 Stockfish 19 对弈，8 个难度等级（800–2800+ ELO）+ Skill Level 模式；Ponder 预判（对手思考时同时思考） |
+| 变体 | **Chess960 /  Fischer 随机棋**：960 种起始位置、正确的王车易位规则、SP-ID 选择器、Shredder-FEN |
+| 计时 | 5 种模式：Sudden Death / Fischer Increment / Bronstein Delay / US Delay；低时间警告；按 FIDE 6.9 处理读秒 |
+| 分析 | 复盘模式、评估趋势图、逐手评估、走法分类（精彩/好/ blunder）、MultiPV 1–8 线 |
+| 残局 | Syzygy 残局库查询（7 子及以下，需网络） |
+| 数据 | 标准化 PGN 导入导出（1994 PGN 规范、七标签阵容、NAG、`[%csl]`/`[%cal]`）、PGN 缓存管理 |
+| 开局 | ECO 开局分类（500+），可搜索、按类别筛选、推荐书着 |
+| 界面 | 中英双语（跟随系统）、浅色/深色主题、横竖屏自适应、棋盘防抖、触觉反馈、个性化棋子动画与音效 |
+
+## 隐私
+
+不收集任何个人数据，无账号、无埋点、无广告 SDK。完全离线可用。唯一的网络出口是可选的残局库查询。
+
+> ⚠️ **残局库有两条触发路径**：显式点击查询按钮；**以及** AI 难度等级为 7、局面 ≤7 子且缓存未命中时的自动探测。后者不经过单独确认——如果你不希望发生任何网络请求，请不要把难度设为 7 走进残局。
+
+完整口径见仓库的 [PRIVACY.md](https://github.com/YDW99/Regalia/blob/upload/PRIVACY.md)。
+
+## 相关页面
+
+- [使用手册索引](Manual-Index) · [常见故障](Troubleshooting)
+- [架构](Architecture) · [安全姿态](Security-Posture)
