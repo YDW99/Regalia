@@ -66,7 +66,7 @@ grep -n 'java/\*.java (16 files' src/main/README.license
 
 ## 五、桥接面审计线索
 
-当前 **127 个** `@JavascriptInterface` 方法（复算：`grep -rhoE "@(android\.webkit\.)?JavascriptInterface" src/main/java/com/Regalia/*.java | wc -l`）。**该数字自 round-96 的 100 增长到 127**，桥接面在扩大 —— 见 [架构](Architecture) 的「桥接面是安全面」。
+当前 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**（复算：`python3 verifier/v13/wiki-facts.py`）。**口径**：`grep -o` 注解名会得到 128，其中 23 处写在注释里，不是方法。桥接面在扩大 —— 见 [架构](Architecture) 的「桥接面是安全面」。
 
 - 13 个 JS 侧完全未提及
 - 5 个被 JS 同名函数遮蔽（`exportEngineSettings`、`importEngineSettings`、`isChess960Mode`、`requestEngineEval`、`scanEngines`）
@@ -85,7 +85,7 @@ grep -n 'java/\*.java (16 files' src/main/README.license
 
 ```bash
 sha256sum src/main/assets/chess.html
-# dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645
+# <!-- fact:bundle-sha256 -->dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645<!-- /fact -->
 ```
 
 **实践建议**：永远复算，不要引用文档里的历史指纹。这也是 [验证与门禁](Verification) 中 `wiki-facts.py` 要固化的行为。
