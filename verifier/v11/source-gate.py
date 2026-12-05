@@ -622,6 +622,13 @@ def main() -> None:
         #   .kimi-review.yml, and three docs/ deployment templates. The
         #   old gate derived its allowlist before they existed, so a PR
         #   carrying them would be OUT_OF_SCOPE. check() counts stay 27/38.
+        # v1.2.4 round-112 (wiki CI): the wiki publisher workflow joins the
+        #   allowed boundary. RANGE REGISTRATION only — NOT a security
+        #   relaxation; the statement-level check() count is unchanged and no
+        #   assertion is widened. The App has no workflows: write, so the file
+        #   is uploaded by the maintainer; registering it here keeps the next
+        #   gate run from going OUT_OF_SCOPE once it lands.
+        ".github/workflows/publish-wiki.yml",
         ".github/workflows/kimi-review.yml",
         ".kimi-review.yml",
         "docs/kimi-code-reviewer-setup.md",
@@ -675,7 +682,14 @@ def main() -> None:
                         # v1.2.3 round-81: every verifier version is a living tool;
                         # runs/ history stays append-only.
                         "verifier/v4/", "verifier/v5/", "verifier/v6/", "verifier/v7/", "verifier/v8/",
-                        "verifier/v9/", "verifier/v10/", "verifier/v13/", "verifier/runs/")
+                        "verifier/v9/", "verifier/v10/", "verifier/v13/", "verifier/runs/",
+                        # v1.2.4 round-112 (wiki CI): docs/wiki/ holds the 18 wiki
+                        #   source pages plus their license record; publish-wiki.yml
+                        #   mirrors them into the separate wiki repository. A prefix
+                        #   rather than 19 exact entries keeps adding a page from
+                        #   needing a gate edit. Documentation only — RANGE
+                        #   REGISTRATION, the 27 count is unchanged.
+                        "docs/wiki/")
     changed = git_paths("diff", "--name-only", "-z", "-G.", base)
     untracked = git_paths("ls-files", "--others", "--exclude-standard", "-z")
     # round-109 (R-06): -G. is a pickaxe over CONTENT hunks, so a pure MODE
