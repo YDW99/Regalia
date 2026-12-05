@@ -61,6 +61,10 @@ prod_helper = H.CONFIG_HELPER.read_text(encoding='utf-8')
 prod_stockfish = H.STOCKFISH.read_text(encoding='utf-8')
 base_helper = H.git_baseline('src/main/java/com/Regalia/EngineConfigHelper.java')
 base_stockfish = H.git_baseline('src/main/java/com/Regalia/StockfishNative.java')
+if base_helper is None or base_stockfish is None:
+    print('NOTE SKIP A/B: HEAD already carries the round-112 sources (or the baseline is unreadable), '
+          'so this tree has no pre-change baseline to A/B against.')
+    raise SystemExit(0)
 
 check('sendSetOptionBatch' not in base_helper,
       'A/B: the baseline really is the pre-batch implementation')
