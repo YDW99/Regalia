@@ -295,7 +295,11 @@ const sandbox=loadBundle(null,true);
 stubUi(sandbox);
 const baselineSource=spawnSync('git',['show','HEAD:src/main/assets/chess.src/tablebase.js'],
   {cwd:H.root,encoding:'utf8'});
-const HAVE_BASELINE=baselineSource.status===0&&baselineSource.stdout.length>0;
+const workTablebase=fs.readFileSync(path.join(H.root,'src/main/assets/chess.src/tablebase.js'),'utf8');
+const HAVE_BASELINE=baselineSource.status===0&&baselineSource.stdout.length>0&&baselineSource.stdout!==workTablebase;
+if(baselineSource.status===0&&baselineSource.stdout.length>0&&baselineSource.stdout===workTablebase){
+  console.log('NOTE SKIP A/B: HEAD already carries the round-112 tablebase.js, so this tree has no pre-change baseline.');
+}
 let baselineSandbox=null;
 if(HAVE_BASELINE)baselineSandbox=loadBundle({'tablebase.js':baselineSource.stdout},false);
 
