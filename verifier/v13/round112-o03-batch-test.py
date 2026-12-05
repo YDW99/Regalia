@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Regalia
+#
+# AI-GEN: AI assisted
+# This code was AI-assisted and has been reviewed for GPL v3 compliance.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""Round-112 O-03: the batched setoption protocol.
+
+O-03 closes the round-44 (C9) design debt: applySettings() used to issue one
+"setoption + isready + wait for readyok" round trip PER option. It now writes
+every "setoption" back to back and confirms the whole batch with ONE
+"isready"/"readyok".
+
+The test has three halves:
+
+  * a SOURCE gate: the batch protocol is really there and the hard
+    constraints hold in the source --
+      - applySettings sends one batch, not one round trip per option;
+      - the batch never BLOCKS on a readyok (no latch, no await) and never
+        touches the shared readyOkLatchHolder slot the blocking waiters own;
+      - the lock chain is still _autoConfigLock -> _engineOptionSendLock ->
+        _readyOkLock (no inversion anywhere);
+      - isEngineReady() is never called while the send lock is held;
+      - the reader thread resolves the batch confirmation;
+      - the git HEAD baseline still shows the old per-option behaviour, so
+        the gates cannot pass by accident;
+  * a RUNTIME gate: the PRODUCTION code is compiled against host-only
+    Android stubs and exercised --
+      - the emitted UCI sequence is the expected setoption list plus exactly
+        ONE trailing isready;
+      - a failing option is still NAMED (index, name and value) and the
+        options after it are not sent;
+      - an engine that never answers isready does NOT block the caller
+        (the old code waited 3s per option, the batch must not wait at all);
+      - the runtime lock order holds (the readyok lock is never taken
+        without the send lock) and isEngineReady() is never called under the
+        send lock.
+
+The A/B differential against the git HEAD baseline lives in
+round112-o03-ab-diff-test.py.
+
+Run:  JAVA_HOME=<jdk> python3 verifier/v13/round112-o03-batch-test.py
+"""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import round112_o03_harness as H  # noqa: E402
+
+failures = []
+
+
+def check(ok, label):
+    if ok:
+        print('PASS ' + label)
+    else:
+        failures.append(label)
+        print('FAIL ' + label)
+
+
+prod_helper_src = H.CONFIG_HELPER.read_text(encoding='utf-8')
+prod_stockfish_src = H.STOCKFISH.read_text(encoding='utf-8')
+base_helper_src = H.git_baseline('src/main/java/com/Regalia/EngineConfigHelper.java')
+base_stockfish_src = H.git_baseline('src/main/java/com/Regalia/StockfishNative.java')
+
+helper_code = H.strip_comments(prod_helper_src)
+stockfish_code = H.strip_comments(prod_stockfish_src)
+base_helper_code = H.strip_comments(base_helper_src)
+
+# --------------------------------------------------------------- source gates
+apply_settings = H.extract_method(helper_code, 'public void applySettings()')
+batch_method = H.extract_method(stockfish_code,
+                                'private EngineConfigHelper.OptionBatchResult sendSetOptionBatch(')
+watchdog = H.extract_method(stockfish_code, 'private void scheduleOptionBatchWatchdog(')
+readyok_resolver = H.extract_method(stockfish_code, 'private void onEngineReadyOk()')
+base_apply_settings = H.extract_method(base_helper_code, 'public void applySettings()')
+
+check('sendSetOptionBatch' in apply_settings,
+      'O-03: applySettings sends one batch')
+check('sendSetOptionAndWait' not in apply_settings,
+      'O-03: applySettings no longer issues a round trip per option')
+check(base_apply_settings.count('sendSetOptionAndWait') >= 8
+      and 'sendSetOptionBatch' not in base_apply_settings,
+      'O-03: the git HEAD baseline still shows the per-option round trips')
+
+# The batch must not block on a readyok.
+check('await(' not in batch_method and 'CountDownLatch' not in batch_method
+      and '.wait(' not in batch_method,
+      'O-03: the batch never blocks on a readyok')
+check('readyOkLatchHolder' not in batch_method,
+      'O-03: the batch does not touch the shared readyok latch slot')
+check('await(' not in watchdog and 'CountDownLatch' not in watchdog,
+      'O-03: the confirmation watchdog never blocks either')
+check('readyOkLatchHolder' not in readyok_resolver,
+      'O-03: the batch confirmation does not steal the blocking waiters latch')
+check('_pendingOptionBatches' in readyok_resolver,
+      'O-03: the batch confirmation has its own queue')
+
+# The failure has to name the option.
+check("Failed to set option '" in batch_method and 'markWriteFailed' in batch_method,
+      'O-03: a failed option is named, not swallowed')
+check('describe()' in watchdog and 'lastName()' in watchdog,
+      'O-03: an unconfirmed batch is reported with the per-option ledger')
+
+# The reader thread resolves the confirmation.
+readyok_branch = stockfish_code[stockfish_code.find('if (READYOK_PATTERN.matcher(line).find())'):]
+readyok_branch = readyok_branch[:readyok_branch.find('Matcher bestMoveMatcher')]
+check('onEngineReadyOk()' in readyok_branch,
+      'O-03: the reader thread resolves the batch confirmation on readyok')
+check('readyOkLatchHolder' in readyok_branch,
+      'O-03: the reader thread still releases the blocking waiters latch')
+
+# Lock order: _autoConfigLock -> _engineOptionSendLock -> _readyOkLock.
+def blocks_within(text, lock_expr):
+    """Every 'synchronized (<lock_expr>) { ... }' block of the source."""
+    out = []
+    needle = 'synchronized (' + lock_expr + ')'
+    idx = 0
+    while True:
+        idx = text.find(needle, idx)
+        if idx < 0:
+            return out
+        brace = text.find('{', idx)
+        depth = 0
+        i = brace
+        in_string = False
+        while i < len(text):
+            c = text[i]
+            if in_string:
+                if c == chr(92):
+                    i += 2
+                    continue
+                if c == '"':
+                    in_string = False
+            else:
+                if c == '"':
+                    in_string = True
+                elif c == '{':
+                    depth += 1
+                elif c == '}':
+                    depth -= 1
+                    if depth == 0:
+                        break
+            i += 1
+        out.append(text[idx:i + 1])
+        idx = i + 1
+
+
+send_blocks = blocks_within(helper_code, '_engineOptionSendLock')
+auto_blocks = blocks_within(helper_code, '_autoConfigLock')
+ready_blocks = blocks_within(stockfish_code, '_readyOkLock')
+check(len(send_blocks) > 0 and len(auto_blocks) > 0 and len(ready_blocks) > 0,
+      'O-03: the three locks are all still in use')
+check(all('_autoConfigLock' not in b for b in send_blocks),
+      'O-03: the send lock is never taken while the auto-config lock is held '
+      '(no _engineOptionSendLock -> _autoConfigLock inversion)')
+check(all('_engineOptionSendLock' not in b and '_autoConfigLock' not in b
+          for b in ready_blocks),
+      'O-03: the readyok lock is never taken while another lock is held '
+      '(no _readyOkLock -> _engineOptionSendLock inversion)')
+check(any('_engineOptionSendLock' in b for b in auto_blocks),
+      'O-03: the auto-config lock still encloses the send lock '
+      '(_autoConfigLock -> _engineOptionSendLock)')
+
+# isEngineReady() must stay outside the send lock.
+check(all('isEngineReady(' not in b for b in send_blocks),
+      'O-03: isEngineReady() is never called while the send lock is held')
+
+# R-02: the difficulty write must stay OUT of the configuration atomic
+# domain (pulling it in would mean taking the config locks on the
+# difficulty path - the very change O-03 must not make).
+difficulty = H.extract_method(helper_code, 'public void setGameDifficulty(int level)')
+check('_autoConfigLock' not in difficulty and '_engineOptionSendLock' not in difficulty,
+      'O-03: the difficulty write stays out of the configuration atomic domain '
+      '(R-02 untouched)')
+
+# The batch is wired into the Callbacks implementation.
+check('@Override public EngineConfigHelper.OptionBatchResult sendSetOptionBatch('
+      in stockfish_code,
+      'O-03: StockfishNative wires the batch into the config callbacks')
+
+if failures:
+    raise SystemExit('round112-o03-batch-test: source gate FAILED ' + ', '.join(failures))
+
+# -------------------------------------------------------------- runtime gates
+report = H.run_variant(prod_helper_src, prod_stockfish_src, True, 'production')
+scenarios = report['scenarios']
+
+healthy = scenarios['healthy']
+expected_setoptions = [
+    'setoption name Threads value 4',
+    'setoption name Hash value 64',
+    'setoption name Move Overhead value 100',
+    'setoption name MultiPV value 1',
+    'setoption name Ponder value false',
+    'setoption name UCI_ShowWDL value true',
+    'setoption name Skill Level value 10',
+    'setoption name UCI_LimitStrength value true',
+    'setoption name UCI_Elo value 1200',
+]
+emitted = healthy['commands']
+setoptions = [c for c in emitted if c.startswith('setoption ')]
+isready = [c for c in emitted if c == 'isready']
+
+check(setoptions == expected_setoptions,
+      'O-03 runtime: the batch writes the options in the documented order and '
+      'with the documented values')
+check(len(isready) == 1,
+      'O-03 runtime: the whole batch is confirmed with ONE isready')
+check(emitted == expected_setoptions + ['isready'],
+      'O-03 runtime: the command stream is the option list plus one trailing '
+      'isready')
+check('RESULT failedIndex=-1' in report['raw'],
+      'O-03 runtime: a healthy batch reports no failed option')
+
+failure = scenarios['write-failure']
+failure_logs = failure['logs']
+failed_logs = [l for l in failure_logs if 'Failed to set option' in l]
+check(len(failed_logs) == 1,
+      'O-03 runtime: exactly one option failure is reported')
+check(bool(failed_logs) and "'Move Overhead'" in failed_logs[0]
+      and 'batch position 3/9' in failed_logs[0],
+      'O-03 runtime: the failure names the option (Move Overhead) and its position')
+check('RESULT failedIndex=2' in report['raw']
+      and 'failedName=Move Overhead' in report['raw']
+      and 'failedValue=100' in report['raw'],
+      'O-03 runtime: the batch result still identifies the failing option')
+failed_commands = [c for c in failure['commands'] if c.startswith('setoption ')]
+check(len(failed_commands) == 3,
+      'O-03 runtime: the options after the failed one are not sent')
+
+busy = scenarios['busy-engine']
+check(busy['elapsed'] < 1000,
+      'O-03 runtime: a search that never answers isready does not block the '
+      'caller (elapsed %dms)' % busy['elapsed'])
+check(len([c for c in busy['commands'] if c.startswith('setoption ')]) == 9,
+      'O-03 runtime: the options are still written when the engine is busy')
+watchdog_logs = report['watchdog_logs']
+unconfirmed = [l for l in watchdog_logs if 'not confirmed' in l]
+check(len(unconfirmed) == 1,
+      'O-03 runtime: the unconfirmed batch is reported by the watchdog')
+check(bool(unconfirmed) and 'Threads=4' in unconfirmed[0]
+      and 'UCI_Elo=1200' in unconfirmed[0]
+      and "last option written was 'UCI_Elo'" in unconfirmed[0],
+      'O-03 runtime: the unconfirmed batch is reported with the per-option '
+      'ledger and the failure boundary')
+
+for name in ('healthy', 'write-failure', 'busy-engine'):
+    check(not scenarios[name]['readyok_without_send_lock'],
+          'O-03 runtime: the readyok lock is never taken without the send lock '
+          '(%s)' % name)
+    check(not scenarios[name]['ready_under_send_lock'],
+          'O-03 runtime: isEngineReady() is never called under the send lock '
+          '(%s)' % name)
+
+if failures:
+    raise SystemExit('round112-o03-batch-test: FAILED ' + ', '.join(failures))
+print('round112-o03-batch-test: OK')
