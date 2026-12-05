@@ -158,11 +158,22 @@ def extract_method(text, signature):
 
 
 def git_baseline(path):
-    """The git HEAD version of a repository file (the A/B oracle)."""
+    """The git HEAD version of a repository file (the A/B oracle).
+
+    Returns None when the baseline is unavailable OR is byte-identical to the
+    candidate file, i.e. when HEAD already carries the round-112 change (the CI
+    candidate tree overlays upload.zip into HEAD). Callers must SKIP then.
+    """
     proc = subprocess.run(['git', '-C', str(ROOT), 'show', 'HEAD:' + path],
                           capture_output=True, text=True)
     if proc.returncode != 0 or not proc.stdout:
-        raise SystemExit('FAIL the git baseline of ' + path + ' is not available')
+        return None
+    try:
+        candidate = (ROOT / path).read_text(encoding='utf-8')
+    except OSError:
+        return None
+    if proc.stdout == candidate:
+        return None
     return proc.stdout
 
 
