@@ -169,7 +169,13 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   [Opening] tags in ai-bridge.js to it).
 #   New SHA-256 dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645 / 1684305 B / 27321 LF.
 #   Previous round-108 pin bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518 / 1682884 B / 27292 LF retained above as history.
-BUNDLE_SHA256 = "dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645"
+# v1.2.4 round-112: BUNDLE_SHA256 follows the round-112 rebuilt chess.html
+#   (F-01 repetition en-passant key, F-05a/F-05b MultiPV display, WORK-02 clock
+#   fallback, WORK-03 MultiPV info-bar split, O-04 PGN text stage in a Blob
+#   worker, O-05/O-09/O-07 in ui.js / state-store.js / pgn-standard.js).
+#   New SHA-256 220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c / 1724119 B / 28176 LF.
+#   Previous round-109 pin dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645 / 1684305 B / 27321 LF retained above as history.
+BUNDLE_SHA256 = "220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
