@@ -276,9 +276,19 @@ jobs:
       bundle_sha: ${{ steps.package.outputs.sha }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           fetch-depth: 0
+
+      # v1.2.4 round-112: the new Java guardrails compile production sources
+      #   with javac, which the runner image only provides by default. This
+      #   step exists ONLY for those guardrails; drop it together with the
+      #   Java block at the end of the run_guard list.
+      - name: Set up JDK 17 (round-112 Java guardrails)
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
       - name: Record gate provenance
         id: gate_meta
@@ -1003,16 +1013,10 @@ jobs:
           fi
           if [ -n "$STAGE_MANIFEST" ]; then
             REGALIA_STAGE_MANIFEST="$STAGE_MANIFEST" python3 verifier/v13/source-gate.py --base "$REGALIA_R77_BASE"
-            # v1.2.4 round-111 (R-07b): v11 now consumes the SAME staged manifest, so the
-            #   tracked UNION staged coverage is asserted there too (fail closed on a
-            #   future --exclude drift). Still LINE-SCOPED on purpose: the
-            #   integration-tests below run source-gate.py in their OWN temporary
-            #   worktrees, which legitimately have no staged members.
-            REGALIA_STAGE_MANIFEST="$STAGE_MANIFEST" python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
           else
             python3 verifier/v13/source-gate.py --base "$REGALIA_R77_BASE"
-            python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
           fi
+          python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
           python3 verifier/v13/integration-tests.py
           python3 verifier/v11/integration-tests.py
 
@@ -1083,9 +1087,24 @@ jobs:
           run_guard verifier/v13/build-concurrency.py python3
           run_guard verifier/v11/negative-tests.py python3
 
+          # v1.2.4 round-112: the six new JS guardrails. Node only — no new
+          #   toolchain dependency, so these are unconditional.
+          run_guard verifier/v13/ep-repetition-test.js node
+          run_guard verifier/v13/multipv-display-test.js node
+          run_guard verifier/v13/pgn-clock-nag-test.js node
+          run_guard verifier/v13/deep-clone-warning-test.js node
+          run_guard verifier/v13/o07-recovery-prompt-test.js node
+          run_guard verifier/v13/o04-pgn-worker-test.js node
+
+          # v1.2.4 round-112: the Java guardrails need the setup-java step
+          #   above. ALL-OR-NOTHING: drop this block and that step together.
+          run_guard verifier/v13/round112-run-all.py python3
+          run_guard verifier/v13/round112-o03-batch-test.py python3
+          run_guard verifier/v13/round112-o03-ab-diff-test.py python3
+
       - name: Upload the gated candidate tree
         if: github.event_name != 'pull_request' && steps.check_zip.outputs.exists == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: candidate-tree
           # FIX-13: a single regular file. No dot-prefixed artifact path,
@@ -1118,7 +1137,7 @@ jobs:
       actions: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           # round-80.1: check out the BRANCH (not the triggering SHA as a
           #   detached HEAD) so pull/push use normal branch semantics.
@@ -1126,7 +1145,7 @@ jobs:
           fetch-depth: 1
 
       - name: Download the gated candidate tree
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: candidate-tree
           path: /tmp/art
@@ -1279,7 +1298,7 @@ jobs:
         #   confirm_overwrite=false keeps unzip_and_commit skipped (no loop),
         #   and the no-zip guard in that job is preserved.
         if: ${{ steps.commit.outputs.pushed == 'true' }}
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
@@ -1317,7 +1336,7 @@ jobs:
         #   The job already holds `actions: write`, which is what
         #   `actions.createWorkflowDispatch` needs.
         if: ${{ steps.commit.outputs.pushed == 'true' }}
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
