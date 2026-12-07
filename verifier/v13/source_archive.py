@@ -175,7 +175,25 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   worker, O-05/O-09/O-07 in ui.js / state-store.js / pgn-standard.js).
 #   New SHA-256 220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c / 1724119 B / 28176 LF.
 #   Previous round-109 pin dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645 / 1684305 B / 27321 LF retained above as history.
-BUNDLE_SHA256 = "220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c"
+# v1.2.4 round-113: BUNDLE_SHA256 follows the round-113 rebuilt chess.html
+#   (shared White-POV review evaluation view-model, same-step deltas, and
+#   trend-chart mate/invalid-sample handling in ai-bridge.js and ui.js).
+#   New SHA-256 2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf / 1724801 B / 28199 LF.
+#   Previous round-112 pin 220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c / 1724119 B / 28176 LF retained above as history.
+# v1.2.4 round-113 review-remediation checkpoint: dialog/PGN-worker/
+#   recovery, Java/CI and verifier remediation followed the eval-only entry.
+#   Current SHA-256 3d0ccead334c896a2495bf39a6cd8d4baa01a6d6ae3cad7df06615ef72e7a05a / 1731667 B / 28332 LF.
+#   Previous eval-only round-113 pin 2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf / 1724801 B / 28199 LF retained above as history.
+# v1.2.4 round-114: recovery v2, dialog ownership, layered BACK, PGN Worker
+#   cleanup and runtime feedback remediation rebuilt chess.html.
+#   Current SHA-256 12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a / 1739845 B / 28518 LF.
+#   Previous round-113 checkpoint pin 3d0ccead334c896a2495bf39a6cd8d4baa01a6d6ae3cad7df06615ef72e7a05a / 1731667 B / 28332 LF retained above as history.
+# v1.2.4 round-116: performance and maintenance closure (progress DOM dirty-check,
+#   memoised analyzed count, cache trim at load, audio node release, PV->SAN cache
+#   reuse, streaming eval-cache write) rebuilt chess.html.
+#   Current SHA-256 19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d / 1743856 B / 28594 LF.
+#   Previous round-114 pin 12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a / 1739845 B / 28518 LF retained above as history.
+BUNDLE_SHA256 = "19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

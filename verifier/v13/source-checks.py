@@ -18,7 +18,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 """Round-77 static wiring, metadata and compatibility-boundary checks."""
-import pathlib, subprocess, sys
+import pathlib, re, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 checks=[]
 def check(ok,label):
@@ -33,7 +33,13 @@ js=read('src/main/assets/chess.src/ai-bridge.js')
 build=read('build-chess.py')
 
 check('File.createTempFile(' in atomic,'unique same-directory temporary file')
-check('FileOutputStream' in atomic and '.getFD().sync()' in atomic and 'writer.flush()' in atomic,'flush and file-descriptor sync')
+# v1.2.4 round-116 (P2-32): the eval-cache writer now streams encoded chunks
+#   straight to the FileOutputStream, so the flush is `stream.flush()` instead of
+#   `writer.flush()`. The property — data is flushed and the file descriptor is
+#   synced before the rename — is unchanged; only the shape moved.
+check('FileOutputStream' in atomic and '.getFD().sync()' in atomic
+      and ('writer.flush()' in atomic or 'stream.flush()' in atomic),
+      'flush and file-descriptor sync')
 check('android.system.Os' in atomic and 'Os.rename(' in atomic,'API-23 atomic rename')
 check('java.nio.file' not in atomic and 'finalFile.delete()' not in stock,'no NIO-only path or delete-before-replace')
 check(stock.count('AtomicFileStore.writeUtf8')==1,'eval cache uses shared writer')
@@ -68,7 +74,12 @@ check((ROOT/'gradlew').stat().st_mode & 0o111,'gradlew executable on disk')
 mode=subprocess.check_output(['git','ls-files','-s','gradlew'],cwd=ROOT,text=True).split()[0]
 check(mode=='100755','gradlew executable in Git index')
 check('AtomicFileStore.java' in read('src/main/java/com/Regalia/README.license'),'new Java file added to per-file license ledger')
-check('java/*.java (16 files' in read('src/main/README.license'),'top-level Java count updated to 16')
+java_dir=ROOT/'src/main/java/com/Regalia'
+actual_java_count=sum(1 for p in java_dir.iterdir() if p.is_file() and p.suffix=='.java')
+license_ledger=read('src/main/README.license')
+count_match=re.search(r'java/\*\.java \((\d+) files',license_ledger)
+check(count_match is not None and int(count_match.group(1))==actual_java_count,
+      'top-level Java license count matches the real file set (%d)'%actual_java_count)
 engine_rel='src/main/jniLibs/arm64-v8a/libstockfish.so'
 engine_path=ROOT/engine_rel
 tracked=subprocess.check_output(['git','ls-files','--',engine_rel],cwd=ROOT,text=True).strip()
