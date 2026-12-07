@@ -88,8 +88,14 @@ final class AtomicFileStore {
                 int offset = 0;
                 while (offset < length) {
                     int end = Math.min(length, offset + CHUNK_CHARS);
-                    // Never split a surrogate pair across chunks.
-                    if (end < length && Character.isHighSurrogate(value.charAt(end - 1))) {
+                    // Never split a surrogate pair across chunks — but only extend
+                    //   when the pair really spans the boundary. A LONE high
+                    //   surrogate at the boundary used to pull the NEXT pair's high
+                    //   surrogate into this chunk, replacing a valid emoji and
+                    //   mis-counting the byte cap (round-119 R119-17).
+                    if (end < length
+                            && Character.isHighSurrogate(value.charAt(end - 1))
+                            && Character.isLowSurrogate(value.charAt(end))) {
                         end++;
                     }
                     java.nio.ByteBuffer encoded =

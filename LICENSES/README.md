@@ -176,7 +176,8 @@ v1.2.4 round-114 (2026-12-06): complete filename/license inventory.
     byte-identical to LICENSE-AGPL v3.
   - The owner-maintained LICENSE&NOTICE.zip remains authoritative and unchanged:
     56536 B, SHA-256 6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1,
-    ten members with all CRC checks passing. Its archived NOTICE is not
+    ten entries (nine files plus the LICENSE&NOTICE/ directory entry) with all
+    CRC checks passing. Its archived NOTICE is not
     overwritten merely because it differs from the later root NOTICE.
   - New Round-114 verifier files live in the existing verifier/v13 directory
     covered by verifier/README.license. No new directory requires a new

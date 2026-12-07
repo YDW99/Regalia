@@ -631,10 +631,14 @@ public class PgnCacheManager {
         //   正常迁移（返回 false），残留旧文件按孤儿处理；只有新名 tags
         //   确实不可用才返回 true（PARTIAL）。
         if (copyTags(oldTags, newTags)) {
-            // v1.2.4 round-115 (P2-38): the copy is already durable (AtomicFileStore);
-            //   fsync the directory so the new name AND the old-name deletion land.
+            // v1.2.4 round-115 (P2-38): the copy is already durable (AtomicFileStore).
+            // v1.2.4 round-119 (R119-18): fsync AFTER the delete attempt so the
+            //   directory-entry change made by the deletion is covered too — the
+            //   round-115 order only made the NEW name durable, so a power loss
+            //   could resurrect the old tags file as an orphan.
+            final boolean oldTagsDeleted = oldTags.delete();
             AtomicFileStore.fsyncDirectoryBestEffort(newTags.getParentFile());
-            if (oldTags.delete()) {
+            if (oldTagsDeleted) {
                 Log.i(TAG, "rename: tags moved via copy-delete fallback " + oldSafe); // mobsf-ignore: android_logging
             } else {
                 // v1.2.3 round-79 (ROB-09): 旧名 tags 残留成为孤儿；

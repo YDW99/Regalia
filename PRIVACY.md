@@ -31,8 +31,17 @@ added or changed.
 - **Crash residue is reclaimed locally.** Stale `.regalia-*.tmp` files in the
   app-private PGN cache and files directories are swept at startup (age
   threshold plus a byte budget). Only app-private temporary files are touched.
-- **Rename durability is local.** The PGN cache fsyncs its directory after a
-  rename so the entry survives a crash; no new storage location is used.
+- **Rename durability is local and best-effort.** The PGN cache fsyncs its
+  directory after a rename, but a directory-fsync failure is only logged and the
+  rename can still roll back after a crash; no new storage location is used.
+- **Temporary-file cleanup is best-effort.** An over-cap write tries to delete its
+  temporary file but only logs a failed delete, and the startup sweep deliberately
+  keeps up to 8 MiB of stale temporaries, so some cached bytes can remain on the
+  device.
+- **Flushing is best-effort, not a durability guarantee.** `flushAllState()` waits
+  for a JavaScript callback or a 300 ms timeout before committing preferences, and
+  `persistentFlush()` may return failure while its caller does not check the
+  result, so a process killed before that point can lose the pending snapshot.
 
 ## v1.2.4 round-114 (2026-12-06)
 

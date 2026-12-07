@@ -379,13 +379,22 @@ public class FileIoHelper {
             // round-54 (PR56 CR#12): internal files dir — always inside the
             //   strict sandbox (isPathInSandbox), i.e. always listable by the
             //   JS file browser. This is now the browser's start directory.
-            paths.put("filesDir", context.getFilesDir().getAbsolutePath());
+            final File filesDir = context.getFilesDir();
+            if (filesDir == null) {
+                // v1.2.4 round-119 (R119-20): getFilesDir() is documented as
+                //   nullable; the old code dereferenced it here AND again in the
+                //   outer catch fallback (outside the inner try), so a null made
+                //   the exception escape the bridge instead of returning "{}".
+                Log.w(TAG, "getDefaultPaths: getFilesDir() returned null"); // mobsf-ignore: android_logging
+                return "{}";
+            }
+            paths.put("filesDir", filesDir.getAbsolutePath());
             // App-private external storage — always accessible, no permission needed.
             // This is the only path on Android 11+ that the app can reliably write to.
             File extFilesDir = context.getExternalFilesDir(null);
             paths.put("externalStorage", extFilesDir != null
                     ? extFilesDir.getAbsolutePath()
-                    : context.getFilesDir().getAbsolutePath());
+                    : filesDir.getAbsolutePath());
 
             // Public Downloads/Documents — on API 29+ these may not be directly
             // accessible, but the SAF picker (which is what JS actually uses)

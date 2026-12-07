@@ -1296,6 +1296,22 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **R118-03 `LIVE-MANIFEST` 调用方路径更正**（我的笔误）：`verifier/v11/run-and-log.sh` 的依赖方是 `verifier/v11/negative-tests.py`，不是 v13。
 - **R118-04／05／35／36 测试加固**：过路兵场景的**存储哈希**断言（EP 创建与失效两种状态）；MultiPV 降级后的正向用例改为发送不同分数/PV 并断言**存储值已替换**；和棋申领补**玩家执黑**一组断言，并断言玩家回合弹窗时 `gameOver===null`。
 - **R118-06／07／37 交接门禁加固**：夹具超时改为从生产源码提取 `STATS_IMPORT_HANDOFF_TIMEOUT_MS`；复位断言限定到**完成回调**（`onReceiveValue` 之后）；缺方法回退**仅在 `--git-rev` 时允许**，默认运行直接失败。
+
+## v1.2.4 round-119（2026-12-08）
+
+依据 PR #68 第五批邮件（6 条，全部采纳）+ round118 遗留项的"低风险优先"子集实施；本轮**未改任何 `chess.src/` 模块**，因此 **bundle 不重建**（仍为 1,745,788 B / 28,621 LF / `ca9a664a…`）。
+
+- **R119-01（P0，我 round118 的缺口）** `ep-repetition-test.js`：原"EP 失效"断言实际检查的是 EP **创建后**的局面（`afterFree` 之后白方仍有过路兵权）。改为：先走一步**不吃过路兵**的白方着法，断言 `_repetitionEpKey()===null`（EP 权确实消失）并断言**存储哈希**与重算一致——这正是"增量更新忘记删除旧 EP 哈希项"会暴露的路径。
+- **R119-16（本轮回退，缺陷已确认）** `ai-bridge.js`：持久化缓存超 2000 条时构造期 `_saveToStorage(true)` 先读 `_batchWriteMode`（该 `let` 在 Line 769 才初始化）→ TDZ 报错被吞、内存已裁剪而**磁盘未更新**且 `_dirty` 仍 false。正确修法要把裁剪移出构造函数并在两个声明之后显式调用，这会改变 P2-33 的"构造函数同步持久化"契约断言，需同批改测试；本轮先回退，保留 round118 的已知行为。
+- **R119-17（P3，已核实）** `AtomicFileStore`：分块边界原来只检查 `charAt(end-1)` 是否高代理项，**孤立**高代理会把下一对的高代理项拉进本块（真实 emoji 被替换、字节上限算错）。改为同时要求 `charAt(end)` 是低代理项。
+- **R119-18（P3）** `PgnCacheManager`：复制后备成功时把目录 fsync 移到**删除旧标签之后**，使删除产生的目录项变更也被覆盖（round-115 的顺序只保证新名持久）。
+- **R119-20（P3）** `FileIoHelper.getDefaultPaths()`：`getFilesDir()` 返回 null 时不再在两处解引用，直接返回 `"{}"`（原来异常会从桥接入口逸出）。
+- **R119-21（P3）** `StockfishNative` 构造函数：把 `sFlushInstance` 的发布移到 `prefs` 赋值之后，避免构造失败时把半初始化对象留作回退刷新目标。
+- **R119-22（P3）** `StockfishNative` 关闭路径：心跳线程引用**只读一次**再 `interrupt()`+`join()`，并只在字段仍指向该线程时清空，避免二次读取 NPE 跳过引擎进程／等待队列／前台服务清理。
+- **文档 6 项**：`docs/wiki/Architecture.md` 事实标记移出行内代码（复制得到纯 SHA-256）；`LICENSES/README.md` 写明归档计数口径（10 条目 = 9 文件 + 1 目录项）；`PRIVACY.md` 三处过度保证改为尽力执行（重命名目录 fsync、临时文件清理、`flushAllState()`/`persistentFlush()` 落盘）；`BUILDING.md` 补 round-119 小节并更正已移除的父目录 `version.properties` 回退说明。
+- **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮未新增顶层门禁（电池仍为 32 项），workflow 未改。
+- **未做**：P1 的 7 项（原生读取导入标识、initEngine/shutdown 竞态、棋钟恢复实时值、复盘快照、导入回滚棋钟轮询、恢复快照走法前缀、摆棋计时规则）、P3 的 4 项 JS 细节、P4 的 4 项 workflow（需你手动推送）、以及 `verifier/README.md` 的 round-115 分项计数重算——均记录在《Regalia-round119-任务规划》。
+- **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。
 - **文档 6 项**：`BUILDING.md` 补 Node.js 与 round-115 固定基线 `git fetch` 前置；`docs/wiki/README.license` 更正"三个 wiki 门禁并非每次推送都跑"；`README.md` 删除已移除的 `../version.properties` 回退说明；`network_security_config.xml` 注释补"独立测试配置也必须移除 debug 信任锚或设 `overridePins=false`"（只改注释，有效 XML 不变）；`Home.md` 明确证书固定保证只对 release 成立；`Troubleshooting.md` 说明"先选等级 7 再启用 Elo 限制"时 ⚙️ 不代表自动残局库查询已关闭。
 - **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮未新增顶层门禁（电池仍为 32 项），workflow 未改。
 - **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。

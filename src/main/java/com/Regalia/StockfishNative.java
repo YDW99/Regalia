@@ -912,7 +912,6 @@ public class StockfishNative {
 
     public StockfishNative(Context context) {
         this.context = context.getApplicationContext();
-        sFlushInstance = this;   // round-115 (P1-14)
         // If the caller is an Activity, store a weak reference for WebView/exitApp access
         if (context instanceof Activity) {
             this.activityRef = new WeakReference<>((Activity) context);
@@ -920,6 +919,12 @@ public class StockfishNative {
         this.mainHandler = new Handler(Looper.getMainLooper());
         this.prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         loadSettingsFromPrefs();
+        // v1.2.4 round-119 (R119-21): publish the flush-only instance only AFTER
+        //   prefs is assigned. Publishing it first left a half-initialised object
+        //   (prefs == null) as the fallback flush target when the constructor threw
+        //   between the two statements, and it could overwrite the previous valid
+        //   instance.
+        sFlushInstance = this;   // round-115 (P1-14)
         // OPT: P2 - Initialize cached WebView reference early
         updateCachedWebView();
 
@@ -4525,10 +4530,18 @@ public class StockfishNative {
         //   engine after the user already exited.
         _lifecycleGeneration.incrementAndGet();
         shutdownRequested = true;
-        if (_heartbeatThread != null) {
-            _heartbeatThread.interrupt();
-            try { _heartbeatThread.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } catch (Exception ignored) {}
-            _heartbeatThread = null;
+        // v1.2.4 round-119 (R119-22): read the reference ONCE. The old code
+        //   re-read the field for interrupt() and join(); the heartbeat thread can
+        //   exit and null the field in between, so the second read could NPE
+        //   before the try and skip the engine-process / waiter / foreground
+        //   service cleanup below.
+        final Thread heartbeat = _heartbeatThread;
+        if (heartbeat != null) {
+            heartbeat.interrupt();
+            try { heartbeat.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } catch (Exception ignored) {}
+            if (_heartbeatThread == heartbeat) {
+                _heartbeatThread = null;
+            }
         }
         synchronized (stateLock) {
             currentState = STATE_NONE;

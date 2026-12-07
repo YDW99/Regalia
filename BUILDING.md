@@ -3,6 +3,20 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-119 verification checkpoint (2026-12-08)
+
+Round-119 is a defect-closure round that touches **no `chess.src/` module**, so
+the bundle is NOT rebuilt: `chess.html` stays at **1,745,788 bytes / 28,621 LF**,
+SHA-256 `ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`
+(two consecutive `build-chess.py` runs are byte-identical). v11/v13 pins, the
+seven `README.license` pointers, `LICENSES/README.md` and the wiki bundle fact
+markers are therefore unchanged; versionCode 10204 / versionName
+`1.2.4`, arm64-v8a, SDK 35, Java 17, Gradle 8.11.1, AGP 8.7.3, NDK 27.2.12479018
+and the pinned Stockfish are unchanged.
+
+No new top-level verifier guard was added, so the battery stays at 32 checks and
+`.github/workflows/unzip-folder-optimized.yml` is unchanged.
+
 ## v1.2.4 round-118 verification checkpoint (2026-12-08)
 
 Round-118 is a defect-closure round that touches **no `chess.src/` module**, so
@@ -2208,6 +2222,10 @@ installs alongside the release build on the same device.
   "USING FALLBACK VERSION" warning (round-48, SEC-1; defaults raised to
   the current release with each version bump). Do not ship a
   fallback build; restore version.properties.
+  round-119 correction (R119-02): the parent-directory fallback was REMOVED in
+  round-113 (B-02). The release build now reads the PROJECT ROOT
+  `version.properties` ONLY and fails fast when it is missing or incomplete —
+  restoring the file is the only fix.
   Since v1.2.3 round-44 (F11) the effective versionCode is
   `max(VERSION_BUILD, VERSION_MAJOR*10000 + VERSION_MINOR*100 + VERSION_PATCH)`
   — for v1.2.4 that is `max(124, 10204)` = **10204**, so versionCode can never

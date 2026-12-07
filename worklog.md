@@ -1543,3 +1543,15 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - Docs: BUILDING.md Node.js + fixed-baseline `git fetch` prerequisites, wiki README.license trigger scope, README.md parent-dir version fallback removal, network_security_config comment (comment only, effective XML unchanged), Home.md release-only pinning guarantee, Troubleshooting.md level-7 + Elo-limit caveat.
 - No `chess.src/` change, therefore NO bundle rebuild: chess.html stays 1,745,788 B / 28,621 LF / `ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`; pins, ledger pointers and wiki bundle facts unchanged.
 - Not done in this round (recorded in the round-118 plan): the remaining P1 items (recovery-snapshot move prefixes, clock-restore live remaining, tablebase clock polling on rollback, initEngine/shutdown race, review-snapshot live board, native-read import identity) plus P3 (18) and P4 (4 workflow items that need a manual push).
+
+## round-119 leftover cleanup (fifth review batch + low-risk leftovers) — 2026-12-08
+
+- Fifth batch (6 comments, baseline = round-118 HEAD) adopted in full; implemented 10 items this round.
+- R119-01: the round-118 "EP right gone" assertion actually checked the EP-CREATED state; it now makes a quiet white move first, asserts `_repetitionEpKey()===null` and then asserts the STORED hash — the case an incremental update that forgets to remove the stale EP term gets wrong.
+- R119-16 (REVERTED this round): the eval-cache constructor trim calls `_saveToStorage(true)` before `_batchWriteMode` / `_reviewEvalRequestedStep` are initialised (TDZ); the throw is swallowed, memory is trimmed but disk is not and `_dirty` stays false. The correct fix must move the trim out of the constructor and call it after those declarations, which changes the P2-33 "constructor persists synchronously" contract assertion — so it needs a same-batch test change. Reverted to the round-118 behaviour for now.
+- R119-17: a LONE high surrogate at a chunk boundary no longer pulls the next pair's high surrogate into the chunk (only a real boundary-spanning pair extends it).
+- R119-18: the tags copy-delete fallback fsyncs the directory AFTER the delete attempt, so the deletion's directory-entry change is durable too.
+- R119-20/21/22: `getFilesDir()==null` returns "{}" instead of escaping the bridge; `sFlushInstance` is published after `prefs`; the heartbeat thread reference is read once for interrupt+join.
+- Docs: Architecture.md fact marker out of inline code, LICENSES/README.md archive count basis, PRIVACY.md three over-strong guarantees downgraded to best-effort, BUILDING.md round-119 section plus the removed parent-directory version fallback correction.
+- No `chess.src/` change this round, therefore NO bundle rebuild: chess.html stays 1,745,788 B / 28,621 LF / `ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`; pins, ledger pointers and wiki bundle facts unchanged (only `java-lines` advanced to 18,440).
+- Still open (recorded in the round-119 plan): the seven P1 items, four P3 JS details, four workflow items (manual push required) and the verifier/README.md round-115 per-script recount.
