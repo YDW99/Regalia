@@ -113,7 +113,7 @@ exercise('schema v2 round trip',s=>{
   check(run(s,"stateHistory[1].state.setupCastleMarks instanceof Set&&stateHistory[1].state.setupCastleMarks.has('e1')&&stateHistory[1].selectedSquare.row===6"),'history-only Sets and interaction metadata are restored');
   check(run(s,'_redoStack.length===1&&_redoStack[0].state.posCount.get(7000)===4'),'redo stack and its repetition Map are restored');
   check(run(s,'gameClocks.type===\'bronstein\'&&gameClocks.baseSec===600&&gameClocks.incrementSec===5&&gameClocks.delaySec===3'),'clock mode and timing parameters are restored');
-  check(run(s,'gameClocks.white.remainingSec===321.25&&gameClocks.white.displayRemainingSec===320.5&&gameClocks.black.remainingSec===222.75&&gameClocks.black.displayRemainingSec===221.5'),'remaining and displayed times are not reset to the base time');
+  check(run(s,'gameClocks.white.remainingSec===321.25&&gameClocks.white.displayRemainingSec===320.5&&gameClocks.black.remainingSec===221.5&&gameClocks.black.displayRemainingSec===221.5'),'R120-12 the side to move resumes from its live value and the other side keeps its committed value');
   check(run(s,'gameClocks.white.lastMoveTimestamp===12345&&gameClocks.black.lastMoveTimestamp===12345'),'both clock timestamps are rebased to monotonic restore time');
   check(run(s,'gameClockTimerId&&Array.from(__intervals.values()).filter(x=>x.fn===_tickGameClock).length===1&&__intervals.get(gameClockTimerId)&&__intervals.get(gameClockTimerId).ms===200'),'an active recovered clock owns exactly one 200 ms timer');
   check(run(s,'dlgTimeControl.type===\'bronstein\'&&dlgTimeControl.baseSec===600&&dlgTimeControl.incrementSec===5&&dlgTimeControl.delaySec===3'),'dialog time-control settings match the recovered clock');
@@ -136,7 +136,7 @@ exercise('legacy fallback',s=>{
   check(run(s,'gameState.posCount instanceof Map&&gameState.posCount.size===1&&gameState.posCount.get(6060)===1'),'missing legacy repetition data gets a safe current-position count');
   check(run(s,'stateHistory.length===1&&stateHistory[0].state.hash===6060&&stateHistory[0].state.posCount.get(6060)===1'),'missing history gets a playable base-state fallback');
   check(run(s,'_redoStack.length===0'),'missing redo data falls back to an empty stack');
-  check(run(s,'gameClocks.white.remainingSec===100&&gameClocks.black.remainingSec===200&&gameClocks.white.lastMoveTimestamp===20000'),'legacy clocks retain their values and rebase timestamps');
+  check(run(s,'gameClocks.white.remainingSec===99&&gameClocks.white.displayRemainingSec===99&&gameClocks.black.remainingSec===200&&gameClocks.white.lastMoveTimestamp===20000'),'R120-12 legacy clocks rebase timestamps and the side to move resumes from its live value');
   check(run(s,'dlgTimeControl.type===\'sudden\'&&dlgTimeControl.baseSec===300&&dlgTimeControl.incrementSec===0&&dlgTimeControl.delaySec===0'),'missing legacy timeControl is derived from the clock snapshot');
   check(run(s,'_setupFEN===null&&_importedStartMoveNum===1&&gameVariant===\'chess960\'&&gameSPID===77'),'legacy setup/import defaults and state-derived Chess960 identity are safe');
   check(run(s,'reviewBaseState.hash===6060&&__renders===1'),'legacy review base and rendering are initialized');
@@ -203,6 +203,50 @@ exercise('R-04 export, undo/redo and repetition after recovery',s=>{
   check(run(s,'__afterUndo.moves===2&&__afterUndo.history===3&&__afterUndo.hash===__afterTwoHash&&__afterUndo.redo===2'),'R-04 undo after recovery rewinds one full turn and preserves redo');
   check(run(s,'__afterRedo.moves===4&&__afterRedo.hash===__initialHash&&__afterRedo.repetition===2'),'R-04 redo after recovery restores the exact position and repetition state');
   check(run(s,'__cycleError===\'\'&&gameState.hash===__initialHash&&gameState.posCount.get(__initialHash)===3&&__claimStatus===\'claim_repetition\''),'R-04 the next repeated cycle produces the third occurrence and a claimable repetition',run(s,'({error:__cycleError,status:__claimStatus})'));
+});
+
+exercise('R120-06 an unfinished setup snapshot is restored into setup mode',s=>{
+  run(s,`
+    gameState=cloneS(initState());gameState.hash=4100;
+    moveRecords=[];stateHistory=[];_redoStack=[];gameOver=null;_gameOverStatusKey=null;
+    // The user deleted the white king while arranging pieces, then the crash hit.
+    gameState.board[7][4]=null;gameState.wk=null;
+    setupMode=true;
+    window.__setupSnap=JSON.parse(JSON.stringify(_recoveryBuildSnapshot()));
+    window.__setupApplied=_recoveryApplySnapshot(__setupSnap);
+  `);
+  check(run(s,'__setupSnap.setupMode===true'),'R120-06 the snapshot records that it was captured in setup mode');
+  check(run(s,'__setupApplied===true&&setupMode===true&&gameState.wk===null&&gameState.board[7][4]===null'),'R120-06 a setup snapshot restores into setup mode with the edited board intact');
+  check(run(s,"setupPiece==='pawn'&&setupErrors.length===0&&Array.isArray(setupHistory)&&setupHistory.length===0&&setupMarkerMode===null"),'R120-06 the restored session starts with a clean setup tool state');
+  check(run(s,'__renders===1&&__evals===0'),'R120-06 a restored setup session renders but dispatches no evaluation');
+});
+
+exercise('R120-06 a snapshot that cannot be a live game is refused before the reset',s=>{
+  run(s,`
+    gameState=cloneS(initState());gameState.hash=4200;
+    const legacy=JSON.parse(JSON.stringify(gameState));
+    legacy.board[7][4]=null;legacy.wk=null;
+    window.__liveRef=gameState;
+    window.__bad={gameState:legacy,moveRecords:[{notation:'e4'}],playerColor:'white',aiLevel:3,gameOver:null};
+    window.__badApplied=_recoveryApplySnapshot(__bad);
+  `);
+  check(run(s,'__badApplied===false'),'R120-06 a king-less snapshot without the setup flag is refused');
+  check(run(s,"gameState===__liveRef&&gameState.board[7][4]&&gameState.board[7][4].type==='king'"),'R120-06 the refusal happens before the live game is reset');
+});
+
+exercise('R120-10 undo refuses the synthetic recovery base',s=>{
+  run(s,`
+    const st=cloneS(initState());st.hash=4300;
+    window.__legacy2={gameState:JSON.parse(JSON.stringify(st)),
+      moveRecords:[{notation:'e4',san:'e4',color:'white'},{notation:'e5',san:'e5',color:'black'}],
+      playerColor:'white',aiLevel:3,gameOver:null};
+    window.__legacy2Applied=_recoveryApplySnapshot(__legacy2);
+    window.__baseLen=stateHistory.length;
+    undoMove();
+    window.__afterUndo={moves:moveRecords.length,history:stateHistory.length,hash:gameState.hash,redo:_redoStack.length};
+  `);
+  check(run(s,'__legacy2Applied===true&&__baseLen===1&&stateHistory[0].recoveryBase===true'),'R120-10 a snapshot without history gets a marked synthetic base');
+  check(run(s,'__afterUndo.moves===2&&__afterUndo.history===1&&__afterUndo.redo===0&&__afterUndo.hash===4300'),'R120-10 undo refuses the synthetic base and keeps every restored move');
 });
 
 console.log('round114-recovery-v2-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
