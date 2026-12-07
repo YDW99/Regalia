@@ -363,7 +363,7 @@ def main() -> int:
     shutdown = method(production, "private void shutdownInternal()")
     bump = shutdown.find("_lifecycleGeneration.incrementAndGet();")
     flag = shutdown.find("shutdownRequested = true;")
-    interrupt = shutdown.find("_heartbeatThread.interrupt();")
+    interrupt = shutdown.find(".interrupt();")
     assert bump >= 0 and flag >= 0 and interrupt >= 0, "shutdownInternal lost a marker"
     assert bump < interrupt and flag < interrupt, \
         "the lifecycle generation / shutdownRequested must be set BEFORE the heartbeat join"

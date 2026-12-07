@@ -94,7 +94,22 @@ check(G.computeHash(afterFree)!==G.computeHash(freeNoEp),'legal EP: hash WITH ep
 //   still pass them. Assert the STORED hash on the EP-creating push and after the
 //   EP right is gone.
 check(afterPush.hash===G.computeHash(afterPush),'the EP-creating push stores the hash it computed');
-check(afterFree.hash===G.computeHash(afterFree),'losing the EP right stores the hash it computed');
+check(afterFree.hash===G.computeHash(afterFree),'the EP-creating double push stores the hash it computed');
+// v1.2.4 round-119 (R119-01): afterFree is the state right after the black double
+//   push, so white STILL holds the en-passant right — the previous label claimed
+//   "EP right gone" without ever performing that transition, so an incremental
+//   update that forgets to REMOVE the stale EP term went undetected. Make a quiet
+//   white move (not the EP capture) and assert the stored hash there.
+const epLost=structuredClone(afterFree);
+const epTarget=afterFree.enPassantTarget;
+const quietMove=(G.allLegalMoves(epLost)||[]).find(m=>m&&m.from&&m.to
+  &&!(epTarget&&epTarget.row!=null&&m.to.row===epTarget.row&&m.to.col===epTarget.col));
+check(!!quietMove,'a non-EP-capture white move exists after the double push');
+if(quietMove){
+  G.makeMvInPlace(epLost,quietMove);
+  check(G._repetitionEpKey(epLost)===null,'the EP right is really gone after the quiet move');
+  check(epLost.hash===G.computeHash(epLost),'losing the EP right stores the hash it computed');
+}
 
 /* --- C. the legality trial must be pure --- */
 const before=JSON.stringify([...(afterPush.posCount||new Map())]);
