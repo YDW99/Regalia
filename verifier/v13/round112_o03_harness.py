@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Regalia
 #
 # AI-GEN: AI assisted
-# This code was AI-assisted and has been reviewed for GPL v3 compliance.
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
@@ -157,22 +157,25 @@ def extract_method(text, signature):
     raise SystemExit('FAIL unbalanced braces for ' + signature)
 
 
-def git_baseline(path):
-    """The git HEAD version of a repository file (the A/B oracle).
+# Fixed, independently reviewed pre-round-112 object. HEAD is the candidate in
+# both the upload channel and a local working tree, so it can never be the A/B
+# oracle. CI fetches this exact object; local runs may override it explicitly
+# with another reviewed commit, but never with an implicit moving ref.
+BASELINE_REF = os.environ.get(
+    'REGALIA_R112_BASELINE',
+    '5d2fdce4a12449397c58654e26110840ce1df01f')
 
-    Returns None when the baseline is unavailable OR is byte-identical to the
-    candidate file, i.e. when HEAD already carries the round-112 change (the CI
-    candidate tree overlays upload.zip into HEAD). Callers must SKIP then.
+
+def git_baseline(path):
+    """Read a file from the fixed pre-round-112 commit (the A/B oracle).
+
+    Unreadable or empty input returns None. Callers must fail closed; identical
+    bytes are a valid comparison result, not a reason to skip the test body.
     """
-    proc = subprocess.run(['git', '-C', str(ROOT), 'show', 'HEAD:' + path],
-                          capture_output=True, text=True)
+    proc = subprocess.run(
+        ['git', '-C', str(ROOT), 'show', BASELINE_REF + ':' + path],
+        capture_output=True, text=True)
     if proc.returncode != 0 or not proc.stdout:
-        return None
-    try:
-        candidate = (ROOT / path).read_text(encoding='utf-8')
-    except OSError:
-        return None
-    if proc.stdout == candidate:
         return None
     return proc.stdout
 
@@ -336,8 +339,7 @@ __BATCH_FIELDS__
             return false;
         }
         if ("isready".equals(command) && engineAnswersReadyOk) {
-            CountDownLatch latch = readyOkLatchHolder;
-            if (latch != null) latch.countDown();
+__LEGACY_READYOK_RELEASE__
 __READYOK_RESOLVE__
         }
         return true;
@@ -465,8 +467,7 @@ __BATCH_RESET__
     }
 
     private static void report(String scenario, long elapsedMs) {
-        System.out.println("SCENARIO " + scenario);
-        for (String c : transport.commands) {
+        System.out.println("SCENARIO " + scenario);        for (String c : transport.commands) {
             System.out.println("COMMAND " + c);
         }
         for (String m : Log.MESSAGES) {
@@ -477,6 +478,8 @@ __BATCH_RESET__
         System.out.println("ENGINE_READY_UNDER_SEND_LOCK " + EngineTransport.engineReadyCalledUnderSendLock);
 __BATCH_RESULT_PRINT__
     }
+
+__EXTRA_HELPERS__
 
     public static void main(String[] args) throws Exception {
         helper = newHelper();
@@ -509,6 +512,7 @@ __BATCH_RESULT_PRINT__
         for (String m : Log.MESSAGES) {
             System.out.println("WATCHDOG_LOG " + m);
         }
+__EXTRA_SCENARIOS__
         System.out.println("DONE");
     }
 }
@@ -516,7 +520,14 @@ __BATCH_RESULT_PRINT__
 
 
 def build_transport(stockfish_src, has_batch):
-    """Extract the protocol methods and assemble the transport source."""
+    """Extract the real protocol methods and assemble the host transport.
+
+    The Round-112 baseline uses readyOkLatchHolder. The Round-114 candidate
+    instead uses ReadyOkRequest + _pendingReadyOkRequests for EVERY isready.
+    Both paths execute their own production bytecode; neither is re-modelled in
+    Python. Extra FIFO fault-injection scenarios are candidate-only because the
+    fixed baseline has no shared request queue to exercise.
+    """
     code = strip_comments(stockfish_src)
     newline = re.search(r'private static final Pattern NEWLINE_PATTERN = [^;]+;', code)
     if not newline:
@@ -525,27 +536,159 @@ def build_transport(stockfish_src, has_batch):
     wait = extract_method(code, 'private boolean sendSetOptionAndWait(String name, String value)')
     batch = ''
     resolve = ''
+    legacy_release = ''
     callback = ''
     batch_fields = ''
     batch_wrapper = ''
+    extra_helpers = ''
+    extra_scenarios = ''
     if has_batch:
         batch = '\n'.join([
+            extract_method(code, 'private static final class ReadyOkRequest'),
+            extract_method(code, 'private boolean awaitReadyOkRequest('),
+            extract_method(code, 'private void failPendingReadyOkRequests()'),
             extract_method(code, 'private EngineConfigHelper.OptionBatchResult sendSetOptionBatch('),
             extract_method(code, 'private void onEngineReadyOk()'),
             extract_method(code, 'private void scheduleOptionBatchWatchdog('),
+            extract_method(code, 'private void awaitReadyAfterNewGame(String callerTag)'),
         ])
         resolve = '            onEngineReadyOk();'
-        batch_fields = ('    final java.util.concurrent.ConcurrentLinkedQueue<EngineConfigHelper.OptionBatchResult> _pendingOptionBatches =\n'
-                       '            new java.util.concurrent.ConcurrentLinkedQueue<EngineConfigHelper.OptionBatchResult>();')
-        batch_wrapper = ('    EngineConfigHelper.OptionBatchResult callSendSetOptionBatch(\n'
-                        '            java.util.List<EngineConfigHelper.OptionRequest> options) {\n'
-                        '        return sendSetOptionBatch(options);\n'
-                        '    }')
+        batch_fields = ('    final java.util.ArrayDeque<ReadyOkRequest> _pendingReadyOkRequests =\n'
+                       '            new java.util.ArrayDeque<ReadyOkRequest>();')
+        batch_wrapper = '''    EngineConfigHelper.OptionBatchResult callSendSetOptionBatch(
+            java.util.List<EngineConfigHelper.OptionRequest> options) {
+        return sendSetOptionBatch(options);
+    }
+    void respondReadyOk() { onEngineReadyOk(); }
+    int pendingReadyCount() {
+        synchronized (_readyOkLock) { return _pendingReadyOkRequests.size(); }
+    }
+    void failReadyRequests() { failPendingReadyOkRequests(); }
+    void callNewGame() { awaitReadyAfterNewGame("host-new-game"); }'''
         callback = ('    @Override public EngineConfigHelper.OptionBatchResult sendSetOptionBatch('
                     'java.util.List<EngineConfigHelper.OptionRequest> options) {\n'
                     '        lastResult = transport.callSendSetOptionBatch(options);\n'
                     '        return lastResult;\n'
                     '    }')
+        extra_helpers = '''    private static void waitForQueue(int expected) throws Exception {
+        for (int i = 0; i < 200; i++) {
+            if (transport.pendingReadyCount() == expected) return;
+            Thread.sleep(10L);
+        }
+        throw new AssertionError("queue did not reach " + expected
+                + "; actual=" + transport.pendingReadyCount());
+    }
+    private static Thread startBlockingWaiter(final boolean[] result) {
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                result[0] = transport.callSendSetOptionAndWait("Skill Level", "5");
+            }
+        }, "host-readyok-waiter");
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }'''
+        extra_scenarios = '''        // R-02 A: batch -> blocking. The first response confirms ONLY the batch.
+        reset(-1, false);
+        helper.applySettings();
+        boolean[] batchFirstResult = new boolean[]{false};
+        Thread batchFirstWaiter = startBlockingWaiter(batchFirstResult);
+        waitForQueue(2);
+        transport.respondReadyOk();
+        System.out.println("FIFO_BATCH_TO_BLOCKING_FIRST batchConfirmed=" + lastResult.isConfirmed()
+                + " pending=" + transport.pendingReadyCount() + " waiterAlive=" + batchFirstWaiter.isAlive());
+        transport.respondReadyOk();
+        batchFirstWaiter.join(1000L);
+        System.out.println("FIFO_BATCH_TO_BLOCKING_SECOND result=" + batchFirstResult[0]
+                + " pending=" + transport.pendingReadyCount() + " waiterAlive=" + batchFirstWaiter.isAlive());
+        transport.respondReadyOk(); // duplicate with no owner: must be harmless
+        System.out.println("FIFO_DUPLICATE_IDLE pending=" + transport.pendingReadyCount());
+
+        // R-02 B: blocking -> batch. The first response releases ONLY the waiter.
+        reset(-1, false);
+        boolean[] blockingFirstResult = new boolean[]{false};
+        Thread blockingFirstWaiter = startBlockingWaiter(blockingFirstResult);
+        waitForQueue(1);
+        helper.applySettings();
+        waitForQueue(2);
+        transport.respondReadyOk();
+        blockingFirstWaiter.join(1000L);
+        System.out.println("FIFO_BLOCKING_TO_BATCH_FIRST result=" + blockingFirstResult[0]
+                + " batchConfirmed=" + lastResult.isConfirmed() + " pending=" + transport.pendingReadyCount());
+        transport.respondReadyOk();
+        System.out.println("FIFO_BLOCKING_TO_BATCH_SECOND batchConfirmed=" + lastResult.isConfirmed()
+                + " pending=" + transport.pendingReadyCount());
+
+        // R-02 C: timeout leaves a tombstone; its late response cannot confirm B.
+        reset(-1, false);
+        boolean[] timeoutResult = new boolean[]{true};
+        Thread timeoutWaiter = startBlockingWaiter(timeoutResult);
+        waitForQueue(1);
+        timeoutWaiter.join(4500L);
+        System.out.println("FIFO_TIMEOUT result=" + timeoutResult[0]
+                + " pending=" + transport.pendingReadyCount() + " waiterAlive=" + timeoutWaiter.isAlive());
+        boolean[] afterTimeoutResult = new boolean[]{false};
+        Thread afterTimeoutWaiter = startBlockingWaiter(afterTimeoutResult);
+        waitForQueue(2);
+        transport.respondReadyOk();
+        System.out.println("FIFO_LATE_AFTER_TIMEOUT pending=" + transport.pendingReadyCount()
+                + " waiterAlive=" + afterTimeoutWaiter.isAlive() + " result=" + afterTimeoutResult[0]);
+        transport.respondReadyOk();
+        afterTimeoutWaiter.join(1000L);
+        System.out.println("FIFO_SECOND_AFTER_TIMEOUT result=" + afterTimeoutResult[0]
+                + " pending=" + transport.pendingReadyCount());
+
+        // R-02 D: batch watchdog also leaves a tombstone until its own readyok.
+        reset(-1, false);
+        helper.applySettings();
+        android.os.Handler.runDelayed();
+        System.out.println("FIFO_WATCHDOG batchConfirmed=" + lastResult.isConfirmed()
+                + " pending=" + transport.pendingReadyCount());
+        boolean[] afterWatchdogResult = new boolean[]{false};
+        Thread afterWatchdogWaiter = startBlockingWaiter(afterWatchdogResult);
+        waitForQueue(2);
+        transport.respondReadyOk();
+        System.out.println("FIFO_AFTER_WATCHDOG_FIRST pending=" + transport.pendingReadyCount()
+                + " waiterAlive=" + afterWatchdogWaiter.isAlive());
+        transport.respondReadyOk();
+        afterWatchdogWaiter.join(1000L);
+        System.out.println("FIFO_AFTER_WATCHDOG_SECOND result=" + afterWatchdogResult[0]
+                + " pending=" + transport.pendingReadyCount());
+
+        // R-02 E: teardown releases waiters as cancelled, never as confirmed.
+        reset(-1, false);
+        boolean[] teardownResult = new boolean[]{true};
+        Thread teardownWaiter = startBlockingWaiter(teardownResult);
+        waitForQueue(1);
+        helper.applySettings();
+        waitForQueue(2);
+        transport.failReadyRequests();
+        teardownWaiter.join(1000L);
+        System.out.println("FIFO_TEARDOWN result=" + teardownResult[0]
+                + " batchConfirmed=" + lastResult.isConfirmed() + " pending=" + transport.pendingReadyCount());
+        transport.respondReadyOk();
+        System.out.println("FIFO_TEARDOWN_LATE pending=" + transport.pendingReadyCount());
+
+        // R-02 F: ucinewgame uses the SAME FIFO as an option batch.
+        reset(-1, false);
+        Thread newGameWaiter = new Thread(new Runnable() {
+            @Override public void run() { transport.callNewGame(); }
+        }, "host-new-game-waiter");
+        newGameWaiter.setDaemon(true);
+        newGameWaiter.start();
+        waitForQueue(1);
+        helper.applySettings();
+        waitForQueue(2);
+        transport.respondReadyOk();
+        newGameWaiter.join(1000L);
+        System.out.println("FIFO_NEW_GAME_FIRST newGameAlive=" + newGameWaiter.isAlive()
+                + " batchConfirmed=" + lastResult.isConfirmed() + " pending=" + transport.pendingReadyCount());
+        transport.respondReadyOk();
+        System.out.println("FIFO_NEW_GAME_SECOND batchConfirmed=" + lastResult.isConfirmed()
+                + " pending=" + transport.pendingReadyCount());'''
+    else:
+        legacy_release = '''            CountDownLatch latch = readyOkLatchHolder;
+            if (latch != null) latch.countDown();'''
     out = TRANSPORT_TEMPLATE
     out = out.replace('__NEWLINE_PATTERN__', newline.group(0))
     out = out.replace('__STRIP_METHOD__', strip)
@@ -554,12 +697,15 @@ def build_transport(stockfish_src, has_batch):
     out = out.replace('__BATCH_FIELDS__', batch_fields)
     out = out.replace('__BATCH_WRAPPER__', batch_wrapper)
     out = out.replace('__READYOK_RESOLVE__', resolve)
+    out = out.replace('__LEGACY_READYOK_RELEASE__', legacy_release)
     harness = HARNESS_TEMPLATE.replace('__BATCH_CALLBACK__', callback)
+    harness = harness.replace('__EXTRA_HELPERS__', extra_helpers)
+    harness = harness.replace('__EXTRA_SCENARIOS__', extra_scenarios)
     if has_batch:
         harness = harness.replace('__BATCH_RESULT_FIELD__',
                                  '    static EngineConfigHelper.OptionBatchResult lastResult = null;')
         harness = harness.replace('__BATCH_RESET__',
-                                 '        transport._pendingOptionBatches.clear();\n'
+                                 '        transport._pendingReadyOkRequests.clear();\n'
                                  '        lastResult = null;')
         harness = harness.replace('__BATCH_RESULT_PRINT__',
                                  '        if (lastResult == null) {\n'
@@ -570,7 +716,8 @@ def build_transport(stockfish_src, has_batch):
                                  '                    + " failedValue=" + lastResult.failedValue()\n'
                                  '                    + " sent=" + lastResult.sentCount()\n'
                                  '                    + " count=" + lastResult.count\n'
-                                 '                    + " confirmed=" + lastResult.isConfirmed());\n'
+                                 '                    + " confirmed=" + lastResult.isConfirmed()\n'
+                                 '                    + " pending=" + transport.pendingReadyCount());\n'
                                  '        }')
     else:
         harness = harness.replace('__BATCH_RESULT_FIELD__', '')

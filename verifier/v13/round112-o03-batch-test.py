@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Regalia
 #
 # AI-GEN: AI assisted
-# This code was AI-assisted and has been reviewed for GPL v3 compliance.
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
@@ -79,9 +79,9 @@ prod_stockfish_src = H.STOCKFISH.read_text(encoding='utf-8')
 base_helper_src = H.git_baseline('src/main/java/com/Regalia/EngineConfigHelper.java')
 base_stockfish_src = H.git_baseline('src/main/java/com/Regalia/StockfishNative.java')
 if base_helper_src is None or base_stockfish_src is None:
-    print('NOTE SKIP A/B: HEAD already carries the round-112 sources (or the baseline is unreadable), '
-          'so this tree has no pre-change baseline to A/B against.')
-    raise SystemExit(0)
+    print('SKIPPED: fixed pre-round-112 baseline ' + H.BASELINE_REF
+          + ' is unavailable; the required source and runtime gates cannot run.')
+    raise SystemExit(78)
 
 helper_code = H.strip_comments(prod_helper_src)
 stockfish_code = H.strip_comments(prod_stockfish_src)
@@ -112,9 +112,10 @@ check('readyOkLatchHolder' not in batch_method,
 check('await(' not in watchdog and 'CountDownLatch' not in watchdog,
       'O-03: the confirmation watchdog never blocks either')
 check('readyOkLatchHolder' not in readyok_resolver,
-      'O-03: the batch confirmation does not steal the blocking waiters latch')
-check('_pendingOptionBatches' in readyok_resolver,
-      'O-03: the batch confirmation has its own queue')
+      'R-02: readyok resolution does not touch the retired shared latch slot')
+check('_pendingReadyOkRequests' in readyok_resolver
+      and 'pollFirst()' in readyok_resolver and '_pendingOptionBatches' not in readyok_resolver,
+      'R-02: one readyok polls exactly one owner from the unified FIFO')
 
 # The failure has to name the option.
 check("Failed to set option '" in batch_method and 'markWriteFailed' in batch_method,
@@ -126,9 +127,23 @@ check('describe()' in watchdog and 'lastName()' in watchdog,
 readyok_branch = stockfish_code[stockfish_code.find('if (READYOK_PATTERN.matcher(line).find())'):]
 readyok_branch = readyok_branch[:readyok_branch.find('Matcher bestMoveMatcher')]
 check('onEngineReadyOk()' in readyok_branch,
-      'O-03: the reader thread resolves the batch confirmation on readyok')
-check('readyOkLatchHolder' in readyok_branch,
-      'O-03: the reader thread still releases the blocking waiters latch')
+      'R-02: the reader delegates every readyok to the single FIFO resolver')
+check('readyOkLatchHolder' not in readyok_branch
+      and 'countDown()' not in readyok_branch,
+      'R-02 RED removed: the reader cannot independently release a second owner')
+
+# Every producer of isready must use the same request type and queue. In
+# particular, initialization and ucinewgame cannot bypass the option protocol.
+check('_pendingReadyOkRequests.add(request)' in stockfish_code
+      and '_pendingReadyOkRequests.add(initialReadyRequest)' in stockfish_code,
+      'R-02: blocking options, batches and initialization share the FIFO')
+new_game = H.extract_method(stockfish_code, 'private void awaitReadyAfterNewGame(String callerTag)')
+check('_pendingReadyOkRequests.add(request)' in new_game
+      and 'awaitReadyOkRequest(request' in new_game,
+      'R-02: ucinewgame also joins the FIFO and waits outside the producer lock')
+check('readyOkLatchHolder' not in stockfish_code
+      and '_pendingOptionBatches' not in stockfish_code,
+      'R-02: both legacy parallel acknowledgement mechanisms are gone')
 
 # Lock order: _autoConfigLock -> _engineOptionSendLock -> _readyOkLock.
 def blocks_within(text, lock_expr):
@@ -186,13 +201,16 @@ check(any('_engineOptionSendLock' in b for b in auto_blocks),
 check(all('isEngineReady(' not in b for b in send_blocks),
       'O-03: isEngineReady() is never called while the send lock is held')
 
-# R-02: the difficulty write must stay OUT of the configuration atomic
-# domain (pulling it in would mean taking the config locks on the
-# difficulty path - the very change O-03 must not make).
+# R-02/R-08: difficulty, full-strength and applySettings writes are one
+# serialised protocol domain. The old test asserted the exact opposite and would
+# have reintroduced interleaved setoption streams.
 difficulty = H.extract_method(helper_code, 'public void setGameDifficulty(int level)')
-check('_autoConfigLock' not in difficulty and '_engineOptionSendLock' not in difficulty,
-      'O-03: the difficulty write stays out of the configuration atomic domain '
-      '(R-02 untouched)')
+full_strength = H.extract_method(helper_code, 'public void forceFullStrength()')
+check(difficulty.count('synchronized (_engineOptionSendLock)') == 2
+      and '_autoConfigLock' not in difficulty,
+      'R-08: both difficulty branches serialise writes without inverting auto-config lock order')
+check('synchronized (_engineOptionSendLock)' in full_strength,
+      'R-08: full-strength writes share the same option-send lock')
 
 # The batch is wired into the Callbacks implementation.
 check('@Override public EngineConfigHelper.OptionBatchResult sendSetOptionBatch('
@@ -272,6 +290,49 @@ for name in ('healthy', 'write-failure', 'busy-engine'):
     check(not scenarios[name]['ready_under_send_lock'],
           'O-03 runtime: isEngineReady() is never called under the send lock '
           '(%s)' % name)
+
+# R-02 runtime fault injection: these lines come from the extracted production
+# Java queue, not from a Python simulation. A late response must consume its own
+# abandoned tombstone and must never acknowledge the next request.
+raw = report['raw']
+fifo_expectations = {
+    'FIFO_BATCH_TO_BLOCKING_FIRST batchConfirmed=true pending=1 waiterAlive=true':
+        'batch to blocking: first readyok confirms only the batch',
+    'FIFO_BATCH_TO_BLOCKING_SECOND result=true pending=0 waiterAlive=false':
+        'batch to blocking: second readyok releases the blocking waiter',
+    'FIFO_DUPLICATE_IDLE pending=0':
+        'duplicate readyok with no owner is harmless',
+    'FIFO_BLOCKING_TO_BATCH_FIRST result=true batchConfirmed=false pending=1':
+        'blocking to batch: first readyok releases only the blocking waiter',
+    'FIFO_BLOCKING_TO_BATCH_SECOND batchConfirmed=true pending=0':
+        'blocking to batch: second readyok confirms the batch',
+    'FIFO_TIMEOUT result=false pending=1 waiterAlive=false':
+        'timeout returns false and retains an abandoned tombstone',
+    'FIFO_LATE_AFTER_TIMEOUT pending=1 waiterAlive=true result=false':
+        'late readyok consumes its own timeout tombstone, not the next waiter',
+    'FIFO_SECOND_AFTER_TIMEOUT result=true pending=0':
+        'the next waiter completes only on its own readyok',
+    'FIFO_WATCHDOG batchConfirmed=false pending=1':
+        'batch watchdog abandons without dequeuing or false confirmation',
+    'FIFO_AFTER_WATCHDOG_FIRST pending=1 waiterAlive=true':
+        'post-watchdog late readyok cannot release the next waiter',
+    'FIFO_AFTER_WATCHDOG_SECOND result=true pending=0':
+        'post-watchdog waiter requires its own response',
+    'FIFO_TEARDOWN result=false batchConfirmed=false pending=0':
+        'teardown releases waiters as cancelled and clears every request',
+    'FIFO_TEARDOWN_LATE pending=0':
+        'readyok after teardown has no stale owner',
+    'FIFO_NEW_GAME_FIRST newGameAlive=false batchConfirmed=false pending=1':
+        'new-game handshake owns the first response in the shared FIFO',
+    'FIFO_NEW_GAME_SECOND batchConfirmed=true pending=0':
+        'option batch after new game requires the second response',
+}
+for expected, label in fifo_expectations.items():
+    check(expected in raw, 'R-02 runtime: ' + label)
+check('RESULT failedIndex=-1' in raw and 'confirmed=true pending=0' in raw,
+      'R-02 runtime: healthy batch is confirmed and leaves no queue residue')
+check('RESULT failedIndex=2' in raw and 'confirmed=false pending=0' in raw,
+      'R-02 runtime: failed option write leaves no phantom isready owner')
 
 if failures:
     raise SystemExit('round112-o03-batch-test: FAILED ' + ', '.join(failures))

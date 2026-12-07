@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Regalia
 #
 # AI-GEN: AI assisted
-# This code was AI-assisted and has been reviewed for GPL v3 compliance.
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
@@ -200,6 +200,13 @@ public final class ExportCleanupHarness {
   // The RESULT_OK-with-null-data branch: data is null, so the branch runs.
   static Object data = null;
   public static void main(String[] args){
+    // Negative control for the Log substitute itself: a three-argument warning
+    // MUST expose the throwable to the assertions below. If the stub discards
+    // it, this probe fails instead of giving a false no-sensitive-data pass.
+    Log.lines.clear();
+    Log.w(TAG, "negative-control", new RuntimeException(SENSITIVE));
+    System.out.println("THROWABLEPROBE "+Log.lines.get(0));
+    Log.lines.clear();
     try {
 __BRANCH__
         }
@@ -224,12 +231,13 @@ public final class Log {
   public static int d(String tag,String msg){return record(tag,msg);}
   public static int i(String tag,String msg){return record(tag,msg);}
   public static int w(String tag,String msg){return record(tag,msg);}
-  public static int w(String tag,String msg,Throwable tr){return record(tag,msg);}
-  public static int e(String tag,String msg){return record(tag,msg);}
-  public static int e(String tag,String msg,Throwable tr){return record(tag,msg);}
-  private static int record(String tag,String msg){
-    lines.add(msg);
-    System.err.println("STUB-LOG "+tag+": "+msg);
+  public static int w(String tag,String msg,Throwable tr){return record(tag,msg,tr);}
+  public static int e(String tag,String msg){return record(tag,msg,null);}
+  public static int e(String tag,String msg,Throwable tr){return record(tag,msg,tr);}
+  private static int record(String tag,String msg){return record(tag,msg,null);}
+  private static int record(String tag,String msg,Throwable tr){
+    lines.add(tr==null?msg:(msg+" || "+tr.toString()));
+    System.err.println("STUB-LOG "+tag+": "+msg+(tr==null?"":" ("+tr+")"));
     return 0;
   }
 }
@@ -258,6 +266,10 @@ with tempfile.TemporaryDirectory(prefix='regalia-r112-export-') as tmp:
           'WORK-01: the injected cleanup exception does not escape')
     js_lines = [l[3:] for l in stdout.splitlines() if l.startswith('JS ')]
     log_lines = [l[4:] for l in stdout.splitlines() if l.startswith('LOG ')]
+    probes = [l[len('THROWABLEPROBE '):] for l in stdout.splitlines()
+              if l.startswith('THROWABLEPROBE ')]
+    check(len(probes) == 1 and 'content://' in probes[0] and '1.e4' in probes[0],
+          'negative control: the Log substitute exposes throwable content')
     check(any("onFilePickerError('no_data')" in j for j in js_lines),
           'WORK-01: the onFilePickerError(no_data) receipt is still sent')
     check(len(log_lines) >= 1,

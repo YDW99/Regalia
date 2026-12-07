@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Regalia
 #
 # AI-GEN: AI assisted
-# This code was AI-assisted and has been reviewed for GPL v3 compliance.
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
@@ -60,12 +60,16 @@ for label, script in CHECKS:
     started = time.time()
     proc = subprocess.run([sys.executable, str(path)], capture_output=True, text=True)
     elapsed = time.time() - started
-    if proc.returncode == 0:
-        passes = proc.stdout.count('PASS ')
+    passes = proc.stdout.count('PASS ')
+    if proc.returncode == 0 and passes > 0:
         print('PASS %-42s (%s, %d checks, %.1fs)'
               % (label, script, passes, elapsed))
     else:
-        print('FAIL %-42s (%s, %.1fs)' % (label, script, elapsed))
+        state = 'SKIPPED' if proc.returncode == 78 else 'FAIL'
+        reason = ('required check skipped' if proc.returncode == 78
+                  else 'zero assertions' if proc.returncode == 0
+                  else 'exit code %d' % proc.returncode)
+        print('%s %-42s (%s, %s, %.1fs)' % (state, label, script, reason, elapsed))
         sys.stdout.write(proc.stdout[-4000:])
         sys.stderr.write(proc.stderr[-4000:])
         failed.append(label)

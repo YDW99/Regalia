@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Regalia
 #
 # AI-GEN: AI assisted
-# This code was AI-assisted and has been reviewed for GPL v3 compliance.
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
@@ -159,22 +159,19 @@ def extract_method(text, signature):
     raise SystemExit('FAIL unbalanced braces for ' + signature)
 
 
-baseline = None
+baseline_ref = os.environ.get('REGALIA_R112_BASELINE',
+                              '5d2fdce4a12449397c58654e26110840ce1df01f')
 try:
-    baseline = subprocess.run(['git', '-C', str(ROOT), 'show',
-                               'HEAD:src/main/java/com/Regalia/StockfishNative.java'],
-                              capture_output=True, text=True, check=True).stdout
+    baseline = subprocess.run(
+        ['git', '-C', str(ROOT), 'show',
+         baseline_ref + ':src/main/java/com/Regalia/StockfishNative.java'],
+        capture_output=True, text=True, check=True).stdout
 except Exception:
     baseline = None
-candidate_src = (ROOT / 'src/main/java/com/Regalia/StockfishNative.java').read_text(encoding='utf-8')
-if baseline and baseline == candidate_src:
-    print('NOTE SKIP: HEAD already carries the round-112 StockfishNative.java, so this tree has '
-          'no pre-change equivalence oracle.')
-    raise SystemExit(0)
 if not baseline:
-    print('NOTE SKIP: the git baseline of StockfishNative.java is not available in this tree; '
-          'the equivalence oracle would be unverifiable.')
-    raise SystemExit(0)
+    print('SKIPPED: fixed pre-round-112 baseline ' + baseline_ref
+          + ' is unavailable; the required equivalence oracle cannot run.')
+    raise SystemExit(78)
 
 baseline_code = strip_comments(baseline)
 base_emit = extract_method(baseline_code, 'private void emitSearchProgress(int multiPVIndex')
