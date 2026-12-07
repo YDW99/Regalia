@@ -196,9 +196,9 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 # v1.2.4 round-117: defect closure (recovery UCI_Chess960 before dispatch, MultiPV
 #   late-index cap, stats import handoff de-duplication, directory-fsync null
 #   guard, atomic option epoch, ponder discard-flag decision) rebuilt chess.html.
-#   Current SHA-256 3963219c814384ce9583335445b71dc4b4a92827daaab52131b623a0aef4ada5 / 1746488 B / 28632 LF.
+#   Current SHA-256 003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6 / 1746488 B / 28632 LF.
 #   Previous round-117 pin ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557 / 1745788 B / 28621 LF retained above as history.
-BUNDLE_SHA256 = "3963219c814384ce9583335445b71dc4b4a92827daaab52131b623a0aef4ada5"
+BUNDLE_SHA256 = "003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
