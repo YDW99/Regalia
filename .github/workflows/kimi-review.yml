@@ -56,7 +56,11 @@ concurrency:
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # v1.2.4 round-120 (R120-27): keep a JOB-level backstop (the workflow-contract
+    #   gate requires a positive job timeout) but make it LARGER than the 30-minute
+    #   step cap, so the step fires first and continue-on-error turns it into success.
+    timeout-minutes: 60
+
     if: >-
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository
@@ -80,6 +84,11 @@ jobs:
         # S5: an API outage, quota exhaustion or a false-positive finding must
         # degrade to a warning, never block a merge.
         continue-on-error: true
+        # v1.2.4 round-120 (R120-27): the 30-minute cap used to sit at JOB level, where
+        #   reaching it cancels the whole job and continue-on-error cannot rescue it —
+        #   an advisory check could then end in a non-success state. A step-level
+        #   timeout only fails this step, which continue-on-error turns into success.
+        timeout-minutes: 30
         with:
           kimi_api_key: ${{ secrets.MOONSHOT_API_KEY }}
           github_token: ${{ github.token }}
@@ -119,6 +128,10 @@ jobs:
           script: |
             const message = 'Kimi Code Review skipped: fork PRs do not receive repository secrets. ' +
                   'This is intentional (never switch to a trigger that leaks secrets to forks). ' +
+                  'Re-running this workflow does NOT restore the review: GitHub reuses the ' +
+                  'original event payload, so head.repo.full_name still points at the fork. ' +
+                  'Push the branch into this repository and open a NEW pull request to get ' +
+                  'a review. ' +
                   'A maintainer can rerun the review after pushing the branch into this repository.';
             try {
               await github.rest.issues.createComment({
