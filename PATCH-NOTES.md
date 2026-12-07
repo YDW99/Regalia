@@ -1286,4 +1286,17 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **未做**：恢复快照哈希重算（跨版本才可达 + 与恢复夹具耦合，记入 `docs/wiki/Known-Issues.md`）；PMD 命名／实现类型、SonarCloud 123 项风格与历史债、既有 CodeQL 41 项误报与 ROB-05 保持既有决定。
 - **bundle**：由 `build-chess.py` 重建，**1,745,788 B / 28,621 LF / `ca9a664a…`**（连续两次重建逐字节一致）；v11/v13 pin、7 份台账当前值指针与 wiki 事实标记（bundle 指纹／字节／行数、`java-lines` 18,390）同步推进。
 - **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮未新增顶层门禁（电池仍为 32 项），workflow 未改。
+
+## v1.2.4 round-118（2026-12-08）
+
+依据 PR #68 第三、四批评审（39 + 16 条）的逐条分诊实施；本轮**不改任何 `chess.src/` 模块**，因此 **bundle 不重建**（仍为 1,745,788 B / 28,621 LF / `ca9a664a…`），双 pin 与 wiki bundle 事实不变。
+
+- **R118-01 统计页交接回执只清自己派发的那份**：`MainActivity` 的在途守卫改为绑定**已派发的 payload**（新增 `_statsImportHandoffDispatchedPgn`）；A 的回执未返回期间写入的 B 不再被时间门槛跳过，也不再被 A 的回调清空。
+- **R118-02 `stopPonder()` 与 `go ponder` 提交协调**：在 `_discardFlagLock` 内自增 `_stopRequestedSeq`，使 `sendUciCommand()` 的写入侧补偿能看见"写入期间到达的停止"（R117-19 之后仍存在的窗口）；未提交的搜索仍不置丢弃标记。
+- **R118-03 `LIVE-MANIFEST` 调用方路径更正**（我的笔误）：`verifier/v11/run-and-log.sh` 的依赖方是 `verifier/v11/negative-tests.py`，不是 v13。
+- **R118-04／05／35／36 测试加固**：过路兵场景的**存储哈希**断言（EP 创建与失效两种状态）；MultiPV 降级后的正向用例改为发送不同分数/PV 并断言**存储值已替换**；和棋申领补**玩家执黑**一组断言，并断言玩家回合弹窗时 `gameOver===null`。
+- **R118-06／07／37 交接门禁加固**：夹具超时改为从生产源码提取 `STATS_IMPORT_HANDOFF_TIMEOUT_MS`；复位断言限定到**完成回调**（`onReceiveValue` 之后）；缺方法回退**仅在 `--git-rev` 时允许**，默认运行直接失败。
+- **文档 6 项**：`BUILDING.md` 补 Node.js 与 round-115 固定基线 `git fetch` 前置；`docs/wiki/README.license` 更正"三个 wiki 门禁并非每次推送都跑"；`README.md` 删除已移除的 `../version.properties` 回退说明；`network_security_config.xml` 注释补"独立测试配置也必须移除 debug 信任锚或设 `overridePins=false`"（只改注释，有效 XML 不变）；`Home.md` 明确证书固定保证只对 release 成立；`Troubleshooting.md` 说明"先选等级 7 再启用 Elo 限制"时 ⚙️ 不代表自动残局库查询已关闭。
+- **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮未新增顶层门禁（电池仍为 32 项），workflow 未改。
+- **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。
 - **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。

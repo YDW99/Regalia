@@ -32,7 +32,7 @@ _(none)_
 | `verifier/v11/negative-tests.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v11/rename-only-proof.py` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v11/round72-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
-| `verifier/v11/run-and-log.sh` | live | executed by the live verifier/v13/negative-tests.py (transitive dependency, round-117) |
+| `verifier/v11/run-and-log.sh` | live | executed by the live verifier/v11/negative-tests.py (transitive dependency; round-117 marked it live, round-118 corrected the caller path) |
 | `verifier/v11/secret_scan.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v11/source-gate.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v11/source_archive.py` | live | invoked by a workflow, a live runner, or imported by one |

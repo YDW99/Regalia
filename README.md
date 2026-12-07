@@ -291,7 +291,7 @@ Regalia/
 ├── UBIQUITOUS_LANGUAGE.md      # Domain terminology glossary (English) — 80+ chess/engine/PGN/UI terms
 ├── Regalia-bug-hunting-methodology.md # Hidden-bug discovery & repair methodology
 ├── About_v18.x.x_.md           # Historical v18.x.x versioning note
-├── build.gradle                # Gradle build config (reads version.properties at project root, then ../version.properties fallback; release fails fast when missing; versionCode=max(VERSION_BUILD, major*10000+minor*100+patch)=10204, v1/v2/v3 signing, NDK 27.2, cmake 3.31.6+)
+├── build.gradle                # Gradle build config (reads version.properties at the PROJECT ROOT only; release fails fast when it is missing or incomplete; versionCode=max(VERSION_BUILD, major*10000+minor*100+patch)=10204, v1/v2/v3 signing, NDK 27.2, cmake 3.31.6+)
 ├── settings.gradle             # Gradle settings (plugin/repo config)
 ├── gradle.properties           # Gradle properties (JDK 17, Xmx4096m; heap dumps → .gradle-dumps/, round-56)
 ├── version.properties          # Version single-source-of-truth (round-56 NEW, committed: 1/2/4/124 → versionCode 10204; no secrets)

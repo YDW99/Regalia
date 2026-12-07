@@ -3,6 +3,33 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-118 verification checkpoint (2026-12-08)
+
+Round-118 is a defect-closure round that touches **no `chess.src/` module**, so
+the bundle is NOT rebuilt: `chess.html` stays at **1,745,788 bytes / 28,621 LF**,
+SHA-256 `ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`.
+v11/v13 pins, the seven `README.license` pointers and the wiki fact markers are
+therefore unchanged; versionCode 10204 / versionName `1.2.4`, arm64-v8a, SDK 35,
+Java 17, Gradle 8.11.1, AGP 8.7.3, NDK 27.2.12479018 and the pinned Stockfish are
+unchanged.
+
+### Local verification prerequisites (round-118 additions)
+
+`round114-run-all.py` / `round115-run-all.py` / `round116-run-all.py` start
+`node` directly, and the round-115 sub-scripts read the fixed baseline object
+with `git show`. A shallow clone therefore fails with `FileNotFoundError` or
+exit code 78. Prepare the environment first:
+
+```bash
+# Node.js must be on PATH (the round-114/115/116 batteries spawn `node` directly)
+node --version
+# the round-115 A/B control needs this fixed baseline object
+git fetch --no-tags origin 5d2fdce4a12449397c58654e26110840ce1df01f
+export JAVA_HOME=/path/to/jdk17
+export PATH="$JAVA_HOME/bin:$PATH"
+python3 verifier/v13/round114-run-all.py
+```
+
 ## v1.2.4 round-117 verification checkpoint (2026-12-07)
 
 Round-117 is a defect-closure round: it DOES rebuild the bundle.

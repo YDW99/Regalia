@@ -1189,18 +1189,23 @@ public class MainActivity extends Activity {
         //   (fallback mode / chess.html still loading) destroyed the entire
         //   stats-page import with no log and no user feedback.
         final long handoffNow = android.os.SystemClock.elapsedRealtime();
-        if (StatsActivity.importedPGNOnStats != null
-                && statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)) {
+        final String pendingStatsPgn = StatsActivity.importedPGNOnStats;
+        if (pendingStatsPgn != null
+                && statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)
+                && pendingStatsPgn.equals(_statsImportHandoffDispatchedPgn)) {
             // v1.2.4 round-117 (R117-05): the previous dispatch has not been
-            //   answered yet, so dispatching the same payload again would create
+            //   answered yet, so dispatching the SAME payload again would create
             //   a second JS import action. Skipped, not dropped: the callback
             //   still clears the payload on ok/deferred, and the timeout
             //   re-enables a retry if it never answers.
+            // v1.2.4 round-118 (R118-01): a DIFFERENT payload is a new import and
+            //   must be dispatched even while the older receipt is pending.
             Log.i(TAG, "Stats import-back handoff still in flight — skipping duplicate dispatch"); // mobsf-ignore: android_logging
-        } else if (StatsActivity.importedPGNOnStats != null) {
-            final String importedPGN = StatsActivity.importedPGNOnStats;
+        } else if (pendingStatsPgn != null) {
+            final String importedPGN = pendingStatsPgn;
             if (webView != null && importedPGN.length() > 0) {
                 _statsImportHandoffDispatchedAt = handoffNow;
+                _statsImportHandoffDispatchedPgn = importedPGN;
                 String jsonPGN;
                 try {
                     jsonPGN = new org.json.JSONObject().put("pgn", importedPGN).toString();
@@ -1240,7 +1245,12 @@ public class MainActivity extends Activity {
                                 // The PGN is now owned by JS (delivered or
                                 // held by the handoff dialog).
                                 Log.i(TAG, "Stats import-back handoff: " + result); // mobsf-ignore: android_logging
-                                StatsActivity.importedPGNOnStats = null;
+                                // v1.2.4 round-118 (R118-01): clear ONLY the payload
+                                //   this callback dispatched. A newer PGN written while
+                                //   the receipt was pending must survive.
+                                if (importedPGN.equals(StatsActivity.importedPGNOnStats)) {
+                                    StatsActivity.importedPGNOnStats = null;
+                                }
                             } else {
                                 // unavailable / error / null / parse failure:
                                 // keep the static field for a later onResume.
@@ -1249,6 +1259,7 @@ public class MainActivity extends Activity {
                             // v1.2.4 round-117 (R117-05): the handoff is answered
                             //   either way, so a later onResume may dispatch again.
                             _statsImportHandoffDispatchedAt = 0L;
+                            _statsImportHandoffDispatchedPgn = null;
                         }
                     });
             }
@@ -1269,6 +1280,11 @@ public class MainActivity extends Activity {
     //   later handoffs permanently.
     private static final long STATS_IMPORT_HANDOFF_TIMEOUT_MS = 10000L;
     private static volatile long _statsImportHandoffDispatchedAt = 0L;
+    // v1.2.4 round-118 (R118-01): the in-flight guard must be bound to the payload
+    //   it dispatched. A NEWER PGN written while an older receipt is still pending
+    //   must not be suppressed by the timestamp, and the older callback must not
+    //   clear it.
+    private static volatile String _statsImportHandoffDispatchedPgn = null;
 
     /** v1.2.4 round-117 (R117-05): true while a stats-page PGN handoff dispatched
      *  at {@code dispatchedAtElapsedMs} may still be waiting for its callback.

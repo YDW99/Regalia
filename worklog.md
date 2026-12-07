@@ -1532,3 +1532,14 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - Bundle rebuilt deterministically: 1,745,788 B / 28,621 LF / `ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`; v11/v13 pins, seven ledger pointers and the wiki fact markers advanced in the same batch.
 - Not done on purpose: recovery-snapshot hash recomputation (cross-version only, coupled to the recovery fixture — recorded in Known-Issues), PMD naming/implementation-type nits, the 123 SonarCloud style/debt items, and the standing CodeQL 41 / ROB-05 decisions.
 - No new top-level guard (battery stays at 32), no workflow change, no version change, no remote write.
+
+## round-118 defect closure (third + fourth review batches) — 2026-12-08
+
+- Triaged 39 + 16 new review items; adopted 50 into the plan, dropped 5 (4 already closed by round-117, 1 transient pin/file mismatch that the bot commit resolved).
+- R118-01: the stats-page handoff guard is now bound to the DISPATCHED payload, so a newer PGN written while an older receipt is pending is neither suppressed by the timestamp nor cleared by the older callback.
+- R118-02: `stopPonder()` bumps `_stopRequestedSeq` under `_discardFlagLock`, so a stop landing while "go ponder" is being WRITTEN is seen by the write-side compensation in `sendUciCommand()` (the window R117-19 left open).
+- R118-03: fixed my own manifest typo — `verifier/v11/run-and-log.sh` is executed by `verifier/v11/negative-tests.py`, not v13.
+- Test hardening: stored-hash assertions on the en-passant push and after the EP right is gone; the MultiPV downgrade case now sends a different score/PV and asserts the stored value was replaced; draw-claim gained a black-player set plus `gameOver===null` on the player turn; the handoff fixture reads `STATS_IMPORT_HANDOFF_TIMEOUT_MS` from production, the reset assertion is scoped to the completion callback, and the missing-method fallback is allowed only with `--git-rev`.
+- Docs: BUILDING.md Node.js + fixed-baseline `git fetch` prerequisites, wiki README.license trigger scope, README.md parent-dir version fallback removal, network_security_config comment (comment only, effective XML unchanged), Home.md release-only pinning guarantee, Troubleshooting.md level-7 + Elo-limit caveat.
+- No `chess.src/` change, therefore NO bundle rebuild: chess.html stays 1,745,788 B / 28,621 LF / `ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`; pins, ledger pointers and wiki bundle facts unchanged.
+- Not done in this round (recorded in the round-118 plan): the remaining P1 items (recovery-snapshot move prefixes, clock-restore live remaining, tablebase clock polling on rollback, initEngine/shutdown race, review-snapshot live board, native-read import identity) plus P3 (18) and P4 (4 workflow items that need a manual push).

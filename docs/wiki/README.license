@@ -9,10 +9,11 @@ These 18 files are the SOURCE of the project's GitHub wiki. The
 `YDW99/Regalia.wiki.git` repository on every push to `upload` **that touches
 `docs/wiki/**` or the workflow itself** (its `paths:` filter), after the three
 wiki gates (`wiki-facts.py` / `wiki-links.py` / `wiki-ledger.py`) pass. A push
-that only changes `src/` or `verifier/` does NOT run the publisher — but the
-same three gates DO run in the candidate-tree battery
-(`unzip-folder-optimized.yml`), so a wiki fact or ledger mismatch still blocks
-delivery. The wiki is therefore a generated artefact of this repository — edit
+that only changes `src/` or `verifier/` runs NEITHER the publisher NOR the three
+gates: `unzip-folder-optimized.yml` accepts only pushes touching `upload.zip` or
+the workflow itself, plus PR and manual entries. The three gates therefore run
+when a later `upload.zip` is delivered, on a PR, or on a manual dispatch — they
+are not a per-push delivery gate for source-only pushes. The wiki is therefore a generated artefact of this repository — edit
 here, never in the wiki web UI.
 
   - Home.md                  entry page / reading routes / quick facts

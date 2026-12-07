@@ -68,7 +68,12 @@
                  platform default is deliberately kept so local TLS inspection
                  keeps working; use a separate test configuration whose chain
                  matches a controlled test pin when a pinned debug session is
-                 required. The effective XML is unchanged. -->
+                 required. The effective XML is unchanged. round-118 (R118-19): a separate test
+                 configuration must ALSO remove the applicable debug-overrides trust
+                 anchors (or set overridePins="false" on them) — otherwise a positive
+                 pin test passing proves nothing, because the default anchors still
+                 bypass the pin-set; use an equally-trusted chain that does NOT match
+                 the pin as the negative case. -->
             <certificates src="system"/>
             <certificates src="user"/>
         </trust-anchors>

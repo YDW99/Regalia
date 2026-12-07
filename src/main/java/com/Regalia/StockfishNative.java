@@ -5412,6 +5412,16 @@ public class StockfishNative {
         //   stopAndWaitForBestmove for the rationale.
         boolean _armDiscard;
         synchronized (_discardFlagLock) {
+            // v1.2.4 round-118 (R118-02): bumping _stopRequestedSeq makes the
+            //   write-side check in sendUciCommand() (which compares it against
+            //   _stopSeqAtDispatch) arm the discard flag and re-issue "stop" when a
+            //   stopPonder() lands while "go ponder" is being WRITTEN — the window
+            //   between stopArrivedDuringSetup() and the commit-marker publication,
+            //   where _goIssuedForCurrentState is still false. A stop that arrives
+            //   BEFORE the go is dispatched is harmless: the queued task abandons
+            //   itself via _lastStopSeq, and any later go captures the new value as
+            //   its own baseline.
+            _stopRequestedSeq++;
             _armDiscard = _goIssuedForCurrentState;
             if (_armDiscard) {
                 _discardingPonderBestmove = true; // Discard the ponder's bestmove when it arrives
