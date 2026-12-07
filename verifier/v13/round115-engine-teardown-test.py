@@ -161,6 +161,10 @@ public final class @@CLASS@@ {
   //   whether a "go ponder" was actually written. The fixed baseline never reads
   //   this field, so declaring it keeps both harness shapes compilable.
   volatile boolean _goIssuedForCurrentState = true;
+  // v1.2.4 round-118 (R118-02): stopPonder() now bumps _stopRequestedSeq so the
+  //   write-side compensation in sendUciCommand() can see a stop that lands while
+  //   "go ponder" is being written.
+  volatile long _stopRequestedSeq = 0;
   volatile boolean _discardingPonderBestmove = false;
   final Object _discardFlagLock = new Object();
   final Object stateLock = new Object();

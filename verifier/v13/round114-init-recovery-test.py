@@ -155,8 +155,9 @@ final class MainActivity {
     final AtomicInteger backFallbackGeneration = new AtomicInteger(0);
     static final int BACK_FALLBACK_MS = 250;
     // v1.2.4 round-117 (R117-05): the extracted handoff helper references this
-    //   production constant.
-    static final long STATS_IMPORT_HANDOFF_TIMEOUT_MS = 10000L;
+    //   production constant. round-118 (R118-06) substitutes the PRODUCTION value
+    //   so the gate cannot stay green against a stale window.
+    static final long STATS_IMPORT_HANDOFF_TIMEOUT_MS = @@HANDOFF_TIMEOUT@@L;
     int finishCount;
     WebView webView;
     String fallback;
@@ -500,6 +501,24 @@ public final class StockfishNative {
 '''
 
 
+def production_handoff_timeout(source: str) -> str:
+    """v1.2.4 round-118 (R118-06): read STATS_IMPORT_HANDOFF_TIMEOUT_MS from the
+    production source so the fixture cannot drift from it."""
+    marker = "STATS_IMPORT_HANDOFF_TIMEOUT_MS = "
+    at = source.find(marker)
+    if at < 0:
+        raise AssertionError("STATS_IMPORT_HANDOFF_TIMEOUT_MS disappeared from MainActivity")
+    digits = ""
+    for char in source[at + len(marker):]:
+        if char.isdigit():
+            digits += char
+        elif digits:
+            break
+    if not digits:
+        raise AssertionError("STATS_IMPORT_HANDOFF_TIMEOUT_MS has no numeric value")
+    return digits
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--git-rev", help="read both production files from this fixed git revision")
@@ -510,19 +529,30 @@ def main() -> int:
     # v1.2.4 round-117 (R117-05): the stats-page handoff guard is a pure static
     #   helper, so it is executed against injected timestamps. A --git-rev
     #   baseline predates it: keep the harness shape and skip the case there.
+    # v1.2.4 round-118 (R118-06): the fixture constant is no longer hard-coded to
+    #   10 s — it is read from the production declaration, so a production change
+    #   cannot leave this gate green against a stale window.
+    # v1.2.4 round-118 (R118-37): the missing-method fallback is allowed ONLY for
+    #   an explicit --git-rev baseline. A default run must fail loudly instead of
+    #   silently substituting a constant-false stub.
     try:
         handoff_src = method(main_source, "static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs)")
+        handoff_timeout = production_handoff_timeout(main_source)
         handoff_case = """run("stats import handoff suppresses only a still-pending dispatch", () -> {
+            final long T = MainActivity.STATS_IMPORT_HANDOFF_TIMEOUT_MS;
             check(!MainActivity.statsImportHandoffInFlight(0L, 5000L), "an idle handoff is not in flight");
             check(MainActivity.statsImportHandoffInFlight(1000L, 1000L), "a just-dispatched handoff is in flight");
-            check(MainActivity.statsImportHandoffInFlight(1000L, 6000L), "a pending handoff stays in flight inside the window");
-            check(!MainActivity.statsImportHandoffInFlight(1000L, 11000L), "a callback that never arrived must not block later handoffs");
+            check(MainActivity.statsImportHandoffInFlight(1000L, 1000L + T - 1L), "a pending handoff stays in flight inside the window");
+            check(!MainActivity.statsImportHandoffInFlight(1000L, 1000L + T), "a callback that never arrived must not block later handoffs");
             check(!MainActivity.statsImportHandoffInFlight(1000L, 900L), "a backwards clock must not suppress a retry");
         });"""
     except AssertionError:
+        if args.git_rev is None:
+            raise
         handoff_src = ("    static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs) {\n"
                        "        return false;\n"
                        "    }")
+        handoff_timeout = "10000"
         handoff_case = ""
 
     activity_java = MAIN_TEMPLATE.replace(
@@ -539,7 +569,8 @@ def main() -> int:
         "@@BACK_CURRENT_GEN@@", method(main_source, "int currentBackGeneration()")
     ).replace(
         "@@BACK_HANDLE@@", method(main_source, "private boolean handleBackKeyPress()")
-    ).replace("@@HANDOFF@@", handoff_src).replace("@@HANDOFF_CASE@@", handoff_case).replace("Log.", "Log.")
+    ).replace("@@HANDOFF@@", handoff_src).replace("@@HANDOFF_CASE@@", handoff_case).replace(
+        "@@HANDOFF_TIMEOUT@@", handoff_timeout).replace("Log.", "Log.")
     native_java = NATIVE_TEMPLATE.replace(
         "@@INIT_ENGINE@@", method(native_source, "public void initEngine()")
     ).replace("Log.", "NativeLog.")
@@ -551,8 +582,15 @@ def main() -> int:
         assert "initRetryCount = 0;" in main_source
         assert "statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)" in main_source, \
             "the stats import handoff is no longer guarded against a duplicate dispatch"
-        assert "_statsImportHandoffDispatchedAt = 0L;" in main_source, \
-            "the handoff marker is no longer released in the callback"
+        # v1.2.4 round-118 (R118-07): the marker must be released in the COMPLETION
+        #   callback, not merely somewhere in the file — a field initializer would
+        #   otherwise satisfy a whole-file search while the callback never resets it.
+        callback_at = main_source.find("public void onReceiveValue(String v)")
+        reset_at = main_source.find("_statsImportHandoffDispatchedAt = 0L;", callback_at)
+        assert callback_at >= 0 and reset_at > callback_at, \
+            "the handoff marker is no longer released in the completion callback"
+        assert "_statsImportHandoffDispatchedPgn = null;" in main_source, \
+            "the dispatched-payload binding is no longer released in the callback"
 
     java_version = subprocess.run(
         [str(Path(os.environ.get("JAVA_HOME", "")) / "bin" / "java"), "-version"]

@@ -133,6 +133,15 @@ check(run('showDrawClaimPrompt')===false,'no claim prompt while it is the engine
 check(run("gameOver===null"),'the game continues while it is the engine to move');
 run("gameState.currentTurn='white';_applyGameOver('claim_repetition');");
 check(run('showDrawClaimPrompt')===true,'the claim prompt is raised again on the player to move');
+check(run("gameOver===null"),'the claim prompt on the player to move does NOT end the game');
+// v1.2.4 round-118 (R118-35): the same contract with the player as BLACK, so a
+//   "black to move -> no prompt" regression cannot hide behind the default colour.
+run("playerColor='black';gameState.currentTurn='white';showDrawClaimPrompt=false;gameOver=null;_applyGameOver('claim_repetition');");
+check(run('showDrawClaimPrompt')===false,'player black: no claim prompt while white (engine) is to move');
+check(run("gameOver===null"),'player black: the game continues while white is to move');
+run("gameState.currentTurn='black';_applyGameOver('claim_repetition');");
+check(run('showDrawClaimPrompt')===true,'player black: the claim prompt is raised on the player to move');
+check(run("gameOver===null"),'player black: the claim prompt does NOT end the game');
 
 // --- 2) the mutation must be caught ---------------------------------------
 let mutant=null,mutantThrew=null;

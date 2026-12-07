@@ -100,8 +100,9 @@ G.setLines(eightLines());
 G.setConfigMultiPV(4);
 G.onMultiPVProgress({index:8,scoreCp:80,pv:'e2e4'});
 check(!(G.getLines()||[]).some(p=>p.index===8),'a late index above the current cap is rejected','lines='+JSON.stringify((G.getLines()||[]).map(p=>p.index)));
-G.onMultiPVProgress({index:2,scoreCp:20,pv:'e2e4'});
-check((G.getLines()||[]).some(p=>p.index===2),'an in-range index is still stored');
+G.onMultiPVProgress({index:2,scoreCp:77,pv:'d2d4'});
+const line2=(G.getLines()||[]).find(p=>p.index===2);
+check(!!line2&&line2.scoreCp===77&&line2.pv==='d2d4','an in-range index is stored AND replaces the previous value');
 G.onMultiPVProgress({scoreCp:5,pv:'e2e4'});
 check((G.getLines()||[]).some(p=>p.index==null),'an entry without an index still survives');
 

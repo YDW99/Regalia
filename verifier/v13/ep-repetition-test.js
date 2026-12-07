@@ -89,6 +89,12 @@ check(G._repetitionEpKey(afterFree)!==null,'legal EP -> _repetitionEpKey returns
 const freeNoEp=structuredClone(afterFree);
 freeNoEp.enPassantTarget=null;
 check(G.computeHash(afterFree)!==G.computeHash(freeNoEp),'legal EP: hash WITH ep != hash WITHOUT ep');
+// v1.2.4 round-118 (R118-04): the stored-hash assertions further down use a plain
+//   king move, so an incremental update that forgets the en-passant term would
+//   still pass them. Assert the STORED hash on the EP-creating push and after the
+//   EP right is gone.
+check(afterPush.hash===G.computeHash(afterPush),'the EP-creating push stores the hash it computed');
+check(afterFree.hash===G.computeHash(afterFree),'losing the EP right stores the hash it computed');
 
 /* --- C. the legality trial must be pure --- */
 const before=JSON.stringify([...(afterPush.posCount||new Map())]);
