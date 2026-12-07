@@ -824,6 +824,12 @@ let scannedEngines=[];
 let _pendingSwitchPath=null;
 // Cached multiPV setting from engine config — avoids JNI call per progress tick
 let _cachedMultiPV=1;
+// v1.2.4 round-120 (R120-01): the cap check added in R117-04 must not drop lines
+//   before the cap has been synced from the persisted settings. On a cold start
+//   the user can request a hint without ever opening the engine settings, so
+//   _cachedMultiPV is still 1 while the native search emits index 2..N — the
+//   check then silently discarded them and the hint bar showed only line 1.
+let _multiPVCapSynced=false;
 // v1.2.3 round-30 (robustness): generation token for onSettingsImported's
 //   safety-net setTimeout closures. Incremented on each new import so any
 //   pending closures from a previous import become no-ops.
@@ -4673,6 +4679,7 @@ function setConfigMultiPV(v){
   const _oldMultiPV=_cachedMultiPV;
   if(engineSettingsData)engineSettingsData.multiPV=v;
   _cachedMultiPV=v;
+  _multiPVCapSynced=true;
   // v1.0.5 Rev56 BUG FIX: When MultiPV is toggled OFF (set to 1) mid-search,
   // the stale secondary PV lines (index 2..N) from the previous MultiPV
   // search would persist in _multiPVLines and continue to be displayed via
@@ -4897,6 +4904,7 @@ function onSettingsImported(result){
       }
       if(engineSettingsData){
         _cachedMultiPV=engineSettingsData.multiPV||1;
+   _multiPVCapSynced=true;
       }
       // Call renderInternal directly to bypass any throttle
       if(typeof renderInternal==='function'){
@@ -4985,7 +4993,10 @@ function onMultiPVProgress(pvInfo){
     //   an index above the current cap could be displayed again. Entries without
     //   an index stay unattributable and are kept, exactly as the display filter
     //   does.
-    if(info.index!=null&&(info.index<1||info.index>_cachedMultiPV))return;
+    // v1.2.4 round-120 (R120-01): only enforce the cap once it reflects the
+    //   persisted setting; before the first sync the engine's own index is
+    //   authoritative (see _multiPVCapSynced).
+    if(_multiPVCapSynced&&info.index!=null&&(info.index<1||info.index>_cachedMultiPV))return;
     // Update or add the PV line for this index
     const idx=info.index||0;
     let found=false;
@@ -6398,6 +6409,19 @@ function _buildReviewEvalViewModel(after,before,isMoverWhite){
   const beforeCp=Math.trunc(before.eval);
   const beforeMate=_reviewEvalMateLabel(before);
   const beforeValue=_reviewEvalWhiteValue(before);
+  // v1.2.4 round-120 (R120-23): a terminal DRAW (stalemate, dead position,
+  //   agreement) yields the label '½–½', which is TRUTHY — so the mate branch
+  //   below claimed "→将杀 / →Mate" (the red mate arrow) for a STALEMATE.
+  //   Only a real mate may enter the mate branch; a draw terminal that did not
+  //   come out of a mate is reported as a terminal result with no delta.
+  const _afterIsDrawTerminal=(mateLabel==='½–½');
+  const _beforeIsMate=(beforeMate!==null&&beforeMate!=='½–½');
+  if(_afterIsDrawTerminal&&!_beforeIsMate){
+    vm.deltaKind='terminal';
+    vm.deltaText='';
+    vm.mateGood=null;
+    return vm;
+  }
   if(mateLabel||beforeMate){
     vm.deltaKind='mate';
     // No cp delta is manufactured across evaluation domains. For a genuine

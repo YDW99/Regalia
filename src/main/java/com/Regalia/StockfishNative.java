@@ -2519,6 +2519,25 @@ public class StockfishNative {
         }
     }
 
+    /**
+     * v1.2.4 round-120 (R120-07): has a shutdown landed since this
+     *   startEngineInternal() invocation captured its generation?
+     *
+     *   shutdown() bumps _lifecycleGeneration AND sets shutdownRequested; the
+     *   entry guard historically read only the boolean and the step-3 guard
+     *   only the generation, so each window trusted a different half of the
+     *   same signal. Both are read here so every abort site agrees.
+     *
+     *   Not extracted by any verifier harness, so the helper is free to read
+     *   instance state.
+     *
+     * @param genAtStart the _lifecycleGeneration value captured on entry
+     * @return true when the engine must be abandoned instead of published
+     */
+    private boolean shutdownLandedSince(final int genAtStart) {
+        return genAtStart != _lifecycleGeneration.get() || shutdownRequested;
+    }
+
     private void startEngineInternal() throws IOException {
         // v1.2.4 round-94 (P1-01): capture the generation BEFORE the long,
         //   uninterruptible binary-resolution / process-spawn window. shutdown()
@@ -2532,6 +2551,13 @@ public class StockfishNative {
         //   the user asked to quit, leaking the new process and its executor.
         if (shutdownRequested) {
             Log.i(TAG, "startEngineInternal: shutdownRequested — aborting engine start");
+            // v1.2.4 round-120 (R120-07 / R119-04): initEngine() sets
+            //   initStarted=true BEFORE this method runs. A shutdown that
+            //   already reset the flag can therefore be overwritten by this
+            //   very entry, and without the reset below initStarted would stay
+            //   true forever — isInitInProgress() would report an init that
+            //   can never finish and every later initEngine() would bail out.
+            initStarted = false;
             clearRestartInProgress();
             // v1.2.3 round-44 (A1): notify JS — otherwise it waits forever for
             //   an onEngineReady() that will never arrive (exit→reinit race).
@@ -2590,6 +2616,10 @@ public class StockfishNative {
         if (genAtStart != _lifecycleGeneration.get()) {
             Log.i(TAG, "startEngineInternal: concurrent shutdown detected — aborting"); // mobsf-ignore: android_logging
             cleanupFailedEngine();
+            // v1.2.4 round-120 (R120-07 / R119-04): same reason as the entry
+            //   guard — an abort must never leave initStarted stuck true.
+            initStarted = false;
+            clearRestartInProgress();
             return;
         }
         shutdownRequested = false;
@@ -2666,6 +2696,27 @@ public class StockfishNative {
             return;
         }
 
+        // v1.2.4 round-120 (R120-07): the readyok barrier does NOT prove that
+        //   no shutdown landed while we were waiting. Two windows survive the
+        //   barrier itself:
+        //   (a) the reader thread had already POLLED initialReadyRequest out of
+        //       the FIFO when shutdown() ran failPendingReadyOkRequests() (the
+        //       queue was empty by then, so nothing was cancelled) and only
+        //       called confirm() afterwards — the waiter still returns true;
+        //   (b) the request was confirmed normally and shutdown() arrived
+        //       during the wait, before this thread woke up.
+        //   In both cases the engine is already torn down, so continuing would
+        //   apply settings to a dead process and then publish engineReady=true
+        //   plus onEngineReady() for an engine that no longer exists. Re-check
+        //   the shutdown signals and take the failure path instead.
+        if (shutdownLandedSince(genAtStart)) {
+            Log.i(TAG, "startEngineInternal: shutdown landed during the readyok wait — aborting without marking the engine ready"); // mobsf-ignore: android_logging
+            cleanupFailedEngine();
+            initStarted = false;
+            clearRestartInProgress();
+            return;
+        }
+
         // Step 6: Apply settings with correct ordering
         postJsCallback("onInitProgress(80, " + escapeJsString(isEnglishMode() ? "Applying engine configuration..." : "\u6b63\u5728\u5e94\u7528\u5f15\u64ce\u914d\u7f6e...") + ")");
         initConfigInProgress = true; // v1.2.3 round-46 (PR53 CR#16): see field doc
@@ -2679,6 +2730,20 @@ public class StockfishNative {
         //   concurrent engineGo on another thread could pass the engineReady
         //   guard and fire "go" before UCI options (Threads/Hash/Skill) were
         //   applied to the fresh engine.
+        //
+        // v1.2.4 round-120 (R120-07, second window): applySettings() can take
+        //   seconds, so a shutdown may land after the check above and before
+        //   this publish. Publishing engineReady=true here would resurrect a
+        //   torn-down engine and fire onEngineReady() for it, so the check is
+        //   repeated immediately before the publish — the last point at which
+        //   the engine can still be abandoned cleanly.
+        if (shutdownLandedSince(genAtStart)) {
+            Log.i(TAG, "startEngineInternal: shutdown landed while applying settings — aborting without marking the engine ready"); // mobsf-ignore: android_logging
+            cleanupFailedEngine();
+            initStarted = false;
+            clearRestartInProgress();
+            return;
+        }
         engineReady = true;
 
         // v1.0.4 NEW: Re-apply the Chess960 mode flag if it was set before the
@@ -3204,6 +3269,22 @@ public class StockfishNative {
                     break;
                 }
                 if (shutdownRequested) break;
+                // v1.2.4 round-120 (R120-08): a RETIRED reader must not deliver
+                //   anything to the current incarnation. Teardown only joins the
+                //   old SF-Reader for 1s, so an old reader can still be parked
+                //   between readLine() and this dispatch; if a new engine has
+                //   registered its initialization barrier in the meantime, the
+                //   old thread's readyok would poll the NEW request out of the
+                //   FIFO and confirm it (and a stale bestmove would be routed
+                //   into the new game). readerThread is volatile and is nulled
+                //   by every teardown path, so "not the registered reader"
+                //   covers both the nulled and the replaced case. This is the
+                //   only caller of processEngineLine(), so the identity check
+                //   belongs here rather than in the extracted line handler.
+                if (Thread.currentThread() != readerThread) {
+                    Log.w(TAG, "Engine reader thread retired — dropping a late engine line"); // mobsf-ignore: android_logging
+                    break;
+                }
                 // v1.2.4 round-108 (C-06): the onResponseReceived() call that
                 //   used to sit here is removed. processEngineLine() already
                 //   calls it as its first statement, so every engine line was
@@ -5328,6 +5409,18 @@ public class StockfishNative {
                     synchronized (stateLock) { currentState = STATE_NONE; }
                     return;
                 }
+                // v1.2.4 round-120 (R120-03): the second check above still leaves a
+                //   window between it and the dispatch. A stopPonder() completing in
+                //   that window sees _goIssuedForCurrentState == false, so it sends no
+                //   stop and arms no discard flag, and sendUciCommand() then captures
+                //   the ALREADY incremented _stopRequestedSeq as its baseline — neither
+                //   the pre-write check nor the post-write compensation sees it and
+                //   `go ponder` is still issued. Re-check immediately before the send.
+                if (stopArrivedDuringSetup(enqSeq, "startPonder")) {
+                    _isPondering = false;
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    return;
+                }
                 long _wtime = Math.max(0, wtimeMs);
                 long _btime = Math.max(0, btimeMs);
                 long _winc = Math.max(0, wincMs);
@@ -6719,6 +6812,17 @@ public class StockfishNative {
     @JavascriptInterface
     public void openPGNFilePicker() {
         _safPickerHelper.openPGNFilePicker();
+    }
+
+    /**
+     * v1.2.4 round-120 (R120-11): same picker, carrying the JS request id that
+     *   must come back on onPGNFileRead(). A String (not int) on purpose: the
+     *   WebView JS bridge hands numbers over as doubles and an int parameter
+     *   would reject them.
+     */
+    @JavascriptInterface
+    public void openPGNFilePicker(String requestId) {
+        _safPickerHelper.openPGNFilePicker(requestId);
     }
 
     /**

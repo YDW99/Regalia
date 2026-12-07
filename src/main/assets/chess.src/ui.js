@@ -267,6 +267,35 @@ function _recoveryDecodeState(raw){
   return restored;
 }
 function _recoveryJsonClone(value){return value==null?value:JSON.parse(JSON.stringify(value));}
+/**
+ * v1.2.4 round-120 (R120-06): count the kings actually standing on a board.
+ *
+ * Read-only on purpose. validateSetupPosition() is NOT used here: it MUTATES
+ * the state it inspects (it re-derives wk/bk, rewrites castlingRights /
+ * enPassantTarget from the markers and re-syncs the Zobrist hash), so calling
+ * it on the state that is about to be restored would silently rewrite the
+ * snapshot's position. It is also too strict for a restore gate — a false
+ * positive would DISCARD a real game the user could have continued.
+ *
+ * The narrow rule implemented here is exactly the reported harm: a board that
+ * is missing a king cannot be a live game (the rule checks would call it
+ * stalemate / the renderer and the engine would be fed an illegal position),
+ * so such a snapshot may only be restored into setup mode.
+ *
+ * @param {Array} board - the 8x8 board from a snapshot gameState
+ * @returns {{white:number,black:number}} kings found per color
+ */
+function _recoveryKingCounts(board){
+  const counts={white:0,black:0};
+  if(!Array.isArray(board))return counts;
+  for(const row of board){
+    if(!Array.isArray(row))continue;
+    for(const cell of row){
+      if(cell&&cell.type==='king'&&(cell.color==='white'||cell.color==='black'))counts[cell.color]++;
+    }
+  }
+  return counts;
+}
 function _recoveryBuildSnapshot(){
   return {
     schemaVersion:2,
@@ -288,6 +317,13 @@ function _recoveryBuildSnapshot(){
     gameOverStatusKey:_gameOverStatusKey,
     lastMove:_recoveryJsonClone(lastMove),
     setupFEN:(typeof _setupFEN!=='undefined')?_setupFEN:null,
+    // v1.2.4 round-120 (R120-06): an UNFINISHED setup session must be
+    //   restorable as a setup session. Without this flag a crash that happened
+    //   while the user was still arranging pieces (e.g. after deleting the
+    //   white king) saved the edited board with no setup marker at all, and the
+    //   restore path loaded it into a normal game — where the position is not
+    //   a legal one and the rule checks can declare a bogus result.
+    setupMode:(typeof setupMode!=='undefined')?!!setupMode:false,
     importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined')?_importedStartMoveNum:1,
     gameClocks:(typeof _snapshotClocks==='function')?_snapshotClocks():null,
     timeControl:_recoveryJsonClone(dlgTimeControl),
@@ -295,6 +331,13 @@ function _recoveryBuildSnapshot(){
     gameSPID:gameSPID,
     playerWhite:(typeof playerWhite!=='undefined')?playerWhite:undefined,
     playerBlack:(typeof playerBlack!=='undefined')?playerBlack:undefined,
+    // v1.2.4 round-120 (R120-25): a game that ended on TIME or by RESIGNATION
+    //   carries its winner in _timeoutWinnerColor / _resignWinnerColor. The
+    //   snapshot kept gameOver/_gameOverStatusKey but not the winner, so a
+    //   restored timeout/resignation lost the side that won (the status text
+    //   and the PGN [Result] fell back to a draw).
+    resignWinnerColor:(typeof _resignWinnerColor!=='undefined')?_resignWinnerColor:null,
+    timeoutWinnerColor:(typeof _timeoutWinnerColor!=='undefined')?_timeoutWinnerColor:null,
     timestamp:Date.now()
   };
 }
@@ -453,6 +496,17 @@ function _recoveryApplySnapshot(snap){
   // A snapshot whose board is not 8x8 is corrupt: applying it would break the
   // renderer — the very failure the baseline avoided by discarding it.
   if(!Array.isArray(board)||board.length!==8||!board.every(function(r){return Array.isArray(r)&&r.length===8;}))return false;
+  // v1.2.4 round-120 (R120-06): a snapshot that cannot be a live game must not
+  //   be loaded into one. Snapshots written before the setupMode field existed
+  //   carry no way to say "this was an unfinished setup session", so a board
+  //   without exactly one king per color is refused HERE — before
+  //   _resetGameUIState() touches the live game, so the current game survives
+  //   the refusal intact. A snapshot that DOES declare setupMode is restored
+  //   into setup mode instead (below), which is where such a board belongs.
+  if(snap.setupMode!==true){
+    const _kings=_recoveryKingCounts(board);
+    if(_kings.white!==1||_kings.black!==1)return false;
+  }
   const R=window._recovery;
   try{
     // Deep copy and revive the explicitly encoded repetition Map / marker Set.
@@ -477,7 +531,14 @@ function _recoveryApplySnapshot(snap){
           history.push(entry);
         }
       }
-      stateHistory=history.length?history:[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:gameOver,clocks:_recoveryJsonClone(snap.gameClocks)||null}];
+      // v1.2.4 round-120 (R120-10): the fallback entry is SYNTHETIC — it holds
+      //   the CURRENT (post-move) position with an EMPTY move list, because the
+      //   true pre-move history was not in the snapshot. Undoing into it used to
+      //   leave the board untouched while dropping every restored move from
+      //   moveRecords, so the following moves and the PGN export lost their
+      //   prefix. recoveryBase marks the entry so undoMove() refuses to pop it
+      //   (nothing to undo) while review still gets a valid stateHistory[0].
+      stateHistory=history.length?history:[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:gameOver,clocks:_recoveryJsonClone(snap.gameClocks)||null,recoveryBase:true}];
       const redo=[];
       if(Array.isArray(snap.redoStack)){
         for(const rawEntry of snap.redoStack){
@@ -497,6 +558,19 @@ function _recoveryApplySnapshot(snap){
         gameClocks=_recoveryJsonClone(savedClocks);
         gameClocks.white.lastMoveTimestamp=now;
         gameClocks.black.lastMoveTimestamp=now;
+        // v1.2.4 round-120 (R120-12): same rule as _restoreClocks() — the side
+        //   to move must resume from its LIVE value (displayRemainingSec), not
+        //   from the value committed at the start of its turn, otherwise the
+        //   first tick after the restore computes display = remainingSec and
+        //   hands the side to move back everything it had already spent.
+        const _toMove=(gameState&&gameState.currentTurn)?gameState.currentTurn:null;
+        if((_toMove==='white'||_toMove==='black')&&gameClocks[_toMove]){
+          const _c=gameClocks[_toMove];
+          const _live=(_c.displayRemainingSec!=null&&Number.isFinite(_c.displayRemainingSec))
+            ?Math.min(_c.remainingSec,_c.displayRemainingSec)
+            :_c.remainingSec;
+          if(Number.isFinite(_live))_c.remainingSec=_live;
+        }
         if(!snap.timeControl)dlgTimeControl={type:gameClocks.type||'sudden',baseSec:gameClocks.baseSec||300,
           incrementSec:gameClocks.incrementSec||0,delaySec:gameClocks.delaySec||0};
         if(!gameOver)gameClockTimerId=setInterval(_tickGameClock,200);
@@ -511,9 +585,33 @@ function _recoveryApplySnapshot(snap){
       else if(typeof playerWhite!=='undefined')playerWhite=snap.playerWhite;
       if(typeof setPlayerBlack==='function')setPlayerBlack(snap.playerBlack);
       else if(typeof playerBlack!=='undefined')playerBlack=snap.playerBlack;
+      // v1.2.4 round-120 (R120-25): restore the winner of a timeout /
+      //   resignation result. _resetGameUIState() clears both, so this must run
+      //   AFTER it (it does) and only for a snapshot that actually carries them.
+      if(typeof setResignWinnerColor==='function')setResignWinnerColor(snap.resignWinnerColor||null);
+      if(typeof setTimeoutWinnerColor==='function')setTimeoutWinnerColor(snap.timeoutWinnerColor||null);
       gameVariant=(typeof snap.gameVariant==='string')?snap.gameVariant:(restored.chess960?'chess960':null);
       gameSPID=snap.gameSPID!=null?snap.gameSPID:(restored.spid!=null?restored.spid:null);
       reviewBaseState=_deriveReviewBaseState();
+      // v1.2.4 round-120 (R120-06): a snapshot captured DURING an unfinished
+      //   setup session is restored INTO setup mode, mirroring the ENTER branch
+      //   of toggleSetup(): the board is the user's work in progress, so no
+      //   live-game state may survive it and nothing may be dispatched for it.
+      //   _seedSetupMarkersFromState() is deliberately NOT called — it would
+      //   re-derive the castle markers from castlingRights, which a setup
+      //   session keeps all-false, and would therefore erase the markers the
+      //   snapshot carried. The decoded state already owns them.
+      if(snap.setupMode===true){
+        setupMode=true;setupPiece='pawn';setupColor='white';
+        setupErrors=[];setupHistory=[];setupRedoStack=[];setupMarkerMode=null;
+        selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;
+        gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
+        if(!(gameState.setupCastleMarks instanceof Set))gameState.setupCastleMarks=new Set();
+        if(typeof window!=='undefined'&&typeof cloneS==='function'){
+          window._setupEntrySnap={state:cloneS(gameState),fen:(typeof generateFEN==='function')?generateFEN(gameState):null};
+        }
+        if(typeof _pauseGameClock==='function')_pauseGameClock();
+      }
     }finally{R.applying=false;}
     // v1.2.4 round-117 (R117-03): a recovered Chess960 game must push
     //   UCI_Chess960 to the engine BEFORE any eval/search is dispatched. The only
@@ -524,6 +622,16 @@ function _recoveryApplySnapshot(snap){
     //   is not ready yet (Java re-applies it after the handshake).
     try{if(typeof setChess960Mode==='function')setChess960Mode(gameVariant==='chess960');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
+    // v1.2.4 round-120 (R120-06): a restored setup session must not dispatch
+    //   an evaluation or an AI move — the position is not a legal live game
+    //   yet, and the engine would be asked to search it. "Done" (exitSetup)
+    //   owns the hand-over into a real game.
+    if(snap.setupMode===true){
+      // v1.2.4 round-120: the restored game is an UNFINISHED setup session, not
+      //   a live game — say so instead of leaving the user to discover it.
+      try{showToast(T('recovery_restored_setup'),4000);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      return true;
+    }
     try{if(typeof requestEngineEval==='function')requestEngineEval();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     // If the engine is already up and it is the AI's turn, let the AI move.
     // (When the engine is not up yet, onEngineReady() does it instead.)
@@ -2163,6 +2271,12 @@ function setShowSavePGNPrompt(v){showSavePGNPrompt=v;}
 let showDrawClaimPrompt=false;   // is the claim prompt visible?
 let _drawClaimStatusKey='';      // 'claim_50move' | 'claim_repetition'
 let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume it)?
+// v1.2.4 round-120 (R120-09): true while the open prompt is the PRE-MOVE
+//   fifty-move claim (raised before the move that completes the 50 moves).
+//   Declared AFTER the three draw-claim `let` lines on purpose — see the note
+//   below: draw-claim-scope-test.js mutates that block with a regex that
+//   requires those three declarations to stay CONSECUTIVE.
+let _drawClaimPreMove=false;
 
 // v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
 //   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
@@ -2894,7 +3008,9 @@ function _renderClassicOpeningsList(h){
  * action is also what the Android back button does.
  */
 function _renderDrawClaimDialog(h){
-  const _msg=_drawClaimStatusKey==='claim_50move'?T('draw_claim_msg_50move'):T('draw_claim_msg_repetition');
+  const _msg=_drawClaimStatusKey==='claim_50move'
+    ?(_drawClaimPreMove?T('draw_claim_msg_50move_premove'):T('draw_claim_msg_50move'))
+    :T('draw_claim_msg_repetition');
   h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('draw_claim_title')}" onclick="if(event.target===this){_declineDrawClaim();}"><div class="dlg" style="max-width:380px"><h2>${T('draw_claim_title')}</h2><div class="dlg-sec"><p style="font-size:.9rem;line-height:1.6;color:var(--text)">${_msg}</p></div><div class="dlg-btns"><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_declineDrawClaim()" style="flex:1;justify-content:center">${T('draw_claim_continue')}</button><button type="button" class="btn btn-p" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_acceptDrawClaim()" style="flex:1;justify-content:center">${T('draw_claim_accept')}</button></div></div></div>`;
   return h;
 }
@@ -2907,9 +3023,46 @@ function _renderDrawClaimDialog(h){
  * gameStatus() would otherwise keep returning the same claim_* key and the
  * prompt would reappear immediately.
  */
+// v1.2.4 round-120 (R120-09): FIDE 9.3.1 — the side to move may claim the
+//   fifty-move draw BEFORE playing the move that completes the 50 moves.
+//   At halfMoveClock 99 the only way to reach 100 is the player's own move, and
+//   after that move it is the ENGINE's turn, where round-117 deliberately offers
+//   no claim prompt — so without this gate the player never got a chance to
+//   claim at all. The prompt is raised from the move funnel BEFORE the move is
+//   applied; declining simply consumes the click (the player may then play the
+//   same move again, and the declined position is remembered so the prompt does
+//   not reappear for it). Automatic endings (75-move / fivefold) and the
+//   post-move claim are untouched, and nothing is ever claimed on the engine's
+//   behalf: the gate requires the human to be the side to move.
+//
+//   @param {Object} from - origin square {row,col}
+//   @param {Object} to   - destination square {row,col}
+//   @returns {boolean} true when the prompt was raised and the move must wait
+function _offerPreMoveFiftyClaim(from,to){
+  if(gameOver||setupMode||reviewMode)return false;
+  if(typeof playerColor==='undefined'||!gameState||gameState.currentTurn!==playerColor)return false;
+  if(gameState.halfMoveClock!==99)return false;
+  const piece=gameState.board[from.row]&&gameState.board[from.row][from.col];
+  if(!piece||piece.type==='pawn')return false;      // a pawn move resets the counter
+  const target=gameState.board[to.row]&&gameState.board[to.row][to.col];
+  if(target)return false;                            // a capture resets the counter
+  if(_isDrawClaimDeclined(gameState.hash,'claim_50move_premove'))return false;
+  showDrawClaimPrompt=true;
+  _drawClaimStatusKey='claim_50move';
+  _drawClaimPreMove=true;
+  if(typeof _pauseGameClock==='function'){_pauseGameClock();_drawClaimPausedClock=true;}
+  render();
+  return true;
+}
+
 function _declineDrawClaim(){
   showDrawClaimPrompt=false;
-  _setDrawClaimDeclinedHash(gameState.hash+'|'+_drawClaimStatusKey);
+  // v1.2.4 round-120 (R120-09): a PRE-MOVE claim is remembered under its own
+  //   reason, so the move can be played right afterwards without the prompt
+  //   reappearing while a genuine post-move claim for that position stays
+  //   available.
+  _setDrawClaimDeclinedHash(gameState.hash+'|'+(_drawClaimPreMove?'claim_50move_premove':_drawClaimStatusKey));
+  _drawClaimPreMove=false;
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
   render();
@@ -2936,7 +3089,16 @@ function _declineDrawClaim(){
 function _acceptDrawClaim(){
   showDrawClaimPrompt=false;
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
-  _applyGameOver('draw_agreement');
+  // v1.2.4 round-120 (R120-16): record the REAL termination. Accepting a
+  //   fifty-move / threefold claim used to end the game as "draw by agreement"
+  //   and export [Termination "Agreement"], mislabelling a rule-based draw as a
+  //   negotiated one. draw_50move / draw_repetition already exist end to end
+  //   (status text, PGN Termination tag, annotation text) — only this mapping
+  //   was missing. An unknown key still falls back to the agreement draw.
+  const _acceptStatus=_drawClaimStatusKey==='claim_50move'?'draw_50move'
+    :(_drawClaimStatusKey==='claim_repetition'?'draw_repetition':'draw_agreement');
+  _drawClaimPreMove=false;
+  _applyGameOver(_acceptStatus);
   render();
 }
 
@@ -6105,6 +6267,10 @@ function _resetGameUIState(){
   // A new game owns a new PGN-import generation. Cancel and settle the old
   // worker request before any stale parse can be replayed into this game.
   if(typeof cancelPGNImport==='function')cancelPGNImport();
+  // v1.2.4 round-120 (R120-11): a new game / FEN import / PGN import also
+  //   supersedes a SAF file read that is still running natively — the late
+  //   callback must not be able to overwrite what the user just started.
+  if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();
   selectedSquare=null;
   legalMvs=[];
   legalSet=new Set();
@@ -6144,6 +6310,7 @@ function _resetGameUIState(){
   }
   if(showDrawClaimPrompt!==undefined)showDrawClaimPrompt=false;
   if(_drawClaimStatusKey!==undefined)_drawClaimStatusKey='';
+  if(_drawClaimPreMove!==undefined)_drawClaimPreMove=false;
   if(typeof _setDrawClaimDeclinedHash==='function')_setDrawClaimDeclinedHash('');
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too

@@ -230,12 +230,16 @@ const _i18n={
 // v1.2.4 round-86 (P0-39): draw-claim prompt (FIDE 9.2 / 9.3).
 'draw_claim_title':{zh:'可以申领和棋',en:'Draw Claim Available'},
 'draw_claim_msg_50move':{zh:'已达成 50 步规则。你可以申领和棋，或选择继续对局。',en:'The fifty-move rule has been reached. You may claim a draw, or continue playing.'},
+'draw_claim_msg_50move_premove':{zh:'你即将走出的着法会使 50 步规则成立。你可以现在申领和棋，或继续走棋。',en:'The move you are about to play completes the fifty-move rule. You may claim the draw now, or keep playing.'},
 'draw_claim_msg_repetition':{zh:'已出现三次重复局面。你可以申领和棋，或选择继续对局。',en:'Threefold repetition has occurred. You may claim a draw, or continue playing.'},
 'draw_claim_accept':{zh:'接受和棋',en:'Claim Draw'},
 'draw_claim_continue':{zh:'继续对局',en:'Continue Playing'},
 'draw_agreement':{zh:'和棋（协议）',en:'Draw by Agreement'},
 // v1.2.4 round-86 (P0-27): multi-game PGN import notice.
 'pgn_multi_game_notice':{zh:'该 PGN 含多局，仅导入第 1 局',en:'This PGN contains multiple games — only the first was imported'},
+'pgn_imported_multi_game':{zh:'导入成功（该 PGN 含多局，仅导入第 1 局）',en:'Imported — this PGN contains multiple games, only the first was imported'},
+'pgn_file_read_stale':{zh:'已忽略较早选择的文件（对局已更新）',en:'Ignored an earlier file selection — the game has moved on.'},
+'recovery_restored_setup':{zh:'已恢复未完成的摆棋局面，请检查后点「完成」',en:'Restored an unfinished setup position — review it, then tap Done.'},
 // v1.2.4 round-87 (T-11): SafPickerHelper.java asks for this key, but it was
 //   in NO i18n table -- the toast fell back to a raw English literal even in
 //   the Chinese UI.

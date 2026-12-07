@@ -1,3 +1,10 @@
+<!--
+  Copyright (C) 2026 Regalia
+
+  AI-GEN: AI assisted
+  This document was AI-assisted and has been reviewed for AGPL v3 compliance.
+-->
+
 # Verifier manifest — live / manual / archived / intentionally-failing
 
 > Generated from the tree, the workflow references, the live runners' children

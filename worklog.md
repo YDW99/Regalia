@@ -1555,3 +1555,23 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - Docs: Architecture.md fact marker out of inline code, LICENSES/README.md archive count basis, PRIVACY.md three over-strong guarantees downgraded to best-effort, BUILDING.md round-119 section plus the removed parent-directory version fallback correction.
 - No `chess.src/` change this round, therefore NO bundle rebuild: chess.html stays 1,745,788 B / 28,621 LF / `ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`; pins, ledger pointers and wiki bundle facts unchanged (only `java-lines` advanced to 18,440).
 - Still open (recorded in the round-119 plan): the seven P1 items, four P3 JS details, four workflow items (manual push required) and the verifier/README.md round-115 per-script recount.
+
+## round-120 self-correction (sixth review batch, P0 only) — 2026-12-08
+
+- Sixth batch: 18 comments, all adopted, no false positives. Implemented the five P0 items — every one of them is a regression or omission from my own earlier rounds.
+- R120-01: the MultiPV cap check added in R117-04 dropped native index 2..N progress on a cold start because `_cachedMultiPV` is still 1 until the engine settings are opened; the cap is now only enforced once `_multiPVCapSynced` is set by a settings load or `setConfigMultiPV`.
+- R120-02: the stats-page handoff callback cleared the dispatch record unconditionally, so A's late receipt cleared B's record and B could be dispatched twice; a per-dispatch sequence now gates the clearing.
+- R120-03: `startPonder()` re-checks `stopArrivedDuringSetup()` immediately before dispatch, closing the gap R118-02 left between the second check and the send; Engine-Integration.md now states the residual instruction-level window.
+- R120-04 / R120-05: `.github/README.md` parent-directory version fallback removed (third occurrence of the same omission) and Verification.md now fetches the round-115 fixed baseline like BUILDING.md.
+- Audit: all 27 files whose names contain README/LICENSE/NOTICE were checked; `verifier/LIVE-MANIFEST.md` was missing its Copyright + AI-GEN header and got one; the other ten round-115/116 verifier files already had theirs; both README directory trees already list every recent file.
+- Bundle rebuilt deterministically: 1,746,488 B / 28,632 LF / `cc73a73f847a5d2dc77538c48a1bed027799ad4c57fea6ebb1449cb83da0637b`; v11/v13 pins, seven ledger pointers, LICENSES/README.md and the wiki fact markers advanced in the same batch (java-lines 18,473).
+- Not done this round: P1 (7, incl. two Majors), P2 (3), P3 (11), P4 (4 workflow, manual push), the bilingual HTML manuals and their figures (no Chromium in this sandbox), new toasts/dialogs, and the APK rebuild (toolchain must be re-downloaded, ~2 GB).
+
+## v1.2.4 round-120b（2026-12-08）— P1 七项 + P3 落地
+
+- P1 七项全部实施：R120-06（未完成摆棋不再被恢复为实战：快照新增 setupMode，恢复进摆棋模式；无标志且缺王的旧快照在重置当前对局之前被拒绝）、R120-07（readyok 屏障后与发布 engineReady 前两次复查关闭，命中走失败路径；合并 R119-04 的 initStarted 永真）、R120-08（退役读线程在投递前校验线程身份，不再确认新屏障）、R120-09（按 FIDE 9.3.1 允许在走出第 100 半回合之前申领）、R120-10（合成基线标记 recoveryBase，undoMove() 拒绝弹出）、R120-11（PGN 文件导入请求标识：JS 分配 → Java 回传 → onPGNFileRead 校验，FEN 分支同样）、R120-12（棋钟恢复后行棋方从实时值继续扣减，两条恢复路径）。
+- P3 实施九项：R120-16（接受申领记录真实终局原因 draw_50move／draw_repetition）、R120-17（预告将杀与实际将杀同值）、R120-18（易位将杀保留 # 后缀）、R120-19（多局导入成功提示同时说明范围）、R120-20（用时改按 SAN 记号序）、R120-21（PGN 缓存 LRU 单调高水位时间戳）、R120-23（逼和不再显示「→将杀」）、R120-25（快照保存/恢复超时与认输胜方）、R120-26 单点折线改圆点。
+- 未实施：R120-22（ai-bridge 构造期裁剪 TDZ，需同批改 round116-perf-contract 的 P2-33 契约，round119 曾因此回退）、R120-24（缓存导入被粘贴导入取代时误报失败，需先复现）、R120-26 的「将杀变化被标成 book」与「申领弹窗不接管焦点」两个子项。
+- 新增用户可见反馈：3 条双语 Toast（恢复未完成摆棋、忽略过期文件读取、多局导入成功）+ 1 个弹窗（走棋前 50 步申领，返回键＝消极选择）。中英文说明书只更新文本（附录 A 新增 round-120 条目），未重新渲染示意图。
+- 契约测试加固：round114-recovery-v2-contract 新增 8 条断言（摆棋恢复、缺王快照拒绝、合成基线悔棋拒绝、行棋方实时值），断言数 46 → 54；draw-claim-scope 保持 18/18。
+- Bundle rebuilt deterministically: 1,762,893 B / 28,887 LF / fb271d1b6ad8e7999d42f48d001b8ae4c34c71df3280667b1b1bc6fef82a3d6b; v11/v13 pins, nine ledger pointers and the wiki fact markers advanced in the same batch (java-lines 18,609; bridge-methods 106; bridge-methods-stockfish 93).

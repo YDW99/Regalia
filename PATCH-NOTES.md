@@ -1,5 +1,15 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-120b（2026-12-08）
+
+第六批评审的 P1 七项（含 2 个 Major）与 P3 十一项中可安全落地的部分全部实施，合并进本轮收口链。
+
+- **P1 七项全部实施**：R120-06 未完成的摆棋会话不再被恢复为实战（快照新增 setupMode 字段，恢复进摆棋模式；无标志且缺王的旧快照在重置当前对局**之前**被拒绝）；R120-07 初始化在 readyok 屏障后与发布 engineReady 前两次复查关闭，命中即走失败路径（并合并 R119-04：所有中止路径复位 initStarted 与重启锁）；R120-08 退役读线程在 readEngineOutput() 投递前校验线程身份，不再确认新屏障；R120-09 按 FIDE 9.3.1 允许在走出第 100 半回合之前申领；R120-10 缺历史快照的合成基线标记 recoveryBase，undoMove() 拒绝弹出；R120-11 PGN 文件导入请求标识（JS 分配 → Java 回传 → onPGNFileRead 校验，失效即丢弃且不改变当前局，FEN 分支同样）；R120-12 棋钟恢复后行棋方从实时值继续扣减（_restoreClocks 与崩溃恢复两条路径）。
+- **P3**：R120-16 接受申领记录真实终局原因（draw_50move／draw_repetition，PGN Termination 同步）；R120-17 预告将杀与实际将杀同值；R120-18 易位将杀保留 # 后缀；R120-19 多局导入成功提示同时说明范围；R120-20 用时改按 SAN 记号序；R120-21 PGN 缓存 LRU 单调高水位；R120-23 逼和不再显示「→将杀」；R120-25 快照保存/恢复超时与认输胜方；R120-26 单点折线改圆点。
+- **未实施（记录理由）**：R120-22（ai-bridge 构造期裁剪 TDZ）需同批修改 round116-perf-contract 的 P2-33 契约断言，round119 曾因此回退，本轮不改契约、继续保留为待办；R120-24（缓存导入被粘贴导入取代时误报失败）与 R120-26 的「将杀变化被标成 book」「申领弹窗不接管焦点」两个子项需要先复现，未在本轮改动。
+- **新增用户可见反馈**：3 条双语 Toast（恢复未完成摆棋、忽略过期文件读取、多局导入成功）+ 1 个弹窗（走棋前 50 步申领，返回键＝消极选择「继续对局」）。
+- **bundle**：由 build-chess.py 重建，**1,762,893 B / 28,887 LF / fb271d1b…**（连续两次重建逐字节一致）；v11/v13 pin、9 份台账当前值指针与 wiki 事实标记（bundle 指纹／字节／行数、java-lines 18,609、bridge-methods 106、bridge-methods-stockfish 93）同步推进。
+
 ## v1.2.4 round-97（2026-12-03）
 
 依据 4 份 PR#68 审查邮件 +《Regalia-upload 分支代码审查报告—2026-12-03 复审》
@@ -1311,6 +1321,20 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **文档 6 项**：`docs/wiki/Architecture.md` 事实标记移出行内代码（复制得到纯 SHA-256）；`LICENSES/README.md` 写明归档计数口径（10 条目 = 9 文件 + 1 目录项）；`PRIVACY.md` 三处过度保证改为尽力执行（重命名目录 fsync、临时文件清理、`flushAllState()`/`persistentFlush()` 落盘）；`BUILDING.md` 补 round-119 小节并更正已移除的父目录 `version.properties` 回退说明。
 - **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮未新增顶层门禁（电池仍为 32 项），workflow 未改。
 - **未做**：P1 的 7 项（原生读取导入标识、initEngine/shutdown 竞态、棋钟恢复实时值、复盘快照、导入回滚棋钟轮询、恢复快照走法前缀、摆棋计时规则）、P3 的 4 项 JS 细节、P4 的 4 项 workflow（需你手动推送）、以及 `verifier/README.md` 的 round-115 分项计数重算——均记录在《Regalia-round119-任务规划》。
+
+## v1.2.4 round-120（2026-12-08）
+
+第六批评审 18 条**全部采纳**（无误报），本轮先落地 **P0 五项——全部是我自己前几轮引入的回归或遗漏**；改动涉及 `ai-bridge.js`，因此 **bundle 重建**（1,746,488 B / 28,632 LF / `cc73a73f…`）。
+
+- **R120-01（我 R117-04 引入的回归）** `ai-bridge.js`：冷启动后 `_cachedMultiPV` 仍为 1，原生发出的 index 2–4 进度被 R117-04 的上限检查丢弃 → 提示栏只显示第 1 条。新增 `_multiPVCapSynced` 标志：**上限未从持久化设置同步前不 enforce**，同步点（设置载入 / `setConfigMultiPV`）置真。
+- **R120-02（我 R118-01 修得不完整）** `MainActivity`：交接回调原先无条件清空派发记录 → A 的迟到回执会清掉 B 的记录，B 可能被重复派发。新增派发序号 `_statsImportHandoffSeq`/`_statsImportHandoffDispatchedSeq`，**回执只清除与自身序号一致的记录**；payload 清除规则、超时重试与"不同 PGN 不被旧请求阻塞"的行为保持不变。
+- **R120-03（我 R118-02 修得不完整）** `StockfishNative.startPonder()`：第二次检查与 dispatch 之间仍有间隙——落在该间隙的 `stopPonder()` 看到 `_goIssuedForCurrentState==false` 而不发 stop、不置标记，随后 `sendUciCommand()` 把已递增的 `_stopRequestedSeq` 存为新基线，写入前后补偿都看不到。**在 dispatch 前再补一次 `stopArrivedDuringSetup()` 复查**；`Engine-Integration.md` 同步把保证范围限定并写明仍有指令级窗口。
+- **R120-04（我第三次漏掉同一处）** `.github/README.md`：仍承诺 `../version.properties` 回退，改为"只读取项目根目录文件；缺失或不完整时发布构建失败"（R118-18 改了根 README、R119-02 改了 BUILDING）。
+- **R120-05（我的遗漏）** `docs/wiki/Verification.md`：本页声称与 `BUILDING.md` 逐字一致却缺 `git fetch --no-tags origin 5d2fdce4…`——全新克隆会在 `round115-fileio-null-test.py` 处退出 78；已补。
+- **审计块**：全仓 27 个文件名含 README/LICENSE/NOTICE 的文件已逐个检查；`verifier/LIVE-MANIFEST.md`（round116 新增）**缺头部权利声明与 AI-GEN 声明**，已按仓库既有风格补齐；其余 10 个 round115/116 新增验证器文件声明齐全；`verifier/README.license` 已收录该清单；`README.md` 与 `.github/README.md` 的目录树已含全部近期新增文件，无需更新。
+- **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮未新增顶层门禁（电池仍为 32 项），workflow 未改。
+- **未做**：P1 的 7 项（2 个 Major）、P2 的 3 项、P3 的 11 项、P4 的 4 项 workflow（需你手动推送）、中英文 HTML 说明书的匹配度与示意图（**本沙箱无 Chromium，无法重新渲染**）、新增 Toast/弹窗、APK 重建（工具链需重下约 2 GB）。
+- **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。
 - **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。
 - **文档 6 项**：`BUILDING.md` 补 Node.js 与 round-115 固定基线 `git fetch` 前置；`docs/wiki/README.license` 更正"三个 wiki 门禁并非每次推送都跑"；`README.md` 删除已移除的 `../version.properties` 回退说明；`network_security_config.xml` 注释补"独立测试配置也必须移除 debug 信任锚或设 `overridePins=false`"（只改注释，有效 XML 不变）；`Home.md` 明确证书固定保证只对 release 成立；`Troubleshooting.md` 说明"先选等级 7 再启用 Elo 限制"时 ⚙️ 不代表自动残局库查询已关闭。
 - **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮未新增顶层门禁（电池仍为 32 项），workflow 未改。

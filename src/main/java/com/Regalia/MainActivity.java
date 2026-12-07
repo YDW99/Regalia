@@ -1204,8 +1204,10 @@ public class MainActivity extends Activity {
         } else if (pendingStatsPgn != null) {
             final String importedPGN = pendingStatsPgn;
             if (webView != null && importedPGN.length() > 0) {
+                final long myDispatchSeq = ++_statsImportHandoffSeq;
                 _statsImportHandoffDispatchedAt = handoffNow;
                 _statsImportHandoffDispatchedPgn = importedPGN;
+                _statsImportHandoffDispatchedSeq = myDispatchSeq;
                 String jsonPGN;
                 try {
                     jsonPGN = new org.json.JSONObject().put("pgn", importedPGN).toString();
@@ -1258,8 +1260,14 @@ public class MainActivity extends Activity {
                             }
                             // v1.2.4 round-117 (R117-05): the handoff is answered
                             //   either way, so a later onResume may dispatch again.
-                            _statsImportHandoffDispatchedAt = 0L;
-                            _statsImportHandoffDispatchedPgn = null;
+                            // v1.2.4 round-120 (R120-02): only clear the record when it
+                            //   still belongs to THIS dispatch; a newer dispatch's record
+                            //   must survive an older receipt.
+                            if (myDispatchSeq == _statsImportHandoffDispatchedSeq) {
+                                _statsImportHandoffDispatchedAt = 0L;
+                                _statsImportHandoffDispatchedPgn = null;
+                                _statsImportHandoffDispatchedSeq = 0L;
+                            }
                         }
                     });
             }
@@ -1285,6 +1293,11 @@ public class MainActivity extends Activity {
     //   must not be suppressed by the timestamp, and the older callback must not
     //   clear it.
     private static volatile String _statsImportHandoffDispatchedPgn = null;
+    // v1.2.4 round-120 (R120-02): a receipt may only clear the record of its OWN
+    //   dispatch. Without an identity, A's late receipt cleared B's record and B
+    //   could be dispatched a second time.
+    private static volatile long _statsImportHandoffSeq = 0L;
+    private static volatile long _statsImportHandoffDispatchedSeq = 0L;
 
     /** v1.2.4 round-117 (R117-05): true while a stats-page PGN handoff dispatched
      *  at {@code dispatchedAtElapsedMs} may still be waiting for its callback.

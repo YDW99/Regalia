@@ -614,8 +614,26 @@ public class SafPickerHelper {
                 REQUEST_CODE_IMPORT_SETTINGS, "openSystemFilePicker");
     }
 
+    // v1.2.4 round-120 (R120-11): identity of the PGN pick that is currently
+    //   outstanding. JS allocates it when it opens the picker and expects it
+    //   back on onPGNFileRead(); a read that finishes after the user started a
+    //   new game / picked another file carries an id JS no longer accepts, so
+    //   the late file can no longer overwrite the newer game. volatile: written
+    //   on the JS-bridge thread, read on the UI thread in handlePGNImportResult.
+    private volatile String _pendingPgnRequestId = null;
+
     /** 打开 SAF 导入选择器（PGN 文件） */
     public void openPGNFilePicker() {
+        openPGNFilePicker(null);
+    }
+
+    /**
+     * v1.2.4 round-120 (R120-11): open the PGN picker and remember which JS
+     * request it belongs to. A null id (older JS / no-arg bridge call) keeps
+     * the previous behaviour: the callback simply carries no identity.
+     */
+    public void openPGNFilePicker(String requestId) {
+        _pendingPgnRequestId = requestId;
         // v1.2.3 round-62 (dedup): thin wrapper — see openSystemFilePicker.
         openOpenDocumentPicker(new String[]{"application/x-chess-pgn", "text/plain", "application/octet-stream"},
                 REQUEST_CODE_IMPORT_PGN, "openPGNFilePicker");
@@ -697,6 +715,11 @@ public class SafPickerHelper {
     /** 处理 SAF PGN 导入结果 */
     public void handlePGNImportResult(final Intent data) {
         if (data == null || data.getData() == null) return;
+        // v1.2.4 round-120 (R120-11): claim the identity ONCE, on the UI thread,
+        //   before the worker starts — a second pick that lands while this read
+        //   is still running must not be able to steal or clear this id.
+        final String requestId = _pendingPgnRequestId;
+        _pendingPgnRequestId = null;
         // v1.2.4 round-94 (P1-23): the whole read + sanitize + JSON-encode
         //   pipeline (up to 10MB / 200k lines) used to run on the UI thread.
         //   StatsActivity already solved this with a worker thread; mirror it.
@@ -706,8 +729,8 @@ public class SafPickerHelper {
                     Uri uri = data.getData();
                     String content = readPgnFromUri(uri);
                     content = sanitizePgnContent(content);
-                    String jsonContent = encodePgnAsJson(content);
-                    callbacks.postJsCallback("if(typeof onPGNFileRead==='function'){try{var _d=" + jsonContent + ";onPGNFileRead(_d.content);}catch(e){console.error('PGN file read callback error:',e);}}");
+                    String jsonContent = encodePgnAsJson(content, requestId);
+                    callbacks.postJsCallback("if(typeof onPGNFileRead==='function'){try{var _d=" + jsonContent + ";onPGNFileRead(_d.content,_d.requestId);}catch(e){console.error('PGN file read callback error:',e);}}");
                 } catch (Throwable e) {
                     Log.e(TAG, "handlePGNImportResult failed", e);
                     callbacks.postJsCallback("if(typeof showToast==='function')showToast(" +
@@ -771,10 +794,16 @@ public class SafPickerHelper {
         return FileIoHelper.stripPgnControlChars(content);
     }
 
-    /** 将 PGN 内容编码为 JSON，安全传递到 JS */
-    private String encodePgnAsJson(String content) {
+    /**
+     * 将 PGN 内容编码为 JSON，安全传递到 JS。
+     * v1.2.4 round-120 (R120-11): the pick's request id rides along so JS can
+     *   tell a current read from one that a newer action already superseded.
+     */
+    private String encodePgnAsJson(String content, String requestId) {
         try {
-            return new JSONObject().put("content", content).toString();
+            JSONObject json = new JSONObject().put("content", content);
+            if (requestId != null) json.put("requestId", requestId);
+            return json.toString();
         } catch (Throwable je) {
             Log.e(TAG, "JSON encoding failed for PGN content", je);
             return "{\"content\":\"\"}";

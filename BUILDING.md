@@ -3,6 +3,18 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-120 verification checkpoint (2026-12-08)
+
+Round-120 is a self-correction round: it DOES rebuild the bundle.
+`chess.html` is now **1,746,488 bytes / 28,632 LF**, SHA-256
+`cc73a73f847a5d2dc77538c48a1bed027799ad4c57fea6ebb1449cb83da0637b`
+(two consecutive `build-chess.py` runs are byte-identical). Both v11/v13 pins,
+the seven `README.license` current-value pointers, `LICENSES/README.md` and the
+wiki fact markers moved in the same batch; versionCode 10204 / versionName
+`1.2.4`, arm64-v8a, SDK 35, Java 17, Gradle 8.11.1, AGP 8.7.3, NDK 27.2.12479018
+and the pinned Stockfish are unchanged. No new top-level verifier guard was
+added, so the battery stays at 32 checks and the workflows are unchanged.
+
 ## v1.2.4 round-119 verification checkpoint (2026-12-08)
 
 Round-119 is a defect-closure round that touches **no `chess.src/` module**, so

@@ -126,6 +126,10 @@
 
 ```bash
 git fetch --no-tags origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
+# round-120 (R120-05): the round-115 battery reads this fixed baseline with
+#   `git show` and exits 78 when the object is missing, which the runner counts
+#   as a failure. A fresh clone therefore needs it fetched as well.
+git fetch --no-tags origin 5d2fdce4a12449397c58654e26110840ce1df01f
 git branch -f r77-base f78317919818a02c1fa169a99b85cad6ebf8a1fe
 mkdir -p /tmp/r77base && git archive r77-base | tar -x -C /tmp/r77base
 export REGALIA_R77_BASE=/tmp/r77base

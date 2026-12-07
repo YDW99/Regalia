@@ -1068,8 +1068,11 @@ function parsePGN(pgnText){
     // Strip move number prefix (e.g. "1.e4" → "e4")
     const clean=token.replace(/^\d+\.+\s*/,'').replace(/[!?]+$/,'').replace(/[+#]+$/,'');
     if(!clean)continue;
+    // v1.2.4 round-120 (R120-18): hand the stripped check/mate suffix to
+    //   applySANMove() — the castling branches cannot re-derive it.
+    const _tokSuffix=(token.match(/[+#]+$/)||[''])[0];
     // Try to apply the move
-    const result=applySANMove(state,clean);
+    const result=applySANMove(state,clean,_tokSuffix);
     if(result){
       moves.push({
         notation:result.notation,
@@ -1115,12 +1118,20 @@ function parseFromMoveRecords(records,startFEN,headers,comments){
     if(col<0||col>7||row<0||row>7)return null;
     return {row,col};
   }
+  // v1.2.4 round-120 (R120-20): tokenIdx must be the SAN TOKEN order, which is
+  //   what extractMoveTimes() indexes (one slot per SAN token in the text). The
+  //   record index is NOT that order: a Black-to-move game carries a null
+  //   placeholder at records[0], so black's first move had tokenIdx 1 and was
+  //   shown WHITE's thinking time. The counter below advances once per real
+  //   record — placeholder or not — and keeps the two orders identical.
+  let _tokenCount=0;
   for(let i=0;i<records.length;i++){
     const rec=records[i];
     if(!rec){
       // null placeholder (Black-to-move start) — skip, don't push to moves.
       continue;
     }
+    const _tokenIdx=_tokenCount++;
     const fromObj=algToObj(rec.from);
     const toObj=algToObj(rec.to);
     if(!fromObj||!toObj||!rec.piece){
@@ -1141,7 +1152,11 @@ function parseFromMoveRecords(records,startFEN,headers,comments){
         piece:result.piece,
         captured:result.captured,
         state:{...result.postState},
-        tokenIdx:i
+        // tokenIdx stays the RECORD/ply index — that is what aligns evalData
+        //   (round-108 B-08/C-10 and round113-eval-contract depend on it).
+        //   timeIdx is the separate SAN-TOKEN index extractMoveTimes() uses.
+        tokenIdx:i,
+        timeIdx:_tokenIdx
       });
       state=result.postState;
     }
@@ -1272,8 +1287,14 @@ function fenToState(fen){
 }
 
 // Apply SAN move (simplified — uses constraint matching)
-function applySANMove(state,san){
+function applySANMove(state,san,origSuffix){
   if(!state||!san)return null;
+  // v1.2.4 round-120 (R120-18): the castling branches hand executeMove() a
+  //   FIXED 'O-O' / 'O-O-O' notation, so the check/mate suffix that buildSAN()
+  //   would derive was dropped and a castling mate ("1. O-O#") never counted as
+  //   a checkmate. The suffix the PGN carried is preserved instead; the caller
+  //   may pass it explicitly because the text path strips it before calling.
+  const _sanSuffix=(typeof origSuffix==='string')?origSuffix:((san.match(/[+#]+$/)||[''])[0]);
   let cleanSAN=san.replace(/[!?]+$/,'').replace(/[+#]+$/,'');
   if(!cleanSAN)return null;
   // Castling
@@ -1292,7 +1313,7 @@ function applySANMove(state,san){
     // the "not currently in check" and "no crossing attacked squares" rules,
     // but those are rare in PGN replay and the post-castle check catches the
     // most common bug: accepting castle out of a check).
-    const castleResult=executeMove(state,{from:{row,col:kingCol},to:{row,col:6}},'O-O');
+    const castleResult=executeMove(state,{from:{row,col:kingCol},to:{row,col:6}},'O-O'+_sanSuffix);
     if(castleResult&&_isKingSafe(castleResult.postState,state.currentTurn))return castleResult;
     return null;
   }
@@ -1302,7 +1323,7 @@ function applySANMove(state,san){
     let kingCol=-1;
     for(let c=0;c<8;c++){const p=state.board[row][c];if(p&&p.type==='king'&&p.color===state.currentTurn){kingCol=c;break;}}
     if(kingCol<0)return null;
-    const castleResult=executeMove(state,{from:{row,col:kingCol},to:{row,col:2}},'O-O-O');
+    const castleResult=executeMove(state,{from:{row,col:kingCol},to:{row,col:2}},'O-O-O'+_sanSuffix);
     if(castleResult&&_isKingSafe(castleResult.postState,state.currentTurn))return castleResult;
     return null;
   }
@@ -2368,7 +2389,14 @@ function _statsEvalIsMate(e){
 }
 function _statsEvalWhiteValue(e){
   if(!e||!Number.isFinite(e.eval))return null;
-  if(e.mate)return e.mate>0?90000:-90000;
+  // v1.2.4 round-120 (R120-17): an ANNOUNCED mate ({eval:99999,mate:1}) and the
+  //   DELIVERED mate ({eval:99999,mate:0}) are the same outcome for quality
+  //   accounting, but they mapped to 90000 and 99999 — a fabricated 9999-point
+  //   jump between two identical results. Both now collapse to the same mate
+  //   value (still above the 90000 classification threshold); the DISPLAY labels
+  //   stay distinct, they come from _statsEvalLabel() and are untouched.
+  if(e.mate)return e.mate>0?99999:-99999;
+  if(Math.abs(e.eval)>=90000)return e.eval>0?99999:-99999;
   return Math.trunc(e.eval);
 }
 function _statsEvalOrdinaryDelta(pair){
@@ -2789,7 +2817,14 @@ function renderStats(parsed,evalData){
     //   退回原 slice 行为 —— 要么更准、要么维持现状，不会给出更差的结果。
     let _aligned=null;
     for(let i=0;i<effMoveCount;i++){
-      const ti=moves[i]&&moves[i].tokenIdx;
+      // v1.2.4 round-120 (R120-20): usedTimes is indexed by SAN TOKEN order
+      //   (extractMoveTimes scans the PGN text) — NOT by tokenIdx, which is the
+      //   record/ply index that aligns evalData and therefore counts the
+      //   Black-to-move null placeholder. A move built from moveRecords carries
+      //   the dedicated timeIdx; the text-parsed path has no timeIdx because its
+      //   tokenIdx already IS the SAN token order.
+      const _mv=moves[i];
+      const ti=(_mv&&typeof _mv.timeIdx==='number')?_mv.timeIdx:(_mv&&_mv.tokenIdx);
       if(typeof ti!=='number'||ti<0||ti>=tm.usedTimes.length){_aligned=null;break;}
       if(!_aligned)_aligned=new Array(effMoveCount);
       _aligned[i]=tm.usedTimes[ti];
@@ -3588,6 +3623,15 @@ function renderEvalChart(evalData){
   }
   for(const points of segments){
     svg+='<polyline points="'+points.join(' ')+'" fill="none" stroke="#d4a017" stroke-width="2"/>';
+    // v1.2.4 round-120 (R120-26): a polyline with ONE point has zero length and
+    //   renders nothing, so a single-ply selection (or a segment broken by a
+    //   gap) showed an empty chart. The polyline is KEPT — the chart contract
+    //   (round113-eval-contract) asserts the segment structure and the original
+    //   x positions on it — and a dot is added on top so the point is visible.
+    if(points.length===1){
+      const _pt=points[0].split(',');
+      svg+='<circle cx="'+_pt[0]+'" cy="'+_pt[1]+'" r="2.5" fill="#d4a017"/>';
+    }
   }
   svg+='</svg>';
   return svg;

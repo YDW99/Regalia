@@ -329,7 +329,7 @@ the established Copyright / AI-GEN / AGPL v3 header and are listed in
 
 - `round115-run-all.py`: same fail-closed contract as the Round-114 runner
   (missing, zero-assertion, exit-78 skip, non-zero and 180-second-timeout
-  children all fail). Currently 5 scripts / 103 assertions.
+  children all fail). Currently 5 scripts / 106 assertions.
 - `round115-batch-lifecycle-test.py` (16): P1-9 rejected-begin/end ownership,
   P2-11 option-publish epoch and P2-7 symmetric teardown, with a fixed-baseline
   A/B control for each.

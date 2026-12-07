@@ -348,7 +348,22 @@ public class PgnCacheManager {
      */
     private void _touchAccess(String safeName) {
         try {
-            accessPrefs.edit().putLong(ACCESS_KEY_PREFIX + safeName, System.currentTimeMillis()).apply();
+            // v1.2.4 round-120 (R120-21): the wall clock can jump BACKWARDS (NTP
+            //   correction, a manual change, a timezone/DST edit on some OEM
+            //   builds). A read stamped with the rolled-back value then looked
+            //   OLDER than entries touched before the jump, so the next eviction
+            //   deleted the entry that had just been read. The stamp is therefore
+            //   clamped to a monotonically increasing high-water mark: it stays
+            //   in the epoch-millisecond domain (the eviction sort still falls
+            //   back to File.lastModified() for never-touched entries) and can
+            //   never be smaller than a stamp handed out earlier.
+            final String seqKey = ACCESS_KEY_PREFIX + "__seq_high_water__";
+            final long prevMax = accessPrefs.getLong(seqKey, 0L);
+            final long stamp = Math.max(System.currentTimeMillis(), prevMax + 1L);
+            accessPrefs.edit()
+                    .putLong(ACCESS_KEY_PREFIX + safeName, stamp)
+                    .putLong(seqKey, stamp)
+                    .apply();
         } catch (Exception e) {
             Log.w(TAG, "could not record access time for " + safeName, e); // mobsf-ignore: android_logging
         }

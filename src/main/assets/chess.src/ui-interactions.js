@@ -98,6 +98,23 @@ function _restoreClocks(snap){
   gameClocks.black.remainingSec=snap.black.remainingSec;
   gameClocks.black.displayRemainingSec=snap.black.displayRemainingSec;
   gameClocks.black.lastMoveTimestamp=now;
+  // v1.2.4 round-120 (R120-12): remainingSec is the value COMMITTED at the
+  //   start of the turn (recordMoveEnd commits it on a move) while
+  //   displayRemainingSec is the LIVE value _tickGameClock derives as
+  //   remainingSec - elapsed. Rebasing lastMoveTimestamp to now therefore made
+  //   the first tick recompute display = remainingSec and jump the clock BACK
+  //   to the turn-start value — the side to move got back everything it had
+  //   already spent. Commit the live value as the new baseline for the side to
+  //   move so it keeps counting down from where it actually was; the other side
+  //   is not ticking, so its committed value is already its live value.
+  const _toMove=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+  if((_toMove==='white'||_toMove==='black')&&gameClocks[_toMove]){
+    const _c=gameClocks[_toMove];
+    const _live=(_c.displayRemainingSec!=null&&Number.isFinite(_c.displayRemainingSec))
+      ?Math.min(_c.remainingSec,_c.displayRemainingSec)
+      :_c.remainingSec;
+    if(Number.isFinite(_live))_c.remainingSec=_live;
+  }
   // Clear any prior timeout state so the resumed clock can tick afresh.
   if(typeof gameClockExpired!=='undefined')gameClockExpired=null;
   // Restart the tick interval if the clock UI is active (gameClockTimerId
@@ -249,6 +266,12 @@ try{
 // bestmove must not create a promotion overlay (or touch ponder state) after
 // the game has already ended.
 if(gameOver){console.warn('[executeMove] rejected: the game is already over');return;}
+// v1.2.4 round-120 (R120-09): FIDE 9.3.1 — the side to move may claim the
+//   fifty-move draw before playing the move that completes the 50 moves. The
+//   gate runs before any side effect of this call (ponder handling, promotion
+//   overlay, state mutation), so a raised prompt leaves the game exactly as it
+//   was; declining consumes the click and the player may play again.
+if(typeof _offerPreMoveFiftyClaim==='function'&&_offerPreMoveFiftyClaim(from,to))return;
 // Handle Ponder mode — if engine is pondering, check if the move matches the ponder move
 if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()&&typeof AndroidBridge.isPondering==='function'){
   if(AndroidBridge.isPondering()){
@@ -522,7 +545,14 @@ if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
 if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
 // feedback instead of the normal undo (PIECE_SELECT) feedback.
-if(stateHistory.length===0){
+// v1.2.4 round-120 (R120-10): a crash-recovered snapshot without a real
+//   stateHistory is restored with ONE synthetic base entry (recoveryBase) that
+//   holds the current position and an empty move list. Popping it would leave
+//   the board unchanged while deleting every restored move from moveRecords,
+//   so it is treated exactly like "nothing to undo". Real entries pushed after
+//   the restore stay fully undoable; the guard only fires at the base.
+const _undoTail=stateHistory.length?stateHistory[stateHistory.length-1]:null;
+if(stateHistory.length===0||(_undoTail&&_undoTail.recoveryBase===true)){
   HapticManager.fire('BUTTON_PRESS');
   // v1.0.8 PHASE 22 supplement: error sound (nothing to undo)
   try{if(typeof playSound==='function')playSound('error');}catch(e){console.warn('[UI]',e?.message?e.message:e);}

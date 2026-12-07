@@ -1403,6 +1403,9 @@ const _IMPORT_ROLLBACK_FIELDS=[
 //   stage; the SAN replay and everything below are unchanged. When it is
 //   absent (or does not match), the import behaves exactly as before.
 function importPGN(pgnText,preText){
+  // v1.2.4 round-120 (R120-19): a stale scope flag must never survive into the
+  //   next import — the parse below sets it for THIS pgnText only.
+  _pgnMultiGamePending=false;
   if(!pgnText||typeof pgnText!=='string')return;
   // round-99 (CodeRabbit C5 / Sonar S2392): the rollback snapshot MUST be
   //   declared OUTSIDE the try block. A block-scoped `const` inside `try{}`
@@ -2289,7 +2292,13 @@ function importPGN(pgnText,preText){
   if(typeof _cachedOriginalPGN!=='undefined'){
     _cachedOriginalPGN=pgnText;
   }
-  showToast(T('pgn_imported'),3000);
+  // v1.2.4 round-120 (R120-19): state success AND scope in one message.
+  if(_pgnMultiGamePending){
+    _pgnMultiGamePending=false;
+    showToast(T('pgn_imported_multi_game'),5000);
+  }else{
+    showToast(T('pgn_imported'),3000);
+  }
   requestEngineEval();
   // v1.2.4 round-103 (T-02): 记录「这份缓存属于刚导入的这一局」。**必须写在成功
   //   路径上**：写在 [%eval] 写入处（try 内）的话，一旦后续抛错进入回滚，token 会
@@ -2557,9 +2566,14 @@ function _pgnParseInWorker(pgnText){
 
 // v1.2.4 round-112 (O-04): the multi-game notice, raised on the MAIN thread
 //   (the text stage may run in a worker, where showToast/T do not exist).
+// v1.2.4 round-120 (R120-19): the scope notice used to be raised here and then
+//   immediately REPLACED by the "imported" toast, so the user never learned
+//   that only the first game of a multi-game PGN was imported. The flag is
+//   recorded here and the success toast states BOTH facts; importPGN() clears
+//   it so a failed import cannot leak the notice into the next one.
+let _pgnMultiGamePending=false;
 function _pgnNotifyMultiGame(multiGame){
-  if(!multiGame)return;
-  try{ if(typeof showToast==='function') showToast(T('pgn_multi_game_notice'),5000); }catch(e){}
+  _pgnMultiGamePending=!!multiGame;
 }
 
 // v1.2.4 round-112 (O-04): replay the diagnostics the text stage collected
@@ -2655,11 +2669,26 @@ function importPGNAsync(pgnText){
   });
 }
 
+// v1.2.4 round-120 (R120-11): identity of the outstanding SAF file read.
+//   The native callback used to carry NO identity, so a slow read could land
+//   after the user had already started a new game (or picked another file) and
+//   overwrite it — cancelPGNImport() cannot help, it only invalidates imports
+//   that already entered JS, and importPGNAsync() allocates a FRESH generation
+//   for the late callback. Every pick therefore gets an id; the callback must
+//   present the id that is still active, and _resetGameUIState() (the shared
+//   new-game / FEN-import / PGN-import funnel) clears the active id.
+let _pgnFileRequestSeq=0;
+let _pgnFileRequestActive=null;
+function setPgnFileRequestActive(v){_pgnFileRequestActive=v;}
+function invalidatePGNFileRequest(){_pgnFileRequestActive=null;}
+
 // Import PGN from file (SAF)
 function importPGNFile(){
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
-      AndroidBridge.openPGNFilePicker();
+      const _req='pgnfile-'+(++_pgnFileRequestSeq);
+      _pgnFileRequestActive=_req;
+      AndroidBridge.openPGNFilePicker(_req);
     }else{
       showToast(T('engine_unavailable_bridge'),3000);
     }
@@ -2669,8 +2698,20 @@ function importPGNFile(){
 }
 
 // Callback from Java when PGN file content is read via SAF
-function onPGNFileRead(content){
+function onPGNFileRead(content,requestId){
   try{
+  // v1.2.4 round-120 (R120-11): drop a read that a newer action superseded.
+  //   Both branches below (FEN and PGN) are gated, so a stale file can change
+  //   NOTHING about the current game. A callback without an id (pre-round-120
+  //   native side) keeps the old behaviour.
+  if(requestId!=null&&requestId!==_pgnFileRequestActive){
+    console.warn('[Tablebase] discarding a superseded PGN file read:',requestId);
+    // v1.2.4 round-120: tell the user WHY nothing happened — the file they
+    //   picked earlier lost to a newer action (new game / another file).
+    try{showToast(T('pgn_file_read_stale'),3500);}catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
+    return;
+  }
+  _pgnFileRequestActive=null;
   if(!content||typeof content!=='string'){showToast(T('pgn_invalid'),3000);return;}
   // Sanitize: remove control characters that might remain after Java-side cleanup
   const sanitized=content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
