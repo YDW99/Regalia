@@ -1267,4 +1267,5 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **bundle**：由 `build-chess.py` 重建，**1,743,856 B / 28,594 LF / `19cbbce2…`**（连续两次重建逐字节一致）；v11/v13 pin、7 份台账当前值指针与 wiki 事实标记（bundle 指纹/字节/行数、`java-lines` 18,294）同步推进。
 - **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮**未新增弹窗或 Toast**。
 - **CI 实跑发现并修复的 workflow 缺陷（round-116 追加）**：首次真实 Actions 运行（run 47741692985）暴露 `unzip-folder-optimized.yml` 的可信验证器提取有路径 bug——`git archive <sha> verifier/v11 verifier/v13` 保留 `verifier/` 前缀，而后续 `test -f /tmp/trusted-verifier/v11/source-gate.py` 不带前缀，于是在 `set -e` 下静默失败、整个 `verifier_gate` 作业在 6 秒内退出 1（门禁电池根本没跑）。修复为 `tar -x --strip-components=1`；本地已复现旧写法失败、验证新写法通过，workflow 契约 12/12 与 YAML 解析均通过。该缺陷来自 round-113 的 B-04 改动，此前从未在 Actions 实跑过。
+- **CI 实跑发现并修复的第二个 workflow 缺陷（round-116 追加）**：落地后的 Android CI（run 47743997550）`assembleDebug` **构建成功（1m 3s）**，随后三条静默 `test` 之一失败、作业无诊断退出 1。根因假设：workflow 断言 `$HOME/.android/debug.keystore`，而 AGP 通过 AndroidLocation 解析调试密钥位置，会遵循 `ANDROID_USER_HOME` / `ANDROID_SDK_HOME`。已改为在所有已知位置查找并在失败时打印环境与 `find` 结果，APK 数量与空文件断言同样补上诊断。
 - **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。
