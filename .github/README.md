@@ -24,7 +24,7 @@ A standalone, open-source chess app for Android — play offline against Stockfi
 
 > `assets/screenshot.png` is a **byte-identical copy** of `assets/screenshot.jpg` kept as a compatibility filename; despite the `.png` extension its bytes are JPEG. `assets/README.license` documents this. `.github/assets/` holds the same screenshot for `.github/README.md`.
 
-Portrait mode — evaluation bar, move history, AI opponent display with ponder info, and Control heatmap. See the user manual (`Manual/Regalia-v1.2.4-manual-{zh,en}.html`) for current v1.2.4 WebView-rendered figures of every documented screen.
+Portrait mode — evaluation bar, move history, AI opponent display with ponder info, and Control heatmap. See the user manual (`Manual/Regalia-v1.2.4-manual-{zh,en}.html`) for current v1.2.4 figures of every documented screen. Those figures are rendered from a desktop Chromium DOM, not from an Android WebView, and are therefore not WebView verification evidence.
 
 **Control Heatmap** — Tap the 🌗/🌈 button on the toolbar to toggle the control heatmap. Each square is dynamically colored by HSL to indicate which side controls it: blue-purple = your control, red = opponent's control, purple = contested. Hovering a square shows SVG arrows from each controlling piece to that square (warm gold for your pieces, cool silver-blue for opponent's). The info card below the board shows per-piece control contributions with position labels.
 
@@ -100,7 +100,7 @@ Bilingual, self-contained HTML manuals (open in any browser):
 - Gradle 8.11.1 (wrapper included)
 - Stockfish 19 engine binary for arm64-v8a (universal build)
 
-> **Debug builds**: `build.gradle` pins an explicit `../debug.keystore` outside the repository and `.gitignore` ignores `*.keystore`. A clean clone therefore fails `ValidateSigningTask` on `assembleDebug` until you either place that development keystore, remove the explicit debug signingConfig so AGP uses `~/.android/debug.keystore`, or commit a clearly labelled development keystore. CI skips `packageDebug`, so this is only visible locally.
+> **Debug builds**: no development keystore is required. round-113 (B-03) removed the explicit debug signingConfig, so AGP generates and uses its standard `~/.android/debug.keystore` on a clean clone or CI host; `.gitignore` still ignores `*.keystore`. CI runs `assembleDebug` and verifies the produced APK (including the debug keystore it actually used), so a signing problem is visible there too. Do NOT add a development keystore to the repository.
 
 ### Build Steps
 
@@ -4342,7 +4342,7 @@ AGPL v3). The new `ChessAudioEngine` class is original code embedded in ui.js
 
 ## Third-party AI code review (round-98 disclosure)
 
-This repository uses `howardpen9/kimi-code-reviewer` (pinned commit `460ade8b…`, upstream tag `v2`) on pull requests. When the review runs, the **PR title, description, diff and the full text of changed files** (minus the exclusions in `.kimi-review.yml`) are sent to the Moonshot AI open platform at `https://api.moonshot.cn/v1` using a pay-as-you-go `MOONSHOT_API_KEY` held as a GitHub encrypted Secret.
+This repository uses `howardpen9/kimi-code-reviewer` (pinned commit `460ade8b…`, upstream tag `v2`) on pull requests. When the review runs, the **PR title, description, diff and the full text of changed files** are sent to the Moonshot AI open platform (`files.exclude` in `.kimi-review.yml` only narrows which findings the reviewer reports — it is NOT a sending boundary; excluded files can still be transmitted) at `https://api.moonshot.cn/v1` using a pay-as-you-go `MOONSHOT_API_KEY` held as a GitHub encrypted Secret.
 
 - The Moonshot open-platform privacy policy states that personal information is stored within the People's Republic of China and is not transferred abroad without separate consent.
 - The open-platform service agreement grants the provider a free licence to use input/output content for model-service optimisation. A Chinese help-centre page states API data is not used for training; these two statements conflict, so the conservative (agreement-level) interpretation is assumed here.
