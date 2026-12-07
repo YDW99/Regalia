@@ -113,15 +113,20 @@ _O12_SHA_LINE = "distributionSha256Sum=" + _O12_DISTRIBUTION_SHA256 + "\n"
 
 
 def _o12_wrapper_properties_ok(current: str, base: str) -> bool:
-    """True when `current` is `base` plus exactly the pinned checksum line.
+    """Accept only one standalone, active checksum property added to base.
 
-    A DIFFERENT checksum, a SECOND checksum line, a changed
-    distributionUrl or any other byte difference leaves the remainder
-    unequal to the base, so the comparison fails.
+    A substring inside another property value is not a checksum declaration.
+    Match natural Properties lines and remove the complete line (including its
+    terminator), so an embedded pin can never be stripped to recreate `base`.
     """
-    if current.count(_O12_SHA_LINE) != 1:
+    pattern = re.compile(
+        r"(?:(?<=\n)|(?<=\r)|\A)distributionSha256Sum="
+        + re.escape(_O12_DISTRIBUTION_SHA256) + r"(?:\r\n|\r|\n|\Z)")
+    hits = list(pattern.finditer(current))
+    if len(hits) != 1:
         return False
-    return current.replace(_O12_SHA_LINE, "", 1) == base
+    hit = hits[0]
+    return current[:hit.start()] + current[hit.end():] == base
 
 
 # O-06 -- build.gradle gained the non-integer version diagnostic, so the
@@ -162,16 +167,75 @@ def _o06_strip_pinned_block(effective: str):
         # comparison.
         return None
     index = hits[0]
+    # The diagnostic dereferences both objects. If it is moved above either
+    # declaration, Gradle fails during configuration; stripping the block must
+    # not make that invalid ordering look equivalent to the fixed base.
+    prefix = "\n".join(lines[:index])
+    version_props = prefix.find("def versionProps = new Properties()")
+    required_keys = prefix.find("def requiredVersionKeys = [")
+    if version_props < 0 or required_keys < 0:
+        return None
     return "\n".join(lines[:index] + lines[index + len(_O06_BLOCK_LINES):])
 
 
+# round-113 (B-02 / B-03 / B-07 / P1-CI-2): accept ONLY the reviewed
+# build-configuration changes, each in its exact new form. Restore those forms
+# to the fixed-base shape before comparing; every unrelated effective line is
+# still compared. A missing, duplicated or modified replacement fails closed.
+_R113_BUILD_RESTORES = (
+    (
+        'def versionPropsFile = file("version.properties")',
+        'def versionPropsFile = file("version.properties")\n'
+        'if (!versionPropsFile.exists()) {\n'
+        '    versionPropsFile = file("../version.properties")\n'
+        '}',
+    ),
+    (
+        '    signingConfigs {\n        release {',
+        '    signingConfigs {\n'
+        '        debug {\n'
+        "            storeFile file('../debug.keystore')\n"
+        "            storePassword 'android'\n"
+        "            keyAlias 'androiddebugkey'\n"
+        "            keyPassword 'android'\n"
+        '        }\n'
+        '        release {',
+    ),
+    (
+        '            renderscriptDebuggable true\n            applicationIdSuffix ".debug"',
+        '            renderscriptDebuggable true\n'
+        '            signingConfig signingConfigs.debug\n'
+        '            applicationIdSuffix ".debug"',
+    ),
+    (
+        "        abortOnError true\n        error 'NewApi'",
+        '        abortOnError false',
+    ),
+    (
+        "                'environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.')",
+        "                'environment variables or create keystore.properties. See BUILDING.md.')",
+    ),
+)
+
+
+def _r113_restore_base_build_shape(effective: str):
+    restored = effective
+    for current, base in _R113_BUILD_RESTORES:
+        if restored.count(current) != 1:
+            return None
+        restored = restored.replace(current, base, 1)
+    return restored
+
+
 def _o06_build_gradle_ok(current_effective: str, base_effective: str) -> bool:
-    """The build.gradle effective-form comparison with the pinned O-06
-    block removed and the sanctioned version-literal bump normalized."""
+    """Compare build.gradle after removing only the pinned O-06 block and
+    restoring only the exact round-113 build fixes to their base forms."""
     stripped = _o06_strip_pinned_block(current_effective)
     if stripped is None:
         return False
-    return v124_bump_normalize(stripped) == base_effective
+    restored = _r113_restore_base_build_shape(stripped)
+    return (restored is not None
+            and v124_bump_normalize(restored) == base_effective)
 
 
 def git(*args: str, text: bool = True):
@@ -535,7 +599,11 @@ def main() -> None:
     gpl = ("EngineConfigHelper", "EngineHealthMonitor", "EngineProcessManager", "EngineSettingsHelper", "FileIoHelper", "HapticManager", "JsBridgeGateway", "PermissionHelper", "PgnCacheManager", "SafPickerHelper", "StatsActivity", "StockfishNative")
     check("AGPL seven-file ledger", "AGPL v3 (7)" in round71 and all(name in round71 for name in agpl))
     check("GPL twelve-file ledger", "GPL v3 (12)" in round71 and all(name in round71 for name in gpl))
-    check("mixed license correction", "java/*.java (15 files, Mixed AGPL v3 and GPL v3; see per-file ledger)" in text("src/main/README.license"))
+    actual_java_count = sum(1 for p in (ROOT / "src/main/java/com/Regalia").iterdir()
+                            if p.is_file() and p.suffix == ".java")
+    check("mixed license count matches the real Java file set",
+          f"java/*.java ({actual_java_count} files, Mixed AGPL v3 and GPL v3; see per-file ledger)"
+          in text("src/main/README.license"))
 
     license_path = ROOT / "LICENSE&NOTICE.zip"
     check("current protected license archive exists and is nonempty", license_path.is_file() and license_path.stat().st_size > 0)
@@ -613,6 +681,10 @@ def main() -> None:
         "verifier/v9/round71-acceptance.md",
         "src/main/java/com/Regalia/README.license", "src/main/java/com/Regalia/StatsActivity.java",
         "src/main/java/com/Regalia/StockfishNative.java", "verifier/README.md", "verifier/runs/round70-audit.md",
+        # v1.2.4 round-116 (RANGE REGISTRATION): the verifier governance manifest
+        #   joins the allowed boundary. Documentation only — no check call is added
+        #   and the 27/38 counts are unchanged.
+        "verifier/LIVE-MANIFEST.md",
         "worklog.md", "Manual/README.license", "Manual/Regalia-v1.2.3-manual-en.html", "Manual/Regalia-v1.2.3-manual-zh.html",
         "LICENSE&NOTICE.zip",  # Manual updates are allowed; never restore the old bytes.
         # v1.2.3 round-81: reviewed rounds 77-80 additions (aligned with v13):

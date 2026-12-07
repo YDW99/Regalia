@@ -98,6 +98,9 @@ class FakeWorker{
     this._messageListeners=[];
     this._errorListeners=[];
     this._terminated=false;
+    this.url=url;
+    this.posted=[];
+    FakeWorker.instances.push(this);
     const self={};
     const ctx=Object.assign({},WORKER_GLOBALS);
     ctx.self=self;
@@ -130,6 +133,8 @@ class FakeWorker{
     if(HARNESS.workerPostError)throw new Error(HARNESS.workerPostError);
     let cloned;
     try{cloned=structuredClone(msg);}catch(e){cloned=msg;}
+    this.posted.push(cloned);
+    if(HARNESS.workerManual)return;
     setTimeout(()=>{
       if(this._terminated)return;
       const handler=this._ctx.self&&this._ctx.self.onmessage;
@@ -137,14 +142,23 @@ class FakeWorker{
       else this._emit('error',{message:'the worker has no onmessage handler'});
     },0);
   }
+  deliverPosted(){
+    const cloned=this.posted[this.posted.length-1];
+    const handler=this._ctx.self&&this._ctx.self.onmessage;
+    if(typeof handler==='function')handler({data:cloned});
+    else this._emit('error',{message:'the worker has no onmessage handler'});
+  }
   terminate(){this._terminated=true;}
   _emit(type,ev){
     const list=(type==='message'?this._messageListeners:this._errorListeners).slice();
     for(const fn of list){try{fn(ev);}catch(e){/* a listener must not break the worker */}}
   }
 }
-// HARNESS lets a test make the worker fail on demand.
-const HARNESS={workerPostError:null};
+// HARNESS lets a test make the worker fail on demand, or hold its reply while
+// cancellation, timeout and resource ownership are exercised deterministically.
+const HARNESS={workerPostError:null,workerManual:false};
+FakeWorker.instances=[];
+FakeWorker.lastContext=null;
 
 // ---------------------------------------------------------------------------
 // Bundle loading (same algorithm as build-chess.py — see bundle-harness.js).
@@ -293,15 +307,15 @@ FIXTURES.push({name:'huge multi-game PGN',pgn:BIG_PGN});
 // ---------------------------------------------------------------------------
 const sandbox=loadBundle(null,true);
 stubUi(sandbox);
-const baselineSource=spawnSync('git',['show','HEAD:src/main/assets/chess.src/tablebase.js'],
+const baselineRef=process.env.REGALIA_R112_BASELINE||'5d2fdce4a12449397c58654e26110840ce1df01f';
+const baselineSource=spawnSync('git',['show',baselineRef+':src/main/assets/chess.src/tablebase.js'],
   {cwd:H.root,encoding:'utf8'});
-const workTablebase=fs.readFileSync(path.join(H.root,'src/main/assets/chess.src/tablebase.js'),'utf8');
-const HAVE_BASELINE=baselineSource.status===0&&baselineSource.stdout.length>0&&baselineSource.stdout!==workTablebase;
-if(baselineSource.status===0&&baselineSource.stdout.length>0&&baselineSource.stdout===workTablebase){
-  console.log('NOTE SKIP A/B: HEAD already carries the round-112 tablebase.js, so this tree has no pre-change baseline.');
+const HAVE_BASELINE=baselineSource.status===0&&baselineSource.stdout.length>0;
+if(!HAVE_BASELINE){
+  console.log('SKIPPED: fixed pre-round-112 tablebase baseline '+baselineRef+' is unavailable; the required A/B gate cannot run.');
+  process.exit(78);
 }
-let baselineSandbox=null;
-if(HAVE_BASELINE)baselineSandbox=loadBundle({'tablebase.js':baselineSource.stdout},false);
+const baselineSandbox=loadBundle({'tablebase.js':baselineSource.stdout},false);
 
 const S=sandbox;
 const B=baselineSandbox;
@@ -365,11 +379,10 @@ function compareTextStage(syncText,workerText,label){
     if(HAVE_BASELINE){
       const baseFull=B._parsePGN(fx.pgn);
       const curFull=S._parsePGN(fx.pgn);
-      H.check(canon(baseFull)===canon(curFull),label+' [A/B vs HEAD]: the parse result is byte-identical to the baseline');
+      H.check(canon(baseFull)===canon(curFull),label+' [A/B vs fixed pre-round-112 object]: the parse result is byte-identical to the baseline');
     }
   }
 
-  if(!HAVE_BASELINE)H.note('SKIP: the pre-O-04 baseline (git show HEAD:.../tablebase.js) could not be read — the A/B check did not run');
 
   // The worker really runs WITHOUT the DOM: its context has no document, no
   // showToast and no T — the two globals the old parser used to touch.

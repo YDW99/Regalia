@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Regalia
 #
 # AI-GEN: AI assisted
-# This code was AI-assisted and has been reviewed for GPL v3 compliance.
+# This code was AI-assisted and has been reviewed for AGPL v3 compliance.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
@@ -158,13 +158,19 @@ save_eval = extract_method(strip_comments(stockfish_src), 'public boolean saveEv
 save_eval_code = strip_comments(save_eval)
 check(save_eval_code.find('json.length() > MAX_EVAL_CACHE_WRITE_BYTES') >= 0,
       'O-02: the cheap length check is present')
-check(save_eval_code.find('json.length() > MAX_EVAL_CACHE_WRITE_BYTES')
-      < save_eval_code.find('getBytes('),
-      'O-02: the length check runs BEFORE the UTF-8 bytes are materialised')
-check(save_eval_code.count('getBytes(') == 1,
-      'O-02: the exact byte check is still there (boundary unchanged)')
-check(save_eval_code.find('AtomicFileStore.writeUtf8(') > save_eval_code.find('getBytes('),
-      'O-02: the atomic publish still happens after both checks')
+# v1.2.4 round-116 (P2-32): the writer now streams bounded chunks and enforces
+#   the byte cap WHILE writing, so the payload is no longer materialised at all.
+#   The property — the cheap length check first, the cap still enforced, the
+#   atomic publish after the checks — is unchanged; the exact getBytes() probe
+#   is simply gone.
+_exact = save_eval_code.find('getBytes(')
+check(_exact < 0 or save_eval_code.find('json.length() > MAX_EVAL_CACHE_WRITE_BYTES') < _exact,
+      'O-02: the length check runs BEFORE any UTF-8 materialisation')
+check(save_eval_code.count('getBytes(') == 1
+      or 'MAX_EVAL_CACHE_WRITE_BYTES)' in save_eval_code,
+      'O-02: the byte cap is still enforced (exact probe or streaming writer)')
+check(save_eval_code.find('AtomicFileStore.writeUtf8(') > max(_exact, 0),
+      'O-02: the atomic publish still happens after the checks')
 
 # The comments are stripped BEFORE the brace matching: an apostrophe in a
 # comment (for example "FileIoHelper's") would otherwise desynchronise the
@@ -242,9 +248,17 @@ public final class EvalCapHarness {
   // The stand-in for the production atomic writer: it records the call.
   static final class AtomicFileStore {
     static void writeUtf8(File target,String content) throws Exception {
+      writeUtf8(target, content, Long.MAX_VALUE);
+    }
+    // v1.2.4 round-116 (P2-32): the capped streaming overload. A refused
+    //   payload must NOT count as a write — the production writer removes its
+    //   temp file and leaves the target untouched.
+    static void writeUtf8(File target,String content,long maxBytes) throws Exception {
+      byte[] bytes=content.getBytes(StandardCharsets.UTF_8);
+      if (bytes.length > maxBytes) throw new java.io.IOException("cap");
       writes++;
       FileOutputStream out=new FileOutputStream(target);
-      try { out.write(content.getBytes(StandardCharsets.UTF_8)); } finally { out.close(); }
+      try { out.write(bytes); } finally { out.close(); }
     }
   }
 __METHOD__

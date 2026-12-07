@@ -504,12 +504,11 @@ function isApplied(sandbox){return liveGameState(sandbox)===SNAP_STATE_JSON;}
 /* 13-19. A/B against the HEAD baseline                               */
 /* ================================================================== */
 {
-  const baseRes=spawnSync('git',['show','HEAD:src/main/assets/chess.src/ui.js'],{cwd:root,encoding:'utf8'});
-  const workSrc=fs.readFileSync(path.join(root,'src/main/assets/chess.src/ui.js'),'utf8');
+  const baselineRef=process.env.REGALIA_R112_BASELINE||'5d2fdce4a12449397c58654e26110840ce1df01f';
+  const baseRes=spawnSync('git',['show',baselineRef+':src/main/assets/chess.src/ui.js'],{cwd:root,encoding:'utf8'});
   if(baseRes.status!==0||!baseRes.stdout){
-    note('SKIP: the HEAD baseline of ui.js could not be read ('+(baseRes.stderr||'git error').trim()+')');
-  }else if(baseRes.stdout===workSrc){
-    note('SKIP: HEAD already carries the round-112 ui.js, so this tree has no pre-change baseline to A/B against (the candidate tree overlays upload.zip into HEAD). The 48 behavioural assertions above still ran.');
+    console.log('SKIPPED: fixed pre-round-112 recovery baseline '+baselineRef+' is unavailable; the required A/B gate cannot run.');
+    process.exit(78);
   }else{
     const baseSrc=baseRes.stdout;
     const sbB=loadBundle(baseSrc,{snapshot:SNAP_JSON,boardPresent:true});

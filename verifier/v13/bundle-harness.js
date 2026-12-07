@@ -51,22 +51,47 @@ const root=path.resolve(__dirname,'../..');
 const SRC=path.join(root,'src/main/assets/chess.src');
 const BUNDLE=path.join(root,'src/main/assets/chess.html');
 
-// Module order MUST match the "modules" list of build-chess.py exactly.
-const MODULES=['game-logic.js','chess960.js','pgn-standard.js','state-store.js',
-  'ai-bridge.js','tablebase.js','eco-data.js','ui-gameflow.js','ui-interactions.js','ui.js'];
+// build-chess.py is the single source of truth for module order and the AGPL
+// combined-work header. Parse its Python literals; never maintain a second JS list.
+function readBuildMetadata(){
+  const py=[
+    'import ast, json, pathlib',
+    'p=pathlib.Path('+JSON.stringify(path.join(root,'build-chess.py'))+')',
+    't=ast.parse(p.read_text(encoding="utf-8"))',
+    'modules=[]; headers=[]',
+    'for n in ast.walk(t):',
+    '  if isinstance(n,ast.Assign):',
+    '    for target in n.targets:',
+    '      if isinstance(target,ast.Name) and target.id=="modules": modules.append(ast.literal_eval(n.value))',
+    '      if isinstance(target,ast.Name) and target.id=="NEW_HEADER": headers.append(ast.literal_eval(n.value))',
+    'assert len(modules)==1 and len(headers)==1',
+    'print(json.dumps({"modules":modules[0],"header":headers[0]}))',
+  ].join('\n');
+  const res=spawnSync('python3',['-c',py],{cwd:root,encoding:'utf8'});
+  if(res.status!==0)throw new Error('cannot read build-chess.py metadata: '+(res.stderr||res.stdout||'python3 failed'));
+  const parsed=JSON.parse(res.stdout);
+  if(!Array.isArray(parsed.modules)||!parsed.modules.length||typeof parsed.header!=='string')throw new Error('invalid build-chess.py metadata');
+  return parsed;
+}
+const BUILD_METADATA=readBuildMetadata();
+const MODULES=BUILD_METADATA.modules;
+const NEW_HEADER=BUILD_METADATA.header;
 
 function stripExports(content,name){
-  let c=content.replace(/^export\s*\{[^}]*\}\s*;?\s*$/gm,'').replace(/^export\s+default\s+.*$/gm,'');
+  const c=content.replace(/^export\s*\{[^}]*\}\s*;?\s*$/gm,'');
+  if(/^\s*export\s+default\b/m.test(c))throw new Error('unsupported export default in '+name);
   if(/^\s*export\s/m.test(c))throw new Error('residual export in '+name);
   return c;
 }
 
 /** Assemble the production bundle HTML in memory (same algorithm as build-chess.py). */
-function assembleBundleHtml(){
+function assembleBundleHtml(overrides){
   const tpl=fs.readFileSync(path.join(SRC,'index.html.tpl'),'utf8');
   const parts=[];
   for(const m of MODULES){
-    parts.push(stripExports(fs.readFileSync(path.join(SRC,m),'utf8'),m));
+    const raw=overrides&&Object.prototype.hasOwnProperty.call(overrides,m)
+      ?overrides[m]:fs.readFileSync(path.join(SRC,m),'utf8');
+    parts.push(stripExports(raw,m));
   }
   const placeholder='/* __MODULE_SCRIPTS__ */';
   const n=tpl.split(placeholder).length-1;
@@ -76,7 +101,10 @@ function assembleBundleHtml(){
   // contain such sequences ($1 NAGs, $_reviewEvalCache, ...). Python's
   // str.replace() does not, so a plain string replacement would corrupt the
   // bundle (and silently shrink it).
-  return tpl.replace(placeholder,()=>parts.join('\n'));
+  const assembled=tpl.replace(placeholder,()=>parts.join('\n'));
+  const match=/^<!--[\s\S]*?-->/.exec(tpl);
+  if(!match||!assembled.startsWith(match[0]))throw new Error('template AGPL header anchor is missing');
+  return NEW_HEADER+assembled.slice(match[0].length);
 }
 
 /**
@@ -131,6 +159,7 @@ function buildViaBuildScript(){
     try{fs.rmSync(tmpDir,{recursive:true,force:true});}catch(e){/* best effort */}
   }
   if(res.status!==0)return {bytes:null,error:(res.stderr||res.stdout||'build failed').trim()};
+  if(!bytes)return {bytes:null,error:'build-chess.py exited successfully but produced no output'};
   return {bytes:bytes,error:null};
 }
 
@@ -171,34 +200,26 @@ function makeSandbox(){
  * Load the production bundle into a fresh vm sandbox.
  * Returns {sandbox, source, notes:[]}.
  */
-function loadProductionBundle(){
+function loadProductionBundle(sandbox){
   const notes=[];
   const html=assembleBundleHtml();
   const source=extractInlineScript(html);
-  // The committed chess.html is a tracked build artifact; the round-112 brief
-  // forbids rewriting it, so the harness compares it with the assembly.
-  if(fs.existsSync(BUNDLE)){
-    const committed=extractInlineScript(fs.readFileSync(BUNDLE,'utf8'));
-    if(committed===source){
-      notes.push('the committed src/main/assets/chess.html inline script is byte-identical to the assembled bundle');
-    }else{
-      notes.push('NOTE: the committed src/main/assets/chess.html is a STALE build artifact '+
-        '(its inline script differs from the assembly of the current chess.src working tree); '+
-        'the bundle under test is the freshly assembled production build of the current sources');
-    }
-  }
+  // All three artifacts are REQUIRED and must agree as complete HTML bytes:
+  // committed chess.html, this assembly, and the real build-chess.py output.
+  // Testing only a freshly assembled inline script would let a stale or missing
+  // shipping artifact pass, and comparing scripts alone would miss header drift.
+  if(!fs.existsSync(BUNDLE))throw new Error('required committed src/main/assets/chess.html is missing');
+  const committed=fs.readFileSync(BUNDLE);
+  const assembled=Buffer.from(html,'utf8');
+  if(!committed.equals(assembled))throw new Error('committed chess.html differs byte-for-byte from the current chess.src assembly');
+  notes.push('PASS: committed chess.html is byte-identical to the complete in-memory assembly');
   const built=buildViaBuildScript();
-  if(built.bytes){
-    const builtScript=extractInlineScript(built.bytes.toString('utf8'));
-    notes.push(builtScript===source
-      ? 'the in-memory assembly is byte-identical to the output of the real build-chess.py'
-      : 'WARNING: the in-memory assembly DIFFERS from the output of the real build-chess.py');
-  }else{
-    notes.push('SKIP: the build-chess.py cross-check did not run ('+built.error+')');
-  }
-  const sandbox=makeSandbox();
-  vm.runInContext(source,sandbox,{filename:'chess.bundle.js'});
-  return {sandbox,source,notes};
+  if(!built.bytes)throw new Error('required build-chess.py cross-check failed: '+built.error);
+  if(!built.bytes.equals(assembled))throw new Error('complete in-memory assembly differs from the real build-chess.py output');
+  notes.push('PASS: the complete in-memory assembly is byte-identical to the real build-chess.py output');
+  const targetSandbox=sandbox||makeSandbox();
+  vm.runInContext(source,targetSandbox,{filename:'chess.bundle.js'});
+  return {sandbox:targetSandbox,source,notes};
 }
 
 /** Evaluate an expression inside the loaded bundle sandbox. */
