@@ -198,6 +198,10 @@ if(canMove&&p?.color===playerColor){selectedSquare=pos;legalMvs=legalMoves(gameS
   _updateBoardLightweight();return}
 // Clicked empty/opponent square with no selection — allow for control info, but prefer deselect
 if(selectedSquare){selectedSquare=null;legalMvs=[];legalSet=new Set();HapticManager.fire('BUTTON_PRESS');_updateBoardLightweight();return}
+// While moves are blocked (game over, AI thinking, review or the opponent's
+// turn), do not leave a selection with an empty legal-move set behind. Such a
+// stale selection can intercept the first legal click when play resumes.
+if(!canMove){selectedSquare=null;legalMvs=[];legalSet=new Set();_updateBoardLightweight();return}
 selectedSquare=pos;legalMvs=[];legalSet=new Set();HapticManager.fire('BUTTON_PRESS');_updateBoardLightweight();return
 }
 
@@ -241,6 +245,10 @@ function _getCastlingRookForClick(kingPos,clickedPos){
 
 function executeMove(from,to,promotion){
 try{
+// Terminal state is the FIRST gate at the single move funnel. A late engine
+// bestmove must not create a promotion overlay (or touch ponder state) after
+// the game has already ended.
+if(gameOver){console.warn('[executeMove] rejected: the game is already over');return;}
 // Handle Ponder mode — if engine is pondering, check if the move matches the ponder move
 if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()&&typeof AndroidBridge.isPondering==='function'){
   if(AndroidBridge.isPondering()){
@@ -298,7 +306,7 @@ if(!piece)return;
 //   Each one appended a move after the game ended, corrupting moveRecords and
 //   the exported PGN while gameOver still read "draw"/"timeout".
 //   Reproduced on the real bundle in headless Chromium for paths 1 and 2.
-if(gameOver){console.warn('[executeMove] rejected: the game is already over');return;}
+//   The guard itself now runs at function entry, BEFORE this promotion branch.
 // Defense-in-depth: only pawns can be promoted — discard spurious promotion
 // from any source (e.g., corrupted UCI parsing, tablebase, etc.)
 if(promotion&&piece.type!=='pawn')promotion=null;
@@ -696,6 +704,56 @@ HapticManager.fire('PIECE_SELECT');
 //   EVERY multi-option dialog's BACK key and backdrop click execute the
 //   NEGATIVE choice (cancel / discard / later / no flip / do not enable).
 // ==========================================================================
+// round-114 (R-28): ARIA alone does not make a modal keyboard-accessible.
+// Keep focus ownership with each overlay so forced teardown follows the same
+// listener cleanup and focus-restoration path as an ordinary dismiss.
+const _appModalStates=new WeakMap();
+function _appModalFocusables(dlg){
+  return Array.from(dlg.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function(el){
+    return !el.disabled&&el.getAttribute('aria-hidden')!=='true'&&el.tabIndex!==-1;
+  });
+}
+function _openModal(overlay,dlg,onEscape){
+  if(!overlay||!dlg)return null;
+  const state={previousFocus:document.activeElement,onEscape:onEscape,keydown:null};
+  if(typeof dlg.hasAttribute!=='function'||!dlg.hasAttribute('tabindex'))dlg.setAttribute('tabindex','-1');
+  state.keydown=function(e){
+    if(_appModalStates.get(overlay)!==state)return;
+    if(e.key==='Escape'||e.key==='Esc'){
+      e.preventDefault();e.stopPropagation();
+      if(typeof state.onEscape==='function')state.onEscape();else _closeModal(overlay);
+      return;
+    }
+    if(e.key!=='Tab')return;
+    const items=_appModalFocusables(dlg);
+    if(!items.length){e.preventDefault();dlg.focus();return;}
+    const first=items[0],last=items[items.length-1],active=document.activeElement;
+    if(e.shiftKey&&(active===first||!dlg.contains(active))){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&(active===last||!dlg.contains(active))){e.preventDefault();first.focus();}
+  };
+  overlay.addEventListener('keydown',state.keydown);
+  _appModalStates.set(overlay,state);
+  if(!overlay.parentNode)document.body.appendChild(overlay);
+  const items=_appModalFocusables(dlg),target=items.length?items[0]:dlg;
+  try{target.focus({preventScroll:true});}catch(e){try{target.focus();}catch(_){}}
+  return overlay;
+}
+function _closeModal(overlay){
+  if(!overlay)return false;
+  const state=_appModalStates.get(overlay);
+  if(state){
+    try{overlay.removeEventListener('keydown',state.keydown);}catch(e){}
+    _appModalStates.delete(overlay);
+  }
+  const removed=!!overlay.parentNode;
+  try{overlay.remove();}catch(e){}
+  const previous=state&&state.previousFocus;
+  if(previous&&previous.isConnected&&typeof previous.focus==='function'){
+    try{previous.focus({preventScroll:true});}catch(e){try{previous.focus();}catch(_){}}
+  }
+  return removed;
+}
+
 let _r94DialogVisible=false;
 let _r94DialogNode=null;
 let _r94DialogNegative=null;
@@ -707,10 +765,12 @@ function _r94Esc(text){
 }
 
 /** Dismiss = NEGATIVE choice. Shared by BACK, backdrop and Cancel buttons. */
-function _r94DialogDismiss(){
+function _r94DialogDismiss(expectedNode){
   if(!_r94DialogVisible)return;
+  if(expectedNode&&_r94DialogNode!==expectedNode)return;
   _r94DialogVisible=false;
-  if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){}}
+  const closingNode=_r94DialogNode;
+  if(closingNode)_closeModal(closingNode);
   _r94DialogNode=null;
   const negative=_r94DialogNegative;
   _r94DialogNegative=null;
@@ -731,21 +791,29 @@ function _r94DialogDismiss(){
 //   backdrop masking the new game. This is the same "forced removal"
 //   convention the setup-exit / exit-confirm overlays use, and it keeps
 //   the overlay's ownership in this module (ui.js only calls this helper).
-function _r94ForceRemoveDialog(){
+function _r94ForceRemoveDialog(expectedNode){
+  // A caller that owns a dialog may remove ONLY that instance. In particular,
+  // a recovery timeout must never delete a newer dialog created by somebody
+  // else after the recovery prompt was dismissed.
+  if(expectedNode&&_r94DialogNode!==expectedNode)return false;
+  const removed=_r94DialogNode;
   _r94DialogVisible=false;
   _r94DialogNegative=null;
-  if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}}
+  if(removed)_closeModal(removed);
   _r94DialogNode=null;
+  return !!removed;
 }
 function _r94ShowDialog(opts){
   if(_r94DialogVisible){
     // v1.2.4 round-95 (C3): a stale "visible" flag (an older safety-net
     //   removed our node) must not block EVERY later dialog. Recover.
     if(!_r94DialogNode?.parentNode){
+      const staleNode=_r94DialogNode;
       _r94DialogVisible=false;
       _r94DialogNode=null;
       _r94DialogNegative=null;
-    }else return;                 // 真正已有弹窗，防重入
+      if(staleNode)_closeModal(staleNode);
+    }else return null;            // 真正已有弹窗，防重入
   }
   // Invalidate any pending onSettingsImported safety-net timers: they were
   //   captured under an older generation and must not remove this dialog.
@@ -757,19 +825,12 @@ function _r94ShowDialog(opts){
   const title=T(opts.titleKey);
   const msg=(opts.text!=null)?opts.text:T(opts.msgKey);
   const ov=document.createElement('div');
-  ov.className='dov';
+  ov.className='dov app-modal';
   ov.setAttribute('role','dialog');
   ov.setAttribute('aria-modal','true');
   ov.setAttribute('aria-label',title);
-  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;'
-    +'align-items:center;justify-content:center;z-index:10000;padding:10px '
-    +'calc(env(safe-area-inset-right) + 3px) 10px env(safe-area-inset-left);'
-    +'box-sizing:border-box;overflow-x:hidden';
   const dlg=document.createElement('div');
   dlg.className='dlg';
-  dlg.style.cssText='max-width:380px;background:var(--card,#221015);'
-    +'border:1px solid var(--border2,#d4a017);border-radius:8px;padding:18px;'
-    +'width:100%;box-sizing:border-box';
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'
     +_r94Esc(title)+'</h2>'
     +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'
@@ -785,24 +846,27 @@ function _r94ShowDialog(opts){
   dlg.innerHTML=html;
   ov.appendChild(dlg);
   // Backdrop = negative choice (same handler as BACK).
-  ov.addEventListener('click',function(e){if(e.target===ov)_r94DialogDismiss();});
+  ov.addEventListener('click',function(e){if(e.target===ov)_r94DialogDismiss(ov);});
   buttons.forEach(function(b,i){
     const el=dlg.querySelector('[data-r94="'+i+'"]');
     if(!el)return;
     el.addEventListener('click',function(){
+      // A detached button from an older dialog cannot close a newer one.
+      if(_r94DialogNode!==ov)return;
       try{HapticManager.fire('BUTTON_PRESS');}catch(e){}
       // Clear BEFORE the action: a positive action may open another dialog.
       _r94DialogVisible=false;
       _r94DialogNegative=null;
-      if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){}}
+      _closeModal(ov);
       _r94DialogNode=null;
       if(typeof b.action==='function'){
         try{b.action();}catch(e){console.warn('[UI] r94 button action failed:',e?.message?e.message:e);}
       }
     });
   });
-  document.body.appendChild(ov);
   _r94DialogNode=ov;
+  _openModal(ov,dlg,function(){_r94DialogDismiss(ov);});
+  return ov;
 }
 
 /** P1-17: stats-page PGN did not reach the main page. BACK = Discard. */
@@ -1354,14 +1418,13 @@ function _restoreSetupEntrySnap(snap){
 //   re-arm the stale snapshot).
 function _showSetupModifiedDialog(snap){
   const overlay=document.createElement('div');
-  overlay.className='dov';
+  overlay.className='dov app-modal';
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
-  overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px;box-sizing:border-box';
+  overlay.setAttribute('aria-label',_tSetupExit('setup_exit_modified_title'));
   overlay.onclick=function(e){if(e.target===overlay){_dismiss(null);}};
   const dlg=document.createElement('div');
   dlg.className='dlg';
-  dlg.style.cssText='max-width:380px;background:var(--card,#2a1a0a);border:1px solid var(--border,#4a3520);border-radius:12px;padding:20px;width:90%;color:var(--text,#f5e6c8)';
   let html='<h2 style="color:var(--accent2,#7eb8da);margin-bottom:14px;font-size:1.05rem">'+_tSetupExit('setup_exit_modified_title')+'</h2>';
   html+='<p style="font-size:.82rem;line-height:1.6;margin-bottom:16px">'+_tSetupExit('setup_exit_modified_msg')+'</p>';
   html+='<div style="display:flex;flex-direction:column;gap:8px">';
@@ -1374,7 +1437,7 @@ function _showSetupModifiedDialog(snap){
   function _dismiss(choice){
     window._setupExitDialogDismiss=null;
     window._setupExitDialogOverlay=null;
-    overlay.remove();
+    _closeModal(overlay);
     if(choice==='restart'){
       // Null the snapshot FIRST: this bypasses the modification gate now
       // living in exitSetup() (and the legacy toggle-exit gate), so the
@@ -1415,7 +1478,7 @@ function _showSetupModifiedDialog(snap){
   overlay._cb=_dismiss;
   window._setupExitDialogDismiss=function(){_dismiss(null);};
   window._setupExitDialogOverlay=overlay;
-  document.body.appendChild(overlay);
+  _openModal(overlay,dlg,function(){_dismiss(null);});
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
 
@@ -1600,8 +1663,14 @@ if(gameState.enPassantTarget){
     gameState.enPassantTarget=null;
   }
 }
+// Setup commit starts a NEW repetition history: no count from the previous
+// game may survive, and the committed position itself is the first occurrence.
+gameState.posCount=new Map([[gameState.hash,1]]);
+// _resetGameUIState stopped and nulled the old clocks. Rebuild them from the
+// user's selected time control instead of silently turning a timed game off.
+initGameClocks();
 moveRecords=[];
-stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null}];
+stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:_snapshotClocks()}];
 lastMove=null;
 _redoStack=[];
 gameOver=null;_gameOverStatusKey=null;
@@ -1900,21 +1969,19 @@ function handleBackPress(){
     window._setupExitDialogDismiss();
     return;
   }
-  // v1.2.4 round-100 (T-38): the draw-claim prompt is the topmost layer WITHIN
-  //   #app — the renderer (ui.js _renderDialogs) draws it LAST there, so once
-  //   every body-appended overlay above is gone BACK has to close it next.
-  //   Back press = "Continue Playing" (declining the claim), matching the
-  //   dialog's secondary button and the product decision that the Android
-  //   back gesture must never silently ACCEPT a draw.
-  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
-    _declineDrawClaim();
-    return;
-  }
-  // v1.0.8 UI: Promotion dialog takes highest priority — it blocks all other
-  // input and must be dismissed before any other overlay can be closed.
+  // Promotion (z-index:320) paints above the draw-claim prompt (z-index:300).
+  // BACK therefore dismisses promotion first; accepting/declining a covered
+  // draw claim here would close the wrong layer.
   if(pendingPromotion){
     pendingPromotion=null;
     render();
+    return;
+  }
+  // Back press = "Continue Playing" (declining the claim), matching the
+  // dialog's secondary button and the product decision that the Android
+  // back gesture must never silently ACCEPT a draw.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
+    _declineDrawClaim();
     return;
   }
   // v1.0.8 UI: Save-PGN prompt — back button = Cancel (matches the visible
@@ -2049,15 +2116,13 @@ function _showExitConfirmDialog(){
     return;
   }
   const overlay=document.createElement('div');
-  overlay.className='dov';
+  overlay.className='dov app-modal';
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
   overlay.setAttribute('aria-label',T('exit_confirm_title'));
-  overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px;box-sizing:border-box';
   overlay.onclick=function(e){if(e.target===overlay){_dismiss();}};
   const dlg=document.createElement('div');
   dlg.className='dlg';
-  dlg.style.cssText='max-width:360px;background:var(--card,#2a1a0a);border:1px solid var(--border,#4a3520);border-radius:12px;padding:20px;width:90%;color:var(--text,#f5e6c8)';
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:14px;font-size:1.05rem">'+_esc(T('exit_confirm_title'))+'</h2>';
   html+='<p style="font-size:.85rem;line-height:1.6;margin-bottom:16px">'+_esc(T('exit_confirm_msg'))+'</p>';
   html+='<div style="display:flex;gap:8px;flex-wrap:wrap">';
@@ -2069,7 +2134,7 @@ function _showExitConfirmDialog(){
   function _dismiss(exit){
     window._exitConfirmDialogDismiss=null;
     window._exitConfirmDialogOverlay=null;
-    overlay.remove();
+    _closeModal(overlay);
     if(exit){
       // v1.2.3 round-51 (BACK-A): flush the review eval cache BEFORE the
       //   bridge call — exitApp() finishes the Activity on the main thread,
@@ -2099,7 +2164,7 @@ function _showExitConfirmDialog(){
   //   a z-index:10000 backdrop masking the new game).
   window._exitConfirmDialogDismiss=function(){_dismiss(false);};
   window._exitConfirmDialogOverlay=overlay;
-  document.body.appendChild(overlay);
+  _openModal(overlay,dlg,function(){_dismiss(false);});
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
 
@@ -2320,4 +2385,4 @@ function _importPGNFileWithSaveCheck(){
   });
 }
 
-export {_r94ShowDialog,_r94DialogDismiss,_showStatsPgnHandoffPrompt,_showBridgeUnavailableDialog,_showImportFailureDetail,_showAutoConfigConfirm,_showFlipModeDialog,_applyFlipViewOnly,_applyFlipSwitchSide,sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};
+export {_openModal,_closeModal,_r94ShowDialog,_r94DialogDismiss,_showStatsPgnHandoffPrompt,_showBridgeUnavailableDialog,_showImportFailureDetail,_showAutoConfigConfirm,_showFlipModeDialog,_applyFlipViewOnly,_applyFlipSwitchSide,sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};

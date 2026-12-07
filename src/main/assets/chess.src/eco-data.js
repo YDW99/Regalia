@@ -58,19 +58,40 @@ function _openEcoDB() {
 }
 
 function _saveEcoToCache(parsedData) {
-  _openEcoDB().then(function(db) {
-    if (!db) return;
-    try {
-      const tx = db.transaction(_ECO_STORE_NAME, 'readwrite');
-      tx.objectStore(_ECO_STORE_NAME).put(parsedData, 'eco_openings');
-    } catch(e) {
-      // v1.2.1 round-9: log instead of silently swallowing — matches the
-      // convention in _openEcoDB (round-58c: comment corrected; the warn
-      // lives in _openEcoDB, not _loadEcoFromCache).
-      if (typeof console !== 'undefined' && console.warn) {
-        console.warn('ECO cache save failed:', e);
+  // round-114 (R-31): put() only queues a request. Resolve true only after
+  // the readwrite transaction commits; quota/disk/abort failures stay
+  // non-fatal (the embedded JSON remains authoritative) but are observable.
+  return _openEcoDB().then(function(db) {
+    if (!db) return false;
+    return new Promise(function(resolve) {
+      let settled = false;
+      function finish(ok, stage, error) {
+        if (settled) return;
+        settled = true;
+        if (!ok && typeof console !== 'undefined' && console.warn) {
+          console.warn('ECO cache save ' + stage + ':', error || 'unknown error');
+        }
+        resolve(ok);
       }
+      try {
+        const tx = db.transaction(_ECO_STORE_NAME, 'readwrite');
+        tx.oncomplete = function() { finish(true); };
+        tx.onerror = function(e) {
+          finish(false, 'transaction failed', e && e.target && e.target.error ? e.target.error : e);
+        };
+        tx.onabort = function(e) {
+          finish(false, 'transaction aborted', e && e.target && e.target.error ? e.target.error : e);
+        };
+        tx.objectStore(_ECO_STORE_NAME).put(parsedData, 'eco_openings');
+      } catch(e) {
+        finish(false, 'setup failed', e);
+      }
+    });
+  }).catch(function(e) {
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn('ECO cache save open failed:', e);
     }
+    return false;
   });
 }
 

@@ -1191,3 +1191,80 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **D1** BUILDING.md：round-108 段的「current bundle」改为「round-108 bundle」，并补记 round-109 APK。
 - **未采纳**：PMD `AvoidCatchingThrowable`（205 处既有判定）· CodeQL 路径表达式（路径来自 App 常量或经 `sanitizeName()` 净化，且非本轮引入）。
 - **验证**：`check(` 27/38 未变；两门禁 + 两个 integration-tests 全绿；APK 六连验双通道。
+
+
+## v1.2.4 文档、许可与发布材料同步（2026-12-06，基于 round-112）
+
+- **范围锁定**：固定 HEAD `a04b7c00269f8bcfffcfbca98719b1da85374465`；不实施另行规划的 round-113 产品改动。未修改 `chess.src/`、Java、C++、workflow 或构建配置，版本仍为 10204 / 1.2.4，故不重建 bundle、不前进 pin。
+- **README／LICENSE／NOTICE 全量复核**：检查固定树中 28 个 tracked 匹配项（含 ZIP）；15 份 tracked `README.license` 均已纳入 `LICENSES/README.md` 索引，无需为凑数新增台账。维护者人工更新的 `LICENSE&NOTICE.zip` 保持原字节（56,536 B / SHA-256 `6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1`）；只修正文档对归档 NOTICE 历史快照与根 NOTICE 后续 append-only 修订关系的描述，未回滚、重建或替换归档。
+- **bundle 当前值同步**：六份既有台账统一指向 round-112 的 `chess.html`（1,724,119 B / 28,176 LF / SHA-256 `220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c`）；历史条目保持原序。
+- **双语说明书**：每种语言现有 20 张由当前 `chess.html`／`stats.html` 真实 DOM 渲染的内嵌 PNG，无外部图片依赖；除原 13 个 `.wireframe` 外，额外清除了 PGN Cache Manager 与 Review Toolbar 两个非 wireframe 类的手工模型。评估、加载、Ponder、缓存条目和统计内容均明确标注为示例，不冒充用户数据、引擎实测或真机截图。更新日志在真实 `#appendix-changelog` 容器内保持由上至下新到旧，实际 round 序列为 112、111、110、109、108、106…86（无 107 条目）。
+- **README 与目录树**：根 README 和 `.github/README.md` 分别按所在路径修正链接；workflow 数量改为实际 13 个并补 `publish-wiki.yml`，补全 `docs/README.license`、`docs/wiki/`（18 个 Markdown 页面加台账）及 `PATCH-NOTES.md` 末尾追加规则。
+- **权利声明**：增量基线后的 23 个新增文件在前 40 行均具备 `Copyright (C) 2026 Regalia`、`AI-GEN: AI assisted` 和 AGPL 声明。十一个既有 `verifier/v13/round112*.py` 文件仅把误写的 GPL 兼容注释修正为 AGPL，保留既有版权、AI-GEN 与许可证正文风格。
+- **构建与隐私文档**：`BUILDING.md` 记录本次真实 release 构建、最终字节身份、v1/v2/v3 签名、双 APK 门禁、AGP v1 元数据警告与 HyperOS 3／16 KB 静态边界；`PRIVACY.md` 保留 INTERNET、tablebase 双触发路径、外部浏览器链接与 Moonshot 全文／diff 披露，并说明本次无新增权限、端点、收集或遥测。
+- **Toast／弹窗裁定**：本轮没有发现需要新增反馈控件的明确缺口，因此不为满足形式要求而改生产 UI；没有新增需要双语或 Android BACK 适配的界面。
+- **实测**：release APK 81,767,415 B / SHA-256 `fb241187d8cb4e61730c940edeb3eb2afa8f852c2ad866227edbf750f36acf76`；v11/v13 APK 门禁均 OK；v1/v2/v3=true；round112 回归在配置 JDK 17 后 `OK (7 checks)`；v11/v13 源码门禁分别 `OK (27 checks)`／`OK (38 checks)`。构建前两次分别为缺少 Build-Tools 34 与 CMake 安装不完整的环境性失败，第三次成功，未改项目配置。
+- **通道与边界**：`.github/README.md` 和十一个 `verifier/v13/` 修改必须先直推；业务文档另备根层 `upload.zip`。未执行 push、merge、发布或 PR 修改。HyperOS 3 未做物理设备测试，固定 Stockfish 仍非完全 16 KB-clean，不宣称完全兼容或真机通过。
+
+## round-113（2026-12-06）— 复盘 White-POV 评估契约与黑先统计归因
+
+- **范围与版本**：固定 HEAD `a04b7c00269f8bcfffcfbca98719b1da85374465`；只实施既定 round-113 范围，versionCode 10204 / versionName `1.2.4`、ABI、SDK／NDK／AGP 与固定 Stockfish 均不变。R-24（统计页 checkmates 展示及 checks 是否包含将杀）不在本轮范围内，未宣称完成。
+- **统一分差方向**：普通分差严格为 `delta = evalAfterWhitePOV − evalBeforeWhitePOV`，使用整数 centipawn 计算并显示两位小数；零差为 `(0.00)`。正数始终表示白方优势增加，负数始终表示黑方优势增加；黑棋好棋显示负差，黑棋失误显示正差，数值不按 `playerColor` 或行棋方翻转。
+- **玩家视角报告与内部分类分离**：score、普通 delta 与趋势图保持 White-POV；emoji、文字优劣、WDL 标签和分差颜色保持 player-POV，使执白／执黑玩家都能直接读到自己的优劣势。走法质量内部使用 mover-POV 的 `moverImprovement`，不改变对外数值。
+- **将杀与非有限值**：统一 `#+N`／`#-N`，其中 `#+1` 为白方一步杀、`#-1` 为黑方一步杀；趋势图正 mate 在零轴上方、负 mate 在下方。普通评分与 mate 的转换不输出 sentinel 伪 cp、`NaN` 或 `Infinity`；非法／非有限样本被跳过，不以 `ev.eval || 0` 伪装成零分。
+- **同一步缓存一致性**：`ai-bridge.js` 新增共享评估 view-model，完整复盘、轻量刷新和走法列表使用同一 review step 的 before／after 完整缓存项；当前显示步不再读取批量分析全局 `_sfEval` 作为另一步的 score／delta。
+- **黑先统计映射**：`stats.html` 通过实走着法的原始 `tokenIdx` 显式映射 `evalData[tokenIdx-1]`／`evalData[tokenIdx]`，覆盖 `moveRecords` 的 null placeholder、`reviewStates`、`evalData` 与 `stats.moves`。修复 CPL、走法分类、关键转折、选步截断及图表归因；选步保留到最后一个实走着法的原始前缀，图表保留 null 空洞与原始 x 位置。
+- **回归与 bundle**：新增 `verifier/v13/round113-eval-contract-test.js`，以真实生产 bundle 和真实 `stats.html` inline script 覆盖 33 项契约回归。`build-chess.py` 连续两次重建逐字节一致；`chess.html` 为 1,724,801 B / 28,199 LF / SHA-256 `2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf`，v11/v13 bundle pin 与九份当前指针／台账已同步。
+- **双语手册**：每种语言由 20 增至 26 张真实 DOM 内嵌 PNG；新增普通分差、mate 趋势、黑先 CPL、关键转折、选步截断和图表空洞六类图。所有数字均标明为示例缓存而非 Stockfish 实测。52 张图通过严格 Base64、PIL、磁盘逐字节对照与 Chromium `img.decode()`，无外部图片、无 pageerror；更新日志在 `#appendix-changelog` 内由上至下新到旧。
+- **文档、许可与 UI**：根／`.github` README 目录树、wiki、PRIVACY、PATCH-NOTES 与 worklog 同步；新测试头部包含与既有文件一致的 Copyright、AI-GEN 和 AGPL 声明。未发现需要新增 Toast／弹窗的明确缺口，因此未增加 UI、双语反馈或 Android BACK 分支。
+- **构建实测**：最终交付重建执行 `clean assembleRelease`，exit 0，`BUILD SUCCESSFUL in 1m 44s`，54 tasks 全部 executed；release APK 81,770,326 B / SHA-256 `801222bee1014e04eab549124db26408ba5761eadaa389a82deec68920f651cf`。v11/v13 APK 门禁均 OK，v1/v2/v3=true、单签名者、上传 key 证书匹配；APK 内 bundle、stats 与固定引擎逐字节对应源输入，34 个 ZIP 成员 CRC 全过且无重复。详细环境、签名警告与 HyperOS 3 静态边界见 `BUILDING.md` 顶部。
+- **交付边界**：签名材料、口令、本地 SDK 配置和构建专用原生库不进入源码包。远端写操作未获授权，未执行 push、merge、发布或 PR 修改；HyperOS 3 仅保留静态兼容边界，不作真机或完全 16 KB-clean 承诺。
+
+## round-113 审查修复源码检查点（2026-12-06）
+
+- **边界**：本检查点上传当前可入库的阶段性成果，不宣称原复核报告的 R／B／V／D 项已全部完成。版本仍为 1.2.4 / 10204，固定 Stockfish、ABI、SDK／NDK／AGP 不变。
+- **产品与运行时修复**：在既有 White-POV／tokenIdx 契约之上，补充对话框实例所有权与生命周期保护、终局走法拒绝、升变与 Android BACK 顺序、PGN Worker 统一取消与清理、SP-ID 增量输入、恢复 schema v2，以及相关 Java／网络安全配置修复。
+- **CI 与验证器**：补充 workflow 超时、权限与动作约束，更新 v11／v13 源门禁及 round-112／o04／o07 测试基础设施；新增 `round113-workflow-contract-test.js`。本地 fixture／contract 通过不等于 GitHub Actions 已实跑通过。
+- **当前 bundle**：由 `build-chess.py` 从 `chess.src/` 重建，1,731,667 B / 28,332 LF / SHA-256 `3d0ccead334c896a2495bf39a6cd8d4baa01a6d6ae3cad7df06615ef72e7a05a`；v11／v13 pin 与当前文档指针同步。上一段 eval-only 记录保留旧 pin `2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf`，不改写历史。
+- **本地验证**：o04 244/244、o07 56/56、round-113 eval 33/33、workflow 12/12、v11 27/27、v13 38/38、round-112 7/7、source-checks 24/24、v11/v13 integration 各 19/19，以及 wiki facts/links/ledger 检查通过。Android `lintDebug assembleDebug` 最终 exit 0，`BUILD SUCCESSFUL in 11m 18s`，48 个 actionable tasks（11 executed、37 up-to-date）；既有 CMake deprecation warnings 保留。该结果仅为本地 Debug lint／构建，不冒充签名 release、Actions 或真机结果。
+- **发布边界**：既有签名 APK `801222bee1014e04eab549124db26408ba5761eadaa389a82deec68920f651cf` 对应上一段旧 bundle `2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf`，不是当前源码的构建产物。当前检查点未生成新的签名 release APK；不得复用旧 APK 或旧 ZIP 冒充最新交付。签名材料、口令、原生库和 APK 均不进入本提交。
+
+
+## round-114（2026-12-07）— 当前源码签名 release 重建与独立 APK 验收
+
+- 在全新隔离构建树中基于当前 Round-114 应用源码执行 `clean assembleRelease`，未复用旧 APK/AAB；固定官方 Stockfish 先独立落盘。第一次 wrapper 在 Gradle 8.11.1 下载阶段遇 TLS handshake 失败，未进入编译；随后按 wrapper 固定 SHA-256 下载并校验发行包，第二次 Gradle 子进程 exit 0，`BUILD SUCCESSFUL in 4m 55s`，54 actionable tasks（53 executed、1 up-to-date）。构建成功后的挂载副本读取发生 I/O error，后台包装器因此在后处理阶段 exit 1；该事件保留，不伪装成一次完全顺利的外层调用。验收使用实际 build output 及与其逐字节一致的稳定本地副本。
+- 实际 APK 为 **81,781,387 B**，SHA-256 `cbe11ab8b78586a8995089c7354588e4002e0333e37651c6cadb0589235c8116`。工具链实测为 JDK/javac 17.0.17、Gradle 8.11.1、AGP 8.7.3、platform 35、Build-Tools 35.0.0（AGP 另自动安装 34.0.0）、NDK 27.2.12479018、CMake 3.31.6。
+- 独立 `apksigner` 与 v11/v13 APK 门禁均对同一 APK 字节通过：v1/v2/v3=true、单签名者，证书 SHA-256 `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc`；包名 `com.Regalia`、10204 / 1.2.4、minSdk 23、target/compileSdk 35、仅 arm64-v8a，既有八项权限且无 debuggable 声明。v3.1/v4/SourceStamp 未请求，保留两个 AGP 元数据不受 JAR/v1 保护的警告，不写成无警告。
+- APK 共 34 个 ZIP 成员，CRC、重复成员、危险路径检查全过，v2/v3 Signing Block 均存在；`zipalign -c -P 16 -v 4` 成功。内嵌 `chess.html` 与当前源逐字节一致（1,739,845 B / 28,518 LF / `12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a`），`stats.html` 亦逐字节一致（315,562 B / `299f2594c4d20f92681187ee110079d424f5c8acc45f06f94df2bdab9f14e590`）。内嵌 Stockfish 为 100,695,968 B / `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`，与暂存输入和官方压缩包成员三者逐字节一致。
+- ELF64 实测：`libengine_bridge.so` 两个 PT_LOAD 均为 `0x4000`，`libc++_shared.so` 四个均为 `0x4000`；固定 Stockfish 仍为三个 `0x1000`、一个 `0x4000`，不是完全 16 KB-clean，未重链接或修改。构建保留镜像、CMake 与 41 个 javac deprecation 警告；最终 Gradle 日志口令值扫描为 0，签名材料和口令不进入文档或交付包。
+- 以上仅为本地构建、主机工具和静态内容验收。未执行 GitHub Actions、Android WebView 运行时、模拟器或实体设备测试；HyperOS 3 只作静态兼容性检查，不宣称安装、启动或完整 16 KB 页兼容。
+
+
+## round-115（2026-12-07）— V-06 门禁负例与 Java 条件性风险收口（进行中）
+
+- **恢复与基线**：远端 `upload@a04b7c0` + Round-113 完整补丁（66 文件）+ Round-114 完整补丁（59 文件）重建权威树，重算 git tree 与记录值逐位一致：Round-113 基线 `0306eef03fed73894b21ab0932f9cd568a1d26cc`（680 文件）、Round-114 `b7e2b982b778b38ac5ef0b0bcfff0b2aec441543`（693 文件，`gradlew` 100755）。
+- **V-06**：`verifier/v13/round112-engine-error-test.py` 的双语校验抽成 `bilingual_entry()`，要求 zh／en 均非空且**不相同**；新增 1 个正例与 5 个负例 fixture（zh==en、zh 空、en 空、缺 en、缺条目），并把通用 `engine_error` 回退条目纳入校验。负例只针对引擎错误码表——全表 447 条中 4 条 zh==en 属合法品牌／版权／URL／标题文本。
+- **P2-22**：`FileIoHelper.writeTextFile()` 入口拒绝 null／空白路径并降级到剪贴板后备；后备路径计算改为防御式（`getFilesDir()` 为 null 或不可用时不再抛出）。此前 null 路径会在 `new File(path)` 处抛 NPE，且该计算位于广义 catch 之外，异常会逃逸到 JS 桥线程。
+- **P2-13**：`StockfishNative.cleanupFailedEngine()` 现在调用 `resetEngineRuntimeState()` 并把 `currentState` 归零；握手失败后不再把陈旧的 ponder／批次／丢弃标志与 MultiPV 行带给下一个引擎实例。
+- **P1-9 / P2-11 / P2-7（批次所有权）**：`safeExecute` 增加调用方提供的拒绝清理并按批次 seq 归属——被拒的 begin 不再清掉更新批次的标志，被拒的 END 现在释放自己拥有的批次并**恰好派发一次** `onEvalDeepBatchEnded()`；begin 的选项发布改到 `_evalOptionLock` 内并带 epoch 复核，stop 落在 apply 窗口内时不再把 gameplay 选项标记为"已应用"；新增 `resetEvalBatchForTeardown()` 供 `onDestroy` 对称收尾，`onEvalDeepBatchEnded()` 增加 `_destroyed` 守卫。
+- **P2-14 / P2-10 / P2-9（引擎拆卸）**：`stopPonder()` 与 `processEngineLine()` 的三条丢弃路径都释放陈旧 MultiPV 行；`shutdownInternal()` 改为先递增生命周期代次并置 `shutdownRequested`、再中断/等待心跳（消除最长 1s 的"可复活"窗口）；`restartEngine()` 的外层任务与"拒绝后重试"提交都补上失败路径，清除 `_restartInProgress` 并上报 `engine_restart_failed`，不再依赖 30s 陈旧阈值。
+- **P1-14（fallback 后落盘）**：新增仅用于 flush 的引擎引用，fallback UI 与重建失败路径不再让后续 onPause/onStop/onDestroy 的 flush 变成空操作；fallback 置空前先同步提交一次。
+- **P2-38 / P2-39（持久化）**：PGN 缓存 rename 与 tags 迁移后补目录 fsync；`AtomicFileStore.sweepStaleTemps()` 在 PGN 缓存与 eval 缓存目录启动时清理崩溃残留（年龄阈值 + 字节预算），不再无界增长。
+- **验证器**：新增 `verifier/v13/round115-run-all.py`（fail closed，**5 脚本 / 103 断言**）与五个 host-Java 测试，均以固定基线 `5d2fdce4…`（`verifier_gate` 作业已获取并导出为 `REGALIA_R112_BASELINE`；可用 `REGALIA_R115_BASELINE` 覆盖；缺基线时脚本 exit 78 使聚合器失败）做 A/B 对照——基线必须仍然抛 NPE／仍然泄漏状态／仍然卡住重启锁，否则测试失败；已在 `.github/workflows/unzip-folder-optimized.yml` 的 `verifier_gate` 作业接线。
+- **不变量**：`chess.src/`、生成物 `chess.html`（1,739,845 B / 28,518 LF / `12374ec0…`）与 v11／v13 双 pin 均未改动；版本仍 1.2.4 / 10204；固定 Stockfish、ABI、SDK／NDK／AGP 不变；`Architecture.md` 与 `Code-Map.md` 的 `java-lines` 事实标记随 Java 行数同步为 18,254。本轮**未新增任何弹窗或 Toast**——所有修复都是内部健壮性，现有双语反馈路径（导出/复制/引擎错误）已覆盖用户可见面。
+- **边界**：以上为本地 host-Java／静态证据，不等于 Android WebView、模拟器或真机验收；本轮尚未执行任何远端写操作，签名 release 亦未重建。
+
+
+## round-116（2026-12-07）— 性能与维护收口 + 验证器治理
+
+- **P2-27 进度 tick 不再重建相同 DOM**：`_setHtmlIfChanged` / `_setTextIfChanged` 先比较再写入；实测 3 次相同 tick 只写 1 次（改前每次 tick 都写）。
+- **P2-28 已分析计数改为记忆化**：`_reviewAnalyzedCount()` 以缓存变更代次 + `reviewStates.length` 为键；实测 50 次无变化 tick 的缓存探测为 **0**（改前每次 80 次 = 4000 次）。
+- **P2-33 持久化缓存载入即裁剪**：构造时按 LRU 裁剪超限文件并落盘，文件与内存一致。
+- **P2-34 Web Audio 链路显式释放**：最后一个源结束时断开整条链（共享增益用引用计数，避免误断仍在播放的声部）。
+- **P2-36 MultiPV 预览复用前缀缓存**：`_multiPVPreviewText` 改用 `_convertPVtoSANCached`（失败回退旧路径）；实测 20 次重复预览不再产生额外转换。
+- **P2-32 eval 缓存改为流式写入**：`AtomicFileStore.writeUtf8(File,String,long)` 分块编码并边写边校验字节上限，不拆代理对；超限拒绝时目标文件保持原样且无临时残留。`saveEvalCacheSync` 不再为测量长度而物化整份 UTF-8 `byte[]`。
+- **验证器治理**：新增 `verifier/LIVE-MANIFEST.md`（live / manual / archived / intentionally-failing）与 `round116-verifier-manifest-test.py`（fail closed：workflow 调用的脚本必须标记为 live，v4～v8 必须保持 archived）。当前 62 live / 4 manual / 44 archived。
+- **bundle**：由 `build-chess.py` 重建，**1,743,856 B / 28,594 LF / `19cbbce2…`**（连续两次重建逐字节一致）；v11/v13 pin、7 份台账当前值指针与 wiki 事实标记（bundle 指纹/字节/行数、`java-lines` 18,294）同步推进。
+- **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮**未新增弹窗或 Toast**。
+- **CI 实跑发现并修复的 workflow 缺陷（round-116 追加）**：首次真实 Actions 运行（run 47741692985）暴露 `unzip-folder-optimized.yml` 的可信验证器提取有路径 bug——`git archive <sha> verifier/v11 verifier/v13` 保留 `verifier/` 前缀，而后续 `test -f /tmp/trusted-verifier/v11/source-gate.py` 不带前缀，于是在 `set -e` 下静默失败、整个 `verifier_gate` 作业在 6 秒内退出 1（门禁电池根本没跑）。修复为 `tar -x --strip-components=1`；本地已复现旧写法失败、验证新写法通过，workflow 契约 12/12 与 YAML 解析均通过。该缺陷来自 round-113 的 B-04 改动，此前从未在 Actions 实跑过。
+- **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。

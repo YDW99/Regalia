@@ -288,6 +288,10 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
    Uses padding to respect safe-area + 3px finger-grip clearance. The dialog
    inside is centered via justify-content:center. */
 .dov{position:fixed;inset:0;background:var(--overlay-bg);display:flex;align-items:center;justify-content:center;z-index:300;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);overflow-x:hidden;padding:10px calc(env(safe-area-inset-right) + 3px) 10px env(safe-area-inset-left);box-sizing:border-box}
+/* round-114 (R-29): body-appended confirmation dialogs share the theme's
+   overlay/card tokens instead of replacing them with hard-coded rgba/colors. */
+.app-modal{z-index:10000}
+.app-modal>.dlg{max-width:380px}
 /* v1.0.7: .dlg base — width:100% so dialog fills overlay content area.
    max-width:500px prevents it from getting too wide on tablets.
    box-sizing:border-box so padding is included in width.

@@ -39,3 +39,9 @@ These files were AI-assisted and have been reviewed for AGPL v3 compliance.
 required a v11/v13 allowed_prefixes RANGE REGISTRATION ("docs/wiki/"), which is
 a scope registration only: the 27 / 38 check counts are unchanged and no
 security assertion was relaxed.)
+
+v1.2.4 round-114 (2026-12-06): wiki source synchronization.
+  Architecture.md, Code-Map.md, Known-Issues.md and Verification.md retain
+  their existing AGPL v3 classification. Current Java/bundle counts, the
+  30-item workflow battery and Round-114 local-evidence boundaries were
+  updated; the other 14 wiki pages and this ledger required no content change.

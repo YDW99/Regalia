@@ -137,6 +137,19 @@ public class FileIoHelper {
      *         v1.2.4 round-108 (R-14): 后备路径成功不再返回 true —— 见下方说明。
      */
     public boolean writeTextFile(String path, String content) {
+        // v1.2.4 round-115 (P2-22): a null/blank target path must NOT escape as a
+        //   NullPointerException. The bridge contract is a boolean, and the
+        //   content is still worth keeping, so an unusable path degrades to the
+        //   clipboard last resort and reports false — the same honest answer the
+        //   app-private fallback already gives. Before this guard the NPE came
+        //   from `new File(path)` in the fallback-path computation below, which
+        //   sat OUTSIDE the broad catch, so it propagated into the JS binder
+        //   thread instead of degrading.
+        if (path == null || path.trim().isEmpty()) {
+            Log.w(TAG, "writeTextFile: refusing an empty or null target path"); // mobsf-ignore: android_logging
+            copyToClipboardAsLastResort(content);
+            return false;
+        }
         // 主路径：最多 3 次重试
         // v1.2.3 round-44 (D1): 重试循环区分错误类型。确定性错误
         //   （FileNotFoundException=路径无效 / SecurityException=权限拒绝）
@@ -183,17 +196,33 @@ public class FileIoHelper {
         //   branch is not reached for it. It is the second call, with
         //   /storage/emulated/0/Download/... as `path`, that used to hit this
         //   and mis-report.
-        String fallbackPath = new File(context.getFilesDir(), "export")
-                .getAbsolutePath() + "/" + new File(path).getName();
+        // v1.2.4 round-115 (P2-22): the fallback-path computation used to sit
+        //   OUTSIDE any broad catch. `new File(path)` throws NullPointerException
+        //   for a null path and `context.getFilesDir()` can be null on a
+        //   half-initialised Context; neither is an IOException/SecurityException,
+        //   so the failure escaped writeTextFile() entirely. Compute it defensively
+        //   and fall through to the clipboard last resort when it is unavailable.
+        String fallbackPath = null;
         try {
-            if (writeToFileInternal(fallbackPath, content, "fallback (app-specific)")) {
-                Log.w(TAG, "writeTextFile: primary path failed, content written to app-private "
-                        + "fallback instead — reporting failure so the caller can use its own "
-                        + "clipboard fallback rather than announce the wrong path"); // mobsf-ignore: android_logging
-                return false;
+            File filesDir = context.getFilesDir();
+            if (filesDir != null) {
+                fallbackPath = new File(filesDir, "export").getAbsolutePath()
+                        + "/" + new File(path).getName();
             }
-        } catch (IOException | SecurityException e) {
-            // 已在 writeToFileInternal 内记录；继续走剪贴板后备
+        } catch (Throwable t) {
+            Log.w(TAG, "writeTextFile: fallback path unavailable", t); // mobsf-ignore: android_logging
+        }
+        if (fallbackPath != null) {
+            try {
+                if (writeToFileInternal(fallbackPath, content, "fallback (app-specific)")) {
+                    Log.w(TAG, "writeTextFile: primary path failed, content written to app-private "
+                            + "fallback instead — reporting failure so the caller can use its own "
+                            + "clipboard fallback rather than announce the wrong path"); // mobsf-ignore: android_logging
+                    return false;
+                }
+            } catch (IOException | SecurityException e) {
+                // 已在 writeToFileInternal 内记录；继续走剪贴板后备
+            }
         }
 
         // 后备 2：复制到剪贴板作为最后手段
@@ -356,7 +385,7 @@ public class FileIoHelper {
             File extFilesDir = context.getExternalFilesDir(null);
             paths.put("externalStorage", extFilesDir != null
                     ? extFilesDir.getAbsolutePath()
-                    : Environment.getExternalStorageDirectory().getAbsolutePath());
+                    : context.getFilesDir().getAbsolutePath());
 
             // Public Downloads/Documents — on API 29+ these may not be directly
             // accessible, but the SAF picker (which is what JS actually uses)
@@ -386,7 +415,22 @@ public class FileIoHelper {
             return paths.toString();
         } catch (Throwable e) {
             Log.e(TAG, "getDefaultPaths failed", e);
-            return "{\"filesDir\":\"" + context.getFilesDir().getAbsolutePath() + "\",\"externalStorage\":\"/sdcard\",\"downloads\":\"/storage/emulated/0/Download\",\"documents\":\"/storage/emulated/0/Documents\"}";
+            // R-22: never fall back to public /sdcard paths. They are outside
+            // the sandbox and are not writable under scoped storage. Keep every
+            // fallback in internal app-private storage, even if external files
+            // storage itself was the operation that failed.
+            final String privateDir = context.getFilesDir().getAbsolutePath();
+            try {
+                JSONObject fallback = new JSONObject();
+                fallback.put("filesDir", privateDir);
+                fallback.put("externalStorage", privateDir);
+                fallback.put("downloads", privateDir);
+                fallback.put("documents", privateDir);
+                return fallback.toString();
+            } catch (Throwable jsonFailure) {
+                Log.e(TAG, "getDefaultPaths private fallback failed", jsonFailure);
+                return "{}";
+            }
         }
     }
 

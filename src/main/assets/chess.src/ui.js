@@ -236,6 +236,68 @@ function _onMlistScroll(e){
 // ===================== STATE MANAGEMENT =====================
 
 // ===================== ERROR BOUNDARY =====================
+// Crash-recovery schema v2. JSON cannot represent Map/Set, so their contents
+// are encoded explicitly instead of being silently replaced by `{}`.
+function _recoveryEncodeState(state){
+  if(!state||typeof state!=='object')return null;
+  const out={};
+  for(const key of Object.keys(state)){
+    if(key!=='posCount'&&key!=='setupCastleMarks')out[key]=state[key];
+  }
+  out.posCount=(state.posCount instanceof Map)
+    ?Array.from(state.posCount.entries()).filter(function(kv){return kv&&kv.length===2&&Number.isFinite(Number(kv[1]))&&Number(kv[1])>0;})
+    :[];
+  if(state.setupCastleMarks instanceof Set)out.setupCastleMarks=Array.from(state.setupCastleMarks.values()).map(String);
+  return JSON.parse(JSON.stringify(out));
+}
+function _recoveryDecodeState(raw){
+  const restored=JSON.parse(JSON.stringify(raw));
+  const counts=new Map();
+  if(Array.isArray(raw.posCount)){
+    for(const kv of raw.posCount){
+      if(!Array.isArray(kv)||kv.length!==2)continue;
+      const key=kv[0],count=Number(kv[1]);
+      if((typeof key==='string'||typeof key==='number')&&Number.isFinite(count)&&count>0)counts.set(key,count);
+    }
+  }
+  if(counts.size===0&&restored.hash!=null)counts.set(restored.hash,1);
+  restored.posCount=counts;
+  if(Array.isArray(raw.setupCastleMarks))restored.setupCastleMarks=new Set(raw.setupCastleMarks.map(String));
+  else if(raw.setupCastleMarks&&typeof raw.setupCastleMarks==='object')restored.setupCastleMarks=new Set();
+  return restored;
+}
+function _recoveryJsonClone(value){return value==null?value:JSON.parse(JSON.stringify(value));}
+function _recoveryBuildSnapshot(){
+  return {
+    schemaVersion:2,
+    gameState:_recoveryEncodeState(gameState),
+    moveRecords:_recoveryJsonClone(moveRecords),
+    stateHistory:(Array.isArray(stateHistory)?stateHistory:[]).map(function(entry){
+      const copy=_recoveryJsonClone(entry)||{};
+      copy.state=_recoveryEncodeState(entry&&entry.state);
+      return copy;
+    }),
+    redoStack:(typeof _redoStack!=='undefined'&&Array.isArray(_redoStack)?_redoStack:[]).map(function(entry){
+      const copy=_recoveryJsonClone(entry)||{};
+      copy.state=_recoveryEncodeState(entry&&entry.state);
+      return copy;
+    }),
+    playerColor:playerColor,
+    aiLevel:aiLevel,
+    gameOver:gameOver,
+    gameOverStatusKey:_gameOverStatusKey,
+    lastMove:_recoveryJsonClone(lastMove),
+    setupFEN:(typeof _setupFEN!=='undefined')?_setupFEN:null,
+    importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined')?_importedStartMoveNum:1,
+    gameClocks:(typeof _snapshotClocks==='function')?_snapshotClocks():null,
+    timeControl:_recoveryJsonClone(dlgTimeControl),
+    gameVariant:gameVariant,
+    gameSPID:gameSPID,
+    playerWhite:(typeof playerWhite!=='undefined')?playerWhite:undefined,
+    playerBlack:(typeof playerBlack!=='undefined')?playerBlack:undefined,
+    timestamp:Date.now()
+  };
+}
 /**
  * Global error boundary — catches rendering errors and shows
  * user-friendly recovery UI instead of white screen.
@@ -247,13 +309,7 @@ function _onMlistScroll(e){
 
     // Save current game state to localStorage for recovery
     try {
-      const recoveryData = {
-        gameState: gameState,
-        moveRecords: moveRecords,
-        playerColor: playerColor,
-        aiLevel: aiLevel,
-        timestamp: Date.now()
-      };
+      const recoveryData = _recoveryBuildSnapshot();
       const recoveryJson = JSON.stringify(recoveryData);
       localStorage.setItem('Regalia_recovery', recoveryJson);
       // v1.0.4 Round-5 Rev16: Also persist to Java side (HyperOS 3 cache-wipe proof)
@@ -327,7 +383,8 @@ function _onMlistScroll(e){
     timerId:0,             // the prompt timeout timer
     applying:false,        // we are inside the apply path
     stateRef:null,         // live gameState identity at prompt time
-    recordsRef:null        // live moveRecords identity at prompt time
+    recordsRef:null,       // live moveRecords identity at prompt time
+    dialogNode:null        // the exact r94 overlay owned by this prompt
   };
 })();
 
@@ -378,6 +435,8 @@ function _recoveryCancelPrompt(){
     R.active=false;
     R.snapshot=null;R.stateRef=null;R.recordsRef=null;
     if(R.timerId){clearTimeout(R.timerId);R.timerId=0;}
+    const ownedDialog=R.dialogNode;R.dialogNode=null;
+    if(ownedDialog&&typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog(ownedDialog);
   }
   _recoveryClearSnapshot();
 }
@@ -396,40 +455,65 @@ function _recoveryApplySnapshot(snap){
   if(!Array.isArray(board)||board.length!==8||!board.every(function(r){return Array.isArray(r)&&r.length===8;}))return false;
   const R=window._recovery;
   try{
-    // Deep copy: the live state must never alias the pending snapshot.
-    const restored=JSON.parse(JSON.stringify(snap.gameState));
-    // A JSON snapshot cannot carry the Map/Set fields of a live state
-    // (JSON.stringify(new Map()) === '{}'), so they are rebuilt here. The
-    // repetition counter therefore restarts from the restored position —
-    // the snapshot format itself cannot carry it (see the delivery report).
-    const pc=new Map();
-    if(restored.posCount&&typeof restored.posCount.get==='function'){
-      for(const kv of restored.posCount)pc.set(kv[0],kv[1]);
-    }else{
-      pc.set(restored.hash||0,1);
-    }
-    restored.posCount=pc;
-    if(restored.setupCastleMarks&&!(restored.setupCastleMarks instanceof Set)){
-      restored.setupCastleMarks=new Set(Object.keys(restored.setupCastleMarks));
-    }
+    // Deep copy and revive the explicitly encoded repetition Map / marker Set.
+    const restored=_recoveryDecodeState(snap.gameState);
     R.applying=true;
     try{
-      // The restored game is a NEW game for every per-game cache: reset the
-      // UI state first (the same entry point a new game / PGN import uses),
-      // then install the restored state.
       _resetGameUIState();
-      // Live assignments — ui.js owns these bindings.
       gameState=restored;
-      moveRecords=Array.isArray(snap.moveRecords)?snap.moveRecords:[];
+      moveRecords=Array.isArray(snap.moveRecords)?_recoveryJsonClone(snap.moveRecords):[];
       if(typeof snap.playerColor==='string')playerColor=snap.playerColor;
       if(typeof snap.aiLevel==='number')aiLevel=snap.aiLevel;
-      // A Chess960 game carries its variant on the state (the same pairing
-      // tablebase.js uses when it sets gameState.chess960 and gameVariant).
-      // Without it the restored game would be exported as standard chess.
-      if(restored.chess960){
-        gameVariant='chess960';
-        if(restored.spid!=null)gameSPID=restored.spid;
+      lastMove=snap.lastMove?_recoveryJsonClone(snap.lastMove):null;
+      gameOver=(typeof snap.gameOver==='string')?snap.gameOver:null;
+      _gameOverStatusKey=(typeof snap.gameOverStatusKey==='string')?snap.gameOverStatusKey:null;
+
+      const history=[];
+      if(Array.isArray(snap.stateHistory)){
+        for(const rawEntry of snap.stateHistory){
+          if(!rawEntry||!rawEntry.state||!Array.isArray(rawEntry.state.board))continue;
+          const entry=_recoveryJsonClone(rawEntry);
+          entry.state=_recoveryDecodeState(rawEntry.state);
+          history.push(entry);
+        }
       }
+      stateHistory=history.length?history:[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:gameOver,clocks:_recoveryJsonClone(snap.gameClocks)||null}];
+      const redo=[];
+      if(Array.isArray(snap.redoStack)){
+        for(const rawEntry of snap.redoStack){
+          if(!rawEntry||!rawEntry.state||!Array.isArray(rawEntry.state.board))continue;
+          const entry=_recoveryJsonClone(rawEntry);
+          entry.state=_recoveryDecodeState(rawEntry.state);
+          redo.push(entry);
+        }
+      }
+      _redoStack=redo;
+
+      if(snap.timeControl&&typeof snap.timeControl==='object')dlgTimeControl=_recoveryJsonClone(snap.timeControl);
+      const savedClocks=snap.gameClocks;
+      if(savedClocks&&savedClocks.white&&savedClocks.black&&
+         Number.isFinite(savedClocks.white.remainingSec)&&Number.isFinite(savedClocks.black.remainingSec)){
+        const now=_monoNow();
+        gameClocks=_recoveryJsonClone(savedClocks);
+        gameClocks.white.lastMoveTimestamp=now;
+        gameClocks.black.lastMoveTimestamp=now;
+        if(!snap.timeControl)dlgTimeControl={type:gameClocks.type||'sudden',baseSec:gameClocks.baseSec||300,
+          incrementSec:gameClocks.incrementSec||0,delaySec:gameClocks.delaySec||0};
+        if(!gameOver)gameClockTimerId=setInterval(_tickGameClock,200);
+      }else gameClocks=null;
+
+      if(typeof _setSetupFEN==='function')_setSetupFEN(typeof snap.setupFEN==='string'?snap.setupFEN:null);
+      if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=Number.isSafeInteger(snap.importedStartMoveNum)&&snap.importedStartMoveNum>0?snap.importedStartMoveNum:1;
+      // _resetGameUIState() deliberately clears imported names. Restore through
+      // the owner's setters afterwards; testing typeof playerWhite HERE would
+      // always skip the restore because the reset has just made it undefined.
+      if(typeof setPlayerWhite==='function')setPlayerWhite(snap.playerWhite);
+      else if(typeof playerWhite!=='undefined')playerWhite=snap.playerWhite;
+      if(typeof setPlayerBlack==='function')setPlayerBlack(snap.playerBlack);
+      else if(typeof playerBlack!=='undefined')playerBlack=snap.playerBlack;
+      gameVariant=(typeof snap.gameVariant==='string')?snap.gameVariant:(restored.chess960?'chess960':null);
+      gameSPID=snap.gameSPID!=null?snap.gameSPID:(restored.spid!=null?restored.spid:null);
+      reviewBaseState=_deriveReviewBaseState();
     }finally{R.applying=false;}
     render();
     try{if(typeof requestEngineEval==='function')requestEngineEval();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -456,7 +540,7 @@ function _recoveryDecision(kind){
   const snap=R.snapshot;
   const stateRef=R.stateRef;
   const recordsRef=R.recordsRef;
-  R.snapshot=null;R.stateRef=null;R.recordsRef=null;
+  R.snapshot=null;R.stateRef=null;R.recordsRef=null;R.dialogNode=null;
   let applied=false;
   if(kind==='restore'&&snap){
     // Identity guard: the user may have started a new game or imported a PGN
@@ -490,7 +574,7 @@ function _recoveryDecision(kind){
 function _showRecoveryPrompt(snap){
   const R=(typeof window!=='undefined')?window._recovery:null;
   if(!R||typeof _r94ShowDialog!=='function')return false;
-  _r94ShowDialog({
+  const ownedDialog=_r94ShowDialog({
     titleKey:'recovery_prompt_title',
     msgKey:'recovery_prompt_msg',
     negative:function(){_recoveryDecision('discard');},
@@ -500,9 +584,8 @@ function _showRecoveryPrompt(snap){
     ]
   });
   // The shared framework refuses to open a second dialog on top of an open
-  // one; without a dialog there is nobody to confirm, so the snapshot is
-  // discarded (the default is always "do not restore").
-  if(typeof _r94DialogVisible!=='undefined'&&!_r94DialogVisible){
+  // one and returns null. Do not arm a timeout for a dialog we do not own.
+  if(!ownedDialog){
     _recoveryClearSnapshot();
     return false;
   }
@@ -510,13 +593,13 @@ function _showRecoveryPrompt(snap){
   R.snapshot=snap;
   R.stateRef=gameState;
   R.recordsRef=moveRecords;
+  R.dialogNode=ownedDialog;
   // The user has a bounded window to decide. Without an answer the snapshot
   // is discarded and cleared — the default is ALWAYS "do not restore".
   R.timerId=setTimeout(function(){
     R.timerId=0;
-    // Close the dialog WITHOUT running the r94 negative action a second
-    // time: the timeout IS the discard decision.
-    if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog();
+    // Close ONLY our own overlay, without running its negative action twice.
+    if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog(ownedDialog);
     _recoveryDecision('timeout');
   },R.promptTimeoutMs);
   return true;
@@ -755,7 +838,23 @@ class ChessAudioEngine {
     osc.start(t0);
     osc.stop(t0 + dur + 0.05);
     this._activeNodes.add(osc);
-    osc.onended = () => { this._activeNodes.delete(osc); };
+    // v1.2.4 round-116 (P2-34): release the per-sound chain when the LAST
+    //   oscillator using it ends. Several sounds share one gain between two
+    //   oscillators (the game-start chord, the check chord), so a refcount is
+    //   required — disconnecting on the first onended would cut the voice that
+    //   is still playing. The oscillator itself is always disconnected.
+    if (target) target.__r116Refs = (target.__r116Refs || 0) + 1;
+    osc.onended = () => {
+      this._activeNodes.delete(osc);
+      try { osc.disconnect(); } catch (e) { /* already released */ }
+      if (target) {
+        target.__r116Refs -= 1;
+        if (target.__r116Refs <= 0) {
+          target.__r116Refs = 0;
+          try { target.disconnect(); } catch (e) { /* already released */ }
+        }
+      }
+    };
     return osc;
   }
 
@@ -786,7 +885,13 @@ class ChessAudioEngine {
     src.stop(t0 + dur + 0.02);
     this._env(g, t0, 0.002, peak, 0.04, 0.3, dur * 0.5, dur * 0.4);
     this._activeNodes.add(src);
-    src.onended = () => { this._activeNodes.delete(src); };
+    // v1.2.4 round-116 (P2-34): the noise chain is single-source, so the whole
+    //   chain is released as soon as the buffer source ends.
+    src.onended = () => {
+      this._activeNodes.delete(src);
+      try { src.disconnect(); filt.disconnect(); g.disconnect(); }
+      catch (e) { /* already released */ }
+    };
     return { src: src, filt: filt, g: g };
   }
 
@@ -1436,11 +1541,15 @@ function _buildReviewMovesInnerHTML(startIdx,endIdx){
     const _mvEval=_reviewEvalCache.peek(i+1);
     const _prevMvEval=_reviewEvalCache.peek(i);
     if(_mvEval!=null&&_prevMvEval!=null){
-      h+=_formatEvalDelta(_mvEval.eval,_prevMvEval.eval,'.6rem');
-      const _mvDelta=_mvEval.eval-_prevMvEval.eval;
       const _isMoverWhite=(i%2)===0;
-      const _mcls=_classifyMove(_mvDelta,_isMoverWhite);
-      h+=`<span style="font-size:.6rem;font-weight:700;color:${_esc(_mcls.color)};margin-left:4px">${_esc(_mcls.label)}</span>`;
+      const _vm=_buildReviewEvalViewModel(_mvEval,_prevMvEval,_isMoverWhite);
+      if(_vm){
+        h+=_formatReviewEvalDelta(_vm,'.6rem');
+        // Numeric text remains White-POV; only the internal quality label uses
+        // mover-POV (Black improving therefore lowers the displayed number).
+        const _mcls=_classifyMove(_vm.classificationDeltaCp,_isMoverWhite);
+        h+=`<span style="font-size:.6rem;font-weight:700;color:${_esc(_mcls.color)};margin-left:4px">${_esc(_mcls.label)}</span>`;
+      }
     }
     h+='</div></div>';
   }
@@ -1639,30 +1748,21 @@ function _buildEvalTrendLabels(svg, colors, points, stepToX, evalToY, width, hei
     const y = evalToY(p.eval);
     const ev = _reviewEvalCache.peek(p.step);
     const isCurrentStep = (p.step === reviewStep);
-    if (!ev) continue;
+    if (!ev||!Number.isFinite(ev.eval)) continue;
     let label = '', textColor = colors.label, fontSize = 6.5, fontWeight = '';
     let labelY;
-    if (Math.abs(ev.eval) >= 90000) {
-      const md = ev.mate != null ? ev.mate : (ev.mateDistance != null ? ev.mateDistance : 0);
-      if (md !== 0 || Math.abs(ev.eval) >= 99999) {
-        // v1.2.3 round-25 (S3358): nested ternary flattened to if/else chain.
-        //   Original: md > 0 ? '#+' + Math.abs(md) : md < 0 ? '#-' + Math.abs(md) : (ev.eval > 0 ? '#+' : '#-')
-        //   Behavior: positive mate → "#+N", negative mate → "#-N", mate=0 → sign from eval.
-        if (md > 0) {
-          label = '#+' + Math.abs(md);
-        } else if (md < 0) {
-          label = '#-' + Math.abs(md);
-        } else {
-          label = ev.eval > 0 ? '#+' : '#-';
-        }
-        textColor = colors.critical;
-        fontSize = 7;
-        fontWeight = ' font-weight="bold"';
-        const extraY = isCurrentStep ? 4 : 0;
-        labelY = (p.eval > 0) ? Math.min(y + 12 + extraY, height - 2) : Math.max(y - 4 - extraY, 9);
-      }
+    const mateLabel=_reviewEvalMateLabel(ev);
+    if (mateLabel) {
+      // v1.2.4 round-113: #+ always means White wins/forces mate; #- Black.
+      // Use the same complete-entry helper as the eval score and move rows.
+      label=mateLabel;
+      textColor = colors.critical;
+      fontSize = 7;
+      fontWeight = ' font-weight="bold"';
+      const extraY = isCurrentStep ? 4 : 0;
+      labelY = (p.eval > 0) ? Math.min(y + 12 + extraY, height - 2) : Math.max(y - 4 - extraY, 9);
     } else {
-      const cpVal = ev.eval || 0;
+      const cpVal = Math.trunc(ev.eval);
       const displayEval = (cpVal / 100).toFixed(cpVal % 100 === 0 ? 0 : 1);
       const sign = cpVal > 0 ? '+' : '';
       label = sign + displayEval;
@@ -1706,9 +1806,9 @@ function _buildEvalTrendLabels(svg, colors, points, stepToX, evalToY, width, hei
 function _buildEvalTrendCurrentMarker(svg, colors, reviewStep, reviewStates, stepToX, evalToY){
   if (reviewStep < 0 || reviewStep >= reviewStates.length) return svg;
   const curEv = _reviewEvalCache.get(reviewStep);
-  if (curEv == null) return svg;
+  if (curEv == null||!Number.isFinite(curEv.eval)) return svg;
   const cx = stepToX(reviewStep);
-  const cy = evalToY(curEv.eval);
+  const cy = evalToY(_reviewEvalWhiteValue(curEv));
   svg += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4" fill="none" stroke="'+colors.critical+'" stroke-width="1.5"/>';
   return svg;
 }
@@ -1753,8 +1853,10 @@ function _buildEvalTrendSVG(trendW, trendH) {
   const points = [];
   for (let i = localStepMin; i <= localStepMax; i++) {
     const ev = _reviewEvalCache.peek(i);
-    if (ev != null) {
-      points.push({step: i, eval: ev.eval || 0, mate: ev.mate, mateDistance: ev.mateDistance});
+    if (ev != null&&Number.isFinite(ev.eval)) {
+      // Skip invalid samples instead of hiding NaN/Infinity behind `|| 0`.
+      // Mate metadata still controls direction even if a fallback cp is zero.
+      points.push({step: i, eval: _reviewEvalWhiteValue(ev), mate: ev.mate, mateDistance: ev.mateDistance});
     }
   }
   if (points.length < 1) return '';
@@ -1795,7 +1897,7 @@ function formatEval(){
     //   independent status set by _applyGameOver() / _gameOverStrFromStatus(),
     //   so it is the authoritative source.
     if(_gameOverStatusKey==='checkmate'){
-      const whiteWins=gameOver.includes(T('white_wins'))||gameOver.includes('White wins');
+      const whiteWins=gameState.currentTurn==='black';
       const playerWins=(playerColor==='white')===whiteWins;
       // Checkmate already on the board — show mate distance if available
       // v1.2.1 round-12 (S3358): refactored nested ternary into if/else for clarity.
@@ -1819,7 +1921,7 @@ function formatEval(){
       if(typeof _timeoutWinnerColor!=='undefined'&&_timeoutWinnerColor==null){
         return{emoji:'🤝',desc:T('draw_game'),score:'0.0'};
       }
-      const whiteWins=gameOver.includes(T('white_wins'))||gameOver.includes('White wins')||gameOver.includes(T('white_short'));
+      const whiteWins=_timeoutWinnerColor==='white';
       const playerWins=(playerColor==='white')===whiteWins;
       // v1.2.3 round-22: score stays White-POV (+∞ = White wins) so it agrees
       //   with the emoji/desc and the rest of the eval bar's convention
@@ -1852,24 +1954,16 @@ function formatEval(){
   if(reviewMode&&reviewStep!==undefined&&_reviewEvalCache !== undefined){
     const cachedReview=_reviewEvalCache.peek(reviewStep);
     if(cachedReview!=null){
-      const evP=playerColor==='white'?cachedReview.eval:-cachedReview.eval;
-      if(Math.abs(cachedReview.eval)>=90000){
-        const md=cachedReview.mate!=null?cachedReview.mate:0;
-        // v1.2.3 round-25 (S3358): nested ternary flattened to if/else.
-        let mateLabel;
-        if(md>0){mateLabel='#+'+Math.abs(md);}
-        else if(md<0){mateLabel='#-'+Math.abs(md);}
-        else{mateLabel=cachedReview.eval>0?'#+':'#-';}
-        return{emoji:posEmoji(evP),desc:posDesc(evP),score:mateLabel};
-      }
-      // v1.2.3 (R1): score must be White-POV (+ = White ahead) in the same
-      //   signed 1-decimal format as the in-game branch below. cachedReview.eval
-      //   is already White-POV; evP stays player-POV for emoji/desc only.
-      const _rvRaw=cachedReview.eval/100;
-      let _rvS=_rvRaw.toFixed(1);
-      if(_rvS==='0.0'||_rvS==='+0.0'||_rvS==='-0.0')_rvS='0.0';
-      else if(_rvRaw>0)_rvS='+'+_rvS;
-      return{emoji:posEmoji(evP),desc:posDesc(evP),score:_rvS};
+      // v1.2.4 round-113: current and previous entries belong to THIS review
+      // step. Never mix the cached score with the batch-global _sfEval.
+      const previous=reviewStep>0?_reviewEvalCache.peek(reviewStep-1):null;
+      const vm=_buildReviewEvalViewModel(cachedReview,previous,reviewStep%2===1);
+      if(vm)return{
+        emoji:vm.emoji,desc:vm.desc,score:vm.score,
+        playerEvalCp:vm.playerEvalCp,deltaCp:vm.deltaCp,
+        moverImprovement:vm.moverImprovement,deltaText:vm.deltaText,
+        delta:_formatReviewEvalDelta(vm)
+      };
     }
   }
   // v1.2.4 round-103 (T-14): distinguish "正在分析" from "没有结果". _evalLoading
@@ -2703,36 +2797,50 @@ return h;
  * v1.2.1 round-14 (S3776): Render Chess960 SP-ID settings section (inside New Game dialog).
  * Extracted from _renderNewGameDialog to further reduce cognitive complexity.
  */
+function _spidPreviewHtml(spid){
+  const backRank=spidToBackRank(spid);
+  const pieceSym={rook:'♖',knight:'♘',bishop:'♗',queen:'♕',king:'♔'};
+  const pieceStyle="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;font-weight:400";
+  let out=`<div style="font-size:.7rem;color:var(--muted);margin-bottom:4px">${T('chess960_preview')} (SP-ID ${spid})</div><div style="display:grid;grid-template-columns:repeat(8,1fr);gap:0;font-size:1.4rem;background:#3a2a1a;padding:4px;border-radius:4px">`;
+  for(let c=0;c<8;c++)out+=`<span style="text-align:center;${pieceStyle}">${pieceSym[backRank[c]]||''}</span>`;
+  out+=`</div><div style="display:grid;grid-template-columns:repeat(8,1fr);gap:0;font-size:.6rem;color:var(--muted);margin-top:2px">`;
+  for(let c=0;c<8;c++)out+=`<span style="text-align:center">${'abcdefgh'[c]}</span>`;
+  return out+'</div>';
+}
+function _spidUpdatePreview(){
+  const preview=document.getElementById('spidPreview');
+  if(preview)preview.innerHTML=_spidPreviewHtml(dlgChess960SPID>=0?dlgChess960SPID:518);
+}
+function _spidHandleInput(el){
+  _spidEditing=true;
+  const raw=String(el.value==null?'':el.value).trim();
+  let next=-1;
+  if(raw!==''){
+    // Do not re-render here: replacing the input after each key reverses the
+    // caret/focus behaviour of type=number (518 became 815). Invalid or
+    // out-of-range input is cleared locally and the preview returns to random.
+    if(/^[0-9]{1,3}$/.test(raw)){
+      const value=Number(raw);
+      if(Number.isSafeInteger(value)&&value>=0&&value<=959)next=value;
+    }
+    if(next<0)el.value='';
+  }
+  dlgChess960SPID=next;
+  _spidUpdatePreview();
+}
 function _renderChess960Settings(h){
   const curSPID=dlgChess960SPID>=0?dlgChess960SPID:-1;
   const previewSPID=curSPID>=0?curSPID:518;
-  const backRank=spidToBackRank(previewSPID);
-  const pieceSym={rook:'♖',knight:'♘',bishop:'♗',queen:'♕',king:'♔'};
   h+=`<div class="dlg-sec">`;
   h+=`<div class="portrait-stack" style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap">`;
-  h+=`<label style="font-size:.78rem;color:var(--muted)">${T('chess960_spid')}: </label>`;
+  h+=`<label for="spidInput" style="font-size:.78rem;color:var(--muted)">${T('chess960_spid')}: </label>`;
   h+=`<button class="btn" style="padding:4px 10px;font-size:.78rem;${curSPID===-1?'background:var(--accent);color:var(--bg);font-weight:700':''}" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=-1;render()">${T('chess960_random')}</button>`;
   h+=`<div style="display:flex;gap:6px;align-items:center;flex:1;min-width:120px">`;
-  // v1.2.3 round-18: id + _spidEditing flag so _postRenderFinalize can
-  //   restore focus after the keystroke-triggered re-render (see declaration).
-  h+=`<input id="spidInput" type="number" min="0" max="959" value="${curSPID>=0?curSPID:''}" placeholder="0-959" style="flex:1;width:80px;min-width:0;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="_spidEditing=true;const v=Number.parseInt(this.value,10);if(this.value===''){dlgChess960SPID=-1;render();}else if(Number.isNaN(v)||v<0||v>959){this.value='';dlgChess960SPID=-1;render();}else{dlgChess960SPID=v;render();}">`;
-  // v1.2.1 round-16: secureRandomInt is exported by game-logic.js (loaded
-  //   before ui.js), so the typeof guard is unreachable defensive code.
-  //   Simplified to direct call (removes Math.random() that triggered
-  //   security-scanner flags; secureRandomInt uses crypto.getRandomValues
-  //   with safe failure to 0, never returns undefined).
-  h+=`<button class="btn" style="padding:4px 10px;font-size:.78rem;flex-shrink:0" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=secureRandomInt(960);render();">🎲</button>`;
+  h+=`<input id="spidInput" type="number" min="0" max="959" step="1" inputmode="numeric" value="${curSPID>=0?curSPID:''}" placeholder="0-959" style="flex:1;width:80px;min-width:0;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="_spidHandleInput(this)" onblur="_spidEditing=false">`;
+  h+=`<button class="btn" aria-label="🎲" style="padding:4px 10px;font-size:.78rem;flex-shrink:0" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=secureRandomInt(960);render();">🎲</button>`;
   h+=`</div>`;
   h+=`</div>`;
-  const _wPieceStyle="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;font-weight:400";
-  h+=`<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:6px;margin-bottom:6px"><div style="font-size:.7rem;color:var(--muted);margin-bottom:4px">${T('chess960_preview')} (SP-ID ${previewSPID})</div><div style="display:grid;grid-template-columns:repeat(8,1fr);gap:0;font-size:1.4rem;background:#3a2a1a;padding:4px;border-radius:4px">`;
-  for(let c=0;c<8;c++){
-    const p=backRank[c];
-    h+=`<span style="text-align:center;${_wPieceStyle}">${pieceSym[p]||''}</span>`;
-  }
-  h+=`</div><div style="display:grid;grid-template-columns:repeat(8,1fr);gap:0;font-size:.6rem;color:var(--muted);margin-top:2px">`;
-  for(let c=0;c<8;c++)h+=`<span style="text-align:center">${'abcdefgh'[c]}</span>`;
-  h+=`</div></div>`;
+  h+=`<div id="spidPreview" style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:6px;margin-bottom:6px">${_spidPreviewHtml(previewSPID)}</div>`;
   h+=`<div style="font-size:.7rem;color:var(--muted);margin-top:4px">${T('chess960_note')}</div>`;
   h+=`</div>`;
   return h;
@@ -2782,7 +2890,7 @@ function _renderDrawClaimDialog(h){
  */
 function _declineDrawClaim(){
   showDrawClaimPrompt=false;
-  _setDrawClaimDeclinedHash(gameState.hash);
+  _setDrawClaimDeclinedHash(gameState.hash+'|'+_drawClaimStatusKey);
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
   render();
@@ -3387,10 +3495,9 @@ const _re=formatEval();
 //   render. Measured: _applyGameOver('claim_50move') threw that ReferenceError
 //   before this move; after it, the same call succeeds.
 let _rDelta='';
-if(_sfEvalReady&&!_evalLoading&&reviewStep>0){
-  const _prevEv=_reviewEvalCache.get(reviewStep-1);
-  if(_prevEv!=null) _rDelta=' '+_formatEvalDelta(_sfEval,_prevEv.eval);
-}
+// v1.2.4 round-113 (R-23): formatEval() has already bound score and delta to
+// the SAME reviewStep. In particular, never substitute the batch-global _sfEval.
+if(_sfEvalReady&&!_evalLoading&&reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
 // v1.0.4 Rev33: review eval bar now shows real-time depth (D), seldepth (SD),
 // nodes, and nps — matching the main eval bar's display style. During active
 // analysis (_evalLoading), the depth/seldepth/nodes/nps update in real-time
@@ -4178,7 +4285,15 @@ function _multiPVScoreText(pv,isBTM){
 function _multiPVPreviewText(pv){
   if(!pv||!pv.pv)return '';
   try{
-    const conv=_convertPVtoSAN(pv.pv,gameState);
+    // v1.2.4 round-116 (P2-36): the preview re-converted the whole PV on every
+    //   info-bar render. _convertPVtoSANCached() reuses the shared prefix cache
+    //   (keyed by state hash + UCI prefix), so repeated renders of the same line
+    //   cost a lookup instead of a full re-conversion. Any failure (cache not
+    //   initialised yet, illegal move) falls back to the uncached conversion and
+    //   then to the raw UCI preview — the previous behaviour.
+    let conv;
+    try{ conv=_convertPVtoSANCached(pv.pv,gameState,gameState&&gameState.hash); }
+    catch(_cachedFailure){ conv=_convertPVtoSAN(pv.pv,gameState); }
     return conv.sanMoves.split(/\s+/).slice(0,3).join(' ');
   }catch(e){
     return pv.pv.split(/\s+/).slice(0,3).join(' ');
@@ -5968,6 +6083,9 @@ function _resetGameUIState(){
   if(typeof window!=='undefined'&&window._recovery&&!window._recovery.applying){
     _recoveryCancelPrompt();
   }
+  // A new game owns a new PGN-import generation. Cancel and settle the old
+  // worker request before any stale parse can be replayed into this game.
+  if(typeof cancelPGNImport==='function')cancelPGNImport();
   selectedSquare=null;
   legalMvs=[];
   legalSet=new Set();
@@ -6126,7 +6244,10 @@ function _resetGameUIState(){
   if(typeof window!=='undefined'){
     window._setupEntrySnap=null;
     if(window._setupExitDialogOverlay){
-      try{window._setupExitDialogOverlay.remove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      try{
+        if(typeof _closeModal==='function')_closeModal(window._setupExitDialogOverlay);
+        else window._setupExitDialogOverlay.remove();
+      }catch(e){console.warn('[UI]',e?.message?e.message:e);}
       window._setupExitDialogOverlay=null;
     }
     window._setupExitDialogDismiss=null;
@@ -6140,7 +6261,10 @@ function _resetGameUIState(){
     //   and nulling both hooks directly is the same forced-removal
     //   convention used for the setup-exit overlay.
     if(window._exitConfirmDialogOverlay){
-      try{window._exitConfirmDialogOverlay.remove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      try{
+        if(typeof _closeModal==='function')_closeModal(window._exitConfirmDialogOverlay);
+        else window._exitConfirmDialogOverlay.remove();
+      }catch(e){console.warn('[UI]',e?.message?e.message:e);}
       window._exitConfirmDialogOverlay=null;
     }
     window._exitConfirmDialogDismiss=null;
@@ -6636,20 +6760,18 @@ function reviewAnalyzeAll(){
 //   whole-batch watchdog — see guide §6.2 #14). Gated on the batch flag so
 //   non-batch callers can never fire it; returns true when the batch was
 //   terminated by this call.
-// v1.2.4 round-94 (P1-35): a separate PROOF-OF-LIFE clock. The 180s
-//   wall clock must never kill a healthy-but-slow `go depth 22` step that
-//   is still emitting progress lines. Both clocks have to expire.
+// v1.2.4 round-114 (R-05): the 180s no-completed-step limit is independent
+// of proof-of-life. Endless `info` lines prove only that output exists, not
+// that analysis is completing; they must not keep a doomed batch alive forever.
 let _batchLastProofOfLifeAt=0;
 function _batchWallClockExceeded(){
   if(typeof _reviewAnalyzeAllActive!=='undefined'&&!_reviewAnalyzeAllActive)return false;
   const now=performance.now();
   const sinceStep=(typeof _batchLastStepCompletedAt!=='undefined'&&_batchLastStepCompletedAt>0)
     ?now-_batchLastStepCompletedAt:0;
-  const sinceProof=(_batchLastProofOfLifeAt!==undefined&&_batchLastProofOfLifeAt>0)
-    ?now-_batchLastProofOfLifeAt:0;
-  if(sinceStep>180000&&sinceProof>60000
+  if(sinceStep>180000
      &&typeof _terminateBatchAfterRepeatedFailures==='function'){
-    try{_terminateBatchAfterRepeatedFailures('no step completed for 180s and no engine output for 60s');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{_terminateBatchAfterRepeatedFailures('no step completed for 180s');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     try{showToast(T('batch_terminated_no_progress'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return true;
   }

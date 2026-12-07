@@ -25,6 +25,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
 import android.webkit.RenderProcessGoneDetail;
@@ -196,7 +197,12 @@ public class ChessWebViewClient extends WebViewClient {
     @Override
     public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
         // v1.0.8 PHASE 30: simplified log (removed invented "policy" label)
-        Log.e(TAG, "WebView render process gone: crashed=" + detail.didCrash()); // mobsf-ignore: android_logging
+        // v1.2.4 round-113 (B-02): the callback itself is API 26+, and the
+        //   explicit short-circuit also keeps didCrash() verifiably unreachable
+        //   on API 23-25 during platform/OEM callback dispatch edge cases.
+        boolean crashed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && detail != null && detail.didCrash();
+        Log.e(TAG, "WebView render process gone: crashed=" + crashed); // mobsf-ignore: android_logging
         // v1.1.1 Phase 60 (audit P1-4.4): Crash-count backoff to prevent infinite
         //   recreate() loop. If the GPU driver is buggy and the renderer keeps
         //   crashing, unconditional recreate() forms a crash-restart-crash loop

@@ -1,164 +1,115 @@
 # 已知问题
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
-> **事实来源**：`upload` 分支 HEAD（`7906f61655c58f008b20f398b606fe54d37302c3`）的静态审查与可复现验证
-> **最后核对**：2026-12-05 · 核对方式：见各条「验证」
+> **适用范围**：v1.2.4 (versionCode 10204) · 固定审查基线 `a04b7c0` + round-113 工作树
+> **事实来源**：当前源码、workflow 与可复现验证；远端和设备状态不由此页推定
+> **最后核对**：2026-12-06 · 核对方式：见各条「复算」与验证边界
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
 
 ## 一句话结论
 
-本页记录**当前代码中仍然存在**的问题，每条给出位置、现象与复现方式。
+本页只记录**当前仍然存在的限制与审计风险**。已经修复的问题不在此页冒充现存缺陷；历史见仓库 `PATCH-NOTES.md` 与 `worklog.md`。静态检查、host-Java stub、Node fixture 和 GitHub Actions 实跑是不同证据层级，不能互相替代。
 
-> **口径说明**：本页只写"现在还有"。已修复的问题不在此页——历史见仓库 `PATCH-NOTES.md`。
->
-> ⚠️ **核对基准**：本页基于 `upload` 分支 HEAD `7906f616`（2026-12-05，round-110 已落库 / round-111 在途）。上游在该轮次修复了引擎生命周期、选项能力探测、原子写覆盖等一系列问题，因此本页比"初版审查"要短得多。**若你读到本页时 HEAD 已前进，请以仓库为准**。
+## 一、CI 构建 debug APK，但不交付签名 release APK
 
-## 一、许可台账漂移（唯一确定的现存缺陷）
+**位置**：`.github/workflows/`（当前 **<!-- fact:workflow-count -->13<!-- /fact --> 个** workflow）
 
-**位置**：`src/main/README.license:73`
+`android-ci.yml` 的 `debug-package` job 会删除既有标准 debug key 后运行 `assembleDebug`，检查 key 自动重建，定位 `build/outputs/apk/debug/` 下唯一 APK 并调用 `apksigner`。该 job 不上传 debug key 或 APK，也不使用发布签名配置。
 
-台账写着 `java/*.java (16 files`，而实际是 **20** 个 Java 文件；台账里还残留若干早已删除的文件名（如 `HapticHelper.java`、`UciProtocolHandler.java`）。**v13 门禁现在把这个字符串钉住了**（`check("mixed license count updated", …)`），所以这个漂移从「文档瑕疵」升级为「门禁强制维护的错误」。
+**边界**：CI 全绿不代表已经产生可发布的签名 APK，更不代表 release 的 v1/v2/v3 签名、上传证书身份或 HyperOS 设备兼容性已验收。release 仍须按 [从源码构建](Building) 单独构建和验证。
 
 复算：
 
 ```bash
-ls src/main/java/com/Regalia/*.java | wc -l        # 20
-grep -n 'java/\*.java (16 files' src/main/README.license
+python3 - <<'PY'
+from pathlib import Path
+import yaml
+for p in sorted(Path('.github/workflows').glob('*.yml')):
+    yaml.safe_load(p.read_text())
+print(len(list(Path('.github/workflows').glob('*.yml'))))
+PY
 ```
 
-**为什么重要**：这份台账是证明每个文件许可归属的依据，也是 `LICENSE&NOTICE.zip` 的生成依据。台账与实际文件集不符，归档就是不准的——这不只是文档瑕疵。
+## 二、Lint 已阻断，但静态通过不等于设备验收
 
-**修复方向**：把计数改为脚本复算比对，并在 CI 中加门禁（见 [验证与门禁](Verification)）。
+**位置**：`build.gradle`、`lint.xml`、`lint-baseline.xml`、`.github/workflows/android-ci.yml`
 
-## 二、CI 不构建 APK
+当前 `abortOnError true`、`checkReleaseBuilds true`，`NewApi` 为 error，required lint job 不再 `continue-on-error`。API 23–25 的振动回退仍保留；JavaScript 豁免只落在实际配置本地 WebView 的方法上，配套导航限制和 file/content/universal-file access 禁止项。
 
-**位置**：`.github/workflows/`（当前 **12** 个 workflow）
+**仍须注意**：0 error 不等于 0 warning；lint、本地 debug 构建和 apksigner 静态验签不能证明 Android 生命周期、引擎并发与恢复、SAF、TalkBack、断电持久化或 HyperOS 真机行为。上述项目需要模拟器或物理设备证据，并应记录 Android／HyperOS 版本与测试步骤。
 
-复算：`ls .github/workflows/*.yml | wc -l`
+## 三、验证器断言强度仍需逐条审查
 
-**没有任何 workflow 产出 APK。** CI 负责扫描（codeql / mobsf / pmd / semgrep / sonarcloud）、代码审查（kimi-review）与元数据同步（summary），但出包是本地/手工流程。
+**位置**：`verifier/v11/`、`verifier/v13/`
 
-**后果**：CI 全绿**不代表**存在可发布的产物。任何人想验证"这个分支能不能出包"，只能在本地跑一遍完整构建（见 [从源码构建](Building)）。
+历史断言中仍有“检查精确文本形状”的形态，不能一概等同于行为验证。许可计数是一个已经修正的例子：round-71/round-77 的 15/16 只作为历史条目保留；当前值由两套 source-gate 按真实 `src/main/java/com/Regalia/*.java` 文件集动态计算，`source-checks.py` 独立核对顶部指针。当前为 <!-- fact:java-files -->20<!-- /fact --> 个顶层 Java 文件，不再把当前值钉成 16。
 
-**修复方向**：新增一个在 `upload` 分支触发的构建 workflow，产出 unsigned APK 供验证。
+**实践建议**：新增门禁优先验证文件集、状态机、故障注入和真实脚本行为。`atomic-file-store-test.py`、round-112 固定基线 A/B、round-113 评估契约与 workflow fixture 属于行为证据；仅匹配字符串存在的检查仍需说明其覆盖边界。
 
-## 三、Lint 不阻断构建
+## 四、桥接面审计是持续任务
 
-**位置**：`lint.xml`、`lint-baseline.xml`
+当前共有 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**。主对页 `StockfishNative` 为 **<!-- fact:bridge-methods-stockfish -->92<!-- /fact -->** 个，统计页 `StatsActivity` 为 **<!-- fact:bridge-methods-stats -->13<!-- /fact -->** 个；复算：`python3 verifier/v13/wiki-facts.py`。
 
-仓库配置了 lint 规则，但 `abortOnError` 未设为 true，且存在 `lint-baseline.xml`（首次 `lintVitalRelease` 生成）。
+**口径**：直接 `grep -o` 会把注释里的注解名也计入，不能当作方法声明数。JS 没有调用点也只是审计线索——方法可能由 Java 内部调用或供未来页面使用，不据此直接删除。任何新增桥接方法都应复核输入校验、线程、持久化与页面暴露范围，见 [架构](Architecture) 的「跨域契约」。
 
-**后果**：Lint 报错不会让构建失败。**不要把"构建通过"当成"静态检查干净"。**
+## 五、构建指纹必须复算，历史文档值不是当前指针
 
-## 四、验证器断言强度不一
+根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-**位置**：`verifier/v13/source-checks.py` 等
-
-这是本项目最需要注意的一点：**部分断言验证的是"文本形状"而非"性质"**。
-
-典型例子：断言许可台账中存在字符串 `"java/*.java (16 files"`——而台账确实写着 16，所以断言**通过了**，但它验证的是"这串字符还在"，不是"台账与实际一致"。这类断言在真实缺陷存在时依然绿，在正常重构时反而误报。
-
-**实践建议**：写新门禁时，断言要指向**性质**（文件数、符号是否存在、行为是否正确），而不是文本片段的存在性。仓库里有现成的正面例子——`atomic-file-store-test.py` 用故障注入验证"重命名失败时旧字节保留且不留临时文件"，这才是正确的断言形态。
-
-**这也是上面第一条缺陷能长期存活的原因**：门禁在验证错误的东西。
-
-## 五、桥接面审计线索
-
-当前 **<!-- fact:bridge-methods -->105<!-- /fact --> 个** `@JavascriptInterface` 方法声明，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**（复算：`python3 verifier/v13/wiki-facts.py`）。**口径**：`grep -o` 注解名会得到 128，其中 23 处写在注释里，不是方法。**按 WebView 拆分**：`StockfishNative` **92** 个 + `StatsActivity` **13** 个 = **105** 个声明（来源：CodeRabbit PR #68 实测，与按注解声明逐个复算吻合；**复算命令待补**）。桥接面在扩大 —— 见 [架构](Architecture) 的「桥接面是安全面」。
-
-- 13 个 JS 侧完全未提及
-- 5 个被 JS 同名函数遮蔽（`exportEngineSettings`、`importEngineSettings`、`isChess960Mode`、`requestEngineEval`、`scanEngines`）
-- `deletePGNCache` 与 JS 实际调用的 `deletePGNCaches` 同义重复
-- `shutdown` 无 JS 调用
-
-⚠️ **口径**：`@JavascriptInterface` 方法也可能被 Java 侧内部调用，"JS 无调用点"**只是审计线索，不等于死代码**。核实方式见 [架构](Architecture) 的「跨域契约」。
-
-## 六、构建指纹在文档间漂移
-
-仓库多份文档写着**互相矛盾**的 `chess.html` 指纹（`BUILDING.md`、`LICENSES/README.md`、`PATCH-NOTES.md` 各一份，且多数是旧值）。
-
-**唯一可信来源**是 `verifier/v13/source_archive.py` 里钉住的值，因为它由构建流程校验。
-
-当前 HEAD 的真实值（由 `wiki-facts.py` 复算校验）：
-
-<!-- fact:bundle-sha256 -->220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c<!-- /fact -->
+<!-- fact:bundle-sha256 -->19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html
+python3 verifier/v13/wiki-facts.py
+python3 verifier/v13/wiki-ledger.py
 ```
 
-**实践建议**：永远复算，不要引用文档里的历史指纹。这也是 [验证与门禁](Verification) 中 `wiki-facts.py` 要固化的行为。
+修改权威 `chess.src/` 后必须由 `build-chess.py` 重建，并同时刷新许可台账与验证器中的当前指针；不得直接手改 `chess.html`，也不得用旧 APK 或旧 ZIP 证明新源码状态。
 
-## 七、文档沉积
+## 六、长文档包含大量历史记录
 
-仓库根目录 11 个 `.md` 合计 **1,435,708 字节**。其中：
+`README.md`、`BUILDING.md`、`PRIVACY.md`、`PATCH-NOTES.md` 和验证器索引保留了较长的逐轮历史。具体字节数、行数和轮次位置会持续变化，本页不再沉积一组无法自动复算的数字。
 
-| 文档 | 沉积情况 |
-|---|---|
-| `README.md` | 610,344 B / 4,315 行；`## Version`（第 376 行）之后约 **3,936 行**是按轮次追加的更新日志 |
-| `BUILDING.md` | 315,433 B / 4,068 行；轮次笔记**最新在上**（`round-106` 在第 6 行），通用构建说明被夹在轮次笔记之间 |
-| `PRIVACY.md` | 126,652 B / 1,230 行；轮次变更同样**最新在上**（`round-100` 在第 5 行），政策正文在其后 |
-| `Manual/*.html` | v1.2.4 中文手册 **259 个标题**（h3 163 + h4 96）中 **8 个带轮次编号**；全文 `round-N` 出现 **210 次** |
+**使用方式**：当前操作先读文件前置的通用说明与 [Wiki](Home)；历史记录用于追溯，不应覆盖当前构建、隐私或安全边界。更新日志保持由上至下从新到旧，新增条目不得把旧事实改写成当前事实。
 
-**后果**：想查"现在怎么构建"要翻过一千多行历史；想查隐私政策要跳过六百行变更记录。
+## 七、version.properties 不是 Release 发布证明
 
-**修复方向**：把当前内容提到最前，历史按版本归档。这正是本 Wiki 采取的相反方向——**Wiki 只写当前**。
+`version.properties` 声明源码版本 **v1.2.4 / 10204**，但它不能证明某个 GitHub Release 已创建、某 APK 已上传或某分支已推送。Release 列表和 workflow run 是随时间变化的远端状态，必须在需要时单独查询并注明查询时间。
 
-## 八、版本号与发布状态不一致
+本地生成的 APK 同样不等于已发布。远端写操作前必须展示变更并取得明确授权；不得根据历史授权自动 push、merge、发布或修改 PR。
 
-`version.properties` 是 **v1.2.4 / 10204**，但 GitHub Releases 的最新发布仍是 **v1.2.3**。v1.2.4 的代码在 `upload` 分支上，**尚未发布为 Release**（`PATCH-NOTES.md` 的 round-96 条目把"1.2.4 APK 重签"明确列为未做事项）。
+## 防回归说明：本轮已闭合的旧文档结论
 
-复算：
+以下旧结论已不再成立，保留此清单是为了防止从旧报告复制回来：
 
-```bash
-grep -E "^VERSION_" version.properties
-curl -s https://api.github.com/repos/YDW99/Regalia/releases \
-  | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['tag_name'])"   # v1.2.3
-```
-
-**普通用户应下载 v1.2.3**。详见 [发布索引](Releases)。
-
-
-## 九、近期已闭合项与在途项
-
-> 本节只列**状态变化**，不写历史流水账（历史见仓库 `PATCH-NOTES.md` / `worklog.md`）。
-
-**round-107 的 4 项「基线不可达」阻塞已全部闭合**（round-109 落地）：B-04（fallback 归一化器 `def` 顺序 fail-open）· 7.6（v11/v13 共享机制抽取到 `verifier/v11/_gate_common.py`）· R-06（v11 对纯模式变更失明）· R-07a（v11 禁止材料判定对齐 v13 FIX-34）。根因是固定基线 `f783179…` **不是任何 ref 的祖先**，但 `git fetch origin <sha>` 可取 —— 自此「本地跑真门禁」成为可能。
-
-**round-110 又堵掉两个归一化器 fail-open**（均经实测复现）：跨行普通字符串（Groovy 解析失败）会被 `_group_statements` 并成合法形式；双引号里未转义的 `$5`（Groovy 报 "illegal string body character after dollar sign"）会被原样复制。两者都在 `_gate_common.py` 里修 —— round-109 抽取的收益：**一次修改 v11 与 v13 同时生效**。
-
-**round-111（R-07b）在途**：v11 现在也会消费 `REGALIA_STAGE_MANIFEST` 并断言「staged 路径必须都在门禁索引里」（fail-closed，防未来的 `--exclude` 漂移）。门禁侧已直推；`.github/workflows/unzip-folder-optimized.yml` 的对应改动**待手动上传**（GitHub App 无 `workflows: write`）。
-
-**两类外部审查意见的既定判定**（不要为它们触发交付链）：
-- **PMD `AvoidCatchingThrowable`** —— 全仓 **205 处**，round-107 `10.1 已判定不改；round-110/111 各被报一次，均判「不值得采纳」。
-- **CodeQL「Uncontrolled data used in path expression」** —— **误报**：路径来自 App 自身常量（`getExportPath()` / 固定 Downloads 路径）或经 `PgnCacheManager.sanitizeName()` 净化，且该 taint 在 round-108 之前就存在。
+- “当前许可计数被钉成 16”——已改为真实文件集动态计数，历史 15/16 与当前指针分离。
+- “Lint 不阻断构建”——已改为阻断；本轮 API 23–25 与 WebView lint 错误已修复或作最窄局部豁免。
+- “没有任何 workflow 构建 APK”——已有 debug-package；仍没有由该 job 交付的签名 release APK。
+- “publish-wiki 无 paths 过滤”——实际仅由 `docs/wiki/**` 和该 workflow 自身触发，另有手动入口。
+- “wiki 门禁不在 verifier 电池中”——三个 wiki 门禁已接入电池；电池当前为 30 个顶层检查项，见 [验证与门禁](Verification)。
+- “手动 issue 编号可直接 parseInt”——现在要求非空十进制正整数且为安全整数，并在任何 `issues.get` 前失败。
+- “AI 摘要直接经 shell 发布”——现在由 API 发布，使用 1200 字上限的单段纯文本净化；空输出不评论，链接、提及、HTML 与 Markdown 被中和。
+- “fork 评论 403 会丢失通知”——403 回退到 job summary，非 403 错误仍然失败。
 
 ## 如何汇报新问题
 
 发现新缺陷时，请提供：
 
-1. **位置**：`file:line`
-2. **触发序列**：从用户操作到错误结果的完整步骤
-3. **违反的不变量**：违反哪条设计约束
-4. **验证方式**：可执行的复现命令或步骤
+1. **位置**：`file:line` 或可定位的符号；
+2. **触发序列**：从用户操作到错误结果的完整步骤；
+3. **违反的不变量**：违反哪条设计约束；
+4. **验证方式**：可执行的复现命令或步骤，以及证据层级（源码、Node、host-Java、模拟器、真机或 Actions）。
 
-这四项能显著缩短确认时间，也是本项目审查一直采用的格式。
+## 附：此前已确认修复、不要重复排查的项目
 
-## 附：已在本轮核对中确认修复的问题
+以下仅作防回归索引，具体实现以当前源码为准：
 
-以下问题在当前 HEAD 上**已不复现**，列此是为了避免重复排查（历史见 `PATCH-NOTES.md` round-94 / round-96）：
-
-- 引擎在用户退出后被"复活"——已加代际令牌守卫（`StockfishNative.java` 约 2081 行）
-- 一次握手超时永久杀死自动恢复——`cleanupFailedEngine()` 不再设置 `shutdownRequested`（约 3683 行）
-- setup 窗口内到达的 `stop` 被丢弃——已加 `stopArrivedDuringSetup()` 二次检查（约 487 行）
-- 选项能力集为空时误判为"支持"——`engineSupportsOption()` 现返回 false（约 4165 行）
-- 引擎未就绪时设置写入被静默丢弃——18 处 `_bridgeCall` 已全部显式传 `requireEngine=false`（`ai-bridge.js`）
-- 设置导入失败被报成成功——JS 侧已兼容对象与字符串两种载荷（`ai-bridge.js:4318`）
-- 写入绕过原子写——`FileIoHelper.writeToFileInternal` 已改用 `AtomicFileStore.writeUtf8`（约 202 行）
-- 翻转棋盘导致引擎替玩家走棋——`flipBoard()` 已改为弹出模式对话框（`ui-interactions.js:896`）
-- `Skill Level 0` 被 `||20` 变成最强——已改为先 `parseInt` 再钳制
+- 引擎退出后被旧回调复活、握手超时阻断恢复、setup 窗口丢失 stop、选项能力为空误判支持。
+- 引擎未就绪时设置静默丢弃、设置导入失败误报成功、写入绕过原子发布。
+- 翻转棋盘导致引擎替玩家走棋、`Skill Level 0` 被默认值表达式覆盖。
+- round-112 的 PGN 重命名、引擎错误表面、SAF 中英反馈、缓存上限、导出清理、进度快照与选项批处理问题。
+- round-113 已验证的 White-POV 分差／mate 契约、黑先统计映射、workflow 超时与上述公开输出安全问题。
 
 ## 相关页面
 

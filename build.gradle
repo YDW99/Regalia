@@ -62,15 +62,13 @@ apply plugin: 'com.android.application'
 // ============================================================
 // 版本号动态配置（从 version.properties 读取）
 // ============================================================
-// v1.2.3 round-56: version.properties is COMMITTED at the project root (it
-//   carries only version components — no secrets), so a clean checkout always
-//   has the real version. Read order: project-local first, then the legacy
-//   parent-dir location for older checkout layouts. Release builds now fail
-//   fast when neither exists (see the taskGraph guard below).
+// v1.2.4 round-113 (P1-CI-2): version.properties is COMMITTED at the project
+//   root (it carries only version components — no secrets), so a clean checkout
+//   always has the real version. The legacy parent-directory fallback is
+//   deliberately removed: an unrelated ../version.properties must never mask a
+//   missing or incomplete committed file. Release builds fail fast on fallback
+//   versions (see the taskGraph guard below).
 def versionPropsFile = file("version.properties")
-if (!versionPropsFile.exists()) {
-    versionPropsFile = file("../version.properties")
-}
 def versionProps = new Properties()
 if (versionPropsFile.exists()) {
     // v1.2.1 round-9: Use withInputStream to ensure the FileInputStream is
@@ -220,20 +218,10 @@ android {
     }
 
     signingConfigs {
-        debug {
-            // round-97 (ROB-13 / RED-04 / FUNC-03): this EXPLICIT path is a
-            //   repository-external file (../debug.keystore) and .gitignore
-            //   ignores *.keystore. A clean clone running `assembleDebug`
-            //   therefore fails ValidateSigningTask. The README Quick Start
-            //   now states this; CI skips packageDebug so it is never exposed.
-            //   Options: remove this block and let AGP use ~/.android/debug.keystore,
-            //   or commit a clearly labelled development keystore.
-            storeFile file('../debug.keystore')
-            storePassword 'android'
-            keyAlias 'androiddebugkey'
-            keyPassword 'android'
-        }
-
+        // round-113 (B-03): no custom debug signingConfig. AGP uses its standard
+        //   ~/.android/debug.keystore and creates it on a clean development or CI
+        //   host, so assembleDebug no longer depends on repository-external key
+        //   material. Release signing remains externally injected below.
         release {
             // 安全签名配置：使用外部注入的签名信息
             // 本地开发：创建 keystore.properties 文件（已加入 .gitignore）
@@ -281,7 +269,6 @@ android {
             debuggable true
             jniDebuggable true
             renderscriptDebuggable true
-            signingConfig signingConfigs.debug
             // v1.2.3 round-42 (42-11, #48-P3-7): distinct applicationId/version
             //   suffix so debug and release builds can coexist on one device
             //   (previously the identical applicationId forced uninstall-first).
@@ -353,7 +340,11 @@ android {
     lint {
         baseline = file("lint-baseline.xml")
         lintConfig = file("lint.xml")
-        abortOnError false
+        // round-113 (B-02): error-severity findings are release/engineering
+        //   gates, not advisory noise. NewApi is explicit because minSdk 23
+        //   compatibility must not depend on a lint.xml default severity.
+        abortOnError true
+        error 'NewApi'
         checkReleaseBuilds true
         xmlReport true
         htmlReport true
@@ -402,7 +393,7 @@ task printBuildInfo {
         println "  Version Name : ${android.defaultConfig.versionName}"
         println "  Version Code : ${android.defaultConfig.versionCode}"
         if (usingFallbackVersion) {
-            println "  !!! USING FALLBACK VERSION — ../version.properties not found !!!"
+            println "  !!! USING FALLBACK VERSION — project-root version.properties missing or incomplete !!!"
         }
         println "  Compile SDK  : ${android.compileSdk}"
         println "  Min SDK      : ${android.defaultConfig.minSdk}"
@@ -429,7 +420,7 @@ gradle.taskGraph.whenReady { graph ->
         throw new GradleException(
                 'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / ' +
                 'RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD ' +
-                'environment variables or create keystore.properties. See BUILDING.md.')
+                'environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.')
     }
     // v1.2.3 round-56: a release build must never carry the silent fallback
     //   version. version.properties is committed at the project root, so this

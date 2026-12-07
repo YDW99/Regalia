@@ -27,6 +27,7 @@
 
 package com.Regalia;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
@@ -73,7 +74,7 @@ public class StatsActivity extends Activity {
     // v1.2.4 round-103 (T-23): the export-failure receipt was repeated verbatim
     //   at three call sites (S1192). In-place constant — no new file.
     private static final String JS_EXPORT_FAILED_RECEIPT =
-            "if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'')";
+            "if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'','io_error')";
     // v1.2.4 round-112 (O-08): the size cap for loadAssetAsBase64(). The
     //   bridge read an asset of ANY size into a ByteArrayOutputStream and
     //   then base64-encoded it (1.33x the size) — a single large asset could
@@ -295,6 +296,13 @@ public class StatsActivity extends Activity {
         return false;
     }
 
+    // JavaScript is required by the bundled statistics application. This local
+    //   exemption is limited to this host: navigation is restricted to the
+    //   packaged stats.html asset, external links are handed to the browser,
+    //   file/content/universal-file access is disabled below, and the bridge
+    //   exposes only explicit @JavascriptInterface methods. Do not broaden it
+    //   to remote or arbitrary local content.
+    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -763,8 +771,11 @@ public class StatsActivity extends Activity {
 
             @Override
             public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
-                Log.e(TAG, "Stats WebView render process gone: crashed=" +
-                        (detail != null && detail.didCrash())); // mobsf-ignore: android_logging
+                // API 26+ callback; keep the didCrash() call behind an explicit
+                //   SDK short-circuit so API 23-25 remains statically safe too.
+                boolean crashed = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+                        && detail != null && detail.didCrash();
+                Log.e(TAG, "Stats WebView render process gone: crashed=" + crashed); // mobsf-ignore: android_logging
                 try {
                     // v1.2.4 round-94 (P1-19): clear the field BEFORE
                     //   destroying, exactly like MainActivity.clearWebViewIfMatches.
@@ -933,8 +944,20 @@ public class StatsActivity extends Activity {
                 pendingExportHTML = null;
                 _statsExportInFlight = false;
             }
-            if (resultCode != RESULT_OK || data == null || data.getData() == null || html == null) {
-                evalJs(JS_EXPORT_FAILED_RECEIPT);
+            if (resultCode != RESULT_OK) {
+                // A cancelled system picker is a deliberate user choice, not an
+                // I/O failure.  Still consume the pending slot above, then send
+                // an explicit receipt so the page can clear any busy UI quietly.
+                evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'','cancelled')");
+                return;
+            }
+            if (data == null || data.getData() == null) {
+                // RESULT_OK without a usable URI is a provider/protocol failure.
+                evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'','empty_uri')");
+                return;
+            }
+            if (html == null) {
+                evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'','no_data')");
                 return;
             }
             // v1.2.4 round-96 (ROB-02): the same UI-thread SAF write as the
@@ -986,7 +1009,7 @@ public class StatsActivity extends Activity {
                             jsonName = "{\"name\":\"Regalia_stats.html\"}";
                         }
                         if (!_statsDestroyed) {
-                            evalJs("if(typeof onStatsHTMLExported==='function'){try{var _d=" + jsonName + ";onStatsHTMLExported(true,_d.name);}catch(e){console.error('stats HTML export callback error:',e);}}");
+                            evalJs("if(typeof onStatsHTMLExported==='function'){try{var _d=" + jsonName + ";onStatsHTMLExported(true,_d.name,'ok');}catch(e){console.error('stats HTML export callback error:',e);}}");
                         }
                     } catch (Throwable e) {
                         Log.e(TAG, "Stats HTML export failed", e);

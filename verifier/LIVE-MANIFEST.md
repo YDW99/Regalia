@@ -1,0 +1,132 @@
+# Verifier manifest — live / manual / archived / intentionally-failing
+
+> Generated from the tree, the workflow references, the live runners' children
+> and the import graph of the live scripts (round-116, 2026-12-07).
+>
+> **Only `live` scripts may be cited as a current release gate.** `manual`
+> scripts belong to the documented build/release procedure but are not CI gates.
+> `archived` scripts are historical evidence: their failures do NOT mean the
+> current gate is red, and their passes prove nothing about the current tree.
+> `intentionally-failing` is reserved for negative fixtures that must stay red
+> on purpose; it is currently EMPTY.
+
+## intentionally-failing
+
+_(none)_
+
+## Classification
+
+| path | class | reason |
+|---|---|---|
+| `verifier/v1/eval-stale-harness.js` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v10/round71-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v10/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v10/secret_scan.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v10/source_archive.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v10/verify-apk.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v11/_gate_common.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v11/archive_scan.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v11/browser-download.py` | manual | documented release/build tool, not a CI gate |
+| `verifier/v11/forbidden-suffix-test.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v11/integration-tests.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v11/negative-tests.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v11/rename-only-proof.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v11/round72-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v11/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v11/secret_scan.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v11/source-gate.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v11/source_archive.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v11/verify-apk.py` | manual | documented release/build tool, not a CI gate |
+| `verifier/v13/acceptance.md` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v13/archive-scan-lzma-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/archive_scan.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/atomic-file-store-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/build-concurrency.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/bundle-harness.js` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v13/deep-clone-warning-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/draw-claim-scope-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/ep-repetition-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/eval-persistence-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/forbidden-suffix-test.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v13/integration-tests.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/multipv-display-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/ndk-check.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v13/o04-pgn-worker-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/o07-recovery-prompt-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/perft-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/pgn-clock-nag-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/rav-dedup-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/rav-flatten-diff.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112-caps-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112-engine-error-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112-export-cleanup-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112-o03-ab-diff-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112-o03-batch-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112-pgn-rename-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112-progress-benchmark.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112-progress-snapshot-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112-run-all.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112-saf-i18n-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round112_o03_harness.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round113-eval-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round113-workflow-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-back-runtime-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-chromium-spid-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-eco-cache-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-game-runtime-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-heatmap-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-init-recovery-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-modal-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-notification-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-pgn-worker-lifecycle-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-recovery-v2-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-run-all.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-stats-tactics-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-ui-feedback-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round115-batch-lifecycle-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round115-engine-teardown-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round115-failed-engine-reset-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round115-fileio-null-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round115-persistence-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round115-run-all.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round116-java-stream-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round116-perf-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round116-run-all.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round116-verifier-manifest-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v13/source-checks.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/source-gate.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/source_archive.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/stage-engine.py` | manual | documented release/build tool, not a CI gate |
+| `verifier/v13/syntax-checks.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/verify-apk.py` | manual | documented release/build tool, not a CI gate |
+| `verifier/v13/wiki-facts.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/wiki-ledger.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/wiki-links.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v2/round53-sonar-triage.js` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v3/round54-pr56-triage.js` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v4/round71-acceptance.md` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v4/run-and-log.sh` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v5/mobsf-gate.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v5/pmd-sarif-check.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v5/round71-acceptance.md` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v5/source-gate.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v6/rename-only-proof.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v6/round71-acceptance.md` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v6/run-and-log.sh` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v6/source-gate.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v7/check-signing-identity.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v7/mobsf-gate.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v7/round71-acceptance.md` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v7/run-and-log.sh` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v7/source-gate.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v8/round71-acceptance.md` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v8/run-and-log.sh` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v8/secret_scan.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v8/source_archive.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v8/verify-apk.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v9/round71-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v9/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v9/secret_scan.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v9/source_archive.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v9/verify-apk.py` | archived | not referenced by any workflow; historical evidence only |

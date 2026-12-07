@@ -1,8 +1,8 @@
 # 验证与门禁
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
-> **事实来源**：`verifier/`、`.github/workflows/`
-> **最后核对**：2026-12-05 · 核对方式：`ls .github/workflows/`、`grep -n -E 'branches:' .github/workflows/*.yml`
+> **适用范围**：v1.2.4 (versionCode 10204) · 固定审查基线 `a04b7c0` + round-113 工作树
+> **事实来源**：`verifier/`、`.github/workflows/`、本地可复现验证
+> **最后核对**：2026-12-06 · 核对方式：解析全部 workflow、复跑双门禁与 wiki 门禁
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
@@ -15,8 +15,8 @@
 
 | 目录 | 内容 |
 |---|---|
-| `verifier/v1` … `v13` | 12 个版本的验证脚本（**没有 v12**）。当前主用 **v11 + v13 双门禁**：v11 `source-gate.py` **<!-- fact:v11-gate-lines -->911<!-- /fact --> 行**、v13 **<!-- fact:v13-gate-lines -->1000<!-- /fact --> 行**，另有 round-109 抽出的共享模块 `verifier/v11/_gate_common.py` **<!-- fact:gate-common-lines -->630<!-- /fact --> 行**（20 个逐字节相同的名字，**不含 `check(`**） |
-| `verifier/runs/` | 历史运行日志，**409 个顶层条目** |
+| `verifier/v1` … `v13` | 12 个版本的验证脚本（**没有 v12**）。当前主用 **v11 + v13 双门禁**：v11 `source-gate.py` **<!-- fact:v11-gate-lines -->983<!-- /fact --> 行**、v13 **<!-- fact:v13-gate-lines -->1072<!-- /fact --> 行**，另有 round-109 抽出的共享模块 `verifier/v11/_gate_common.py` **<!-- fact:gate-common-lines -->630<!-- /fact --> 行**（20 个逐字节相同的名字，**不含 `check(`**） |
+| `verifier/runs/` | 历史运行日志，append-only；数量会增长，不把某个历史计数当作当前事实 |
 | `verifier/README.md` | 逐版本追加的索引（append-only，本身就是一份"变更日志"） |
 
 当前主用版本是 **v13**。其关键脚本：
@@ -44,54 +44,48 @@
 
 `upload` 分支当前 **<!-- fact:workflow-count -->13<!-- /fact --> 个** workflow（`sonarcloud.yml` 在 `main` 上存在、在 `upload` 上已被删除，因此 SonarCloud **不再在 `upload` 上运行**）：
 
-| Workflow | 触发分支 |
+| Workflow | 触发分支 / 路径 |
 |---|---|
 | `android-ci.yml` | `main`, `master`, `upload` |
 | `codeql.yml` | `main`, `upload` |
 | `mobsf.yml` | `main`, `upload` |
 | `pmd.yml` | `main`, `upload` |
 | `semgrep.yml` | `main`, `upload` |
-| `kimi-review.yml` | `main`, `upload` |
+| `kimi-review.yml` | 目标分支为 `main` 或 `upload` 的 PR |
 | `release-helper.yml` | `release` 事件（created / published） |
 | `unzip-folder-optimized.yml` | `push`（`paths: ['upload.zip', '.github/workflows/unzip-folder-optimized.yml']`）+ `pull_request` + `workflow_dispatch` |
-| `publish-wiki.yml` | `push` 到 `upload`（**无 paths 过滤**）+ `workflow_dispatch` —— 先跑三个 wiki 门禁，通过才把 `docs/wiki/` 镜像发布到 wiki 仓库 |
-| `greetings.yml` / `issue-auto-label.yml` / `summary.yml` / `stale.yml` | issue / PR / 定时 |
+| `publish-wiki.yml` | `push` 到 `upload`，且路径仅限 `docs/wiki/**` 或该 workflow 自身；另有 `workflow_dispatch`。先跑三个 wiki 门禁，通过才镜像发布 |
+| `greetings.yml` / `issue-auto-label.yml` / `summary.yml` / `stale.yml` | issue / PR / 定时 / 手动触发，以各文件 `on:` 为准 |
 
-复算：`grep -n -E 'branches:' .github/workflows/*.yml`
+复算：解析 `.github/workflows/*.yml` 的 `on:` 与 `jobs:`，不要只用 `branches:` 猜触发面。
 
-⚠️ `kimi-review.yml` 的 `on.pull_request.branches: [main, upload]` 过滤的是 PR 的**目标分支（base）**，不是 head 分支——该 workflow 文件头注释写明「filters the **base** branch, NOT the head」，并记录「D7=a keeps [main, upload]」。因此**目标分支是 `upload` 的 PR 同样会触发审查**；按 head 分支做的过滤位于 job 级的 `if` 条件里，不在 `on:` 里。
+⚠️ `kimi-review.yml` 的 `on.pull_request.branches: [main, upload]` 过滤的是 PR 的**目标分支（base）**，不是 head 分支；按 head 仓库过滤 fork 的条件位于 job 级 `if`。
 
 ## 三件必须知道的事
 
-### 1. 没有 workflow 构建 APK
+### 1. CI 构建 debug APK，但不交付 release APK
 
-**13 个 workflow 里没有任何一个产出 APK。** CI 负责扫描、审查与元数据同步，出包是本地/手工流程（见 [从源码构建](Building)）。想要自动化出包，需要自己加 workflow。
+`android-ci.yml` 的 `debug-package` job 会从无既有 debug key 的状态运行 `assembleDebug`，确认 AGP 重新生成标准 debug key，寻找 `build/outputs/apk/debug/` 下唯一 APK 并用 `apksigner` 验签。它**不上传 debug key 或 APK**，也不证明 release 的 v1/v2/v3 签名。发布版仍按 [从源码构建](Building) 的本地签名流程交付；GitHub Actions 实跑状态与本地构建证据必须分别记录。
 
-### 2. Lint 不阻断构建
+### 2. Lint 已是阻断门禁，但 0 error 不等于 0 warning
 
-`lint.xml` 配置了规则，但 `abortOnError` 未设为 true，且仓库存在 `lint-baseline.xml`（首次 `lintVitalRelease` 生成）。**Lint 报错不会让构建失败**——不要把"构建通过"当成"静态检查干净"。
+`build.gradle` 设置 `abortOnError true`、`checkReleaseBuilds true` 并把 `NewApi` 提升为 error；`android-ci.yml` 的 required lint job 不再 `continue-on-error`。既有 `lint-baseline.xml` 没有被用来掩盖本轮新增错误。API 23–25 回退仍保留，必要的 `SetJavaScriptEnabled` 豁免只位于实际配置本地 WebView 的方法上。即使 lint 为 0 error，也不能据此宣称无 warning 或真机兼容。
 
 ### 3. 验证器的断言强度不一
 
-这是本项目最需要注意的一点：**部分断言验证的是"文本形状"而非"性质"**。
+这是本项目最需要注意的一点：**部分历史断言验证的是“文本形状”而非“性质”**。例如 round-71/round-77 的历史许可计数作为历史记录保留；当前文件数则由 v11/v13 按真实 `src/main/java/com/Regalia/*.java` 文件集动态复算，`source-checks.py` 也独立比对顶部当前值，不再把当前值钉成 16。
 
-例如 v13 断言字符串 `"java/*.java (16 files"` 存在于 `src/main/README.license` 中。该字符串是 **v1.2.3 round-77 的历史条目**，断言通过说明它还在，但**它验证的是"这串字符还在"，不是"台账与当前树一致"**。这类断言在真实漂移存在时依然通过，在正常重构时反而误报。当前状态的一致性现在由 `wiki-ledger.py` 负责（见下）。
+同理，若断言 `js.count('_writeToDiskNow())_dirty=false;')==3`，它验证的是“出现 3 次这个精确字符串”，而不是“仅在持久化成功后清脏”。新门禁应优先验证性质与行为；`atomic-file-store-test.py` 的故障注入和 round-113 workflow 的真实脚本 fixture 是更符合这一目标的形态。
 
-同理，若断言 `js.count('_writeToDiskNow())_dirty=false;')==3`，它验证的是"出现 3 次这个精确字符串"，而不是"仅在持久化成功后清脏"。
+## 许可台账：历史条目不是当前值
 
-**实践建议**：写新门禁时，断言要指向**性质**（文件数、符号是否存在、行为是否正确），而不是文本片段的存在性。仓库里有现成的正面例子——`atomic-file-store-test.py` 用故障注入验证"重命名失败时旧字节保留且不留临时文件"，这才是正确的断言形态。
+`src/main/README.license` 是**只追加的历史台账**：round-71/round-77 条目中的 15/16 是当时的文件数，不是当前声明；v13 仅在对应的历史断言里保留这些字符串。顶部“当前值”指针及两套 source-gate 都按真实文件集复算，当前为 <!-- fact:java-files -->20<!-- /fact --> 个顶层 Java 文件。
 
-## 许可台账：历史条目不是漂移
+真正要保证的是**每个现存文件都有许可归属记录**。`wiki-ledger.py` 还检查台账顶部 bundle 指针（SHA-256 / 字节 / LF）与真实 `chess.html` 一致，以及 `docs/`、`docs/wiki/` 两份台账与实际文件一一对应。
 
-`src/main/README.license` 是**只追加的历史台账**：`java/*.java (16 files`（第 73 行）属于 v1.2.3 round-77 条目，`(15 files` 属于 round-71 条目。v13 的 `check("mixed license count updated", …)` 与 `check("Round-71 historical license counts retained", …)` **有意钉住**这两个历史字符串——它们记录的是当时的文件数，不是当前声明。台账顶部写明「本行是唯一的「当前值」指针」。
+## wiki 门禁（publisher 与 verifier 电池都会跑）
 
-所以不要拿历史计数去比今天的 20 个文件。真正要保证的是**每个现存文件都有许可归属记录**：20 个 `src/main/java/com/Regalia/*.java` 全部已在 `src/main/java/com/Regalia/README.license` 登记（另有 10 个已删除文件名留在历史条目里，属正常）。
-
-当前状态由 `wiki-ledger.py` 守住：台账顶部的 bundle 指针（SHA-256 / 字节 / LF）必须与真实 `chess.html` 一致，且 `docs/`、`docs/wiki/` 两份台账必须与实际文件一一对应。
-
-## wiki 门禁（在 `publish-wiki.yml` 里跑，不在电池里）
-
-三个门禁在**每次 push 到 `upload`** 时先跑，通过才发布 `docs/wiki/` 到 wiki 仓库：
+三个门禁在 `publish-wiki.yml` 的受路径过滤触发或手动运行时先执行，通过才发布；它们也接入 `unzip-folder-optimized.yml` 的 `verifier_gate`，用于在两个投递通道都落地后检查跨通道漂移：
 
 | 门禁 | 红的情况 |
 |---|---|
@@ -106,16 +100,23 @@
 复算：`python3 verifier/v13/wiki-facts.py && python3 verifier/v13/wiki-links.py && python3 verifier/v13/wiki-ledger.py`
 
 
-## 门禁电池（CI 中实际执行的 15 项）
+## 门禁电池（CI 中实际执行的 32 个顶层检查项）
 
-`unzip-folder-optimized.yml` 的 `verifier_gate` 作业在 `/tmp/gate`（候选树）上跑 **15 项**，顺序固定：
+`unzip-folder-optimized.yml` 的 `verifier_gate` 作业在 `/tmp/gate`（候选树）上跑 **32 项**，顺序固定。这里把 v13 source-gate 的 if/else 两种 manifest 调用方式计为同一项；`round112-run-all.py` 内部的 7 个子检查和 `round114-run-all.py` 内部的 11 个子检查不重复计入顶层数：
 
-| # | 项 | 断言 |
+| # | 项 | 断言 / 作用 |
 |---|---|---|
-| 1-2 | `verifier/v13/source-gate.py` · `verifier/v11/source-gate.py` | **38** / **27** 条语句级 `check(` |
-| 3-4 | `verifier/v13/integration-tests.py` · `verifier/v11/integration-tests.py` | 各 **19/19** |
-| 5-10 | eval-persistence · draw-claim-scope · archive-scan-lzma · rav-flatten-diff · rav-dedup · perft | 19 · 10 · 7 · 11 · 11 · 23 |
-| 11-15 | syntax-checks · source-checks · atomic-file-store-test · build-concurrency · **negative-tests** | round-108 的 F-03 把这 5 个「已落库但从未被任何 workflow 执行」的护栏接了进来 |
+| 1-4 | v13/v11 source-gate · v13/v11 integration-tests | **38** / **27** 条语句级 `check(`；两个 integration 各 **19/19** |
+| 5-10 | eval-persistence · draw-claim-scope · archive-scan-lzma · rav-flatten-diff · rav-dedup · perft | 既有 JS / 归档行为回归 |
+| 11-15 | syntax-checks · source-checks · atomic-file-store-test · build-concurrency · negative-tests | 语法、真实文件集、故障注入、确定性与安全负例 |
+| 16-21 | ep-repetition · multipv-display · pgn-clock-nag · deep-clone-warning · o07-recovery-prompt · o04-pgn-worker | round-112 的六个 JS 行为护栏 |
+| 22 | round113-eval-contract-test | 45 项 White-POV / mate / 黑先映射回归，并强制 committed HTML、完整内存 assembly、真实 build 输出三方逐字节一致 |
+| 23 | round113-workflow-contract-test | 实际 workflow 脚本 fixture、公开输出净化、fork 回退与全部 job timeout |
+| 24-26 | round112-run-all · round112-o03-batch-test · round112-o03-ab-diff-test | host-Java 套件、引擎选项批处理及独立固定基线 A/B |
+| 27 | round114-run-all | 11 个 Node/host-Java 子脚本、350 条断言；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地显式加入 |
+| 28 | round115-run-all | 5 个 host-Java 子脚本、103 条断言（P1-9 / P1-14 / P2-7 / P2-9 / P2-10 / P2-11 / P2-13 / P2-14 / P2-22 / P2-38 / P2-39 契约 + 固定基线 A/B 对照；V-06 负例在 round112-engine-error-test 内）；同样 fail closed |
+| 29 | round116-run-all | 3 个子脚本、28 条断言（P2-27/28/32/33/34/36 性能契约 + 验证器 live/manual/archived 清单）；同样 fail closed |
+| 30-32 | wiki-facts · wiki-links · wiki-ledger | 当前事实、链接与许可台账 |
 
 两个门禁的比较基线是**固定**的 `f78317919818a02c1fa169a99b85cad6ebf8a1fe`（v11 传 commit SHA、v13 传 `git archive` 干净目录，172 文件树 digest `be6778e4…`）—— **不是当前 HEAD**。该基线不是任何 ref 的祖先，需 `git fetch origin <sha>` 按 SHA 取。
 

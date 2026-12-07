@@ -1,8 +1,8 @@
 # 架构
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.4 (versionCode 10204) · 固定审查基线 `a04b7c0` + round-113 工作树
 > **事实来源**：`src/main/java/com/Regalia/StockfishNative.java`、`src/main/assets/chess.src/*.js`、`src/main/assets/chess.html`
-> **最后核对**：2026-12-05 · 核对方式：`wc -l src/main/java/com/Regalia/*.java`、`sha256sum src/main/assets/chess.html`
+> **最后核对**：2026-12-06 · 核对方式：`wiki-facts.py` 复算规模与 bundle 指纹
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
@@ -41,14 +41,14 @@ Regalia 是**四个执行域共享同一份状态**的架构：WebView(JS) ⇄ J
 
 | 层 | 规模 |
 |---|---|
-| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->17,898<!-- /fact --> 行** |
-| 其中 `StockfishNative.java` | **6,243 行** |
-| JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | 10 模块 + 模板 / **27,354 行** |
-| 生成物 `chess.html` | **<!-- fact:bundle-lines -->28,176<!-- /fact --> 行 / <!-- fact:bundle-bytes -->1,724,119<!-- /fact --> 字节** |
+| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->18,294<!-- /fact --> 行** |
+| 其中 `StockfishNative.java` | 引擎门面；逐文件行数易变，不在本页另钉一个未复算数字 |
+| JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | <!-- fact:js-module-count -->10<!-- /fact --> 模块 + 模板；模块清单以 `build-chess.py` 为准 |
+| 生成物 `chess.html` | **<!-- fact:bundle-lines -->28,594<!-- /fact --> 行 / <!-- fact:bundle-bytes -->1,743,856<!-- /fact --> 字节** |
 
 ## 桥接面是安全面
 
-全仓带 `@JavascriptInterface` 注解的方法声明当前共 **<!-- fact:bridge-methods -->105<!-- /fact --> 个**，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**（复算：`python3 verifier/v13/wiki-facts.py`）。它们全部对页面内任意 JS 可见。**注意口径**：直接 `grep -o` 注解名会得到 128，因为注释里也写了 23 处 `@JavascriptInterface` —— 那是文本出现次数，不是方法数。
+全仓带 `@JavascriptInterface` 注解的方法声明当前共 **<!-- fact:bridge-methods -->105<!-- /fact --> 个**，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**（复算：`python3 verifier/v13/wiki-facts.py`）。它们全部对页面内任意 JS 可见。**注意口径**：直接 `grep -o` 会把注释里的注解名也计入；文本出现次数不是方法声明数。
 
 **按 WebView 拆分**（来源：CodeRabbit PR #68 实测，与按注解声明逐个复算的结果吻合）：主对局页 `chess.html` 对应的 `StockfishNative` **<!-- fact:bridge-methods-stockfish -->92<!-- /fact -->** 个 + 统计页 `stats.html` 对应的 `StatsActivity` **<!-- fact:bridge-methods-stats -->13<!-- /fact -->** 个 = **<!-- fact:bridge-methods -->105<!-- /fact -->** 个声明（复算：`python3 verifier/v13/wiki-facts.py`）。
 
@@ -78,7 +78,7 @@ game-logic → chess960 → pgn-standard → state-store → ai-bridge
 python3 build-chess.py     # 两次运行必须逐字节一致
 ```
 
-当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → `<!-- fact:bundle-sha256 -->220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c<!-- /fact -->`。
+当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → `<!-- fact:bundle-sha256 -->19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d<!-- /fact -->`。
 
 > 历史文档里写过多个互相矛盾的"当前" bundle 指纹。round-110 已把 `BUILDING.md` 的措辞改为「round-N bundle」并注明**不代表下一轮已验证**。唯一可信的仍是 `verifier/v13/source_archive.py` 里钉住的值，因为它由构建流程校验。**永远以复算结果为准**。
 

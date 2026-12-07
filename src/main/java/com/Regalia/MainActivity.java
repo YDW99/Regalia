@@ -328,7 +328,6 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -355,6 +354,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    // JavaScript is required by the packaged chess application. Keep this
+    //   exemption on the actual configuration method (not the onCreate wrapper):
+    //   ChessWebViewClient restricts navigation to the bundled chess.html asset,
+    //   external links use the system browser, file/content/universal-file
+    //   access is disabled below, and native exposure requires explicit
+    //   @JavascriptInterface annotations. Remote or arbitrary local content
+    //   must not inherit this exemption.
+    @SuppressLint("SetJavaScriptEnabled")
     private void onCreateInternal() {
         // v18.4.6 CRITICAL FIX: Removed FLAG_FULLSCREEN — it is DEPRECATED since API 30
         // and CONFLICTS with Android 15+ Edge-to-Edge enforcement (targetSdk=35).
@@ -701,6 +708,18 @@ public class MainActivity extends Activity {
                         return;
                     }
                 }
+                if (stockfishEngine != null && stockfishEngine.isEngineReady()) {
+                    initRetryCount = 0;
+                    return;
+                }
+                // R-09: an active Java initialization is not a failed attempt.
+                // Keep the original retry budget and wait for its own terminal
+                // callback instead of starting duplicate engines every 5 seconds.
+                if (stockfishEngine != null && stockfishEngine.isEngineInitInProgress()) {
+                    Log.i(TAG, "Engine initialization still in flight — retry budget unchanged");
+                    scheduleInitRetry();
+                    return;
+                }
                 if (stockfishEngine != null && !stockfishEngine.isEngineReady() && initRetryCount < INIT_MAX_RETRIES) {
                     initRetryCount++;
                     Log.i(TAG, "Delayed engine init retry " + initRetryCount + "/" + INIT_MAX_RETRIES);
@@ -741,10 +760,15 @@ public class MainActivity extends Activity {
         if (engineInitialized) {
             if (stockfishEngine != null && stockfishEngine.isEngineReady()) {
                 Log.i(TAG, "Engine already ready, skipping init");
+                initRetryCount = 0;
                 return;
             }
-            // Engine was marked initialized but not ready — reset flag to allow retry
-            Log.w(TAG, "Engine init flag set but engine not ready, allowing retry");
+            if (stockfishEngine != null && stockfishEngine.isEngineInitInProgress()) {
+                Log.i(TAG, "Engine initialization already in flight, skipping duplicate request");
+                return;
+            }
+            // A previous attempt has terminated without readiness. A new manual
+            // or watchdog attempt is allowed, but its backoff budget is preserved.
             engineInitialized = false;
         }
         if (stockfishEngine == null) {
@@ -752,13 +776,13 @@ public class MainActivity extends Activity {
             return;
         }
         engineInitialized = true;
-        initRetryCount = 0; // Reset retry count on successful init attempt
         Log.i(TAG, "Initializing engine");
         initStockfishEngine();
     }
 
     void initStockfishEngine() {
-        if (stockfishEngine != null && !stockfishEngine.isEngineReady()) {
+        if (stockfishEngine != null && !stockfishEngine.isEngineReady()
+                && !stockfishEngine.isEngineInitInProgress()) {
             try {
                 stockfishEngine.initEngine();
             } catch (Exception e) {
@@ -824,6 +848,11 @@ public class MainActivity extends Activity {
                 // v1.2.4 round-85: shared off-main-thread shutdown helper
                 //   (SonarCloud S3776 dedup) — EngineService.stop is
                 //   ownership-guarded, see the note in onDestroy.
+                // v1.2.4 round-115 (P1-14): commit whatever is still queued BEFORE the
+                //   reference is dropped below — the fallback screen is terminal, so a
+                //   later onPause/onStop/onDestroy flush would have nothing to flush with.
+                try { stockfishEngine.persistentFlush(); }
+                catch (Exception e) { Log.w(TAG, "fallback persistentFlush failed", e); }
                 shutdownEngineOffMainThread(stockfishEngine, "regalia-fallback-engine-stop");
                 // v1.2.4 round-87 (T-14, IN-12): the fallback screen is
                 //   TERMINAL -- the WebView is destroyed and the content view
@@ -1355,9 +1384,16 @@ public class MainActivity extends Activity {
      *   one guarded implementation.
      */
     private void flushSharedPreferencesQueue(String reason) {
-        if (stockfishEngine != null) {
+        // v1.2.4 round-115 (P1-14): fall back to the instance StockfishNative keeps for
+        //   flushing. After the fallback UI or a failed re-creation set
+        //   stockfishEngine = null, this used to become a silent no-op and pending
+        //   SharedPreferences writes (the recovery JSON among them) were lost when
+        //   the process died.
+        StockfishNative flushEngine = stockfishEngine != null
+                ? stockfishEngine : StockfishNative.flushInstance();
+        if (flushEngine != null) {
             try {
-                stockfishEngine.persistentFlush();
+                flushEngine.persistentFlush();
             } catch (Exception e) {
                 Log.w(TAG, "persistentFlush failed (" + reason + ")", e); // mobsf-ignore: android_logging
             }
@@ -1468,6 +1504,12 @@ public class MainActivity extends Activity {
      *   always on the main thread.
      */
     void onEvalDeepBatchEnded() {
+        // v1.2.4 round-115 (P2-7): a batch that ends after teardown began must not
+        //   touch the WebView — the deferred pause is moot by then.
+        if (_destroyed) {
+            _webViewPausedForBatch = false;
+            return;
+        }
         boolean wasDeferred = _webViewPausedForBatch;
         _webViewPausedForBatch = false;
         if (wasDeferred && !_activityResumed && webView != null) {
@@ -1552,6 +1594,15 @@ public class MainActivity extends Activity {
         //   teardown and the off-main-thread engine shutdown live in their own
         //   helpers now — behavior identical.
         scheduleChainedWebViewTeardown();
+        // v1.2.4 round-115 (P2-7): symmetric end for an in-flight analyze-all batch.
+        //   Neither the JS cleanup nor the asynchronous shutdown below clears the Java
+        //   batch flags, so an Activity destroyed mid-batch left _evalDeepBatchActive /
+        //   _evalOptionsApplied set on the engine instance. resetEvalBatchForTeardown()
+        //   is engine-I/O free and idempotent, so it is safe on the main thread here.
+        if (stockfishEngine != null) {
+            try { stockfishEngine.resetEvalBatchForTeardown(); }
+            catch (Throwable t) { Log.w(TAG, "resetEvalBatchForTeardown failed", t); }
+        }
         if (stockfishEngine != null) {
             // v1.2.4 round-84 (R77 ROB-04) + round-85 (PR #64 review): off-main-
             //   thread engine shutdown; EngineService.stop() is ownership-

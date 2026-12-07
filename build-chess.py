@@ -158,7 +158,12 @@ def main():
             sys.exit(1)
         # Strip export statements (not needed in bundled file)
         content = re.sub(r'^export\s*\{[^}]*\}\s*;?\s*$', '', content, flags=re.MULTILINE)
-        content = re.sub(r'^export\s+default\s+.*$', '', content, flags=re.MULTILINE)
+        # Default exports are not part of this classic-script bundle format.
+        # Reject them instead of deleting only the first physical line: a
+        # multiline default export would otherwise leave executable fragments.
+        if re.search(r'^\s*export\s+default\b', content, flags=re.MULTILINE):
+            print(f"ERROR: unsupported 'export default' in module {mod}; use a named export or classic-script declaration", file=sys.stderr)
+            sys.exit(3)
         # v1.2.3 round-41: fail the build if any `export ` survived stripping
         #   (e.g. a new export form the regexes above don't cover). A leftover
         #   export in the bundled inline <script> is a runtime SyntaxError.

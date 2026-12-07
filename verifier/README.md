@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-112，2026-12-05）**：`chess.html` SHA-256 `220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c`
-> / 1724119 B / 28176 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-114，2026-12-06）**：`chess.html` SHA-256 `12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a`
+> / 1739845 B / 28518 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -221,3 +221,142 @@ only records the round-97 state; it does NOT rewrite any historical result.
 - round-108 (2026-12-04): chess.html rebuilt after the round-108a+b+c batch (58 findings triaged into a=31/b=11/c=16, minus 4 baseline-blocked). **a 批 27 项（零 bundle 风险）** — stats.html: B-06 黑先且无 `[FEN]` 头的 PGN 首着被 `applySANMove` 拒绝（掉招）而 `moverIsWhite()` 又反转奇偶，步数少 1 且黑白整体颠倒 → 按 `isBlackToMoveStart` 设置初始行棋方；B-07 导入未失效 `visualAnnotations`/`gameVariant`，统计页沿用上一局数据；B-08+C-10 用时改按 `move.tokenIdx` 对位（该字段已是正确 SAN 记号序 —— 实测黑先掉招样本 `tokenIdx=[1,2,3,4]` vs `usedTimes` len=5 精确跳过被吞记号，把「只对齐长度」升级为「对齐语义」）；P-04 `extractMoveTimes` 加缓存（实测 3.1 MB PGN 单次 465 ms，每次导航点击都重扫）；R-10 `handleStatsBackPress()` 异常路径不再吞异常（否则 Java 仍无条件回执 → 250ms 兜底被撤 → 用户被困在统计页）；R-11 记录被拒 SAN 记号并在统计页显式提示；C-11 `_ackStatsBack()` 改显式 no-op；7.7 导入回退对话框身份从 `aria-label` 文案匹配改 `data-dlg`。Java: B-02 探测发布纳入 `_engineOptionSendLock`（round-105 T-03 声明「every Threads/Hash SEND is serialised here」但探测路径只持 `_autoConfigLock`，开着 autoConfig 改一次线程数就可能让探测值覆盖显式值）；R-02 `EngineService.start()` 成功路径清 `startPending`/`startDeferredNotified`（`retryStartIfPending()` 三条出口与 `stop()` 都清，唯独 `start()` 不清）；R-12 `AtomicFileStore` 的 `createTempFile` prefix 改固定串（`java.io.File.createTempFile` 要求 prefix ≥3 字符，1 字符文件名必然抛 `IllegalArgumentException` → 静默落到后备目录而 JS 仍收到 `true` 并播报错误路径）；C-05 删三处只写不读死代码（`engineOptionsJson` / `hasEverResponded()` / 双参 `notifyImportResult` —— 后者注释声称拥有 rejection 路径，实际走 `:325` 三参调用）；C-06 `onResponseReceived()` 每条引擎输出被调用两次；C-15 删 `HapticManager.mainHandler` 死字段与构造参数；C-16 删 `PermissionHelper.requestStoragePermission()`（round-87 T-29 已删申请路径，该方法是**会重现该死循环的活入口**）；P-05 PGN 控制字符过滤器收口到 `FileIoHelper.stripPgnControlChars()`（原先两处逐字相同的 `replaceAll`，每次调用都重新编译 Pattern 并为最多 10 MB 输入再分配一份）；`CloseResource` `ChessApp.java:130` 的 `PrintWriter` 改 `try-with-resources`（原手工 `close()` 在 `printStackTrace(w)` 抛异常时不执行 → 句柄泄漏，且该路径是非 main 线程异常、进程不退出，泄漏会累积；这是全仓 14 处资源创建点中唯一未用 try-with-resources 的一处）。cpp: C-12 删未使用的 `LOGI`/`LOGW` 与 `<unistd.h>`（`LOGE` 保留 —— round-91 P1-6 之后唯一的 errno 诊断出口）。通道 A: F-03 接线 5 个已落库但从未被任何 workflow 执行的护栏脚本（把 v13 验收标准 A04/A07 从人工验收变成 CI 验收）；B-05 删 `browser-download.py` 的 round-85 已退役字节级 APK pin（同目录两个工具对「什么算合法 APK」给出互斥答案，且该 pin 对当前发布流程产出的任何 APK 都必然失败 —— 永远失败的校验器比没有更糟）；R-08 `android-ci.yml` 的 Javadoc 嵌套检查改递归（`os.listdir` 非递归，新增子包会静默少扫）；R-09 按用户指示（**目前没有第二维护者**）不新增 `.github/CODEOWNERS`（加了等于零作用），改为在 `verifier/README.md` 记录信任锚缺口；C-07 `config/pmd-ruleset.xml` 头部过期 ACTIVATION 指引改 STATUS + RANGE REGISTRATION；C-08 `acceptance.md` A09 版本条款 `10203`/`1.2.3` → `10204`/`1.2.4`；C-09 允许集清理（两处已不存在的 `sonarcloud.yml` 条目、v11 `allowed_exact` 的 2 个重复项、4 个被 `verifier/runs/` 包含的冗余前缀）；P-03 候选树初始化用 `tar --exclude=.git` 替代「复制全量 git 对象再删除」。**b 批 11 项（触碰已闭环并发修复）** — R-01 `_evalOptionLock` 把 I/O 移出锁，`engineStop()` 最坏等待从 ~7s 降到一次 flag 写；**必须引入 `_evalOptionsApplied`** —— 仅把 `applyEvalModeOptions()` 移出锁会**重现 round-105 T-02 回归**（窗口内 `engineEvalDeep()` 跳过自己的 apply，该步 `go depth 22` 跑在 gameplay 选项上，后续补上选项救不回已跑完的搜索），交错模拟器实测方案 A 失真 2 步 / 方案 B 失真 0 步；B-03 7 个 UCI 选项各自「锁内读+发」（**修正报告的「只锁读不锁发」方案** —— 读与发之间仍有窗口，竞态未消除），单次持有 ≤3s 而非 7×3s=21s，锁外发送点 0；B-09+C-13 SAF 挂起导出记账归属统一（新增不发回执的 `releasePendingExport(int)` 修 `data == null` 泄漏）+ 删 legacy 单槽三字段与 7 处成对维护；B-10 `flushAllState` 保留「JS 先」契约（回执 + 300ms `postDelayed` 兜底 + `AtomicBoolean` 去重，消除每次 pause/stop 在 UI 线程做两次同步全量 `SharedPreferences.commit()`）；R-13 消除 `isDestroyed` 字段遮蔽（`_destroyed` + `isActivityDestroyed()` 取字段 ∪ 框架方法，跨类调用方原先拿到的是较弱的那套）；R-14 `writeTextFile` 后备成功改返 `false`（真正误报的是第二次 JS 调用传 Downloads 路径 —— 第一次传的就是私有目录，主路径与后备路径相同）；F-04 导入 autoConfig 语义改 deferred（**保持导出→导入往返不变量**，拒绝导入方案会让 App 无法再导入自己导出的文件）；F-05 MediaStore 分支拆 `SecurityException` 预期路径并说明「无 READ_EXTERNAL_STORAGE 授权 by design」；P-02 `onMultiPVProgress` 8 槽按 index 分槽节流（单槽会让 index 3 覆盖 index 1；**不改 JS 契约**，接受收益有限 500/s vs 400/s）；7.5 `buildContentIntent` 静态化 + `isEnglishModeFor` 收口。**c 批 16 项（chess.src）** — B-01 `executeMove()` 终局守卫 + 终局清 `pendingPromotion` + `.prom-dov` z-index 110→320（含 R-03）；终局不改变 `currentTurn` 也不禁止合法着法，所以 round-84 的两道校验拦不住；三条可达路径：和棋申报并存 / 读秒超时 / **迟到 bestmove 回调在 `executeMove` 内部自行生成升变弹窗**（无需玩家任何操作）。R-04 `updateAfterMove()` fallback 补 castle-rook（注释声称四条渲染路径一致，实际只有三条）。R-05 `_tbRetryCount` 与 ECO 索引族跨模块 setter（setter 必须放在 `tablebase.js:2573` 之后，不得插入既有连续声明之间）。C-01 删 `undoMove()` 43 行死代码副本；C-02 `capturedPiecesHtml` 死形参；C-03 5 处 `T()||'...'` 死回退（`T()` 缺 key 时返回 key 本身非空）；C-04 重复空值判断。7.1 `onBestMove()` 复用 `_bmCoords`。7.2 `legalMoves()`/`allLegalMoves()` 拆分（14 调用点 + `verifier/v13/perft-test.js` 3 处 —— `throw` 立即暴露了漏改的 verifier 调用点；perft 23/23 验证棋规未变）。7.3 `_ctrlInfoCardHTML()` 抽取（**收口已发生的分叉**：整页路径缺 v1.1.0 Phase 53 王过滤而悬停路径有，症状只在轻量路径出现所以一直没被发现）。7.4 `javascript:S4624` 七处嵌套模板字面量摊平（内层提为独立 const，外层只留 `${var}` 引用，输出字节不变）。P-01 MultiPV 显示路径改用 `_convertPVtoSANCached`。F-01 PGN 导出补 `[ECO]`/`[Opening]`（复用 ui.js 的 `_ecoEnabled` + 非 Chess960 门控 —— `queryECO` 无可达性校验，缺门控会给 FEN 导入局贴标准开局名）。F-02 计时对局 `[%clk]` 历史（`recordMoveEnd` 快照 `clockSec`，此前只有最后一手带 `[%clk]`）。C-14 删 `onExportCancelled` 假回执（该回调在整个 bundle 中不存在，唯一另一处命中是**声称它存在的注释**）。New 27292 LF / 1682884 B / SHA-256 `bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518`. v11/v13 BUNDLE_SHA256 advanced in the SAME atomic batch; previous round-106 pin `511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4` / 1671018 B / 27131 LF retained above as history. **4 项因 `f783179` 固定基线不可达而未落地，单独排期**：B-04（fallback 归一化器对诊断 `def` 相对顺序失明 —— 门禁唯一剩下的 fail-open）、7.6（v11/v13 共享门禁机制抽取，报告要求必须与 B-04 同轮）、R-06（v11 对纯模式变更失明）、R-07（v11 禁止材料检查仍是 FIX-34 之前旧版）。License classification UNCHANGED. No engine binary, signing material, gradlew mode, abortOnError, version.properties or APK re-signing change.
 
 - round-109 (2026-12-04): chess.html rebuilt after the round-109 batch. 门禁 4 项全部落地并经四路验证（v11 27/27 · v13 38/38 · 两个 integration-tests 19/19）：B-04 fallback 归一化器补 `def` 顺序校验（v11+v13 同一份补丁，堵住唯一剩下的 fail-open）· R-06 v11 把模式-only 变更折进既有 out-of-scope 断言 · R-07a v11 禁止材料判定对齐 v13 FIX-34 · 7.6 把两份门禁 85% 重复的机制抽到 `verifier/v11/_gate_common.py`（v11 1057→715 行、v13 1228→850 行）。CodeRabbit PR #68 复审 6 条逐条核实（1 条字面要求已满足、5 条真缺陷，其中 2 条是 round-108 自己引入的回归）：CR-2 恢复 `_updateCtrlInfoPanel` 的同步隐藏（round-108 注释里的「unreachable」是错的 —— `render()` 会延后）· CR-3 导出 `[ECO]`/`[Opening]` 改用 `queryECOCompleted()`（只认已完整走出的线路，1.e4 不再得到 C97）· CR-4 延迟 FGS 重试对任何 Throwable 都保留义务 · CR-5 MultiPV 槽位 `getAndSet` 原子取出 · CR-6 go 提交与 stop 请求同一决策（最小缓解）· CR-1 相邻缺陷（BUILDING.md 补记 round-108 APK）。`check(` 计数 27/38 未变。新 bundle SHA-256 dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645 / 1684305 B / 27321 LF。
+
+v1.2.4 round-113 (2026-12-06): unified review/statistics evaluation attribution.
+  - ai-bridge.js and ui.js (GPL v3): one cache-entry-driven view model now
+    supplies the same-step White-POV score and ordinary delta; player-POV
+    emoji/text remain separate, mate labels use #+ / #-, and invalid or mate
+    samples never become fabricated ordinary cp deltas.
+  - stats.html (GPL v3): tokenIdx explicitly aligns each real move with its
+    before/after evalData entries, including a Black-to-move null placeholder;
+    CPL, turning points, selection truncation and charts preserve that mapping.
+  - verifier/v13/round113-eval-contract-test.js (AGPL v3): 33 production-bundle
+    and real-stats-script contract regressions. Its Copyright (C) 2026 Regalia,
+    AI-GEN and AGPL v3 header follows the existing verifier style.
+  - chess.html rebuilt deterministically twice from chess.src/: 28199 LF /
+    1724801 B / SHA-256 2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf.
+    v11/v13 BUNDLE_SHA256 advanced in the SAME atomic batch; previous round-112
+    pin 220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c / 1724119 B / 28176 LF remains in history.
+  - verifier/v13/round113-workflow-contract-test.js (AGPL v3): 12 real-workflow
+    and documentation contracts, including all 22 job timeouts, safe manual issue
+    numbers, bounded/sanitized AI comments, fork 403 fallback, and the actual
+    29-item verifier battery. The same file's Copyright / AI-GEN / AGPL header
+    follows the existing verifier style.
+  - Version stays 1.2.4 / 10204. No engine binary, signing material, permission,
+    dependency or version change. This checkpoint DOES change build/CI workflows
+    and verifier code; GitHub Actions runs remain separate from local fixture
+    evidence. R-24 checkmate display/check counting is still pending here.
+
+v1.2.4 round-113 review-remediation source checkpoint (2026-12-06):
+  - chess.src/ui-interactions.js, tablebase.js and ui.js (GPL v3): dialog
+    ownership/lifecycle guards, terminal-move and Back ordering fixes, bounded
+    PGN-worker cancellation, SP-ID incremental input and recovery schema v2.
+  - ai-bridge.js, stats.html and generated chess.html retain the round-113
+    White-POV / tokenIdx evaluation contract. Java, workflow and verifier
+    changes retain their existing license classification; the two new v13
+    contract tests carry the established Copyright / AI-GEN / AGPL v3 header.
+  - Rebuilt chess.html: 28332 LF / 1731667 B / SHA-256 3d0ccead334c896a2495bf39a6cd8d4baa01a6d6ae3cad7df06615ef72e7a05a.
+    v11/v13 BUNDLE_SHA256 name this current source checkpoint in the same
+    batch. The preceding eval-only round-113 pin 2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf /
+    1724801 B / 28199 LF remains above as history and is the bundle recorded
+    for previously signed APK 801222bee1014e04eab549124db26408ba5761eadaa389a82deec68920f651cf; that APK is not a build of this checkpoint.
+  - Version stays 1.2.4 / 10204. License classification is UNCHANGED. No
+    keystore, password, APK or native library is added. This checkpoint does
+    not assert that every R/B/V/D review finding is closed.
+
+
+## v13 round-114 (2026-12-06)
+
+Round-114 adds a fail-closed aggregate runner and twelve focused production-source
+or host-Java contracts. All new scripts carry the established Copyright /
+AI-GEN / license header and are listed with their AGPL v3 or GPL v3 classification
+in `README.license`.
+
+- `round114-run-all.py`: requires every child to exist, exit zero and emit at
+  least one `PASS ` line; missing, zero-assertion, exit-78 skip, non-zero and
+  180-second-timeout children fail closed. Default: 11 scripts / 350 assertions.
+  Explicit `--include-chromium`: 12 scripts / 367 assertions.
+- `round114-back-runtime-contract-test.js` (23): visible-layer BACK ordering,
+  negative multi-choice behavior, generation acknowledgement and stale-ack
+  fallback handling.
+- `round114-eco-cache-contract-test.js` (18): IndexedDB transaction `oncomplete`
+  is the only cache-commit point; errors/abort cannot publish partial data.
+- `round114-game-runtime-contract-test.js` (26): terminal move rejection,
+  promotion/draw stacking, setup clock/repetition state and stale PGN ownership.
+- `round114-heatmap-contract-test.js` (15): generation/key identity, failure
+  feedback and invalidation of in-flight statistics heatmap requests.
+- `round114-init-recovery-test.py` (30): production Java methods with host test
+  doubles for init, recovery, notification and single-owner readyok behavior.
+- `round114-modal-contract-test.js` (49): modal focus ownership, themed dialogs,
+  R-07 instance ownership and foreign-successor protection.
+- `round114-notification-contract-test.js` (17): throttle/coalescing and retry
+  only after a bridge failure, without false delivery commits or unbounded loops.
+- `round114-pgn-worker-lifecycle-test.js` (56): cancel/timeout/error/re-import,
+  listener/Worker/Blob cleanup and Promise exactly-once settlement.
+- `round114-recovery-v2-contract-test.js` (43): schema v2 plus legacy fallback,
+  history/redo, clocks, setup/variant state, repetition and castling markers.
+- `round114-stats-tactics-contract-test.js` (10): statistics tactics/evaluation
+  contracts against the real inline script.
+- `round114-ui-feedback-contract-test.js` (63): bilingual picker, export, copy
+  and engine receipts without native exception/URI/token disclosure.
+
+
+## v13 round-116 (2026-12-07)
+
+Round-116 closes performance candidates and adds verifier governance. The
+bundle advanced to `19cbbce2…` (1,743,856 B / 28,594 LF) and both
+`BUNDLE_SHA256` pins moved in the same batch.
+
+- `round116-run-all.py`: same fail-closed contract as the Round-114/115
+  runners. Currently 3 scripts / 28 assertions.
+- `round116-perf-contract-test.js` (14): P2-27 dirty-checked DOM writes, P2-28
+  memoised analyzed count, P2-33 trim-at-load, P2-34 refcounted audio-node
+  release and P2-36 PV→SAN cache reuse — each with a measured counter.
+- `round116-java-stream-test.py` (9): P2-32 chunked UTF-8 write round-trips
+  byte-identically, never splits a surrogate pair, refuses an over-cap payload
+  with the target untouched and no temp residue, and the two-argument overload
+  still works.
+- `round116-verifier-manifest-test.py` (5): every workflow-invoked verifier
+  script must be `live` in `verifier/LIVE-MANIFEST.md`, every live/manual
+  entry must exist, and v4-v8 must stay `archived`.
+
+## v13 round-115 (2026-12-07)
+
+Round-115 closes Java conditional risks without touching `chess.src/`, so the
+bundle and both `BUNDLE_SHA256` pins stay at `12374ec0…`. The new scripts carry
+the established Copyright / AI-GEN / AGPL v3 header and are listed in
+`README.license`.
+
+- `round115-run-all.py`: same fail-closed contract as the Round-114 runner
+  (missing, zero-assertion, exit-78 skip, non-zero and 180-second-timeout
+  children all fail). Currently 5 scripts / 103 assertions.
+- `round115-batch-lifecycle-test.py` (16): P1-9 rejected-begin/end ownership,
+  P2-11 option-publish epoch and P2-7 symmetric teardown, with a fixed-baseline
+  A/B control for each.
+- `round115-engine-teardown-test.py` (14): P2-14 MultiPV release on stopPonder
+  and on the three discard paths, P2-10 shutdown ordering and P2-9 restart-lock
+  failure paths (outer task, retry submission).
+- `round115-persistence-test.py` (15): P1-14 flush-only engine reference,
+  P2-38 rename directory fsync and P2-39 crash-residue sweep budget.
+- `round115-fileio-null-test.py` (17): `FileIoHelper.writeTextFile()` must never
+  throw for a null/empty/blank path or an unusable `getFilesDir()`; content is
+  preserved on the clipboard and the boolean contract is honored. A fixed
+  baseline revision (`REGALIA_R115_BASELINE`, default the fixed pre-round-112
+  object `5d2fdce4…` that the gate job already fetches) must still
+  throw `NullPointerException` for a null path, otherwise the test fails; when
+  the baseline cannot be read the test exits 78 so a runner fails closed.
+- `round115-failed-engine-reset-test.py` (35): `StockfishNative.cleanupFailedEngine()`
+  must leave no stale per-runtime state (ponder, go-issued, eval-batch,
+  options-applied, discard flag, MultiPV rows, stop latch) and must return the
+  state machine to `STATE_NONE`; the same fixed-baseline A/B control proves the
+  baseline still leaks that state.
+- V-06 lives in `round112-engine-error-test.py`, which `round112-run-all.py`
+  already runs: an engine-error mapping entry whose `zh` and `en` texts are
+  identical is now rejected (one positive and five negative fixtures, plus the
+  generic `engine_error` fallback entry).
+- `round114-chromium-spid-test.py` (17, optional): consecutive Chess960 SP-ID
+  input in real Chromium; fixed old source was RED at 2/17, current source 17/17.
+
+The unzip workflow invokes the default runner as top-level guard 30. CI does not
+silently claim the optional browser check. Local Node/Chromium/host-Java results
+remain distinct from Android WebView, emulator, device and GitHub Actions runs.

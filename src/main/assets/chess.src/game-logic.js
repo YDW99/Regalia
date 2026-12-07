@@ -50,10 +50,13 @@ let boardFlipped=false;
 //   round-93 note below. All chess.src modules share ONE <script>; route this
 //   cross-module write through a setter so per-file analysis sees only a call.
 function _flipBoardFlipped(){boardFlipped=!boardFlipped;}
-// v1.2.4 round-86 (P0-39): the position whose draw claim the player declined
-//   (empty = none). Keyed by position hash so that a LATER, different position
-//   can legitimately raise the prompt again.
+// R-25: declined claims are keyed by position AND claim reason. A decline of
+// the 50-move claim must not suppress a distinct threefold-repetition claim.
 let _drawClaimDeclinedHash='';
+function _isDrawClaimDeclined(hash,reason){
+  const key=String(hash)+'|'+reason;
+  return _drawClaimDeclinedHash.split(';').includes(key);
+}
 // v1.2.4 round-93 (Sonar PR#68 failure #9, Reliability BLOCKER):
 //   build-chess.py concatenates every chess.src module into ONE <script>,
 //   but Sonar analyses each file in isolation. A bare write in ui.js to a
@@ -61,7 +64,13 @@ let _drawClaimDeclinedHash='';
 //   New Code Reliability Rating down to C (Quality Gate failed). Route ALL
 //   writes through this setter -- the single lexical binding is unchanged,
 //   and per-file analysis now sees only a function call.
-function _setDrawClaimDeclinedHash(v){_drawClaimDeclinedHash=String(v);}
+function _setDrawClaimDeclinedHash(v){
+  const key=String(v);
+  if(!key){_drawClaimDeclinedHash='';return;}
+  if(!_isDrawClaimDeclined(key.split('|')[0],key.split('|').slice(1).join('|'))){
+    _drawClaimDeclinedHash=_drawClaimDeclinedHash?_drawClaimDeclinedHash+';'+key:key;
+  }
+}
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -300,6 +309,14 @@ const _i18n={
 'built_in_only':{zh:'v1.0.3: 仅支持内置引擎',en:'v1.0.3: Built-in engine only'},
 'engine_error_restart':{zh:'引擎错误，正在重启',en:'Engine error, restarting'},
 'engine_error':{zh:'引擎错误',en:'Engine error'},
+'engine_start_failed':{zh:'引擎启动失败，请重新安装应用',en:'Engine start failed; please reinstall the app'},
+'engine_restart_failed':{zh:'引擎重启失败，请稍后重试',en:'Engine restart failed; please try again later'},
+'engine_busy':{zh:'引擎正忙，请稍后重试',en:'Engine is busy; please try again later'},
+'shutdown_in_progress':{zh:'引擎正在关闭，请稍后重试',en:'Engine is shutting down; please try again later'},
+'engine_file_missing':{zh:'未找到引擎文件，将以离线模式运行',en:'Engine file not found; running in offline mode'},
+'engine_init_timeout':{zh:'引擎初始化超时，请重试',en:'Engine initialization timed out; please retry'},
+'engine_init_interrupted':{zh:'引擎初始化被中断，请重试',en:'Engine initialization was interrupted; please retry'},
+'engine_recovery_failed':{zh:'引擎自动恢复失败，请手动重启',en:'Automatic engine recovery failed; please restart it manually'},
 'view_white':{zh:'视角: 白方(下方)',en:'View: White (bottom)'},
 'view_black':{zh:'视角: 黑方(下方)',en:'View: Black (bottom)'},
 'new_game_free':{zh:'新游戏: 自由开局',en:'New game: Free Play'},
@@ -689,6 +706,7 @@ const _i18n={
 // v1.2.4 round-112 (L-01): the two SAF picker strings used to be hardcoded English.
 'activity_unavailable':{zh:'当前界面不可用',en:'Activity unavailable'},
 'file_picker_unavailable':{zh:'文件选择器不可用',en:'File picker unavailable'},
+'file_picker_no_data':{zh:'文件选择器未返回有效数据，请重试',en:'The file picker returned no valid data; please retry'},
 // v1.2.4 round-112 (O-07): the explicit crash-recovery prompt. ui.js registers
 //   these idempotently at load time, so with the entries present that
 //   registration becomes a no-op.
@@ -2996,8 +3014,8 @@ if(repCount>=5)return'draw_5fold';
 //   raises the claim prompt instead of terminating the game.
 //   _drawClaimDeclinedHash records the position the player already declined, so
 //   the prompt is not raised again for the same position.
-if(s.halfMoveClock>=100&&_drawClaimDeclinedHash!==String(s.hash))return'claim_50move';
-if(repCount>=3&&_drawClaimDeclinedHash!==String(s.hash))return'claim_repetition';
+if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(s.hash,'claim_50move'))return'claim_50move';
+if(repCount>=3&&!_isDrawClaimDeclined(s.hash,'claim_repetition'))return'claim_repetition';
 // Position has legal moves and no draw condition: check or ongoing
 const k=s.currentTurn==='white'?s.wk:s.bk;return inCheck(s.board,s.currentTurn,k)?'check':'ongoing'}
 

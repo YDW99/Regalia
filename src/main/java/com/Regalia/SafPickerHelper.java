@@ -720,9 +720,10 @@ public class SafPickerHelper {
 
     // v1.2.1: takePersistableReadPermission 已删除 —— 一次性读取不需要持久授权。
 
-    /** v1.2.4 round-94: bilingual failure toasts for the worker threads. */
-    private static boolean isEnglishMode() {
-        return !java.util.Locale.getDefault().getLanguage().startsWith("zh");
+    /** R-21: use the in-app language choice, not the device locale. */
+    private boolean isEnglishMode() {
+        return StockfishNative.isEnglishModeFor(
+                context.getSharedPreferences("RegaliaEngine", Context.MODE_PRIVATE));
     }
 
     /** 从 URI 读取文本内容（设置文件） */

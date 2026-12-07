@@ -2460,27 +2460,32 @@ function _pgnWorkerSource(){
   ].join('\n');
 }
 
-// v1.2.4 round-112 (O-04): the (lazily created, reused) PGN worker.
+// v1.2.4 round-113 (R-30): one request owns the worker, its listeners, timer
+// and Blob URL. A request is never left pending after cancellation.
+let _pgnWorkerRequest=null;
 function _getPgnWorker(){
   if(!_pgnWorkerSupported)return null;
   if(_pgnWorker)return _pgnWorker;
+  let _url=null;
   try{
     const _blob=new Blob([_pgnWorkerSource()],{type:'application/javascript'});
-    const _url=URL.createObjectURL(_blob);
+    _url=URL.createObjectURL(_blob);
     const _w=new Worker(_url);
     _pgnWorker=_w;
     _pgnWorkerUrl=_url;
     return _w;
   }catch(e){
-    // A failed worker is not fatal: the import falls back to the synchronous
-    // parser (same behaviour as before O-04, only slower).
+    // Worker construction can fail AFTER createObjectURL succeeded. Revoke the
+    // local URL here; assigning only the success path used to leak that Blob.
+    if(_url){try{URL.revokeObjectURL(_url);}catch(_e){} _url=null;}
+    _pgnWorker=null;_pgnWorkerUrl=null;
     console.warn('[Tablebase] PGN worker unavailable — falling back to the synchronous parser:',e?.message?e.message:e);
     _pgnWorkerSupported=false;
     return null;
   }
 }
 
-// v1.2.4 round-112 (O-04): stop the worker and release its blob URL.
+// Stop the worker and release its blob URL. Safe to call more than once.
 function _pgnTerminateWorker(){
   const _w=_pgnWorker;
   _pgnWorker=null;
@@ -2491,52 +2496,61 @@ function _pgnTerminateWorker(){
   }
 }
 
-// v1.2.4 round-112 (O-04): run the text stage in the worker.
-//   Resolves with {ok:true,result,len,head} on success, or null when the
-//   worker is unavailable / failed / timed out — the caller then uses the
-//   synchronous parser, so a worker problem can never break an import.
+function _pgnFinishWorkerRequest(req,value){
+  if(!req||req.done)return;
+  req.done=true;
+  if(req.timer!==null){try{clearTimeout(req.timer);}catch(e){} req.timer=null;}
+  if(req.onMessage){try{req.worker.removeEventListener('message',req.onMessage);}catch(e){} req.onMessage=null;}
+  if(req.onError){try{req.worker.removeEventListener('error',req.onError);}catch(e){} req.onError=null;}
+  if(_pgnWorkerRequest===req)_pgnWorkerRequest=null;
+  // Every terminal path releases the same resources. In particular, timeout
+  // and parse/worker errors cannot leave a busy worker for the next import.
+  _pgnTerminateWorker();
+  req.resolve(value);
+}
+
+function _pgnCancelWorkerRequest(){
+  const req=_pgnWorkerRequest;
+  if(req)_pgnFinishWorkerRequest(req,{ok:false,cancelled:true});
+  else _pgnTerminateWorker();
+}
+
+// Resolve {ok:true,result,len,head} on success, null for a retryable worker
+// failure, or {cancelled:true} when superseded/cancelled. Exactly one terminal
+// path settles the request and releases its worker, listeners, timer and URL.
 function _pgnParseInWorker(pgnText){
+  _pgnCancelWorkerRequest();
   return new Promise(function(resolve){
     const _w=_getPgnWorker();
     if(!_w){resolve(null);return;}
-    const _id=++_pgnWorkerReqId;
-    let _done=false,_timer=null,_onMessage=null,_onError=null;
-    const _cleanup=function(){
-      if(_timer!==null){try{clearTimeout(_timer);}catch(e){} _timer=null;}
-      if(_onMessage){try{_w.removeEventListener('message',_onMessage);}catch(e){} _onMessage=null;}
-      if(_onError){try{_w.removeEventListener('error',_onError);}catch(e){} _onError=null;}
-    };
-    const _finish=function(_value){
-      if(_done)return;
-      _done=true;
-      _cleanup();
-      resolve(_value);
-    };
-    _timer=setTimeout(function(){
+    const req={id:++_pgnWorkerReqId,worker:_w,resolve:resolve,done:false,
+      timer:null,onMessage:null,onError:null};
+    _pgnWorkerRequest=req;
+    req.timer=setTimeout(function(){
       console.warn('[Tablebase] PGN worker timed out — falling back to the synchronous parser');
-      _finish(null);
+      _pgnFinishWorkerRequest(req,null);
     },_PGN_WORKER_TIMEOUT_MS);
-    _onMessage=function(e){
+    req.onMessage=function(e){
       const _d=(e&&e.data)||{};
-      if(_d.id!==_id)return;                 // a stale reply from an older request
+      if(req.done||_d.id!==req.id)return;
       if(!_d.ok){
         console.warn('[Tablebase] PGN worker reported a parse error — falling back to the synchronous parser:',_d.error);
-        _finish(null);
+        _pgnFinishWorkerRequest(req,null);
         return;
       }
-      _finish({ok:true,result:_d.result,len:_d.len,head:_d.head});
+      _pgnFinishWorkerRequest(req,{ok:true,result:_d.result,len:_d.len,head:_d.head});
     };
-    _onError=function(e){
+    req.onError=function(e){
       console.warn('[Tablebase] PGN worker failed — falling back to the synchronous parser:',(e&&e.message)||e);
-      _finish(null);
+      _pgnFinishWorkerRequest(req,null);
     };
-    _w.addEventListener('message',_onMessage);
-    _w.addEventListener('error',_onError);
+    _w.addEventListener('message',req.onMessage);
+    _w.addEventListener('error',req.onError);
     try{
-      _w.postMessage({id:_id,text:pgnText,len:pgnText.length,head:pgnText.slice(0,256)});
+      _w.postMessage({id:req.id,text:pgnText,len:pgnText.length,head:pgnText.slice(0,256)});
     }catch(e){
       console.warn('[Tablebase] PGN worker postMessage failed — falling back to the synchronous parser:',e?.message?e.message:e);
-      _finish(null);
+      _pgnFinishWorkerRequest(req,null);
     }
   });
 }
@@ -2592,7 +2606,7 @@ function _importPGNSync(pgnText,preText){
 //   stale). Calling it with no import in flight is a harmless no-op.
 function cancelPGNImport(){
   _pgnImportGeneration++;
-  _pgnTerminateWorker();
+  _pgnCancelWorkerRequest();
   return true;
 }
 
@@ -2610,8 +2624,9 @@ function cancelPGNImport(){
 //     runs the very same source text.
 function importPGNAsync(pgnText){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);
-  // v1.2.4 round-112 (O-04): claim this import's generation. An import that
-  //   resolves after a newer one started is stale and is discarded.
+  // Starting another import supersedes ANY older request, including when this
+  // one takes the small synchronous fast path. The old promise settles at once.
+  _pgnCancelWorkerRequest();
   const _gen=++_pgnImportGeneration;
   // Show loading indicator
   try{showToast(T('importing_pgn'),4500);}catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
@@ -2630,6 +2645,7 @@ function importPGNAsync(pgnText){
   //   If the worker is unavailable or fails, the synchronous parser takes
   //   over, so the import outcome is the same either way.
   return _pgnParseInWorker(pgnText).then(function(_pre){
+    if(_pre&&_pre.cancelled)return false;                         // no fallback after cancel
     if(_gen!==_pgnImportGeneration)return false;                  // superseded
     if(_pre&&_pre.ok)return _importPGNSync(pgnText,_pre);
     return _importPGNSync(pgnText,null);

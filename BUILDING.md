@@ -3,6 +3,407 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-116 verification checkpoint (2026-12-07)
+
+Round-116 is a performance and maintenance round: it DOES rebuild the bundle.
+`chess.html` is now **1,743,856 bytes / 28,594 LF**, SHA-256
+`19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d`
+(two consecutive `build-chess.py` runs are byte-identical). Both v11/v13 pins,
+the seven `README.license` current-value pointers and the wiki fact markers
+moved in the same batch; versionCode 10204 / versionName `1.2.4`, arm64-v8a,
+SDK 35, Java 17, Gradle 8.11.1, AGP 8.7.3, NDK 27.2.12479018 and the pinned
+Stockfish are unchanged.
+
+The new fail-closed runner is wired into `.github/workflows/unzip-folder-optimized.yml`
+as the 32nd top-level verifier guard:
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export PATH="$JAVA_HOME/bin:$PATH"
+python3 verifier/v13/round116-run-all.py
+```
+
+Measured locally: **3 scripts / 28 PASS assertions** (performance contracts,
+streaming eval-cache write, verifier manifest gate).
+
+### round-116 APK (2026-12-07)
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,785,722 bytes**, SHA-256
+`0f9b47a623c0cfcbc4179b5db8e8307bbb702ace9124d9cdf387283661521970`.
+
+Isolated `clean assembleRelease` from the round-116 source tree: `BUILD SUCCESSFUL
+in 6m 7s`, 54 actionable tasks (53 executed, 1 up-to-date). `apksigner`, the v11
+APK gate and the v13 APK gate all pass on those exact bytes: v1+v2+v3 true, one
+signer, certificate `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc`,
+`versionCode='10204'` / `versionName='1.2.4'`, minSdk 23, target/compile SDK 35,
+ABI `native-code: 'arm64-v8a'`, the eight baseline permissions, both signing
+blocks, 34 ZIP entries with CRC ok and no duplicates, `zipalign -c -P 16 -v 4` OK,
+the inner `chess.html` byte-identical to the round-116 source
+(1,743,856 B / `19cbbce2…`) and the fixed engine byte-identical
+(100,695,968 B / `ffd8fc20…`). The round-115 APK (`03672d1b…`) is NOT reused.
+
+HyperOS 3 remains a static statement only. The fixed Stockfish is still not fully
+16 KB-clean; it was not re-linked or modified.
+
+## v1.2.4 round-115 verification checkpoint (2026-12-07)
+
+Round-115 closes Java conditional risks only: no `chess.src/` change, no bundle
+rebuild and no pin advance. `chess.html` stays **1,739,845 bytes / 28,518 LF**,
+SHA-256 `12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a`;
+versionCode 10204 / versionName `1.2.4`, arm64-v8a, SDK 35, Java 17, Gradle
+8.11.1, AGP 8.7.3, NDK 27.2.12479018 and the pinned Stockfish are unchanged.
+
+The new fail-closed runner is wired into `.github/workflows/unzip-folder-optimized.yml`
+as the 31st top-level verifier guard:
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export PATH="$JAVA_HOME/bin:$PATH"
+python3 verifier/v13/round115-run-all.py
+```
+
+Measured locally: **5 scripts / 103 PASS assertions**. Every child runs the real
+production methods against host doubles plus an A/B control against the fixed
+pre-round-112 baseline (`REGALIA_R112_BASELINE`, overridable with
+`REGALIA_R115_BASELINE`); an unreadable baseline makes the child exit 78, which
+the runner treats as a failure.
+
+Round-115 changes the dex payload, so a release APK for this checkpoint must be
+rebuilt from this source; the delivered bytes are recorded below.
+
+### round-115 APK (2026-12-07)
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,782,483 bytes**, SHA-256
+`03672d1baf135475ac62b97ae03b322269e23bf0c88d81fd0c0e582fef6883e7`.
+
+Isolated `clean assembleRelease` from the round-115 source tree: Gradle 8.11.1,
+JDK 17, AGP 8.7.3, NDK 27.2.12479018, CMake 3.31.6, platform-35 and Build-Tools
+35.0.0 — `BUILD SUCCESSFUL in 5m 55s`, 54 actionable tasks (53 executed,
+1 up-to-date). The wrapper's own download failed on this host (TLS / socket
+reset), so the distribution was fetched separately and verified against the
+wrapper's pinned `distributionSha256Sum` (`f397b287…`) before the build; the
+wrapper then consumed that exact zip.
+
+`apksigner`, the v11 APK gate and the v13 APK gate all pass on those exact
+bytes: v1+v2+v3 true, one signer, certificate
+`45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` (RSA 4096),
+`versionCode='10204'` / `versionName='1.2.4'`, minSdk 23, target/compile SDK 35,
+ABI `native-code: 'arm64-v8a'`, the eight baseline permissions, both signing
+blocks (`0x7109871a` / `0xf05368c0`), 34 ZIP entries with CRC ok and no
+duplicates, `zipalign -c -P 16 -v 4` OK, the inner `chess.html` byte-identical
+to the source (1,739,845 B / `12374ec0…`) and the fixed engine byte-identical
+(100,695,968 B / `ffd8fc20…`). The two AGP JAR/v1 metadata warnings are retained,
+not hidden.
+
+HyperOS 3 remains a static statement only: no install, launch or runtime test was
+performed. The fixed Stockfish is still not fully 16 KB-clean (three `0x1000` and
+one `0x4000` PT_LOAD); it was not re-linked or modified.
+
+## v1.2.4 round-114 source and verification checkpoint (2026-12-06)
+
+Round-114 carries forward the Round-113 source remediation and closes the
+omissions exercised by the new fixed-baseline RED/current-GREEN contracts.
+VersionCode 10204 / versionName `1.2.4`, arm64-v8a, SDK 35, Java 17, Gradle
+8.11.1, AGP 8.7.3, NDK 27.2.12479018 and the pinned Stockfish remain unchanged.
+
+`chess.html` is generated only by `build-chess.py` from `chess.src/`. The current
+bundle is **1,739,845 bytes / 28,518 LF**, SHA-256
+`12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a`.
+Both v11/v13 source pins name this identity; the Round-113 pins below remain
+historical and no old APK is reused as evidence for this source checkpoint.
+
+The fail-closed aggregator is wired into `.github/workflows/unzip-folder-optimized.yml`
+as the 30th top-level verifier guard:
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export PATH="$JAVA_HOME/bin:$PATH"
+python3 verifier/v13/round114-run-all.py
+# Local-only browser addition (Playwright + /usr/bin/chromium):
+python3 verifier/v13/round114-run-all.py --include-chromium
+```
+
+Measured locally, default CI mode reports **11 scripts / 350 PASS assertions**;
+including Chromium reports **12 scripts / 367 assertions**. A child that is
+missing, prints zero assertions, exits 78, exits non-zero or times out fails the
+aggregate even if it also prints `PASS`; five aggregator positive/negative
+fixtures confirm this behavior. Inherited source, integration, Round-112/113,
+Java-host and bundle-determinism checks are recorded in `PATCH-NOTES.md` and
+`worklog.md`. Node VM, host-Java and Chromium results are not Android WebView,
+emulator, physical-device or GitHub Actions evidence.
+
+The new runtime coverage includes PGN Worker cancellation/timeout/error and
+exactly-once settlement, recovery schema v2 and legacy fallback, modal ownership
+and layered BACK, setup clock/repetition restoration, ECO transaction commit,
+engine readyok ownership, notification coalescing and bilingual picker/export
+receipts. The source patch excludes signing material, passwords, APK/AAB,
+native engines and build caches. A current signed release is documented only
+after its own build and v1/v2/v3 verification; without a physical HyperOS 3
+device, compatibility remains static rather than device-proven.
+
+### Signed release built from the Round-114 source checkpoint
+
+A fresh isolated `clean assembleRelease` was run from the current Round-114
+application sources; no old APK/AAB was reused. The fixed official Stockfish
+input was staged independently before the build. The Gradle child exited **0**
+with `BUILD SUCCESSFUL in 4m 55s` and **54 actionable tasks (53 executed, 1
+up-to-date)**. The actual build output and the stable local validation copy are
+byte-identical:
+
+- `Regalia-round114-release.apk`: **81,781,387 bytes**
+- SHA-256: `cbe11ab8b78586a8995089c7354588e4002e0333e37651c6cadb0589235c8116`
+
+The first wrapper attempt stopped before Gradle when the Gradle 8.11.1
+distribution download failed during TLS handshake. The distribution was then
+downloaded separately, checked against the wrapper-pinned SHA-256
+`f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6`, and the
+same isolated build command succeeded. After that success, the background
+wrapper exited 1 only while hashing a mount-side copy that returned an I/O
+error; this post-copy failure is retained in the evidence and is not described
+as a failed Gradle compilation. Acceptance below used the actual build output
+and its byte-identical stable local copy.
+
+| build / acceptance property | measured result |
+|---|---|
+| JDK | OpenJDK / javac 17.0.17 |
+| Gradle / Android Gradle Plugin | 8.11.1 / 8.7.3 |
+| Android SDK | platform 35; Build-Tools 35.0.0, plus AGP-provisioned 34.0.0 |
+| NDK / CMake | 27.2.12479018 / 3.31.6 |
+| package / version | `com.Regalia`; versionCode 10204; versionName `1.2.4` |
+| SDK / ABI | compileSdk 35; minSdk 23; targetSdk 35; `arm64-v8a` only |
+| launchable activity | `com.Regalia.MainActivity` |
+| `verifier/v11/verify-apk.py` | `APK-V11-GATE OK` on the same bytes |
+| `verifier/v13/verify-apk.py` | `APK-V13-GATE OK` on the same bytes |
+| signature / certificate | v1=v2=v3=true; one signer; certificate SHA-256 `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` |
+| manifest | existing eight permissions, including `INTERNET`; no debuggable application declaration |
+| embedded `chess.html` | 1,739,845 B / 28,518 LF / SHA-256 `12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a`; byte-identical to current source |
+| embedded `stats.html` | 315,562 B / SHA-256 `299f2594c4d20f92681187ee110079d424f5c8acc45f06f94df2bdab9f14e590`; byte-identical to current source |
+| embedded Stockfish sf_19 | 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`; byte-identical to both the staged input and official archive member |
+| native payload | exactly `libstockfish.so`, `libengine_bridge.so`, `libc++_shared.so` under `lib/arm64-v8a/` |
+| APK ZIP / Signing Block | 34 entries; CRC OK; no duplicate or unsafe paths; v2 `0x7109871a` and v3 `0xf05368c0` present |
+| ZIP alignment | `zipalign -c -P 16 -v 4` completed successfully |
+
+Direct ELF64 inspection found all `PT_LOAD` offsets/virtual addresses congruent
+with their alignments. `libengine_bridge.so` has two loads at `0x4000` and
+`libc++_shared.so` has four at `0x4000`. The fixed official
+`libstockfish.so` retains three at `0x1000` and one at `0x4000`; it is therefore
+**not fully 16 KB-clean** and was not re-linked or otherwise altered.
+
+The build log retains the existing mirror, CMake and Java deprecation warnings
+(41 javac warnings); it is not warning-free. `apksigner` also retains the two
+existing warnings that AGP metadata entries are not protected by JAR/v1
+signing, while overall verification and whole-file v2/v3 verification pass.
+A scan of the filtered Gradle log found zero occurrences of either signing
+password value. Signing material was used only through the restricted local
+configuration and environment variables and is not part of any delivery.
+
+These are local build, host-tool and static-content results only. No GitHub
+Actions run, Android WebView runtime test, emulator test or physical-device
+test was executed. HyperOS 3 compatibility remains limited to static APK/ELF
+inspection; no installation, launch or full 16 KB-page compatibility claim is
+made.
+
+
+## v1.2.4 round-113 review-remediation source checkpoint (2026-12-06)
+
+This is a **source checkpoint**, not a claim that the complete review backlog is
+closed. VersionCode 10204 / versionName `1.2.4`, the arm64-v8a-only ABI,
+SDK/NDK/AGP and the pinned official Stockfish remain unchanged.
+
+The current authoritative web sources include the earlier White-POV evaluation
+contract plus dialog ownership/lifecycle guards, terminal-move and Back ordering
+fixes, bounded PGN-worker cancellation, SP-ID incremental input and recovery
+schema v2. Java, CI/workflow and verifier remediation is included in the same
+checkpoint. `chess.html` was regenerated from `chess.src/` by `build-chess.py`;
+it is **1,731,667 bytes / 28,332 LF**, SHA-256 `3d0ccead334c896a2495bf39a6cd8d4baa01a6d6ae3cad7df06615ef72e7a05a`.
+Both v11/v13 bundle pins name this identity.
+
+Local source-side checks measured for this checkpoint are recorded in
+`PATCH-NOTES.md` and `worklog.md`; they are not represented as GitHub Actions
+results. The local Android `lintDebug assembleDebug` invocation completed with exit 0,
+`BUILD SUCCESSFUL in 11m 18s`, and 48 actionable tasks (11 executed, 37
+up-to-date). Existing CMake deprecation warnings remain visible. This is a local
+Debug lint/build result only: it is not a signed release, a GitHub Actions run,
+or a physical-device test.
+
+### Release boundary — the APK below is historical
+
+The previously signed APK `801222bee1014e04eab549124db26408ba5761eadaa389a82deec68920f651cf` remains a valid historical build record,
+but it embeds the earlier eval-only bundle `2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf` (1,724,801 B / 28,199 LF).
+It does **not** contain the current source checkpoint above. No new signed
+release APK has been built for this checkpoint; rebuilding, v1/v2/v3 signature
+verification and device testing remain required before release.
+
+## v1.2.4 round-113 historical build notes (2026-12-06) — White-POV evaluation + Black-start statistics
+
+Fixed source HEAD is `a04b7c00269f8bcfffcfbca98719b1da85374465`. VersionCode
+10204 / versionName `1.2.4`, the arm64-v8a-only ABI, SDK/NDK/AGP and the pinned
+official Stockfish remain unchanged. This build implements the established
+round-113 scope only; R-24 (Statistics checkmates display and whether checks
+include mate) is not claimed as completed.
+
+### Source and regression state used for the build
+
+The authoritative changes are in `chess.src/ai-bridge.js`, `chess.src/ui.js` and
+`stats.html`; `chess.html` was regenerated twice with `build-chess.py` and the
+two outputs were byte-identical. The generated bundle is **1,724,801 bytes /
+28,199 LF**, SHA-256
+`2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf`.
+Both v11/v13 `source_archive.py` bundle pins and the nine current-pointer /
+license-ledger records name the same identity.
+
+| check | measured result |
+|---|---|
+| `round113-eval-contract-test.js` | `passed=33 total=33`; real production bundle + real `stats.html` inline script |
+| `round112-run-all.py` | `round112-run-all: OK (7 checks)` with JDK 17 on PATH |
+| `syntax-checks.py` | `SYNTAX-V13 OK js_modules=10 inline_scripts=1 python_files=27` |
+| `stats.html` inline JavaScript | `node --check` PASS |
+| v11 source gate | `SOURCE-V11-GATE OK (27 checks)`; fixed historical objects supplied through a separate read-only alternate object directory |
+| v13 source gate | `SOURCE-V13-GATE OK (38 checks)` against the fixed external baseline `tree/` |
+| bilingual manuals | 26 images per language; all 52 images strict-Base64/PIL checked, byte-identical to current disk captures and decoded in Chromium; zero external images and zero `pageerror` |
+
+The first v13 invocation pointed at the fixed baseline's parent directory and
+was correctly rejected by its complete-tree digest check. Pointing the same
+unmodified gate at the baseline's actual `tree/` directory produced the 38/38
+result above. No baseline, scope rule or gate was relaxed.
+
+### Release APK built from this historical checkpoint
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,770,326 bytes**, SHA-256
+`801222bee1014e04eab549124db26408ba5761eadaa389a82deec68920f651cf`.
+This was the final delivery rebuild from the application source at that checkpoint after
+the earlier temporary APK became unavailable; it supersedes the earlier local
+APK identity and no old output APK was reused.
+
+The release was built with `clean assembleRelease`, using the uploaded signing
+identity through environment variables. No keystore, password, signing-info file
+or secret-bearing log belongs in the repository or a delivery source archive.
+The local build log contains no occurrence of either signing password value.
+
+| property | measured value |
+|---|---|
+| JDK | OpenJDK 17.0.17 |
+| Gradle / Android Gradle Plugin | 8.11.1 / 8.7.3 |
+| Android SDK | platform 35; Build-Tools 34.0.0 and 35.0.0 |
+| NDK / CMake | 27.2.12479018 / 3.31.6 |
+| successful Gradle invocation | exit 0; `BUILD SUCCESSFUL in 1m 44s`; 54 actionable tasks (54 executed) |
+| package / version | `com.Regalia`; versionCode 10204; versionName `1.2.4` |
+| SDK / ABI | minSdk 23; targetSdk 35; compileSdk 35; `arm64-v8a` only |
+| launchable activity | `com.Regalia.MainActivity` |
+
+The final build log retains the existing manifest, CMake and Java deprecation
+warnings (including javac's summary of 41 warnings); it is not described as
+warning-free. None was handled by changing project build files. `apksigner`
+separately retains its two existing AGP metadata warnings listed below.
+
+### APK verification measured on the delivered bytes
+
+| check | result |
+|---|---|
+| `verifier/v11/verify-apk.py` | `APK-V11-GATE OK` |
+| `verifier/v13/verify-apk.py` | `APK-V13-GATE OK` |
+| APK Signature Scheme | v1=true, v2=true, v3=true; one signer; v3.1/v4/SourceStamp=false (not requested) |
+| signing certificate SHA-256 | `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` |
+| embedded bundle | 1,724,801 B; 28,199 LF; SHA-256 `2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf`, byte-identical to `src/main/assets/chess.html` |
+| embedded Statistics page | byte-identical to `src/main/assets/stats.html` |
+| Stockfish sf_19 | 100,695,968 B; SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`, byte-identical to the fixed build input |
+| native payload | exactly `libstockfish.so`, `libengine_bridge.so`, `libc++_shared.so` under `lib/arm64-v8a/` |
+| APK ZIP structure | 34 entries; CRC OK; zero duplicate entries; v2 block `0x7109871a`; v3 block `0xf05368c0` |
+| manifest permissions | the existing eight permissions, including `INTERNET`; no permission change |
+
+`apksigner` also reports that the two AGP metadata entries
+`META-INF/com/android/build/gradle/app-metadata.properties` and
+`META-INF/version-control-info.textproto` are not protected by JAR/v1 signing.
+This warning is retained rather than hidden. Overall APK verification and the
+whole-file v2/v3 signature checks pass.
+
+### HyperOS 3 / 16 KB-page boundary — static only
+
+Both APK gates print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test was
+performed`. No physical Xiaomi HyperOS 3 installation, launch or runtime test was
+available, so none is claimed. Direct ELF64 `PT_LOAD` inspection of the actual
+APK members confirms that `libengine_bridge.so` (2 × `0x4000`) and
+`libc++_shared.so` (4 × `0x4000`) are 16 KB-clean, while the pinned official
+`libstockfish.so` retains three `PT_LOAD` segments at `0x1000` and one at
+`0x4000`. It is therefore **not fully 16 KB-clean**. Re-linking it would change
+its required byte identity and was not done. This APK must not be described as
+fully 16 KB-page compatible or as HyperOS 3 device-verified.
+
+No Toast or dialog was added: the evaluation-contract repair established no
+concrete missing-feedback case, so there is no new bilingual UI or Android BACK
+behavior to validate. No push, merge, release or PR modification was performed.
+
+## v1.2.4 documentation/release-material sync (2026-12-06) — based on round-112
+
+This delivery synchronizes documentation, license ledgers and release material on
+fixed source HEAD `a04b7c00269f8bcfffcfbca98719b1da85374465`. It does **not**
+implement the separately planned round-113 product changes. No `chess.src/`,
+Java, C++, workflow or build-configuration file changed; versionCode 10204 /
+versionName `1.2.4` and the arm64-v8a-only ABI remain unchanged. Because the
+authoritative web sources did not change, `chess.html` was not regenerated.
+
+### Release APK built from the current source
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,767,415 bytes**, SHA-256
+`fb241187d8cb4e61730c940edeb3eb2afa8f852c2ad866227edbf750f36acf76`.
+
+The release was built with `clean assembleRelease`, using the uploaded signing
+identity through environment variables. No keystore, password, signing-info file
+or secret-bearing log belongs in the repository or a delivery source archive.
+
+| property | measured value |
+|---|---|
+| JDK | OpenJDK 17.0.17 |
+| Gradle / Android Gradle Plugin | 8.11.1 / 8.7.3 |
+| Android SDK | platform 35; Build-Tools 34.0.0 and 35.0.0 |
+| NDK / CMake | 27.2.12479018 / 3.31.6 |
+| successful Gradle invocation | exit 0; `BUILD SUCCESSFUL in 1m 53s`; 54 actionable tasks (45 executed, 9 from cache) |
+| package / version | `com.Regalia`; versionCode 10204; versionName `1.2.4` |
+| SDK / ABI | minSdk 23; targetSdk 35; compileSdk 35; `arm64-v8a` only |
+| launchable activity | `com.Regalia.MainActivity` |
+
+The successful build was the **third** invocation. The first stopped because
+Build-Tools 34.0.0 was absent; the second stopped because the SDK's CMake 3.31.6
+directory was incomplete. Both were environment failures, corrected by
+installing/completing the pinned tools without changing project build files.
+The successful log retains 41 pre-existing Java deprecation warnings and the
+existing `extractNativeLibs` recommendation; neither is presented as a new
+product defect or as a warning-free build.
+
+### APK verification measured on the delivered bytes
+
+| check | result |
+|---|---|
+| `verifier/v11/verify-apk.py` | `APK-V11-GATE OK` |
+| `verifier/v13/verify-apk.py` | `APK-V13-GATE OK` |
+| APK Signature Scheme | v1=true, v2=true, v3=true; one signer; v3.1/v4/SourceStamp=false (not requested) |
+| signing certificate SHA-256 | `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` |
+| embedded bundle | 1,724,119 B; 28,176 LF; SHA-256 `220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c`, byte-identical to `src/main/assets/chess.html` |
+| Stockfish sf_19 | 100,695,968 B; SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| native payload | exactly `libstockfish.so`, `libengine_bridge.so`, `libc++_shared.so` under `lib/arm64-v8a/` |
+| APK ZIP structure | 34 entries; CRC OK; zero duplicate entries; v2 block `0x7109871a`; v3 block `0xf05368c0` |
+| manifest permissions | the existing eight permissions, including `INTERNET`; no permission change |
+| round-112 regression runner | `round112-run-all: OK (7 checks)` after placing the JDK 17 `javac` on PATH |
+| v11 source gate | `SOURCE-V11-GATE OK (27 checks)`; fixed historical objects supplied through a separate read-only alternate object directory |
+| v13 source gate | `SOURCE-V13-GATE OK (38 checks)` against the fixed external baseline; local SDK configuration was kept outside the source tree |
+
+`apksigner` also reports that the two AGP metadata entries
+`META-INF/com/android/build/gradle/app-metadata.properties` and
+`META-INF/version-control-info.textproto` are not protected by JAR/v1 signing.
+This warning is retained rather than hidden. Overall APK verification and the
+whole-file v2/v3 signature checks pass.
+
+### HyperOS 3 / 16 KB-page boundary — static only
+
+Both APK gates print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test was
+performed`. No physical Xiaomi HyperOS 3 installation, launch or runtime test was
+available, so none is claimed. The round-100 ELF measurements below still apply:
+`libengine_bridge.so` and `libc++_shared.so` are 16 KB-clean, while the pinned
+official `libstockfish.so` retains three `PT_LOAD` segments at `0x1000` and one at
+`0x4000`. It is therefore **not fully 16 KB-clean**. Re-linking it would change
+its required byte identity and was not done. This APK must not be described as
+fully 16 KB-page compatible or as HyperOS 3 device-verified.
+
 ## v1.2.4 round-106 build notes (2026-12-04) — dialog structure fix + APK rebuild
 
 **Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-106 is a

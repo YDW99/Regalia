@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-109，2026-12-04）**：`chess.html` SHA-256 `dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645`
-> / 1684305 B / 27321 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-114，2026-12-06）**：`chess.html` SHA-256 `12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a`
+> / 1739845 B / 28518 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 > round-97: `chess.html` rebuilt; SHA-256 `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0` / 1584899 B / 25775 LF (was round-96 `7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2`). The round-89 line below is retained as history. See `PATCH-NOTES.md` top.
@@ -43,7 +43,7 @@ root-directory license set above plus the Gradle wrapper script:
 | `LICENSE-AGPL v3` | Same AGPL v3 full text (byte-identical to `LICENSE`) |
 | `LICENSE-GPL v3` | GNU General Public License v3 (full text) |
 | `LICENSE-Apache v2.0` | Apache License v2.0 (full text) **+ LLVM Exception appendix** |
-| `NOTICE` | Third-party notices (byte-identical to the root `NOTICE`) |
+| `NOTICE` | Authoritative owner-maintained archived notices; not byte-identical to the current root `NOTICE`, which contains later append-only revisions |
 | `NOTICE-DroidFish` | Detailed file-by-file DroidFish derivation mapping |
 | `NOTICE-gradle` | Gradle notice (Apache-2.0) |
 | `AUTHORS-stockfish` | Stockfish project authors list |
@@ -93,6 +93,12 @@ and a newest-first change ledger (per round/phase):
   the authoritative ledger is `assets/README.license`, this is the location
   note for the `.github/assets/` copy)
 - `config/README.license`
+- `docs/README.license`
+- `docs/wiki/README.license` (round-112: per-page classification for the 18 wiki source pages)
+
+The archived `NOTICE` intentionally remains the owner-updated snapshot described
+above. Later root-`NOTICE` revisions do not authorize rolling back, repacking,
+or replacing `LICENSE&NOTICE.zip`.
 
 ## Notes
 
@@ -125,3 +131,56 @@ and a newest-first change ledger (per round/phase):
 - round-108 (2026-12-04): chess.html rebuilt after the round-108a+b+c batch (58 findings triaged into a=31/b=11/c=16, minus 4 baseline-blocked). **a 批 27 项（零 bundle 风险）** — stats.html: B-06 黑先且无 `[FEN]` 头的 PGN 首着被 `applySANMove` 拒绝（掉招）而 `moverIsWhite()` 又反转奇偶，步数少 1 且黑白整体颠倒 → 按 `isBlackToMoveStart` 设置初始行棋方；B-07 导入未失效 `visualAnnotations`/`gameVariant`，统计页沿用上一局数据；B-08+C-10 用时改按 `move.tokenIdx` 对位（该字段已是正确 SAN 记号序 —— 实测黑先掉招样本 `tokenIdx=[1,2,3,4]` vs `usedTimes` len=5 精确跳过被吞记号，把「只对齐长度」升级为「对齐语义」）；P-04 `extractMoveTimes` 加缓存（实测 3.1 MB PGN 单次 465 ms，每次导航点击都重扫）；R-10 `handleStatsBackPress()` 异常路径不再吞异常（否则 Java 仍无条件回执 → 250ms 兜底被撤 → 用户被困在统计页）；R-11 记录被拒 SAN 记号并在统计页显式提示；C-11 `_ackStatsBack()` 改显式 no-op；7.7 导入回退对话框身份从 `aria-label` 文案匹配改 `data-dlg`。Java: B-02 探测发布纳入 `_engineOptionSendLock`（round-105 T-03 声明「every Threads/Hash SEND is serialised here」但探测路径只持 `_autoConfigLock`，开着 autoConfig 改一次线程数就可能让探测值覆盖显式值）；R-02 `EngineService.start()` 成功路径清 `startPending`/`startDeferredNotified`（`retryStartIfPending()` 三条出口与 `stop()` 都清，唯独 `start()` 不清）；R-12 `AtomicFileStore` 的 `createTempFile` prefix 改固定串（`java.io.File.createTempFile` 要求 prefix ≥3 字符，1 字符文件名必然抛 `IllegalArgumentException` → 静默落到后备目录而 JS 仍收到 `true` 并播报错误路径）；C-05 删三处只写不读死代码（`engineOptionsJson` / `hasEverResponded()` / 双参 `notifyImportResult` —— 后者注释声称拥有 rejection 路径，实际走 `:325` 三参调用）；C-06 `onResponseReceived()` 每条引擎输出被调用两次；C-15 删 `HapticManager.mainHandler` 死字段与构造参数；C-16 删 `PermissionHelper.requestStoragePermission()`（round-87 T-29 已删申请路径，该方法是**会重现该死循环的活入口**）；P-05 PGN 控制字符过滤器收口到 `FileIoHelper.stripPgnControlChars()`（原先两处逐字相同的 `replaceAll`，每次调用都重新编译 Pattern 并为最多 10 MB 输入再分配一份）；`CloseResource` `ChessApp.java:130` 的 `PrintWriter` 改 `try-with-resources`（原手工 `close()` 在 `printStackTrace(w)` 抛异常时不执行 → 句柄泄漏，且该路径是非 main 线程异常、进程不退出，泄漏会累积；这是全仓 14 处资源创建点中唯一未用 try-with-resources 的一处）。cpp: C-12 删未使用的 `LOGI`/`LOGW` 与 `<unistd.h>`（`LOGE` 保留 —— round-91 P1-6 之后唯一的 errno 诊断出口）。通道 A: F-03 接线 5 个已落库但从未被任何 workflow 执行的护栏脚本（把 v13 验收标准 A04/A07 从人工验收变成 CI 验收）；B-05 删 `browser-download.py` 的 round-85 已退役字节级 APK pin（同目录两个工具对「什么算合法 APK」给出互斥答案，且该 pin 对当前发布流程产出的任何 APK 都必然失败 —— 永远失败的校验器比没有更糟）；R-08 `android-ci.yml` 的 Javadoc 嵌套检查改递归（`os.listdir` 非递归，新增子包会静默少扫）；R-09 按用户指示（**目前没有第二维护者**）不新增 `.github/CODEOWNERS`（加了等于零作用），改为在 `verifier/README.md` 记录信任锚缺口；C-07 `config/pmd-ruleset.xml` 头部过期 ACTIVATION 指引改 STATUS + RANGE REGISTRATION；C-08 `acceptance.md` A09 版本条款 `10203`/`1.2.3` → `10204`/`1.2.4`；C-09 允许集清理（两处已不存在的 `sonarcloud.yml` 条目、v11 `allowed_exact` 的 2 个重复项、4 个被 `verifier/runs/` 包含的冗余前缀）；P-03 候选树初始化用 `tar --exclude=.git` 替代「复制全量 git 对象再删除」。**b 批 11 项（触碰已闭环并发修复）** — R-01 `_evalOptionLock` 把 I/O 移出锁，`engineStop()` 最坏等待从 ~7s 降到一次 flag 写；**必须引入 `_evalOptionsApplied`** —— 仅把 `applyEvalModeOptions()` 移出锁会**重现 round-105 T-02 回归**（窗口内 `engineEvalDeep()` 跳过自己的 apply，该步 `go depth 22` 跑在 gameplay 选项上，后续补上选项救不回已跑完的搜索），交错模拟器实测方案 A 失真 2 步 / 方案 B 失真 0 步；B-03 7 个 UCI 选项各自「锁内读+发」（**修正报告的「只锁读不锁发」方案** —— 读与发之间仍有窗口，竞态未消除），单次持有 ≤3s 而非 7×3s=21s，锁外发送点 0；B-09+C-13 SAF 挂起导出记账归属统一（新增不发回执的 `releasePendingExport(int)` 修 `data == null` 泄漏）+ 删 legacy 单槽三字段与 7 处成对维护；B-10 `flushAllState` 保留「JS 先」契约（回执 + 300ms `postDelayed` 兜底 + `AtomicBoolean` 去重，消除每次 pause/stop 在 UI 线程做两次同步全量 `SharedPreferences.commit()`）；R-13 消除 `isDestroyed` 字段遮蔽（`_destroyed` + `isActivityDestroyed()` 取字段 ∪ 框架方法，跨类调用方原先拿到的是较弱的那套）；R-14 `writeTextFile` 后备成功改返 `false`（真正误报的是第二次 JS 调用传 Downloads 路径 —— 第一次传的就是私有目录，主路径与后备路径相同）；F-04 导入 autoConfig 语义改 deferred（**保持导出→导入往返不变量**，拒绝导入方案会让 App 无法再导入自己导出的文件）；F-05 MediaStore 分支拆 `SecurityException` 预期路径并说明「无 READ_EXTERNAL_STORAGE 授权 by design」；P-02 `onMultiPVProgress` 8 槽按 index 分槽节流（单槽会让 index 3 覆盖 index 1；**不改 JS 契约**，接受收益有限 500/s vs 400/s）；7.5 `buildContentIntent` 静态化 + `isEnglishModeFor` 收口。**c 批 16 项（chess.src）** — B-01 `executeMove()` 终局守卫 + 终局清 `pendingPromotion` + `.prom-dov` z-index 110→320（含 R-03）；终局不改变 `currentTurn` 也不禁止合法着法，所以 round-84 的两道校验拦不住；三条可达路径：和棋申报并存 / 读秒超时 / **迟到 bestmove 回调在 `executeMove` 内部自行生成升变弹窗**（无需玩家任何操作）。R-04 `updateAfterMove()` fallback 补 castle-rook（注释声称四条渲染路径一致，实际只有三条）。R-05 `_tbRetryCount` 与 ECO 索引族跨模块 setter（setter 必须放在 `tablebase.js:2573` 之后，不得插入既有连续声明之间）。C-01 删 `undoMove()` 43 行死代码副本；C-02 `capturedPiecesHtml` 死形参；C-03 5 处 `T()||'...'` 死回退（`T()` 缺 key 时返回 key 本身非空）；C-04 重复空值判断。7.1 `onBestMove()` 复用 `_bmCoords`。7.2 `legalMoves()`/`allLegalMoves()` 拆分（14 调用点 + `verifier/v13/perft-test.js` 3 处 —— `throw` 立即暴露了漏改的 verifier 调用点；perft 23/23 验证棋规未变）。7.3 `_ctrlInfoCardHTML()` 抽取（**收口已发生的分叉**：整页路径缺 v1.1.0 Phase 53 王过滤而悬停路径有，症状只在轻量路径出现所以一直没被发现）。7.4 `javascript:S4624` 七处嵌套模板字面量摊平（内层提为独立 const，外层只留 `${var}` 引用，输出字节不变）。P-01 MultiPV 显示路径改用 `_convertPVtoSANCached`。F-01 PGN 导出补 `[ECO]`/`[Opening]`（复用 ui.js 的 `_ecoEnabled` + 非 Chess960 门控 —— `queryECO` 无可达性校验，缺门控会给 FEN 导入局贴标准开局名）。F-02 计时对局 `[%clk]` 历史（`recordMoveEnd` 快照 `clockSec`，此前只有最后一手带 `[%clk]`）。C-14 删 `onExportCancelled` 假回执（该回调在整个 bundle 中不存在，唯一另一处命中是**声称它存在的注释**）。New 27292 LF / 1682884 B / SHA-256 `bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518`. v11/v13 BUNDLE_SHA256 advanced in the SAME atomic batch; previous round-106 pin `511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4` / 1671018 B / 27131 LF retained above as history. **4 项因 `f783179` 固定基线不可达而未落地，单独排期**：B-04（fallback 归一化器对诊断 `def` 相对顺序失明 —— 门禁唯一剩下的 fail-open）、7.6（v11/v13 共享门禁机制抽取，报告要求必须与 B-04 同轮）、R-06（v11 对纯模式变更失明）、R-07（v11 禁止材料检查仍是 FIX-34 之前旧版）。License classification UNCHANGED. No engine binary, signing material, gradlew mode, abortOnError, version.properties or APK re-signing change.
 
 - round-109 (2026-12-04): chess.html rebuilt after the round-109 batch. 门禁 4 项全部落地并经四路验证（v11 27/27 · v13 38/38 · 两个 integration-tests 19/19）：B-04 fallback 归一化器补 `def` 顺序校验（v11+v13 同一份补丁，堵住唯一剩下的 fail-open）· R-06 v11 把模式-only 变更折进既有 out-of-scope 断言 · R-07a v11 禁止材料判定对齐 v13 FIX-34 · 7.6 把两份门禁 85% 重复的机制抽到 `verifier/v11/_gate_common.py`（v11 1057→715 行、v13 1228→850 行）。CodeRabbit PR #68 复审 6 条逐条核实（1 条字面要求已满足、5 条真缺陷，其中 2 条是 round-108 自己引入的回归）：CR-2 恢复 `_updateCtrlInfoPanel` 的同步隐藏（round-108 注释里的「unreachable」是错的 —— `render()` 会延后）· CR-3 导出 `[ECO]`/`[Opening]` 改用 `queryECOCompleted()`（只认已完整走出的线路，1.e4 不再得到 C97）· CR-4 延迟 FGS 重试对任何 Throwable 都保留义务 · CR-5 MultiPV 槽位 `getAndSet` 原子取出 · CR-6 go 提交与 stop 请求同一决策（最小缓解）· CR-1 相邻缺陷（BUILDING.md 补记 round-108 APK）。`check(` 计数 27/38 未变。新 bundle SHA-256 dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645 / 1684305 B / 27321 LF。
+
+v1.2.4 round-113 (2026-12-06): unified review/statistics evaluation attribution.
+  - ai-bridge.js and ui.js (GPL v3): one cache-entry-driven view model now
+    supplies the same-step White-POV score and ordinary delta; player-POV
+    emoji/text remain separate, mate labels use #+ / #-, and invalid or mate
+    samples never become fabricated ordinary cp deltas.
+  - stats.html (GPL v3): tokenIdx explicitly aligns each real move with its
+    before/after evalData entries, including a Black-to-move null placeholder;
+    CPL, turning points, selection truncation and charts preserve that mapping.
+  - verifier/v13/round113-eval-contract-test.js (AGPL v3): 33 production-bundle
+    and real-stats-script contract regressions. Its Copyright (C) 2026 Regalia,
+    AI-GEN and AGPL v3 header follows the existing verifier style.
+  - chess.html rebuilt deterministically twice from chess.src/: 28199 LF /
+    1724801 B / SHA-256 2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf.
+    v11/v13 BUNDLE_SHA256 advanced in the SAME atomic batch; previous round-112
+    pin 220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c / 1724119 B / 28176 LF remains in history.
+  - Version stays 1.2.4 / 10204. License classification is UNCHANGED. No
+    engine binary, signing material, permission, dependency, workflow or
+    version change. R-24 checkmate display/check counting is NOT in this round.
+
+v1.2.4 round-113 review-remediation source checkpoint (2026-12-06):
+  - chess.src/ui-interactions.js, tablebase.js and ui.js (GPL v3): dialog
+    ownership/lifecycle guards, terminal-move and Back ordering fixes, bounded
+    PGN-worker cancellation, SP-ID incremental input and recovery schema v2.
+  - ai-bridge.js, stats.html and generated chess.html retain the round-113
+    White-POV / tokenIdx evaluation contract. Java, workflow and verifier
+    changes retain their existing license classification; the two new v13
+    contract tests carry the established Copyright / AI-GEN / AGPL v3 header.
+  - Rebuilt chess.html: 28332 LF / 1731667 B / SHA-256 3d0ccead334c896a2495bf39a6cd8d4baa01a6d6ae3cad7df06615ef72e7a05a.
+    v11/v13 BUNDLE_SHA256 name this current source checkpoint in the same
+    batch. The preceding eval-only round-113 pin 2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf /
+    1724801 B / 28199 LF remains above as history and is the bundle recorded
+    for previously signed APK 801222bee1014e04eab549124db26408ba5761eadaa389a82deec68920f651cf; that APK is not a build of this checkpoint.
+  - Version stays 1.2.4 / 10204. License classification is UNCHANGED. No
+    keystore, password, APK or native library is added. This checkpoint does
+    not assert that every R/B/V/D review finding is closed.
+
+v1.2.4 round-114 (2026-12-06): complete filename/license inventory.
+  - Rechecked every repository file whose basename contains README, LICENSE or
+    NOTICE, independent of extension. Standard AGPL/GPL/Apache license texts,
+    NOTICE-DroidFish and NOTICE-gradle need no Round-114 edit: no new third-party
+    component or license classification was introduced. LICENSE remains
+    byte-identical to LICENSE-AGPL v3.
+  - The owner-maintained LICENSE&NOTICE.zip remains authoritative and unchanged:
+    56536 B, SHA-256 6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1,
+    ten members with all CRC checks passing. Its archived NOTICE is not
+    overwritten merely because it differs from the later root NOTICE.
+  - New Round-114 verifier files live in the existing verifier/v13 directory
+    covered by verifier/README.license. No new directory requires a new
+    README.license. Root NOTICE needs no mechanical round marker.
+  - Current generated chess.html: 1739845 B / 28518 LF / SHA-256
+    12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a.
+    Previous pins remain historical; license classifications are unchanged.

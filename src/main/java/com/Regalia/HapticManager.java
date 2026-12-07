@@ -159,7 +159,11 @@ public class HapticManager {
 
             if (!isHapticEnabled()) return;
 
-            int apiLevel = Build.VERSION.SDK_INT;
+            // v1.2.4 round-113 (B-02): read SDK_INT directly at each guarded
+            //   branch. Passing it through an ordinary int parameter hid the
+            //   guard from lint's interprocedural API analysis even though the
+            //   runtime branches were present. Direct reads make the API 26/29
+            //   boundaries both executable and statically verifiable.
 
             // v1.2.3 round-44 (E8): 直接在当前线程调用，移除 mainHandler.post。
             //   Vibrator 是 Binder 代理、线程安全，且 vibrate() 本身非阻塞
@@ -167,7 +171,7 @@ public class HapticManager {
             //   每次震动排队到主线程 Looper，徒增一帧以内的输入延迟并占用主
             //   线程消息队列。performHapticInternal 内部各分支已自行捕获
             //   vibrate() 的 RuntimeException。
-            performHapticInternal(vibrator, type, apiLevel);
+            performHapticInternal(vibrator, type);
         } catch (Exception e) {
             // v1.2.3 (S1181): getSystemService / hasVibrator throw
             //   RuntimeException subtypes at most — log and continue.
@@ -180,51 +184,51 @@ public class HapticManager {
     //   派发，收益是纯简化。但每个 case 的分支链（PWLE 优先 -> 31+ 预定义 ->
     //   26+ 波形 -> 一锤子 fallback）细节各异，表驱动化回归面大、本类无
     //   自动化测试覆盖，本轮决定不做，在此标注设计债。
-    private void performHapticInternal(android.os.Vibrator vibrator, String type, int apiLevel) {
+    private void performHapticInternal(android.os.Vibrator vibrator, String type) {
         switch (type) {
                 case "BUTTON_PRESS":
-                    if (apiLevel >= 31) {
+                    if (Build.VERSION.SDK_INT >= 31) {
                         try {
                             android.os.VibrationEffect effect = android.os.VibrationEffect.createPredefined(
                                 android.os.VibrationEffect.EFFECT_CLICK);
                             vibrator.vibrate(effect);
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 15);
+                            fallbackVibrate(vibrator, 15);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 15);
+                        fallbackVibrate(vibrator, 15);
                     }
                     break;
 
                 case "PIECE_SELECT":
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.3f, 0.0f}, new long[]{0, 30, 20})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.3f, 0.0f}, new long[]{0, 30, 20})) {
                         // PWLE succeeded (or falls through to waveform below)
-                    } else if (apiLevel >= 31) {
+                    } else if (Build.VERSION.SDK_INT >= 31) {
                         try {
                             android.os.VibrationEffect effect = android.os.VibrationEffect.createPredefined(
                                 android.os.VibrationEffect.EFFECT_TICK);
                             vibrator.vibrate(effect);
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 10);
+                            fallbackVibrate(vibrator, 10);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 10);
+                        fallbackVibrate(vibrator, 10);
                     }
                     break;
 
                 case "PIECE_MOVE":
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.5f, 0.0f}, new long[]{0, 40, 25})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.5f, 0.0f}, new long[]{0, 40, 25})) {
                         // PWLE succeeded (or falls through to waveform below)
-                    } else if (apiLevel >= 31) {
+                    } else if (Build.VERSION.SDK_INT >= 31) {
                         try {
                             android.os.VibrationEffect effect = android.os.VibrationEffect.createPredefined(
                                 android.os.VibrationEffect.EFFECT_HEAVY_CLICK);
                             vibrator.vibrate(effect);
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 25);
+                            fallbackVibrate(vibrator, 25);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 25);
+                        fallbackVibrate(vibrator, 25);
                     }
                     break;
 
@@ -235,18 +239,18 @@ public class HapticManager {
                 //   six piece types have distinct, personality-matched feedback.
                 case "PAWN_MOVE":
                     // Light quiver — three tiny ticks (the "瑟瑟发抖" shiver)
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.15f, 0.05f, 0.15f, 0.05f, 0.15f, 0.0f}, new long[]{0, 12, 8, 12, 8, 12, 8})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.15f, 0.05f, 0.15f, 0.05f, 0.15f, 0.0f}, new long[]{0, 12, 8, 12, 8, 12, 8})) {
                         // PWLE succeeded (or falls through to waveform below)
-                    } else if (apiLevel >= 26) {
+                    } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 12, 8, 12, 8, 12};
                             int[] amplitudes = {0, 60, 20, 60, 20, 60};
                             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 20);
+                            fallbackVibrate(vibrator, 20);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 20);
+                        fallbackVibrate(vibrator, 20);
                     }
                     break;
 
@@ -254,18 +258,18 @@ public class HapticManager {
                     // Agile jump + crisp landing — a gentle lift-off ramp, a brief
                     // mid-air gap, then a sharp crisp "ding" tick (the L-shape
                     // parabolic jump + crisp ding landing from the sound/animation).
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.35f, 0.1f, 0.7f, 0.0f}, new long[]{0, 30, 40, 25, 15})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.35f, 0.1f, 0.7f, 0.0f}, new long[]{0, 30, 40, 25, 15})) {
                         // PWLE: ramp up (lift-off) → gap (mid-air) → sharp peak (landing ding)
-                    } else if (apiLevel >= 26) {
+                    } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 30, 40, 25};
                             int[] amplitudes = {0, 100, 30, 200};
                             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 60);
+                            fallbackVibrate(vibrator, 60);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 60);
+                        fallbackVibrate(vibrator, 60);
                     }
                     break;
 
@@ -273,18 +277,18 @@ public class HapticManager {
                     // Sharp smooth glide — a single smooth swell (no hard peak);
                     // the bishop slides swiftly and cleanly along the diagonal.
                     // Matches the sawtooth-glide + filter-sweep sound (270ms).
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.4f, 0.45f, 0.2f, 0.0f}, new long[]{0, 40, 50, 40, 20})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.4f, 0.45f, 0.2f, 0.0f}, new long[]{0, 40, 50, 40, 20})) {
                         // PWLE: smooth ramp up → smooth ramp down (bell-curve, no tick)
-                    } else if (apiLevel >= 26) {
+                    } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 40, 50, 40};
                             int[] amplitudes = {0, 120, 140, 60};
                             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 70);
+                            fallbackVibrate(vibrator, 70);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 70);
+                        fallbackVibrate(vibrator, 70);
                     }
                     break;
 
@@ -292,136 +296,136 @@ public class HapticManager {
                     // Fierce charge-dash-impact — a low charge rumble, a brief dash
                     // gap, then a heavy impact thud (matches the 3-stage rook sound
                     // and the light board shake on landing).
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.5f, 0.15f, 0.85f, 0.3f, 0.5f, 0.0f}, new long[]{0, 25, 35, 60, 25, 40, 20})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.5f, 0.15f, 0.85f, 0.3f, 0.5f, 0.0f}, new long[]{0, 25, 35, 60, 25, 40, 20})) {
                         // PWLE: low charge → gap (dash whoosh) → heavy impact thud
-                    } else if (apiLevel >= 26) {
+                    } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 25, 35, 60, 25, 40};
                             int[] amplitudes = {0, 150, 40, 255, 80, 150};
                             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 120);
+                            fallbackVibrate(vibrator, 120);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 120);
+                        fallbackVibrate(vibrator, 120);
                     }
                     break;
 
                 case "QUEEN_MOVE":
                     // Massive impact — the "铿锵有声、掷地有声" resounding slam
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.8f, 0.3f, 1.0f, 0.2f, 0.7f, 0.0f}, new long[]{0, 60, 40, 120, 50, 80, 40})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.8f, 0.3f, 1.0f, 0.2f, 0.7f, 0.0f}, new long[]{0, 60, 40, 120, 50, 80, 40})) {
                         // PWLE succeeded (or falls through to waveform below)
-                    } else if (apiLevel >= 26) {
+                    } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 60, 40, 120, 50, 80};
                             int[] amplitudes = {0, 200, 80, 255, 130, 180};
                             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 300);
+                            fallbackVibrate(vibrator, 300);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 300);
+                        fallbackVibrate(vibrator, 300);
                     }
                     break;
 
                 case "KING_MOVE":
                     // Heavy regal — four measured thuds (the "威严庄重" solemn steps)
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.6f, 0.2f, 0.6f, 0.2f, 0.6f, 0.2f, 0.6f, 0.0f}, new long[]{0, 50, 60, 50, 60, 50, 60, 50, 40})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.6f, 0.2f, 0.6f, 0.2f, 0.6f, 0.2f, 0.6f, 0.0f}, new long[]{0, 50, 60, 50, 60, 50, 60, 50, 40})) {
                         // PWLE succeeded (or falls through to waveform below)
-                    } else if (apiLevel >= 26) {
+                    } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 50, 60, 50, 60, 50, 60, 50};
                             int[] amplitudes = {0, 180, 60, 180, 60, 180, 60, 180};
                             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 250);
+                            fallbackVibrate(vibrator, 250);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 250);
+                        fallbackVibrate(vibrator, 250);
                     }
                     break;
 
                 case "PIECE_CAPTURE":
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.6f, 0.2f, 0.6f, 0.0f}, new long[]{0, 30, 20, 30, 20})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.6f, 0.2f, 0.6f, 0.0f}, new long[]{0, 30, 20, 30, 20})) {
                         // PWLE succeeded (or falls through to waveform below)
-                    } else if (apiLevel >= 31) {
+                    } else if (Build.VERSION.SDK_INT >= 31) {
                         try {
                             vibrator.vibrate(android.os.VibrationEffect.createPredefined(
                                 android.os.VibrationEffect.EFFECT_DOUBLE_CLICK));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 40);
+                            fallbackVibrate(vibrator, 40);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 40);
+                        fallbackVibrate(vibrator, 40);
                     }
                     break;
 
                 case "SLIDER_DRAG":
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.15f, 0.0f}, new long[]{0, 15, 10})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.15f, 0.0f}, new long[]{0, 15, 10})) {
                         // PWLE succeeded (or falls through to waveform below)
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 8);
+                        fallbackVibrate(vibrator, 8);
                     }
                     break;
 
                 case "TAB_SWITCH":
-                    if (apiLevel >= 31) {
+                    if (Build.VERSION.SDK_INT >= 31) {
                         try {
                             vibrator.vibrate(android.os.VibrationEffect.createPredefined(
                                 android.os.VibrationEffect.EFFECT_CLICK));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 20);
+                            fallbackVibrate(vibrator, 20);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 20);
+                        fallbackVibrate(vibrator, 20);
                     }
                     break;
 
                 case "TOGGLE_ON":
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.2f, 0.5f, 0.0f}, new long[]{0, 30, 30, 20})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.2f, 0.5f, 0.0f}, new long[]{0, 30, 30, 20})) {
                         // PWLE succeeded (or falls through to waveform below)
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 30);
+                        fallbackVibrate(vibrator, 30);
                     }
                     break;
 
                 case "TOGGLE_OFF":
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.5f, 0.2f, 0.0f}, new long[]{0, 30, 30, 20})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.5f, 0.2f, 0.0f}, new long[]{0, 30, 30, 20})) {
                         // PWLE succeeded (or falls through to waveform below)
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 20);
+                        fallbackVibrate(vibrator, 20);
                     }
                     break;
 
                 case "CHECK_ALERT":
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.8f, 0.3f, 0.8f, 0.3f, 0.8f, 0.0f}, new long[]{0, 50, 30, 50, 30, 50, 30})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.8f, 0.3f, 0.8f, 0.3f, 0.8f, 0.0f}, new long[]{0, 50, 30, 50, 30, 50, 30})) {
                         // PWLE succeeded (or falls through to waveform below)
-                    } else if (apiLevel >= 26) {
+                    } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 50, 30, 50, 30, 50};
                             int[] amplitudes = {0, 255, 100, 255, 100, 255};
                             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 200);
+                            fallbackVibrate(vibrator, 200);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 200);
+                        fallbackVibrate(vibrator, 200);
                     }
                     break;
 
                 case "GAME_OVER":
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.6f, 0.3f, 0.8f, 0.1f, 0.0f}, new long[]{0, 100, 50, 200, 80, 50})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.6f, 0.3f, 0.8f, 0.1f, 0.0f}, new long[]{0, 100, 50, 200, 80, 50})) {
                         // PWLE succeeded (or falls through to waveform below)
-                    } else if (apiLevel >= 26) {
+                    } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 100, 50, 200, 80};
                             int[] amplitudes = {0, 200, 100, 255, 30};
                             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 400);
+                            fallbackVibrate(vibrator, 400);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 400);
+                        fallbackVibrate(vibrator, 400);
                     }
                     break;
 
@@ -442,40 +446,40 @@ public class HapticManager {
                 //   the rook obeys instantly with a heavy thud.
                 case "CASTLE":
                     // Two-stage snap + slam — synchronized with playCastleRookMove
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 1.0f, 0.3f, 0.85f, 0.0f}, new long[]{0, 35, 10, 60, 15})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 1.0f, 0.3f, 0.85f, 0.0f}, new long[]{0, 35, 10, 60, 15})) {
                         // PWLE succeeded
-                    } else if (apiLevel >= 26) {
+                    } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 35, 10, 60};
                             int[] amplitudes = {0, 255, 80, 220};
                             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 105);
+                            fallbackVibrate(vibrator, 105);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 105);
+                        fallbackVibrate(vibrator, 105);
                     }
                     break;
 
                 case "PROMOTION":
                     // Celebratory ascending triad — three rising pulses
-                    if (apiLevel >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.3f, 0.15f, 0.5f, 0.2f, 0.8f, 0.0f}, new long[]{0, 30, 20, 30, 20, 50, 20})) {
+                    if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.3f, 0.15f, 0.5f, 0.2f, 0.8f, 0.0f}, new long[]{0, 30, 20, 30, 20, 50, 20})) {
                         // PWLE succeeded
-                    } else if (apiLevel >= 26) {
+                    } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 30, 20, 30, 20, 50};
                             int[] amplitudes = {0, 80, 30, 140, 50, 220};
                             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
                         } catch (Exception e) { // v1.2.3 (S1181): vibrate() throws RuntimeException subtypes
-                            fallbackVibrate(vibrator, apiLevel, 100);
+                            fallbackVibrate(vibrator, 100);
                         }
                     } else {
-                        fallbackVibrate(vibrator, apiLevel, 100);
+                        fallbackVibrate(vibrator, 100);
                     }
                     break;
 
                 default:
-                    fallbackVibrate(vibrator, apiLevel, 15);
+                    fallbackVibrate(vibrator, 15);
                     break;
             }
     }
@@ -504,7 +508,7 @@ public class HapticManager {
         }
         if (Build.VERSION.SDK_INT < 26) {
             // createWaveform(int[]) requires API 26+. Caller will fall
-            // through to fallbackVibrate(Vibrator, int, long) which uses
+            // through to fallbackVibrate(Vibrator, long) which uses
             // the deprecated vibrate(long) on older API levels.
             return false;
         }
@@ -531,9 +535,9 @@ public class HapticManager {
         }
     }
 
-    private static void fallbackVibrate(Vibrator vibrator, int apiLevel, long durationMs) {
+    private static void fallbackVibrate(Vibrator vibrator, long durationMs) {
         try {
-            if (apiLevel >= 26) {
+            if (Build.VERSION.SDK_INT >= 26) {
                 vibrator.vibrate(VibrationEffect.createOneShot(durationMs, 128));
             } else {
                 vibrator.vibrate(durationMs);

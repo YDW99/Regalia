@@ -311,6 +311,14 @@ public class StockfishNative {
     private final java.util.concurrent.atomic.AtomicLong _evalDeepBatchSeq =
             new java.util.concurrent.atomic.AtomicLong(0);
     private volatile long _evalDeepBatchActiveSeq = -1;
+    /** v1.2.4 round-115 (P1-9): identity of the NEWEST begin request, so a
+     *  rejected begin only clears the "requested" owner it still holds. */
+    private volatile long _evalDeepBatchRequestedSeq = -1;
+    /** v1.2.4 round-115 (P2-11): bumped by every path that invalidates a batch
+     *  begin's option application (engineStop, teardown, runtime reset). The
+     *  begin task re-checks it under _evalOptionLock before publishing
+     *  _evalOptionsApplied. */
+    private volatile long _evalOptionEpoch = 0;
     /**
      * v1.2.4 round-108 (R-01): whether the batch's eval-mode options have actually
      * been pushed to the live engine yet.
@@ -499,21 +507,33 @@ public class StockfishNative {
      * (e.g. _evalLoading=true forever). On rejection, fire onEngineError so JS resets.
      */
     private void safeExecute(Runnable r, String tag) {
+        safeExecute(r, tag, null);
+    }
+
+    /**
+     * v1.2.4 round-115 (P1-9): rejection cleanup is caller-supplied and identity
+     *   guarded. The old code cleared the batch flags for ANY rejected BEGIN —
+     *   including one that no longer owned the request, so a stale rejection could
+     *   wipe a newer batch — and did nothing at all for a rejected END, which left
+     *   _evalDeepBatchActive stuck true (later evals skipped their own option
+     *   application and handleBestMove restored gameplay options mid-batch) and
+     *   never dispatched onEvalDeepBatchEnded() (a deferred webView.onPause()
+     *   leaked for the rest of the background episode).
+     */
+    private void safeExecute(Runnable r, String tag, Runnable onRejected) {
         try {
             _engineExecutor.execute(r);
         } catch (java.util.concurrent.RejectedExecutionException e) {
             Log.w(TAG, tag + ": executor rejected (shutdown in progress?)", e); // mobsf-ignore: android_logging
-            // v1.2.4 round-94 (P1-06): a rejected begin-batch task used to
-            //   leave the batch flag set forever (subsequent deep evals ran
-            //   without eval-mode options and restoreGameplayOptions() was
-            //   permanently skipped). Clear both halves of the state here.
-            if (TAG_EVAL_DEEP_BEGIN.equals(tag)) {
-                _evalDeepBatchRequested = false;
-                _evalDeepBatchActive = false;
-                _evalOptionsApplied = false;   // round-108 (R-01): keep the window flag in lockstep
+            if (onRejected != null) {
+                try {
+                    onRejected.run();
+                } catch (Throwable cleanupFailure) {
+                    Log.w(TAG, tag + ": rejection cleanup failed", cleanupFailure); // mobsf-ignore: android_logging
+                }
             }
             try {
-                postJsCallback("onEngineError(" + escapeJsString(isEnglishMode() ? "Engine busy, please retry" : "\u5f15\u64ce\u5fd9\uff0c\u8bf7\u91cd\u8bd5") + ")");
+                postEngineError(ENGINE_ERROR_BUSY, null);
             } catch (Exception ignored) {}
         }
     }
@@ -869,8 +889,23 @@ public class StockfishNative {
     // B8 FIX: Constructor uses context.getApplicationContext() to prevent leaking
     // the Activity. The Activity is stored separately via a WeakReference for
     // WebView access and exitApp() only.
+    /**
+     * v1.2.4 round-115 (P1-14): the most recently constructed instance, kept so a
+     *   lifecycle flush still works after the fallback UI or a failed re-creation
+     *   dropped MainActivity's own reference. persistentFlush() only commits
+     *   SharedPreferences, so holding the instance is safe even for a stopped
+     *   engine; the app has a single engine per process by design.
+     */
+    private static volatile StockfishNative sFlushInstance;
+
+    /** v1.2.4 round-115 (P1-14): see {@link #sFlushInstance}. */
+    static StockfishNative flushInstance() {
+        return sFlushInstance;
+    }
+
     public StockfishNative(Context context) {
         this.context = context.getApplicationContext();
+        sFlushInstance = this;   // round-115 (P1-14)
         // If the caller is an Activity, store a weak reference for WebView/exitApp access
         if (context instanceof Activity) {
             this.activityRef = new WeakReference<>((Activity) context);
@@ -884,6 +919,16 @@ public class StockfishNative {
         // v1.2.0 Phase 73: Initialize manager class instances (God Module split)
         // v1.2.1: EngineConfigManager / UciProtocolHandler / MessageBus instantiations removed (round-4 cleanup).
         this._pgnCacheManager = new PgnCacheManager(this.context);
+        // v1.2.4 round-115 (P2-39): crash-residue sweep for this app's files dir —
+        //   the eval cache writes its `.regalia-*.tmp` files there. It runs once per
+        //   engine instance, before this process writes anything, so it can never
+        //   delete a live writer's temp file. PgnCacheManager sweeps its own dir.
+        try {
+            AtomicFileStore.sweepStaleTemps(this.context.getFilesDir(),
+                    AtomicFileStore.STALE_TEMP_AGE_MS, AtomicFileStore.MAX_STALE_TEMP_BYTES);
+        } catch (Throwable sweepFailure) {
+            Log.w(TAG, "files-dir stale temp sweep failed", sweepFailure); // mobsf-ignore: android_logging
+        }
         this._jsBridgeGateway = new JsBridgeGateway(this.context);
         this._engineProcessManager = new EngineProcessManager(new EngineProcessManager.ChmodProvider() {
             @Override
@@ -1041,62 +1086,25 @@ public class StockfishNative {
         }
     }
 
-    // ===================== ENGINE ERROR SURFACE (round-112 WORK-CQ-01) =====================
-    // v1.2.4 round-112 (WORK-CQ-01): the page must never receive a RAW
-    //   exception message. Every onEngineError send site used to concatenate
-    //   e.getMessage() into the JS payload, and the JS layer shows that text
-    //   to the user (toast) AND puts it into the persistent notification bar
-    //   — so an IOException/exception message (file paths, engine output,
-    //   internal state) was handed to the page and displayed verbatim.
-    //   escapeJsString() only prevents CODE INJECTION (it escapes quotes and
-    //   control characters); it does NOT minimize what is disclosed. Those are
-    //   two different jobs and only the second one is fixed here.
-    //   The page now receives a STABLE, BILINGUAL, generic message chosen
-    //   from a FINITE set of error codes. The original exception stays in the
-    //   CONTROLLED JAVA LOG (class + stack trace) so diagnostics survive.
-    //   Nothing here may carry PGN text, a FEN, a full JS callback payload
-    //   or signing material into the log.
+    // ===================== ENGINE ERROR SURFACE (round-114 R-20) =====================
+    // Java owns diagnostics; JavaScript owns presentation. The page receives
+    // only a finite, locale-independent machine code. Raw exception messages,
+    // filesystem paths and engine output stay in the controlled Java log.
     private static final String ENGINE_ERROR_INIT = "engine_init_failed";
     private static final String ENGINE_ERROR_START = "engine_start_failed";
     private static final String ENGINE_ERROR_RESTART = "engine_restart_failed";
+    private static final String ENGINE_ERROR_BUSY = "engine_busy";
+    private static final String ENGINE_ERROR_NOT_READY = "engine_not_ready";
+    private static final String ENGINE_ERROR_SHUTDOWN = "shutdown_in_progress";
+    private static final String ENGINE_ERROR_MISSING = "engine_file_missing";
+    private static final String ENGINE_ERROR_INIT_TIMEOUT = "engine_init_timeout";
+    private static final String ENGINE_ERROR_INIT_INTERRUPTED = "engine_init_interrupted";
+    private static final String ENGINE_ERROR_RECOVERY = "engine_recovery_failed";
 
-    /**
-     * v1.2.4 round-112 (WORK-CQ-01): the stable, bilingual text for an engine
-     *   error code. The set is FINITE and the wording never embeds an
-     *   exception message, a path or any other runtime detail.
-     */
-    private String engineErrorText(String code) {
-        boolean en = isEnglishMode();
-        if (ENGINE_ERROR_INIT.equals(code)) {
-            return en ? "Engine initialization failed" : "\u5f15\u64ce\u521d\u59cb\u5316\u5931\u8d25";
-        }
-        if (ENGINE_ERROR_START.equals(code)) {
-            return en ? "Engine start failed" : "\u5f15\u64ce\u542f\u52a8\u5931\u8d25";
-        }
-        if (ENGINE_ERROR_RESTART.equals(code)) {
-            return en ? "Engine restart failed" : "\u5f15\u64ce\u91cd\u542f\u5931\u8d25";
-        }
-        return en ? "Engine error" : "\u5f15\u64ce\u9519\u8bef";
-    }
-
-    /**
-     * v1.2.4 round-112 (WORK-CQ-01): the SINGLE sink for engine failures that
-     *   reach the page.
-     *
-     *   @param code  a stable error code from the finite set above; it is
-     *                logged (never rendered) so a log reader can tell the
-     *                failure classes apart.
-     *   @param cause the original exception. It is recorded in the CONTROLLED
-     *                JAVA LOG (class + stack trace) and NEVER forwarded to the
-     *                page — the page only ever sees engineErrorText(code).
-     *
-     *   The call TIMING and the state cleanup around it (initStarted /
-     *   engineReady / clearRestartInProgress) are unchanged: this helper only
-     *   replaces the PAYLOAD.
-     */
+    /** Send one stable error code; never serialize a Throwable into JavaScript. */
     private void postEngineError(String code, Throwable cause) {
         Log.e(TAG, "engine error (" + code + ")", cause); // mobsf-ignore: android_logging
-        postJsCallback("onEngineError(" + escapeJsString(engineErrorText(code)) + ")");
+        postJsCallback("onEngineError(" + escapeJsString(code) + ")");
     }
 
     private volatile boolean initStarted = false;
@@ -1158,16 +1166,8 @@ public class StockfishNative {
             return;
         }
         if (initStarted && !engineReady) {
-            Log.w(TAG, "initEngine: initStarted=true but engine not ready — allowing retry");
-            initStarted = false;
-        }
-        // FIX: After shutdown(), _engineExecutor is terminated. Recreate it before use.
-        try {
-            if (_engineExecutor.isShutdown()) {
-                _engineExecutor = createEngineExecutor();
-            }
-        } catch (Exception e) {
-            _engineExecutor = createEngineExecutor();
+            Log.i(TAG, "initEngine: initialization already in flight, skipping duplicate start");
+            return;
         }
         initStarted = true;
         clearRestartInProgress(); // Reset lock for fresh init
@@ -1188,41 +1188,47 @@ public class StockfishNative {
         } else {
             Log.i(TAG, "initEngine: concurrent shutdown detected (generation changed) — keeping shutdown flags set");
         }
+        final Runnable initTask = new Runnable() {
+            public void run() {
+                try {
+                    startEngine();
+                } catch (Throwable e) { // round-47: intentional last-resort worker guard
+                    initStarted = false;
+                    engineReady = false;
+                    clearRestartInProgress();
+                    // v1.2.4 round-112 (WORK-CQ-01): expose only the stable
+                    // machine code; retain the Throwable in the controlled log.
+                    postEngineError(ENGINE_ERROR_INIT, e);
+                }
+            }
+        };
         try {
-            _engineExecutor.execute(new Runnable() {
-                public void run() {
-                    try {
-                        startEngine();
-                    } catch (Throwable e) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，吞掉 Error 也要复位状态并通知 JS，防止引擎初始化线程因 Error 死亡
-                        initStarted = false;
-                        engineReady = false;
-                        clearRestartInProgress();
-                        // v1.2.4 round-112 (WORK-CQ-01): the page gets the
-                        //   stable bilingual INIT code — never the raw
-                        //   exception message. The throwable itself is still
-                        //   recorded by postEngineError in the controlled
-                        //   Java log, so diagnostics survive.
-                        postEngineError(ENGINE_ERROR_INIT, e);
-                    }
+            // Preserve the historical recovery from a broken isShutdown()
+            // implementation, but keep executor-construction failures inside
+            // the single terminal path below as well.
+            try {
+                if (_engineExecutor == null || _engineExecutor.isShutdown()) {
+                    _engineExecutor = createEngineExecutor();
                 }
-            });
-        } catch (java.util.concurrent.RejectedExecutionException e) {
-            Log.w(TAG, "initEngine: executor rejected, recreating");
-            _engineExecutor = createEngineExecutor();
-            _engineExecutor.execute(new Runnable() {
-                public void run() {
-                    try {
-                        startEngine();
-                    } catch (Throwable t) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎初始化重试线程因 Error 死亡
-                        initStarted = false;
-                        engineReady = false;
-                        clearRestartInProgress();
-                        // v1.2.4 round-112 (WORK-CQ-01): stable bilingual INIT
-                        //   code on the page; raw message stays in the log.
-                        postEngineError(ENGINE_ERROR_INIT, t);
-                    }
-                }
-            });
+            } catch (Exception e) {
+                _engineExecutor = createEngineExecutor();
+            }
+            try {
+                _engineExecutor.execute(initTask);
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                Log.w(TAG, "initEngine: executor rejected, recreating");
+                _engineExecutor = createEngineExecutor();
+                _engineExecutor.execute(initTask);
+            }
+        } catch (Throwable t) {
+            // R-09: first/second submission rejection and executor-construction
+            // failure share one terminal path. Never leave the watchdog stuck
+            // in in-flight state, and never emit duplicate INIT notifications.
+            initStarted = false;
+            engineReady = false;
+            clearRestartInProgress();
+            Log.e(TAG, "initEngine: submission failed", t); // mobsf-ignore: android_logging
+            postEngineError(ENGINE_ERROR_INIT, t);
         }
     }
 
@@ -1348,7 +1354,7 @@ public class StockfishNative {
         safeExecute(new Runnable() { // tag: engineGoDepth
             public void run() {
                 if (!engineReady) {
-                    postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
+                    postEngineError(ENGINE_ERROR_NOT_READY, null);
                     return;
                 }
                 if (compensateRacedStop(enqSeq, TAG_GO_DEPTH)) return; // v1.2.4 round-94 (P1-03)
@@ -1547,23 +1553,17 @@ public class StockfishNative {
      */
     private void awaitReadyAfterNewGame(String callerTag) {
         sendUciCommand("ucinewgame");
-        final CountDownLatch newGameLatch = new CountDownLatch(1);
-        // v1.1.2 PHASE 71 (concurrency fix): serialize readyOkLatchHolder
-        //   access on _readyOkLock so that a concurrent sendSetOptionAndWait
-        //   call (JS binder thread) cannot overwrite our latch mid-wait.
+        final ReadyOkRequest request = new ReadyOkRequest(new CountDownLatch(1), null);
         synchronized (_readyOkLock) {
-            readyOkLatchHolder = newGameLatch;
-            sendUciCommand("isready");
-            try {
-                boolean gotReadyOk = newGameLatch.await(5, TimeUnit.SECONDS);
-                if (!gotReadyOk) Log.w(TAG, "Timeout waiting for readyok after ucinewgame");
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt(); // v1.2.0 Phase 73: re-interrupt
-                Log.w(TAG, callerTag + ": interrupted waiting for readyok");
-            } finally {
-                readyOkLatchHolder = null;
+            _pendingReadyOkRequests.add(request);
+            if (!sendUciCommand("isready")) {
+                _pendingReadyOkRequests.remove(request);
+                request.cancelForTeardown();
+                Log.w(TAG, callerTag + ": could not send isready after ucinewgame"); // mobsf-ignore: android_logging
+                return;
             }
         }
+        awaitReadyOkRequest(request, 5000L, "ucinewgame (" + callerTag + ")");
     }
     private void engineGoInternal(final String fen, final int level, final boolean needNewGame,
                                   final long requestId) {
@@ -1572,7 +1572,7 @@ public class StockfishNative {
         safeExecute(new Runnable() { // tag: engineGoInternal
             public void run() {
                 if (!engineReady) {
-                    postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
+                    postEngineError(ENGINE_ERROR_NOT_READY, null);
                     return;
                 }
                 if (compensateRacedStop(enqSeq, TAG_GO_INTERNAL)) return; // v1.2.4 round-94 (P1-03)
@@ -1653,7 +1653,7 @@ public class StockfishNative {
         safeExecute(new Runnable() { // tag: engineGoTimed
             public void run() {
                 if (!engineReady) {
-                    postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
+                    postEngineError(ENGINE_ERROR_NOT_READY, null);
                     return;
                 }
                 // v1.0.4 Rev35 TIMED-GAME FIX: Record the JS-side clock snapshot
@@ -1737,7 +1737,7 @@ public class StockfishNative {
         safeExecute(new Runnable() { // tag: engineHint
             public void run() {
                 if (!engineReady) {
-                    postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
+                    postEngineError(ENGINE_ERROR_NOT_READY, null);
                     return;
                 }
                 if (compensateRacedStop(enqSeq, TAG_HINT)) return; // v1.2.4 round-94 (P1-03)
@@ -1761,7 +1761,7 @@ public class StockfishNative {
         safeExecute(new Runnable() { // tag: engineEval
             public void run() {
                 if (!engineReady) {
-                    postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
+                    postEngineError(ENGINE_ERROR_NOT_READY, null);
                     return;
                 }
                 if (compensateRacedStop(enqSeq, TAG_EVAL)) return; // v1.2.4 round-94 (P1-03)
@@ -1814,7 +1814,7 @@ public class StockfishNative {
         safeExecute(new Runnable() { // tag: engineEvalDeep
             public void run() {
                 if (!engineReady) {
-                    postJsCallback("onEngineError(" + escapeJsString("Engine not ready") + ")");
+                    postEngineError(ENGINE_ERROR_NOT_READY, null);
                     return;
                 }
                 if (compensateRacedStop(enqSeq, TAG_EVAL_DEEP)) return; // v1.2.4 round-94 (P1-03)
@@ -1885,21 +1885,33 @@ public class StockfishNative {
     public void engineEvalDeepBeginBatch() {
         _evalDeepBatchRequested = true;
         final long beginSeq = _evalDeepBatchSeq.incrementAndGet();   // round-95 (C11) / round-98 B-01
+        _evalDeepBatchRequestedSeq = beginSeq;   // round-115 (P1-9): request identity
         safeExecute(new Runnable() { // tag: engineEvalDeepBeginBatch
             public void run() {
                 if (!engineReady) {
                     // v1.2.4 round-94 (P1-06): clear on fail-fast too — a
                     //   "flag stays set" here silently disabled eval-mode
                     //   options for every later eval on this engine.
-                    _evalDeepBatchRequested = false;
-                    _evalDeepBatchActive = false;
-                    _evalOptionsApplied = false;   // round-108 (R-01): keep the window flag in lockstep
+                    // v1.2.4 round-115 (P1-9): only THIS begin's own state may be
+                    //   cleared; a newer begin that already owns the request keeps it.
+                    synchronized (_evalOptionLock) {
+                        if (_evalDeepBatchRequestedSeq == beginSeq) {
+                            _evalDeepBatchRequested = false;
+                        }
+                        if (_evalDeepBatchActiveSeq == beginSeq) {
+                            _evalDeepBatchActive = false;
+                            _evalOptionsApplied = false;
+                            _evalDeepBatchActiveSeq = -1;
+                            _evalOptionEpoch++;
+                        }
+                    }
                     return;
                 }
                 // Ownership moves to the executor: the flag is set INSIDE the
                 // task, so task rejection can no longer leak a stuck true.
                 // v1.2.4 round-105 (T-02): flag-set + option application is ONE atomic
                 //   unit against engineStop() restore -- see _evalOptionLock.
+                final long epochAtBegin;   // round-115 (P2-11): captured inside the lock
                 synchronized (_evalOptionLock) {
                     // v1.2.4 round-108 (R-01): the critical section is reduced to the
                     //   flag writes. That is all T-02 needed: engineStop()'s
@@ -1916,6 +1928,7 @@ public class StockfishNative {
                     _evalDeepBatchActive = true;
                     _evalDeepBatchActiveSeq = beginSeq;   // round-95 (C11)
                     _evalOptionsApplied = false;
+                    epochAtBegin = _evalOptionEpoch;   // round-115 (P2-11)
                 }
                 // ---- everything below runs OUTSIDE _evalOptionLock (round-108 R-01) ----
                 // Stop any in-flight gameplay search before changing options.
@@ -1941,15 +1954,44 @@ public class StockfishNative {
                     //   moment.
                 forceFullStrength();
                 applyEvalModeOptions();
-                // round-108 (R-01): the window closes only now — the live engine
-                //   finally holds eval options, so a batch step may legitimately skip
-                //   its own apply from here on.
-                _evalOptionsApplied = true;
+                // round-108 (R-01) + round-115 (P2-11): the window closes only now —
+                //   the live engine finally holds eval options. The publish happens
+                //   under _evalOptionLock with an epoch check: a stop/restore that
+                //   landed while applyEvalModeOptions() was running bumped
+                //   _evalOptionEpoch, so the flag must stay false (the next batch step
+                //   applies the options itself) instead of blessing gameplay options
+                //   for the rest of the batch.
+                synchronized (_evalOptionLock) {
+                    if (epochAtBegin == _evalOptionEpoch
+                            && _evalDeepBatchActive
+                            && _evalDeepBatchActiveSeq == beginSeq) {
+                        _evalOptionsApplied = true;
+                    } else {
+                        _evalOptionsApplied = false;
+                    }
+                }
                 // v1.2.3 round-51 (BG-2): batch start — re-arm the partial wake lock
                 //   so background analysis starts with a full 30-minute budget.
                 EngineService.refreshWakeLock();
             }
-        }, TAG_EVAL_DEEP_BEGIN);
+        }, TAG_EVAL_DEEP_BEGIN, new Runnable() {
+            // v1.2.4 round-115 (P1-9): only the begin that still OWNS the request may
+            //   clear it, and only its own active batch may be dropped — a rejected
+            //   begin must never wipe a NEWER batch's flags.
+            public void run() {
+                synchronized (_evalOptionLock) {
+                    if (_evalDeepBatchRequestedSeq == beginSeq) {
+                        _evalDeepBatchRequested = false;
+                    }
+                    if (_evalDeepBatchActiveSeq == beginSeq) {
+                        _evalDeepBatchActive = false;
+                        _evalOptionsApplied = false;
+                        _evalDeepBatchActiveSeq = -1;
+                        _evalOptionEpoch++;
+                    }
+                }
+            }
+        });
     }
 
     /**
@@ -2003,22 +2045,7 @@ public class StockfishNative {
                 // round-53 (S6201): pattern matching for instanceof — the
                 //   pattern variable is effectively final, so the anonymous
                 //   Runnable captures it directly (no cast needed).
-                final Activity act = activityRef.get();
-                if (act instanceof MainActivity mainActivity) {
-                    mainHandler.post(new Runnable() {
-                        public void run() {
-                            try {
-                                mainActivity.onEvalDeepBatchEnded();
-                            // round-53 (S1181): catch Exception, not Throwable —
-                            //   an Error (OOM, ThreadDeath) must not be swallowed
-                            //   here; onEvalDeepBatchEnded only raises RuntimeExceptions
-                            //   in practice (WebView state guards), which Exception covers.
-                            } catch (Exception t) {
-                                Log.w(TAG, "onEvalDeepBatchEnded dispatch failed", t);
-                            }
-                        }
-                    });
-                }
+                dispatchEvalDeepBatchEnded();
                 if (!engineReady) return;
                 // v1.2.3 round-58 (ghost-EVAL fix, mirror): only run the
                 //   stop-and-wait when a search COULD be in flight. After a
@@ -2062,7 +2089,28 @@ public class StockfishNative {
                     }
                 }
             }
-        }, "engineEvalDeepEndBatch");
+        }, "engineEvalDeepEndBatch", new Runnable() {
+            // v1.2.4 round-115 (P1-9): a rejected END must still release the batch it
+            //   owns and dispatch the Activity notification — otherwise
+            //   _evalDeepBatchActive stays true forever and a deferred
+            //   webView.onPause() never fires. Option restore is left to the next
+            //   applySettings()/restart: the executor is already shutting down.
+            public void run() {
+                boolean owned;
+                synchronized (_evalOptionLock) {
+                    owned = (endSeq == _evalDeepBatchActiveSeq);
+                    if (owned) {
+                        _evalDeepBatchActive = false;
+                        _evalOptionsApplied = false;
+                        _evalDeepBatchActiveSeq = -1;
+                        _evalOptionEpoch++;
+                    }
+                }
+                if (owned) {
+                    dispatchEvalDeepBatchEnded();
+                }
+            }
+        });
     }
 
     /**
@@ -2081,6 +2129,47 @@ public class StockfishNative {
         //   must also honour a batch that was REQUESTED but whose task has not
         //   run yet (or was rejected).
         return _evalDeepBatchRequested || _evalDeepBatchActive;
+    }
+
+    /**
+     * v1.2.4 round-115 (P1-9 / P2-7): the single dispatch point for the
+     *   Activity's deferred-pause callback. Extracted so the END task and the
+     *   END rejection cleanup cannot drift apart.
+     */
+    private void dispatchEvalDeepBatchEnded() {
+        final Activity act = activityRef.get();
+        if (act instanceof MainActivity mainActivity) {
+            mainHandler.post(new Runnable() {
+                public void run() {
+                    try {
+                        mainActivity.onEvalDeepBatchEnded();
+                    // round-53 (S1181): catch Exception, not Throwable —
+                    //   an Error (OOM, ThreadDeath) must not be swallowed
+                    //   here; onEvalDeepBatchEnded only raises RuntimeExceptions
+                    //   in practice (WebView state guards), which Exception covers.
+                    } catch (Exception t) {
+                        Log.w(TAG, "onEvalDeepBatchEnded dispatch failed", t);
+                    }
+                }
+            });
+        }
+    }
+
+    /**
+     * v1.2.4 round-115 (P2-7): symmetric teardown for an in-flight analyze-all
+     *   batch. MainActivity.onDestroy() calls this BEFORE the asynchronous engine
+     *   shutdown: the batch flags must not survive the Activity, and the teardown
+     *   must not touch engine I/O (the executor may already be going away).
+     */
+    public void resetEvalBatchForTeardown() {
+        synchronized (_evalOptionLock) {
+            _evalDeepBatchRequested = false;
+            _evalDeepBatchRequestedSeq = -1;
+            _evalDeepBatchActive = false;
+            _evalOptionsApplied = false;
+            _evalDeepBatchActiveSeq = -1;
+            _evalOptionEpoch++;
+        }
     }
 
     /**
@@ -2251,6 +2340,11 @@ public class StockfishNative {
     @JavascriptInterface
     public boolean isEngineReady() {
         return engineReady;
+    }
+
+    /** Independent in-flight state for MainActivity's retry watchdog (R-09). */
+    public boolean isEngineInitInProgress() {
+        return initStarted && !engineReady;
     }
 
     // v1.0.8 PHASE 22 (bug fix): Expose system dark-mode state to JS.
@@ -2429,7 +2523,7 @@ public class StockfishNative {
             clearRestartInProgress();
             // v1.2.3 round-44 (A1): notify JS — otherwise it waits forever for
             //   an onEngineReady() that will never arrive (exit→reinit race).
-            postJsCallback("onEngineError", "shutdown_in_progress");
+            postEngineError(ENGINE_ERROR_SHUTDOWN, null);
             return;
         }
 
@@ -2451,7 +2545,7 @@ public class StockfishNative {
             Log.e(TAG, "Engine binary resolution failed — resetting initStarted for retry");
             initStarted = false;
             clearRestartInProgress(); // v1.0.8 PHASE 30: clear restart lock so future recoverEngine() calls can proceed
-            postJsCallback("onEngineError(" + escapeJsString(isEnglishMode() ? "Engine file not found, will use offline mode" : "\u5f15\u64ce\u6587\u4ef6\u672a\u627e\u5230\uff0c\u5c06\u4f7f\u7528\u79bb\u7ebf\u6a21\u5f0f") + ")");
+            postEngineError(ENGINE_ERROR_MISSING, null);
             return;
         }
 
@@ -2467,7 +2561,7 @@ public class StockfishNative {
             Log.e(TAG, "Engine process start failed");
             initStarted = false;
             clearRestartInProgress(); // v1.0.8 PHASE 30: clear restart lock so future recoverEngine() calls can proceed
-            postJsCallback("onEngineError(" + escapeJsString(isEnglishMode() ? "Engine start failed - please reinstall" : "\u5f15\u64ce\u542f\u52a8\u5931\u8d25 - \u8bf7\u91cd\u65b0\u5b89\u88c5\u5e94\u7528") + ")");
+            postEngineError(ENGINE_ERROR_START, null);
             return;
         }
 
@@ -2523,7 +2617,7 @@ public class StockfishNative {
                 Log.e(TAG, "Timed out waiting for uciok");
                 cleanupFailedEngine();
                 initStarted = false;
-                postJsCallback("onEngineError(" + escapeJsString(isEnglishMode() ? "Engine initialization timeout" : "\u5f15\u64ce\u521d\u59cb\u5316\u8d85\u65f6") + ")");
+                postEngineError(ENGINE_ERROR_INIT_TIMEOUT, null);
                 return;
             }
         } catch (InterruptedException e) {
@@ -2531,7 +2625,7 @@ public class StockfishNative {
             Log.e(TAG, "Interrupted waiting for uciok");
             cleanupFailedEngine();
             initStarted = false;
-            postJsCallback("onEngineError(" + escapeJsString(isEnglishMode() ? "Engine initialization interrupted" : "\u5f15\u64ce\u521d\u59cb\u5316\u88ab\u4e2d\u65ad") + ")");
+            postEngineError(ENGINE_ERROR_INIT_INTERRUPTED, null);
             return;
         } finally {
             uciOkLatchHolder = null;
@@ -2540,32 +2634,24 @@ public class StockfishNative {
 
         // Step 5: Wait for engine ready (75% -> 90%)
         postJsCallback("onInitProgress(75, " + escapeJsString(isEnglishMode() ? "Waiting for engine ready..." : "\u6b63\u5728\u7b49\u5f85\u5f15\u64ce\u5c31\u7eea...") + ")");
-        final CountDownLatch readyOkLatch = new CountDownLatch(1);
-        // v1.1.2 PHASE 71 (concurrency fix): acquire _readyOkLock for the
-        //   set+wait so that a concurrent sendSetOptionAndWait call (from the
-        //   JS binder thread) cannot overwrite our readyOkLatchHolder mid-wait.
+        final ReadyOkRequest initialReadyRequest =
+                new ReadyOkRequest(new CountDownLatch(1), null);
         synchronized (_readyOkLock) {
-            readyOkLatchHolder = readyOkLatch;
-            sendUciCommand("isready");
-            try {
-                boolean gotReadyOk = readyOkLatch.await(10, TimeUnit.SECONDS);
-                if (!gotReadyOk) {
-                    Log.e(TAG, "Timed out waiting for readyok");
-                    cleanupFailedEngine();
-                    initStarted = false;
-                    postJsCallback("onEngineError(" + escapeJsString(isEnglishMode() ? "Engine initialization timeout" : "\u5f15\u64ce\u521d\u59cb\u5316\u8d85\u65f6") + ")");
-                    return;
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt(); // v1.2.0 Phase 73: re-interrupt
-                Log.e(TAG, "Interrupted waiting for readyok");
+            _pendingReadyOkRequests.add(initialReadyRequest);
+            if (!sendUciCommand("isready")) {
+                _pendingReadyOkRequests.remove(initialReadyRequest);
+                initialReadyRequest.cancelForTeardown();
                 cleanupFailedEngine();
                 initStarted = false;
-                postJsCallback("onEngineError(" + escapeJsString(isEnglishMode() ? "Engine initialization interrupted" : "\u5f15\u64ce\u521d\u59cb\u5316\u88ab\u4e2d\u65ad") + ")");
+                postEngineError(ENGINE_ERROR_INIT, null);
                 return;
-            } finally {
-                readyOkLatchHolder = null;
             }
+        }
+        if (!awaitReadyOkRequest(initialReadyRequest, 10000L, "engine initialization")) {
+            cleanupFailedEngine();
+            initStarted = false;
+            postEngineError(ENGINE_ERROR_INIT, null);
+            return;
         }
 
         // Step 6: Apply settings with correct ordering
@@ -2668,7 +2754,7 @@ public class StockfishNative {
                 //   carries the engine path and the OS error text) stays in
                 //   the CONTROLLED JAVA LOG inside postEngineError and never
                 //   reaches the page.
-                postEngineError(ENGINE_ERROR_START, e2);
+                Log.w(TAG, "Fallback ProcessBuilder failed", e2); // mobsf-ignore: android_logging
                 return false;
             }
         }
@@ -2731,44 +2817,54 @@ public class StockfishNative {
         return true;
     }
 
-    // Latch holders for init sequence
+    // Latch holder for the UCI capability handshake.
     private volatile CountDownLatch uciOkLatchHolder = null;
-    private volatile CountDownLatch readyOkLatchHolder = null;
-    // v1.1.2 PHASE 71 (concurrency fix): dedicated lock for readyOkLatchHolder.
-    //   Previously, the JS binder thread (sendSetOptionAndWait) and the executor
-    //   thread (startEngineInternal / engineGoInternal ucinewgame path) both
-    //   wrote the single volatile `readyOkLatchHolder` field without
-    //   synchronization. If they overlapped, one latch was lost → 3-second
-    //   timeout in sendSetOptionAndWait (or 10s in startEngineInternal). The
-    //   engine only emits ONE readyok per isready, so concurrent isready
-    //   commands are fundamentally racy. Serialize all readyOk set+wait
-    //   operations on this lock so that at most one thread is waiting for
-    //   readyok at a time.
-    private final Object _readyOkLock = new Object();
 
-    // v1.2.4 round-112 (O-03): how long a batched setoption write waits for
-    //   its confirming readyok before the watchdog reports it as
-    //   unconfirmed. Same 3s budget as ONE sendSetOptionAndWait call — the
-    //   batch replaces N such deadlines with a single one.
+    /**
+     * v1.2.4 round-114 (R-02): ONE ordered owner queue for every isready.
+     * A UCI readyok acknowledges exactly one isready, so a blocking waiter and
+     * an option batch must never consume the same line independently.
+     *
+     * The queue is guarded by _readyOkLock. A timed-out request remains as an
+     * abandoned tombstone until its own late readyok arrives; removing it would
+     * let that late line acknowledge the following request incorrectly.
+     */
+    private static final class ReadyOkRequest {
+        final CountDownLatch latch;
+        final EngineConfigHelper.OptionBatchResult batch;
+        volatile boolean confirmed = false;
+        volatile boolean abandoned = false;
+
+        ReadyOkRequest(CountDownLatch latch, EngineConfigHelper.OptionBatchResult batch) {
+            this.latch = latch;
+            this.batch = batch;
+        }
+
+        void confirm() {
+            // A caller may already have timed out, but the protocol response is
+            // still consumed here exactly once. Only a live waiter is confirmed.
+            if (abandoned) return;
+            confirmed = true;
+            if (batch != null) batch.setConfirmed(true);
+            if (latch != null) latch.countDown();
+        }
+
+        void abandon() {
+            abandoned = true;
+        }
+
+        void cancelForTeardown() {
+            abandoned = true;
+            if (latch != null) latch.countDown();
+        }
+    }
+
+    private final Object _readyOkLock = new Object();
+    private final java.util.ArrayDeque<ReadyOkRequest> _pendingReadyOkRequests =
+            new java.util.ArrayDeque<ReadyOkRequest>();
+
+    // v1.2.4 round-112 (O-03): asynchronous batch confirmation deadline.
     private static final long OPTION_BATCH_CONFIRM_TIMEOUT_MS = 3000L;
-    // v1.2.4 round-112 (O-03): the batched setoption writes that are waiting
-    //   for their confirming readyok, oldest first.
-    //
-    //   The confirmation is ASYNCHRONOUS on purpose: the writer must never
-    //   block on the engine (a search does not answer isready, and blocking
-    //   there is what parks the JS bridge thread until the deadline expires
-    //   while the running search starves — the 3s/10s deadlock the blocking
-    //   waiters warn about). So the pending batches live here until the
-    //   reader thread sees the readyok (onEngineReadyOk) or the watchdog
-    //   gives up on them.
-    //
-    //   This queue is deliberately NOT the shared readyOkLatchHolder slot:
-    //   that slot belongs to the blocking waiters (sendSetOptionAndWait, the
-    //   init handshake, awaitReadyAfterNewGame) and the engine emits exactly
-    //   ONE readyok per isready. A batch that took that slot could make a
-    //   blocking waiter time out (10s on the init path).
-    private final java.util.concurrent.ConcurrentLinkedQueue<EngineConfigHelper.OptionBatchResult> _pendingOptionBatches =
-            new java.util.concurrent.ConcurrentLinkedQueue<EngineConfigHelper.OptionBatchResult>();
 
     // ===================== R1/R2 FIX: Extracted recovery helpers =====================
 
@@ -2800,6 +2896,11 @@ public class StockfishNative {
         _evalOptionsApplied = false;   // round-108 (R-01): keep the window flag in lockstep
         _evalDeepBatchActiveSeq = -1;
         _evalDeepBatchRequested = false;
+        // v1.2.4 round-115 (P1-9 / P2-11): the request identity and the option
+        //   epoch are per-runtime state too — a fresh engine incarnation must not
+        //   inherit them.
+        _evalDeepBatchRequestedSeq = -1;
+        _evalOptionEpoch++;
         synchronized (_discardFlagLock) {
             _discardingPonderBestmove = false;
         }
@@ -2878,7 +2979,7 @@ public class StockfishNative {
         //   (now under _stopLatchLock).
         resetEngineRuntimeState();
         _lastPonderMove = null;
-        readyOkLatchHolder = null;
+        failPendingReadyOkRequests();
         uciOkLatchHolder = null;
     }
 
@@ -2888,9 +2989,9 @@ public class StockfishNative {
      * with auto-recovery counting to prevent infinite loops.
      *
      * @param reason Human-readable reason for the recovery (for logging)
-     * @param userMessage Chinese-language message to show the user via onEngineError
+     * @param errorCode stable machine code mapped to bilingual text by JavaScript
      */
-    private void recoverEngine(final String reason, final String userMessage) {
+    private void recoverEngine(final String reason, final String errorCode) {
         // Prevent concurrent restart — if another restart is already in progress, skip
         synchronized (_restartLock) {
             if (_restartInProgress) {
@@ -2919,7 +3020,7 @@ public class StockfishNative {
         if (_engineHealthMonitor.getRecoveryCount() >= MAX_AUTO_RECOVERY) {
             Log.e(TAG, "Auto-recovery limit reached (" + MAX_AUTO_RECOVERY + "), giving up. Reason: " + reason); // mobsf-ignore: android_logging
             clearRestartInProgress();
-            postJsCallback("onEngineError(" + escapeJsString(userMessage) + ")");
+            postEngineError(errorCode, null);
             return;
         }
         // v1.2.3 round-44 (A8): incrementRecoveryCount()/_lastRecoveryTimestamp
@@ -2985,7 +3086,7 @@ public class StockfishNative {
                                 } catch (Throwable t2) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎自动恢复线程因 Error 死亡
                                     Log.e(TAG, "Auto-recovery startEngine failed (" + reason + ")", t2); // mobsf-ignore: android_logging
                                     if (attemptNum >= MAX_AUTO_RECOVERY) {
-                                        postJsCallback("onEngineError(" + escapeJsString(userMessage) + ")");
+                                        postEngineError(errorCode, null);
                                     }
                                 } finally {
                                     clearRestartInProgress();
@@ -3012,7 +3113,7 @@ public class StockfishNative {
                         Log.e(TAG, "Auto-recovery attempt " + attemptNum + " failed (" + reason + ")", t); // mobsf-ignore: android_logging
                         clearRestartInProgress();
                         if (attemptNum >= MAX_AUTO_RECOVERY) {
-                            postJsCallback("onEngineError(" + escapeJsString(userMessage) + ")");
+                            postEngineError(errorCode, null);
                         }
                     }
                 } // mobsf-ignore: android_logging
@@ -3037,7 +3138,7 @@ public class StockfishNative {
                         } catch (Throwable t) {
                             Log.e(TAG, "Recovery retry failed (" + reason + ")", t); // mobsf-ignore: android_logging
                             if (plannedAttempt >= MAX_AUTO_RECOVERY) {
-                                postJsCallback("onEngineError(" + escapeJsString(userMessage) + ")");
+                                postEngineError(errorCode, null);
                             }
                         } finally {
                             clearRestartInProgress();
@@ -3079,7 +3180,7 @@ public class StockfishNative {
                     if (!shutdownRequested) {
                         Log.e(TAG, "Engine output stream ended unexpectedly — attempting auto-recovery");
                         // R1/R2 FIX: Use recoverEngine() instead of inline duplicate code
-                        recoverEngine("EOF", "\u5f15\u64ce\u591a\u6b21\u610f\u5916\u7ec8\u6b62\uff0c\u8bf7\u624b\u52a8\u91cd\u542f");
+                        recoverEngine("EOF", ENGINE_ERROR_RECOVERY);
                     }
                     break;
                 }
@@ -3101,7 +3202,7 @@ public class StockfishNative {
             if (!shutdownRequested) {
                 Log.e(TAG, "Error reading engine output", e);
                 // R1/R2 FIX: Use recoverEngine() instead of inline duplicate code
-                recoverEngine("IOException", "\u5f15\u64ce\u901a\u4fe1\u53cd\u590d\u5931\u8d25\uff0c\u8bf7\u5c1d\u8bd5\u624b\u52a8\u91cd\u542f");
+                recoverEngine("IOException", ENGINE_ERROR_RECOVERY);
             }
         } finally {
             Log.i(TAG, "Engine reader thread exiting");
@@ -3134,15 +3235,7 @@ public class StockfishNative {
             }
 
             if (READYOK_PATTERN.matcher(line).find()) {
-                CountDownLatch latch = readyOkLatchHolder;
-                if (latch != null) {
-                    latch.countDown();
-                } else {
-                    Log.d(TAG, "readyok received but no latch waiting");
-                }
-                // v1.2.4 round-112 (O-03): a batched setoption write is
-                //   confirmed by this readyok. It has its own queue, so it
-                //   neither releases nor is released by a blocking waiter.
+                // R-02: the FIFO resolver is the ONLY readyok consumer.
                 onEngineReadyOk();
                 return;
             }
@@ -3179,6 +3272,9 @@ public class StockfishNative {
                         _discardingPonderBestmove = false;
                     }
                     stopLatch.countDown();
+                    // v1.2.4 round-115 (P2-14): this bestmove belongs to a stopped
+                    //   search — its MultiPV rows must not survive into the next one.
+                    _multiPVData.clear();
                     return;
                 }
                 // v1.0.8 PHASE 33: FIX: Discard bestmove from a stopped ponder.
@@ -3218,6 +3314,9 @@ public class StockfishNative {
                     //   dropped and its bestmove misrouted (eval never
                     //   completes until the JS safety timer fires).
                     Log.d(TAG, "Discarding stale bestmove from stopped ponder (stopAndWaitForBestmove)");
+                    // v1.2.4 round-115 (P2-14): the discarded search's MultiPV rows
+                    //   would otherwise leak into the next search's JSON.
+                    _multiPVData.clear();
                     return;
                 }
                 String bestMove = bestMoveMatcher.group(1);
@@ -3243,6 +3342,9 @@ public class StockfishNative {
                     _discardingPonderBestmove = false;
                     _lastPonderMove = null;
                     Log.d(TAG, "Discarding bestmove (stop raced in before handleBestMove)"); // mobsf-ignore: android_logging
+                    // v1.2.4 round-115 (P2-14): same stale-row release as the other
+                    //   discard paths.
+                    _multiPVData.clear();
                     return;
                   }
                   // v1.2.4 round-103 (T-10): the go that produced THIS bestmove is consumed
@@ -3933,65 +4035,61 @@ public class StockfishNative {
 
     /**
      * Send a setoption command and wait for readyok confirmation.
-     * v1.1.2 PHASE 71 (concurrency fix): the entire set+wait is synchronized
-     *   on _readyOkLock so that concurrent callers (e.g. JS binder thread
-     *   applying settings while executor thread starts a new game) do not
-     *   overwrite each other's readyOkLatchHolder. The engine only emits ONE
-     *   readyok per isready, so concurrent isready commands are inherently
-     *   racy — serialization ensures at most one thread is waiting for
-     *   readyok at a time. The 3-second per-call timeout bounds the worst-case
-     *   wait for a queued caller.
+     * v1.2.4 round-114 (R-02): queue insertion and writes are synchronized on
+     *   _readyOkLock; the wait itself is outside the lock. Every isready owns
+     *   exactly one FIFO request, including init/new-game and option batches.
      */
     private boolean sendSetOptionAndWait(String name, String value) {
-        // v1.2.3 round-46 (PR53 CR#16): initConfigInProgress counts as ready —
-        //   during Step-6 init the handshake is done and only the engineReady
-        //   flag is still pending (kept false for A7's engineGo race guard).
         if ((!engineReady && !initConfigInProgress) || engineWriter == null) {
             Log.w(TAG, "Cannot set option " + name + " - engine not ready"); // mobsf-ignore: android_logging
             return false;
         }
-        // v1.2.1: Strip CR/LF from name/value to prevent UCI command injection
-        //   (a malicious value could otherwise inject an extra UCI line).
-        // v1.2.3 P1 (Round 17 P1-2): Reuse a pre-compiled Pattern instead of
-        //   calling String.replaceAll(regex, ...) on every invocation. The
-        //   String.replaceAll overload re-compiles the regex every call (~µs
-        //   overhead per call, called many times during engine init + settings
-        //   apply). Pre-compiling to a static Pattern + Matcher is the standard
-        //   idiom and avoids the per-call compile cost.
-        String safeName = stripNewlines(name);
-        String safeValue = stripNewlines(value);
+        final String safeName = stripNewlines(name);
+        final String safeValue = stripNewlines(value);
+        final ReadyOkRequest request = new ReadyOkRequest(new CountDownLatch(1), null);
         synchronized (_readyOkLock) {
-            final CountDownLatch latch = new CountDownLatch(1);
-            readyOkLatchHolder = latch;
-            sendUciCommand("setoption name " + safeName + " value " + safeValue);
-            sendUciCommand("isready");
-            try {
-                long deadline = SystemClock.elapsedRealtime() + 3000;
-                while (SystemClock.elapsedRealtime() < deadline) {
-                    if (latch.await(100, TimeUnit.MILLISECONDS)) {
-                        return true;
-                    }
-                    if (engineProcess != null && !isProcessAlive()) {
-                        Log.e(TAG, "Engine process died while setting " + name); // mobsf-ignore: android_logging
-                        engineReady = false;
-                        readyOkLatchHolder = null;
-                        return false;
-                    }
-                }
-                Log.w(TAG, "Timeout waiting for readyok after setting " + name); // mobsf-ignore: android_logging
-                readyOkLatchHolder = null;
+            _pendingReadyOkRequests.add(request);
+            if (!sendUciCommand("setoption name " + safeName + " value " + safeValue)
+                    || !sendUciCommand("isready")) {
+                // No complete isready was written, so no response can belong to
+                // this request. Removing this exact entry is therefore safe.
+                _pendingReadyOkRequests.remove(request);
+                request.cancelForTeardown();
                 return false;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt(); // v1.2.0 Phase 73: re-interrupt
-                Log.w(TAG, "Interrupted waiting for readyok after setting " + name); // mobsf-ignore: android_logging
-                readyOkLatchHolder = null;
-                return false;
-            } finally {
-                // v1.1.2 PHASE 71: clear the holder under the lock so the next
-                // caller starts from a clean state.
-                readyOkLatchHolder = null;
             }
         }
+        return awaitReadyOkRequest(request, 3000L, "setting " + safeName);
+    }
+
+    /** Wait for one registered request without holding the producer lock. */
+    private boolean awaitReadyOkRequest(ReadyOkRequest request, long timeoutMs, String operation) {
+        try {
+            final boolean signalled = request.latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+            if (!signalled) {
+                request.abandon();
+                Log.w(TAG, "Timeout waiting for readyok after " + operation); // mobsf-ignore: android_logging
+                return false;
+            }
+            // Teardown releases waiters with confirmed=false, not false success.
+            return request.confirmed;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            request.abandon();
+            Log.w(TAG, "Interrupted waiting for readyok after " + operation); // mobsf-ignore: android_logging
+            return false;
+        }
+    }
+
+    /** Release every waiter and invalidate all requests during teardown. */
+    private void failPendingReadyOkRequests() {
+        final java.util.List<ReadyOkRequest> requests =
+                new java.util.ArrayList<ReadyOkRequest>();
+        synchronized (_readyOkLock) {
+            while (!_pendingReadyOkRequests.isEmpty()) {
+                requests.add(_pendingReadyOkRequests.removeFirst());
+            }
+        }
+        for (ReadyOkRequest request : requests) request.cancelForTeardown();
     }
 
     /**
@@ -4050,6 +4148,7 @@ public class StockfishNative {
             Log.w(TAG, "Cannot set " + n + " engine options - engine not ready"); // mobsf-ignore: android_logging
             return result;
         }
+        final ReadyOkRequest request = new ReadyOkRequest(null, result);
         synchronized (_readyOkLock) {
             for (int i = 0; i < n; i++) {
                 final EngineConfigHelper.OptionRequest opt = options.get(i);
@@ -4067,48 +4166,44 @@ public class StockfishNative {
                 }
                 result.markSent(i);
             }
-            // Arm the confirmation BEFORE the isready goes out: the engine can
-            //   answer the isready before this method returns, and that answer
-            //   must find the pending batch.
-            _pendingOptionBatches.add(result);
+            // Register in the SAME FIFO as blocking handshakes before isready.
+            _pendingReadyOkRequests.add(request);
             if (!sendUciCommand("isready")) {
-                _pendingOptionBatches.remove(result);
+                _pendingReadyOkRequests.remove(request);
+                request.cancelForTeardown();
                 Log.w(TAG, "Could not send the confirming isready for " + n
                         + " engine options: " + result.describe()); // mobsf-ignore: android_logging
                 return result;
             }
-            scheduleOptionBatchWatchdog(result);
+            scheduleOptionBatchWatchdog(request);
         }
         return result;
     }
 
     /**
-     * v1.2.4 round-112 (O-03): the readyok of a batched setoption write
-     * arrived — resolve the oldest pending batch.
-     *
-     * The batch confirmation never touches the shared readyOkLatchHolder
-     * slot (see _pendingOptionBatches), so it can neither release a blocking
-     * waiter nor be released by one.
+     * Resolve exactly the oldest isready request. There is deliberately no
+     * second latch consumer in processEngineLine(): one readyok, one owner.
      */
     private void onEngineReadyOk() {
-        final EngineConfigHelper.OptionBatchResult batch = _pendingOptionBatches.poll();
-        if (batch == null) return;
-        batch.setConfirmed(true);
+        final ReadyOkRequest request;
+        synchronized (_readyOkLock) {
+            request = _pendingReadyOkRequests.pollFirst();
+        }
+        if (request == null) {
+            Log.d(TAG, "readyok received with no pending request");
+            return;
+        }
+        request.confirm();
     }
 
-    /**
-     * v1.2.4 round-112 (O-03): the batch was written but the engine never
-     * confirmed it. Report it with the per-option ledger so the failure
-     * stays attributable to an option instead of degrading into one opaque
-     * "the batch failed".
-     */
-    private void scheduleOptionBatchWatchdog(final EngineConfigHelper.OptionBatchResult batch) {
+    /** Mark an unanswered batch abandoned without dequeuing its tombstone. */
+    private void scheduleOptionBatchWatchdog(final ReadyOkRequest request) {
+        final EngineConfigHelper.OptionBatchResult batch = request.batch;
         mainHandler.postDelayed(new Runnable() {
             @Override
             public void run() {
-                // Already confirmed -> the reader thread took it out of the
-                //   queue first; nothing to report.
-                if (!_pendingOptionBatches.remove(batch)) return;
+                if (request.confirmed || request.abandoned) return;
+                request.abandon();
                 Log.w(TAG, "Engine option batch not confirmed after " + OPTION_BATCH_CONFIRM_TIMEOUT_MS
                         + " ms (no readyok): " + batch.describe()
                         + " — the engine was busy or stalled; the last option written was '"
@@ -4329,7 +4424,7 @@ public class StockfishNative {
      *
      * <p>Examples:
      * <pre>{@code
-     * postJsCallback("onEngineError", "Engine not ready");
+     * postEngineError(ENGINE_ERROR_NOT_READY, null);
      * postJsCallback("onInitProgress", 25, "Locating engine file...");
      * postJsCallback("onBestMove", "e2e4", null);
      * }</pre>
@@ -4401,12 +4496,6 @@ public class StockfishNative {
         //   fine. Synchronizing shutdown() would risk deadlock if the heartbeat
         //   thread holds the lock during recoverEngine().
         _heartbeatRunning = false;
-        if (_heartbeatThread != null) {
-            _heartbeatThread.interrupt();
-            try { _heartbeatThread.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } catch (Exception ignored) {}
-            _heartbeatThread = null;
-        }
-
         // v1.2.3 round-33 (PR52 v3 #4.1.1): bump lifecycle generation BEFORE
         //   setting shutdownRequested. The restart task captures the generation
         //   before its 500ms sleep and re-checks after — if the generation
@@ -4415,8 +4504,18 @@ public class StockfishNative {
         //   shutdownRequested, do NOT submit startEngine).
         // v1.2.3 round-35 (PR52 java:S3078): use AtomicInteger.incrementAndGet()
         //   instead of `++` — the compound `++` on a volatile int is non-atomic.
+        // v1.2.4 round-115 (P2-10): both writes now happen BEFORE the heartbeat is
+        //   interrupted and joined. The join can wait up to 1s, and inside that
+        //   window the heartbeat's own guards still read the OLD values — a tick
+        //   (or an in-flight recoverEngine) could pass them and resurrect the
+        //   engine after the user already exited.
         _lifecycleGeneration.incrementAndGet();
         shutdownRequested = true;
+        if (_heartbeatThread != null) {
+            _heartbeatThread.interrupt();
+            try { _heartbeatThread.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } catch (Exception ignored) {}
+            _heartbeatThread = null;
+        }
         synchronized (stateLock) {
             currentState = STATE_NONE;
         }
@@ -4424,8 +4523,7 @@ public class StockfishNative {
 
         CountDownLatch uciLatch = uciOkLatchHolder;
         if (uciLatch != null) uciLatch.countDown();
-        CountDownLatch readyLatch = readyOkLatchHolder;
-        if (readyLatch != null) readyLatch.countDown();
+        failPendingReadyOkRequests();
 
         // v1.1.1 Phase 60 (audit P0-3.1): Use _writerLock (not `this`) for writer
         //   access — consistent with cleanupEngineResources() and the heartbeat path.
@@ -4517,8 +4615,7 @@ public class StockfishNative {
 
         CountDownLatch uciLatch = uciOkLatchHolder;
         if (uciLatch != null) uciLatch.countDown();
-        CountDownLatch readyLatch = readyOkLatchHolder;
-        if (readyLatch != null) readyLatch.countDown();
+        failPendingReadyOkRequests();
         CountDownLatch stopLatch = _stopLatch;
         if (stopLatch != null) stopLatch.countDown();
 
@@ -4551,6 +4648,21 @@ public class StockfishNative {
 
         engineReader = null;
         isUciHandshakeActive = false;
+        // v1.2.4 round-115 (P2-13): a handshake failure must leave NO stale
+        //   per-runtime state behind. resetEngineRuntimeState() is the single
+        //   place that clears _isPondering / _goIssuedForCurrentState /
+        //   _evalDeepBatchActive / _evalOptionsApplied / _evalDeepBatchActiveSeq /
+        //   _evalDeepBatchRequested / _discardingPonderBestmove / _multiPVData /
+        //   the engine-thread-dead flag / _stopLatch, and cleanupFailedEngine()
+        //   used to skip it — so the NEXT engine incarnation inherited an armed
+        //   discard flag (its first legitimate bestmove was swallowed) or a stale
+        //   batch flag (evals skipped their own option application). currentState
+        //   is reset here because resetEngineRuntimeState() deliberately leaves
+        //   the state machine to its callers.
+        resetEngineRuntimeState();
+        synchronized (stateLock) {
+            currentState = STATE_NONE;
+        }
         Log.i(TAG, "Cleaned up failed engine process");
     }
 
@@ -4606,8 +4718,7 @@ public class StockfishNative {
                     if (sEngineThreadDied) {
                         Log.e(TAG, "Heartbeat: engine thread died (" + sEngineThreadDiedName
                                 + "), attempting restart"); // mobsf-ignore: android_logging
-                        recoverEngine("heartbeat-thread-died",
-                                "\u5f15\u64ce\u7ebf\u7a0b\u5d29\u6e83\uff0c\u8bf7\u5c1d\u8bd5\u624b\u52a8\u91cd\u542f");
+                        recoverEngine("heartbeat-thread-died", ENGINE_ERROR_RECOVERY);
                         continue; // Skip other checks this cycle
                     }
 
@@ -4615,8 +4726,7 @@ public class StockfishNative {
                     if (!isProcessAlive()) {
                         Log.e(TAG, "Heartbeat: engine process is dead, attempting restart");
                         // R1/R2 FIX: Use recoverEngine() instead of inline duplicate code
-                        recoverEngine("heartbeat-dead-process",
-                                "\u5f15\u64ce\u53cd\u590d\u5d29\u6e83\uff0c\u8bf7\u5c1d\u8bd5\u624b\u52a8\u91cd\u542f\u6216\u68c0\u67e5\u5f15\u64ce\u6587\u4ef6");
+                        recoverEngine("heartbeat-dead-process", ENGINE_ERROR_RECOVERY);
                         continue; // Skip zombie check this cycle
                     }
 
@@ -4661,8 +4771,7 @@ public class StockfishNative {
                             // Wait before restarting
                             sleepGracefully(500); if (Thread.currentThread().isInterrupted()) break;
                             // Attempt recovery (recoverEngine handles counter incrementing)
-                            recoverEngine("heartbeat-zombie",
-                                    "\u5f15\u64ce\u53cd\u590d\u65e0\u54cd\u5e94\uff0c\u8bf7\u5c1d\u8bd5\u624b\u52a8\u91cd\u542f");
+                            recoverEngine("heartbeat-zombie", ENGINE_ERROR_RECOVERY);
                         } // mobsf-ignore: android_logging
                     }
                     } catch (RuntimeException hbRt) {
@@ -4742,6 +4851,7 @@ public class StockfishNative {
         try {
             executor.execute(new Runnable() {
                 public void run() {
+                  try {
                     Log.i(TAG, "Restarting engine by JS request");
                     _engineHealthMonitor.resetRecoveryCount();
                     // v1.2.3 round-40: INTERNAL shutdown — must NOT set
@@ -4847,6 +4957,18 @@ public class StockfishNative {
                             }
                         }
                     });
+                  } catch (Throwable t) {
+                    // v1.2.4 round-115 (P2-9): an unexpected failure inside the restart
+                    //   task — shutdownInternal() raising, executor recreation failing,
+                    //   or the nested submission being rejected — must not leave
+                    //   _restartInProgress stuck. Before this the only recovery was the
+                    //   30s stale threshold, so one failed restart silently blocked
+                    //   every later recoverEngine() for half a minute.
+                    initStarted = false;
+                    clearRestartInProgress();
+                    Log.e(TAG, "restartEngine task failed", t); // mobsf-ignore: android_logging
+                    try { postEngineError(ENGINE_ERROR_RESTART, t); } catch (Exception ignored) {}
+                  }
                 }
             });
         } catch (java.util.concurrent.RejectedExecutionException e) {
@@ -4862,23 +4984,35 @@ public class StockfishNative {
                 clearRestartInProgress();
                 return;
             }
-            _engineExecutor = createEngineExecutor();
-            _engineExecutor.execute(new Runnable() {
-                public void run() {
-                    try {
-                        _engineHealthMonitor.resetRecoveryCount();
-                        cleanupEngineResources();
-                        startEngine();
-                    } catch (Throwable t) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎重启任务线程因 Error 死亡
-                        // v1.2.4 round-112 (WORK-CQ-01): stable bilingual
-                        //   RESTART code on the page; the raw message stays
-                        //   in the controlled Java log.
-                        postEngineError(ENGINE_ERROR_RESTART, t);
-                    } finally {
-                        clearRestartInProgress();
+            try {
+                _engineExecutor = createEngineExecutor();
+                _engineExecutor.execute(new Runnable() {
+                    public void run() {
+                        try {
+                            _engineHealthMonitor.resetRecoveryCount();
+                            cleanupEngineResources();
+                            startEngine();
+                        } catch (Throwable t) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎重启任务线程因 Error 死亡
+                            // v1.2.4 round-112 (WORK-CQ-01): stable bilingual
+                            //   RESTART code on the page; the raw message stays
+                            //   in the controlled Java log.
+                            postEngineError(ENGINE_ERROR_RESTART, t);
+                        } finally {
+                            clearRestartInProgress();
+                        }
                     }
-                }
-            });
+                });
+            } catch (Throwable retryFailure) {
+                // v1.2.4 round-115 (P2-9): the retry submission itself can be
+                //   rejected — a concurrent shutdownNow() may already have taken
+                //   the fresh executor down. Without this the exception escaped
+                //   restartEngine() and left _restartInProgress stuck until the
+                //   30s stale threshold expired.
+                initStarted = false;
+                clearRestartInProgress();
+                Log.e(TAG, "restartEngine retry submission failed", retryFailure); // mobsf-ignore: android_logging
+                try { postEngineError(ENGINE_ERROR_RESTART, retryFailure); } catch (Exception ignored) {}
+            }
         }
     }
 
@@ -5247,6 +5381,12 @@ public class StockfishNative {
         if (!_isPondering) return;
         Log.i(TAG, "Stopping ponder — opponent played unexpected move");
         _isPondering = false;
+        // v1.2.4 round-115 (P2-14): drop the MultiPV rows the stopped ponder
+        //   accumulated. handleBestMove() clears them only on the consumed
+        //   path, so a ponder that is stopped (its bestmove discarded) used to
+        //   leave rows behind — a later search with a smaller MultiPV then
+        //   published stale lines through buildMultiPVJson().
+        _multiPVData.clear();
         // v1.2.1 round-10 (review-D P2): set under _discardFlagLock — see
         //   stopAndWaitForBestmove for the rationale.
         synchronized (_discardFlagLock) {
@@ -5281,6 +5421,13 @@ public class StockfishNative {
         //   direct "stop" below — every go-task enqueued up to this point
         //   re-issues stop before its go (see compensateRacedStop).
         _lastStopSeq = _cmdSeq.get();
+        // v1.2.4 round-115 (P2-11): any stop invalidates a concurrent batch-begin
+        //   option application. The begin task re-checks this epoch before it
+        //   publishes _evalOptionsApplied, so a stop landing inside its apply
+        //   window can no longer leave the flag true over gameplay options.
+        synchronized (_evalOptionLock) {
+            _evalOptionEpoch++;
+        }
         // v1.0.4 Rev36 FIX: Only set _discardingPonderBestmove when the engine
         // is actually in an active state (GO/HINT/EVAL/PONDER). If the engine
         // is idle (STATE_NONE), setting this flag would cause the NEXT game's
@@ -5637,13 +5784,14 @@ public class StockfishNative {
                 Log.w(TAG, "saveEvalCacheSync refused: payload exceeds per-file cap (" + json.length() + " chars)"); // mobsf-ignore: android_logging
                 return false;
             } // mobsf-ignore: android_logging
-            long jsonBytes = json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-            if (jsonBytes > MAX_EVAL_CACHE_WRITE_BYTES) {
-                Log.w(TAG, "saveEvalCacheSync refused: payload exceeds per-file cap (" + jsonBytes + " bytes)"); // mobsf-ignore: android_logging
-                return false;
-            } // mobsf-ignore: android_logging
+            // v1.2.4 round-116 (P2-32): the exact byte cap is now enforced by the
+            //   streaming writer itself, so the payload is no longer materialised
+            //   as a full UTF-8 byte[] just to be measured. The cheap char-count
+            //   pre-check above stays as the fast refusal path; the ACCEPT/REJECT
+            //   boundary is unchanged.
             AtomicFileStore.writeUtf8(
-                new File(context.getFilesDir(), EVAL_CACHE_FILE), json);
+                new File(context.getFilesDir(), EVAL_CACHE_FILE), json,
+                    MAX_EVAL_CACHE_WRITE_BYTES);
             return true;
         } catch (Throwable e) {
             Log.w(TAG, "saveEvalCacheSync failed", e);

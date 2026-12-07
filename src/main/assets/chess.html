@@ -289,6 +289,10 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
    Uses padding to respect safe-area + 3px finger-grip clearance. The dialog
    inside is centered via justify-content:center. */
 .dov{position:fixed;inset:0;background:var(--overlay-bg);display:flex;align-items:center;justify-content:center;z-index:300;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);overflow-x:hidden;padding:10px calc(env(safe-area-inset-right) + 3px) 10px env(safe-area-inset-left);box-sizing:border-box}
+/* round-114 (R-29): body-appended confirmation dialogs share the theme's
+   overlay/card tokens instead of replacing them with hard-coded rgba/colors. */
+.app-modal{z-index:10000}
+.app-modal>.dlg{max-width:380px}
 /* v1.0.7: .dlg base — width:100% so dialog fills overlay content area.
    max-width:500px prevents it from getting too wide on tablets.
    box-sizing:border-box so padding is included in width.
@@ -1347,10 +1351,13 @@ let boardFlipped=false;
 //   round-93 note below. All chess.src modules share ONE <script>; route this
 //   cross-module write through a setter so per-file analysis sees only a call.
 function _flipBoardFlipped(){boardFlipped=!boardFlipped;}
-// v1.2.4 round-86 (P0-39): the position whose draw claim the player declined
-//   (empty = none). Keyed by position hash so that a LATER, different position
-//   can legitimately raise the prompt again.
+// R-25: declined claims are keyed by position AND claim reason. A decline of
+// the 50-move claim must not suppress a distinct threefold-repetition claim.
 let _drawClaimDeclinedHash='';
+function _isDrawClaimDeclined(hash,reason){
+  const key=String(hash)+'|'+reason;
+  return _drawClaimDeclinedHash.split(';').includes(key);
+}
 // v1.2.4 round-93 (Sonar PR#68 failure #9, Reliability BLOCKER):
 //   build-chess.py concatenates every chess.src module into ONE <script>,
 //   but Sonar analyses each file in isolation. A bare write in ui.js to a
@@ -1358,7 +1365,13 @@ let _drawClaimDeclinedHash='';
 //   New Code Reliability Rating down to C (Quality Gate failed). Route ALL
 //   writes through this setter -- the single lexical binding is unchanged,
 //   and per-file analysis now sees only a function call.
-function _setDrawClaimDeclinedHash(v){_drawClaimDeclinedHash=String(v);}
+function _setDrawClaimDeclinedHash(v){
+  const key=String(v);
+  if(!key){_drawClaimDeclinedHash='';return;}
+  if(!_isDrawClaimDeclined(key.split('|')[0],key.split('|').slice(1).join('|'))){
+    _drawClaimDeclinedHash=_drawClaimDeclinedHash?_drawClaimDeclinedHash+';'+key:key;
+  }
+}
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -1597,6 +1610,14 @@ const _i18n={
 'built_in_only':{zh:'v1.0.3: 仅支持内置引擎',en:'v1.0.3: Built-in engine only'},
 'engine_error_restart':{zh:'引擎错误，正在重启',en:'Engine error, restarting'},
 'engine_error':{zh:'引擎错误',en:'Engine error'},
+'engine_start_failed':{zh:'引擎启动失败，请重新安装应用',en:'Engine start failed; please reinstall the app'},
+'engine_restart_failed':{zh:'引擎重启失败，请稍后重试',en:'Engine restart failed; please try again later'},
+'engine_busy':{zh:'引擎正忙，请稍后重试',en:'Engine is busy; please try again later'},
+'shutdown_in_progress':{zh:'引擎正在关闭，请稍后重试',en:'Engine is shutting down; please try again later'},
+'engine_file_missing':{zh:'未找到引擎文件，将以离线模式运行',en:'Engine file not found; running in offline mode'},
+'engine_init_timeout':{zh:'引擎初始化超时，请重试',en:'Engine initialization timed out; please retry'},
+'engine_init_interrupted':{zh:'引擎初始化被中断，请重试',en:'Engine initialization was interrupted; please retry'},
+'engine_recovery_failed':{zh:'引擎自动恢复失败，请手动重启',en:'Automatic engine recovery failed; please restart it manually'},
 'view_white':{zh:'视角: 白方(下方)',en:'View: White (bottom)'},
 'view_black':{zh:'视角: 黑方(下方)',en:'View: Black (bottom)'},
 'new_game_free':{zh:'新游戏: 自由开局',en:'New game: Free Play'},
@@ -1986,6 +2007,7 @@ const _i18n={
 // v1.2.4 round-112 (L-01): the two SAF picker strings used to be hardcoded English.
 'activity_unavailable':{zh:'当前界面不可用',en:'Activity unavailable'},
 'file_picker_unavailable':{zh:'文件选择器不可用',en:'File picker unavailable'},
+'file_picker_no_data':{zh:'文件选择器未返回有效数据，请重试',en:'The file picker returned no valid data; please retry'},
 // v1.2.4 round-112 (O-07): the explicit crash-recovery prompt. ui.js registers
 //   these idempotently at load time, so with the entries present that
 //   registration becomes a no-op.
@@ -4293,8 +4315,8 @@ if(repCount>=5)return'draw_5fold';
 //   raises the claim prompt instead of terminating the game.
 //   _drawClaimDeclinedHash records the position the player already declined, so
 //   the prompt is not raised again for the same position.
-if(s.halfMoveClock>=100&&_drawClaimDeclinedHash!==String(s.hash))return'claim_50move';
-if(repCount>=3&&_drawClaimDeclinedHash!==String(s.hash))return'claim_repetition';
+if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(s.hash,'claim_50move'))return'claim_50move';
+if(repCount>=3&&!_isDrawClaimDeclined(s.hash,'claim_repetition'))return'claim_repetition';
 // Position has legal moves and no draw condition: check or ongoing
 const k=s.currentTurn==='white'?s.wk:s.bk;return inCheck(s.board,s.currentTurn,k)?'check':'ongoing'}
 
@@ -7634,12 +7656,34 @@ let _sfMateDistance=0;
 // We convert to White's perspective on receipt; this flag captures whose
 // turn it was when the eval was requested, so we can negate correctly.
 let _evalForBlackTurn=false;
-// Review eval cache: maps reviewStep → {eval: cpValue, mate: mateDistance, depth, wdlW, wdlD, wdlL}
-// Avoids re-requesting engine eval for previously visited steps.
-// v1.0.2: Persisted to localStorage so it survives app backgrounding / process kill
-// on aggressive memory managers (Xiaomi HyperOS 3). On page reload, the cache is
-// restored from localStorage and the eval values are immediately available for
-// review mode without re-running the engine.
+// Review eval cache: maps reviewStep to a typed, versioned entry. `kind` is
+// deliberate: cp, mate and terminal are not interchangeable numeric sentinels.
+const _REVIEW_EVAL_CACHE_SCHEMA=2;
+function _normaliseReviewEvalEntry(v){
+  if(!v||typeof v!=='object')return null;
+  if(Number.isFinite(v.schema)&&v.schema>_REVIEW_EVAL_CACHE_SCHEMA)return null;
+  const out=Object.assign({},v,{schema:_REVIEW_EVAL_CACHE_SCHEMA});
+  const terminal=v.kind==='terminal'||['1-0','0-1','1/2-1/2'].includes(v.result);
+  if(terminal){
+    if(!['1-0','0-1','1/2-1/2'].includes(v.result))return null;
+    out.kind='terminal';out.result=v.result;out.mate=0;
+    out.eval=v.result==='1-0'?99999:v.result==='0-1'?-99999:0;
+    return out;
+  }
+  if(!Number.isFinite(v.eval))return null;
+  out.eval=Math.trunc(v.eval);
+  if(v.kind==='mate'||(Number.isFinite(v.mate)&&Math.trunc(v.mate)!==0)){
+    if(!Number.isFinite(v.mate)||Math.trunc(v.mate)===0)return null;
+    out.kind='mate';out.mate=Math.trunc(v.mate);
+  }else{
+    out.kind='cp';out.mate=0;
+  }
+  return out;
+}
+function _terminalReviewEvalEntry(result,depth,seldepth,wdlW,wdlD,wdlL){
+  return _normaliseReviewEvalEntry({kind:'terminal',result:result,
+    depth:depth||0,seldepth:seldepth||0,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL});
+}
 let _reviewEvalCache=new function(){
   const m=new Map();
   // v1.0.7 PHASE 18: Soft cap MAX_ENTRIES=2000 with LRU eviction — see
@@ -7736,7 +7780,10 @@ let _reviewEvalCache=new function(){
     const arr=_readPersisted();
     if(arr){
       for(const [k,v] of arr){
-        m.set(k,v);
+        const normalised=_normaliseReviewEvalEntry(v);
+        // Unsupported future schemas and malformed entries fail closed. Legacy
+        // cp/mate entries are migrated in memory and written as schema 2.
+        if(normalised)m.set(k,normalised);
       }
     }
   }catch(e){_warnEvalCache('constructor load',e);}
@@ -7843,6 +7890,8 @@ let _reviewEvalCache=new function(){
   //     Array.from(m.entries()), so the JSON array order === LRU order, and
   //     on reload the order is restored exactly.
   const MAX_ENTRIES=2000;
+  // v1.2.4 round-116 (P2-28): bumped by every mutation so readers can memoise.
+  let _mutGen=0;
   function _evictIfOverCap(){
     if(m.size<=MAX_ENTRIES)return;
     let _toEvict=m.size-MAX_ENTRIES;
@@ -7862,6 +7911,7 @@ let _reviewEvalCache=new function(){
       _toEvict--;
     }
     for(const k of _victimKeys)m.delete(k);
+    if(_victimKeys.length)_mutGen++;
   }
   // v1.0.4 Rev23: set() now uses the debounced write path (150ms coalescing).
   // _flushSync() (called from lifecycle handlers) forces an immediate write
@@ -7869,14 +7919,31 @@ let _reviewEvalCache=new function(){
   // v1.0.7 PHASE 18 Task 1: set() now also calls _evictIfOverCap() to enforce
   // the soft MAX_ENTRIES cap. Eviction happens BEFORE the debounced save, so
   // the persisted file never exceeds the cap (after the next flush).
-  this.set=function(k,v){if(m.has(k)){m.delete(k);}m.set(k,v);_evictIfOverCap();_saveToStorage(false);};
-  this.delete=function(k){const r=m.delete(k);_saveToStorage(false);return r;};
+  this.set=function(k,v){
+    const normalised=_normaliseReviewEvalEntry(v);
+    if(!normalised)return false;
+    if(m.has(k))m.delete(k);
+    m.set(k,normalised);_evictIfOverCap();_saveToStorage(false);_mutGen++;return true;
+  };
+  this.delete=function(k){const r=m.delete(k);_saveToStorage(false);_mutGen++;return r;};
   Object.defineProperty(this,'size',{get:function(){return m.size;},configurable:true});
-  this.clear=function(){m.clear();_saveToStorage(true);};
+  this.clear=function(){m.clear();_saveToStorage(true);_mutGen++;};
   this.keys=()=>m.keys();
   // v1.0.7 PHASE 18 Task 1: Expose _evictIfOverCap for tests / debug introspection.
   this._evictIfOverCap=_evictIfOverCap;
   this.MAX_ENTRIES=MAX_ENTRIES;
+  // v1.2.4 round-116 (P2-28): mutation generation for the memoised analyzed count.
+  this._mutGen=function(){return _mutGen;};
+  // v1.2.4 round-116 (P2-33): an over-cap persisted file (older build, restored
+  //   backup) used to stay over the cap until the next set() — the constructor
+  //   loaded every entry, so the first review session could run with an
+  //   unbounded map. Trim once here, in LRU order, and persist the trimmed state
+  //   so the file matches memory.
+  try{
+    const _before=m.size;
+    _evictIfOverCap();
+    if(m.size<_before){_mutGen++;_saveToStorage(true);}
+  }catch(e){_warnEvalCache('constructor trim',e);}
 }();
 // v1.0.4 Round-5 Rev20: Expose _flushReviewEvalCache globally so Java can call it
 // via evaluateJavascript("if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache()").
@@ -8105,13 +8172,27 @@ let _reviewAnalyzeStep=-1;
 //   - 删除/淘汰后立即反映。
 //
 // 分母口径不变：reviewStates.length === moveRecords.length + 1（ui.js:3121-3132）。
+// v1.2.4 round-116 (P2-28): the count used to be recomputed by scanning
+//   0..reviewStates.length-1 on EVERY progress tick (before the notification
+//   throttle), i.e. O(N) per tick for a whole analyze-all batch. It is now
+//   memoised on (cache mutation generation, reviewStates length) — the cache
+//   bumps its generation in set/delete/clear/evict, so a tick that arrives
+//   while nothing changed costs one comparison instead of a full scan.
+let _reviewAnalyzedCountCache=-1;
+let _reviewAnalyzedCountGen=-1;
+let _reviewAnalyzedCountLen=-1;
 function _reviewAnalyzedCount(){
   try{
     if(_reviewEvalCache===undefined||!_reviewEvalCache||typeof _reviewEvalCache.has!=='function')return 0;
     const _n=(typeof reviewStates!=='undefined'&&reviewStates&&reviewStates.length>0)?reviewStates.length:0;
     if(_n===0)return 0;
+    const _gen=(typeof _reviewEvalCache._mutGen==='function')?_reviewEvalCache._mutGen():-1;
+    if(_reviewAnalyzedCountCache>=0&&_reviewAnalyzedCountGen===_gen&&_reviewAnalyzedCountLen===_n){
+      return _reviewAnalyzedCountCache;
+    }
     let _c=0;
     for(let i=0;i<_n;i++){if(_reviewEvalCache.has(i))_c++;}
+    _reviewAnalyzedCountCache=_c;_reviewAnalyzedCountGen=_gen;_reviewAnalyzedCountLen=_n;
     return _c;
   }catch(e){console.warn('[AIBridge] _reviewAnalyzedCount failed:',e?.message?e.message:e);return 0;}
 }
@@ -8602,8 +8683,9 @@ function _updateEngineNotification(info){
     _pendingNotificationInfo=info;
     return;
   }
-  _lastNotificationInfo=info;
-  // Throttle: update notification at most once per second
+  // Throttle: update notification at most once per second.  Do not commit
+  // _lastNotificationInfo here: a throwing or absent bridge has not displayed
+  // anything, so the identical info must remain eligible for a later retry.
   _notificationThrottleTimer=setTimeout(function(){
     _notificationThrottleTimer=0;
     // v1.0.7 PHASE 19: Flush any pending info that arrived during the throttle window
@@ -8615,6 +8697,9 @@ function _updateEngineNotification(info){
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.updateEngineNotification){
       AndroidBridge.updateEngineNotification('Stockfish 19 · '+info);
+      // R-18: the dedup cache is a delivery receipt, not merely a last-attempt
+      // marker. Commit it only after the native call returns successfully.
+      _lastNotificationInfo=info;
     }
   }catch(e){console.warn('[AIBridge] updateEngineNotification failed:',e.message);}
 }
@@ -9895,6 +9980,15 @@ function onStatsHTMLExported(success,fileName){
     showToast(T('settings_clipboard_fallback'));
   }
 }
+// MainActivity owns the SAF result boundary.  Keep its receipt machine-only:
+// provider details, URI strings and exception text must never reach the UI.
+// Unknown/legacy values collapse to the generic picker error rather than being
+// rendered as a translation key or raw native message.
+function onFilePickerError(reason){
+  const code=reason==='engine_unavailable'?'engine_unavailable_bridge':
+    reason==='no_data'?'file_picker_no_data':'file_picker_unavailable';
+  showToast(T(code));
+}
 // v1.2.4 round-84 (R77 FUNC-02/BUG-04, P1): Java-side receipt for a FAILED
 //   stats-page handoff. StockfishNative.openStatsPage's startActivity can
 //   still throw after the JS-side byte budget passes (TransactionTooLarge-
@@ -9977,7 +10071,17 @@ function copyReviewPGN(){
   if(!moveRecords||!moveRecords.length){showToast(T('no_move_records'));return}
   copyMoveHistory();
 }
-function _fallbackCopy(text,successMsg){const ta=document.createElement('textarea');ta.value=text;ta.style.cssText='position:fixed;left:-9999px;top:-9999px';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');if(successMsg)showToast(successMsg)}catch(e){showToast(T('copy_failed'))}finally{ta.remove()}}
+function _fallbackCopy(text,successMsg){
+  const ta=document.createElement('textarea');
+  ta.value=text;ta.style.cssText='position:fixed;left:-9999px;top:-9999px';
+  document.body.appendChild(ta);ta.select();
+  let copied=false;
+  try{copied=document.execCommand('copy')===true;}catch(e){copied=false;}
+  finally{ta.remove();}
+  if(copied){if(successMsg)showToast(successMsg);}
+  else showToast(T('copy_failed'));
+  return copied;
+}
 // Unified clipboard helper — handles WebView compatibility (secure context, user gesture)
 function safeCopyToClipboard(text,successMsg){
   const fb=function(){_fallbackCopy(text,successMsg)};
@@ -12009,8 +12113,8 @@ function _showFileBrowser(){
       div.id='_fileBrowserOverlay';
       div.innerHTML=h;
       document.body.appendChild(div);
-    }catch(e){showToast(T('file_browse_failed')+': '+e.message);}
-  });
+    }catch(e){showToast(T('file_browse_failed'));}
+  },null,false);
 }
 // FIX: Navigate to a subdirectory, pushing current path onto history stack
 function _fileBrowserGoTo(path){
@@ -13190,18 +13294,25 @@ function onGameDifficultyChanged(limitStrength,elo){
 }
 
 function onEngineError(msg){
-  console.error('Engine error:',msg);
+  // R-20: native code sends a machine code only. Unknown or legacy free-form
+  // input is deliberately collapsed to the generic error instead of being
+  // rendered (and potentially disclosing paths or engine diagnostics).
+  const _knownEngineErrorCodes=new Set([
+    'engine_init_failed','engine_start_failed','engine_restart_failed',
+    'engine_busy','engine_not_ready','shutdown_in_progress',
+    'engine_file_missing','engine_init_timeout','engine_init_interrupted',
+    'engine_recovery_failed'
+  ]);
+  const _errorCode=(typeof msg==='string'&&_knownEngineErrorCodes.has(msg))?msg:'engine_error';
+  const _errorText=T(_errorCode);
+  console.error('Engine error:',_errorCode);
   // CRITICAL FIX: Mark engine as NOT ready — prevents JS from continuously
   // calling AndroidBridge methods on a dead engine process, which would
   // trigger infinite "Engine not ready" error loops from the Java side.
   _engineReady=false;
-  // v1.0.1: Reflect the error state in the persistent notification bar.
-  // Truncate very long messages so the notification stays on one line.
-  // The full message is still shown in the in-app toast below.
-  try{
-    const _errShort=(msg&&typeof msg==='string')?msg.slice(0,80):String(msg);
-    _updateEngineNotification(T('engine_error')+': '+_errShort);
-  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  // Reflect the localized, finite message in the persistent notification bar.
+  try{_updateEngineNotification(T('engine_error')+': '+_errorText);}
+  catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   // v1.0.8 PHASE 22: Reset animation flag to prevent permanent UI freeze.
   // If an engine error occurs DURING an animation, render() and sqClick()
   // would block forever since animationInProgress is only cleared by
@@ -13426,7 +13537,8 @@ function requestEngineEval(){
       // v1.2.1: 修复 WDL 反转 bug —— 此前 wdlW/wdlL 与 checkmate 方不一致。
       //   当 _isBlackTurn=true（黑被将杀，白胜）时 wdlW 应为 1000、wdlL 应为 0；
       //   与 onEngineEval 路径的 White-POV 翻转逻辑（line 2677）保持一致。
-      _reviewEvalCache.set(reviewStep,{eval:_sfEval,mate:0,depth:0,seldepth:0,wdlW:_isBlackTurn?1000:0,wdlD:0,wdlL:_isBlackTurn?0:1000});
+      _reviewEvalCache.set(reviewStep,_terminalReviewEvalEntry(
+        _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000));
       _updateAllEvalDisplays();
       return;
     }
@@ -13434,7 +13546,7 @@ function requestEngineEval(){
       _sfEval=0;_sfMateDistance=0;_sfDepth=0;_sfSeldepth=0;
       _sfEvalReady=true;_evalLoading=false;
       _invalidateInFlight();
-      _reviewEvalCache.set(reviewStep,{eval:0,mate:0,depth:0,seldepth:0,wdlW:333,wdlD:334,wdlL:333});
+      _reviewEvalCache.set(reviewStep,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));
       _updateAllEvalDisplays();
       return;
     }
@@ -13591,7 +13703,8 @@ function _requestBatchEval(step){
   if(_termStatus==='checkmate'){
     const _isBlackTurn=_rs.currentTurn==='black';
     const _eval=_isBlackTurn?99999:-99999;
-    _reviewEvalCache.set(step,{eval:_eval,mate:0,depth:0,seldepth:0,wdlW:_isBlackTurn?1000:0,wdlD:0,wdlL:_isBlackTurn?0:1000});
+    _reviewEvalCache.set(step,_terminalReviewEvalEntry(
+      _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000));
     _batchLastStepCompletedAt=performance.now(); // v1.2.3 round-57c
     if(typeof _reviewAnalyzeAdvance==='function'){
       try{_reviewAnalyzeAdvance();}catch(e){console.error('Analyze-all advance (checkmate) failed:',e);}
@@ -13599,7 +13712,7 @@ function _requestBatchEval(step){
     return;
   }
   if(_termStatus==='draw_stalemate'||_termStatus==='draw_insufficient'||_termStatus==='draw_5fold'||_termStatus==='draw_75move'||_termStatus==='draw_50move'||_termStatus==='draw_repetition'){
-    _reviewEvalCache.set(step,{eval:0,mate:0,depth:0,seldepth:0,wdlW:333,wdlD:334,wdlL:333});
+    _reviewEvalCache.set(step,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));
     _batchLastStepCompletedAt=performance.now(); // v1.2.3 round-57c
     if(typeof _reviewAnalyzeAdvance==='function'){
       try{_reviewAnalyzeAdvance();}catch(e){console.error('Analyze-all advance (draw) failed:',e);}
@@ -13730,6 +13843,23 @@ function _buildEvalHTML(e,opts){
   if(opts.delta)s+=opts.delta;
   return s;
 }
+// v1.2.4 round-116 (P2-27): progress ticks arrive several times per second and
+//   each one rebuilt the eval bar / review bar / AI bar DOM. Writing innerHTML
+//   with an identical string still tears down and re-creates the subtree (and
+//   resets any CSS transition / text selection inside it), so the value is
+//   compared first and the DOM is only touched when it actually changed.
+function _setHtmlIfChanged(el,html){
+  if(el.__r116Html===html)return false;
+  el.__r116Html=html;
+  el.innerHTML=html;
+  return true;
+}
+function _setTextIfChanged(el,text){
+  if(el.__r116Text===text)return false;
+  el.__r116Text=text;
+  el.textContent=text;
+  return true;
+}
 function _updateEvalDisplay(){
   const el=document.getElementById('eval-disp');
   if(!el)return;
@@ -13745,12 +13875,12 @@ function _updateEvalDisplay(){
   // When AI is thinking: eval bar shows "即将分析" — engine search info
   // (depth/nodes/speed) is displayed ONLY in the AI bar, not the eval bar
   if(isAIThinking){
-    el.innerHTML='<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>';
+    _setHtmlIfChanged(el,'<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>');
     return;
   }
   const e=formatEval();
   // P4 SIMPLIFY: Use shared helper for consistent eval display formatting
-  el.innerHTML=_buildEvalHTML(e,{sf19:true});
+  _setHtmlIfChanged(el,_buildEvalHTML(e,{sf19:true}));
 }
 
 // Update review mode eval display (lightweight DOM update, no full render)
@@ -13760,13 +13890,11 @@ function _updateReviewEvalUI(){
   const el=document.getElementById('review-eval-bar');
   if(!el)return;
   const e=formatEval();
-  // Compute eval delta from previous step
-  // Cap delta when mate scores are involved to avoid displaying huge numbers like +999.9
+  // v1.2.4 round-113 (R-23): e.delta is derived from the current cache entry
+  // and its immediate predecessor. The batch-global _sfEval may belong to a
+  // different step and is deliberately absent from this calculation.
   let deltaStr='';
-  if(_sfEvalReady&&!_evalLoading&&reviewStep>0){
-    const prevEval=_reviewEvalCache.get(reviewStep-1);
-    if(prevEval!=null) deltaStr=' '+_formatEvalDelta(_sfEval,prevEval.eval);
-  }
+  if(_sfEvalReady&&!_evalLoading&&reviewStep>0&&e.delta)deltaStr=' '+e.delta;
   // P4 SIMPLIFY: Use shared helper for consistent eval display formatting
   // v1.2.3 round-57: while an analyze-all batch search is in flight, ask
   //   _buildEvalHTML for the live nodes/nps ticker (batch never sets
@@ -13779,13 +13907,13 @@ function _updateReviewEvalUI(){
   const _manualLive=(!_batchLive&&_evalLoading
     &&typeof _reviewEvalRequestedStep!=='undefined'&&typeof reviewStep!=='undefined'
     &&_reviewEvalRequestedStep===reviewStep);
-  el.innerHTML=_buildEvalHTML(e,{delta:deltaStr,progress:_batchLive||_manualLive});
+  _setHtmlIfChanged(el,_buildEvalHTML(e,{delta:deltaStr,progress:_batchLive||_manualLive}));
 }
 // v1.2.3 round-29 (PR52 S3358): extract the "mate-or-eval" selection so callers
 //   don't write nested ternaries. Returns a numeric eval score (centipawns,
 //   White-POV): mate>0 → +90000, mate<0 → -90000, no mate → fallback eval.
-//   The ±90000 sentinel is what _formatEvalDelta and the trend-chart shading
-//   already use to detect mate transitions.
+//   The ±90000 sentinel is reserved for internal mate classification and
+//   trend-chart normalization; it is never displayed as an ordinary cp delta.
 // v1.2.3 round-31 (PR52 CodeRabbit): treat mate===0 as "no active mate" and
 //   return fallbackEval. The codebase stores mate:0 in several distinct
 //   scenarios — (a) onEngineEval fallback when scoreMate is null/NaN,
@@ -13800,49 +13928,115 @@ function _evalOrMate(mate,fallbackEval){
   if(!mate)return fallbackEval;
   return mate>0?90000:-90000;
 }
-// Format eval delta between two eval values (centipawns, White's perspective).
-// Consolidates mate-transition handling and threshold logic in one place.
-// v1.2.3 round-22: the displayed numeric delta is White-POV (consistent with
-//   the adjacent score, which is White-POV), but the good/bad COLOUR is now
-//   player-perspective. Previously the colour was White-POV (green whenever
-//   White improved), which told a black player "good" exactly when their
-//   position worsened — a perspective bug in the 优劣 report. The mate
-//   transitions were likewise coloured White-POV; they now colour green when
-//   the change favours the player (player forces mate / player escapes mate).
-function _formatEvalDelta(curEval,prevEval,fontSize){
-  if(curEval==null||prevEval==null)return '';
-  const _isM=Math.abs(curEval)>=90000,_wasM=Math.abs(prevEval)>=90000;
-  const fs=fontSize?'font-size:'+fontSize+';':'';
-  // Player-perspective sign: +1 for White, -1 for Black. curP/prevP > 0 means
-  //   the player is winning (forcing mate). typeof guard follows the round-11
-  //   cross-module defensive pattern (playerColor lives in ui.js).
-  const _sign=(typeof playerColor!=='undefined'&&playerColor==='black')?-1:1;
-  if(_isM||_wasM){
-    const curP=_sign*curEval,prevP=_sign*prevEval;
-    if(_isM&&!_wasM){
-      // Position became a forced mate — green for the mating side, red for the mated side.
-      const good=curP>0;
-      return '<span style="color:'+(good?'#27ae60':'#c0392b')+';'+fs+'">'+T('checkmate_arrow')+'</span>';
-    }
-    if(!_isM&&_wasM){
-      // Escaped a forced mate — green for the side that was being mated, red for the side that lost the mate.
-      const good=prevP<0;
-      return '<span style="color:'+(good?'#27ae60':'#c0392b')+';'+fs+'">'+T('escape_mate')+'</span>';
-    }
-    return '';
+// v1.2.4 round-113: one evaluation view-model for the full review renderer,
+// its lightweight DOM refresh, and every reviewed move row. Cache entries are
+// passed as COMPLETE objects so mate metadata is never lost at a call boundary.
+// Scores and numeric deltas are always White-POV; emoji/desc remain player-POV;
+// moverImprovement is internal quality-classification data only.
+function _reviewEvalKind(e){
+  if(!e)return'unknown';
+  if(e.kind==='terminal'||['1-0','0-1','1/2-1/2'].includes(e.result))return'terminal';
+  if(e.kind==='mate'||(Number.isFinite(e.mate)&&Math.trunc(e.mate)!==0))return'mate';
+  return'cp';
+}
+function _reviewEvalMateLabel(e){
+  if(!e||!Number.isFinite(e.eval))return null;
+  if(_reviewEvalKind(e)==='terminal'){
+    if(e.result==='1-0')return'#+';
+    if(e.result==='0-1')return'#-';
+    return'½–½';
   }
-  const d=curEval-prevEval,dp=(Math.abs(d)/100).toFixed(1);
-  // v1.2.3 round-23 (Q10 fix): derive the displayed sign from the PLAYER-
-  //   perspective delta (_sign*d), not from d itself. Previously the '+'
-  //   prefix was hardcoded, so a black player improving (d<0) saw "+-1.2"
-  //   (green plus negative). Now: the colour branch already decides
-  //   good/bad via _sign*d; we just prefix the absolute delta with the
-  //   correct sign so the displayed value matches the colour semantics.
-  //   White-POV dp stays as Math.abs(d)/100 so it matches the adjacent
-  //   score shown next to it (White-POV).
-  if(_sign*d>2)return '<span style="color:#27ae60;'+fs+'">+'+dp+'</span>';
-  if(_sign*d<-2)return '<span style="color:#c0392b;'+fs+'">\u2212'+dp+'</span>';
-  return '';
+  const md=Number.isFinite(e.mate)?Math.trunc(e.mate):0;
+  if(md!==0)return (md>0?'#+':'#-')+Math.abs(md);
+  // Legacy terminal entries are display-migrated without treating their
+  // sentinel as centipawns. New writes always carry kind/result explicitly.
+  if(Math.abs(e.eval)>=90000)return e.eval>0?'#+':'#-';
+  return null;
+}
+function _reviewEvalWhiteValue(e){
+  if(!e||!Number.isFinite(e.eval))return null;
+  const kind=_reviewEvalKind(e);
+  if(kind==='terminal')return e.result==='1-0'?90000:e.result==='0-1'?-90000:0;
+  if(kind==='mate')return e.mate>0?90000:-90000;
+  return Math.trunc(e.eval);
+}
+function _buildReviewEvalViewModel(after,before,isMoverWhite){
+  if(!after||!Number.isFinite(after.eval))return null;
+  const evalCp=Math.trunc(after.eval);
+  const mateLabel=_reviewEvalMateLabel(after);
+  const whiteValue=_reviewEvalWhiteValue(after);
+  const playerSign=(typeof playerColor!=='undefined'&&playerColor==='black')?-1:1;
+  const playerEvalCp=playerSign*whiteValue;
+  let score;
+  if(mateLabel){score=mateLabel;}
+  else{
+    const raw=evalCp/100;
+    score=Math.abs(evalCp)===0?'0.0':(raw>0?'+':'')+raw.toFixed(1);
+  }
+  const vm={
+    evalCp:evalCp,playerEvalCp:playerEvalCp,score:score,
+    emoji:posEmoji(playerEvalCp),desc:posDesc(playerEvalCp),
+    deltaCp:null,moverImprovement:null,classificationDeltaCp:null,
+    deltaText:'',deltaKind:'',mateGood:null
+  };
+  if(!before||!Number.isFinite(before.eval))return vm;
+  const beforeCp=Math.trunc(before.eval);
+  const beforeMate=_reviewEvalMateLabel(before);
+  const beforeValue=_reviewEvalWhiteValue(before);
+  if(mateLabel||beforeMate){
+    vm.deltaKind='mate';
+    // No cp delta is manufactured across evaluation domains. For a genuine
+    // mate→mate transition with the same winning side, retain the real UCI
+    // move-distance improvement: #+3→#+1 is +2 for White, while #-3→#-1 is
+    // -2 for White (and therefore +2 for a Black mover).
+    const afterKind=_reviewEvalKind(after),beforeKind=_reviewEvalKind(before);
+    if(afterKind==='mate'&&beforeKind==='mate'){
+      const a=Math.trunc(after.mate),b=Math.trunc(before.mate);
+      if((a>0&&b>0)||(a<0&&b<0)){
+        const whiteStepImprovement=a>0?Math.abs(b)-Math.abs(a):Math.abs(a)-Math.abs(b);
+        vm.mateStepDelta=whiteStepImprovement;
+        vm.moverImprovement=isMoverWhite?whiteStepImprovement:-whiteStepImprovement;
+        vm.mateGood=whiteStepImprovement===0?null:playerSign*whiteStepImprovement>0;
+      }else{
+        const whiteOutcomeImprovement=a>0?1:-1;
+        vm.mateGood=playerSign*whiteOutcomeImprovement>0;
+      }
+    }else{
+      const internal=whiteValue-beforeValue;
+      vm.mateGood=playerSign*internal>0;
+    }
+    if(mateLabel&&!beforeMate)vm.deltaText=T('checkmate_arrow');
+    else if(!mateLabel&&beforeMate)vm.deltaText=T('escape_mate');
+    else vm.deltaText='('+beforeMate+'→'+mateLabel+')';
+    return vm;
+  }
+  // Integer-centipawn arithmetic prevents floating-point residue and -0.00.
+  const delta=evalCp-beforeCp;
+  const abs=(Math.abs(delta)/100).toFixed(2);
+  vm.deltaKind='cp';
+  vm.deltaCp=delta;
+  vm.classificationDeltaCp=delta;
+  vm.moverImprovement=isMoverWhite?delta:-delta;
+  vm.deltaText='('+(delta>0?'+':delta<0?'−':'')+abs+')';
+  return vm;
+}
+function _formatReviewEvalDelta(vm,fontSize){
+  if(!vm||!vm.deltaText)return '';
+  const fs=fontSize?'font-size:'+fontSize+';':'';
+  const playerSign=(typeof playerColor!=='undefined'&&playerColor==='black')?-1:1;
+  let color='var(--muted)';
+  if(vm.deltaKind==='cp'&&vm.deltaCp!==0){
+    // Number semantics never flip. Colour alone reports whether the change
+    // favours the player, preserving the established player-facing UX.
+    color=playerSign*vm.deltaCp>0?'#27ae60':'#c0392b';
+  }else if(vm.deltaKind==='mate'&&vm.mateGood!==null){
+    color=vm.mateGood?'#27ae60':'#c0392b';
+  }
+  return '<span style="color:'+color+';'+fs+'">'+vm.deltaText+'</span>';
+}
+// Compatibility wrapper: new callers supply full cache entries, not bare cp.
+function _formatEvalDelta(after,before,fontSize){
+  return _formatReviewEvalDelta(_buildReviewEvalViewModel(after,before,true),fontSize);
 }
 function _resetEvalState(){_sfMateDistance=0;_sfWdlW=-1;_sfWdlD=-1;_sfWdlL=-1;_sfDepth=0;_sfSeldepth=0;_sfEvalReady=false;_evalLoading=true;_evalStaleGen++;_lastProgressNodes=null;_lastProgressNps=null;_ponderGen++;_ponderBarInfo='';_ponderMoveSAN='';_pendingPonderMoveUCI=null;_updateAIThinkDisplay();}
 function _updateAllEvalDisplays(){_updateEvalDisplay();_updateReviewEvalUI();}
@@ -13886,12 +14080,12 @@ function _updateAIThinkDisplay(){
     const searchEl=document.getElementById('ai-search-info');
     if(searchEl){
       const isPlaceholder=(_aiBarInfo===T('thinking')||_aiBarInfo===T('analyzing')||_aiBarInfo===T('analyzing_ellipsis'));
-      searchEl.textContent=isPlaceholder?'':(_aiBarInfo||'');
+      _setTextIfChanged(searchEl,isPlaceholder?'':(_aiBarInfo||''));
     }
   }else{
     // Clear search info when not thinking
     const searchEl=document.getElementById('ai-search-info');
-    if(searchEl)searchEl.textContent='';
+    if(searchEl)_setTextIfChanged(searchEl,'');
   }
   // v1.2.3 round-41: when MultiPV lines are active, the hint bar's ⭐/📌
   //   line text is rendered from _multiPVLines in the same tick — do not
@@ -13899,7 +14093,7 @@ function _updateAIThinkDisplay(){
   if(isHintLoading&&!(_cachedMultiPV>1&&_multiPVLines.length>0)){
     _hintBarInfo=aiThinkInfo;
     const el=document.getElementById('hint-search-info');
-    if(el){el.textContent=_hintBarInfo||T('thinking');el.style.display='block';}
+    if(el){_setTextIfChanged(el,_hintBarInfo||T('thinking'));el.style.display='block';}
   }
   // Update ponder info in AI bar (line 3) — always stable small font right-aligned
   // Only display ponder info when BOTH ponder move (SAN) and ponder bar info exist.
@@ -13907,9 +14101,9 @@ function _updateAIThinkDisplay(){
   const ponderEl=document.getElementById('ai-ponder-info');
   if(ponderEl){
     if(!isAIThinking&&!isHintLoading&&!hintText&&_ponderMoveSAN&&_ponderBarInfo&&!gameOver&&!setupMode&&!reviewMode){
-      ponderEl.textContent='🔮 '+_ponderMoveSAN+' '+_ponderBarInfo;
+      _setTextIfChanged(ponderEl,'🔮 '+_ponderMoveSAN+' '+_ponderBarInfo);
     }else{
-      ponderEl.textContent='';
+      _setTextIfChanged(ponderEl,'');
     }
   }
 }
@@ -16387,27 +16581,32 @@ function _pgnWorkerSource(){
   ].join('\n');
 }
 
-// v1.2.4 round-112 (O-04): the (lazily created, reused) PGN worker.
+// v1.2.4 round-113 (R-30): one request owns the worker, its listeners, timer
+// and Blob URL. A request is never left pending after cancellation.
+let _pgnWorkerRequest=null;
 function _getPgnWorker(){
   if(!_pgnWorkerSupported)return null;
   if(_pgnWorker)return _pgnWorker;
+  let _url=null;
   try{
     const _blob=new Blob([_pgnWorkerSource()],{type:'application/javascript'});
-    const _url=URL.createObjectURL(_blob);
+    _url=URL.createObjectURL(_blob);
     const _w=new Worker(_url);
     _pgnWorker=_w;
     _pgnWorkerUrl=_url;
     return _w;
   }catch(e){
-    // A failed worker is not fatal: the import falls back to the synchronous
-    // parser (same behaviour as before O-04, only slower).
+    // Worker construction can fail AFTER createObjectURL succeeded. Revoke the
+    // local URL here; assigning only the success path used to leak that Blob.
+    if(_url){try{URL.revokeObjectURL(_url);}catch(_e){} _url=null;}
+    _pgnWorker=null;_pgnWorkerUrl=null;
     console.warn('[Tablebase] PGN worker unavailable — falling back to the synchronous parser:',e?.message?e.message:e);
     _pgnWorkerSupported=false;
     return null;
   }
 }
 
-// v1.2.4 round-112 (O-04): stop the worker and release its blob URL.
+// Stop the worker and release its blob URL. Safe to call more than once.
 function _pgnTerminateWorker(){
   const _w=_pgnWorker;
   _pgnWorker=null;
@@ -16418,52 +16617,61 @@ function _pgnTerminateWorker(){
   }
 }
 
-// v1.2.4 round-112 (O-04): run the text stage in the worker.
-//   Resolves with {ok:true,result,len,head} on success, or null when the
-//   worker is unavailable / failed / timed out — the caller then uses the
-//   synchronous parser, so a worker problem can never break an import.
+function _pgnFinishWorkerRequest(req,value){
+  if(!req||req.done)return;
+  req.done=true;
+  if(req.timer!==null){try{clearTimeout(req.timer);}catch(e){} req.timer=null;}
+  if(req.onMessage){try{req.worker.removeEventListener('message',req.onMessage);}catch(e){} req.onMessage=null;}
+  if(req.onError){try{req.worker.removeEventListener('error',req.onError);}catch(e){} req.onError=null;}
+  if(_pgnWorkerRequest===req)_pgnWorkerRequest=null;
+  // Every terminal path releases the same resources. In particular, timeout
+  // and parse/worker errors cannot leave a busy worker for the next import.
+  _pgnTerminateWorker();
+  req.resolve(value);
+}
+
+function _pgnCancelWorkerRequest(){
+  const req=_pgnWorkerRequest;
+  if(req)_pgnFinishWorkerRequest(req,{ok:false,cancelled:true});
+  else _pgnTerminateWorker();
+}
+
+// Resolve {ok:true,result,len,head} on success, null for a retryable worker
+// failure, or {cancelled:true} when superseded/cancelled. Exactly one terminal
+// path settles the request and releases its worker, listeners, timer and URL.
 function _pgnParseInWorker(pgnText){
+  _pgnCancelWorkerRequest();
   return new Promise(function(resolve){
     const _w=_getPgnWorker();
     if(!_w){resolve(null);return;}
-    const _id=++_pgnWorkerReqId;
-    let _done=false,_timer=null,_onMessage=null,_onError=null;
-    const _cleanup=function(){
-      if(_timer!==null){try{clearTimeout(_timer);}catch(e){} _timer=null;}
-      if(_onMessage){try{_w.removeEventListener('message',_onMessage);}catch(e){} _onMessage=null;}
-      if(_onError){try{_w.removeEventListener('error',_onError);}catch(e){} _onError=null;}
-    };
-    const _finish=function(_value){
-      if(_done)return;
-      _done=true;
-      _cleanup();
-      resolve(_value);
-    };
-    _timer=setTimeout(function(){
+    const req={id:++_pgnWorkerReqId,worker:_w,resolve:resolve,done:false,
+      timer:null,onMessage:null,onError:null};
+    _pgnWorkerRequest=req;
+    req.timer=setTimeout(function(){
       console.warn('[Tablebase] PGN worker timed out — falling back to the synchronous parser');
-      _finish(null);
+      _pgnFinishWorkerRequest(req,null);
     },_PGN_WORKER_TIMEOUT_MS);
-    _onMessage=function(e){
+    req.onMessage=function(e){
       const _d=(e&&e.data)||{};
-      if(_d.id!==_id)return;                 // a stale reply from an older request
+      if(req.done||_d.id!==req.id)return;
       if(!_d.ok){
         console.warn('[Tablebase] PGN worker reported a parse error — falling back to the synchronous parser:',_d.error);
-        _finish(null);
+        _pgnFinishWorkerRequest(req,null);
         return;
       }
-      _finish({ok:true,result:_d.result,len:_d.len,head:_d.head});
+      _pgnFinishWorkerRequest(req,{ok:true,result:_d.result,len:_d.len,head:_d.head});
     };
-    _onError=function(e){
+    req.onError=function(e){
       console.warn('[Tablebase] PGN worker failed — falling back to the synchronous parser:',(e&&e.message)||e);
-      _finish(null);
+      _pgnFinishWorkerRequest(req,null);
     };
-    _w.addEventListener('message',_onMessage);
-    _w.addEventListener('error',_onError);
+    _w.addEventListener('message',req.onMessage);
+    _w.addEventListener('error',req.onError);
     try{
-      _w.postMessage({id:_id,text:pgnText,len:pgnText.length,head:pgnText.slice(0,256)});
+      _w.postMessage({id:req.id,text:pgnText,len:pgnText.length,head:pgnText.slice(0,256)});
     }catch(e){
       console.warn('[Tablebase] PGN worker postMessage failed — falling back to the synchronous parser:',e?.message?e.message:e);
-      _finish(null);
+      _pgnFinishWorkerRequest(req,null);
     }
   });
 }
@@ -16519,7 +16727,7 @@ function _importPGNSync(pgnText,preText){
 //   stale). Calling it with no import in flight is a harmless no-op.
 function cancelPGNImport(){
   _pgnImportGeneration++;
-  _pgnTerminateWorker();
+  _pgnCancelWorkerRequest();
   return true;
 }
 
@@ -16537,8 +16745,9 @@ function cancelPGNImport(){
 //     runs the very same source text.
 function importPGNAsync(pgnText){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);
-  // v1.2.4 round-112 (O-04): claim this import's generation. An import that
-  //   resolves after a newer one started is stale and is discarded.
+  // Starting another import supersedes ANY older request, including when this
+  // one takes the small synchronous fast path. The old promise settles at once.
+  _pgnCancelWorkerRequest();
   const _gen=++_pgnImportGeneration;
   // Show loading indicator
   try{showToast(T('importing_pgn'),4500);}catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
@@ -16557,6 +16766,7 @@ function importPGNAsync(pgnText){
   //   If the worker is unavailable or fails, the synchronous parser takes
   //   over, so the import outcome is the same either way.
   return _pgnParseInWorker(pgnText).then(function(_pre){
+    if(_pre&&_pre.cancelled)return false;                         // no fallback after cancel
     if(_gen!==_pgnImportGeneration)return false;                  // superseded
     if(_pre&&_pre.ok)return _importPGNSync(pgnText,_pre);
     return _importPGNSync(pgnText,null);
@@ -17064,19 +17274,40 @@ function _openEcoDB() {
 }
 
 function _saveEcoToCache(parsedData) {
-  _openEcoDB().then(function(db) {
-    if (!db) return;
-    try {
-      const tx = db.transaction(_ECO_STORE_NAME, 'readwrite');
-      tx.objectStore(_ECO_STORE_NAME).put(parsedData, 'eco_openings');
-    } catch(e) {
-      // v1.2.1 round-9: log instead of silently swallowing — matches the
-      // convention in _openEcoDB (round-58c: comment corrected; the warn
-      // lives in _openEcoDB, not _loadEcoFromCache).
-      if (typeof console !== 'undefined' && console.warn) {
-        console.warn('ECO cache save failed:', e);
+  // round-114 (R-31): put() only queues a request. Resolve true only after
+  // the readwrite transaction commits; quota/disk/abort failures stay
+  // non-fatal (the embedded JSON remains authoritative) but are observable.
+  return _openEcoDB().then(function(db) {
+    if (!db) return false;
+    return new Promise(function(resolve) {
+      let settled = false;
+      function finish(ok, stage, error) {
+        if (settled) return;
+        settled = true;
+        if (!ok && typeof console !== 'undefined' && console.warn) {
+          console.warn('ECO cache save ' + stage + ':', error || 'unknown error');
+        }
+        resolve(ok);
       }
+      try {
+        const tx = db.transaction(_ECO_STORE_NAME, 'readwrite');
+        tx.oncomplete = function() { finish(true); };
+        tx.onerror = function(e) {
+          finish(false, 'transaction failed', e && e.target && e.target.error ? e.target.error : e);
+        };
+        tx.onabort = function(e) {
+          finish(false, 'transaction aborted', e && e.target && e.target.error ? e.target.error : e);
+        };
+        tx.objectStore(_ECO_STORE_NAME).put(parsedData, 'eco_openings');
+      } catch(e) {
+        finish(false, 'setup failed', e);
+      }
+    });
+  }).catch(function(e) {
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn('ECO cache save open failed:', e);
     }
+    return false;
   });
 }
 
@@ -17988,6 +18219,10 @@ if(canMove&&p?.color===playerColor){selectedSquare=pos;legalMvs=legalMoves(gameS
   _updateBoardLightweight();return}
 // Clicked empty/opponent square with no selection — allow for control info, but prefer deselect
 if(selectedSquare){selectedSquare=null;legalMvs=[];legalSet=new Set();HapticManager.fire('BUTTON_PRESS');_updateBoardLightweight();return}
+// While moves are blocked (game over, AI thinking, review or the opponent's
+// turn), do not leave a selection with an empty legal-move set behind. Such a
+// stale selection can intercept the first legal click when play resumes.
+if(!canMove){selectedSquare=null;legalMvs=[];legalSet=new Set();_updateBoardLightweight();return}
 selectedSquare=pos;legalMvs=[];legalSet=new Set();HapticManager.fire('BUTTON_PRESS');_updateBoardLightweight();return
 }
 
@@ -18031,6 +18266,10 @@ function _getCastlingRookForClick(kingPos,clickedPos){
 
 function executeMove(from,to,promotion){
 try{
+// Terminal state is the FIRST gate at the single move funnel. A late engine
+// bestmove must not create a promotion overlay (or touch ponder state) after
+// the game has already ended.
+if(gameOver){console.warn('[executeMove] rejected: the game is already over');return;}
 // Handle Ponder mode — if engine is pondering, check if the move matches the ponder move
 if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()&&typeof AndroidBridge.isPondering==='function'){
   if(AndroidBridge.isPondering()){
@@ -18088,7 +18327,7 @@ if(!piece)return;
 //   Each one appended a move after the game ended, corrupting moveRecords and
 //   the exported PGN while gameOver still read "draw"/"timeout".
 //   Reproduced on the real bundle in headless Chromium for paths 1 and 2.
-if(gameOver){console.warn('[executeMove] rejected: the game is already over');return;}
+//   The guard itself now runs at function entry, BEFORE this promotion branch.
 // Defense-in-depth: only pawns can be promoted — discard spurious promotion
 // from any source (e.g., corrupted UCI parsing, tablebase, etc.)
 if(promotion&&piece.type!=='pawn')promotion=null;
@@ -18486,6 +18725,56 @@ HapticManager.fire('PIECE_SELECT');
 //   EVERY multi-option dialog's BACK key and backdrop click execute the
 //   NEGATIVE choice (cancel / discard / later / no flip / do not enable).
 // ==========================================================================
+// round-114 (R-28): ARIA alone does not make a modal keyboard-accessible.
+// Keep focus ownership with each overlay so forced teardown follows the same
+// listener cleanup and focus-restoration path as an ordinary dismiss.
+const _appModalStates=new WeakMap();
+function _appModalFocusables(dlg){
+  return Array.from(dlg.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function(el){
+    return !el.disabled&&el.getAttribute('aria-hidden')!=='true'&&el.tabIndex!==-1;
+  });
+}
+function _openModal(overlay,dlg,onEscape){
+  if(!overlay||!dlg)return null;
+  const state={previousFocus:document.activeElement,onEscape:onEscape,keydown:null};
+  if(typeof dlg.hasAttribute!=='function'||!dlg.hasAttribute('tabindex'))dlg.setAttribute('tabindex','-1');
+  state.keydown=function(e){
+    if(_appModalStates.get(overlay)!==state)return;
+    if(e.key==='Escape'||e.key==='Esc'){
+      e.preventDefault();e.stopPropagation();
+      if(typeof state.onEscape==='function')state.onEscape();else _closeModal(overlay);
+      return;
+    }
+    if(e.key!=='Tab')return;
+    const items=_appModalFocusables(dlg);
+    if(!items.length){e.preventDefault();dlg.focus();return;}
+    const first=items[0],last=items[items.length-1],active=document.activeElement;
+    if(e.shiftKey&&(active===first||!dlg.contains(active))){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&(active===last||!dlg.contains(active))){e.preventDefault();first.focus();}
+  };
+  overlay.addEventListener('keydown',state.keydown);
+  _appModalStates.set(overlay,state);
+  if(!overlay.parentNode)document.body.appendChild(overlay);
+  const items=_appModalFocusables(dlg),target=items.length?items[0]:dlg;
+  try{target.focus({preventScroll:true});}catch(e){try{target.focus();}catch(_){}}
+  return overlay;
+}
+function _closeModal(overlay){
+  if(!overlay)return false;
+  const state=_appModalStates.get(overlay);
+  if(state){
+    try{overlay.removeEventListener('keydown',state.keydown);}catch(e){}
+    _appModalStates.delete(overlay);
+  }
+  const removed=!!overlay.parentNode;
+  try{overlay.remove();}catch(e){}
+  const previous=state&&state.previousFocus;
+  if(previous&&previous.isConnected&&typeof previous.focus==='function'){
+    try{previous.focus({preventScroll:true});}catch(e){try{previous.focus();}catch(_){}}
+  }
+  return removed;
+}
+
 let _r94DialogVisible=false;
 let _r94DialogNode=null;
 let _r94DialogNegative=null;
@@ -18497,10 +18786,12 @@ function _r94Esc(text){
 }
 
 /** Dismiss = NEGATIVE choice. Shared by BACK, backdrop and Cancel buttons. */
-function _r94DialogDismiss(){
+function _r94DialogDismiss(expectedNode){
   if(!_r94DialogVisible)return;
+  if(expectedNode&&_r94DialogNode!==expectedNode)return;
   _r94DialogVisible=false;
-  if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){}}
+  const closingNode=_r94DialogNode;
+  if(closingNode)_closeModal(closingNode);
   _r94DialogNode=null;
   const negative=_r94DialogNegative;
   _r94DialogNegative=null;
@@ -18521,21 +18812,29 @@ function _r94DialogDismiss(){
 //   backdrop masking the new game. This is the same "forced removal"
 //   convention the setup-exit / exit-confirm overlays use, and it keeps
 //   the overlay's ownership in this module (ui.js only calls this helper).
-function _r94ForceRemoveDialog(){
+function _r94ForceRemoveDialog(expectedNode){
+  // A caller that owns a dialog may remove ONLY that instance. In particular,
+  // a recovery timeout must never delete a newer dialog created by somebody
+  // else after the recovery prompt was dismissed.
+  if(expectedNode&&_r94DialogNode!==expectedNode)return false;
+  const removed=_r94DialogNode;
   _r94DialogVisible=false;
   _r94DialogNegative=null;
-  if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}}
+  if(removed)_closeModal(removed);
   _r94DialogNode=null;
+  return !!removed;
 }
 function _r94ShowDialog(opts){
   if(_r94DialogVisible){
     // v1.2.4 round-95 (C3): a stale "visible" flag (an older safety-net
     //   removed our node) must not block EVERY later dialog. Recover.
     if(!_r94DialogNode?.parentNode){
+      const staleNode=_r94DialogNode;
       _r94DialogVisible=false;
       _r94DialogNode=null;
       _r94DialogNegative=null;
-    }else return;                 // 真正已有弹窗，防重入
+      if(staleNode)_closeModal(staleNode);
+    }else return null;            // 真正已有弹窗，防重入
   }
   // Invalidate any pending onSettingsImported safety-net timers: they were
   //   captured under an older generation and must not remove this dialog.
@@ -18547,19 +18846,12 @@ function _r94ShowDialog(opts){
   const title=T(opts.titleKey);
   const msg=(opts.text!=null)?opts.text:T(opts.msgKey);
   const ov=document.createElement('div');
-  ov.className='dov';
+  ov.className='dov app-modal';
   ov.setAttribute('role','dialog');
   ov.setAttribute('aria-modal','true');
   ov.setAttribute('aria-label',title);
-  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;'
-    +'align-items:center;justify-content:center;z-index:10000;padding:10px '
-    +'calc(env(safe-area-inset-right) + 3px) 10px env(safe-area-inset-left);'
-    +'box-sizing:border-box;overflow-x:hidden';
   const dlg=document.createElement('div');
   dlg.className='dlg';
-  dlg.style.cssText='max-width:380px;background:var(--card,#221015);'
-    +'border:1px solid var(--border2,#d4a017);border-radius:8px;padding:18px;'
-    +'width:100%;box-sizing:border-box';
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'
     +_r94Esc(title)+'</h2>'
     +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'
@@ -18575,24 +18867,27 @@ function _r94ShowDialog(opts){
   dlg.innerHTML=html;
   ov.appendChild(dlg);
   // Backdrop = negative choice (same handler as BACK).
-  ov.addEventListener('click',function(e){if(e.target===ov)_r94DialogDismiss();});
+  ov.addEventListener('click',function(e){if(e.target===ov)_r94DialogDismiss(ov);});
   buttons.forEach(function(b,i){
     const el=dlg.querySelector('[data-r94="'+i+'"]');
     if(!el)return;
     el.addEventListener('click',function(){
+      // A detached button from an older dialog cannot close a newer one.
+      if(_r94DialogNode!==ov)return;
       try{HapticManager.fire('BUTTON_PRESS');}catch(e){}
       // Clear BEFORE the action: a positive action may open another dialog.
       _r94DialogVisible=false;
       _r94DialogNegative=null;
-      if(_r94DialogNode){try{_r94DialogNode.remove();}catch(e){}}
+      _closeModal(ov);
       _r94DialogNode=null;
       if(typeof b.action==='function'){
         try{b.action();}catch(e){console.warn('[UI] r94 button action failed:',e?.message?e.message:e);}
       }
     });
   });
-  document.body.appendChild(ov);
   _r94DialogNode=ov;
+  _openModal(ov,dlg,function(){_r94DialogDismiss(ov);});
+  return ov;
 }
 
 /** P1-17: stats-page PGN did not reach the main page. BACK = Discard. */
@@ -19144,14 +19439,13 @@ function _restoreSetupEntrySnap(snap){
 //   re-arm the stale snapshot).
 function _showSetupModifiedDialog(snap){
   const overlay=document.createElement('div');
-  overlay.className='dov';
+  overlay.className='dov app-modal';
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
-  overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px;box-sizing:border-box';
+  overlay.setAttribute('aria-label',_tSetupExit('setup_exit_modified_title'));
   overlay.onclick=function(e){if(e.target===overlay){_dismiss(null);}};
   const dlg=document.createElement('div');
   dlg.className='dlg';
-  dlg.style.cssText='max-width:380px;background:var(--card,#2a1a0a);border:1px solid var(--border,#4a3520);border-radius:12px;padding:20px;width:90%;color:var(--text,#f5e6c8)';
   let html='<h2 style="color:var(--accent2,#7eb8da);margin-bottom:14px;font-size:1.05rem">'+_tSetupExit('setup_exit_modified_title')+'</h2>';
   html+='<p style="font-size:.82rem;line-height:1.6;margin-bottom:16px">'+_tSetupExit('setup_exit_modified_msg')+'</p>';
   html+='<div style="display:flex;flex-direction:column;gap:8px">';
@@ -19164,7 +19458,7 @@ function _showSetupModifiedDialog(snap){
   function _dismiss(choice){
     window._setupExitDialogDismiss=null;
     window._setupExitDialogOverlay=null;
-    overlay.remove();
+    _closeModal(overlay);
     if(choice==='restart'){
       // Null the snapshot FIRST: this bypasses the modification gate now
       // living in exitSetup() (and the legacy toggle-exit gate), so the
@@ -19205,7 +19499,7 @@ function _showSetupModifiedDialog(snap){
   overlay._cb=_dismiss;
   window._setupExitDialogDismiss=function(){_dismiss(null);};
   window._setupExitDialogOverlay=overlay;
-  document.body.appendChild(overlay);
+  _openModal(overlay,dlg,function(){_dismiss(null);});
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
 
@@ -19390,8 +19684,14 @@ if(gameState.enPassantTarget){
     gameState.enPassantTarget=null;
   }
 }
+// Setup commit starts a NEW repetition history: no count from the previous
+// game may survive, and the committed position itself is the first occurrence.
+gameState.posCount=new Map([[gameState.hash,1]]);
+// _resetGameUIState stopped and nulled the old clocks. Rebuild them from the
+// user's selected time control instead of silently turning a timed game off.
+initGameClocks();
 moveRecords=[];
-stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null}];
+stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:_snapshotClocks()}];
 lastMove=null;
 _redoStack=[];
 gameOver=null;_gameOverStatusKey=null;
@@ -19690,21 +19990,19 @@ function handleBackPress(){
     window._setupExitDialogDismiss();
     return;
   }
-  // v1.2.4 round-100 (T-38): the draw-claim prompt is the topmost layer WITHIN
-  //   #app — the renderer (ui.js _renderDialogs) draws it LAST there, so once
-  //   every body-appended overlay above is gone BACK has to close it next.
-  //   Back press = "Continue Playing" (declining the claim), matching the
-  //   dialog's secondary button and the product decision that the Android
-  //   back gesture must never silently ACCEPT a draw.
-  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
-    _declineDrawClaim();
-    return;
-  }
-  // v1.0.8 UI: Promotion dialog takes highest priority — it blocks all other
-  // input and must be dismissed before any other overlay can be closed.
+  // Promotion (z-index:320) paints above the draw-claim prompt (z-index:300).
+  // BACK therefore dismisses promotion first; accepting/declining a covered
+  // draw claim here would close the wrong layer.
   if(pendingPromotion){
     pendingPromotion=null;
     render();
+    return;
+  }
+  // Back press = "Continue Playing" (declining the claim), matching the
+  // dialog's secondary button and the product decision that the Android
+  // back gesture must never silently ACCEPT a draw.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
+    _declineDrawClaim();
     return;
   }
   // v1.0.8 UI: Save-PGN prompt — back button = Cancel (matches the visible
@@ -19839,15 +20137,13 @@ function _showExitConfirmDialog(){
     return;
   }
   const overlay=document.createElement('div');
-  overlay.className='dov';
+  overlay.className='dov app-modal';
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
   overlay.setAttribute('aria-label',T('exit_confirm_title'));
-  overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px;box-sizing:border-box';
   overlay.onclick=function(e){if(e.target===overlay){_dismiss();}};
   const dlg=document.createElement('div');
   dlg.className='dlg';
-  dlg.style.cssText='max-width:360px;background:var(--card,#2a1a0a);border:1px solid var(--border,#4a3520);border-radius:12px;padding:20px;width:90%;color:var(--text,#f5e6c8)';
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:14px;font-size:1.05rem">'+_esc(T('exit_confirm_title'))+'</h2>';
   html+='<p style="font-size:.85rem;line-height:1.6;margin-bottom:16px">'+_esc(T('exit_confirm_msg'))+'</p>';
   html+='<div style="display:flex;gap:8px;flex-wrap:wrap">';
@@ -19859,7 +20155,7 @@ function _showExitConfirmDialog(){
   function _dismiss(exit){
     window._exitConfirmDialogDismiss=null;
     window._exitConfirmDialogOverlay=null;
-    overlay.remove();
+    _closeModal(overlay);
     if(exit){
       // v1.2.3 round-51 (BACK-A): flush the review eval cache BEFORE the
       //   bridge call — exitApp() finishes the Activity on the main thread,
@@ -19889,7 +20185,7 @@ function _showExitConfirmDialog(){
   //   a z-index:10000 backdrop masking the new game).
   window._exitConfirmDialogDismiss=function(){_dismiss(false);};
   window._exitConfirmDialogOverlay=overlay;
-  document.body.appendChild(overlay);
+  _openModal(overlay,dlg,function(){_dismiss(false);});
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
 
@@ -20349,6 +20645,68 @@ function _onMlistScroll(e){
 // ===================== STATE MANAGEMENT =====================
 
 // ===================== ERROR BOUNDARY =====================
+// Crash-recovery schema v2. JSON cannot represent Map/Set, so their contents
+// are encoded explicitly instead of being silently replaced by `{}`.
+function _recoveryEncodeState(state){
+  if(!state||typeof state!=='object')return null;
+  const out={};
+  for(const key of Object.keys(state)){
+    if(key!=='posCount'&&key!=='setupCastleMarks')out[key]=state[key];
+  }
+  out.posCount=(state.posCount instanceof Map)
+    ?Array.from(state.posCount.entries()).filter(function(kv){return kv&&kv.length===2&&Number.isFinite(Number(kv[1]))&&Number(kv[1])>0;})
+    :[];
+  if(state.setupCastleMarks instanceof Set)out.setupCastleMarks=Array.from(state.setupCastleMarks.values()).map(String);
+  return JSON.parse(JSON.stringify(out));
+}
+function _recoveryDecodeState(raw){
+  const restored=JSON.parse(JSON.stringify(raw));
+  const counts=new Map();
+  if(Array.isArray(raw.posCount)){
+    for(const kv of raw.posCount){
+      if(!Array.isArray(kv)||kv.length!==2)continue;
+      const key=kv[0],count=Number(kv[1]);
+      if((typeof key==='string'||typeof key==='number')&&Number.isFinite(count)&&count>0)counts.set(key,count);
+    }
+  }
+  if(counts.size===0&&restored.hash!=null)counts.set(restored.hash,1);
+  restored.posCount=counts;
+  if(Array.isArray(raw.setupCastleMarks))restored.setupCastleMarks=new Set(raw.setupCastleMarks.map(String));
+  else if(raw.setupCastleMarks&&typeof raw.setupCastleMarks==='object')restored.setupCastleMarks=new Set();
+  return restored;
+}
+function _recoveryJsonClone(value){return value==null?value:JSON.parse(JSON.stringify(value));}
+function _recoveryBuildSnapshot(){
+  return {
+    schemaVersion:2,
+    gameState:_recoveryEncodeState(gameState),
+    moveRecords:_recoveryJsonClone(moveRecords),
+    stateHistory:(Array.isArray(stateHistory)?stateHistory:[]).map(function(entry){
+      const copy=_recoveryJsonClone(entry)||{};
+      copy.state=_recoveryEncodeState(entry&&entry.state);
+      return copy;
+    }),
+    redoStack:(typeof _redoStack!=='undefined'&&Array.isArray(_redoStack)?_redoStack:[]).map(function(entry){
+      const copy=_recoveryJsonClone(entry)||{};
+      copy.state=_recoveryEncodeState(entry&&entry.state);
+      return copy;
+    }),
+    playerColor:playerColor,
+    aiLevel:aiLevel,
+    gameOver:gameOver,
+    gameOverStatusKey:_gameOverStatusKey,
+    lastMove:_recoveryJsonClone(lastMove),
+    setupFEN:(typeof _setupFEN!=='undefined')?_setupFEN:null,
+    importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined')?_importedStartMoveNum:1,
+    gameClocks:(typeof _snapshotClocks==='function')?_snapshotClocks():null,
+    timeControl:_recoveryJsonClone(dlgTimeControl),
+    gameVariant:gameVariant,
+    gameSPID:gameSPID,
+    playerWhite:(typeof playerWhite!=='undefined')?playerWhite:undefined,
+    playerBlack:(typeof playerBlack!=='undefined')?playerBlack:undefined,
+    timestamp:Date.now()
+  };
+}
 /**
  * Global error boundary — catches rendering errors and shows
  * user-friendly recovery UI instead of white screen.
@@ -20360,13 +20718,7 @@ function _onMlistScroll(e){
 
     // Save current game state to localStorage for recovery
     try {
-      const recoveryData = {
-        gameState: gameState,
-        moveRecords: moveRecords,
-        playerColor: playerColor,
-        aiLevel: aiLevel,
-        timestamp: Date.now()
-      };
+      const recoveryData = _recoveryBuildSnapshot();
       const recoveryJson = JSON.stringify(recoveryData);
       localStorage.setItem('Regalia_recovery', recoveryJson);
       // v1.0.4 Round-5 Rev16: Also persist to Java side (HyperOS 3 cache-wipe proof)
@@ -20440,7 +20792,8 @@ function _onMlistScroll(e){
     timerId:0,             // the prompt timeout timer
     applying:false,        // we are inside the apply path
     stateRef:null,         // live gameState identity at prompt time
-    recordsRef:null        // live moveRecords identity at prompt time
+    recordsRef:null,       // live moveRecords identity at prompt time
+    dialogNode:null        // the exact r94 overlay owned by this prompt
   };
 })();
 
@@ -20491,6 +20844,8 @@ function _recoveryCancelPrompt(){
     R.active=false;
     R.snapshot=null;R.stateRef=null;R.recordsRef=null;
     if(R.timerId){clearTimeout(R.timerId);R.timerId=0;}
+    const ownedDialog=R.dialogNode;R.dialogNode=null;
+    if(ownedDialog&&typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog(ownedDialog);
   }
   _recoveryClearSnapshot();
 }
@@ -20509,40 +20864,65 @@ function _recoveryApplySnapshot(snap){
   if(!Array.isArray(board)||board.length!==8||!board.every(function(r){return Array.isArray(r)&&r.length===8;}))return false;
   const R=window._recovery;
   try{
-    // Deep copy: the live state must never alias the pending snapshot.
-    const restored=JSON.parse(JSON.stringify(snap.gameState));
-    // A JSON snapshot cannot carry the Map/Set fields of a live state
-    // (JSON.stringify(new Map()) === '{}'), so they are rebuilt here. The
-    // repetition counter therefore restarts from the restored position —
-    // the snapshot format itself cannot carry it (see the delivery report).
-    const pc=new Map();
-    if(restored.posCount&&typeof restored.posCount.get==='function'){
-      for(const kv of restored.posCount)pc.set(kv[0],kv[1]);
-    }else{
-      pc.set(restored.hash||0,1);
-    }
-    restored.posCount=pc;
-    if(restored.setupCastleMarks&&!(restored.setupCastleMarks instanceof Set)){
-      restored.setupCastleMarks=new Set(Object.keys(restored.setupCastleMarks));
-    }
+    // Deep copy and revive the explicitly encoded repetition Map / marker Set.
+    const restored=_recoveryDecodeState(snap.gameState);
     R.applying=true;
     try{
-      // The restored game is a NEW game for every per-game cache: reset the
-      // UI state first (the same entry point a new game / PGN import uses),
-      // then install the restored state.
       _resetGameUIState();
-      // Live assignments — ui.js owns these bindings.
       gameState=restored;
-      moveRecords=Array.isArray(snap.moveRecords)?snap.moveRecords:[];
+      moveRecords=Array.isArray(snap.moveRecords)?_recoveryJsonClone(snap.moveRecords):[];
       if(typeof snap.playerColor==='string')playerColor=snap.playerColor;
       if(typeof snap.aiLevel==='number')aiLevel=snap.aiLevel;
-      // A Chess960 game carries its variant on the state (the same pairing
-      // tablebase.js uses when it sets gameState.chess960 and gameVariant).
-      // Without it the restored game would be exported as standard chess.
-      if(restored.chess960){
-        gameVariant='chess960';
-        if(restored.spid!=null)gameSPID=restored.spid;
+      lastMove=snap.lastMove?_recoveryJsonClone(snap.lastMove):null;
+      gameOver=(typeof snap.gameOver==='string')?snap.gameOver:null;
+      _gameOverStatusKey=(typeof snap.gameOverStatusKey==='string')?snap.gameOverStatusKey:null;
+
+      const history=[];
+      if(Array.isArray(snap.stateHistory)){
+        for(const rawEntry of snap.stateHistory){
+          if(!rawEntry||!rawEntry.state||!Array.isArray(rawEntry.state.board))continue;
+          const entry=_recoveryJsonClone(rawEntry);
+          entry.state=_recoveryDecodeState(rawEntry.state);
+          history.push(entry);
+        }
       }
+      stateHistory=history.length?history:[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:gameOver,clocks:_recoveryJsonClone(snap.gameClocks)||null}];
+      const redo=[];
+      if(Array.isArray(snap.redoStack)){
+        for(const rawEntry of snap.redoStack){
+          if(!rawEntry||!rawEntry.state||!Array.isArray(rawEntry.state.board))continue;
+          const entry=_recoveryJsonClone(rawEntry);
+          entry.state=_recoveryDecodeState(rawEntry.state);
+          redo.push(entry);
+        }
+      }
+      _redoStack=redo;
+
+      if(snap.timeControl&&typeof snap.timeControl==='object')dlgTimeControl=_recoveryJsonClone(snap.timeControl);
+      const savedClocks=snap.gameClocks;
+      if(savedClocks&&savedClocks.white&&savedClocks.black&&
+         Number.isFinite(savedClocks.white.remainingSec)&&Number.isFinite(savedClocks.black.remainingSec)){
+        const now=_monoNow();
+        gameClocks=_recoveryJsonClone(savedClocks);
+        gameClocks.white.lastMoveTimestamp=now;
+        gameClocks.black.lastMoveTimestamp=now;
+        if(!snap.timeControl)dlgTimeControl={type:gameClocks.type||'sudden',baseSec:gameClocks.baseSec||300,
+          incrementSec:gameClocks.incrementSec||0,delaySec:gameClocks.delaySec||0};
+        if(!gameOver)gameClockTimerId=setInterval(_tickGameClock,200);
+      }else gameClocks=null;
+
+      if(typeof _setSetupFEN==='function')_setSetupFEN(typeof snap.setupFEN==='string'?snap.setupFEN:null);
+      if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=Number.isSafeInteger(snap.importedStartMoveNum)&&snap.importedStartMoveNum>0?snap.importedStartMoveNum:1;
+      // _resetGameUIState() deliberately clears imported names. Restore through
+      // the owner's setters afterwards; testing typeof playerWhite HERE would
+      // always skip the restore because the reset has just made it undefined.
+      if(typeof setPlayerWhite==='function')setPlayerWhite(snap.playerWhite);
+      else if(typeof playerWhite!=='undefined')playerWhite=snap.playerWhite;
+      if(typeof setPlayerBlack==='function')setPlayerBlack(snap.playerBlack);
+      else if(typeof playerBlack!=='undefined')playerBlack=snap.playerBlack;
+      gameVariant=(typeof snap.gameVariant==='string')?snap.gameVariant:(restored.chess960?'chess960':null);
+      gameSPID=snap.gameSPID!=null?snap.gameSPID:(restored.spid!=null?restored.spid:null);
+      reviewBaseState=_deriveReviewBaseState();
     }finally{R.applying=false;}
     render();
     try{if(typeof requestEngineEval==='function')requestEngineEval();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -20569,7 +20949,7 @@ function _recoveryDecision(kind){
   const snap=R.snapshot;
   const stateRef=R.stateRef;
   const recordsRef=R.recordsRef;
-  R.snapshot=null;R.stateRef=null;R.recordsRef=null;
+  R.snapshot=null;R.stateRef=null;R.recordsRef=null;R.dialogNode=null;
   let applied=false;
   if(kind==='restore'&&snap){
     // Identity guard: the user may have started a new game or imported a PGN
@@ -20603,7 +20983,7 @@ function _recoveryDecision(kind){
 function _showRecoveryPrompt(snap){
   const R=(typeof window!=='undefined')?window._recovery:null;
   if(!R||typeof _r94ShowDialog!=='function')return false;
-  _r94ShowDialog({
+  const ownedDialog=_r94ShowDialog({
     titleKey:'recovery_prompt_title',
     msgKey:'recovery_prompt_msg',
     negative:function(){_recoveryDecision('discard');},
@@ -20613,9 +20993,8 @@ function _showRecoveryPrompt(snap){
     ]
   });
   // The shared framework refuses to open a second dialog on top of an open
-  // one; without a dialog there is nobody to confirm, so the snapshot is
-  // discarded (the default is always "do not restore").
-  if(typeof _r94DialogVisible!=='undefined'&&!_r94DialogVisible){
+  // one and returns null. Do not arm a timeout for a dialog we do not own.
+  if(!ownedDialog){
     _recoveryClearSnapshot();
     return false;
   }
@@ -20623,13 +21002,13 @@ function _showRecoveryPrompt(snap){
   R.snapshot=snap;
   R.stateRef=gameState;
   R.recordsRef=moveRecords;
+  R.dialogNode=ownedDialog;
   // The user has a bounded window to decide. Without an answer the snapshot
   // is discarded and cleared — the default is ALWAYS "do not restore".
   R.timerId=setTimeout(function(){
     R.timerId=0;
-    // Close the dialog WITHOUT running the r94 negative action a second
-    // time: the timeout IS the discard decision.
-    if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog();
+    // Close ONLY our own overlay, without running its negative action twice.
+    if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog(ownedDialog);
     _recoveryDecision('timeout');
   },R.promptTimeoutMs);
   return true;
@@ -20868,7 +21247,23 @@ class ChessAudioEngine {
     osc.start(t0);
     osc.stop(t0 + dur + 0.05);
     this._activeNodes.add(osc);
-    osc.onended = () => { this._activeNodes.delete(osc); };
+    // v1.2.4 round-116 (P2-34): release the per-sound chain when the LAST
+    //   oscillator using it ends. Several sounds share one gain between two
+    //   oscillators (the game-start chord, the check chord), so a refcount is
+    //   required — disconnecting on the first onended would cut the voice that
+    //   is still playing. The oscillator itself is always disconnected.
+    if (target) target.__r116Refs = (target.__r116Refs || 0) + 1;
+    osc.onended = () => {
+      this._activeNodes.delete(osc);
+      try { osc.disconnect(); } catch (e) { /* already released */ }
+      if (target) {
+        target.__r116Refs -= 1;
+        if (target.__r116Refs <= 0) {
+          target.__r116Refs = 0;
+          try { target.disconnect(); } catch (e) { /* already released */ }
+        }
+      }
+    };
     return osc;
   }
 
@@ -20899,7 +21294,13 @@ class ChessAudioEngine {
     src.stop(t0 + dur + 0.02);
     this._env(g, t0, 0.002, peak, 0.04, 0.3, dur * 0.5, dur * 0.4);
     this._activeNodes.add(src);
-    src.onended = () => { this._activeNodes.delete(src); };
+    // v1.2.4 round-116 (P2-34): the noise chain is single-source, so the whole
+    //   chain is released as soon as the buffer source ends.
+    src.onended = () => {
+      this._activeNodes.delete(src);
+      try { src.disconnect(); filt.disconnect(); g.disconnect(); }
+      catch (e) { /* already released */ }
+    };
     return { src: src, filt: filt, g: g };
   }
 
@@ -21549,11 +21950,15 @@ function _buildReviewMovesInnerHTML(startIdx,endIdx){
     const _mvEval=_reviewEvalCache.peek(i+1);
     const _prevMvEval=_reviewEvalCache.peek(i);
     if(_mvEval!=null&&_prevMvEval!=null){
-      h+=_formatEvalDelta(_mvEval.eval,_prevMvEval.eval,'.6rem');
-      const _mvDelta=_mvEval.eval-_prevMvEval.eval;
       const _isMoverWhite=(i%2)===0;
-      const _mcls=_classifyMove(_mvDelta,_isMoverWhite);
-      h+=`<span style="font-size:.6rem;font-weight:700;color:${_esc(_mcls.color)};margin-left:4px">${_esc(_mcls.label)}</span>`;
+      const _vm=_buildReviewEvalViewModel(_mvEval,_prevMvEval,_isMoverWhite);
+      if(_vm){
+        h+=_formatReviewEvalDelta(_vm,'.6rem');
+        // Numeric text remains White-POV; only the internal quality label uses
+        // mover-POV (Black improving therefore lowers the displayed number).
+        const _mcls=_classifyMove(_vm.classificationDeltaCp,_isMoverWhite);
+        h+=`<span style="font-size:.6rem;font-weight:700;color:${_esc(_mcls.color)};margin-left:4px">${_esc(_mcls.label)}</span>`;
+      }
     }
     h+='</div></div>';
   }
@@ -21752,30 +22157,21 @@ function _buildEvalTrendLabels(svg, colors, points, stepToX, evalToY, width, hei
     const y = evalToY(p.eval);
     const ev = _reviewEvalCache.peek(p.step);
     const isCurrentStep = (p.step === reviewStep);
-    if (!ev) continue;
+    if (!ev||!Number.isFinite(ev.eval)) continue;
     let label = '', textColor = colors.label, fontSize = 6.5, fontWeight = '';
     let labelY;
-    if (Math.abs(ev.eval) >= 90000) {
-      const md = ev.mate != null ? ev.mate : (ev.mateDistance != null ? ev.mateDistance : 0);
-      if (md !== 0 || Math.abs(ev.eval) >= 99999) {
-        // v1.2.3 round-25 (S3358): nested ternary flattened to if/else chain.
-        //   Original: md > 0 ? '#+' + Math.abs(md) : md < 0 ? '#-' + Math.abs(md) : (ev.eval > 0 ? '#+' : '#-')
-        //   Behavior: positive mate → "#+N", negative mate → "#-N", mate=0 → sign from eval.
-        if (md > 0) {
-          label = '#+' + Math.abs(md);
-        } else if (md < 0) {
-          label = '#-' + Math.abs(md);
-        } else {
-          label = ev.eval > 0 ? '#+' : '#-';
-        }
-        textColor = colors.critical;
-        fontSize = 7;
-        fontWeight = ' font-weight="bold"';
-        const extraY = isCurrentStep ? 4 : 0;
-        labelY = (p.eval > 0) ? Math.min(y + 12 + extraY, height - 2) : Math.max(y - 4 - extraY, 9);
-      }
+    const mateLabel=_reviewEvalMateLabel(ev);
+    if (mateLabel) {
+      // v1.2.4 round-113: #+ always means White wins/forces mate; #- Black.
+      // Use the same complete-entry helper as the eval score and move rows.
+      label=mateLabel;
+      textColor = colors.critical;
+      fontSize = 7;
+      fontWeight = ' font-weight="bold"';
+      const extraY = isCurrentStep ? 4 : 0;
+      labelY = (p.eval > 0) ? Math.min(y + 12 + extraY, height - 2) : Math.max(y - 4 - extraY, 9);
     } else {
-      const cpVal = ev.eval || 0;
+      const cpVal = Math.trunc(ev.eval);
       const displayEval = (cpVal / 100).toFixed(cpVal % 100 === 0 ? 0 : 1);
       const sign = cpVal > 0 ? '+' : '';
       label = sign + displayEval;
@@ -21819,9 +22215,9 @@ function _buildEvalTrendLabels(svg, colors, points, stepToX, evalToY, width, hei
 function _buildEvalTrendCurrentMarker(svg, colors, reviewStep, reviewStates, stepToX, evalToY){
   if (reviewStep < 0 || reviewStep >= reviewStates.length) return svg;
   const curEv = _reviewEvalCache.get(reviewStep);
-  if (curEv == null) return svg;
+  if (curEv == null||!Number.isFinite(curEv.eval)) return svg;
   const cx = stepToX(reviewStep);
-  const cy = evalToY(curEv.eval);
+  const cy = evalToY(_reviewEvalWhiteValue(curEv));
   svg += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4" fill="none" stroke="'+colors.critical+'" stroke-width="1.5"/>';
   return svg;
 }
@@ -21866,8 +22262,10 @@ function _buildEvalTrendSVG(trendW, trendH) {
   const points = [];
   for (let i = localStepMin; i <= localStepMax; i++) {
     const ev = _reviewEvalCache.peek(i);
-    if (ev != null) {
-      points.push({step: i, eval: ev.eval || 0, mate: ev.mate, mateDistance: ev.mateDistance});
+    if (ev != null&&Number.isFinite(ev.eval)) {
+      // Skip invalid samples instead of hiding NaN/Infinity behind `|| 0`.
+      // Mate metadata still controls direction even if a fallback cp is zero.
+      points.push({step: i, eval: _reviewEvalWhiteValue(ev), mate: ev.mate, mateDistance: ev.mateDistance});
     }
   }
   if (points.length < 1) return '';
@@ -21908,7 +22306,7 @@ function formatEval(){
     //   independent status set by _applyGameOver() / _gameOverStrFromStatus(),
     //   so it is the authoritative source.
     if(_gameOverStatusKey==='checkmate'){
-      const whiteWins=gameOver.includes(T('white_wins'))||gameOver.includes('White wins');
+      const whiteWins=gameState.currentTurn==='black';
       const playerWins=(playerColor==='white')===whiteWins;
       // Checkmate already on the board — show mate distance if available
       // v1.2.1 round-12 (S3358): refactored nested ternary into if/else for clarity.
@@ -21932,7 +22330,7 @@ function formatEval(){
       if(typeof _timeoutWinnerColor!=='undefined'&&_timeoutWinnerColor==null){
         return{emoji:'🤝',desc:T('draw_game'),score:'0.0'};
       }
-      const whiteWins=gameOver.includes(T('white_wins'))||gameOver.includes('White wins')||gameOver.includes(T('white_short'));
+      const whiteWins=_timeoutWinnerColor==='white';
       const playerWins=(playerColor==='white')===whiteWins;
       // v1.2.3 round-22: score stays White-POV (+∞ = White wins) so it agrees
       //   with the emoji/desc and the rest of the eval bar's convention
@@ -21965,24 +22363,16 @@ function formatEval(){
   if(reviewMode&&reviewStep!==undefined&&_reviewEvalCache !== undefined){
     const cachedReview=_reviewEvalCache.peek(reviewStep);
     if(cachedReview!=null){
-      const evP=playerColor==='white'?cachedReview.eval:-cachedReview.eval;
-      if(Math.abs(cachedReview.eval)>=90000){
-        const md=cachedReview.mate!=null?cachedReview.mate:0;
-        // v1.2.3 round-25 (S3358): nested ternary flattened to if/else.
-        let mateLabel;
-        if(md>0){mateLabel='#+'+Math.abs(md);}
-        else if(md<0){mateLabel='#-'+Math.abs(md);}
-        else{mateLabel=cachedReview.eval>0?'#+':'#-';}
-        return{emoji:posEmoji(evP),desc:posDesc(evP),score:mateLabel};
-      }
-      // v1.2.3 (R1): score must be White-POV (+ = White ahead) in the same
-      //   signed 1-decimal format as the in-game branch below. cachedReview.eval
-      //   is already White-POV; evP stays player-POV for emoji/desc only.
-      const _rvRaw=cachedReview.eval/100;
-      let _rvS=_rvRaw.toFixed(1);
-      if(_rvS==='0.0'||_rvS==='+0.0'||_rvS==='-0.0')_rvS='0.0';
-      else if(_rvRaw>0)_rvS='+'+_rvS;
-      return{emoji:posEmoji(evP),desc:posDesc(evP),score:_rvS};
+      // v1.2.4 round-113: current and previous entries belong to THIS review
+      // step. Never mix the cached score with the batch-global _sfEval.
+      const previous=reviewStep>0?_reviewEvalCache.peek(reviewStep-1):null;
+      const vm=_buildReviewEvalViewModel(cachedReview,previous,reviewStep%2===1);
+      if(vm)return{
+        emoji:vm.emoji,desc:vm.desc,score:vm.score,
+        playerEvalCp:vm.playerEvalCp,deltaCp:vm.deltaCp,
+        moverImprovement:vm.moverImprovement,deltaText:vm.deltaText,
+        delta:_formatReviewEvalDelta(vm)
+      };
     }
   }
   // v1.2.4 round-103 (T-14): distinguish "正在分析" from "没有结果". _evalLoading
@@ -22816,36 +23206,50 @@ return h;
  * v1.2.1 round-14 (S3776): Render Chess960 SP-ID settings section (inside New Game dialog).
  * Extracted from _renderNewGameDialog to further reduce cognitive complexity.
  */
+function _spidPreviewHtml(spid){
+  const backRank=spidToBackRank(spid);
+  const pieceSym={rook:'♖',knight:'♘',bishop:'♗',queen:'♕',king:'♔'};
+  const pieceStyle="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;font-weight:400";
+  let out=`<div style="font-size:.7rem;color:var(--muted);margin-bottom:4px">${T('chess960_preview')} (SP-ID ${spid})</div><div style="display:grid;grid-template-columns:repeat(8,1fr);gap:0;font-size:1.4rem;background:#3a2a1a;padding:4px;border-radius:4px">`;
+  for(let c=0;c<8;c++)out+=`<span style="text-align:center;${pieceStyle}">${pieceSym[backRank[c]]||''}</span>`;
+  out+=`</div><div style="display:grid;grid-template-columns:repeat(8,1fr);gap:0;font-size:.6rem;color:var(--muted);margin-top:2px">`;
+  for(let c=0;c<8;c++)out+=`<span style="text-align:center">${'abcdefgh'[c]}</span>`;
+  return out+'</div>';
+}
+function _spidUpdatePreview(){
+  const preview=document.getElementById('spidPreview');
+  if(preview)preview.innerHTML=_spidPreviewHtml(dlgChess960SPID>=0?dlgChess960SPID:518);
+}
+function _spidHandleInput(el){
+  _spidEditing=true;
+  const raw=String(el.value==null?'':el.value).trim();
+  let next=-1;
+  if(raw!==''){
+    // Do not re-render here: replacing the input after each key reverses the
+    // caret/focus behaviour of type=number (518 became 815). Invalid or
+    // out-of-range input is cleared locally and the preview returns to random.
+    if(/^[0-9]{1,3}$/.test(raw)){
+      const value=Number(raw);
+      if(Number.isSafeInteger(value)&&value>=0&&value<=959)next=value;
+    }
+    if(next<0)el.value='';
+  }
+  dlgChess960SPID=next;
+  _spidUpdatePreview();
+}
 function _renderChess960Settings(h){
   const curSPID=dlgChess960SPID>=0?dlgChess960SPID:-1;
   const previewSPID=curSPID>=0?curSPID:518;
-  const backRank=spidToBackRank(previewSPID);
-  const pieceSym={rook:'♖',knight:'♘',bishop:'♗',queen:'♕',king:'♔'};
   h+=`<div class="dlg-sec">`;
   h+=`<div class="portrait-stack" style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap">`;
-  h+=`<label style="font-size:.78rem;color:var(--muted)">${T('chess960_spid')}: </label>`;
+  h+=`<label for="spidInput" style="font-size:.78rem;color:var(--muted)">${T('chess960_spid')}: </label>`;
   h+=`<button class="btn" style="padding:4px 10px;font-size:.78rem;${curSPID===-1?'background:var(--accent);color:var(--bg);font-weight:700':''}" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=-1;render()">${T('chess960_random')}</button>`;
   h+=`<div style="display:flex;gap:6px;align-items:center;flex:1;min-width:120px">`;
-  // v1.2.3 round-18: id + _spidEditing flag so _postRenderFinalize can
-  //   restore focus after the keystroke-triggered re-render (see declaration).
-  h+=`<input id="spidInput" type="number" min="0" max="959" value="${curSPID>=0?curSPID:''}" placeholder="0-959" style="flex:1;width:80px;min-width:0;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="_spidEditing=true;const v=Number.parseInt(this.value,10);if(this.value===''){dlgChess960SPID=-1;render();}else if(Number.isNaN(v)||v<0||v>959){this.value='';dlgChess960SPID=-1;render();}else{dlgChess960SPID=v;render();}">`;
-  // v1.2.1 round-16: secureRandomInt is exported by game-logic.js (loaded
-  //   before ui.js), so the typeof guard is unreachable defensive code.
-  //   Simplified to direct call (removes Math.random() that triggered
-  //   security-scanner flags; secureRandomInt uses crypto.getRandomValues
-  //   with safe failure to 0, never returns undefined).
-  h+=`<button class="btn" style="padding:4px 10px;font-size:.78rem;flex-shrink:0" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=secureRandomInt(960);render();">🎲</button>`;
+  h+=`<input id="spidInput" type="number" min="0" max="959" step="1" inputmode="numeric" value="${curSPID>=0?curSPID:''}" placeholder="0-959" style="flex:1;width:80px;min-width:0;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="_spidHandleInput(this)" onblur="_spidEditing=false">`;
+  h+=`<button class="btn" aria-label="🎲" style="padding:4px 10px;font-size:.78rem;flex-shrink:0" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=secureRandomInt(960);render();">🎲</button>`;
   h+=`</div>`;
   h+=`</div>`;
-  const _wPieceStyle="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;font-weight:400";
-  h+=`<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:6px;margin-bottom:6px"><div style="font-size:.7rem;color:var(--muted);margin-bottom:4px">${T('chess960_preview')} (SP-ID ${previewSPID})</div><div style="display:grid;grid-template-columns:repeat(8,1fr);gap:0;font-size:1.4rem;background:#3a2a1a;padding:4px;border-radius:4px">`;
-  for(let c=0;c<8;c++){
-    const p=backRank[c];
-    h+=`<span style="text-align:center;${_wPieceStyle}">${pieceSym[p]||''}</span>`;
-  }
-  h+=`</div><div style="display:grid;grid-template-columns:repeat(8,1fr);gap:0;font-size:.6rem;color:var(--muted);margin-top:2px">`;
-  for(let c=0;c<8;c++)h+=`<span style="text-align:center">${'abcdefgh'[c]}</span>`;
-  h+=`</div></div>`;
+  h+=`<div id="spidPreview" style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:6px;margin-bottom:6px">${_spidPreviewHtml(previewSPID)}</div>`;
   h+=`<div style="font-size:.7rem;color:var(--muted);margin-top:4px">${T('chess960_note')}</div>`;
   h+=`</div>`;
   return h;
@@ -22895,7 +23299,7 @@ function _renderDrawClaimDialog(h){
  */
 function _declineDrawClaim(){
   showDrawClaimPrompt=false;
-  _setDrawClaimDeclinedHash(gameState.hash);
+  _setDrawClaimDeclinedHash(gameState.hash+'|'+_drawClaimStatusKey);
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
   render();
@@ -23500,10 +23904,9 @@ const _re=formatEval();
 //   render. Measured: _applyGameOver('claim_50move') threw that ReferenceError
 //   before this move; after it, the same call succeeds.
 let _rDelta='';
-if(_sfEvalReady&&!_evalLoading&&reviewStep>0){
-  const _prevEv=_reviewEvalCache.get(reviewStep-1);
-  if(_prevEv!=null) _rDelta=' '+_formatEvalDelta(_sfEval,_prevEv.eval);
-}
+// v1.2.4 round-113 (R-23): formatEval() has already bound score and delta to
+// the SAME reviewStep. In particular, never substitute the batch-global _sfEval.
+if(_sfEvalReady&&!_evalLoading&&reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
 // v1.0.4 Rev33: review eval bar now shows real-time depth (D), seldepth (SD),
 // nodes, and nps — matching the main eval bar's display style. During active
 // analysis (_evalLoading), the depth/seldepth/nodes/nps update in real-time
@@ -24291,7 +24694,15 @@ function _multiPVScoreText(pv,isBTM){
 function _multiPVPreviewText(pv){
   if(!pv||!pv.pv)return '';
   try{
-    const conv=_convertPVtoSAN(pv.pv,gameState);
+    // v1.2.4 round-116 (P2-36): the preview re-converted the whole PV on every
+    //   info-bar render. _convertPVtoSANCached() reuses the shared prefix cache
+    //   (keyed by state hash + UCI prefix), so repeated renders of the same line
+    //   cost a lookup instead of a full re-conversion. Any failure (cache not
+    //   initialised yet, illegal move) falls back to the uncached conversion and
+    //   then to the raw UCI preview — the previous behaviour.
+    let conv;
+    try{ conv=_convertPVtoSANCached(pv.pv,gameState,gameState&&gameState.hash); }
+    catch(_cachedFailure){ conv=_convertPVtoSAN(pv.pv,gameState); }
     return conv.sanMoves.split(/\s+/).slice(0,3).join(' ');
   }catch(e){
     return pv.pv.split(/\s+/).slice(0,3).join(' ');
@@ -26081,6 +26492,9 @@ function _resetGameUIState(){
   if(typeof window!=='undefined'&&window._recovery&&!window._recovery.applying){
     _recoveryCancelPrompt();
   }
+  // A new game owns a new PGN-import generation. Cancel and settle the old
+  // worker request before any stale parse can be replayed into this game.
+  if(typeof cancelPGNImport==='function')cancelPGNImport();
   selectedSquare=null;
   legalMvs=[];
   legalSet=new Set();
@@ -26239,7 +26653,10 @@ function _resetGameUIState(){
   if(typeof window!=='undefined'){
     window._setupEntrySnap=null;
     if(window._setupExitDialogOverlay){
-      try{window._setupExitDialogOverlay.remove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      try{
+        if(typeof _closeModal==='function')_closeModal(window._setupExitDialogOverlay);
+        else window._setupExitDialogOverlay.remove();
+      }catch(e){console.warn('[UI]',e?.message?e.message:e);}
       window._setupExitDialogOverlay=null;
     }
     window._setupExitDialogDismiss=null;
@@ -26253,7 +26670,10 @@ function _resetGameUIState(){
     //   and nulling both hooks directly is the same forced-removal
     //   convention used for the setup-exit overlay.
     if(window._exitConfirmDialogOverlay){
-      try{window._exitConfirmDialogOverlay.remove();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      try{
+        if(typeof _closeModal==='function')_closeModal(window._exitConfirmDialogOverlay);
+        else window._exitConfirmDialogOverlay.remove();
+      }catch(e){console.warn('[UI]',e?.message?e.message:e);}
       window._exitConfirmDialogOverlay=null;
     }
     window._exitConfirmDialogDismiss=null;
@@ -26749,20 +27169,18 @@ function reviewAnalyzeAll(){
 //   whole-batch watchdog — see guide §6.2 #14). Gated on the batch flag so
 //   non-batch callers can never fire it; returns true when the batch was
 //   terminated by this call.
-// v1.2.4 round-94 (P1-35): a separate PROOF-OF-LIFE clock. The 180s
-//   wall clock must never kill a healthy-but-slow `go depth 22` step that
-//   is still emitting progress lines. Both clocks have to expire.
+// v1.2.4 round-114 (R-05): the 180s no-completed-step limit is independent
+// of proof-of-life. Endless `info` lines prove only that output exists, not
+// that analysis is completing; they must not keep a doomed batch alive forever.
 let _batchLastProofOfLifeAt=0;
 function _batchWallClockExceeded(){
   if(typeof _reviewAnalyzeAllActive!=='undefined'&&!_reviewAnalyzeAllActive)return false;
   const now=performance.now();
   const sinceStep=(typeof _batchLastStepCompletedAt!=='undefined'&&_batchLastStepCompletedAt>0)
     ?now-_batchLastStepCompletedAt:0;
-  const sinceProof=(_batchLastProofOfLifeAt!==undefined&&_batchLastProofOfLifeAt>0)
-    ?now-_batchLastProofOfLifeAt:0;
-  if(sinceStep>180000&&sinceProof>60000
+  if(sinceStep>180000
      &&typeof _terminateBatchAfterRepeatedFailures==='function'){
-    try{_terminateBatchAfterRepeatedFailures('no step completed for 180s and no engine output for 60s');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{_terminateBatchAfterRepeatedFailures('no step completed for 180s');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     try{showToast(T('batch_terminated_no_progress'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return true;
   }

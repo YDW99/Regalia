@@ -49,9 +49,13 @@
             <certificates src="system"/>
         </trust-anchors>
     </base-config>
-    <!-- v1.2.3 round-44 (F6): debug builds may trust user-added CAs so
-         developers can inspect HTTPS traffic with a proxy. Release builds
-         are unaffected (system CAs + pin-set only). -->
+    <!-- round-113 (B-05): debug builds additionally trust user-added CAs, but
+         this only expands the trust anchors. Because debug-overrides does NOT
+         set overridePins="true", the tablebase pin-set below still applies:
+         an arbitrary user CA / proxy certificate cannot bypass those pins.
+         For local TLS inspection use a separate test configuration whose chain
+         matches a controlled test pin; never weaken the release pin-set.
+         Release builds remain system CAs + pin-set only. -->
     <debug-overrides>
         <trust-anchors>
             <certificates src="system"/>

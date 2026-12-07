@@ -39,6 +39,24 @@ final class AtomicFileStore {
     }
 
     static void writeUtf8(File target, String value) throws IOException {
+        writeUtf8(target, value, Long.MAX_VALUE);
+    }
+
+    /**
+     * v1.2.4 round-116 (P2-32): streaming write with a hard byte cap.
+     *
+     * The previous cap check materialised the WHOLE payload as a UTF-8 byte[]
+     * just to compare its length, so an oversized payload was allocated in full
+     * before being refused. This variant encodes and writes in bounded chunks,
+     * enforcing the cap on the accumulated byte count: the peak allocation is
+     * one chunk, and the ACCEPT/REJECT boundary, the fsync, the rename and the
+     * directory fsync are unchanged. A surrogate pair is never split across
+     * chunks.
+     *
+     * @throws IOException when the payload exceeds {@code maxBytes}; the temp
+     *         file is removed and the target keeps its previous content.
+     */
+    static void writeUtf8(File target, String value, long maxBytes) throws IOException {
         if (target == null || value == null) {
             throw new NullPointerException("target and value must be non-null");
         }
@@ -63,11 +81,28 @@ final class AtomicFileStore {
         File temp = File.createTempFile(".regalia-", ".tmp", parent);
         boolean replaced = false;
         try {
-            try (FileOutputStream stream = new FileOutputStream(temp);
-                 OutputStreamWriter writer =
-                     new OutputStreamWriter(stream, StandardCharsets.UTF_8)) {
-                writer.write(value);
-                writer.flush();
+            try (FileOutputStream stream = new FileOutputStream(temp)) {
+                final int CHUNK_CHARS = 8192;
+                long written = 0L;
+                final int length = value.length();
+                int offset = 0;
+                while (offset < length) {
+                    int end = Math.min(length, offset + CHUNK_CHARS);
+                    // Never split a surrogate pair across chunks.
+                    if (end < length && Character.isHighSurrogate(value.charAt(end - 1))) {
+                        end++;
+                    }
+                    java.nio.ByteBuffer encoded =
+                            StandardCharsets.UTF_8.encode(value.substring(offset, end));
+                    written += encoded.remaining();
+                    if (written > maxBytes) {
+                        throw new IOException("Payload exceeds the write cap ("
+                                + written + " > " + maxBytes + " bytes)");
+                    }
+                    stream.write(encoded.array(), encoded.arrayOffset(), encoded.remaining());
+                    offset = end;
+                }
+                stream.flush();
                 stream.getFD().sync();
             }
             try {
@@ -115,7 +150,7 @@ final class AtomicFileStore {
      * the operation's result. The diagnostic deliberately prints only the
      * directory NAME, never its path (log-hygiene contract).
      */
-    private static void fsyncDirectoryBestEffort(File dir) {
+    static void fsyncDirectoryBestEffort(File dir) {
         java.io.FileDescriptor fd = null;
         boolean opened = false;
         try {
@@ -139,5 +174,62 @@ final class AtomicFileStore {
                 }
             }
         }
+    }
+
+    /** v1.2.4 round-115 (P2-39): a temp file older than this cannot belong to a
+     *  live writer of this process — the sweep only runs once at startup. */
+    static final long STALE_TEMP_AGE_MS = 60L * 60L * 1000L;
+    /** v1.2.4 round-115 (P2-39): residue budget; the sweep stops once the
+     *  remaining stale temps fit under it (oldest first). */
+    static final long MAX_STALE_TEMP_BYTES = 8L * 1024L * 1024L;
+
+    /**
+     * v1.2.4 round-115 (P2-39): delete crash residue.
+     *
+     * writeUtf8() cleans up its own temp file on every failure path, but a
+     * process killed mid-write leaves a `.regalia-*.tmp` behind forever: the
+     * directory grew without bound and no budget governed it. This sweep is
+     * meant to run ONCE at startup, before any write of this process, so it can
+     * never race a live writer — it only considers temps older than maxAgeMs and
+     * stops once the remaining residue fits under maxBytes.
+     *
+     * @return the number of files removed
+     */
+    static int sweepStaleTemps(File dir, long maxAgeMs, long maxBytes) {
+        if (dir == null || !dir.isDirectory()) return 0;
+        File[] candidates = dir.listFiles();
+        if (candidates == null) return 0;
+        java.util.ArrayList<File> temps = new java.util.ArrayList<File>();
+        long total = 0L;
+        long now = System.currentTimeMillis();
+        for (File file : candidates) {
+            if (!file.isFile()) continue;
+            String name = file.getName();
+            if (!name.startsWith(".regalia-") || !name.endsWith(".tmp")) continue;
+            if (now - file.lastModified() < maxAgeMs) continue;
+            temps.add(file);
+            total += file.length();
+        }
+        if (temps.isEmpty() || total <= maxBytes) return 0;
+        java.util.Collections.sort(temps, new java.util.Comparator<File>() {
+            @Override
+            public int compare(File left, File right) {
+                return Long.compare(left.lastModified(), right.lastModified());
+            }
+        });
+        int removed = 0;
+        for (File temp : temps) {
+            if (total <= maxBytes) break;
+            long length = temp.length();
+            if (temp.delete()) {
+                total -= length;
+                removed++;
+            } else {
+                // Log the NAME only — the directory path stays out of logcat
+                // (same hygiene contract as fsyncDirectoryBestEffort).
+                Log.w(TAG, "Failed to sweep stale temporary file: " + temp.getName()); // mobsf-ignore: android_logging
+            }
+        }
+        return removed;
     }
 }

@@ -144,6 +144,16 @@ public class PgnCacheManager {
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
             Log.w(TAG, "PgnCacheManager: mkdirs failed for " + cacheDir.getAbsolutePath()); // mobsf-ignore: android_logging
         }
+        // v1.2.4 round-115 (P2-39): crash-residue sweep. A process killed mid-write
+        //   leaves a `.regalia-*.tmp` behind (writeUtf8 cleans up only on its own
+        //   failure paths) and nothing ever reclaimed it. This runs once per
+        //   instance, before any write of this process, so it cannot race a live
+        //   writer; only temps older than an hour and beyond the residue budget go.
+        int swept = AtomicFileStore.sweepStaleTemps(cacheDir,
+                AtomicFileStore.STALE_TEMP_AGE_MS, AtomicFileStore.MAX_STALE_TEMP_BYTES);
+        if (swept > 0) {
+            Log.i(TAG, "PgnCacheManager: swept " + swept + " stale temporary file(s)"); // mobsf-ignore: android_logging
+        }
     }
 
     /** 获取 PGN 缓存目录（构造时已创建；v1.2.3 round-44 (E10) 返回缓存字段） */
@@ -524,6 +534,12 @@ public class PgnCacheManager {
                 Log.w(TAG, "rename: renameTo failed " + oldSafe + " -> " + newSafe);
                 return STATUS_FAILED;
             }
+            // v1.2.4 round-115 (P2-38): make the rename itself durable. File.renameTo()
+            //   only updates the directory entry; without a directory fsync a crash
+            //   right after it can lose the entry (the old name reappears, the new one
+            //   vanishes). AtomicFileStore already fsyncs the parent for its own
+            //   tmp+rename writes — the cache rename path did not.
+            AtomicFileStore.fsyncDirectoryBestEffort(getCacheDir());
             // v1.2.4 round-87 (T-17): the PGN file HAS been renamed, so the
             //   access-time record must follow it — including the PARTIAL
             //   outcome below (the tags were lost, the entry itself moved).
@@ -604,6 +620,8 @@ public class PgnCacheManager {
      */
     private boolean migrateTagsOnRename(File oldTags, File newTags, String oldSafe) {
         if (oldTags.renameTo(newTags)) {
+            // v1.2.4 round-115 (P2-38): same rename durability for the sidecar.
+            AtomicFileStore.fsyncDirectoryBestEffort(newTags.getParentFile());
             return false;
         }
         // v1.2.3 round-44 (E1): renameTo 失败 → 复制-删除回退；
@@ -613,6 +631,9 @@ public class PgnCacheManager {
         //   正常迁移（返回 false），残留旧文件按孤儿处理；只有新名 tags
         //   确实不可用才返回 true（PARTIAL）。
         if (copyTags(oldTags, newTags)) {
+            // v1.2.4 round-115 (P2-38): the copy is already durable (AtomicFileStore);
+            //   fsync the directory so the new name AND the old-name deletion land.
+            AtomicFileStore.fsyncDirectoryBestEffort(newTags.getParentFile());
             if (oldTags.delete()) {
                 Log.i(TAG, "rename: tags moved via copy-delete fallback " + oldSafe); // mobsf-ignore: android_logging
             } else {

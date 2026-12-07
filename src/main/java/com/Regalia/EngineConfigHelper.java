@@ -1146,21 +1146,25 @@ public class EngineConfigHelper {
             eloForJs = elo;
             persistField(callbacks.setLimitEloField(true), PREF_LIMIT_ELO);
             persistField(callbacks.setEloField(elo), "elo");
-            if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
-                callbacks.sendUciCommand("setoption name UCI_LimitStrength value true");
-            }
-            if (callbacks.engineSupportsOption("UCI_Elo")) {
-                callbacks.sendUciCommand("setoption name UCI_Elo value " + elo);
+            synchronized (_engineOptionSendLock) {
+                if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
+                    callbacks.sendUciCommand("setoption name UCI_LimitStrength value true");
+                }
+                if (callbacks.engineSupportsOption("UCI_Elo")) {
+                    callbacks.sendUciCommand("setoption name UCI_Elo value " + elo);
+                }
             }
         } else {
             limitEloForJs = false;
             eloForJs = snapshotElo; // field preserved for UI display
             persistField(callbacks.setLimitEloField(false), PREF_LIMIT_ELO);
-            if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
-                callbacks.sendUciCommand("setoption name UCI_LimitStrength value false");
-            }
-            if (callbacks.engineSupportsOption("Skill Level")) {
-                callbacks.sendUciCommand("setoption name Skill Level value " + callbacks.getEngineSkillLevel());
+            synchronized (_engineOptionSendLock) {
+                if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
+                    callbacks.sendUciCommand("setoption name UCI_LimitStrength value false");
+                }
+                if (callbacks.engineSupportsOption("Skill Level")) {
+                    callbacks.sendUciCommand("setoption name Skill Level value " + callbacks.getEngineSkillLevel());
+                }
             }
         }
         // v1.2.3 first-principles: use the structured postJsCallback(eventName, args...)
@@ -1190,11 +1194,13 @@ public class EngineConfigHelper {
         //   for the same reason as setGameDifficulty above. The caller
         //   (typically ai-bridge.js) is responsible for restoring gameplay
         //   settings via applySettings() once the eval/hint search ends.
-        if (callbacks.engineSupportsOption("Skill Level")) {
-            callbacks.sendUciCommand("setoption name Skill Level value 20");
-        }
-        if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
-            callbacks.sendUciCommand("setoption name UCI_LimitStrength value false");
+        synchronized (_engineOptionSendLock) {
+            if (callbacks.engineSupportsOption("Skill Level")) {
+                callbacks.sendUciCommand("setoption name Skill Level value 20");
+            }
+            if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
+                callbacks.sendUciCommand("setoption name UCI_LimitStrength value false");
+            }
         }
     }
 

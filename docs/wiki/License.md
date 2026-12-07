@@ -39,9 +39,9 @@ Regalia 是**双许可组合作品**：原创应用层 AGPL v3，DroidFish 衍�
 | `LICENSE-Apache v2.0` | Apache-2.0 全文 + LLVM Exception 附录 |
 | `NOTICE` | 组合作品声明、逐文件 GPL/AGPL 分类、第三方署名 |
 | `NOTICE-DroidFish` | 逐文件 DroidFish 衍生映射 |
-| `NOTICE-gradle` | Gradle / NDK 运行时声明 |
+| `NOTICE-gradle` | Gradle wrapper 声明；NDK 运行时的 LLVM Exception 见根 `NOTICE` |
 | `AUTHORS-stockfish` | Stockfish 作者列表 |
-| `LICENSE&NOTICE.zip` | 合并归档，供分发时整体携带 |
+| `LICENSE&NOTICE.zip` | 维护者人工更新的权威归档；其中 NOTICE 为历史快照，不与当前根 NOTICE 强行同步或重打包 |
 
 ## 逐文件台账
 
