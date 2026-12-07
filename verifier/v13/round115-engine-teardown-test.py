@@ -45,6 +45,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# v1.2.4 round-117 (R117-12): this verifier asserts with bare `assert`, which
+#   python -O strips while the script would still print PASS. Fail closed.
+if not __debug__:
+    print("FAIL this verifier must not run under python -O (assertions would be stripped)")
+    raise SystemExit(1)
 NATIVE = "src/main/java/com/Regalia/StockfishNative.java"
 BASELINE_REF = (os.environ.get("REGALIA_R115_BASELINE")
                 or os.environ.get("REGALIA_R112_BASELINE")
@@ -151,6 +157,10 @@ public final class @@CLASS@@ {
 
   // ---- production state ---------------------------------------------------
   volatile boolean _isPondering = true;
+  // v1.2.4 round-117 (R117-19): stopPonder() now decides under _discardFlagLock
+  //   whether a "go ponder" was actually written. The fixed baseline never reads
+  //   this field, so declaring it keeps both harness shapes compilable.
+  volatile boolean _goIssuedForCurrentState = true;
   volatile boolean _discardingPonderBestmove = false;
   final Object _discardFlagLock = new Object();
   final Object stateLock = new Object();
@@ -257,6 +267,29 @@ public final class @@CLASS@@ {
       report("stopPonder still arms the discard flag and sends stop",
              p._discardingPonderBestmove && p.sent.contains("stop"),
              "discarding=" + p._discardingPonderBestmove + " sent=" + p.sent);
+    }
+
+    // --- round-117 (R117-19): an UNCOMMITTED ponder must arm nothing --------
+    //   startPonder() sets _isPondering BEFORE its late stopArrivedDuringSetup()
+    //   re-check and BEFORE "go ponder" is written. A stopPonder() landing in
+    //   that window used to arm _discardingPonderBestmove although the task then
+    //   abandons itself: no bestmove ever consumes the flag, so the NEXT
+    //   legitimate search's bestmove was swallowed and the AI stalled until its
+    //   safety timer. The baseline arms unconditionally, so this block is
+    //   candidate-only.
+    if (!expectOld) {
+      @@CLASS@@ q = new @@CLASS@@();
+      q._isPondering = true;
+      q._goIssuedForCurrentState = false;
+      q._multiPVData.put(3, "row-3");
+      q.stopPonder();
+      report("an uncommitted ponder arms no discard flag and sends no stop",
+             !q._discardingPonderBestmove && !q.sent.contains("stop"),
+             "discarding=" + q._discardingPonderBestmove + " sent=" + q.sent);
+      report("an uncommitted ponder keeps rows that may belong to an earlier search",
+             q._multiPVData.size() == 1, "rows=" + q._multiPVData.size());
+      report("an uncommitted ponder still leaves the state machine idle",
+             q.currentState == STATE_NONE, "state=" + q.currentState);
     }
 
     // --- P2-9: a failing restart must not leave the restart lock stuck ------

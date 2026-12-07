@@ -34,6 +34,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# v1.2.4 round-117 (R117-12): this verifier asserts with bare `assert`, which
+#   python -O strips while the script would still print PASS. Fail closed.
+if not __debug__:
+    print("FAIL this verifier must not run under python -O (assertions would be stripped)")
+    raise SystemExit(1)
 MAIN = "src/main/java/com/Regalia/MainActivity.java"
 NATIVE = "src/main/java/com/Regalia/StockfishNative.java"
 
@@ -148,6 +154,9 @@ final class MainActivity {
     final AtomicInteger backAckGeneration = new AtomicInteger(-1);
     final AtomicInteger backFallbackGeneration = new AtomicInteger(0);
     static final int BACK_FALLBACK_MS = 250;
+    // v1.2.4 round-117 (R117-05): the extracted handoff helper references this
+    //   production constant.
+    static final long STATS_IMPORT_HANDOFF_TIMEOUT_MS = 10000L;
     int finishCount;
     WebView webView;
     String fallback;
@@ -174,6 +183,8 @@ final class MainActivity {
 
     @@BACK_HANDLE@@
 
+    @@HANDOFF@@
+
     static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
@@ -191,6 +202,7 @@ final class MainActivity {
         catch (Throwable t) { failures++; System.out.println("FAIL activity " + name + ": " + t); }
     }
     public static void main(String[] args) {
+        @@HANDOFF_CASE@@
         run("continuous watchdog keeps in-flight budget", () -> {
             MainActivity a = withEngine(false, true); a.initRetryCount = 2;
             a.scheduleForTest();
@@ -495,6 +507,24 @@ def main() -> int:
     main_source = read_source(MAIN, args.git_rev)
     native_source = read_source(NATIVE, args.git_rev)
 
+    # v1.2.4 round-117 (R117-05): the stats-page handoff guard is a pure static
+    #   helper, so it is executed against injected timestamps. A --git-rev
+    #   baseline predates it: keep the harness shape and skip the case there.
+    try:
+        handoff_src = method(main_source, "static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs)")
+        handoff_case = """run("stats import handoff suppresses only a still-pending dispatch", () -> {
+            check(!MainActivity.statsImportHandoffInFlight(0L, 5000L), "an idle handoff is not in flight");
+            check(MainActivity.statsImportHandoffInFlight(1000L, 1000L), "a just-dispatched handoff is in flight");
+            check(MainActivity.statsImportHandoffInFlight(1000L, 6000L), "a pending handoff stays in flight inside the window");
+            check(!MainActivity.statsImportHandoffInFlight(1000L, 11000L), "a callback that never arrived must not block later handoffs");
+            check(!MainActivity.statsImportHandoffInFlight(1000L, 900L), "a backwards clock must not suppress a retry");
+        });"""
+    except AssertionError:
+        handoff_src = ("    static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs) {\n"
+                       "        return false;\n"
+                       "    }")
+        handoff_case = ""
+
     activity_java = MAIN_TEMPLATE.replace(
         "@@SCHEDULE@@", method(main_source, "private void scheduleInitRetry()")
     ).replace(
@@ -509,7 +539,7 @@ def main() -> int:
         "@@BACK_CURRENT_GEN@@", method(main_source, "int currentBackGeneration()")
     ).replace(
         "@@BACK_HANDLE@@", method(main_source, "private boolean handleBackKeyPress()")
-    ).replace("Log.", "Log.")
+    ).replace("@@HANDOFF@@", handoff_src).replace("@@HANDOFF_CASE@@", handoff_case).replace("Log.", "Log.")
     native_java = NATIVE_TEMPLATE.replace(
         "@@INIT_ENGINE@@", method(native_source, "public void initEngine()")
     ).replace("Log.", "NativeLog.")
@@ -519,6 +549,10 @@ def main() -> int:
         assert "return initStarted && !engineReady;" in in_flight
         assert "if (stockfishEngine != null && stockfishEngine.isEngineReady())" in main_source
         assert "initRetryCount = 0;" in main_source
+        assert "statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)" in main_source, \
+            "the stats import handoff is no longer guarded against a duplicate dispatch"
+        assert "_statsImportHandoffDispatchedAt = 0L;" in main_source, \
+            "the handoff marker is no longer released in the callback"
 
     java_version = subprocess.run(
         [str(Path(os.environ.get("JAVA_HOME", "")) / "bin" / "java"), "-version"]

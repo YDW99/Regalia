@@ -24,6 +24,8 @@ const H=require('./bundle-harness.js');
 const root=H.root,relative='src/main/assets/stats.html';
 const index=process.argv.indexOf('--git-rev'),revision=index>=0?process.argv[index+1]:null;
 const html=revision?execFileSync('git',['show',`${revision}:${relative}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,relative),'utf8');
+// codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
+//   script from stats.html into a Node vm context; there is no HTML sink to XSS.
 const match=html.match(/<script>([\s\S]*?)<\/script>/);if(!match)throw new Error('stats script missing');
 let passed=0,failed=0;function check(ok,label){if(ok){passed++;console.log('PASS '+label);}else{failed++;console.log('FAIL '+label);}}
 const sandbox=H.makeSandbox();sandbox.addEventListener=()=>{};sandbox.window.addEventListener=()=>{};

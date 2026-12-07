@@ -51,6 +51,8 @@ check(run("T('file_picker_no_data').zh")===undefined,'translation lookup returns
 check(run("_i18n.file_picker_no_data.zh.length>0&&_i18n.file_picker_no_data.en.length>0&&_i18n.file_picker_unavailable.zh.length>0&&_i18n.file_picker_unavailable.en.length>0&&_i18n.engine_unavailable_bridge.zh.length>0&&_i18n.engine_unavailable_bridge.en.length>0"),'all three picker messages have Chinese and English entries');
 
 const statsHtml=fs.readFileSync(path.join(root,'src/main/assets/stats.html'),'utf8');
+// codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
+//   script from stats.html into a Node vm context; there is no HTML sink to XSS.
 const match=statsHtml.match(/<script>([\s\S]*?)<\/script>/);
 if(!match)throw new Error('stats inline script not found');
 const stats=H.makeSandbox();
@@ -87,6 +89,13 @@ for(const reason of ['cancelled','empty_uri','no_data','io_error','ok']){
 const resultAt=statsJava.indexOf('protected void onActivityResult');
 const importAt=statsJava.indexOf('requestCode == REQUEST_CODE_IMPORT_PGN',resultAt);
 const exportBranch=statsJava.slice(resultAt,importAt);
+// v1.2.4 round-117 (R117-16): indexOf() returns -1 for a missing statement and
+//   -1 < anything holds, so the ordering check below could pass even when one of
+//   the two cleanup statements had been deleted. Require the positions first.
+check(exportBranch.indexOf('pendingExportHTML = null')>=0
+      &&exportBranch.indexOf('_statsExportInFlight = false')>=0
+      &&exportBranch.indexOf("'cancelled'")>=0,
+      'StatsActivity still has both export-slot cleanup statements and the cancelled receipt');
 check(exportBranch.indexOf('pendingExportHTML = null')<exportBranch.indexOf("'cancelled')")&&exportBranch.indexOf('_statsExportInFlight = false')<exportBranch.indexOf("'cancelled')"),'StatsActivity consumes and clears its one-shot export slot before every result branch');
 check(statsJava.includes('private static final String JS_EXPORT_FAILED_RECEIPT')&&statsJava.includes("onStatsHTMLExported(false,'','io_error')"),'picker-launch and writer failures share the explicit io_error receipt');
 

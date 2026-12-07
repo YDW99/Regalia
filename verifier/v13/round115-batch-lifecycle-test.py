@@ -48,6 +48,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# v1.2.4 round-117 (R117-12): this verifier asserts with bare `assert`, which
+#   python -O strips while the script would still print PASS. Fail closed.
+if not __debug__:
+    print("FAIL this verifier must not run under python -O (assertions would be stripped)")
+    raise SystemExit(1)
 NATIVE = "src/main/java/com/Regalia/StockfishNative.java"
 BASELINE_REF = (os.environ.get("REGALIA_R115_BASELINE")
                 or os.environ.get("REGALIA_R112_BASELINE")
@@ -155,7 +161,7 @@ public final class @@CLASS@@ {
   volatile boolean _evalOptionsApplied = false;
   volatile long _evalDeepBatchActiveSeq = -1;
   volatile long _evalDeepBatchRequestedSeq = -1;
-  volatile long _evalOptionEpoch = 0;
+  @@EPOCH_FIELD@@
   final AtomicLong _evalDeepBatchSeq = new AtomicLong(0);
   final Object _evalOptionLock = new Object();
   final Object stateLock = new Object();
@@ -266,7 +272,7 @@ public final class @@CLASS@@ {
     // --- C: option epoch — a stop inside the apply window -------------------
     @@CLASS@@ c = new @@CLASS@@();
     c.onApplyEvalModeOptions = new Runnable() {
-      public void run() { synchronized (c._evalOptionLock) { c._evalOptionEpoch++; } }
+      public void run() { synchronized (c._evalOptionLock) { @@EPOCH_BUMP@@ } }
     };
     c.engineEvalDeepBeginBatch();
     if (expectOld) {
@@ -317,6 +323,36 @@ public final class @@CLASS@@ {
 """
 
 
+def critical_section_containing(source: str, needle: str) -> str:
+    """Return the innermost `synchronized (_evalOptionLock) { ... }` block that
+    contains `needle`.
+
+    Brace-aware so a LATER critical section cannot satisfy the check, and the
+    needle is re-verified inside the located block. Comments/strings are not
+    skipped: the call sites this is used on contain neither.
+    """
+    position = source.find(needle)
+    if position < 0:
+        raise AssertionError(f"needle not found: {needle}")
+    opening = source.rfind("synchronized (_evalOptionLock)", 0, position)
+    if opening < 0:
+        raise AssertionError("needle is not inside a _evalOptionLock critical section")
+    start = source.find("{", opening)
+    depth = 0
+    for index in range(start, len(source)):
+        char = source[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                block = source[start:index + 1]
+                if needle not in block:
+                    raise AssertionError("needle is outside the located critical section")
+                return block
+    raise AssertionError("unterminated _evalOptionLock critical section")
+
+
 def build(class_name: str, source: str, expect_old: bool, baseline: bool) -> str:
     safe = [method(source, "private void safeExecute(Runnable r, String tag)")]
     if "private void safeExecute(Runnable r, String tag, Runnable onRejected)" in source:
@@ -335,8 +371,18 @@ def build(class_name: str, source: str, expect_old: bool, baseline: bool) -> str
     teardown = ("    public void resetEvalBatchForTeardown() {}"
                 if baseline else
                 method(source, "public void resetEvalBatchForTeardown()"))
+    # v1.2.4 round-117 (R117-02): the candidate advances the option epoch through
+    #   an AtomicLong while the fixed baseline still carries the volatile long, so
+    #   the fixture field and the simulated stop follow the source under test.
+    epoch_field = ("  volatile long _evalOptionEpoch = 0;" if baseline else
+                   "  final java.util.concurrent.atomic.AtomicLong _evalOptionEpoch =\n"
+                   "      new java.util.concurrent.atomic.AtomicLong(0L);")
+    epoch_bump = ("c._evalOptionEpoch++;" if baseline else
+                  "c._evalOptionEpoch.incrementAndGet();")
     return (
         HARNESS.replace("@@CLASS@@", class_name)
+        .replace("@@EPOCH_FIELD@@", epoch_field)
+        .replace("@@EPOCH_BUMP@@", epoch_bump)
         .replace("@@EXPECT_OLD@@", "true" if expect_old else "false")
         .replace("@@SAFE_EXECUTE@@", "\n\n".join(safe))
         .replace("@@BEGIN@@", method(source, "public void engineEvalDeepBeginBatch()"))
@@ -360,8 +406,23 @@ def main() -> int:
         "the begin rejection cleanup is no longer identity guarded"
     assert "endSeq == _evalDeepBatchActiveSeq" in end, \
         "the end rejection cleanup is no longer identity guarded"
-    assert "epochAtBegin == _evalOptionEpoch" in begin, \
+    # v1.2.4 round-117 (R117-02): the epoch is an AtomicLong, so a bare "++"
+    #   anywhere in production would be a lost-update regression. Assert the
+    #   property, not just the text shape.
+    assert "_evalOptionEpoch++" not in production, \
+        "the option epoch still uses a non-atomic increment"
+    assert "_evalOptionEpoch.incrementAndGet()" in production, \
+        "the option epoch is no longer advanced atomically"
+    assert "epochAtBegin == _evalOptionEpoch.get()" in begin, \
         "the option publish is no longer epoch guarded"
+    # v1.2.4 round-117 (R117-18): the epoch comparison and the _evalOptionsApplied
+    #   write must sit in the SAME _evalOptionLock critical section. A variant that
+    #   keeps the comparison inside the lock and writes the flag outside it still
+    #   passes the behavioural cases below, yet a stop landing between the two
+    #   publishes the flag over gameplay options.
+    publish = critical_section_containing(begin, "epochAtBegin == _evalOptionEpoch.get()")
+    assert "_evalOptionsApplied = true;" in publish, \
+        "the option publish write left the epoch-compare critical section"
     assert "public void resetEvalBatchForTeardown()" in production, \
         "the symmetric teardown entry point disappeared"
     print("PASS the production batch methods keep the identity, epoch and teardown guards")

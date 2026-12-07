@@ -49,6 +49,21 @@ function exercise(name,body){
   catch(e){check(false,name+' completes without a production exception');console.log('DETAIL '+name+': '+(e&&e.stack||e));}
 }
 
+exercise('chess960 recovery pushes UCI_Chess960 before any dispatch',s=>{
+  run(s,`
+    window.__c960=[];window.__order=[];
+    setChess960Mode=function(v){__c960.push(!!v);__order.push('chess960');};
+    requestEngineEval=function(){__evals++;__order.push('eval');};
+    doAIMove=function(){__order.push('ai');};
+    const snap=_recoveryBuildSnapshot();
+    snap.gameVariant='chess960';
+    window.__applied=_recoveryApplySnapshot(snap);
+  `);
+  check(run(s,'__applied===true'),'a chess960 snapshot applies');
+  check(run(s,'__c960.length===1&&__c960[0]===true'),'recovery pushes UCI_Chess960=true');
+  check(run(s,'__order.length>0&&__order[0]==="chess960"'),'UCI_Chess960 is pushed before any eval/search dispatch',run(s,'__order'));
+});
+
 exercise('schema v2 round trip',s=>{
   run(s,`
     gameState=cloneS(initState());

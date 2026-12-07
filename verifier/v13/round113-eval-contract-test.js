@@ -137,6 +137,8 @@ check(mainMateChart.includes('>#+1</text>')&&mainMateChart.includes('>#-1</text>
 
 // Load stats.html without running its Android init callback.
 const statsHtml=fs.readFileSync(path.join(root,'src/main/assets/stats.html'),'utf8');
+// codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
+//   script from stats.html into a Node vm context; there is no HTML sink to XSS.
 const scriptMatch=statsHtml.match(/<script>([\s\S]*?)<\/script>/);
 if(!scriptMatch)throw new Error('stats inline script not found');
 const stats=H.makeSandbox();

@@ -58,7 +58,7 @@ for(const m of MODULES){
   combined+=c+'\n';
 }
 vm.runInContext(combined+
-  '\n;globalThis.__api={setConfigMultiPV,_pruneMultiPVLines,_clearMultiPVDisplayCache,'+
+  '\n;globalThis.__api={setConfigMultiPV,onMultiPVProgress,_pruneMultiPVLines,_clearMultiPVDisplayCache,'+
   'getLines:()=>_multiPVLines,setLines:(v)=>{_multiPVLines=v;},'+
   'getResult:()=>_multiPVResult,setResult:(v)=>{_multiPVResult=v;},'+
   'getCached:()=>_cachedMultiPV,getDisplayCache:()=>_multiPVDisplayCache,'+
@@ -91,6 +91,19 @@ check((G.getLines()||[]).length===8,'an upgrade keeps every line');
 /* --- F-05b: entries without an index cannot be attributed and must survive --- */
 const mixed=[{index:1},{scoreCp:5},{index:9}];
 check(G._pruneMultiPVLines(mixed,4).length===2,'entries without an index survive the prune');
+
+/* --- round-117 (R117-04): a LATE progress from a larger MultiPV must not
+   re-enter the store after a downgrade. The lightweight hint path already
+   filtered this; the store and the full render did not. --- */
+G.setConfigMultiPV(8);
+G.setLines(eightLines());
+G.setConfigMultiPV(4);
+G.onMultiPVProgress({index:8,scoreCp:80,pv:'e2e4'});
+check(!(G.getLines()||[]).some(p=>p.index===8),'a late index above the current cap is rejected','lines='+JSON.stringify((G.getLines()||[]).map(p=>p.index)));
+G.onMultiPVProgress({index:2,scoreCp:20,pv:'e2e4'});
+check((G.getLines()||[]).some(p=>p.index===2),'an in-range index is still stored');
+G.onMultiPVProgress({scoreCp:5,pv:'e2e4'});
+check((G.getLines()||[]).some(p=>p.index==null),'an entry without an index still survives');
 
 /* --- F-05a: clearing the display cache really empties it --- */
 G.setDisplayCache({['1|white|20|0|e2e4']:{html:'x'}});

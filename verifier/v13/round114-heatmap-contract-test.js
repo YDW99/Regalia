@@ -25,6 +25,8 @@ const root=H.root,relative='src/main/assets/stats.html';
 const revIndex=process.argv.indexOf('--git-rev');
 const revision=revIndex>=0?process.argv[revIndex+1]:null;
 const html=revision?execFileSync('git',['show',`${revision}:${relative}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,relative),'utf8');
+// codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
+//   script from stats.html into a Node vm context; there is no HTML sink to XSS.
 const match=html.match(/<script>([\s\S]*?)<\/script>/);
 if(!match)throw new Error('stats inline script not found');
 let passed=0,failed=0;

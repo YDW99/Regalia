@@ -126,6 +126,14 @@ run("_declineDrawClaim();");
 check(run('showDrawClaimPrompt')===false,'declining clears the claim prompt');
 check(run("String(_drawClaimDeclinedHash).length>0"),'declining records the declined position');
 
+// v1.2.4 round-117 (PR#68 Major): FIDE 9.2 / 9.3 — the claim prompt must NOT be
+//   raised while it is the engine's turn, and the game must continue.
+run("gameState.currentTurn='black';playerColor='white';showDrawClaimPrompt=false;_applyGameOver('claim_repetition');");
+check(run('showDrawClaimPrompt')===false,'no claim prompt while it is the engine to move');
+check(run("gameOver===null"),'the game continues while it is the engine to move');
+run("gameState.currentTurn='white';_applyGameOver('claim_repetition');");
+check(run('showDrawClaimPrompt')===true,'the claim prompt is raised again on the player to move');
+
 // --- 2) the mutation must be caught ---------------------------------------
 let mutant=null,mutantThrew=null;
 try{mutant=load(mutateToFunctionLocal(real));}catch(e){mutantThrew=e;}

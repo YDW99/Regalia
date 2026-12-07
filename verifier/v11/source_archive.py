@@ -195,7 +195,12 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   reuse, streaming eval-cache write) rebuilt chess.html.
 #   Current SHA-256 19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d / 1743856 B / 28594 LF.
 #   Previous round-114 pin 12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a / 1739845 B / 28518 LF retained above as history.
-BUNDLE_SHA256 = "19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d"
+# v1.2.4 round-117: defect closure (recovery UCI_Chess960 before dispatch, MultiPV
+#   late-index cap, stats import handoff de-duplication, directory-fsync null
+#   guard, atomic option epoch, ponder discard-flag decision) rebuilt chess.html.
+#   Current SHA-256 ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557 / 1745788 B / 28621 LF.
+#   Previous round-117 pin 59fb335112355f333bf1fce8f9084b0a8ad2fe0dae3a4fe62f791b5cc79dfc37 / 1745130 B / 28610 LF retained above as history.
+BUNDLE_SHA256 = "ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

@@ -103,8 +103,15 @@ const undo=G.makeMvInPlace(s2,mv);
 const hInc=G.computeHash(s2);
 const ns=G.makeMv(structuredClone(free),mv);
 check(hInc===G.computeHash(ns),'makeMvInPlace hash == makeMv hash');
+// v1.2.4 round-117 (R117-13): the assertions above compare RECOMPUTED hashes, so
+//   a wrong incremental value stored in s2.hash would still pass them — and
+//   game-logic.js updates posCount from s.hash, so that error would silently
+//   change repetition detection. Assert the STORED value as well.
+check(s2.hash===G.computeHash(s2),'makeMvInPlace stores the hash it computed');
+check(ns.hash===G.computeHash(ns),'makeMv stores the hash it computed');
 G.unmakeMv(s2,undo);
 check(G.computeHash(s2)===h0,'unmakeMv restores the exact hash');
+check(s2.hash===h0,'unmakeMv restores the stored hash, not only the recomputed one');
 
 /* --- E. the repetition thresholds must still fire in a real cycle --- */
 const st=G.fenToState('k7/p7/8/8/8/8/P7/K7 w - - 0 1');

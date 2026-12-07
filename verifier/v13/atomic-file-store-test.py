@@ -115,6 +115,12 @@ public final class AtomicFileStoreHarness {
     check(nullRejected&&read(target).equals(finalValue),"null input rejected without damage");
     boolean parentRejected=false;try{AtomicFileStore.writeUtf8(new File(new File(dir,"missing"),"x"),"x");}catch(java.io.IOException expected){parentRejected=true;}
     check(parentRejected&&read(target).equals(finalValue),"missing parent rejected without damage");
+    // v1.2.4 round-117 (R117-01): a null directory must be a logged no-op. Before
+    //   the guard the NPE from Os.open() was caught and then re-thrown by the
+    //   catch block's own dir.getName(), breaking the "never throws" contract.
+    boolean nullDirThrew=false;
+    try{AtomicFileStore.fsyncDirectoryBestEffort(null);}catch(Throwable t){nullDirThrew=true;System.out.println("EXCEPTION "+t);}
+    check(!nullDirThrew,"a null directory is a logged no-op and never throws");
     System.out.println("atomic-checks passed="+passed+" total="+total+" concurrent_writes=96");
   }
 }
