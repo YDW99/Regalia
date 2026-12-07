@@ -20802,12 +20802,15 @@ function _recoveryJsonClone(value){return value==null?value:JSON.parse(JSON.stri
  * @returns {{white:number,black:number}} kings found per color
  */
 function _recoveryKingCounts(board){
+  // v1.2.4 round-120b: ONE return statement (SonarCloud javascript:S3516 — the
+  //   two early `return counts` paths made every return the same expression).
   const counts={white:0,black:0};
-  if(!Array.isArray(board))return counts;
-  for(const row of board){
-    if(!Array.isArray(row))continue;
-    for(const cell of row){
-      if(cell&&cell.type==='king'&&(cell.color==='white'||cell.color==='black'))counts[cell.color]++;
+  if(Array.isArray(board)){
+    for(const row of board){
+      if(!Array.isArray(row))continue;
+      for(const cell of row){
+        if(cell&&cell.type==='king'&&(cell.color==='white'||cell.color==='black'))counts[cell.color]++;
+      }
     }
   }
   return counts;

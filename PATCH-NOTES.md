@@ -1,5 +1,15 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-120c（2026-12-08）— SonarCloud 质量门修复
+
+round120b 落库后 SonarCloud 质量门转红（PR#68 `qualityGateStatus=ERROR`，bugs 0→1）。根因是 round120 第一批 R120-02 引入的 `_statsImportHandoffSeq`：`volatile long` + `++` 是读-改-写，并发派发可能取到同一序号（`java:S3078`，BUG）。
+
+- **S3078（BUG）**：两个序号字段改为 `AtomicLong`（`incrementAndGet()` / `get()` / `set()`），消除同序号导致的「回执清掉别人记录」窗口。
+- **S2696 ×2**：四个静态字段写入收口到两个 `private static` 辅助方法（`_beginStatsImportHandoff` / `_clearStatsImportHandoffIfOwned`），实例方法不再直接写静态字段；R120-02 的「回执只清自身记录」语义不变。
+- **S3516（BLOCKER）**：`_recoveryKingCounts()` 改为单一 `return`（原两条提前返回让所有返回表达式相同）。
+- **验证**：`round114-init-recovery-test` 30 例行为用例全绿、`round114-recovery-v2-contract` 54/54、v13 源码门禁 38 / v11 27、integration 19/19、wiki-facts / wiki-ledger / syntax-checks OK、javac rc=0（111 类）。
+- **bundle**：由 build-chess.py 重建，**1,763,056 B / 28,890 LF / 3963219c…**（连续两次重建逐字节一致）；v11/v13 pin、8 份台账指针与 wiki 事实标记（bundle 指纹／字节／行数、java-lines 18,636）同步推进。
+
 ## v1.2.4 round-120b（2026-12-08）
 
 第六批评审的 P1 七项（含 2 个 Major）与 P3 十一项中可安全落地的部分全部实施，合并进本轮收口链。

@@ -1575,3 +1575,10 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 新增用户可见反馈：3 条双语 Toast（恢复未完成摆棋、忽略过期文件读取、多局导入成功）+ 1 个弹窗（走棋前 50 步申领，返回键＝消极选择）。中英文说明书只更新文本（附录 A 新增 round-120 条目），未重新渲染示意图。
 - 契约测试加固：round114-recovery-v2-contract 新增 8 条断言（摆棋恢复、缺王快照拒绝、合成基线悔棋拒绝、行棋方实时值），断言数 46 → 54；draw-claim-scope 保持 18/18。
 - Bundle rebuilt deterministically: 1,762,893 B / 28,887 LF / fb271d1b6ad8e7999d42f48d001b8ae4c34c71df3280667b1b1bc6fef82a3d6b; v11/v13 pins, nine ledger pointers and the wiki fact markers advanced in the same batch (java-lines 18,609; bridge-methods 106; bridge-methods-stockfish 93).
+
+## v1.2.4 round-120c（2026-12-08）— SonarCloud 质量门修复
+
+- round120b 落库后 PR#68 质量门转红（bugs 0→1）。根因：round120 第一批 R120-02 的 `_statsImportHandoffSeq` 是 `volatile long` + `++`（`java:S3078`）。
+- 修复：两个序号字段改 `AtomicLong`；四个静态写入收口到 `_beginStatsImportHandoff` / `_clearStatsImportHandoffIfOwned` 两个静态方法（`java:S2696` ×2）；`_recoveryKingCounts()` 改单一 return（`javascript:S3516` BLOCKER）。
+- 验证：round114-init-recovery 30 例、recovery-v2-contract 54/54、v13 38 / v11 27 源码门禁、integration 19/19、wiki-facts / wiki-ledger / syntax-checks、javac rc=0（111 类）。
+- Bundle rebuilt deterministically: 1,763,056 B / 28,890 LF / 3963219c814384ce9583335445b71dc4b4a92827daaab52131b623a0aef4ada5; pins, ledger pointers and wiki fact markers advanced in the same batch (java-lines 18,636).

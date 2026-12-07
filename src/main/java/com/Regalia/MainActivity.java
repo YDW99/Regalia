@@ -1204,10 +1204,7 @@ public class MainActivity extends Activity {
         } else if (pendingStatsPgn != null) {
             final String importedPGN = pendingStatsPgn;
             if (webView != null && importedPGN.length() > 0) {
-                final long myDispatchSeq = ++_statsImportHandoffSeq;
-                _statsImportHandoffDispatchedAt = handoffNow;
-                _statsImportHandoffDispatchedPgn = importedPGN;
-                _statsImportHandoffDispatchedSeq = myDispatchSeq;
+                final long myDispatchSeq = _beginStatsImportHandoff(handoffNow, importedPGN);
                 String jsonPGN;
                 try {
                     jsonPGN = new org.json.JSONObject().put("pgn", importedPGN).toString();
@@ -1263,11 +1260,7 @@ public class MainActivity extends Activity {
                             // v1.2.4 round-120 (R120-02): only clear the record when it
                             //   still belongs to THIS dispatch; a newer dispatch's record
                             //   must survive an older receipt.
-                            if (myDispatchSeq == _statsImportHandoffDispatchedSeq) {
-                                _statsImportHandoffDispatchedAt = 0L;
-                                _statsImportHandoffDispatchedPgn = null;
-                                _statsImportHandoffDispatchedSeq = 0L;
-                            }
+                            _clearStatsImportHandoffIfOwned(myDispatchSeq);
                         }
                     });
             }
@@ -1296,8 +1289,42 @@ public class MainActivity extends Activity {
     // v1.2.4 round-120 (R120-02): a receipt may only clear the record of its OWN
     //   dispatch. Without an identity, A's late receipt cleared B's record and B
     //   could be dispatched a second time.
-    private static volatile long _statsImportHandoffSeq = 0L;
-    private static volatile long _statsImportHandoffDispatchedSeq = 0L;
+    // v1.2.4 round-120b: the dispatch identity is an AtomicLong. A volatile long
+    //   with ++ is a read-modify-write, so two concurrent dispatches could take
+    //   the SAME sequence number and a receipt would then clear the other
+    //   dispatch's record (SonarCloud java:S3078, BUG). The static writes are
+    //   funnelled through the two static helpers below (java:S2696).
+    private static final java.util.concurrent.atomic.AtomicLong _statsImportHandoffSeq =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final java.util.concurrent.atomic.AtomicLong _statsImportHandoffDispatchedSeq =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+
+    /**
+     * v1.2.4 round-120b: claim the next dispatch identity and publish the record.
+     * Static on purpose — every write here is to a static field, and keeping them
+     * in one static helper keeps the instance method free of static writes.
+     *
+     * @return the sequence number that identifies THIS dispatch
+     */
+    private static long _beginStatsImportHandoff(long dispatchedAt, String pgn) {
+        final long seq = _statsImportHandoffSeq.incrementAndGet();
+        _statsImportHandoffDispatchedAt = dispatchedAt;
+        _statsImportHandoffDispatchedPgn = pgn;
+        _statsImportHandoffDispatchedSeq.set(seq);
+        return seq;
+    }
+
+    /**
+     * v1.2.4 round-120b: release the record only while it still belongs to the
+     * dispatch whose receipt just arrived (round-120 R120-02 semantics, unchanged).
+     */
+    private static void _clearStatsImportHandoffIfOwned(long seq) {
+        if (seq == _statsImportHandoffDispatchedSeq.get()) {
+            _statsImportHandoffDispatchedAt = 0L;
+            _statsImportHandoffDispatchedPgn = null;
+            _statsImportHandoffDispatchedSeq.set(0L);
+        }
+    }
 
     /** v1.2.4 round-117 (R117-05): true while a stats-page PGN handoff dispatched
      *  at {@code dispatchedAtElapsedMs} may still be waiting for its callback.
