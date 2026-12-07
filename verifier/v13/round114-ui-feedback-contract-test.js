@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// Copyright (C) 2026 Regalia
+//
+// AI-GEN: AI assisted
+// This code was AI-assisted and has been reviewed for AGPL v3 compliance.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+/* Round 114 R-16/R-17: execute the shipping picker and stats-export callbacks. */
+'use strict';
+const fs=require('fs'),path=require('path'),vm=require('vm');
+const H=require('./bundle-harness.js');
+const root=H.root;
+let passed=0,failed=0;
+function check(ok,label){
+  if(ok){passed++;console.log('PASS '+label);}
+  else{failed++;console.log('FAIL '+label);}
+}
+const loaded=H.loadProductionBundle();
+for(const note of loaded.notes)H.note(note);
+const chess=loaded.sandbox;
+const run=code=>vm.runInContext(code,chess,{filename:'round114-picker-ui.js'});
+run("globalThis._r114Toasts=[];showToast=function(message){_r114Toasts.push(String(message));};");
+function picker(reason,lang){
+  run(`_lang=${JSON.stringify(lang)};_r114Toasts.length=0;onFilePickerError(${JSON.stringify(reason)});`);
+  return run('_r114Toasts.slice()');
+}
+for(const lang of ['zh','en']){
+  let out=picker('engine_unavailable',lang);
+  check(out.length===1&&out[0]===run(`T('engine_unavailable_bridge')`),`picker engine loss uses the real ${lang} translation`);
+  out=picker('no_data',lang);
+  check(out.length===1&&out[0]===run(`T('file_picker_no_data')`),`picker empty result uses the real ${lang} translation`);
+  for(const reason of ['picker_unavailable','io_error','content://private/provider?token=secret','java.lang.IllegalStateException: /data/user/0/secret',null,undefined]){
+    out=picker(reason,lang);
+    check(out.length===1&&out[0]===run(`T('file_picker_unavailable')`),`unknown picker reason collapses safely (${lang}, ${String(reason)})`);
+    check(!/content:\/\/|IllegalStateException|\/data\/user|token=secret/.test(out[0]),`native picker detail is not rendered (${lang}, ${String(reason)})`);
+  }
+}
+check(run("T('file_picker_no_data').zh")===undefined,'translation lookup returns a localized string, not a key object');
+check(run("_i18n.file_picker_no_data.zh.length>0&&_i18n.file_picker_no_data.en.length>0&&_i18n.file_picker_unavailable.zh.length>0&&_i18n.file_picker_unavailable.en.length>0&&_i18n.engine_unavailable_bridge.zh.length>0&&_i18n.engine_unavailable_bridge.en.length>0"),'all three picker messages have Chinese and English entries');
+
+const statsHtml=fs.readFileSync(path.join(root,'src/main/assets/stats.html'),'utf8');
+const match=statsHtml.match(/<script>([\s\S]*?)<\/script>/);
+if(!match)throw new Error('stats inline script not found');
+const stats=H.makeSandbox();
+stats.addEventListener=()=>{};stats.window.addEventListener=()=>{};
+const contentEl={innerHTML:'',style:{},classList:{add(){},remove(){},toggle(){}}};
+stats.document.getElementById=id=>id==='content'?contentEl:null;
+vm.runInContext(match[1],stats,{filename:'stats.html'});
+const sr=code=>vm.runInContext(code,stats,{filename:'round114-stats-export-ui.js'});
+sr("globalThis._r114StatsToasts=[];_showStatsToast=function(message){_r114StatsToasts.push(String(message));};");
+function statsReceipt(success,fileName,reason,lang){
+  sr(`_lang=${JSON.stringify(lang)};_r114StatsToasts.length=0;onStatsHTMLExported(${success},${JSON.stringify(fileName)},${JSON.stringify(reason)});`);
+  return sr('_r114StatsToasts.slice()');
+}
+for(const lang of ['zh','en']){
+  let out=statsReceipt(true,'Regalia_stats.html','ok',lang);
+  check(out.length===1&&out[0].includes('Regalia_stats.html')&&out[0].includes(lang==='zh'?'已导出到':'Exported to'),`stats success receipt is bilingual (${lang})`);
+  out=statsReceipt(false,'','cancelled',lang);
+  check(out.length===0,`SAF cancellation is an intentional no-op (${lang})`);
+  for(const reason of ['empty_uri','no_data','io_error','content://private/provider?token=secret',undefined]){
+    out=statsReceipt(false,'',reason,lang);
+    const expected=lang==='zh'?'HTML 导出失败':'HTML export failed';
+    check(out.length===1&&out[0]===expected,`stats failure reason has one stable ${lang} receipt (${String(reason)})`);
+    check(!/content:\/\/|token=secret/.test(out[0]),`stats native/provider detail is not rendered (${lang})`);
+  }
+}
+
+const main=fs.readFileSync(path.join(root,'src/main/java/com/Regalia/MainActivity.java'),'utf8');
+const statsJava=fs.readFileSync(path.join(root,'src/main/java/com/Regalia/StatsActivity.java'),'utf8');
+check(main.includes("onFilePickerError('engine_unavailable')")&&main.includes("onFilePickerError('no_data')"),'MainActivity emits both machine-only picker reasons');
+check(!/onFilePickerError\([^'\"]/.test(main),'MainActivity never interpolates a native picker exception or URI into the callback');
+for(const reason of ['cancelled','empty_uri','no_data','io_error','ok']){
+  check(statsJava.includes(`'${reason}'`),`StatsActivity emits the ${reason} export receipt`);
+}
+const resultAt=statsJava.indexOf('protected void onActivityResult');
+const importAt=statsJava.indexOf('requestCode == REQUEST_CODE_IMPORT_PGN',resultAt);
+const exportBranch=statsJava.slice(resultAt,importAt);
+check(exportBranch.indexOf('pendingExportHTML = null')<exportBranch.indexOf("'cancelled')")&&exportBranch.indexOf('_statsExportInFlight = false')<exportBranch.indexOf("'cancelled')"),'StatsActivity consumes and clears its one-shot export slot before every result branch');
+check(statsJava.includes('private static final String JS_EXPORT_FAILED_RECEIPT')&&statsJava.includes("onStatsHTMLExported(false,'','io_error')"),'picker-launch and writer failures share the explicit io_error receipt');
+
+if(failed){
+  console.error(`round114-ui-feedback-contract: passed=${passed} failed=${failed}`);
+  process.exitCode=1;
+}else{
+  console.log(`round114-ui-feedback-contract: OK passed=${passed}`);
+}

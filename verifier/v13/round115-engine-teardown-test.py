@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Regalia
+#
+# AI-GEN: AI assisted
+# This code is AI-assisted and has been reviewed for AGPL v3 compliance.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""Round 115 P2-14 / P2-10 / P2-9: engine teardown contracts.
+
+  * P2-14 stopPonder() left the MultiPV rows of the stopped ponder behind, and
+         processEngineLine()'s discard paths did not release them either, so a
+         later search with a smaller MultiPV published stale lines.
+  * P2-10 shutdownInternal() interrupted and joined the heartbeat BEFORE it
+         bumped the lifecycle generation and set shutdownRequested, so a tick
+         inside that (up to 1s) window could still resurrect the engine.
+  * P2-9  restartEngine()'s outer task had no failure path: a throw from
+         shutdownInternal() or a rejected nested submission left
+         _restartInProgress stuck until the 30s stale threshold expired.
+
+The production methods are extracted and executed against host doubles; the
+ordering and structural contracts are asserted on the real source. A fixed
+baseline revision must still show the old behaviour.
+
+Run:  JAVA_HOME=<jdk17> python3 verifier/v13/round115-engine-teardown-test.py
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+NATIVE = "src/main/java/com/Regalia/StockfishNative.java"
+BASELINE_REF = (os.environ.get("REGALIA_R115_BASELINE")
+                or os.environ.get("REGALIA_R112_BASELINE")
+                or "5d2fdce4a12449397c58654e26110840ce1df01f")
+
+
+def read_source(relative: str, revision: str | None) -> str:
+    if revision is None:
+        return (ROOT / relative).read_text(encoding="utf-8")
+    return subprocess.check_output(
+        ["git", "show", f"{revision}:{relative}"], cwd=ROOT, text=True
+    )
+
+
+def method(source: str, signature: str) -> str:
+    """Return one method verbatim, skipping string/char literals and comments.
+
+    A naive brace counter terminates early on a brace inside a literal or a
+    comment, which silently truncated the extracted body.
+    """
+    start = source.find(signature)
+    if start < 0:
+        raise AssertionError(f"missing production method: {signature}")
+    opening = source.find("{", start)
+    depth = 0
+    index = opening
+    length = len(source)
+    while index < length:
+        char = source[index]
+        if char == '"':
+            index += 1
+            while index < length and source[index] != '"':
+                if source[index] == "\\":
+                    index += 1
+                index += 1
+        elif char == "'":
+            index += 1
+            while index < length and source[index] != "'":
+                if source[index] == "\\":
+                    index += 1
+                index += 1
+        elif char == "/" and index + 1 < length and source[index + 1] == "/":
+            while index < length and source[index] != "\n":
+                index += 1
+            continue
+        elif char == "/" and index + 1 < length and source[index + 1] == "*":
+            index += 2
+            while index + 1 < length and not (source[index] == "*" and source[index + 1] == "/"):
+                index += 1
+            index += 1
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : index + 1]
+        index += 1
+    raise AssertionError(f"unterminated production method: {signature}")
+
+
+def toolchain() -> tuple[str, str]:
+    java_home = Path(os.environ.get("JAVA_HOME", ""))
+    javac = java_home / "bin" / "javac" if java_home else shutil.which("javac")
+    java = java_home / "bin" / "java" if java_home else shutil.which("java")
+    if not javac or not java or not Path(javac).exists() or not Path(java).exists():
+        raise RuntimeError("JDK 17 is required; set JAVA_HOME (no host javac found)")
+    return str(javac), str(java)
+
+
+LOG_STUB = """final class Log {
+  static void d(String t, String m) {}
+  static void i(String t, String m) {}
+  static void w(String t, String m) {}
+  static void w(String t, String m, Throwable x) {}
+  static void e(String t, String m) {}
+  static void e(String t, String m, Throwable x) {}
+}
+"""
+
+SYSTEM_CLOCK_STUB = """package android.os;
+public final class SystemClock {
+  public static long elapsedRealtime() { return System.nanoTime() / 1000000L; }
+}
+"""
+
+HARNESS = """import android.os.SystemClock;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class @@CLASS@@ {
+  private static final String TAG = "StockfishNative";
+  private static final int STATE_NONE = 0;
+  private static final int STATE_PONDER = 4;
+  private static final String ENGINE_ERROR_RESTART = "engine_restart_failed";
+  private static final long RESTART_STALE_THRESHOLD_MS = 30000L;
+
+  // ---- production state ---------------------------------------------------
+  volatile boolean _isPondering = true;
+  volatile boolean _discardingPonderBestmove = false;
+  final Object _discardFlagLock = new Object();
+  final Object stateLock = new Object();
+  volatile int currentState = STATE_PONDER;
+  volatile long _lastStopSeq = 0;
+  final AtomicInteger _cmdSeq = new AtomicInteger(0);
+  final ConcurrentHashMap<Integer, Object> _multiPVData =
+      new ConcurrentHashMap<Integer, Object>();
+  final List<String> sent = new ArrayList<String>();
+
+  final Object _restartLock = new Object();
+  volatile boolean _restartInProgress = false;
+  volatile long _restartStartTimeMs = 0L;
+  volatile boolean shutdownRequested = false;
+  volatile boolean _externalShutdownRequested = false;
+  volatile boolean initStarted = false;
+  final AtomicInteger _lifecycleGeneration = new AtomicInteger(0);
+  final List<String> errors = new ArrayList<String>();
+
+  // ---- host doubles -------------------------------------------------------
+  static final class InlineExecutor implements ExecutorService {
+    boolean reject = false;
+    boolean shutdown = false;
+    public void execute(Runnable runnable) {
+      if (reject || shutdown) throw new RejectedExecutionException("fixture");
+      runnable.run();
+    }
+    public boolean isShutdown() { return shutdown; }
+    public boolean isTerminated() { return shutdown; }
+    public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
+    public void shutdown() { shutdown = true; }
+    public List<Runnable> shutdownNow() { shutdown = true; return new ArrayList<Runnable>(); }
+    public <T> Future<T> submit(Callable<T> task) { throw new UnsupportedOperationException(); }
+    public <T> Future<T> submit(Runnable task, T result) { throw new UnsupportedOperationException(); }
+    public Future<?> submit(Runnable task) { throw new UnsupportedOperationException(); }
+    public <T> List<Future<T>> invokeAll(Collection<? extends Callable<T>> tasks) { throw new UnsupportedOperationException(); }
+    public <T> List<Future<T>> invokeAll(Collection<? extends Callable<T>> tasks, long t, TimeUnit u) { throw new UnsupportedOperationException(); }
+    public <T> T invokeAny(Collection<? extends Callable<T>> tasks) { throw new UnsupportedOperationException(); }
+    public <T> T invokeAny(Collection<? extends Callable<T>> tasks, long t, TimeUnit u) { throw new UnsupportedOperationException(); }
+  }
+  boolean nextExecutorRejects = false;
+  ExecutorService _engineExecutor = new InlineExecutor();
+  static final class HealthMonitor {
+    int recoveries = 0;
+    int getRecoveryCount() { return recoveries; }
+    void resetRecoveryCount() { recoveries = 0; }
+  }
+  final HealthMonitor _engineHealthMonitor = new HealthMonitor();
+  boolean shutdownThrows = false;
+  boolean startThrows = false;
+  int startCalls = 0;
+
+  void sendUciCommand(String command) { sent.add(command); }
+  final List<String> posted = new ArrayList<String>();
+  void postJsCallback(String js) { posted.add(js); }
+  boolean isEnglishMode() { return false; }
+  String escapeJsString(String value) { return "'" + value + "'"; }
+  static final String UNKNOWN_AUTHOR = "Unknown";
+  void cleanupEngineResources() {}
+  void postEngineError(String code, Throwable cause) { errors.add(code); }
+  void shutdownInternal() {
+    if (shutdownThrows) throw new IllegalStateException("shutdown fixture");
+    shutdownRequested = true;
+  }
+  void startEngine() {
+    startCalls++;
+    if (startThrows) throw new IllegalStateException("start fixture");
+  }
+  ExecutorService createEngineExecutor() {
+    InlineExecutor executor = new InlineExecutor();
+    executor.reject = nextExecutorRejects;
+    return executor;
+  }
+  void clearRestartInProgress() {
+    synchronized (_restartLock) { _restartInProgress = false; }
+  }
+
+@@STOP_PONDER@@
+
+@@RESTART@@
+
+  private static int passed = 0;
+  private static int failed = 0;
+
+  private static void report(String name, boolean ok, String detail) {
+    if (ok) { passed++; System.out.println("PASS " + name + " :: " + detail); }
+    else { failed++; System.out.println("FAIL " + name + " :: " + detail); }
+  }
+
+  public static void main(String[] args) {
+    boolean expectOld = @@EXPECT_OLD@@;
+
+    // --- P2-14: stopPonder must drop the stopped ponder's MultiPV rows -----
+    @@CLASS@@ p = new @@CLASS@@();
+    p._multiPVData.put(1, "row-1");
+    p._multiPVData.put(2, "row-2");
+    p.stopPonder();
+    if (expectOld) {
+      report("baseline control: stopPonder keeps the MultiPV rows",
+             p._multiPVData.size() == 2, "rows=" + p._multiPVData.size());
+    } else {
+      report("stopPonder drops the stopped ponder's MultiPV rows",
+             p._multiPVData.isEmpty(), "rows=" + p._multiPVData.size());
+      report("stopPonder still arms the discard flag and sends stop",
+             p._discardingPonderBestmove && p.sent.contains("stop"),
+             "discarding=" + p._discardingPonderBestmove + " sent=" + p.sent);
+    }
+
+    // --- P2-9: a failing restart must not leave the restart lock stuck ------
+    @@CLASS@@ r1 = new @@CLASS@@();
+    r1.shutdownThrows = true;
+    boolean r1Threw = false;
+    try { r1.restartEngine(); } catch (Throwable t) { r1Threw = true; }
+    if (expectOld) {
+      report("baseline control: a throwing shutdown escapes and leaves _restartInProgress stuck",
+             r1Threw && r1._restartInProgress,
+             "threw=" + r1Threw + " inProgress=" + r1._restartInProgress);
+    } else {
+      report("a throwing shutdownInternal clears the restart lock",
+             !r1._restartInProgress, "inProgress=" + r1._restartInProgress);
+      report("a throwing shutdownInternal reports one RESTART error",
+             r1.errors.size() == 1 && ENGINE_ERROR_RESTART.equals(r1.errors.get(0)),
+             "errors=" + r1.errors);
+    }
+
+    @@CLASS@@ r2 = new @@CLASS@@();
+    r2.restartEngine();
+    if (expectOld) {
+      report("baseline control: the restart path still runs",
+             r2.startCalls == 1, "starts=" + r2.startCalls);
+    } else {
+      report("an undisturbed restart still starts the engine exactly once",
+             r2.startCalls == 1 && !r2._restartInProgress,
+             "starts=" + r2.startCalls + " inProgress=" + r2._restartInProgress);
+    }
+
+    @@CLASS@@ r3 = new @@CLASS@@();
+    ((InlineExecutor) r3._engineExecutor).reject = true;
+    r3.nextExecutorRejects = true;   // the retry submission is rejected too
+    boolean r3Threw = false;
+    try { r3.restartEngine(); } catch (Throwable t) { r3Threw = true; }
+    if (expectOld) {
+      report("baseline control: a rejected retry escapes and leaves the lock to the stale threshold",
+             r3Threw && r3._restartInProgress,
+             "threw=" + r3Threw + " inProgress=" + r3._restartInProgress);
+    } else {
+      report("a rejected restart submission never leaves the lock stuck",
+             !r3Threw && !r3._restartInProgress,
+             "threw=" + r3Threw + " inProgress=" + r3._restartInProgress);
+    }
+
+    System.out.println("@@CLASS@@: passed=" + passed + " failed=" + failed);
+    if (failed != 0) throw new AssertionError("round115 teardown contract failed");
+  }
+}
+"""
+
+
+def build(class_name: str, source: str, expect_old: bool) -> str:
+    return (
+        HARNESS.replace("@@CLASS@@", class_name)
+        .replace("@@EXPECT_OLD@@", "true" if expect_old else "false")
+        .replace("@@STOP_PONDER@@", method(source, "public void stopPonder()"))
+        .replace("@@RESTART@@", method(source, "public void restartEngine()"))
+    )
+
+
+def main() -> int:
+    javac, java = toolchain()
+    production = read_source(NATIVE, None)
+
+    # --- structural contracts ------------------------------------------------
+    shutdown = method(production, "private void shutdownInternal()")
+    bump = shutdown.find("_lifecycleGeneration.incrementAndGet();")
+    flag = shutdown.find("shutdownRequested = true;")
+    interrupt = shutdown.find("_heartbeatThread.interrupt();")
+    assert bump >= 0 and flag >= 0 and interrupt >= 0, "shutdownInternal lost a marker"
+    assert bump < interrupt and flag < interrupt, \
+        "the lifecycle generation / shutdownRequested must be set BEFORE the heartbeat join"
+    print("PASS shutdownInternal seals the engine before it interrupts the heartbeat")
+
+    reader = method(production, "private void processEngineLine(String line)")
+    clears = reader.count("_multiPVData.clear();")
+    assert clears >= 3, \
+        "the discard paths must release the stale MultiPV rows (found %d)" % clears
+    print("PASS the three discard paths release the stale MultiPV rows (%d clears)" % clears)
+
+    restart = method(production, "public void restartEngine()")
+    assert "catch (Throwable t)" in restart and "clearRestartInProgress();" in restart, \
+        "restartEngine lost its failure path"
+    print("PASS restartEngine has a failure path that clears the restart lock")
+
+    try:
+        baseline_source = read_source(NATIVE, BASELINE_REF)
+    except Exception:
+        print("SKIPPED: fixed baseline " + BASELINE_REF
+              + " is unavailable; the required A/B control cannot run.")
+        return 78
+    baseline_shutdown = method(baseline_source, "private void shutdownInternal()")
+    assert baseline_shutdown.find("_lifecycleGeneration.incrementAndGet();") \
+        > baseline_shutdown.find("_heartbeatThread.interrupt();"), \
+        "the baseline already seals before the join — pick an older fixed revision"
+    print("PASS the fixed baseline predates the round-115 teardown guards")
+
+    candidate = build("TeardownHarness", production, False)
+    control = build("TeardownBaselineHarness", baseline_source, True)
+
+    with tempfile.TemporaryDirectory(prefix="regalia-r115-teardown-") as temp:
+        root = Path(temp)
+        (root / "src" / "android" / "os").mkdir(parents=True)
+        (root / "src" / "Log.java").write_text(LOG_STUB, encoding="utf-8")
+        (root / "src" / "android" / "os" / "SystemClock.java").write_text(
+            SYSTEM_CLOCK_STUB, encoding="utf-8")
+        (root / "src" / "TeardownHarness.java").write_text(candidate, encoding="utf-8")
+        (root / "src" / "TeardownBaselineHarness.java").write_text(control, encoding="utf-8")
+        classes = root / "classes"
+        classes.mkdir()
+        compiled = subprocess.run(
+            [javac, "-encoding", "UTF-8", "-nowarn", "-d", str(classes),
+             str(root / "src" / "Log.java"),
+             str(root / "src" / "android" / "os" / "SystemClock.java"),
+             str(root / "src" / "TeardownHarness.java"),
+             str(root / "src" / "TeardownBaselineHarness.java")],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        if compiled.returncode:
+            print(compiled.stdout)
+            print("FAIL the harness sources did not compile")
+            return 1
+        results = [
+            subprocess.run([java, "-cp", str(classes), name],
+                           text=True, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=120)
+            for name in ("TeardownHarness", "TeardownBaselineHarness")
+        ]
+    for result in results:
+        print(result.stdout, end="")
+    if any(result.returncode for result in results):
+        print("round115-engine-teardown-test: FAIL")
+        return 1
+    print("round115-engine-teardown-test: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

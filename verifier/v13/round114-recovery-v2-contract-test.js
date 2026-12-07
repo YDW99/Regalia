@@ -1,0 +1,194 @@
+#!/usr/bin/env node
+// Copyright (C) 2026 Regalia
+//
+// AI-GEN: AI assisted
+// This code was AI-assisted and has been reviewed for GPL v3 compliance.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+/* Round 114: execute the production crash-recovery schema v2 and legacy paths. */
+'use strict';
+const vm=require('vm'),{execFileSync}=require('child_process');
+const H=require('./bundle-harness.js');
+const at=process.argv.indexOf('--git-rev'),rev=at>=0?process.argv[at+1]:null;
+let passed=0,failed=0;
+function check(ok,label,detail){if(ok){passed++;console.log('PASS '+label);}else{failed++;console.log('FAIL '+label+(detail===undefined?'':' :: '+JSON.stringify(detail)));}}
+function run(s,code){return vm.runInContext(code,s,{filename:'recovery.production.js'});}
+function load(){
+  const s=H.makeSandbox();
+  let seq=0,now=5000;
+  const intervals=new Map(),timeouts=new Map();
+  s.performance={now:()=>now};
+  s.setInterval=(fn,ms)=>{const id=++seq;intervals.set(id,{fn,ms});return id;};
+  s.clearInterval=id=>{intervals.delete(id);};
+  s.setTimeout=(fn,ms)=>{const id=++seq;timeouts.set(id,{fn,ms});return id;};
+  s.clearTimeout=id=>{timeouts.delete(id);};
+  s.requestAnimationFrame=s.setTimeout;s.cancelAnimationFrame=s.clearTimeout;
+  s.__intervals=intervals;s.__timeouts=timeouts;s.__setNow=v=>{now=v;};
+  if(rev){
+    const old=execFileSync('git',['show',rev+':src/main/assets/chess.src/ui.js'],{cwd:H.root,encoding:'utf8'});
+    const html=H.assembleBundleHtml({'ui.js':old});
+    vm.runInContext(H.extractInlineScript(html),s,{filename:'recovery.baseline.js'});
+  }else H.loadProductionBundle(s);
+  run(s,"window.__renders=0;window.__evals=0;render=function(){__renders++;};requestEngineEval=function(){__evals++;};doAIMove=function(){};");
+  return s;
+}
+function exercise(name,body){
+  try{body(load());}
+  catch(e){check(false,name+' completes without a production exception');console.log('DETAIL '+name+': '+(e&&e.stack||e));}
+}
+
+exercise('schema v2 round trip',s=>{
+  run(s,`
+    gameState=cloneS(initState());
+    gameState.hash=9001;gameState.currentTurn='black';
+    gameState.posCount=new Map([[9001,2],[9002,1]]);
+    gameState.setupCastleMarks=new Set(['a1','h8']);
+    gameState.chess960=true;gameState.spid=518;
+    moveRecords=[{notation:'e4',san:'e4',color:'white',fen:'fixture-fen'}];
+    const h0=cloneS(initState());h0.hash=8000;h0.posCount=new Map([[8000,1]]);
+    const h1=cloneS(gameState);h1.hash=8001;h1.posCount=new Map([[8001,3]]);h1.setupCastleMarks=new Set(['e1']);
+    const r0=cloneS(initState());r0.hash=7000;r0.posCount=new Map([[7000,4]]);
+    stateHistory=[{state:h0,selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:null},
+      {state:h1,selectedSquare:{row:6,col:4},legalMvs:[],moveRecords:moveRecords,lastMove:{from:{row:6,col:4},to:{row:4,col:4}},gameOver:null,clocks:null}];
+    _redoStack=[{state:r0,selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:null}];
+    playerColor='black';aiLevel=7;gameOver=null;_gameOverStatusKey=null;
+    lastMove={from:{row:1,col:4},to:{row:3,col:4}};
+    _setSetupFEN('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+    _importedStartMoveNum=42;
+    dlgTimeControl={type:'bronstein',baseSec:600,incrementSec:5,delaySec:3};
+    gameClocks={type:'bronstein',baseSec:600,incrementSec:5,delaySec:3,
+      white:{remainingSec:321.25,displayRemainingSec:320.5,lastMoveTimestamp:100},
+      black:{remainingSec:222.75,displayRemainingSec:221.5,lastMoveTimestamp:200}};
+    if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
+    gameClockTimerId=setInterval(_tickGameClock,200);
+    gameVariant='chess960';gameSPID=518;playerWhite='Alice';playerBlack='Bob';
+    window.__snap=JSON.parse(JSON.stringify(_recoveryBuildSnapshot()));
+  `);
+  check(run(s,'__snap.schemaVersion===2'),'snapshot declares schema v2');
+  check(run(s,"Array.isArray(__snap.gameState.posCount)&&__snap.gameState.posCount.length===2&&__snap.gameState.posCount[0][0]===9001"),'live repetition Map is explicitly encoded');
+  check(run(s,"Array.isArray(__snap.gameState.setupCastleMarks)&&__snap.gameState.setupCastleMarks.join(',')==='a1,h8'"),'live castling-marker Set is explicitly encoded');
+  check(run(s,'__snap.stateHistory.length===2&&__snap.redoStack.length===1&&Array.isArray(__snap.stateHistory[1].state.posCount)&&Array.isArray(__snap.redoStack[0].state.posCount)'),'history and redo Maps survive JSON serialization');
+  check(run(s,'__snap.gameClocks.white.remainingSec===321.25&&__snap.gameClocks.black.displayRemainingSec===221.5&&__snap.timeControl.type===\'bronstein\''),'snapshot includes exact clocks and time-control configuration');
+  check(run(s,"__snap.setupFEN.indexOf('rnbqkbnr/')===0&&__snap.importedStartMoveNum===42&&__snap.gameVariant==='chess960'&&__snap.gameSPID===518"),'snapshot includes setup, import, variant and SP-ID fields');
+  check(run(s,"__snap.playerWhite==='Alice'&&__snap.playerBlack==='Bob'&&__snap.lastMove.to.row===3"),'snapshot includes player names and last move');
+  run(s,`
+    gameState=cloneS(initState());gameState.hash=1;moveRecords=[];stateHistory=[];_redoStack=[];
+    playerColor='white';aiLevel=1;gameOver='stale';_gameOverStatusKey='stale';lastMove=null;
+    _setSetupFEN(null);_importedStartMoveNum=1;gameVariant=null;gameSPID=null;
+    playerWhite='stale';playerBlack='stale';dlgTimeControl={type:'off',baseSec:1,incrementSec:0,delaySec:0};
+    gameClocks=null;__setNow(12345);window.__applied=_recoveryApplySnapshot(__snap);
+  `);
+  check(run(s,'__applied===true'),'valid schema v2 snapshot applies successfully');
+  check(run(s,'gameState.hash===9001&&gameState.currentTurn===\'black\'&&gameState.posCount instanceof Map&&gameState.posCount.get(9001)===2&&gameState.posCount.get(9002)===1'),'live state and repetition counts are restored');
+  check(run(s,"gameState.setupCastleMarks instanceof Set&&gameState.setupCastleMarks.has('a1')&&gameState.setupCastleMarks.has('h8')"),'live castling markers are restored as a Set');
+  check(run(s,'moveRecords.length===1&&moveRecords[0].notation===\'e4\'&&playerColor===\'black\'&&aiLevel===7&&lastMove.to.col===4&&gameOver===null'),'move records, side, difficulty, last move and game-over state are restored');
+  check(run(s,'stateHistory.length===2&&stateHistory[0].state.posCount.get(8000)===1&&stateHistory[1].state.posCount.get(8001)===3'),'full stateHistory and per-entry repetition Maps are restored');
+  check(run(s,"stateHistory[1].state.setupCastleMarks instanceof Set&&stateHistory[1].state.setupCastleMarks.has('e1')&&stateHistory[1].selectedSquare.row===6"),'history-only Sets and interaction metadata are restored');
+  check(run(s,'_redoStack.length===1&&_redoStack[0].state.posCount.get(7000)===4'),'redo stack and its repetition Map are restored');
+  check(run(s,'gameClocks.type===\'bronstein\'&&gameClocks.baseSec===600&&gameClocks.incrementSec===5&&gameClocks.delaySec===3'),'clock mode and timing parameters are restored');
+  check(run(s,'gameClocks.white.remainingSec===321.25&&gameClocks.white.displayRemainingSec===320.5&&gameClocks.black.remainingSec===222.75&&gameClocks.black.displayRemainingSec===221.5'),'remaining and displayed times are not reset to the base time');
+  check(run(s,'gameClocks.white.lastMoveTimestamp===12345&&gameClocks.black.lastMoveTimestamp===12345'),'both clock timestamps are rebased to monotonic restore time');
+  check(run(s,'gameClockTimerId&&Array.from(__intervals.values()).filter(x=>x.fn===_tickGameClock).length===1&&__intervals.get(gameClockTimerId)&&__intervals.get(gameClockTimerId).ms===200'),'an active recovered clock owns exactly one 200 ms timer');
+  check(run(s,'dlgTimeControl.type===\'bronstein\'&&dlgTimeControl.baseSec===600&&dlgTimeControl.incrementSec===5&&dlgTimeControl.delaySec===3'),'dialog time-control settings match the recovered clock');
+  check(run(s,"_setupFEN.indexOf('rnbqkbnr/')===0&&_importedStartMoveNum===42&&gameVariant==='chess960'&&gameSPID===518"),'setup FEN, imported move number, variant and SP-ID are restored');
+  check(run(s,"playerWhite==='Alice'&&playerBlack==='Bob'"),'imported player names survive the reset-then-restore sequence');
+  check(run(s,'reviewBaseState.state===undefined&&reviewBaseState.hash===8000'),'the true pre-move review base is restored');
+  check(run(s,'__renders===1&&__evals===1'),'recovery renders and schedules evaluation exactly once');
+  check(run(s,'__snap.gameState.posCount[0][1]=99;gameState.posCount.get(9001)===2'),'restored Maps do not alias the serialized snapshot');
+});
+
+exercise('legacy fallback',s=>{
+  run(s,`
+    const legacy=cloneS(initState());legacy.hash=6060;legacy.chess960=true;legacy.spid=77;
+    window.__legacy={gameState:JSON.parse(JSON.stringify(legacy)),moveRecords:[{notation:'d4'}],
+      playerColor:'white',aiLevel:3,gameOver:null,gameClocks:{type:'sudden',baseSec:300,incrementSec:0,delaySec:0,
+      white:{remainingSec:100,displayRemainingSec:99,lastMoveTimestamp:1},black:{remainingSec:200,displayRemainingSec:199,lastMoveTimestamp:2}}};
+    __setNow(20000);window.__legacyApplied=_recoveryApplySnapshot(__legacy);
+  `);
+  check(run(s,'__legacyApplied===true'),'legacy snapshot without schema v2 fields applies');
+  check(run(s,'gameState.posCount instanceof Map&&gameState.posCount.size===1&&gameState.posCount.get(6060)===1'),'missing legacy repetition data gets a safe current-position count');
+  check(run(s,'stateHistory.length===1&&stateHistory[0].state.hash===6060&&stateHistory[0].state.posCount.get(6060)===1'),'missing history gets a playable base-state fallback');
+  check(run(s,'_redoStack.length===0'),'missing redo data falls back to an empty stack');
+  check(run(s,'gameClocks.white.remainingSec===100&&gameClocks.black.remainingSec===200&&gameClocks.white.lastMoveTimestamp===20000'),'legacy clocks retain their values and rebase timestamps');
+  check(run(s,'dlgTimeControl.type===\'sudden\'&&dlgTimeControl.baseSec===300&&dlgTimeControl.incrementSec===0&&dlgTimeControl.delaySec===0'),'missing legacy timeControl is derived from the clock snapshot');
+  check(run(s,'_setupFEN===null&&_importedStartMoveNum===1&&gameVariant===\'chess960\'&&gameSPID===77'),'legacy setup/import defaults and state-derived Chess960 identity are safe');
+  check(run(s,'reviewBaseState.hash===6060&&__renders===1'),'legacy review base and rendering are initialized');
+});
+
+exercise('terminal and corrupt-entry handling',s=>{
+  run(s,`
+    const terminal=cloneS(initState());terminal.hash=3030;
+    const valid=cloneS(initState());valid.hash=3031;
+    window.__terminal={schemaVersion:2,gameState:JSON.parse(JSON.stringify(terminal)),
+      stateHistory:[null,{state:{board:'bad'}},{state:JSON.parse(JSON.stringify(valid))}],
+      redoStack:[null,{state:{board:'bad'}}],gameOver:'checkmate',gameOverStatusKey:'status_checkmate',
+      gameClocks:{type:'sudden',baseSec:60,white:{remainingSec:10,displayRemainingSec:9},black:{remainingSec:20,displayRemainingSec:19}}};
+    window.__terminalApplied=_recoveryApplySnapshot(__terminal);
+  `);
+  check(run(s,'__terminalApplied===true&&gameOver===\'checkmate\'&&_gameOverStatusKey===\'status_checkmate\''),'terminal result and stable status key are restored');
+  check(run(s,'stateHistory.length===1&&stateHistory[0].state.hash===3031&&_redoStack.length===0'),'malformed history and redo entries are skipped');
+  check(run(s,'gameClocks&&gameClockTimerId===null&&Array.from(__intervals.values()).filter(x=>x.fn===_tickGameClock).length===0'),'a recovered terminal game never restarts its clock');
+});
+
+exercise('R-04 export, undo/redo and repetition after recovery',s=>{
+  run(s,`
+    const startFEN='4k2r/8/8/8/8/8/8/4K2R w - - 0 7';
+    gameState=fenToState(startFEN);gameState.posCount=new Map([[gameState.hash,1]]);
+    window.__initialHash=gameState.hash;
+    moveRecords=[];_redoStack=[];playerColor='white';aiLevel=5;
+    gameOver=null;_gameOverStatusKey=null;lastMove=null;
+    gameVariant=null;gameSPID=null;_setSetupFEN(startFEN);_importedStartMoveNum=7;
+    dlgTimeControl={type:'fischer',baseSec:300,incrementSec:2,delaySec:0};
+    initGameClocks();
+    stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:_snapshotClocks()}];
+    reviewBaseState=cloneS(gameState);
+    executeMove({row:7,col:7},{row:7,col:5});
+    executeMove({row:0,col:7},{row:0,col:5});
+    window.__afterTwoHash=gameState.hash;
+    executeMove({row:7,col:5},{row:7,col:7});
+    executeMove({row:0,col:5},{row:0,col:7});
+    window.__beforeRecovery={moves:moveRecords.length,history:stateHistory.length,repetition:gameState.posCount.get(__initialHash)};
+    window.__integratedSnap=JSON.parse(JSON.stringify(_recoveryBuildSnapshot()));
+    // Simulate a fresh process: only the serialized snapshot may supply state.
+    gameState=initState();moveRecords=[];stateHistory=[];_redoStack=[];
+    gameClocks=null;dlgTimeControl={type:'off',baseSec:1,incrementSec:0,delaySec:0};
+    _setSetupFEN(null);_importedStartMoveNum=1;reviewBaseState=null;
+    __setNow(54321);window.__integratedApplied=_recoveryApplySnapshot(__integratedSnap);
+    window.__integratedPGN=_buildPGNString(false,false);
+    window.__integratedMoveText=__integratedPGN.replace(/\{[^}]*\}/g,'').replace(/\\s+/g,' ');
+    window.__afterRestore={moves:moveRecords.length,history:stateHistory.length,
+      repetition:gameState.posCount instanceof Map?gameState.posCount.get(__initialHash):null};
+    undoMove();window.__afterUndo={moves:moveRecords.length,history:stateHistory.length,hash:gameState.hash,redo:_redoStack.length};
+    redoMove();redoMove();
+    window.__afterRedo={moves:moveRecords.length,hash:gameState.hash,repetition:gameState.posCount instanceof Map?gameState.posCount.get(__initialHash):null};
+    window.__cycleError='';window.__claimStatus='';
+    try{
+      executeMove({row:7,col:7},{row:7,col:5});executeMove({row:0,col:7},{row:0,col:5});
+      executeMove({row:7,col:5},{row:7,col:7});executeMove({row:0,col:5},{row:0,col:7});
+      __claimStatus=gameStatus(gameState);
+    }catch(e){__cycleError=String(e&&e.message||e);}
+  `);
+  check(run(s,'__beforeRecovery.moves===4&&__beforeRecovery.history===5&&__beforeRecovery.repetition===2'),'R-04 real move fixture reaches the repeated start position twice');
+  check(run(s,'__integratedApplied===true&&__afterRestore.moves===4&&__afterRestore.history===5'),'R-04 recovery restores playable moves and full undo history');
+  check(run(s,'__afterRestore.repetition===2'),'R-04 recovery preserves the accumulated repetition count');
+  check(run(s,'__integratedPGN.includes(\'[SetUp "1"]\')&&__integratedPGN.includes(\'[FEN "4k2r/8/8/8/8/8/8/4K2R w - - 0 7"]\')'),'R-04 recovered export retains the true FEN start anchor');
+  check(run(s,'__integratedPGN.includes(\'[TimeControl "300+2"]\')&&__integratedMoveText.includes(\'7. Rf1 Rf8 8. Rh1 Rh8 *\')'),'R-04 recovered export retains timing and FEN move numbering',run(s,'__integratedPGN'));
+  check(run(s,'__afterUndo.moves===2&&__afterUndo.history===3&&__afterUndo.hash===__afterTwoHash&&__afterUndo.redo===2'),'R-04 undo after recovery rewinds one full turn and preserves redo');
+  check(run(s,'__afterRedo.moves===4&&__afterRedo.hash===__initialHash&&__afterRedo.repetition===2'),'R-04 redo after recovery restores the exact position and repetition state');
+  check(run(s,'__cycleError===\'\'&&gameState.hash===__initialHash&&gameState.posCount.get(__initialHash)===3&&__claimStatus===\'claim_repetition\''),'R-04 the next repeated cycle produces the third occurrence and a claimable repetition',run(s,'({error:__cycleError,status:__claimStatus})'));
+});
+
+console.log('round114-recovery-v2-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
+if(failed)process.exitCode=1;

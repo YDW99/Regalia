@@ -1,0 +1,93 @@
+#!/usr/bin/env node
+// Copyright (C) 2026 Regalia
+//
+// AI-GEN: AI assisted
+// This code was AI-assisted and has been reviewed for GPL v3 compliance.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+/* Round 114 R-19: out-of-order heatmap completion against the real stats renderer. */
+'use strict';
+const fs=require('fs'),path=require('path'),vm=require('vm'),{execFileSync}=require('child_process');
+const H=require('./bundle-harness.js');
+const root=H.root,relative='src/main/assets/stats.html';
+const revIndex=process.argv.indexOf('--git-rev');
+const revision=revIndex>=0?process.argv[revIndex+1]:null;
+const html=revision?execFileSync('git',['show',`${revision}:${relative}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,relative),'utf8');
+const match=html.match(/<script>([\s\S]*?)<\/script>/);
+if(!match)throw new Error('stats inline script not found');
+let passed=0,failed=0;
+function check(ok,label){if(ok){passed++;console.log('PASS '+label);}else{failed++;console.log('FAIL '+label);}}
+function harness(){
+  const sandbox=H.makeSandbox();
+  sandbox.addEventListener=()=>{};sandbox.window.addEventListener=()=>{};
+  const contentEl=H.makeSandbox().document.createElement();
+  sandbox.document.getElementById=id=>id==='content'?contentEl:null;
+  vm.runInContext(match[1],sandbox,{filename:'stats.html'});
+  const run=code=>vm.runInContext(code,sandbox,{filename:'heatmap-contract.js'});
+  run("globalThis._r114Requests=[];globalThis._r114RenderCalls=0;render=function(){_r114RenderCalls++;};_computeHeatmapStatsAsync=function(boards){return new Promise(function(resolve,reject){_r114Requests.push({boards:boards,resolve:resolve,reject:reject});});};");
+  function renderPgn(pgn){
+    sandbox._r114Pgn=pgn;
+    run('_payload={pgn:_r114Pgn,moveRecords:null,evals:null,visualAnnotations:null,gameVariant:null};renderStats(parsePGN(_r114Pgn),[]);');
+  }
+  return {sandbox,run,renderPgn,requests:sandbox._r114Requests};
+}
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+const A='1. e4 e5 2. Nf3 Nc6',B='1. d4 d5 2. c4 e6';
+(async()=>{
+  {
+    const h=harness();h.renderPgn(A);h.renderPgn(A);
+    check(h.requests.length===1,'same key re-render shares its in-flight computation');
+    h.renderPgn(B);check(h.requests.length===2,'selecting a different variation starts exactly one new computation');
+    h.requests[0].resolve({result:{owner:'old-A'}});await flush();
+    check(h.run('_heatmapCacheResult')===null&&h.run('_r114RenderCalls')===0,'late old-key success cannot overwrite the new selection or re-render it');
+    h.requests[1].resolve({result:{owner:'current-B'}});await flush();
+    check(h.run("_heatmapCacheResult&&_heatmapCacheResult.owner")==='current-B'&&h.run('_r114RenderCalls')===1,'only the newest selection commits its result and re-renders once');
+  }
+  {
+    const h=harness();h.renderPgn(A);h.renderPgn(B);h.renderPgn(A);
+    check(h.requests.length===3,'A→B→A creates a new request identity for the return to A');
+    h.requests[0].resolve({result:{owner:'first-A'}});await flush();
+    check(h.run('_heatmapCacheResult')===null&&h.run('_r114RenderCalls')===0,'first A completion is stale even though its key matches the final A selection');
+    h.requests[2].resolve({result:{owner:'latest-A'}});await flush();
+    check(h.run("_heatmapCacheResult&&_heatmapCacheResult.owner")==='latest-A','latest A request wins the A→B→A race');
+  }
+  {
+    const h=harness();h.renderPgn(A);h.renderPgn(B);
+    h.requests[0].reject(new Error('old A failed'));await flush();
+    check(h.run('_heatmapFailedKey')===null&&h.run('_r114RenderCalls')===0,'stale failure cannot mark or re-render the current selection');
+    h.requests[1].reject(new Error('current B failed'));await flush();
+    check(h.run('_heatmapFailedKey')===h.run('_heatmapRequestedKey')&&h.run('_r114RenderCalls')===1,'current failure alone records its key and requests the failure rendering');
+  }
+  {
+    const h=harness();
+    check(h.run("typeof _invalidateHeatmapCache")==='function','PGN invalidation has one generation-aware production helper');
+    if(h.run("typeof _invalidateHeatmapCache")==='function'){
+      h.renderPgn(A);const generation=h.run('_heatmapGeneration');h.run('_invalidateHeatmapCache();');h.renderPgn(A);
+      check(h.requests.length===2&&h.run('_heatmapGeneration')===generation+1,'new PGN generation restarts the same content key without reusing its old task');
+      h.requests[0].resolve({result:{owner:'pre-import'}});await flush();
+      check(h.run('_heatmapCacheResult')===null&&h.run('_r114RenderCalls')===0,'pre-import completion is invalid even when content key is unchanged');
+      h.requests[1].resolve({result:{owner:'post-import'}});await flush();
+      check(h.run("_heatmapCacheResult&&_heatmapCacheResult.owner")==='post-import','post-import request remains valid');
+    }
+  }
+  {
+    const h=harness();h.renderPgn(A);h.renderPgn('*');
+    check(h.run('_heatmapRequestedKey')===null,'empty selection disowns the prior heatmap request');
+    h.requests[0].resolve({result:{owner:'empty-selection-stale'}});await flush();
+    check(h.run('_heatmapCacheResult')===null&&h.run('_r114RenderCalls')===0,'completion after selecting zero moves cannot restore stale cache');
+  }
+  if(failed){console.error(`round114-heatmap-contract: passed=${passed} failed=${failed}`);process.exitCode=1;}
+  else console.log(`round114-heatmap-contract: OK passed=${passed}`);
+})().catch(error=>{console.error(error);process.exitCode=1;});
