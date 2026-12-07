@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树合入 **round-100**（Java 编译阻断静态修复、交付通道编译盲区如实记录、README 目录树与许可台账校准）；当前状态见 `PATCH-NOTES.md` 顶部，历史轮次记录保留在下方（append-only）。
+> **交付轮次**：本树实施 **round-114**（2026-12-06）：补齐 round-113 审查遗漏的运行时、恢复、Worker／BACK／反馈契约，并同步双语手册、许可台账、CI 与发布材料。版本保持 1.2.4／10204；当前状态见 `PATCH-NOTES.md` 末尾，历史记录保持 append-only。
 
 # Regalia ♔
 
@@ -24,7 +24,7 @@ A standalone, open-source chess app for Android — play offline against Stockfi
 
 > `assets/screenshot.png` is a **byte-identical copy** of `assets/screenshot.jpg` kept as a compatibility filename; despite the `.png` extension its bytes are JPEG. `assets/README.license` documents this. `.github/assets/` holds the same screenshot for `.github/README.md`.
 
-Portrait mode — evaluation bar, move history, AI opponent display with ponder info, and Control heatmap. See the user manual (`Manual/Regalia-v1.2.4-manual-{zh,en}.html`) for wireframe diagrams of every screen.
+Portrait mode — evaluation bar, move history, AI opponent display with ponder info, and Control heatmap. See the user manual (`Manual/Regalia-v1.2.4-manual-{zh,en}.html`) for current v1.2.4 WebView-rendered figures of every documented screen.
 
 **Control Heatmap** — Tap the 🌗/🌈 button on the toolbar to toggle the control heatmap. Each square is dynamically colored by HSL to indicate which side controls it: blue-purple = your control, red = opponent's control, purple = contested. Hovering a square shows SVG arrows from each controlling piece to that square (warm gold for your pieces, cool silver-blue for opponent's). The info card below the board shows per-piece control contributions with position labels.
 
@@ -40,7 +40,7 @@ Portrait mode — evaluation bar, move history, AI opponent display with ponder 
 - **Stats-page background heatmap** — the statistics page (stats.html) computes the full-game control heatmap in a page-inline Web Worker (Blob-URL, taskId-dispatched Promise API, sync fallback when Worker is unavailable); PGN import uses the "toast + paint-yield + synchronous import" path since v1.0.8 PHASE 49 (the standalone `worker-pool.js` module introduced in v1.0.4 was removed as zero-caller dead code in round-56)
 - **8 Difficulty Levels** — from beginner (800 ELO) to maximum strength (2800+ ELO), plus Skill Level mode
 - **PGN Import** — paste PGN from clipboard, or select a PGN file from your device
-- **Review Mode** — full game replay with evaluation trend chart, move-by-move analysis, move classification (brilliant/good/blunder), and engine evaluation cache
+- **Review Mode** — full game replay with evaluation trend chart, move-by-move analysis, move classification (brilliant/good/blunder), and engine evaluation cache. Scores, ordinary per-move deltas and the trend chart are White-POV (positive = White, negative = Black); emoji/text advantage reports remain player-POV; mate labels use `#+` / `#-`
 - **MultiPV Analysis** — 1–8 lines of analysis simultaneously
 - **ECO Opening Classification** — 500+ standard openings with search, category filtering, and book move recommendations
 - **Syzygy Endgame Tablebases** — 7-piece endgame lookup via the Lichess Tablebase API, **user-triggered or automatically probed at AI level 7** (both only when the position has ≤7 pieces; requires network; auto-disables after repeated failures and recovers after 60 s; cached positions make no request). Certificate pinning is enforced on **API 24+**; API 23 uses the system trust store only.
@@ -133,8 +133,8 @@ see [BUILDING.md](../BUILDING.md).
 
 ```
 Regalia/
-├── .github/                    # GitHub CI workflows (12) + dependabot.yml (round-56 NEW) + issue/PR templates + README.md + assets/ + README.license
-│   ├── workflows/              # 12 workflow definitions (android-ci, codeql, greetings, issue-auto-label, kimi-review, mobsf, pmd, release-helper, semgrep, stale, summary, unzip-folder-optimized)
+├── .github/                    # GitHub CI workflows (13) + dependabot.yml (round-56 NEW) + issue/PR templates + README.md + assets/ + README.license
+│   ├── workflows/              # 13 workflow definitions (android-ci, codeql, greetings, issue-auto-label, kimi-review, mobsf, pmd, publish-wiki, release-helper, semgrep, stale, summary, unzip-folder-optimized)
 │   ├── ISSUE_TEMPLATE/         # bug_report.yml + feature_request.yml
 │   ├── PULL_REQUEST_TEMPLATE-en.md / PULL_REQUEST_TEMPLATE-zh.md
 │   ├── dependabot.yml          # Dependency-update schedule
@@ -244,14 +244,45 @@ Regalia/
 │   ├── v4/ … v10/              # Historical acceptance verifiers (append-only; v9 verify-apk superseded by v13)
 │   ├── v11/                    # Authoritative source gate since round-72: fixed baseline, recursive archive scan, full manifest, negative + integration tests
 │   ├── v13/                    # Round-77+ gate: atomic writes, NDK/engine identity, license pin, APK + source-zip direct verification
+│   │   ├── round113-eval-contract-test.js / round113-workflow-contract-test.js  # 45 evaluation + 12 workflow/documentation contracts
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 11 CI-mode scripts / 350 PASS assertions; optional Chromium adds 17 SP-ID checks
+│   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
+│   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
+│   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
+│   │   ├── round114-game-runtime-contract-test.js # Setup clocks, repetition and stale-selection runtime contracts
+│   │   ├── round114-heatmap-contract-test.js # Statistics heatmap Worker lifecycle contracts
+│   │   ├── round114-init-recovery-test.py # Java-host initialization/recovery and BACK generation contracts
+│   │   ├── round114-modal-contract-test.js # Dialog ownership, focus/theme and layered BACK contracts
+│   │   ├── round114-notification-contract-test.js # Engine notification coalescing and retryable delivery
+│   │   ├── round114-pgn-worker-lifecycle-test.js # PGN Worker cancel/timeout/error/re-import and cleanup
+│   │   ├── round114-recovery-v2-contract-test.js # Recovery schema v2, legacy fallback and clock rebase
+│   │   ├── round114-stats-tactics-contract-test.js # Statistics tactics and local export feedback contracts
+│   │   ├── round114-ui-feedback-contract-test.js # Bilingual picker/export/copy/engine feedback contracts
+│   │   ├── round115-run-all.py # Fail-closed aggregate: 5 host-Java scripts / 103 PASS assertions
+│   │   ├── round115-fileio-null-test.py # writeTextFile unusable-path contract (P2-22)
+│   │   ├── round115-failed-engine-reset-test.py # Failed-handshake runtime reset (P2-13)
+│   │   ├── round115-batch-lifecycle-test.py # Batch ownership, option epoch and teardown (P1-9/P2-11/P2-7)
+│   │   ├── round115-engine-teardown-test.py # MultiPV release, shutdown order, restart lock (P2-14/P2-10/P2-9)
+│   │   ├── round115-persistence-test.py # Flush-only ref, rename fsync, residue sweep (P1-14/P2-38/P2-39)
+│   │   ├── round116-run-all.py # Fail-closed aggregate: 3 scripts / 28 PASS assertions
+│   │   ├── round116-perf-contract-test.js # P2-27/28/33/34/36 performance contracts
+│   │   ├── round116-java-stream-test.py # P2-32 streaming eval-cache write and byte cap
+│   │   └── round116-verifier-manifest-test.py # live/manual/archived manifest gate
+│   ├── LIVE-MANIFEST.md         # live / manual / archived / intentionally-failing classification
 │   └── runs/                   # Timestamped run artifacts (append-only logs + RESULT.md)
-├── docs/                       # Round deliverables + third-party-review setup docs
+├── docs/                       # Round deliverables + reviewer setup + project wiki source
 │   ├── kimi-code-reviewer-setup.md        # Kimi Code Review operator guide (setup, secrets, opt-out, §1-§8)
 │   ├── kimi-code-reviewer-app-manifest.json # Android app manifest for the Kimi reviewer app
 │   ├── kimi-code-reviewer-app.env.example   # Env template for the Kimi reviewer app
-│   ├── round96-ROB-01-design-review.md
-│   ├── round96-W5-r67-bench.md
-│   └── round98-sonarcloud-triage.md
+│   ├── round96-ROB-01-design-review.md / round96-W5-r67-bench.md / round98-sonarcloud-triage.md
+│   ├── wiki/                     # 18 pages + README.license; published by publish-wiki.yml
+│   │   ├── Home.md / Installation.md / Building.md / Manual-Index.md / Releases.md
+│   │   ├── Architecture.md / Code-Map.md / Engine-Integration.md / Verification.md
+│   │   ├── Security-Posture.md / Known-Issues.md / Troubleshooting.md / License.md
+│   │   ├── Glossary.md / Contributing.md
+│   │   ├── _Sidebar.md / _Footer.md / _Page-Template.md
+│   │   └── README.license
+│   └── README.license
 ├── NOTICE                      # Third-party component notices (round-56 rewrite as a true notices document; the former English dev-log content is archived verbatim in worklog.md)
 ├── NOTICE-DroidFish            # Original DroidFish notice
 ├── NOTICE-gradle               # Gradle notice (Apache v2.0)
@@ -263,7 +294,7 @@ Regalia/
 ├── LICENSE&NOTICE.zip          # Combined license/notice archive (maintainer-updated; never auto-reverted)
 ├── PRIVACY.md                  # Privacy policy
 ├── BUILDING.md                 # Build instructions
-├── PATCH-NOTES.md              # Delivery/patch notes (newest round first)
+├── PATCH-NOTES.md              # Delivery/patch notes (append-only; latest entries at the end)
 ├── UBIQUITOUS_LANGUAGE.md      # Domain terminology glossary (English) — 80+ chess/engine/PGN/UI terms
 ├── Regalia-bug-hunting-methodology.md # Hidden-bug discovery & repair methodology
 ├── About_v18.x.x_.md           # Historical v18.x.x versioning note
