@@ -454,7 +454,13 @@ jobs:
             git fetch --no-tags https://github.com/YDW99/Regalia.git "$TRUSTED_SHA"
           fi
           git cat-file -e "$TRUSTED_SHA^{commit}"
-          if ! git archive "$TRUSTED_SHA" verifier/v11 verifier/v13 | tar -x -C /tmp/trusted-verifier; then
+          # v1.2.4 round-116 (CI fix): `git archive <sha> verifier/v11 verifier/v13`
+          #   keeps the `verifier/` prefix, so the extraction MUST drop it — every
+          #   consumer below expects /tmp/trusted-verifier/{v11,v13}. Without
+          #   --strip-components=1 the two `test -f` guards fail silently under
+          #   `set -e` and the whole verifier_gate job exits 1 before the battery
+          #   ever runs (observed on run 47741692985).
+          if ! git archive "$TRUSTED_SHA" verifier/v11 verifier/v13 | tar -x --strip-components=1 -C /tmp/trusted-verifier; then
             echo "::error::trusted object $TRUSTED_SHA has no complete verifier/v11 + verifier/v13 archive"
             exit 1
           fi
