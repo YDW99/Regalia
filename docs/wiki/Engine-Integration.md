@@ -31,7 +31,9 @@
 
 ⚠️ **不是所有命令都过 SF-Exec**：`engineStop()` / `ponderHit()` / `stopPonder()` 明确**绕过** `_engineExecutor`，在**调用线程**里直接向管道写 `stop` / `ponderhit`（低延迟优先；`stopPonder()` 同样是在调用线程发 stop）。因此「SF-Exec 保证 UCI 命令不交叉」这句话**不覆盖**这三类命令。
 
-✅ **stop-before-go 是显式补偿出来的**：直发的 `stop` 可能越过排队中的 `go`，让引擎在空闲时收到 stop、而排队的 go 照样开跑。修复是序号化：每个入队的 go 型任务在**入队时**打上 `_cmdSeq`；直发 stop 的方法把当前计数器快照进 `_lastStopSeq`（ponderhit 对应 `_lastPonderHitSeq`）。当某个已入队任务的序号 ≤ `_lastStopSeq` 时，它会在自己的 `go` **之前补发一条 `stop`**，恢复线上「stop 在 go 之前」的顺序（对空闲引擎补发 `stop` 是 UCI no-op，安全）。
+✅ **stop-before-go 是用「放弃任务」补偿出来的**：直发的 `stop` 可能越过排队中的 `go`，让引擎在空闲时收到 stop、而排队的 go 照样开跑。修复是序号化：每个入队的 go 型任务在**入队时**打上 `_cmdSeq`；直发 stop 的方法把当前计数器快照进 `_lastStopSeq`（ponderhit 对应 `_lastPonderHitSeq`）。当某个已入队任务的序号 ≤ `_lastStopSeq` 时，它**放弃整条命令**（`compensateRacedStop()` 返回 true，调用方直接 `return`，**不会**在 `go` 之前补发 `stop`）—— 对已经写入管道的命令补发 stop 无法撤销它，只会制造「stop→go 已相邻」的假象。在真正写 `go` 之前还有第二道检查 `stopArrivedDuringSetup()`，覆盖「入口检查之后、写入之前」这段最长约 6 秒的窗口（`stopAndWaitForBestmove` 1s + `ucinewgame`/`isready` 5s）。
+
+⚠️ **丢弃标记只允许由真正写出过 `go` 的搜索置位**：`engineStop()` 与 `stopPonder()` 都在 `_discardFlagLock` 内读取 `_goIssuedForCurrentState` 后才决定是否置 `_discardingPonderBestmove`。任务在「已置 `_isPondering` / 已置状态、但 `go` 尚未写出」的窗口里被停掉时，标记**不能**置位——否则没有任何 bestmove 会来消费它，下一次合法搜索的 bestmove 会被静默吞掉，AI 表现为停摆直到安全定时器触发。标记也**不会**被无条件清除：它可能仍属于更早一次搜索的在途 bestmove。
 
 ⚠️ **`setoption` → `isready` 不是原子对**：`sendSetOptionAndWait` 里的 `setoption` 与 `isready` 是**两次独立的 `sendUciCommand` 调用**，各自进一次 `synchronized` 方法、各自写一次管道——两者之间存在窗口，其它线程的命令可以插在中间。`_readyOkLock` 保护的是 **latch 本身**（谁在等 `readyok`）以及「多个 setoption 对之间不互相覆盖 latch」，**不保证**这两条命令在线上连续出现。不要把「`setoption` 后面跟一条 `isready`」当成不可分割的事务。
 

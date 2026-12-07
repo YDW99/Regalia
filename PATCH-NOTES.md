@@ -1269,3 +1269,21 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **CI 实跑发现并修复的 workflow 缺陷（round-116 追加）**：首次真实 Actions 运行（run 47741692985）暴露 `unzip-folder-optimized.yml` 的可信验证器提取有路径 bug——`git archive <sha> verifier/v11 verifier/v13` 保留 `verifier/` 前缀，而后续 `test -f /tmp/trusted-verifier/v11/source-gate.py` 不带前缀，于是在 `set -e` 下静默失败、整个 `verifier_gate` 作业在 6 秒内退出 1（门禁电池根本没跑）。修复为 `tar -x --strip-components=1`；本地已复现旧写法失败、验证新写法通过，workflow 契约 12/12 与 YAML 解析均通过。该缺陷来自 round-113 的 B-04 改动，此前从未在 Actions 实跑过。
 - **CI 实跑发现并修复的第二个 workflow 缺陷（round-116 追加）**：落地后的 Android CI（run 47743997550）`assembleDebug` **构建成功（1m 3s）**，随后三条静默 `test` 之一失败、作业无诊断退出 1。根因假设：workflow 断言 `$HOME/.android/debug.keystore`，而 AGP 通过 AndroidLocation 解析调试密钥位置，会遵循 `ANDROID_USER_HOME` / `ANDROID_SDK_HOME`。已改为在所有已知位置查找并在失败时打印环境与 `find` 结果，APK 数量与空文件断言同样补上诊断。
 - **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。
+
+## v1.2.4 round-117（2026-12-07）
+
+依据 PR #68 新一轮评审意见 217 项（CodeRabbit 81 + CodeQL 4 + PMD 7 发现 + SonarCloud 130）的逐条分诊实施；只修有真实后果的缺陷与高价值验证器假通过，误报与风格／历史债全部剔除（清单见《Regalia-round117-任务规划》）。
+
+- **R117-01 目录 fsync 的 null 目录**：`fsyncDirectoryBestEffort()` 入口加 null 守卫，catch 日志改用预先捕获的目录名。此前 `dir==null` 时 try 内的 NPE 会被 catch 捕获、随后被 catch 自己的 `dir.getName()` 重新抛出，打破「永不抛出」契约（SonarCloud `javabugs:S2259`，RELIABILITY:BLOCKER）。签名与三处调用点未变。
+- **R117-02 选项 epoch 原子化**：`_evalOptionEpoch` 由 `volatile long` 改为 `AtomicLong`；`resetEngineRuntimeState()` 中唯一位于 `_evalOptionLock` 之外的自增改为锁内独立块（SonarCloud `java:S3078`）。`round115-batch-lifecycle-test.py` 的文本断言同步改为属性断言（新增「生产中不得再出现 `_evalOptionEpoch++`」与「发布写入必须留在 epoch 比较的临界区内」），未放宽。
+- **R117-03 崩溃恢复 Chess960**：`_recoveryApplySnapshot()` 在派发 `requestEngineEval()` / `doAIMove()` 之前调用 `setChess960Mode(gameVariant==='chess960')`；此前冷启动恢复只设 `gameVariant`，引擎仍按标准模式解释 Shredder-FEN。
+- **R117-04 MultiPV 迟到索引**：`onMultiPVProgress()` 写入前拒绝 `index<1 || index>_cachedMultiPV`，与 `_updateMultiPVDisplay()` 的过滤口径统一；完整渲染 `_multiPVInfoBarHtml()` 不再出现降级前的幽灵行。
+- **R117-05 统计页 PGN 交接去重**：`MainActivity.onResume` 用「派发时刻时间戳 + 10 秒窗口」抑制重复派发（回调到达即清零，超时自动恢复重试，因此回调永不返回也不会永久阻塞）；`unavailable`／`error` 的重试语义保留。
+- **R117-19 `stopPonder()` 丢弃标记**（先定点核验确认可达，再修复）：与 `engineStop()` 一致，只在 `_goIssuedForCurrentState` 为真时置 `_discardingPonderBestmove`、发 `stop`、清 MultiPV 行；未提交 ponder 的窗口不再留下会吞掉下一次合法 bestmove 的标记。标记从不清除（可能属于更早的搜索），`_stopRequestedSeq` 故意不递增。
+- **文档失准 5 条**：`Engine-Integration.md` 的 stop 竞态段落改为「放弃任务 + 写入前二次检查」并补 `stopArrivedDuringSetup` 与丢弃标记规则；`Troubleshooting.md` 删除不可执行的「从通知栏停掉引擎前台服务」、设置文件格式改为 key=value；`README.license` 限定 wiki 发布触发范围；`Home.md` 注明平台证书固定仅 API 24+ 生效。
+- **验证器强度 8 项**：`round114-run-all.py` 只统计 `^PASS ` 行；7 个脚本加 `python -O` fail-closed 守卫；`ep-repetition-test.js` 断言存储的 `s2.hash`；`round116-perf-contract-test.js` 把未缓存路径计数暴露进 VM 并断言首次转换 > 0；`round116-verifier-manifest-test.py` 枚举实际脚本集合；`round114-ui-feedback-contract-test.js` 先断言 `indexOf` 非负；`round115-persistence-test.py` 匹配真实 `showFallbackUI` 声明并在缺失时失败；`round115-batch-lifecycle-test.py` 断言 epoch 比较与标志写入同处一个 `_evalOptionLock` 临界区。
+- **CodeQL 4 项**：`js/bad-html-filtering-regexp` 在 4 个验证器里加抑制注释（规则针对「用正则过滤 HTML 防 XSS」，此处是从本仓 `stats.html` 提取脚本到 Node `vm`，无 XSS 汇点）。
+- **未做**：恢复快照哈希重算（跨版本才可达 + 与恢复夹具耦合，记入 `docs/wiki/Known-Issues.md`）；PMD 命名／实现类型、SonarCloud 123 项风格与历史债、既有 CodeQL 41 项误报与 ROB-05 保持既有决定。
+- **bundle**：由 `build-chess.py` 重建，**1,745,788 B / 28,621 LF / `ca9a664a…`**（连续两次重建逐字节一致）；v11/v13 pin、7 份台账当前值指针与 wiki 事实标记（bundle 指纹／字节／行数、`java-lines` 18,390）同步推进。
+- **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮未新增顶层门禁（电池仍为 32 项），workflow 未改。
+- **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。

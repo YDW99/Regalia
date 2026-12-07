@@ -360,3 +360,40 @@ the established Copyright / AI-GEN / AGPL v3 header and are listed in
 The unzip workflow invokes the default runner as top-level guard 30. CI does not
 silently claim the optional browser check. Local Node/Chromium/host-Java results
 remain distinct from Android WebView, emulator, device and GitHub Actions runs.
+
+## v13 round-117 (2026-12-07)
+
+- No new top-level guard: the battery stays at 32 and
+  `.github/workflows/unzip-folder-optimized.yml` is unchanged. Every new
+  assertion lives in an already-live test.
+- `atomic-file-store-test.py` (12 checks): a null directory is a logged no-op and
+  never throws (the old catch block re-threw the NPE it had just caught).
+- `multipv-display-test.js` (10 checks): a late progress index above the current
+  MultiPV cap is rejected, an in-range index is stored, an index-less entry
+  survives.
+- `ep-repetition-test.js`: asserts the STORED `s2.hash` after `makeMvInPlace`,
+  `makeMv` and `unmakeMv`, not only recomputed hashes.
+- `round114-recovery-v2-contract-test.js`: a recovered Chess960 snapshot pushes
+  `UCI_Chess960=true` before any eval/search dispatch.
+- `round114-init-recovery-test.py`: executes the production
+  `statsImportHandoffInFlight()` helper against injected timestamps (idle,
+  just-dispatched, inside the window, expired, backwards clock).
+- `round114-ui-feedback-contract-test.js`: requires all three `indexOf` positions
+  to be non-negative before comparing their order.
+- `round115-batch-lifecycle-test.py` / `round115-failed-engine-reset-test.py`:
+  the option epoch is atomic and every access is inside `_evalOptionLock`; the
+  publish write must stay in the epoch-compare critical section. The fixture field
+  and the simulated stop follow the source under test, so the fixed baseline still
+  compiles and still shows the old behaviour.
+- `round115-persistence-test.py`: matches the real `void showFallbackUI(String
+  message)` declaration and fails when the method is missing.
+- `round116-perf-contract-test.js`: the uncached-preview counter is exposed into
+  the vm context and the first pass must convert at least once.
+- `round116-verifier-manifest-test.py`: enumerates the real `verifier/v11` and
+  `verifier/v13` script set and rejects anything the manifest does not classify.
+- `round114-run-all.py` counts `^PASS ` result lines only, so a script that ran
+  zero assertions can no longer be recorded as one passing check; seven scripts
+  fail closed under `python -O` instead of printing PASS with stripped asserts.
+- Four verifiers carry a `// codeql[js/bad-html-filtering-regexp]` suppression:
+  they extract the project's own inline script from `stats.html` into a Node vm
+  context, which is not an HTML filtering sink.

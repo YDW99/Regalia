@@ -4978,6 +4978,14 @@ function setMultiPVResult(v){_multiPVResult=v;}
 function onMultiPVProgress(pvInfo){
   try{
     const info=typeof pvInfo==='string'?JSON.parse(pvInfo):pvInfo;
+    // v1.2.4 round-117 (R117-04): a late callback from a search that started
+    //   with a LARGER MultiPV must not re-enter the store after a downgrade. The
+    //   lightweight hint path already filtered this (see _updateMultiPVDisplay),
+    //   but the store and the full render (ui.js _multiPVInfoBarHtml) did not, so
+    //   an index above the current cap could be displayed again. Entries without
+    //   an index stay unattributable and are kept, exactly as the display filter
+    //   does.
+    if(info.index!=null&&(info.index<1||info.index>_cachedMultiPV))return;
     // Update or add the PV line for this index
     const idx=info.index||0;
     let found=false;

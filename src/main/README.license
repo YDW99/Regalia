@@ -1,10 +1,13 @@
-> **当前 bundle 摘要（round-116，2026-12-07）**：`chess.html` SHA-256 `19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d`
-> / 1743856 B / 28594 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-117，2026-12-07）**：`chess.html` SHA-256 `ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`
+> / 1745788 B / 28621 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
 > 历史段**不重排**；新增条目一律**追加到文件末尾**。
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
+> 当前 Java 文件集：`java/*.java (20 files, Mixed AGPL v3 and GPL v3; see per-file ledger)`
+> —— 由两套 source-gate 与 `source-checks.py` 动态复算；下方 round-77 的 16 与
+> round-71 的 15 是**历史记录**，不是当前声明（round-117 PR#68 Minor 更正）。
 
 v1.2.4 round-97 (2026-12-03): compliance correction + source-gate range
   registration + rebuilt bundle. NO license classification changes.
@@ -70,7 +73,7 @@ v1.2.3 round-77 (2026.11.23): durable cache writes and failure propagation.
     localStorage alone remains best-effort and does not count as that result.
   - Root build-chess.py uses per-process unique same-directory temporary files,
     fsync and os.replace, removing the shared chess.html.tmp race.
-  - java/*.java (20 files, Mixed AGPL v3 and GPL v3; see per-file ledger).
+  - java/*.java (16 files, Mixed AGPL v3 and GPL v3; see per-file ledger).
   - No engine lifecycle, UI, Binder transport, permission or dependency changes.
 
 v1.2.3 round-71 (2026.11.22): PR#59 follow-up — PMD naming, scanner boundaries and CI repair.

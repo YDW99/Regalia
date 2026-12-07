@@ -787,6 +787,13 @@ public class StatsActivity extends Activity {
                         _webViewTeardownDone = true;
                     }
                     if (view != null) {
+                        // v1.2.4 round-117 (PR#68 Minor): Android requires the
+                        //   instance to leave the view hierarchy BEFORE destroy();
+                        //   onDestroy() skips its own removal because the field was
+                        //   already nulled above.
+                        if (view.getParent() instanceof android.view.ViewGroup) {
+                            ((android.view.ViewGroup) view.getParent()).removeView(view);
+                        }
                         view.destroy();
                     }
                 } catch (Throwable ignored) {}

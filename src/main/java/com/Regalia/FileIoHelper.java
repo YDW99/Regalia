@@ -765,14 +765,15 @@ public class FileIoHelper {
     //   （PGN_MAX_CHARS = 10,000,000）的输入再分配一个 10 MB 字符串；两次替换
     //   意味着一次导入最多产生 4 份 10 MB 级 String，在 2 GB 内存的低端机上是
     //   明确的 OOM 风险区。下面改为单遍扫描：无控制字符时直接返回原串（零拷贝）。
-    //   语义与原正则逐字符等价：丢弃 0x00-0x08 / 0x0B / 0x0C / 0x0F-0x1F，
-    //   保留 \t (0x09) / \n (0x0A) / \r (0x0D)。
+    //   round-117（PR#68 Minor）：`c > 0x0E` 漏掉了 0x0E（SO），与「只保留
+    //   \t / \n / \r」的声明目标不符；现改为 `c >= 0x0E`，丢弃
+    //   0x00-0x08 / 0x0B / 0x0C / 0x0E-0x1F，保留 \t (0x09) / \n (0x0A) / \r (0x0D)。
     public static String stripPgnControlChars(String content) {
         if (content == null || content.isEmpty()) return content;
         StringBuilder out = null;
         for (int i = 0; i < content.length(); i++) {
             char c = content.charAt(i);
-            boolean drop = (c < 0x09) || (c == 0x0B) || (c == 0x0C) || (c > 0x0E && c < 0x20);
+            boolean drop = (c < 0x09) || (c == 0x0B) || (c == 0x0C) || (c >= 0x0E && c < 0x20);
             if (drop) {
                 if (out == null) {
                     out = new StringBuilder(content.length());

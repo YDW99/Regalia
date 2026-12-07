@@ -49,15 +49,26 @@
             <certificates src="system"/>
         </trust-anchors>
     </base-config>
-    <!-- round-113 (B-05): debug builds additionally trust user-added CAs, but
-         this only expands the trust anchors. Because debug-overrides does NOT
-         set overridePins="true", the tablebase pin-set below still applies:
-         an arbitrary user CA / proxy certificate cannot bypass those pins.
-         For local TLS inspection use a separate test configuration whose chain
-         matches a controlled test pin; never weaken the release pin-set.
-         Release builds remain system CAs + pin-set only. -->
+    <!-- round-113 (B-05): debug builds additionally trust user-added CAs. In
+         RELEASE builds this section is ignored entirely, so the tablebase
+         pin-set below still applies and an arbitrary user CA / proxy
+         certificate cannot bypass those pins. In DEBUG builds the platform
+         default overridePins="true" applies to these anchors, so a user CA /
+         proxy certificate CAN bypass the pin-set — see the round-117 note
+         inside <debug-overrides>. For local TLS inspection use a separate test
+         configuration whose chain matches a controlled test pin; never weaken
+         the release pin-set. Release builds remain system CAs + pin-set only. -->
     <debug-overrides>
         <trust-anchors>
+            <!-- v1.2.4 round-117 (PR#68 Minor) FACT CORRECTION, comment only:
+                 overridePins defaults to TRUE for debug-overrides trust anchors,
+                 so in DEBUG builds a user CA / proxy certificate DOES bypass the
+                 tablebase pin-set below. The note above is accurate for RELEASE
+                 builds only (release ignores debug-overrides entirely). The
+                 platform default is deliberately kept so local TLS inspection
+                 keeps working; use a separate test configuration whose chain
+                 matches a controlled test pin when a pinned debug session is
+                 required. The effective XML is unchanged. -->
             <certificates src="system"/>
             <certificates src="user"/>
         </trust-anchors>

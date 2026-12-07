@@ -317,8 +317,15 @@ public class StockfishNative {
     /** v1.2.4 round-115 (P2-11): bumped by every path that invalidates a batch
      *  begin's option application (engineStop, teardown, runtime reset). The
      *  begin task re-checks it under _evalOptionLock before publishing
-     *  _evalOptionsApplied. */
-    private volatile long _evalOptionEpoch = 0;
+     *  _evalOptionsApplied.
+     *
+     *  v1.2.4 round-117 (R117-02): AtomicLong instead of a volatile long. Every
+     *  access already runs inside _evalOptionLock, but the reset path bumped it
+     *  OUTSIDE that lock, so a reset racing a batch begin could lose the bump
+     *  that invalidates the stale batch; the atomic type closes that window
+     *  entirely (SonarCloud java:S3078). */
+    private final java.util.concurrent.atomic.AtomicLong _evalOptionEpoch =
+            new java.util.concurrent.atomic.AtomicLong(0L);
     /**
      * v1.2.4 round-108 (R-01): whether the batch's eval-mode options have actually
      * been pushed to the live engine yet.
@@ -1902,7 +1909,7 @@ public class StockfishNative {
                             _evalDeepBatchActive = false;
                             _evalOptionsApplied = false;
                             _evalDeepBatchActiveSeq = -1;
-                            _evalOptionEpoch++;
+                            _evalOptionEpoch.incrementAndGet();
                         }
                     }
                     return;
@@ -1928,7 +1935,7 @@ public class StockfishNative {
                     _evalDeepBatchActive = true;
                     _evalDeepBatchActiveSeq = beginSeq;   // round-95 (C11)
                     _evalOptionsApplied = false;
-                    epochAtBegin = _evalOptionEpoch;   // round-115 (P2-11)
+                    epochAtBegin = _evalOptionEpoch.get();   // round-115 (P2-11) / round-117 (R117-02)
                 }
                 // ---- everything below runs OUTSIDE _evalOptionLock (round-108 R-01) ----
                 // Stop any in-flight gameplay search before changing options.
@@ -1962,7 +1969,7 @@ public class StockfishNative {
                 //   applies the options itself) instead of blessing gameplay options
                 //   for the rest of the batch.
                 synchronized (_evalOptionLock) {
-                    if (epochAtBegin == _evalOptionEpoch
+                    if (epochAtBegin == _evalOptionEpoch.get()
                             && _evalDeepBatchActive
                             && _evalDeepBatchActiveSeq == beginSeq) {
                         _evalOptionsApplied = true;
@@ -1987,7 +1994,7 @@ public class StockfishNative {
                         _evalDeepBatchActive = false;
                         _evalOptionsApplied = false;
                         _evalDeepBatchActiveSeq = -1;
-                        _evalOptionEpoch++;
+                        _evalOptionEpoch.incrementAndGet();
                     }
                 }
             }
@@ -2103,7 +2110,7 @@ public class StockfishNative {
                         _evalDeepBatchActive = false;
                         _evalOptionsApplied = false;
                         _evalDeepBatchActiveSeq = -1;
-                        _evalOptionEpoch++;
+                        _evalOptionEpoch.incrementAndGet();
                     }
                 }
                 if (owned) {
@@ -2168,7 +2175,7 @@ public class StockfishNative {
             _evalDeepBatchActive = false;
             _evalOptionsApplied = false;
             _evalDeepBatchActiveSeq = -1;
-            _evalOptionEpoch++;
+            _evalOptionEpoch.incrementAndGet();
         }
     }
 
@@ -2900,7 +2907,14 @@ public class StockfishNative {
         //   epoch are per-runtime state too — a fresh engine incarnation must not
         //   inherit them.
         _evalDeepBatchRequestedSeq = -1;
-        _evalOptionEpoch++;
+        // v1.2.4 round-117 (R117-02): every other epoch access runs inside
+        //   _evalOptionLock; this reset path used to bump it outside, so a reset
+        //   racing a batch begin could lose the bump that invalidates the stale
+        //   batch. Kept as a standalone block so no lock is held across the
+        //   _discardFlagLock / _stopLatchLock sections below.
+        synchronized (_evalOptionLock) {
+            _evalOptionEpoch.incrementAndGet();
+        }
         synchronized (_discardFlagLock) {
             _discardingPonderBestmove = false;
         }
@@ -5381,21 +5395,42 @@ public class StockfishNative {
         if (!_isPondering) return;
         Log.i(TAG, "Stopping ponder — opponent played unexpected move");
         _isPondering = false;
-        // v1.2.4 round-115 (P2-14): drop the MultiPV rows the stopped ponder
-        //   accumulated. handleBestMove() clears them only on the consumed
-        //   path, so a ponder that is stopped (its bestmove discarded) used to
-        //   leave rows behind — a later search with a smaller MultiPV then
-        //   published stale lines through buildMultiPVJson().
-        _multiPVData.clear();
-        // v1.2.1 round-10 (review-D P2): set under _discardFlagLock — see
+        // v1.2.4 round-117 (R117-19): mirror engineStop()'s round-95 C9 /
+        //   round-103 T-10 decision. startPonder() sets _isPondering BEFORE its
+        //   late stopArrivedDuringSetup() re-check and BEFORE "go ponder" is
+        //   written, so a stopPonder() landing in that window used to arm
+        //   _discardingPonderBestmove although the task then abandons itself: no
+        //   bestmove ever consumes the flag, and the NEXT legitimate search's
+        //   bestmove was silently discarded — the AI stalled until its safety
+        //   timer. Only a ponder whose "go ponder" was actually written may arm
+        //   it. The flag is never CLEARED here: it may still belong to an older
+        //   search whose late bestmove is in flight. _stopRequestedSeq is
+        //   deliberately NOT bumped — that counter makes sendUciCommand() arm the
+        //   flag for a LATER go, while this path abandons queued go tasks instead
+        //   (see _lastStopSeq / compensateRacedStop).
+        //   v1.2.1 round-10 (review-D P2): decided under _discardFlagLock — see
         //   stopAndWaitForBestmove for the rationale.
+        boolean _armDiscard;
         synchronized (_discardFlagLock) {
-            _discardingPonderBestmove = true; // Discard the ponder's bestmove when it arrives
+            _armDiscard = _goIssuedForCurrentState;
+            if (_armDiscard) {
+                _discardingPonderBestmove = true; // Discard the ponder's bestmove when it arrives
+            }
         }
         synchronized (stateLock) {
             currentState = STATE_NONE;
         }
-        sendUciCommand("stop");
+        if (_armDiscard) {
+            // v1.2.4 round-115 (P2-14): drop the MultiPV rows the stopped ponder
+            //   accumulated. handleBestMove() clears them only on the consumed
+            //   path, so a ponder that is stopped (its bestmove discarded) used to
+            //   leave rows behind — a later search with a smaller MultiPV then
+            //   published stale lines through buildMultiPVJson(). An uncommitted
+            //   ponder has no rows of its own, so whatever is still there may
+            //   belong to an in-flight earlier search and must stay.
+            _multiPVData.clear();
+            sendUciCommand("stop");
+        }
     }
 
     /**
@@ -5426,7 +5461,7 @@ public class StockfishNative {
         //   publishes _evalOptionsApplied, so a stop landing inside its apply
         //   window can no longer leave the flag true over gameplay options.
         synchronized (_evalOptionLock) {
-            _evalOptionEpoch++;
+            _evalOptionEpoch.incrementAndGet();
         }
         // v1.0.4 Rev36 FIX: Only set _discardingPonderBestmove when the engine
         // is actually in an active state (GO/HINT/EVAL/PONDER). If the engine

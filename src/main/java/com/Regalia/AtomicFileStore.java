@@ -149,8 +149,22 @@ final class AtomicFileStore {
      * refuses directory fsync only costs the rename's crash-durability, not
      * the operation's result. The diagnostic deliberately prints only the
      * directory NAME, never its path (log-hygiene contract).
+     *
+     * v1.2.4 round-117 (R117-01): a null directory is a logged no-op. The call
+     * sites pass getParentFile() / getCacheDir(), both documented as nullable.
      */
     static void fsyncDirectoryBestEffort(File dir) {
+        // v1.2.4 round-117 (R117-01): without this guard the NPE from
+        //   Os.open(dir.getAbsolutePath()) was caught here and then RE-THROWN by
+        //   the catch block's own dir.getName(), which broke this method's
+        //   "never throws" contract and could abort a caller whose rename had
+        //   already succeeded (SonarCloud javabugs:S2259).
+        if (dir == null) {
+            Log.w(TAG, "Directory fsync skipped: no parent directory"); // mobsf-ignore: android_logging
+            return;
+        }
+        // Captured BEFORE the try so the catch block cannot dereference a null.
+        final String dirName = dir.getName();
         java.io.FileDescriptor fd = null;
         boolean opened = false;
         try {
@@ -164,7 +178,7 @@ final class AtomicFileStore {
             Os.fsync(fd);
         } catch (Throwable t) {
             // Best-effort durability: log and continue (see javadoc).
-            Log.w(TAG, "Directory fsync best-effort failed for: " + dir.getName(), t); // mobsf-ignore: android_logging
+            Log.w(TAG, "Directory fsync best-effort failed for: " + dirName, t); // mobsf-ignore: android_logging
         } finally {
             if (opened && fd != null) {
                 try {

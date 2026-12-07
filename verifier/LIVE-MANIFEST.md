@@ -32,7 +32,7 @@ _(none)_
 | `verifier/v11/negative-tests.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v11/rename-only-proof.py` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v11/round72-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
-| `verifier/v11/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v11/run-and-log.sh` | live | executed by the live verifier/v13/negative-tests.py (transitive dependency, round-117) |
 | `verifier/v11/secret_scan.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v11/source-gate.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v11/source_archive.py` | live | invoked by a workflow, a live runner, or imported by one |
@@ -42,7 +42,7 @@ _(none)_
 | `verifier/v13/archive_scan.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/atomic-file-store-test.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/build-concurrency.py` | live | invoked by a workflow, a live runner, or imported by one |
-| `verifier/v13/bundle-harness.js` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v13/bundle-harness.js` | live | imported by the live verifier/v13/pgn-clock-nag-test.js (transitive dependency, round-117) |
 | `verifier/v13/deep-clone-warning-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/draw-claim-scope-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/ep-repetition-test.js` | live | invoked by a workflow, a live runner, or imported by one |

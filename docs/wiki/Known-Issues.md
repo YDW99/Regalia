@@ -57,7 +57,7 @@ PY
 
 根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-<!-- fact:bundle-sha256 -->19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d<!-- /fact -->
+<!-- fact:bundle-sha256 -->ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html
@@ -79,6 +79,16 @@ python3 verifier/v13/wiki-ledger.py
 
 本地生成的 APK 同样不等于已发布。远端写操作前必须展示变更并取得明确授权；不得根据历史授权自动 push、merge、发布或修改 PR。
 
+## 八、恢复快照的哈希重算尚未实施（round-117 记录）
+
+**位置**：`src/main/assets/chess.src/ui.js` 的 `_recoveryDecodeState()`
+
+恢复时用快照里保存的 `restored.hash` 直接播种 `posCount`，没有先按当前规则重算（`syncHash()`）。只有**跨版本恢复**（快照由哈希规则变更前的版本写入）才会出现保存值与同一棋盘全量哈希不一致；同一版本内写入的快照不受影响。
+
+**为什么 round-117 不做**：修复需要先确定契约（历史 `posCount` 键如何处理），并且与 `verifier/v13/round114-recovery-v2-contract-test.js` 的现有夹具（`hash=7000` + `posCount{7000:4}`）耦合；改动恢复路径的风险高于当前可达性。修复方向：恢复时先 `syncHash(restored)`，再用重算后的键重建 `posCount`（`tablebase.js:2814` 已有同形先例）。
+
+**来源**：PR #68 CodeRabbit 评审（round-117 分诊，条目 A-5）。
+
 ## 防回归说明：本轮已闭合的旧文档结论
 
 以下旧结论已不再成立，保留此清单是为了防止从旧报告复制回来：
@@ -87,7 +97,7 @@ python3 verifier/v13/wiki-ledger.py
 - “Lint 不阻断构建”——已改为阻断；本轮 API 23–25 与 WebView lint 错误已修复或作最窄局部豁免。
 - “没有任何 workflow 构建 APK”——已有 debug-package；仍没有由该 job 交付的签名 release APK。
 - “publish-wiki 无 paths 过滤”——实际仅由 `docs/wiki/**` 和该 workflow 自身触发，另有手动入口。
-- “wiki 门禁不在 verifier 电池中”——三个 wiki 门禁已接入电池；电池当前为 30 个顶层检查项，见 [验证与门禁](Verification)。
+- “wiki 门禁不在 verifier 电池中”——三个 wiki 门禁已接入电池；电池当前为 32 个顶层检查项，见 [验证与门禁](Verification)。
 - “手动 issue 编号可直接 parseInt”——现在要求非空十进制正整数且为安全整数，并在任何 `issues.get` 前失败。
 - “AI 摘要直接经 shell 发布”——现在由 API 发布，使用 1200 字上限的单段纯文本净化；空输出不评论，链接、提及、HTML 与 Markdown 被中和。
 - “fork 评论 403 会丢失通知”——403 回退到 job summary，非 403 错误仍然失败。

@@ -72,7 +72,12 @@ public class JsBridgeGateway {
     private static final Set<String> UCI_COMMAND_WHITELIST = new HashSet<>();
     static {
         UCI_COMMAND_WHITELIST.add("uci");
-        UCI_COMMAND_WHITELIST.add("isready");
+        // v1.2.4 round-117 (PR#68 Minor): "isready" is deliberately NOT
+        //   whitelisted for the JS bridge. sendToEngine() writes it without
+        //   registering a FIFO request, so its readyok would be consumed by
+        //   onEngineReadyOk() and prematurely confirm whatever barrier sits at the
+        //   head of the queue. Internal barriers call sendUciCommand("isready")
+        //   directly and are unaffected.
         // v1.2.4 round-91 (P1-5): setoption / position / go have NO JS
         //   caller (the only sendToEngine() call in the whole JS tree is
         //   'stop'), and Java-internal engine commands reach

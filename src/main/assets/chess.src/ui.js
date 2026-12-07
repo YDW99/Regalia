@@ -515,6 +515,14 @@ function _recoveryApplySnapshot(snap){
       gameSPID=snap.gameSPID!=null?snap.gameSPID:(restored.spid!=null?restored.spid:null);
       reviewBaseState=_deriveReviewBaseState();
     }finally{R.applying=false;}
+    // v1.2.4 round-117 (R117-03): a recovered Chess960 game must push
+    //   UCI_Chess960 to the engine BEFORE any eval/search is dispatched. The only
+    //   other call sites are the new-game and setup-commit paths, so a cold-start
+    //   recovery used to leave the engine in standard mode while generateFEN()
+    //   produced a Shredder-FEN — the two sides then disagreed about castling
+    //   rights and moves. setChess960Mode() records the value even when the engine
+    //   is not ready yet (Java re-applies it after the handshake).
+    try{if(typeof setChess960Mode==='function')setChess960Mode(gameVariant==='chess960');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
     try{if(typeof requestEngineEval==='function')requestEngineEval();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     // If the engine is already up and it is the AI's turn, let the AI move.
@@ -2044,6 +2052,17 @@ function _applyGameOver(cachedSt){
   //   end on its own — raise the claim prompt instead. The clock is frozen and
   //   the AI is held while the player decides (see _declineDrawClaim /
   //   _acceptDrawClaim and the back-press handler in ui-interactions.js).
+  // v1.2.4 round-117 (PR#68 Major): FIDE 9.2 / 9.3 — only the side TO MOVE may
+  //   claim. The prompt used to be raised regardless of whose turn it was, so the
+  //   player could accept and end the game by "agreement" while the engine was
+  //   to move. When it is the engine's turn no claim is offered and the game
+  //   continues; the automatic endings (fivefold / 75-move) are untouched.
+  if((st==='claim_50move'||st==='claim_repetition')
+     &&typeof gameState!=='undefined'&&gameState
+     &&typeof playerColor!=='undefined'
+     &&gameState.currentTurn!==playerColor){
+    return;   // engine to move: no claim prompt, the game continues
+  }
   if(st==='claim_50move'||st==='claim_repetition'){
     if(!showDrawClaimPrompt){
       showDrawClaimPrompt=true;

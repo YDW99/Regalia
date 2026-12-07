@@ -113,9 +113,9 @@
 | 22 | round113-eval-contract-test | 45 项 White-POV / mate / 黑先映射回归，并强制 committed HTML、完整内存 assembly、真实 build 输出三方逐字节一致 |
 | 23 | round113-workflow-contract-test | 实际 workflow 脚本 fixture、公开输出净化、fork 回退与全部 job timeout |
 | 24-26 | round112-run-all · round112-o03-batch-test · round112-o03-ab-diff-test | host-Java 套件、引擎选项批处理及独立固定基线 A/B |
-| 27 | round114-run-all | 11 个 Node/host-Java 子脚本、350 条断言；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地显式加入 |
-| 28 | round115-run-all | 5 个 host-Java 子脚本、103 条断言（P1-9 / P1-14 / P2-7 / P2-9 / P2-10 / P2-11 / P2-13 / P2-14 / P2-22 / P2-38 / P2-39 契约 + 固定基线 A/B 对照；V-06 负例在 round112-engine-error-test 内）；同样 fail closed |
-| 29 | round116-run-all | 3 个子脚本、28 条断言（P2-27/28/32/33/34/36 性能契约 + 验证器 live/manual/archived 清单）；同样 fail closed |
+| 27 | round114-run-all | 11 个 Node/host-Java 子脚本、355 条断言；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地显式加入 |
+| 28 | round115-run-all | 5 个 host-Java 子脚本、106 条断言（P1-9 / P1-14 / P2-7 / P2-9 / P2-10 / P2-11 / P2-13 / P2-14 / P2-22 / P2-38 / P2-39 契约 + round-117 的原子 epoch／发布临界区／未提交 ponder 三项 + 固定基线 A/B 对照；V-06 负例在 round112-engine-error-test 内）；同样 fail closed |
+| 29 | round116-run-all | 3 个子脚本、30 条断言（P2-27/28/32/33/34/36 性能契约 + 验证器 live/manual/archived 清单 + round-117 的未缓存预览可观测性）；同样 fail closed |
 | 30-32 | wiki-facts · wiki-links · wiki-ledger | 当前事实、链接与许可台账 |
 
 两个门禁的比较基线是**固定**的 `f78317919818a02c1fa169a99b85cad6ebf8a1fe`（v11 传 commit SHA、v13 传 `git archive` 干净目录，172 文件树 digest `be6778e4…`）—— **不是当前 HEAD**。该基线不是任何 ref 的祖先，需 `git fetch origin <sha>` 按 SHA 取。

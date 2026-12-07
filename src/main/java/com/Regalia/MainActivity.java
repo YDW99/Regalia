@@ -1188,9 +1188,19 @@ public class MainActivity extends Activity {
         //   nulled the static field first, so a WebView that was not ready
         //   (fallback mode / chess.html still loading) destroyed the entire
         //   stats-page import with no log and no user feedback.
-        if (StatsActivity.importedPGNOnStats != null) {
+        final long handoffNow = android.os.SystemClock.elapsedRealtime();
+        if (StatsActivity.importedPGNOnStats != null
+                && statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)) {
+            // v1.2.4 round-117 (R117-05): the previous dispatch has not been
+            //   answered yet, so dispatching the same payload again would create
+            //   a second JS import action. Skipped, not dropped: the callback
+            //   still clears the payload on ok/deferred, and the timeout
+            //   re-enables a retry if it never answers.
+            Log.i(TAG, "Stats import-back handoff still in flight — skipping duplicate dispatch"); // mobsf-ignore: android_logging
+        } else if (StatsActivity.importedPGNOnStats != null) {
             final String importedPGN = StatsActivity.importedPGNOnStats;
             if (webView != null && importedPGN.length() > 0) {
+                _statsImportHandoffDispatchedAt = handoffNow;
                 String jsonPGN;
                 try {
                     jsonPGN = new org.json.JSONObject().put("pgn", importedPGN).toString();
@@ -1236,6 +1246,9 @@ public class MainActivity extends Activity {
                                 // keep the static field for a later onResume.
                                 Log.w(TAG, "Stats import-back: not consumed (" + v + ") — retaining PGN"); // mobsf-ignore: android_logging
                             }
+                            // v1.2.4 round-117 (R117-05): the handoff is answered
+                            //   either way, so a later onResume may dispatch again.
+                            _statsImportHandoffDispatchedAt = 0L;
                         }
                     });
             }
@@ -1245,6 +1258,27 @@ public class MainActivity extends Activity {
 
     // v1.0.2 FEATURE: Static flag for cross-activity communication with StatsActivity
     public static volatile boolean pendingStatsReviewRequest = false;
+
+    // v1.2.4 round-117 (R117-05): the stats-page PGN handoff is one-shot, but the
+    //   static payload is only cleared inside the evaluateJavascript callback. A
+    //   second onResume before that callback arrives used to dispatch the SAME
+    //   PGN again, and the JS side has no re-entry guard, so the user could get a
+    //   second save prompt or a duplicate import. This records WHEN a handoff was
+    //   dispatched so a still-pending one suppresses the duplicate. It is a
+    //   TIMESTAMP, not a latch: a callback that never arrives can never block
+    //   later handoffs permanently.
+    private static final long STATS_IMPORT_HANDOFF_TIMEOUT_MS = 10000L;
+    private static volatile long _statsImportHandoffDispatchedAt = 0L;
+
+    /** v1.2.4 round-117 (R117-05): true while a stats-page PGN handoff dispatched
+     *  at {@code dispatchedAtElapsedMs} may still be waiting for its callback.
+     *  Static and side-effect free so the host-Java contract test can exercise it
+     *  with injected timestamps. */
+    static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs) {
+        return dispatchedAtElapsedMs != 0L
+                && nowElapsedMs >= dispatchedAtElapsedMs
+                && nowElapsedMs - dispatchedAtElapsedMs < STATS_IMPORT_HANDOFF_TIMEOUT_MS;
+    }
 
     // v1.2.3 round-44 (B1/B7): dedup flag — at most one flush per
     //   backgrounding episode (pause->stop->destroy chains would otherwise
