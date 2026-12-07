@@ -90,24 +90,36 @@ jobs:
       - name: Assemble debug APK from a clean debug-key state
         run: |
           set -euo pipefail
-          rm -f "$HOME/.android/debug.keystore"
+          # v1.2.4 round-116 (CI fix, runs 47743997550 / 47747459902): the build
+          #   SUCCEEDED and the old `test -s "$HOME/.android/debug.keystore"`
+          #   guard failed silently. AGP resolves the Android user home through
+          #   AndroidLocationsProvider: with ANDROID_USER_HOME / ANDROID_SDK_HOME
+          #   unset it used the XDG location on this runner — the diagnostic run
+          #   printed /home/runner/.config/.android/debug.keystore. Delete EVERY
+          #   known location first (so the "clean debug-key state" claim is real)
+          #   and assert on whichever location AGP recreates.
+          for stale in "$HOME/.config/.android/debug.keystore" \
+                       "$HOME/.android/debug.keystore" \
+                       "${ANDROID_USER_HOME:-}/debug.keystore" \
+                       "${ANDROID_SDK_HOME:-}/.android/debug.keystore"; do
+            rm -f "$stale"
+          done
           ./gradlew assembleDebug --no-daemon --stacktrace
-          # v1.2.4 round-116 (CI fix, run 47743997550): the build SUCCEEDED and
-          #   one of the silent `test` guards below failed, so the job exited 1
-          #   with no diagnosis. AGP resolves the debug keystore through
-          #   AndroidLocation, which honours ANDROID_USER_HOME / ANDROID_SDK_HOME
-          #   — the old `test -s "$HOME/.android/debug.keystore"` assumed a
-          #   location the runner does not necessarily use. Search every known
-          #   location and print what was found instead of failing silently.
           DEBUG_KEYSTORE=""
-          for candidate in "${ANDROID_USER_HOME:-}/debug.keystore" \
-                           "${ANDROID_SDK_HOME:-}/.android/debug.keystore" \
-                           "$HOME/.android/debug.keystore"; do
+          for candidate in "$HOME/.config/.android/debug.keystore" \
+                           "$HOME/.android/debug.keystore" \
+                           "${ANDROID_USER_HOME:-}/debug.keystore" \
+                           "${ANDROID_SDK_HOME:-}/.android/debug.keystore"; do
             if [ -s "$candidate" ]; then DEBUG_KEYSTORE="$candidate"; break; fi
           done
           if [ -z "$DEBUG_KEYSTORE" ]; then
+            # Last resort: the key exists somewhere under HOME on a layout we do
+            #   not know yet — find it before declaring the build broken.
+            DEBUG_KEYSTORE="$(find "$HOME" -maxdepth 5 -name debug.keystore -size +0 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$DEBUG_KEYSTORE" ]; then
             echo "::error::AGP did not recreate a debug keystore in any known location"
-            echo "ANDROID_USER_HOME=${ANDROID_USER_HOME:-<unset>} ANDROID_SDK_HOME=${ANDROID_SDK_HOME:-<unset>} HOME=$HOME"
+            echo "ANDROID_USER_HOME=${ANDROID_USER_HOME:-<unset>} ANDROID_SDK_HOME=${ANDROID_SDK_HOME:-<unset>} XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-<unset>} HOME=$HOME"
             find / -maxdepth 6 -name debug.keystore 2>/dev/null | head -5
             exit 1
           fi
