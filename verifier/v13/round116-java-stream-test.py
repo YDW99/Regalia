@@ -37,6 +37,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# v1.2.4 round-117 (R117-12): this verifier asserts with bare `assert`, which
+#   python -O strips while the script would still print PASS. Fail closed.
+if not __debug__:
+    print("FAIL this verifier must not run under python -O (assertions would be stripped)")
+    raise SystemExit(1)
 ATOMIC = "src/main/java/com/Regalia/AtomicFileStore.java"
 NATIVE = "src/main/java/com/Regalia/StockfishNative.java"
 

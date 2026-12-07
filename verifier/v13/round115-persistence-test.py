@@ -40,6 +40,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# v1.2.4 round-117 (R117-12): this verifier asserts with bare `assert`, which
+#   python -O strips while the script would still print PASS. Fail closed.
+if not __debug__:
+    print("FAIL this verifier must not run under python -O (assertions would be stripped)")
+    raise SystemExit(1)
 MAIN = "src/main/java/com/Regalia/MainActivity.java"
 ATOMIC = "src/main/java/com/Regalia/AtomicFileStore.java"
 PGN = "src/main/java/com/Regalia/PgnCacheManager.java"
@@ -251,7 +257,14 @@ def main() -> int:
     assert "StockfishNative.flushInstance()" in flush, \
         "the flush no longer falls back to the remembered engine instance"
     assert "stockfishEngine = null;" in main_source
-    assert "stockfishEngine.persistentFlush();" in method(main_source, "private void showFallbackUI(String message)")         if "private void showFallbackUI(String message)" in main_source else True
+    # v1.2.4 round-117 (R117-17): the old conditional returned True when the
+    #   method was absent or declared differently, so a missing flush call passed
+    #   silently. The production declaration is `void showFallbackUI(String
+    #   message)`; match it and fail when the method disappears.
+    assert "void showFallbackUI(String message)" in main_source, \
+        "showFallbackUI disappeared from MainActivity"
+    assert "stockfishEngine.persistentFlush();" in method(main_source, "void showFallbackUI(String message)"), \
+        "showFallbackUI no longer flushes the remembered engine instance"
     print("PASS the lifecycle flush falls back to the flush-only engine reference")
 
     rename = method(pgn_source, "public String renameWithStatus(String oldName, String newName)")

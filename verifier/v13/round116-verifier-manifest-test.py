@@ -63,6 +63,22 @@ def main() -> int:
     check(len(entries) > 50, "the manifest classifies the verifier tree",
           "entries=%d" % len(entries))
 
+    # v1.2.4 round-117 (R117-15): counting manifest rows does not prove the
+    #   manifest COVERS the tree. Enumerate the applicable verifier scripts and
+    #   reject any that is not classified — a new negative fixture that no workflow
+    #   calls used to leave every check green. Non-script files (.md, .license,
+    #   .sarif, .json) are excluded by the glob itself.
+    scripts: set[str] = set()
+    for pattern in ("verifier/v13/*.py", "verifier/v13/*.js",
+                    "verifier/v11/*.py", "verifier/v11/*.js"):
+        for path in ROOT.glob(pattern):
+            scripts.add(path.relative_to(ROOT).as_posix())
+    unclassified = sorted(rel for rel in scripts if rel not in entries)
+    check(not unclassified,
+          "every applicable verifier script is classified in the manifest",
+          "unclassified=" + ",".join(unclassified) if unclassified
+          else "scripts=%d" % len(scripts))
+
     referenced: set[str] = set()
     for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
         body = workflow.read_text(encoding="utf-8")

@@ -204,6 +204,14 @@ function extract(source, signature) {
     gameState: state,
     _pvCache: pvCache,
     _PV_CACHE_MAX: 200,
+    // v1.2.4 round-117 (R117-14): the uncached stub below runs INSIDE the vm
+    //   context, where the outer `conversions` binding does not exist. It used to
+    //   throw ReferenceError, the production catch then returned three UCI moves
+    //   and the counter stayed 0 — so BOTH the "three words" and the "nothing
+    //   converted again" checks passed even when the preview never used the cache.
+    //   Expose the bump through the sandbox so the uncached path is observable
+    //   (its one-word result then fails the three-word check).
+    __bumpUncached() { conversions++; },
     _uciToSAN(uci, st) {
       conversions++;
       return { san: 'S' + conversions, postState: { hash: st.hash + conversions } };
@@ -212,13 +220,16 @@ function extract(source, signature) {
   vm.createContext(sandbox);
   vm.runInContext([
     cached,
-    'function _convertPVtoSAN(pv){ conversions++; return {sanMoves:"uncached",finalState:gameState}; }',
+    'function _convertPVtoSAN(pv){ __bumpUncached(); return {sanMoves:"uncached",finalState:gameState}; }',
     preview,
     'this._preview=_multiPVPreviewText;',
   ].join('\n'), sandbox);
   const line = { pv: 'e2e4 e7e5 g1f3 b8c6' };
   const firstText = sandbox._preview(line);
   const firstConversions = conversions;
+  check(firstConversions > 0,
+        'P2-36 the first preview really converts (the uncached path is observable)',
+        'conversions=' + firstConversions);
   for (let i = 0; i < 20; i++) sandbox._preview(line);
   check(firstText && firstText.split(' ').length === 3,
         'P2-36 the preview still returns the first three SAN moves', 'text=' + firstText);

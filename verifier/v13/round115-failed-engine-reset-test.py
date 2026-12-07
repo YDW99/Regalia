@@ -45,6 +45,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# v1.2.4 round-117 (R117-12): this verifier asserts with bare `assert`, which
+#   python -O strips while the script would still print PASS. Fail closed.
+if not __debug__:
+    print("FAIL this verifier must not run under python -O (assertions would be stripped)")
+    raise SystemExit(1)
 NATIVE = "src/main/java/com/Regalia/StockfishNative.java"
 # The fixed pre-round-112 object the verifier_gate job already fetches and
 # exports as REGALIA_R112_BASELINE. REGALIA_R115_BASELINE can override it with
@@ -132,7 +138,11 @@ public final class @@CLASS@@ {
   volatile boolean _evalOptionsApplied = true;
   volatile long _evalDeepBatchActiveSeq = 7L;
   volatile long _evalDeepBatchRequestedSeq = 7L;
-  volatile long _evalOptionEpoch = 0L;
+  @@EPOCH_FIELD@@
+  // v1.2.4 round-117 (R117-02): the candidate's resetEngineRuntimeState() bumps
+  //   the epoch inside _evalOptionLock. The fixed baseline never touches either
+  //   field, so declaring the lock keeps both harness shapes compilable.
+  final Object _evalOptionLock = new Object();
   volatile boolean _evalDeepBatchRequested = true;
   final Object _discardFlagLock = new Object();
   volatile boolean _discardingPonderBestmove = true;
@@ -236,7 +246,7 @@ public final class @@CLASS@@ {
       report("the request identity is reset", h._evalDeepBatchRequestedSeq == -1L,
              "requestedSeq=" + h._evalDeepBatchRequestedSeq);
       report("the option epoch advances so a later publish cannot be trusted",
-             h._evalOptionEpoch > 0L, "epoch=" + h._evalOptionEpoch);
+             @@EPOCH_READ@@ > 0L, "epoch=" + @@EPOCH_READ@@);
       report("no stale batch-requested flag survives", !h._evalDeepBatchRequested,
              "requested=" + h._evalDeepBatchRequested);
       report("the discard flag that would swallow the first bestmove is cleared",
@@ -273,8 +283,17 @@ public final class @@CLASS@@ {
 
 
 def build(class_name: str, source: str, expect_stale: bool) -> str:
+    # v1.2.4 round-117 (R117-02): the candidate's resetEngineRuntimeState()
+    #   advances the epoch through an AtomicLong; the fixed baseline predates the
+    #   epoch field entirely, so the fixture follows the source under test.
+    epoch_field = ("  volatile long _evalOptionEpoch = 0L;" if expect_stale else
+                   "  final java.util.concurrent.atomic.AtomicLong _evalOptionEpoch =\n"
+                   "      new java.util.concurrent.atomic.AtomicLong(0L);")
+    epoch_read = "h._evalOptionEpoch" if expect_stale else "h._evalOptionEpoch.get()"
     return (
         HARNESS.replace("@@CLASS@@", class_name)
+        .replace("@@EPOCH_FIELD@@", epoch_field)
+        .replace("@@EPOCH_READ@@", epoch_read)
         .replace("@@EXPECT_STALE@@", "true" if expect_stale else "false")
         .replace("@@CLEANUP@@", method(source, "private void cleanupFailedEngine()"))
         .replace("@@RESET@@", method(source, "private void resetEngineRuntimeState()"))
