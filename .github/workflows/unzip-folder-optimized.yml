@@ -434,18 +434,34 @@ jobs:
             fi
             echo "✅ smoke check: checkout gradlew index mode=$ORIG_MODE, left untouched (no repair)"
           fi
-          # FIX-19: snapshot the EXECUTABLE gate programs BEFORE the zip
-          #   overlay. This copy is read-only and lives OUTSIDE
-          #   /tmp/candidate, so upload.zip can never replace the code that
-          #   the verifier battery actually runs.
-          if [ ! -d verifier/v11 ] || [ ! -d verifier/v13 ]; then
-            echo "::error::checkout has no verifier/v11 or verifier/v13 - cannot load trusted gates"
+          # FIX-19 / B-04: executable gates come from an immutable TRUSTED
+          # base object, never from a PR head (which could change product and
+          # verifier in one commit). The reviewed direct-push lands first, so:
+          #   pull_request      -> target-branch base SHA;
+          #   push              -> the commit before this upload push;
+          #   workflow_dispatch -> the selected, already-committed ref SHA.
+          # The archive is outside the candidate tree and read-only.
+          case "${{ github.event_name }}" in
+            pull_request) TRUSTED_SHA='${{ github.event.pull_request.base.sha }}' ;;
+            push)         TRUSTED_SHA='${{ github.event.before }}' ;;
+            *)            TRUSTED_SHA='${{ github.sha }}' ;;
+          esac
+          if ! printf '%s' "$TRUSTED_SHA" | grep -Eq '^[0-9a-f]{40}$' || printf '%s' "$TRUSTED_SHA" | grep -Eq '^0{40}$'; then
+            echo "::error::trusted verifier SHA is missing or invalid for ${{ github.event_name }}"
             exit 1
           fi
-          cp -a verifier/v11 /tmp/trusted-verifier/
-          cp -a verifier/v13 /tmp/trusted-verifier/
+          if ! git cat-file -e "$TRUSTED_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags https://github.com/YDW99/Regalia.git "$TRUSTED_SHA"
+          fi
+          git cat-file -e "$TRUSTED_SHA^{commit}"
+          if ! git archive "$TRUSTED_SHA" verifier/v11 verifier/v13 | tar -x -C /tmp/trusted-verifier; then
+            echo "::error::trusted object $TRUSTED_SHA has no complete verifier/v11 + verifier/v13 archive"
+            exit 1
+          fi
+          test -f /tmp/trusted-verifier/v11/source-gate.py
+          test -f /tmp/trusted-verifier/v13/source-gate.py
           chmod -R a-w /tmp/trusted-verifier
-          echo "✅ trusted verifier snapshot: $(find /tmp/trusted-verifier -type f | wc -l) files (read-only)"
+          echo "✅ trusted verifier: fixed object $TRUSTED_SHA, $(find /tmp/trusted-verifier -type f | wc -l) files (read-only)"
           : > /tmp/channel/extract-plan.tsv
           : > /tmp/channel/add-pathspecs.txt
           : > /tmp/channel/extracted-manifest.txt
@@ -959,14 +975,18 @@ jobs:
           #   reachable in this tree. Fetch by URL — no remote needed, and it
           #   works on fork PRs where `origin` is the fork.
           BASE=f78317919818a02c1fa169a99b85cad6ebf8a1fe
-          git fetch --no-tags -q https://github.com/YDW99/Regalia.git "$BASE"
-          # FIX-18: a failed/no-op fetch otherwise surfaces later as a bare
-          #   CalledProcessError inside v11/source-gate.py with no diagnosis.
-          if ! git rev-parse --verify -q "$BASE^{commit}" >/dev/null; then
-            echo "::error::fixed baseline object $BASE is not reachable in the gate tree"
-            exit 1
-          fi
-          echo "✅ fixed baseline object reachable: $(git rev-parse --short "$BASE")"
+          R112_BASE=5d2fdce4a12449397c58654e26110840ce1df01f
+          git fetch --no-tags -q https://github.com/YDW99/Regalia.git "$BASE" "$R112_BASE"
+          # FIX-18 / V-01: every fixed oracle must be present in this fresh
+          # gate repository. A no-op fetch or an unreadable object is fatal,
+          # never a zero-check success.
+          for OBJECT in "$BASE" "$R112_BASE"; do
+            if ! git rev-parse --verify -q "$OBJECT^{commit}" >/dev/null; then
+              echo "::error::fixed baseline object $OBJECT is not reachable in the gate tree"
+              exit 1
+            fi
+            echo "✅ fixed baseline object reachable: $(git rev-parse --short "$OBJECT")"
+          done
 
 
       - name: Run verifier battery
@@ -989,6 +1009,7 @@ jobs:
           #   NOT export anything to that child process. Export the SAME
           #   archive directory so every consumer uses one fixed baseline.
           export REGALIA_R77_BASE=/tmp/r77base
+          export REGALIA_R112_BASELINE=5d2fdce4a12449397c58654e26110840ce1df01f
           cd /tmp/gate
           # FIX-34: give the gate program the EXACT staged path set from the frozen
           #   gated.tar (the SAME manifest the commit job restores). This makes the
@@ -1095,12 +1116,38 @@ jobs:
           run_guard verifier/v13/deep-clone-warning-test.js node
           run_guard verifier/v13/o07-recovery-prompt-test.js node
           run_guard verifier/v13/o04-pgn-worker-test.js node
+          # v1.2.4 round-113: the evaluation contract also loads the production
+          # bundle, which fails unless committed HTML, full in-memory assembly
+          # and real build-chess.py output are byte-identical (AGPL header included).
+          run_guard verifier/v13/round113-eval-contract-test.js node
+          # v1.2.4 round-113: execute the workflow's real github-script bodies
+          # against local fixtures (no network): manual issue-number validation,
+          # bounded/sanitized public AI output, fork 403 fallback and job timeouts.
+          run_guard verifier/v13/round113-workflow-contract-test.js node
 
           # v1.2.4 round-112: the Java guardrails need the setup-java step
           #   above. ALL-OR-NOTHING: drop this block and that step together.
           run_guard verifier/v13/round112-run-all.py python3
           run_guard verifier/v13/round112-o03-batch-test.py python3
           run_guard verifier/v13/round112-o03-ab-diff-test.py python3
+
+          # v1.2.4 round-114: fail-closed recovery/dialog/BACK/PGN-Worker battery.
+          # The aggregator requires every script to exist, exit zero and emit a
+          # real PASS assertion. Chromium remains opt-in locally because this CI
+          # job does not provision Playwright or a browser; host Java uses JDK 17.
+          run_guard verifier/v13/round114-run-all.py python3
+
+          # v1.2.4 round-115: the Java conditional-risk battery. V-06's bilingual
+          # negative fixtures live in round112-engine-error-test.py, which
+          # round112-run-all already runs; this runner adds the P2-22 / P2-13
+          # host-Java contracts with their fixed-baseline A/B controls. Same
+          # fail-closed contract: every script must exist, exit zero and emit a
+          # real PASS assertion. Host Java uses JDK 17.
+          run_guard verifier/v13/round115-run-all.py python3
+
+          # v1.2.4 round-116: performance contracts, the streaming eval-cache write
+          # and the verifier live/manual/archived manifest. Same fail-closed contract.
+          run_guard verifier/v13/round116-run-all.py python3
 
           # v1.2.4 round-112: the three wiki gates belong HERE as well. The
           #   battery is the only job that runs once BOTH channels have landed,
@@ -1141,6 +1188,7 @@ jobs:
         needs.verifier_gate.outputs.valid == 'true'
       }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       actions: write

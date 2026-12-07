@@ -46,6 +46,7 @@ jobs:
   publish:
     name: Verify the wiki sources, then publish
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # contents: write only so the GITHUB_TOKEN fallback has a chance to work;
     # the job never pushes to this repository.
     permissions:

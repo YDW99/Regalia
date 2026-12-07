@@ -27,9 +27,25 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const issueNumber = context.payload.inputs?.issue_number
-              ? parseInt(context.payload.inputs.issue_number)
-              : context.issue.number;
+            // workflow_dispatch supplies strings, including an empty string when
+            //   the optional input is omitted. Validate BEFORE issues.get: parseInt
+            //   would silently accept "12abc", and unsafe integers can address a
+            //   different issue after numeric rounding. Event-provided numbers are
+            //   checked by the same positive safe-integer contract.
+            const rawInput = context.payload.inputs?.issue_number;
+            let issueNumber;
+            if (context.eventName === 'workflow_dispatch') {
+              const raw = String(rawInput ?? '').trim();
+              if (!/^[1-9][0-9]*$/.test(raw)) {
+                throw new Error('issue_number must be a non-empty positive decimal integer');
+              }
+              issueNumber = Number(raw);
+            } else {
+              issueNumber = context.issue.number;
+            }
+            if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
+              throw new Error('issue_number must be a positive safe integer');
+            }
 
             const { data: issue } = await github.rest.issues.get({
               owner: context.repo.owner,

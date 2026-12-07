@@ -56,6 +56,7 @@ concurrency:
 jobs:
   review:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: >-
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository
@@ -107,18 +108,31 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
+      - name: Notify fork PR or fall back to the job summary
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
         with:
           script: |
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: 'Kimi Code Review skipped: fork PRs do not receive repository secrets. ' +
-                    'This is intentional (never switch to a trigger that leaks secrets to forks). ' +
-                    'A maintainer can rerun the review after pushing the branch into this repository.'
-            });
+            const message = 'Kimi Code Review skipped: fork PRs do not receive repository secrets. ' +
+                  'This is intentional (never switch to a trigger that leaks secrets to forks). ' +
+                  'A maintainer can rerun the review after pushing the branch into this repository.';
+            try {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: message,
+              });
+            } catch (error) {
+              // Fork pull_request tokens are normally read-only even when this
+              // job declares pull-requests:write. A 403 must not hide the notice;
+              // use this job's own summary instead. Other failures remain fatal.
+              if (error.status !== 403) throw error;
+              core.warning('Fork notice comment returned 403; using the job summary instead.');
+              await core.summary.addHeading('Kimi Code Review fork notice', 2)
+                .addText(message).write();
+            }
