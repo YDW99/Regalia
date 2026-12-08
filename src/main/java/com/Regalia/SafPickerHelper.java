@@ -621,6 +621,14 @@ public class SafPickerHelper {
     //   the late file can no longer overwrite the newer game. volatile: written
     //   on the JS-bridge thread, read on the UI thread in handlePGNImportResult.
     private volatile String _pendingPgnRequestId = null;
+    // v1.2.4 round-122 (R122-14): the id slot is CLAIMED, not emptied. With a
+    //   single slot the SECOND picker result got a null id, and JS skips its
+    //   staleness check for a null id (onPGNFileRead) — the superseded file was
+    //   then imported over the current game. The claim flag and the id move
+    //   together under one lock, so a result can never take the id of a pick
+    //   that started after it.
+    private final Object _pgnRequestLock = new Object();
+    private boolean _pendingPgnRequestClaimed = false;
 
     /** 打开 SAF 导入选择器（PGN 文件） */
     public void openPGNFilePicker() {
@@ -633,7 +641,12 @@ public class SafPickerHelper {
      * the previous behaviour: the callback simply carries no identity.
      */
     public void openPGNFilePicker(String requestId) {
-        _pendingPgnRequestId = requestId;
+        // v1.2.4 round-122 (R122-14): every pick re-arms the slot — the claim
+        //   belongs to the PREVIOUS pick's result, not to this one.
+        synchronized (_pgnRequestLock) {
+            _pendingPgnRequestId = requestId;
+            _pendingPgnRequestClaimed = false;
+        }
         // v1.2.3 round-62 (dedup): thin wrapper — see openSystemFilePicker.
         openOpenDocumentPicker(new String[]{"application/x-chess-pgn", "text/plain", "application/octet-stream"},
                 REQUEST_CODE_IMPORT_PGN, "openPGNFilePicker");
@@ -718,8 +731,19 @@ public class SafPickerHelper {
         // v1.2.4 round-120 (R120-11): claim the identity ONCE, on the UI thread,
         //   before the worker starts — a second pick that lands while this read
         //   is still running must not be able to steal or clear this id.
-        final String requestId = _pendingPgnRequestId;
-        _pendingPgnRequestId = null;
+        // v1.2.4 round-122 (R122-14): the slot is claimed, NOT emptied. A
+        //   result that finds the slot already claimed belongs to a pick that
+        //   JS has superseded, so it carries an id that can never equal the
+        //   active request and JS discards it instead of importing the file.
+        final String requestId;
+        synchronized (_pgnRequestLock) {
+            if (_pendingPgnRequestClaimed) {
+                requestId = (_pendingPgnRequestId != null ? _pendingPgnRequestId : "") + "#stale";
+            } else {
+                requestId = _pendingPgnRequestId;
+                _pendingPgnRequestClaimed = true;
+            }
+        }
         // v1.2.4 round-94 (P1-23): the whole read + sanitize + JSON-encode
         //   pipeline (up to 10MB / 200k lines) used to run on the UI thread.
         //   StatsActivity already solved this with a worker thread; mirror it.

@@ -286,12 +286,31 @@ function initGameClocks(){
     type:dlgTimeControl.type,
     baseSec:base, // v1.0.4 FIX (this round): store baseSec on gameClocks so PGN export can emit the correct [TimeControl] header without relying on dlgTimeControl (which may be stale after import).
     incrementSec:dlgTimeControl.incrementSec||0,
-    delaySec:dlgTimeControl.delaySec||0
+    delaySec:dlgTimeControl.delaySec||0,
+    delayUsedSec:0 // v1.2.4 round-122 (R122-05): 本回合已消耗的延迟宽限
   };
   // Start a 200ms-poll timer (the actual deduction happens on each move; the
   // timer is only for refreshing the displayed clock so the user sees the
   // seconds tick down live for the side to move).
   gameClockTimerId=setInterval(_tickGameClock,200);
+}
+
+// v1.2.4 round-122 (R122-05): 本回合还剩多少延迟宽限可用。delayUsedSec 记录本回合
+//   已经消耗掉的延迟；暂停/恢复、撤销/恢复都不能把同一回合的宽限重新发放一次
+//   （F08/F09：每经过一个边界就白送一整份 delaySec）。
+function _clockDelayAllowance(){
+  if(typeof gameClocks==='undefined'||!gameClocks)return 0;
+  if(gameClocks.type!=='bronstein'&&gameClocks.type!=='usdelay')return 0;
+  return Math.max(0,(gameClocks.delaySec||0)-(gameClocks.delayUsedSec||0));
+}
+// 提交一段用时后，把这段用时消耗掉的延迟记进 delayUsedSec。只有暂停提交会用到
+// （落子结算后本回合结束，recordMoveEnd 直接把 delayUsedSec 归零）。
+function _clockConsumeDelay(elapsedSec){
+  if(typeof gameClocks==='undefined'||!gameClocks)return;
+  if(gameClocks.type!=='bronstein'&&gameClocks.type!=='usdelay')return;
+  const _d=gameClocks.delaySec||0;
+  const _allow=Math.max(0,_d-(gameClocks.delayUsedSec||0));
+  gameClocks.delayUsedSec=Math.min(_d,(gameClocks.delayUsedSec||0)+Math.min(elapsedSec,_allow));
 }
 
 // Tick function: deduct time from the side-to-move's clock based on wall-clock
@@ -315,10 +334,10 @@ function _tickGameClock(){
   const now=_monoNow();
   const elapsedMs=now-clock.lastMoveTimestamp;
   const elapsedSec=elapsedMs/1000;
-  // For US delay / Bronstein: subtract delay first
+  // For US delay / Bronstein: subtract the delay still available for THIS turn
   let deductSec=elapsedSec;
   if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
-    deductSec=Math.max(0,elapsedSec-gameClocks.delaySec);
+    deductSec=Math.max(0,elapsedSec-_clockDelayAllowance());
   }
   // Update the displayed remaining time (NOT the committed remaining; the
   // committed remaining is updated only on each move via recordMoveEnd).
@@ -362,22 +381,25 @@ function _pauseGameClock(){
     //   the whole turn. The deduction uses the same delay-aware formula as
     //   _tickGameClock/recordMoveEnd, so a consumed Bronstein/US-delay is
     //   preserved. A pause is not a move: no Fischer increment is credited.
-    const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
-    const _c=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
-    if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _c.remainingSec==='number'){
-      const _now=_monoNow();
-      const _elapsedSec=Math.max(0,(_now-_c.lastMoveTimestamp)/1000);
-      let _deductSec=_elapsedSec;
-      if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
-        _deductSec=Math.max(0,_elapsedSec-gameClocks.delaySec);
-      }
-      if(_deductSec>0){
-        _c.remainingSec=Math.max(0,_c.remainingSec-_deductSec);
-        _c.displayRemainingSec=_c.remainingSec;
-      }
-      _c.lastMoveTimestamp=_now;
-    }
+    // v1.2.4 round-122 (R122-05): 只在「运行 → 暂停」这一次转换提交。嵌套暂停（标记
+    //   已存在）不得把冻结期再扣一次；延迟宽限按本回合余额扣，不再重新发放。
     if(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null){
+      const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+      const _c=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
+      if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _c.remainingSec==='number'){
+        const _now=_monoNow();
+        const _elapsedSec=Math.max(0,(_now-_c.lastMoveTimestamp)/1000);
+        let _deductSec=_elapsedSec;
+        if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
+          _deductSec=Math.max(0,_elapsedSec-_clockDelayAllowance());
+        }
+        _clockConsumeDelay(_elapsedSec);
+        if(_deductSec>0){
+          _c.remainingSec=Math.max(0,_c.remainingSec-_deductSec);
+          _c.displayRemainingSec=_c.remainingSec;
+        }
+        _c.lastMoveTimestamp=_now;
+      }
       window._clockPauseStart=_monoNow();
     }
   }
@@ -517,9 +539,11 @@ function recordMoveEnd(color){
   const elapsedSec=(now-clock.lastMoveTimestamp)/1000;
   let deductSec=elapsedSec;
   if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
-    deductSec=Math.max(0,elapsedSec-gameClocks.delaySec);
+    deductSec=Math.max(0,elapsedSec-_clockDelayAllowance());
   }
   clock.remainingSec=Math.max(0,clock.remainingSec-deductSec);
+  // v1.2.4 round-122 (R122-05): 本回合结束，下一回合重新获得完整延迟宽限
+  gameClocks.delayUsedSec=0;
   // v1.2.3 round-23 (Q2 fix): detect flag fall BEFORE applying Fischer
   //   increment. Previously the increment was applied immediately after the
   //   deduction, so a player who moved at the exact moment of flag fall

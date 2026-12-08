@@ -1635,7 +1635,7 @@ function importPGN(pgnText,preText){
     try{_rv=_rf[2]();}catch(e){_rv=_rf[1];}
     _prevImport[_rf[0]]=_rv;
   }
-  gameState=startState;_resetGameUIState();gameOverSoundPlayed=false;
+  gameState=startState;_pgnImportSelfReset();gameOverSoundPlayed=false;
   // v1.1.1 Phase 61: Set PGN-import-specific values (after reset).
   if(_importedSetupFEN!==null&&typeof _setupFEN!=='undefined'){
     _setSetupFEN(_importedSetupFEN);
@@ -2327,7 +2327,7 @@ function importPGN(pgnText,preText){
       // v1.2.4 round-103 (T-05): _resetGameUIState() clears gameClockTimerId, so
       //   note whether the tick interval was running BEFORE it runs.
       const _clockWasRunning=(typeof gameClockTimerId!=='undefined'&&gameClockTimerId!=null);
-      if(typeof _resetGameUIState==='function')_resetGameUIState();
+      if(typeof _resetGameUIState==='function')_pgnImportSelfReset();
       for(const _rf of _IMPORT_ROLLBACK_FIELDS){
         try{_rf[3](_prevImport[_rf[0]]);}
         catch(e){_rollbackOk=false;console.warn('[Tablebase] rollback field "'+_rf[0]+'" failed:',e?.message?e.message:e);}
@@ -2627,9 +2627,18 @@ function _importPGNSync(pgnText,preText){
 //   round114-pgn-worker-lifecycle-test.js extracts cancelPGNImport() ALONE into
 //   a bare VM context, where a module-level `let` does not exist.
 function pgnImportCancelCount(){return (typeof window!=='undefined'&&window._pgnImportCancelCount)||0;}
+// v1.2.4 round-122 (R122-02): 导入自身的提交/回滚也会走到这里（importPGN → _resetGameUIState），
+//   那不是「用户取消」，不计入取消计数——否则每一次成功的缓存导入都会被判为被取消。
+function _pgnImportSelfReset(){
+  if(typeof window!=='undefined')window._pgnImportSelfCommit=true;
+  try{_resetGameUIState();}
+  finally{if(typeof window!=='undefined')window._pgnImportSelfCommit=false;}
+}
 function cancelPGNImport(){
   _pgnImportGeneration++;
-  if(typeof window!=='undefined'){window._pgnImportCancelCount=(window._pgnImportCancelCount||0)+1;}
+  if(typeof window!=='undefined'&&!window._pgnImportSelfCommit){
+    window._pgnImportCancelCount=(window._pgnImportCancelCount||0)+1;
+  }
   _pgnCancelWorkerRequest();
   return true;
 }
@@ -2702,11 +2711,9 @@ function importPGNFile(){
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
       _pgnFileRequestActive=_req;
-      // v1.2.4 round-121 (R121-06): picking a new file supersedes an import that
-      //   is still parsing in JS. Without this the OLDER parse could commit
-      //   later, call _resetGameUIState() and clear THIS pick's request id —
-      //   the file the user just chose was then discarded as "stale".
-      if(typeof cancelPGNImport==='function')cancelPGNImport();
+      // v1.2.4 round-122 (R122-04): 打开选择器不再取消仍在解析的旧导入（用户取消选择器时
+      //   旧导入必须还能继续）。旧解析若先提交，_resetGameUIState() 不会作废这个更新的请求 id
+      //   （见 ui.js 的 invalidatePGNFileRequest 调用）；新文件真正到达时才在 onPGNFileRead 里取消旧导入。
       AndroidBridge.openPGNFilePicker(_req);
     }else{
       showToast(T('engine_unavailable_bridge'),3000);
@@ -2724,13 +2731,14 @@ function onPGNFileRead(content,requestId){
   //   NOTHING about the current game. A callback without an id (pre-round-120
   //   native side) keeps the old behaviour.
   if(requestId!=null&&requestId!==_pgnFileRequestActive){
+    // v1.2.4 round-122 (R122-12): 被取代的回调只记诊断信息。原来的提示会顶掉当前操作的提示
+    //   （showToast 是单槽），例如刚发出的「导入成功（该 PGN 含多局，仅导入第 1 局）」。
     console.warn('[Tablebase] discarding a superseded PGN file read:',requestId);
-    // v1.2.4 round-120: tell the user WHY nothing happened — the file they
-    //   picked earlier lost to a newer action (new game / another file).
-    try{showToast(T('pgn_file_read_stale'),3500);}catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
     return;
   }
   _pgnFileRequestActive=null;
+  // v1.2.4 round-122 (R122-04): 新文件真正到达才取消仍在解析的旧导入
+  if(typeof cancelPGNImport==='function')cancelPGNImport();
   if(!content||typeof content!=='string'){showToast(T('pgn_invalid'),3000);return;}
   // Sanitize: remove control characters that might remain after Java-side cleanup
   const sanitized=content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');

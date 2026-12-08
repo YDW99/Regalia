@@ -2176,9 +2176,10 @@ function _applyGameOver(cachedSt){
   }
   if(st==='claim_50move'||st==='claim_repetition'){
     if(!showDrawClaimPrompt){
+      // v1.2.4 round-122 (R122-06): 先结实行棋方棋钟；已归零就走正常超时路径，不显示申领
+      if(_settleClockBeforeClaimPrompt())return;
       showDrawClaimPrompt=true;
       _drawClaimStatusKey=st;
-      if(typeof _pauseGameClock==='function'){_pauseGameClock();_drawClaimPausedClock=true;}
     }
     return;   // <- deliberately does NOT set gameOver
   }
@@ -2280,6 +2281,9 @@ let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume i
 //   below: draw-claim-scope-test.js mutates that block with a regex that
 //   requires those three declarations to stay CONSECUTIVE.
 let _drawClaimPreMove=false;
+// v1.2.4 round-122 (R122-10): 走棋前三次重复申领的「拟走着法之后」局面哈希。拒绝记录
+//   与再次弹出判断都用它：同一走棋前局面可能走出不同的结果局面，不能一并拒绝。
+let _drawClaimPreMoveHash=null;
 
 // v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
 //   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
@@ -2963,6 +2967,12 @@ function _spidHandleInput(el){
   }
   dlgChess960SPID=next;
   _spidUpdatePreview();
+  // v1.2.4 round-122 (R122-09): 输入编号时同步「随机」按钮的高亮。整页 render 会让
+  //   type=number 的光标反转（见上），所以只局部改这个按钮的样式。
+  if(typeof document!=='undefined'){
+    const _rb=document.getElementById('spidRandomBtn');
+    if(_rb)_rb.style.cssText='padding:4px 10px;font-size:.78rem;'+(next<0?'background:var(--accent);color:var(--bg);font-weight:700':'');
+  }
 }
 function _renderChess960Settings(h){
   const curSPID=dlgChess960SPID>=0?dlgChess960SPID:-1;
@@ -2970,7 +2980,7 @@ function _renderChess960Settings(h){
   h+=`<div class="dlg-sec">`;
   h+=`<div class="portrait-stack" style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap">`;
   h+=`<label for="spidInput" style="font-size:.78rem;color:var(--muted)">${T('chess960_spid')}: </label>`;
-  h+=`<button class="btn" style="padding:4px 10px;font-size:.78rem;${curSPID===-1?'background:var(--accent);color:var(--bg);font-weight:700':''}" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=-1;render()">${T('chess960_random')}</button>`;
+  h+=`<button id="spidRandomBtn" class="btn" style="padding:4px 10px;font-size:.78rem;${curSPID===-1?'background:var(--accent);color:var(--bg);font-weight:700':''}" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=-1;render()">${T('chess960_random')}</button>`;
   h+=`<div style="display:flex;gap:6px;align-items:center;flex:1;min-width:120px">`;
   h+=`<input id="spidInput" type="number" min="0" max="959" step="1" inputmode="numeric" value="${curSPID>=0?curSPID:''}" placeholder="0-959" style="flex:1;width:80px;min-width:0;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="_spidHandleInput(this)" onblur="_spidEditing=false">`;
   h+=`<button class="btn" aria-label="🎲" style="padding:4px 10px;font-size:.78rem;flex-shrink:0" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=secureRandomInt(960);render();">🎲</button>`;
@@ -3051,10 +3061,28 @@ function _preClaimRepetitionCount(from,to,piece,promotion){
     const ns=makeMv(gameState,{from:from,to:to,piece:piece,promotion:promotion||null});
     if(!ns)return 0;
     if(typeof syncHash==='function')syncHash(ns);
+    _drawClaimPreMoveHash=ns.hash; // v1.2.4 round-122 (R122-10): 供拒绝记录使用
     const base=(gameState.posCount instanceof Map&&gameState.posCount.get(ns.hash))||0;
     return base+1;
   }catch(e){console.warn('[UI]',e?.message?e.message:e);return 0;}
 }
+// v1.2.4 round-122 (R122-06): 显示申领提示前先结实行棋方棋钟。暂停提交后若该方余额已归零，
+//   走正常超时路径（_onGameClockExpired），不显示申领——否则「申领和棋」会抢在超时之前结束对局。
+//   返回 true 表示已超时，调用方不得再显示申领提示。
+function _settleClockBeforeClaimPrompt(){
+  if(typeof _pauseGameClock==='function'){_pauseGameClock();_drawClaimPausedClock=true;}
+  const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+  const _c=(_turn==='white'||_turn==='black')&&typeof gameClocks!=='undefined'&&gameClocks?gameClocks[_turn]:null;
+  if(_c&&typeof _c.remainingSec==='number'&&_c.remainingSec<=0){
+    if(typeof gameClockExpired!=='undefined'&&!gameClockExpired){
+      gameClockExpired=_turn;
+      if(typeof _onGameClockExpired==='function')_onGameClockExpired(_turn);
+    }
+    return true;
+  }
+  return false;
+}
+
 function _offerPreMoveDrawClaim(from,to,promotion){
   if(gameOver||setupMode||reviewMode)return false;
   if(typeof playerColor==='undefined'||!gameState||gameState.currentTurn!==playerColor)return false;
@@ -3070,13 +3098,19 @@ function _offerPreMoveDrawClaim(from,to,promotion){
   const _reachesFifty=gameState.halfMoveClock===99&&piece.type!=='pawn'&&!_isCapture
     &&!_isDrawClaimDeclined(gameState.hash,'claim_50move_premove');
   // FIDE 9.2.2 — THIS move must create the third occurrence of a position.
-  const _reachesThreefold=!_isDrawClaimDeclined(gameState.hash,'claim_repetition_premove')
-    &&_preClaimRepetitionCount(from,to,piece,promotion)>=3;
+  // v1.2.4 round-122 (R122-10): 拒绝记录与再次弹出判断都按「拟走着法的结果局面」走
+  //   （_preClaimRepetitionCount 顺带写入 _drawClaimPreMoveHash），否则同一走棋前局面下
+  //   另一个结果局面的合法申领会被一并吞掉。
+  _drawClaimPreMoveHash=null;
+  const _repCount=_preClaimRepetitionCount(from,to,piece,promotion);
+  const _reachesThreefold=_repCount>=3&&_drawClaimPreMoveHash!=null
+    &&!_isDrawClaimDeclined(_drawClaimPreMoveHash,'claim_repetition_premove');
   if(!_reachesFifty&&!_reachesThreefold)return false;
+  // v1.2.4 round-122 (R122-06): 先结实行棋方棋钟；已归零就走正常超时路径，不显示申领
+  if(_settleClockBeforeClaimPrompt())return true;
   showDrawClaimPrompt=true;
   _drawClaimStatusKey=_reachesFifty?'claim_50move':'claim_repetition';
   _drawClaimPreMove=true;
-  if(typeof _pauseGameClock==='function'){_pauseGameClock();_drawClaimPausedClock=true;}
   render();
   return true;
 }
@@ -3090,7 +3124,11 @@ function _declineDrawClaim(){
   // v1.2.4 round-121 (R121-01): the pre-move key is derived from the claim
   //   reason, so BOTH pre-move claims (fifty-move / threefold) are remembered
   //   under their own reason without suppressing a post-move claim.
-  _setDrawClaimDeclinedHash(gameState.hash+'|'+(_drawClaimPreMove?(_drawClaimStatusKey+'_premove'):_drawClaimStatusKey));
+  // v1.2.4 round-122 (R122-10): 走棋前的三次重复按结果局面记录，其余情况仍按当前局面
+  const _declinedHash=(_drawClaimPreMove&&_drawClaimStatusKey==='claim_repetition'&&_drawClaimPreMoveHash!=null)
+    ?_drawClaimPreMoveHash:gameState.hash;
+  _setDrawClaimDeclinedHash(_declinedHash+'|'+(_drawClaimPreMove?(_drawClaimStatusKey+'_premove'):_drawClaimStatusKey));
+  _drawClaimPreMoveHash=null;
   _drawClaimPreMove=false;
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
@@ -4053,7 +4091,11 @@ h+=`<div class="setup-panel" style="width:${8*CELL+8}px;max-width:100%;box-sizin
 // v1.0.8 PHASE 8: piece buttons toggle — clicking the already-selected piece
 // again deselects it (sets setupPiece=null). This matches the behavior of the
 // 🔁 and ⚡ marker buttons.
-for(const p of spPieces)h+=`<button class="setup-btn${setupPiece===p.t?' act':''} ${setupColor==='white'?'sw':'sb'}" onclick="setupPiece=(setupPiece==='${p.t}'?null:'${p.t}');render()">${setupColor==='white'?p.w:p.b}</button>`;
+// v1.2.4 round-122 (R122-01): 颜色被返回键取消后 setupColor===null（round114-back-runtime-contract 钉住该状态），
+// 而 setupClick() 按 setupColor||'white' 落子；面板必须渲染同一个有效颜色，
+// 否则棋子字形显示为黑、颜色行无高亮，摆出来却是白棋。
+const _effSetupColor=setupColor||'white';
+for(const p of spPieces)h+=`<button class="setup-btn${setupPiece===p.t?' act':''} ${_effSetupColor==='white'?'sw':'sb'}" onclick="setupPiece=(setupPiece==='${p.t}'?null:'${p.t}');render()">${_effSetupColor==='white'?p.w:p.b}</button>`;
 // v1.0.8: 🔁 castle-rights marker toggle + ⚡ en-passant marker toggle.
 // v1.0.8 PHASE 8: 🗑️ delete button is MUTUALLY EXCLUSIVE with 🔁 and ⚡ markers.
 // Selecting 🗑️ clears any active marker mode, and selecting a marker clears 🗑️.
@@ -4066,7 +4108,7 @@ h+=`<button class="setup-del${setupPiece==='delete'?' act':''}" onclick="setupPi
 // v1.0.8: small-font usage hints for the two new marker buttons.
 h+=`<div class="setup-row" style="justify-content:center;gap:8px;margin-top:2px"><span style="font-size:.62rem;color:var(--muted);line-height:1.3;text-align:center;flex:1 1 100%;word-break:break-word">${T('setup_castle_marker_tip')}</span></div>`;
 h+=`<div class="setup-row" style="justify-content:center;gap:8px;margin-top:2px"><span style="font-size:.62rem;color:var(--muted);line-height:1.3;text-align:center;flex:1 1 100%;word-break:break-word">${T('setup_ep_marker_tip')}</span></div>`;
-h+=`<div class="setup-row"><span class="setup-label">${T('color')}</span><button class="setup-clr${setupColor==='white'?' act':''}" onclick="setupColor='white';render()">${T('white_side')}</button><button class="setup-clr${setupColor==='black'?' act':''}" onclick="setupColor='black';render()">${T('black_side')}</button></div>`;
+h+=`<div class="setup-row"><span class="setup-label">${T('color')}</span><button class="setup-clr${_effSetupColor==='white'?' act':''}" onclick="setupColor='white';render()">${T('white_side')}</button><button class="setup-clr${_effSetupColor==='black'?' act':''}" onclick="setupColor='black';render()">${T('black_side')}</button></div>`;
 h+=`<div class="setup-row"><span class="setup-label">${T('turn_side')}</span><button class="setup-clr${gameState.currentTurn==='white'?' act':''}" onclick="gameState.currentTurn='white';_refreshStateAfterSetup(gameState);render()">${T('white_side')}</button><button class="setup-clr${gameState.currentTurn==='black'?' act':''}" onclick="gameState.currentTurn='black';_refreshStateAfterSetup(gameState);render()">${T('black_side')}</button></div>`;
 h+=`<div class="setup-row" style="justify-content:center;gap:12px"><button class="btn" onclick="undoSetupClick()"${setupHistory.length===0?' disabled style="opacity:0.4"':''}><span style="font-size:1.4rem">↩️</span> ${T('undo_setup')}</button><button class="btn" onclick="redoSetupClick()"${setupRedoStack.length===0?' disabled style="opacity:0.4"':''}><span style="font-size:1.4rem">↪️</span> ${T('redo_setup')}</button><button class="btn" onclick="gameState=initState();gameState.moveHistory=[];setupErrors=[];setupHistory=[];setupRedoStack=[];gameState.setupCastleMarks=new Set([String(7*8+0),String(7*8+7),String(0*8+0),String(0*8+7)]);gameState.setupEpMark=null;render()"><span style="font-size:1.4rem">♻️</span> ${T('reset_board')}</button><button class="btn" onclick="for(let r=0;r<8;r++)for(let c=0;c<8;c++)gameState.board[r][c]=null;gameState.wk=null;gameState.bk=null;gameState.enPassantTarget=null;gameState.halfMoveClock=0;gameState.setupCastleMarks=new Set();gameState.setupEpMark=null;_refreshStateAfterSetup(gameState);setupErrors=[];setupHistory=[];setupRedoStack=[];render()"><span style="font-size:1.4rem">🧹</span> ${T('clear_board')}</button></div><div class="setup-row" style="justify-content:center;gap:8px;margin-top:6px"><button class="btn" onclick="copyFEN()"><span style="font-size:1.4rem">📝</span> ${T('copy_fen_btn')}</button><button class="btn" onclick="_importFENWithSaveCheck()"><span style="font-size:1.4rem">📋</span> ${T('import_fen_btn')}</button></div></div>`;
 // round-108 (7.4): S4624 — the <li> map is built first. It is still built even
@@ -6299,7 +6341,11 @@ function _resetGameUIState(){
   // v1.2.4 round-120 (R120-11): a new game / FEN import / PGN import also
   //   supersedes a SAF file read that is still running natively — the late
   //   callback must not be able to overwrite what the user just started.
-  if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();
+  // v1.2.4 round-122 (R122-04): 导入自身的提交不作废仍在等待的 SAF 请求——用户可能已经打开了
+  //   文件选择器，旧解析先提交时新选的文件不能被判为 stale。新局/FEN 导入/粘贴导入仍会作废
+  //   （粘贴与缓存导入在 importPGNAsync 被接受时已经作废过一次）。
+  if(typeof invalidatePGNFileRequest==='function'
+     &&!(typeof window!=='undefined'&&window._pgnImportSelfCommit))invalidatePGNFileRequest();
   // v1.2.4 round-121 (R121-05): a new game must also cancel the review re-entry
   //   a cache import scheduled 100ms after its success — without a handle the
   //   timer fired inside the NEW game and pushed it into review mode.

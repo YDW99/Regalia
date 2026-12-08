@@ -2731,10 +2731,27 @@ public class StockfishNative {
             //   readiness publish happens once, after the whole configuration,
             //   behind the generation check below.
             if (engineSupportsOption("UCI_Chess960")) {
+                boolean applied = false;
                 try {
-                    sendSetOptionAndWait("UCI_Chess960", _pendingChess960 ? "true" : "false");
+                    final String want = _pendingChess960 ? "true" : "false";
+                    applied = sendSetOptionAndWait("UCI_Chess960", want);
+                    // v1.2.4 round-122 (R122-03): 启动期间切换棋种时补发一次（last-wins）。回执现在
+                    //   落在就绪发布之前，等待期间 setChess960Mode() 只记 _pendingChess960 不发命令
+                    //   （引擎未就绪分支），不补发就会「两侧都报已开启、引擎仍是旧值」。
+                    final String now = _pendingChess960 ? "true" : "false";
+                    if (!want.equals(now)) applied = sendSetOptionAndWait("UCI_Chess960", now);
                 } catch (Exception e) {
                     Log.w(TAG, "Failed to re-apply UCI_Chess960 after engine start: " + e.getMessage()); // mobsf-ignore: android_logging
+                }
+                // v1.2.4 round-122 (R122-07): 写失败（写入器或进程已不在）时不得发布就绪；仅 readyok
+                //   超时（选项其实已写入）照常发布——一刀切不发布会把好引擎判死。
+                if (!applied && (engineWriter == null || engineProcess == null || !isProcessAlive())) {
+                    Log.e(TAG, "startEngineInternal: UCI_Chess960 re-apply failed and the engine is gone — aborting without marking the engine ready"); // mobsf-ignore: android_logging
+                    cleanupFailedEngine();
+                    initStarted = false;
+                    clearRestartInProgress();
+                    postEngineError(ENGINE_ERROR_INIT, null);
+                    return;
                 }
             }
         } finally {
@@ -5732,12 +5749,14 @@ public class StockfishNative {
      * @param info Status string to display in the notification
      */
     @JavascriptInterface
-    public void updateEngineNotification(String info) {
-        if (info == null || info.isEmpty()) return;
+    public boolean updateEngineNotification(String info) {
+        if (info == null || info.isEmpty()) return false;
         try {
-            EngineService.updateNotification(context, info);
+            // v1.2.4 round-122 (R122-08): 返回是否真的投递成功，JS 侧据此决定是否提交去重缓存
+            return EngineService.updateNotification(context, info);
         } catch (Exception e) {
             Log.w(TAG, "updateEngineNotification failed", e);
+            return false;
         }
     }
 

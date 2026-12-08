@@ -1590,3 +1590,10 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 未做：可信门禁 vs 候选树（Heavy lift）留给 CI 结构轮。
 - Bundle rebuilt deterministically: 1,769,384 B / 28,980 LF / 003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6; pins, ledger pointers and wiki fact markers advanced in the same batch (java-lines 18,659).
 - 过程中修掉一处门禁回归：`_pgnImportCancelCount` 原为模块级 `let`，而 `round114-pgn-worker-lifecycle-test.js` 会把 `cancelPGNImport()` 单独抽进裸 VM 上下文执行（ReferenceError）——按本仓既有约定改挂 `window._pgnImportCancelCount`。
+## v1.2.4 round-122（2026-12-08）— 第八批评审响应 + 摆棋面板颜色一致性
+
+- 代码 15 项（R122-01…R122-15）+ 验证器与 workflow 3 项（R122-16…R122-18）+ 文档与台账 6 项（R122-19…R122-24）。
+- 核验：25 条评审意见逐条复现后再改（20 成立 / 5 部分成立 / 0 误报）；F14 维持既有实现；US 延迟跨回合顺延与 SAF 字节预算按「先复现再改」未做。
+- 验证（本沙箱副本，无 JDK 17、无 .git）：wiki-facts / wiki-links / wiki-ledger OK；round114-run-all 10/11 子运行器 PASS、335 条断言（唯一失败项是缺 java 的 Java 子运行器）；round116-run-all 2/3（perf 15、manifest 6；java-stream 缺 javac）；round113-eval-contract 45/45、round113-workflow-contract 12、perft 23、rav-dedup 11、rav-flatten-diff 11、eval-persistence 19、draw-claim-scope 18、archive-scan-lzma 7、build-concurrency OK、syntax-checks OK、round114-notification-contract 20/20、round114-back-runtime 23、game-runtime 26、recovery-v2 54、pgn-worker-lifecycle 56、stats-tactics 10。
+- 未跑（须在权威环境补跑后才可上传）：javac、v11/v13 source-gate 与 integration-tests（需 git 基线）、round112/115 聚合（需 javac 与固定基线）、atomic-file-store、25 项全量电池与 APK。
+- Bundle rebuilt deterministically: 1,776,277 B / 29,074 LF / b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b; pins, 8 ledger pointers, verifier/README.md pointer and wiki fact markers advanced in the same batch (java-lines 18,740).

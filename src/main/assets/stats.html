@@ -3599,7 +3599,11 @@ function renderEvalChart(evalData){
     return Math.abs(e.eval)>=90000?(e.eval>0?1000:-1000):e.eval;
   });
   const validEvals=values.filter(v=>v!==null);
-  if(validEvals.length<2)return '<div class="loading">'+T('no_data')+'</div>';
+  // v1.2.4 round-122 (R122-11): the <2 guard bailed out BEFORE the
+  //   single-point <circle> (R120-26) could be drawn, so a selection with
+  //   exactly one valid evaluation showed "no data" although the data was
+  //   there. 0 valid evaluations still returns "no data".
+  if(validEvals.length<1)return '<div class="loading">'+T('no_data')+'</div>';
   const maxEv=Math.max(...validEvals,500);
   const minEv=Math.min(...validEvals,-500);
   const range=maxEv-minEv||1;
@@ -4510,12 +4514,17 @@ function renderPGNText(parsed,evalData,comments){
       // Both king and rook symbols get the piece-color styling.
       const wk=side==='white'?'♔\uFE0E':'♚\uFE0E';
       const wr=side==='white'?'♖\uFE0E':'♜\uFE0E';
+      // v1.2.4 round-122 (R122-15): the castling branches dropped the
+      //   check/mate suffix, so a castling check/mate rendered as a plain
+      //   castle. The suffix must stay visible — the variation regex now keeps
+      //   it in the token and the stats count it from the rendered notation.
+      const _suffix=(move.match(/[+#]+$/)||[''])[0];
       // Long castling (O-O-O or 0-0-0)
       if(move.startsWith('O-O-O')||move.startsWith('0-0-0')){
-        return '<span class="'+pieceClass+'">'+wk+'</span>-O-<span class="'+pieceClass+'">'+wr+'</span>';
+        return '<span class="'+pieceClass+'">'+wk+'</span>-O-<span class="'+pieceClass+'">'+wr+'</span>'+_suffix;
       }
       // Short castling (O-O or 0-0)
-      return '<span class="'+pieceClass+'">'+wk+'</span>-<span class="'+pieceClass+'">'+wr+'</span>';
+      return '<span class="'+pieceClass+'">'+wk+'</span>-<span class="'+pieceClass+'">'+wr+'</span>'+_suffix;
     }
     const isFirstPiece='KQRBN'.includes(move[0]||'');
     // v1.0.4 Rev25 FIX: Promotion symbol rendering. Previously, pawn promotions
@@ -4664,7 +4673,12 @@ function renderPGNText(parsed,evalData,comments){
           vi+=vNumMatch[0].length;
           continue;
         }
-        let vMoveMatch=variationText.substring(vi).match(/^([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?=?[QRBN]?|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][1-8](?:=[QRBN])?[+#]?)/);
+        // v1.2.4 round-122 (R122-15): the castling alternatives had no
+        //   check/mate suffix group (the pawn and piece branches do), so a
+        //   variation "O-O#" was cut down to "O-O" and then counted as
+        //   neither a check nor a mate. The suffix has to stay in the token —
+        //   applySANMove() derives the replayed notation suffix from it.
+        let vMoveMatch=variationText.substring(vi).match(/^([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?=?[QRBN]?|O-O(?:-O)?[+#]?|0-0(?:-0)?[+#]?|[a-h]x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][1-8](?:=[QRBN])?[+#]?)/);
         if(vMoveMatch){
           // v1.0.3: First variation move without a preceding move number — use
           // the inferred side from mainIdxBefore.

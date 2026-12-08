@@ -1109,10 +1109,12 @@ function _updateEngineNotification(info){
   },1000);
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.updateEngineNotification){
-      AndroidBridge.updateEngineNotification('Stockfish 19 · '+info);
+      const _delivered=AndroidBridge.updateEngineNotification('Stockfish 19 · '+info);
       // R-18: the dedup cache is a delivery receipt, not merely a last-attempt
       // marker. Commit it only after the native call returns successfully.
-      _lastNotificationInfo=info;
+      // v1.2.4 round-122 (R122-08): 原生方法现在返回是否真的投递成功；显式 false（服务未运行或
+      //   通知投递失败）时不提交，同一状态之后还能重试。undefined 视为旧原生实现，保持原行为。
+      if(_delivered!==false)_lastNotificationInfo=info;
     }
   }catch(e){console.warn('[AIBridge] updateEngineNotification failed:',e.message);}
 }

@@ -52,11 +52,24 @@
 //   but restoring it keeps the snapshot complete).
 function _snapshotClocks(){
   if(typeof gameClocks==='undefined'||!gameClocks)return null;
+  // v1.2.4 round-122 (R122-05): 快照要带上「本回合至今已消耗的延迟」，**含尚未提交的这一段**。
+  //   只记已提交段的话，撤销/恢复后同一回合的宽限会被重新发放，分段落子比连续计时少扣。
+  let _delayUsed=gameClocks.delayUsedSec||0;
+  const _delayTotal=(gameClocks.type==='bronstein'||gameClocks.type==='usdelay')?(gameClocks.delaySec||0):0;
+  if(_delayTotal>0){
+    const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+    const _c=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
+    if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _monoNow==='function'){
+      const _el=Math.max(0,(_monoNow()-_c.lastMoveTimestamp)/1000);
+      _delayUsed=Math.min(_delayTotal,_delayUsed+Math.min(_el,Math.max(0,_delayTotal-_delayUsed)));
+    }
+  }
   return {
     type:gameClocks.type,
     baseSec:gameClocks.baseSec||0,
     incrementSec:gameClocks.incrementSec||0,
     delaySec:gameClocks.delaySec||0,
+    delayUsedSec:_delayUsed,
     white:{
       remainingSec:gameClocks.white.remainingSec,
       displayRemainingSec:gameClocks.white.displayRemainingSec,
@@ -92,6 +105,7 @@ function _restoreClocks(snap){
   if(snap.baseSec!==undefined)gameClocks.baseSec=snap.baseSec;
   gameClocks.incrementSec=snap.incrementSec||0;
   gameClocks.delaySec=snap.delaySec||0;
+  gameClocks.delayUsedSec=snap.delayUsedSec||0; // v1.2.4 round-122 (R122-05): 撤销/重做不得重新发放本回合延迟
   gameClocks.white.remainingSec=snap.white.remainingSec;
   gameClocks.white.displayRemainingSec=snap.white.displayRemainingSec;
   gameClocks.white.lastMoveTimestamp=now;

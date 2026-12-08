@@ -1190,9 +1190,13 @@ public class MainActivity extends Activity {
         //   stats-page import with no log and no user feedback.
         final long handoffNow = android.os.SystemClock.elapsedRealtime();
         final String pendingStatsPgn = StatsActivity.importedPGNOnStats;
+        // v1.2.4 round-122 (R122-13): the payload TEXT cannot identify a
+        //   request — two imports of the same PGN are byte-identical — so the
+        //   request number issued by setImportedPGN() is the identity.
+        final long pendingStatsPgnReq = StatsActivity.importedPgnRequestNo;
         if (pendingStatsPgn != null
                 && statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)
-                && pendingStatsPgn.equals(_statsImportHandoffDispatchedPgn)) {
+                && pendingStatsPgnReq == _statsImportHandoffDispatchedPgnReq) {
             // v1.2.4 round-117 (R117-05): the previous dispatch has not been
             //   answered yet, so dispatching the SAME payload again would create
             //   a second JS import action. Skipped, not dropped: the callback
@@ -1200,11 +1204,14 @@ public class MainActivity extends Activity {
             //   re-enables a retry if it never answers.
             // v1.2.4 round-118 (R118-01): a DIFFERENT payload is a new import and
             //   must be dispatched even while the older receipt is pending.
+            // v1.2.4 round-122 (R122-13): "same" is now decided by REQUEST
+            //   NUMBER, not by text — the same PGN imported twice is two
+            //   requests, and the second one must be dispatched.
             Log.i(TAG, "Stats import-back handoff still in flight — skipping duplicate dispatch"); // mobsf-ignore: android_logging
         } else if (pendingStatsPgn != null) {
             final String importedPGN = pendingStatsPgn;
             if (webView != null && importedPGN.length() > 0) {
-                final long myDispatchSeq = _beginStatsImportHandoff(handoffNow, importedPGN);
+                final long myDispatchSeq = _beginStatsImportHandoff(handoffNow, importedPGN, pendingStatsPgnReq);
                 String jsonPGN;
                 try {
                     jsonPGN = new org.json.JSONObject().put("pgn", importedPGN).toString();
@@ -1247,7 +1254,10 @@ public class MainActivity extends Activity {
                                 // v1.2.4 round-118 (R118-01): clear ONLY the payload
                                 //   this callback dispatched. A newer PGN written while
                                 //   the receipt was pending must survive.
-                                if (importedPGN.equals(StatsActivity.importedPGNOnStats)) {
+                                // v1.2.4 round-122 (R122-13): the identity is the REQUEST
+                                //   NUMBER — comparing the text cleared a NEWER import
+                                //   that happened to carry the same PGN.
+                                if (pendingStatsPgnReq == StatsActivity.importedPgnRequestNo) {
                                     StatsActivity.importedPGNOnStats = null;
                                 }
                             } else {
@@ -1286,6 +1296,13 @@ public class MainActivity extends Activity {
     //   must not be suppressed by the timestamp, and the older callback must not
     //   clear it.
     private static volatile String _statsImportHandoffDispatchedPgn = null;
+    // v1.2.4 round-122 (R122-13): the request number of the dispatched payload
+    //   — the IDENTITY of a stats-page import. Two imports of the same PGN are
+    //   byte-identical, so the text record above cannot tell them apart; the
+    //   duplicate-dispatch guard and the receipt compare numbers instead.
+    //   No separate reset is needed: the number is only consulted while the
+    //   record is in flight, and the next dispatch overwrites it.
+    private static volatile long _statsImportHandoffDispatchedPgnReq = 0L;
     // v1.2.4 round-120 (R120-02): a receipt may only clear the record of its OWN
     //   dispatch. Without an identity, A's late receipt cleared B's record and B
     //   could be dispatched a second time.
@@ -1306,10 +1323,11 @@ public class MainActivity extends Activity {
      *
      * @return the sequence number that identifies THIS dispatch
      */
-    private static long _beginStatsImportHandoff(long dispatchedAt, String pgn) {
+    private static long _beginStatsImportHandoff(long dispatchedAt, String pgn, long pgnRequestNo) {
         final long seq = _statsImportHandoffSeq.incrementAndGet();
         _statsImportHandoffDispatchedAt = dispatchedAt;
         _statsImportHandoffDispatchedPgn = pgn;
+        _statsImportHandoffDispatchedPgnReq = pgnRequestNo;
         _statsImportHandoffDispatchedSeq.set(seq);
         return seq;
     }

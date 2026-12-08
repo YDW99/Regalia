@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-114，2026-12-06）**：`chess.html` SHA-256 `12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a`
-> / 1739845 B / 28518 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-122，2026-12-08）**：`chess.html` SHA-256 `b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b`
+> / 1776277 B / 29074 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -308,15 +308,15 @@ bundle advanced to `19cbbce2…` (1,743,856 B / 28,594 LF) and both
 `BUNDLE_SHA256` pins moved in the same batch.
 
 - `round116-run-all.py`: same fail-closed contract as the Round-114/115
-  runners. Currently 3 scripts / 28 assertions.
-- `round116-perf-contract-test.js` (14): P2-27 dirty-checked DOM writes, P2-28
+  runners. Currently 3 scripts / 30 assertions.
+- `round116-perf-contract-test.js` (15): P2-27 dirty-checked DOM writes, P2-28
   memoised analyzed count, P2-33 trim-at-load, P2-34 refcounted audio-node
   release and P2-36 PV→SAN cache reuse — each with a measured counter.
 - `round116-java-stream-test.py` (9): P2-32 chunked UTF-8 write round-trips
   byte-identically, never splits a surrogate pair, refuses an over-cap payload
   with the target untouched and no temp residue, and the two-argument overload
   still works.
-- `round116-verifier-manifest-test.py` (5): every workflow-invoked verifier
+- `round116-verifier-manifest-test.py` (6): every workflow-invoked verifier
   script must be `live` in `verifier/LIVE-MANIFEST.md`, every live/manual
   entry must exist, and v4-v8 must stay `archived`.
 

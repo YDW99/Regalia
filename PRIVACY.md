@@ -1,4 +1,4 @@
-> **交付轮次**：2026-12-07 已实施 round-115 的内部健壮性收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储中，但 schema v2 会保存下述更多对局状态；新增／补全的 Toast 与对话框只显示本地结果。当前清单见 `PATCH-NOTES.md` 末尾，历史记录保持 append-only。
+> **交付轮次**：2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储中，但 schema v2 会保存下述更多对局状态；新增／补全的 Toast 与对话框只显示本地结果。当前清单见 `PATCH-NOTES.md` 顶部，历史记录保持 append-only。
 
 # Privacy Policy — Regalia
 
@@ -39,8 +39,9 @@ added or changed.
   rename can still roll back after a crash; no new storage location is used.
 - **Temporary-file cleanup is best-effort.** An over-cap write tries to delete its
   temporary file but only logs a failed delete, and the startup sweep deliberately
-  keeps up to 8 MiB of stale temporaries, so some cached bytes can remain on the
-  device.
+  keeps up to 8 MiB of stale temporaries **per directory** (the PGN cache directory
+  and the files directory each have their own budget, so up to roughly 16 MiB can
+  remain in total), so some cached bytes can remain on the device.
 - **Flushing is best-effort, not a durability guarantee.** `flushAllState()` waits
   for a JavaScript callback or a 300 ms timeout before committing preferences, and
   `persistentFlush()` may return failure while its caller does not check the
@@ -63,7 +64,10 @@ no-storage change.
   contact, location, device identifier, analytics identifier or new data category
   is introduced. Restore, discard, timeout, a new game and failed validation do
   not transmit the snapshot. Declining or timing out the multi-choice recovery
-  prompt follows the negative path and clears the pending snapshot.
+  prompt follows the negative path and clears the pending snapshot on a best-effort
+  basis: the delete can fail, and a snapshot that has not expired yet (within
+  1 hour) and is still in local persistent storage will be offered for recovery
+  again by `_tryRecovery()` on the next launch.
 - **New/completed feedback is local-only.** Localized Toasts/receipts cover
   file-picker unavailable or empty results, statistics HTML export success or
   failure, clipboard fallback failure, and engine initialization/recovery

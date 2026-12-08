@@ -119,6 +119,19 @@ public class StatsActivity extends Activity {
     // Cleared to null when MainActivity reads it (one-shot consumption).
     // Static so MainActivity can access it without holding a StatsActivity ref.
     public static volatile String importedPGNOnStats = null;
+    // v1.2.4 round-122 (R122-13): identity of the pending stats-page PGN.
+    //   The payload TEXT cannot identify a request: importing the SAME PGN
+    //   twice produces byte-identical payloads, so MainActivity could not tell
+    //   a new import from the one it had already handed over. Every
+    //   setImportedPGN() call now takes a fresh request number.
+    private static final java.util.concurrent.atomic.AtomicLong _importedPgnRequestNo =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    /** v1.2.4 round-122 (R122-13): the request number of the payload currently
+     *  held in {@link #importedPGNOnStats}. Published AFTER the payload, so a
+     *  reader that snapshots payload-then-number sees the number that belongs
+     *  to that payload — a torn pair can only carry an OLDER number, which
+     *  delays a dispatch instead of clearing a newer payload. */
+    public static volatile long importedPgnRequestNo = 0L;
     // v1.2.4 round-85 (PR #64 review): stats PGN import generation. PGN file
     //   reads run on a background thread ("regalia-stats-pgn-read") — a slow
     //   provider (cloud drive) can keep read A in flight long after the user
@@ -692,8 +705,12 @@ public class StatsActivity extends Activity {
             // One-shot: MainActivity clears the field after reading it.
             @JavascriptInterface
             public void setImportedPGN(String pgnText) {
-                // round-47 (S2696 kept): importedPGNOnStats 为跨 Activity 静态握手字段（此处 stash、MainActivity.onResume 读取后清零），有意写 static 字段。
+                // round-47 (S2696 kept): importedPGNOnStats / importedPgnRequestNo 为跨 Activity 静态握手字段（此处 stash、MainActivity.onResume 读取后清零），有意写 static 字段。
                 importedPGNOnStats = pgnText;
+                // v1.2.4 round-122 (R122-13): a fresh request number for EVERY
+                //   import — the payload text alone cannot tell two imports of
+                //   the same PGN apart.
+                importedPgnRequestNo = _importedPgnRequestNo.incrementAndGet();
                 Log.i(TAG, "Recorded imported PGN on stats page (" +
                         (pgnText != null ? pgnText.length() : 0) + " chars)"); // mobsf-ignore: android_logging
             }

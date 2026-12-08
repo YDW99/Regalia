@@ -78,7 +78,7 @@ WebView 只加载本地 asset，并禁用：
 - `setAllowUniversalAccessFromFileURLs(false)`
 - `setMixedContentMode(MIXED_CONTENT_NEVER_ALLOW)`
 
-**这构成一条重要的安全前提**：桥接面（当前 **<!-- fact:bridge-methods -->106<!-- /fact --> 个** `@JavascriptInterface` 方法声明；按 WebView 拆分为 `StockfishNative` 92 + `StatsActivity` 13 = 105，来源：CodeRabbit PR #68 实测，与逐个复算吻合，**复算命令待补**）之所以可信，是因为页面内永不出现 XSS。因此"桥接面最小化"与"回调契约对齐"是安全属性，见 [架构](Architecture) 的「跨域契约」。
+**这构成一条重要的安全前提**：桥接面（当前 **<!-- fact:bridge-methods -->106<!-- /fact --> 个** `@JavascriptInterface` 方法声明；按 WebView 拆分为 `StockfishNative` 93 + `StatsActivity` 13 = 106，来源：CodeRabbit PR #68 实测，与逐个复算吻合，复算：`python3 verifier/v13/wiki-facts.py`；v1.2.4 round-122 更正：此前此处写成 92 + 13 = 105）之所以可信，是因为页面内永不出现 XSS。因此"桥接面最小化"与"回调契约对齐"是安全属性，见 [架构](Architecture) 的「跨域契约」。
 
 ## 文件写入
 

@@ -664,8 +664,9 @@ public class EngineService extends Service {
      * @param context Android context
      * @param info    Status string (v1.0.1: one of "ready" / "analyzing" / "error: ...")
      */
-    public static void updateNotification(Context context, String info) {
-        if (!isRunning || info == null) return;
+    public static boolean updateNotification(Context context, String info) {
+        // v1.2.4 round-122 (R122-08): 返回是否真的投递成功（服务未运行 / 通知管理器缺失 / 抛异常均为 false）
+        if (!isRunning || info == null) return false;
         lastStatusInfo = info;
         try {
             // v1.2.3 round-13 (P3): corrected misleading comment — NotificationManager.notify
@@ -674,7 +675,7 @@ public class EngineService extends Service {
             //   from the JS bridge) is fine here.
             android.app.NotificationManager nm =
                     (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
+            if (nm == null) return false;
 
             String title = "Regalia";
 
@@ -688,8 +689,10 @@ public class EngineService extends Service {
             // v1.0.5 Rev55: Use the shared helper (was duplicated inline here).
             Notification notification = buildNotificationWithContent(context, title, info, contentIntent);
             nm.notify(NOTIFICATION_ID, notification);
+            return true;
         } catch (Throwable e) {
             Log.w(TAG, "Failed to update notification", e);
+            return false;
         }
     }
 

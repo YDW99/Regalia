@@ -1,4 +1,4 @@
-> **交付轮次**：本树实施 **round-114**（2026-12-06）：补齐 round-113 审查遗漏的运行时、恢复、Worker／BACK／反馈契约，并同步双语手册、许可台账、CI 与发布材料。版本保持 1.2.4／10204；当前状态见 `PATCH-NOTES.md` 末尾，历史记录保持 append-only。
+> **交付轮次**：本树实施 **round-122**（2026-12-08）：审查响应轮，收口文档口径（门禁清单、隐私声明、桥接口径）并同步许可台账。版本保持 1.2.4／10204；当前状态见 `PATCH-NOTES.md` 顶部，历史记录保持 append-only。
 
 # Regalia ♔
 
@@ -287,7 +287,7 @@ Regalia/
 ├── LICENSE&NOTICE.zip          # Combined license/notice archive (maintainer-updated; never auto-reverted)
 ├── PRIVACY.md                  # Privacy policy
 ├── BUILDING.md                 # Build instructions
-├── PATCH-NOTES.md              # Delivery/patch notes (append-only; latest entries at the end)
+├── PATCH-NOTES.md              # Delivery/patch notes (append-only; latest entries at the top)
 ├── UBIQUITOUS_LANGUAGE.md      # Domain terminology glossary (English) — 80+ chess/engine/PGN/UI terms
 ├── Regalia-bug-hunting-methodology.md # Hidden-bug discovery & repair methodology
 ├── About_v18.x.x_.md           # Historical v18.x.x versioning note
