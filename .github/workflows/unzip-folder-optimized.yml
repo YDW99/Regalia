@@ -1429,3 +1429,33 @@ jobs:
               `::notice::dispatched Android CI (code-checks / compileDebugJavaWithJavac) ` +
               `on ${ref} for the newly committed SHA — this DISCOVERS a broken tree, ` +
               `it cannot PREVENT one from landing (the commit is already pushed)`);
+
+      - name: Trigger wiki publish on the newly pushed commit
+        # round-123 (R123-38): publish-wiki.yml only starts on a push whose
+        #   paths match docs/wiki/** (or on workflow_dispatch). This job pushes
+        #   with GITHUB_TOKEN, and GitHub does NOT start a workflow run for a
+        #   GITHUB_TOKEN push — so docs/wiki/ changes carried by upload.zip
+        #   land on the branch without ever publishing the wiki, and the wiki
+        #   silently stays on the previous content. Dispatch publish-wiki.yml
+        #   explicitly on the SAME branch, the same way android-ci.yml and the
+        #   read-only verifier run are dispatched above. The existing push
+        #   trigger path is kept: a direct push of docs/wiki/** still
+        #   publishes on its own.
+        #
+        #   publish-wiki.yml declares workflow_dispatch with no inputs, so none
+        #   are passed. The job already holds `actions: write`.
+        if: ${{ steps.commit.outputs.pushed == 'true' }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const ref = '${{ github.ref_name }}';
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'publish-wiki.yml',
+              ref,
+            });
+            console.log(
+              `::notice::dispatched a wiki publish run on ${ref} for the newly ` +
+              `committed SHA (docs/wiki/** carried by upload.zip)`);

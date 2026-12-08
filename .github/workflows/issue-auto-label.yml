@@ -108,6 +108,17 @@ jobs:
               if (!k) return false;
               const variants = [k, ...(FORMS[k.toLowerCase()] || [])];
               return variants.some((v) => {
+                // v1.2.4 round-123 (R123-37): a CJK keyword has no ASCII word
+                //   boundary, so the (^|[^a-z0-9])kw([^a-z0-9]|$) pattern never
+                //   matches when the keyword touches a latin letter or digit
+                //   (e.g. 内存泄漏bug) and the Chinese bug report is silently
+                //   unlabelled. Non-ASCII keywords are matched as plain
+                //   substrings instead; pure ASCII keywords keep the word
+                //   boundary, so ai/ui still cannot match inside a word.
+                //   combined is already lowercased.
+                if (/[^\x00-\x7f]/.test(v)) {
+                  return combined.includes(v.toLowerCase());
+                }
                 const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                 return new RegExp('(^|[^a-z0-9])' + escaped + '([^a-z0-9]|$)', 'i')
                   .test(combined);
