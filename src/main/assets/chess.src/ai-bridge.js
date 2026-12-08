@@ -6444,7 +6444,10 @@ function _buildReviewEvalViewModel(after,before,isMoverWhite){
       }
     }else{
       const internal=whiteValue-beforeValue;
-      vm.mateGood=playerSign*internal>0;
+      // v1.2.4 round-123 (R123-23): internal===0 → 同一方的终局与将杀是同一个分值
+      //   （白方 #+1 → 终局 1-0，两边都是 90000）：变化量为零时保持中性色，不能按
+      //   「没变好」染红（完成将杀会被显示成「局势恶化」）。非零变化沿用玩家视角配色。
+      vm.mateGood=internal===0?null:(playerSign*internal>0);
     }
     if(mateLabel&&!beforeMate)vm.deltaText=T('checkmate_arrow');
     else if(!mateLabel&&beforeMate)vm.deltaText=T('escape_mate');

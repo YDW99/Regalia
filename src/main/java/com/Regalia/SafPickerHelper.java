@@ -376,6 +376,18 @@ public class SafPickerHelper {
     }
 
     /**
+     * v1.2.4 round-123 (R123-21): the bilingual "a PGN import picker is
+     *   already open" notice. Same T() bridge as
+     *   showExportAlreadyInProgressToast() — the export side refuses a
+     *   second export of the same kind for the very same reason, so the
+     *   import side follows the established pattern.
+     */
+    private void showPgnImportPickerBusyToast() {
+        callbacks.postJsCallback(
+                "if(typeof showToast==='function')showToast(T('pgn_import_picker_busy'));");
+    }
+
+    /**
      * v1.2.4 round-100 (T-51): cancel ONLY the pending export that owns this
      *   request code. An export of a DIFFERENT kind that is still in flight
      *   keeps its pending content — the old global cancel destroyed it, so
@@ -610,8 +622,10 @@ public class SafPickerHelper {
     public void openSystemFilePicker() {
         // v1.2.3 round-62 (dedup): thin wrapper — the launch logic lives in
         //   openOpenDocumentPicker (was a line-for-line duplicate pair).
+        // v1.2.4 round-123 (R123-21): the settings import has no pending slot
+        //   to release, so it passes no cleanup.
         openOpenDocumentPicker(new String[]{"text/plain", "application/octet-stream"},
-                REQUEST_CODE_IMPORT_SETTINGS, "openSystemFilePicker");
+                REQUEST_CODE_IMPORT_SETTINGS, "openSystemFilePicker", null);
     }
 
     // v1.2.4 round-120 (R120-11): identity of the PGN pick that is currently
@@ -639,17 +653,56 @@ public class SafPickerHelper {
      * v1.2.4 round-120 (R120-11): open the PGN picker and remember which JS
      * request it belongs to. A null id (older JS / no-arg bridge call) keeps
      * the previous behaviour: the callback simply carries no identity.
+     *
+     * v1.2.4 round-123 (R123-21): at most ONE pending PGN picker at a time.
+     * The second open used to OVERWRITE the id slot, so the first pick's
+     * result came back under the SECOND pick's identity and the file the
+     * user actually chose was dropped without any user-visible feedback.
+     * A refused open keeps the pending slot untouched, tells the user and
+     * reports the refusal to the caller, so the page can restore the
+     * request id it had before.
+     *
+     * @return true when the picker was launched; false when the open was
+     *         refused (a PGN pick is still pending) or the launch failed.
      */
-    public void openPGNFilePicker(String requestId) {
+    public boolean openPGNFilePicker(String requestId) {
         // v1.2.4 round-122 (R122-14): every pick re-arms the slot — the claim
         //   belongs to the PREVIOUS pick's result, not to this one.
+        final boolean busy;
         synchronized (_pgnRequestLock) {
-            _pendingPgnRequestId = requestId;
-            _pendingPgnRequestClaimed = false;
+            busy = (_pendingPgnRequestId != null && !_pendingPgnRequestClaimed);
+            if (!busy) {
+                _pendingPgnRequestId = requestId;
+                _pendingPgnRequestClaimed = false;
+            }
+        }
+        if (busy) {
+            Log.w(TAG, "openPGNFilePicker: a PGN import picker is already pending — refusing a second one"); // mobsf-ignore: android_logging
+            showPgnImportPickerBusyToast();
+            return false;
         }
         // v1.2.3 round-62 (dedup): thin wrapper — see openSystemFilePicker.
-        openOpenDocumentPicker(new String[]{"application/x-chess-pgn", "text/plain", "application/octet-stream"},
-                REQUEST_CODE_IMPORT_PGN, "openPGNFilePicker");
+        // v1.2.4 round-123 (R123-21): the cleanup releases the pending pick
+        //   when the picker never opened — a slot left armed would refuse
+        //   every later import as "busy" forever.
+        return openOpenDocumentPicker(new String[]{"application/x-chess-pgn", "text/plain", "application/octet-stream"},
+                REQUEST_CODE_IMPORT_PGN, "openPGNFilePicker",
+                new Runnable() {
+                    @Override public void run() { _clearPendingPgnRequest(); }
+                });
+    }
+
+    /**
+     * v1.2.4 round-123 (R123-21): release the pending PGN pick. The slot is
+     * cleared when the picker never opened, when the user cancelled it, and
+     * when the open was refused. A slot left armed would make every later
+     * import fail with "a picker is already open".
+     */
+    private void _clearPendingPgnRequest() {
+        synchronized (_pgnRequestLock) {
+            _pendingPgnRequestId = null;
+            _pendingPgnRequestClaimed = false;
+        }
     }
 
     /**
@@ -661,15 +714,27 @@ public class SafPickerHelper {
      * (v18.6.0 FIX kept: some OEM pickers — Xiaomi HyperOS — hide .txt
      * files when the primary type is "text/plain"), and the catch path
      * with its JS toast.
+     *
+     * v1.2.4 round-123 (R123-21): the launch result is reported to the
+     *   caller, and the cleanup runs on EVERY failure path (no Activity, the
+     *   outer catch, and the UI-thread launch failure) — the last one happens
+     *   after this method returned, so only the callback can release the
+     *   pending state then.
+     *
+     * @param onLaunchFailed run when the picker could not be started; may be
+     *                       null (the settings import keeps no pending slot).
+     * @return true when the launch was scheduled, false when it failed.
      */
-    private void openOpenDocumentPicker(String[] mimeTypes, int requestCode, String logLabel) {
+    private boolean openOpenDocumentPicker(String[] mimeTypes, int requestCode, String logLabel,
+                                           final Runnable onLaunchFailed) {
         Activity activity = activityRef.get();
         if (activity == null) {
             Log.w(TAG, logLabel + ": no valid Activity reference"); // mobsf-ignore: android_logging
             // v1.2.4 round-112 (L-01): bilingual through the T() bridge
             //   instead of the hardcoded English literal.
             showActivityUnavailableToast();
-            return;
+            if (onLaunchFailed != null) onLaunchFailed.run();
+            return false;
         }
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -690,13 +755,17 @@ public class SafPickerHelper {
                     } catch (Throwable t) {
                         Log.e(TAG, "SAF import picker failed on UI thread", t); // mobsf-ignore: android_logging
                         showFilePickerUnavailableToast();
+                        if (onLaunchFailed != null) onLaunchFailed.run();
                     }
                 }
             });
         } catch (Throwable e) {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
             showFilePickerUnavailableToast();
+            if (onLaunchFailed != null) onLaunchFailed.run();
+            return false;
         }
+        return true;
     }
 
     /** 处理 SAF 设置导入结果 */
@@ -727,7 +796,13 @@ public class SafPickerHelper {
 
     /** 处理 SAF PGN 导入结果 */
     public void handlePGNImportResult(final Intent data) {
-        if (data == null || data.getData() == null) return;
+        if (data == null || data.getData() == null) {
+            // v1.2.4 round-123 (R123-21): the pick produced no file — the
+            //   pending pick must be released, or every later import would be
+            //   refused as "a picker is already open".
+            _clearPendingPgnRequest();
+            return;
+        }
         // v1.2.4 round-120 (R120-11): claim the identity ONCE, on the UI thread,
         //   before the worker starts — a second pick that lands while this read
         //   is still running must not be able to steal or clear this id.
@@ -751,18 +826,45 @@ public class SafPickerHelper {
             @Override public void run() {
                 try {
                     Uri uri = data.getData();
-                    String content = readPgnFromUri(uri);
+                    String content = readPgnFromUri(uri, requestId);
                     content = sanitizePgnContent(content);
                     String jsonContent = encodePgnAsJson(content, requestId);
                     callbacks.postJsCallback("if(typeof onPGNFileRead==='function'){try{var _d=" + jsonContent + ";onPGNFileRead(_d.content,_d.requestId);}catch(e){console.error('PGN file read callback error:',e);}}");
                 } catch (Throwable e) {
                     Log.e(TAG, "handlePGNImportResult failed", e);
-                    callbacks.postJsCallback("if(typeof showToast==='function')showToast(" +
-                            callbacks.escapeJsString(
-                                    isEnglishMode() ? "Failed to read PGN file" : "PGN \u6587\u4ef6\u8bfb\u53d6\u5931\u8d25") + ")");
+                    // v1.2.4 round-123 (R123-20): the failure is reported WITH
+                    //   the request id, so the page can drop the notice of a
+                    //   read that a newer action already superseded. The old
+                    //   direct showToast() bypassed that check and overwrote
+                    //   the current import's own feedback (showToast is one
+                    //   slot). The page owns the wording (i18n key
+                    //   pgn_read_failed).
+                    notifyPgnReadFailed(requestId);
                 }
             }
         }, "regalia-saf-pgn-read").start();
+    }
+
+    /**
+     * v1.2.4 round-123 (R123-20): report a failed PGN read to the page WITH
+     * the request id. The page compares the id with its active request and
+     * only then shows the notice (i18n key pgn_read_failed) — a read that a
+     * newer action superseded must not overwrite the current feedback.
+     */
+    private void notifyPgnReadFailed(String requestId) {
+        callbacks.postJsCallback(
+                "if(typeof onPGNFileReadFailed==='function'){"
+                + "try{onPGNFileReadFailed(" + jsRequestIdLiteral(requestId) + ");}"
+                + "catch(e){console.error('PGN file read failed callback error:',e);}}");
+    }
+
+    /**
+     * v1.2.4 round-123 (R123-20): the request id as a JSON literal for the
+     * JS callbacks. A null id stays a JSON null (the page treats it as "no
+     * identity" and shows the notice), a real id is quoted and escaped.
+     */
+    private static String jsRequestIdLiteral(String requestId) {
+        return (requestId == null) ? "null" : JSONObject.quote(requestId);
     }
 
     // v1.2.1: takePersistableReadPermission 已删除 —— 一次性读取不需要持久授权。
@@ -784,8 +886,13 @@ public class SafPickerHelper {
                 SETTINGS_MAX_CHARS, 0, "Settings file", null);
     }
 
-    /** 从 URI 读取 PGN 内容（含截断保护） */
-    private String readPgnFromUri(Uri uri) throws Throwable {
+    /**
+     * 从 URI 读取 PGN 内容（含截断保护）
+     *
+     * v1.2.4 round-123 (R123-20): the request id rides along, so the
+     *   truncation notice can be attributed to the pick it belongs to.
+     */
+    private String readPgnFromUri(Uri uri, String requestId) throws Throwable {
         // v1.2.3 round-62 (dedup): the chunked read + line-cap loop moved to
         //   FileIoHelper.readCappedText (3-way duplicate collapsed: this
         //   method, readTextFromUri, StatsActivity's PGN import). The PGN
@@ -804,10 +911,17 @@ public class SafPickerHelper {
             //   the imported game record with a bogus annotation, and it was
             //   re-exported into every saved PGN afterwards. Report it to the
             //   user instead; the payload stays clean.
+            // v1.2.4 round-123 (R123-20): the notice carries the request id,
+            //   so the page can drop the notice of a read that a newer action
+            //   already superseded. The old direct showToast() bypassed that
+            //   check and overwrote the current import's own feedback
+            //   (showToast is one slot). The page owns the wording (i18n key
+            //   pgn_truncated_notice).
             if (callbacks != null) {
                 callbacks.postJsCallback(
-                    "if(typeof showToast==='function')showToast("
-                    + "typeof T==='function'?T('pgn_truncated_notice'):'PGN file was truncated');");
+                    "if(typeof onPGNFileReadTruncated==='function'){"
+                    + "try{onPGNFileReadTruncated(" + jsRequestIdLiteral(requestId) + ");}"
+                    + "catch(e){console.error('PGN file truncated callback error:',e);}}");
             }
         }
         return content;

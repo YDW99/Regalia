@@ -133,6 +133,17 @@ public class EngineConfigHelper {
     //   background restore was introduced to avoid.
     private final Object _engineOptionSendLock = new Object();
 
+    // v1.2.4 round-123 (R123-09): the Threads/Hash values that were LAST
+    //   actually written to the live engine. The manual preference fields
+    //   (engineThreads / engineHash) are NOT a mirror of the engine: with
+    //   autoConfig on, the engine runs the DETECTED values while the
+    //   preferences still hold the manual ones (round-94 P1-11 forbids
+    //   writing the detected values back), so the page showed a number the
+    //   engine was not using. These two fields are the honest mirror; 0
+    //   means "nothing applied yet" (a valid Threads/Hash value is >= 1).
+    private volatile int _lastAppliedThreads = 0;
+    private volatile int _lastAppliedHash = 0;
+
     /** 回调接口 — 由 StockfishNative 实现 */
     public interface Callbacks {
         // ----- 引擎状态查询 -----
@@ -458,13 +469,21 @@ public class EngineConfigHelper {
                                 //   trip. The restore used to wait for two
                                 //   readyoks (up to 6s) on this background
                                 //   thread; it now only writes the options.
+                                final int restoreThreads = callbacks.getEngineThreads();
+                                final int restoreHash = callbacks.getEngineHash();
                                 final java.util.List<OptionRequest> restore =
                                         new java.util.ArrayList<OptionRequest>();
                                 restore.add(new OptionRequest(OPT_THREADS,
-                                        String.valueOf(callbacks.getEngineThreads())));
+                                        String.valueOf(restoreThreads)));
                                 restore.add(new OptionRequest("Hash",
-                                        String.valueOf(callbacks.getEngineHash())));
-                                callbacks.sendSetOptionBatch(restore);
+                                        String.valueOf(restoreHash)));
+                                final OptionBatchResult restored = callbacks.sendSetOptionBatch(restore);
+                                // v1.2.4 round-123 (R123-09): the restored manual
+                                //   values are what the engine runs now.
+                                if (restored != null && restored.sentCount() == restored.count) {
+                                    _lastAppliedThreads = restoreThreads;
+                                    _lastAppliedHash = restoreHash;
+                                }
                             }
                         }
                     // v1.2.4 round-104 (T-19): catch Exception, not Throwable — the
@@ -618,7 +637,16 @@ public class EngineConfigHelper {
                                 new java.util.ArrayList<OptionRequest>();
                         publish.add(new OptionRequest(OPT_THREADS, String.valueOf(optimalThreads)));
                         publish.add(new OptionRequest("Hash", String.valueOf(optimalHashMB)));
-                        callbacks.sendSetOptionBatch(publish);
+                        final OptionBatchResult published = callbacks.sendSetOptionBatch(publish);
+                        // v1.2.4 round-123 (R123-09): the detected values ARE what
+                        //   the engine runs from now on — record them as the last
+                        //   applied ones. The manual preference fields stay
+                        //   untouched (round-94 P1-11); a failed write leaves the
+                        //   previous record in place.
+                        if (published != null && published.sentCount() == published.count) {
+                            _lastAppliedThreads = optimalThreads;
+                            _lastAppliedHash = (int) optimalHashMB;
+                        }
                     }
                     // v1.2.4 round-94 (P1-11): NEVER persist detected values
                     //   into the MANUAL preference fields. Auto-detected
@@ -735,6 +763,26 @@ public class EngineConfigHelper {
         return bigCores;
     }
 
+    // ===================== LAST APPLIED VALUES =====================
+
+    /**
+     * v1.2.4 round-123 (R123-09): the Threads value that was last actually
+     * written to the live engine, or 0 when nothing has been applied yet.
+     * StockfishNative.notifyEngineInfo() reports THIS instead of the manual
+     * preference field, so the page shows what the engine really runs.
+     */
+    public int getLastAppliedThreads() {
+        return _lastAppliedThreads;
+    }
+
+    /**
+     * v1.2.4 round-123 (R123-09): the Hash value (MB) that was last actually
+     * written to the live engine, or 0 when nothing has been applied yet.
+     */
+    public int getLastAppliedHash() {
+        return _lastAppliedHash;
+    }
+
     // ===================== APPLY ALL SETTINGS =====================
 
     /**
@@ -807,17 +855,34 @@ public class EngineConfigHelper {
         //   callbacks.isEngineReady() stays OUTSIDE the lock — it must not hold
         //   the send lock while probing engine state.
         final OptionBatchResult result;
+        int manualThreads = 0;
+        int manualHash = 0;
         synchronized (_engineOptionSendLock) {
             final java.util.List<OptionRequest> batch = new java.util.ArrayList<OptionRequest>();
-            if (!autoConfig) {
+            // v1.2.4 round-123 (R123-08): the switch is re-read HERE, inside the
+            //   send lock — the snapshot taken at the top of the method was read
+            //   OUTSIDE any lock, so a switch flipped in between decided from a
+            //   stale value. With autoConfig turned OFF in that window the
+            //   detection publish was discarded (its own guard reads the switch
+            //   under _autoConfigLock) and nothing replaced the detected
+            //   Threads/Hash, because this branch still skipped the manual
+            //   values on the strength of the stale snapshot — the manual values
+            //   only arrived at the NEXT applySettings(). The reverse window
+            //   pushed manual values into an engine that was running detected
+            //   ones. isAutoConfigEnabled() is a plain volatile read, so reading
+            //   it under the send lock cannot invert the lock order
+            //   (_autoConfigLock -> _engineOptionSendLock -> _readyOkLock).
+            if (!callbacks.isAutoConfigEnabled()) {
                 // v1.2.4 round-105 (T-03): same read-then-send shape as the restore
                 //   task, and importSettings() runs it on a BACKGROUND thread while
                 //   setEngineThreads() is reachable from the JS bridge thread.
                 if (callbacks.engineSupportsOption(OPT_THREADS)) {
-                    batch.add(new OptionRequest(OPT_THREADS, String.valueOf(callbacks.getEngineThreads())));
+                    manualThreads = callbacks.getEngineThreads();
+                    batch.add(new OptionRequest(OPT_THREADS, String.valueOf(manualThreads)));
                 }
                 if (callbacks.engineSupportsOption("Hash")) {
-                    batch.add(new OptionRequest("Hash", String.valueOf(callbacks.getEngineHash())));
+                    manualHash = callbacks.getEngineHash();
+                    batch.add(new OptionRequest("Hash", String.valueOf(manualHash)));
                 }
             }
             // Common options (applied identically regardless of autoConfig)
@@ -849,6 +914,16 @@ public class EngineConfigHelper {
                 }
             }
             result = callbacks.sendSetOptionBatch(batch);
+            // v1.2.4 round-123 (R123-09): the manual values that just went out
+            //   are what the engine runs now. A failed write is named by the
+            //   batch ledger, so a failed option does not overwrite the record.
+            final String failedOption = (result != null) ? result.failedName() : null;
+            if (manualThreads > 0 && !OPT_THREADS.equals(failedOption)) {
+                _lastAppliedThreads = manualThreads;
+            }
+            if (manualHash > 0 && !"Hash".equals(failedOption)) {
+                _lastAppliedHash = manualHash;
+            }
         }
         if (!callbacks.isEngineReady()) return;
         if (result != null && result.sentCount() < result.count) {
@@ -898,6 +973,8 @@ public class EngineConfigHelper {
             //   INSIDE it -- see _engineOptionSendLock.
             synchronized (_engineOptionSendLock) {
                 callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(threads));
+                // v1.2.4 round-123 (R123-09): the engine runs this value now.
+                _lastAppliedThreads = threads;
             }
         }
     }
@@ -923,6 +1000,8 @@ public class EngineConfigHelper {
         if (callbacks.isEngineReady()) {
             synchronized (_engineOptionSendLock) {
                 callbacks.sendSetOptionAndWait("Hash", String.valueOf(hashMB));
+                // v1.2.4 round-123 (R123-09): the engine runs this value now.
+                _lastAppliedHash = hashMB;
             }
         }
     }

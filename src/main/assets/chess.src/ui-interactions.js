@@ -52,34 +52,46 @@
 //   but restoring it keeps the snapshot complete).
 function _snapshotClocks(){
   if(typeof gameClocks==='undefined'||!gameClocks)return null;
-  // v1.2.4 round-122 (R122-05): 快照要带上「本回合至今已消耗的延迟」，**含尚未提交的这一段**。
+  // v1.2.4 round-123 (R123-14 / F47): 一次读数算两件事 —— 行棋方的「有效余额」
+  //   与本回合「已用宽限」。旧实现用一次新的 _monoNow() 算宽限，却把上一次
+  //   tick（200ms 周期）留下的显示值写进快照，恢复时最多多还一个 tick 周期。
+  //   v1.2.4 round-122 (R122-05): 快照要带上「本回合至今已消耗的延迟」，**含尚未提交的这一段**。
   //   只记已提交段的话，撤销/恢复后同一回合的宽限会被重新发放，分段落子比连续计时少扣。
+  const _now=(typeof _monoNow==='function')?_monoNow():null;
+  // 棋钟已暂停：_pauseGameClock 已把暂停前的时间结算进 remainingSec，
+  //   冻结期不能按当前时间重算，否则暂停越久快照里的余额越低。
+  const _paused=(typeof window!=='undefined'&&window._clockPauseStart!=null);
+  const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+  const _side=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
   let _delayUsed=gameClocks.delayUsedSec||0;
   const _delayTotal=(gameClocks.type==='bronstein'||gameClocks.type==='usdelay')?(gameClocks.delaySec||0):0;
-  if(_delayTotal>0){
-    const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
-    const _c=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
-    if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _monoNow==='function'){
-      const _el=Math.max(0,(_monoNow()-_c.lastMoveTimestamp)/1000);
+  let _effective=null;
+  if(_side&&!_paused&&_now!=null&&typeof _side.lastMoveTimestamp==='number'&&typeof _side.remainingSec==='number'){
+    const _el=Math.max(0,(_now-_side.lastMoveTimestamp)/1000);
+    // 本回合开始时还没用掉的宽限（复用 ui-gameflow.js 的同一口径）
+    const _allow=(typeof _clockDelayAllowance==='function')?_clockDelayAllowance():0;
+    if(_delayTotal>0){
       _delayUsed=Math.min(_delayTotal,_delayUsed+Math.min(_el,Math.max(0,_delayTotal-_delayUsed)));
     }
+    // 有效余额 = 已提交余额 - 本回合实际扣掉的时间（与 _tickGameClock 同一公式）
+    _effective=Math.max(0,_side.remainingSec-Math.max(0,_el-_allow));
   }
+  const _sideSnap=function(c,isToMove){
+    const _eff=(isToMove&&_effective!=null)?_effective:null;
+    return {
+      remainingSec:_eff!=null?_eff:c.remainingSec,
+      displayRemainingSec:_eff!=null?_eff:c.displayRemainingSec,
+      lastMoveTimestamp:c.lastMoveTimestamp
+    };
+  };
   return {
     type:gameClocks.type,
     baseSec:gameClocks.baseSec||0,
     incrementSec:gameClocks.incrementSec||0,
     delaySec:gameClocks.delaySec||0,
     delayUsedSec:_delayUsed,
-    white:{
-      remainingSec:gameClocks.white.remainingSec,
-      displayRemainingSec:gameClocks.white.displayRemainingSec,
-      lastMoveTimestamp:gameClocks.white.lastMoveTimestamp
-    },
-    black:{
-      remainingSec:gameClocks.black.remainingSec,
-      displayRemainingSec:gameClocks.black.displayRemainingSec,
-      lastMoveTimestamp:gameClocks.black.lastMoveTimestamp
-    }
+    white:_sideSnap(gameClocks.white,_turn==='white'),
+    black:_sideSnap(gameClocks.black,_turn==='black')
   };
 }
 // Restore clocks from a snapshot, rebasing lastMoveTimestamp to the monotonic
@@ -431,6 +443,9 @@ const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({n
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
+// v1.2.4 round-123 (R123-11): 拒绝记录只在本回合有效 —— 落子提交后清空，
+//   否则同一局面以后再出现时会被旧记录挡住（函数由 game-logic.js 提供）。
+if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
 // v1.0.4 EXPANSION (this round): compute and cache visual annotations
 // ([%csl]/[%cal]) for this move. The cache key is the moveRecords index.
 // Selection rules:
@@ -623,6 +638,8 @@ _restoreClocks(prev.clocks);
 steps++;
 if(gameState.currentTurn===playerColor)break;
 }
+// v1.2.4 round-123 (R123-11): 撤销后本回合的拒绝记录失效（只在本回合有效）。
+if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
 // v1.0.5 Round-6 Rev64 (2026.6.27): Invalidate cached PGN-related data for the
 // undone moves. After undo, moveRecords is shorter; any cache entries keyed by
 // move index beyond the new length correspond to moves that no longer exist.
@@ -727,6 +744,8 @@ if(selectedSquare){
 moveRecords=nxt.moveRecords;lastMove=nxt.lastMove;gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
 // v1.2.3 round-23 (Q3 fix): restore clocks from snapshot after redo too.
 _restoreClocks(nxt.clocks);
+// v1.2.4 round-123 (R123-11): 重做后本回合的拒绝记录失效（只在本回合有效）。
+if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
 // v1.0.2 FIX (first-principles): Redo must NOT trigger AI.
 // The redo stack contains moves that were ALREADY played (and then undone).
 // Each redo pops one entry and restores the corresponding state. Undo always
@@ -763,9 +782,27 @@ function _appModalFocusables(dlg){
     return !el.disabled&&el.getAttribute('aria-hidden')!=='true'&&el.tabIndex!==-1;
   });
 }
+// v1.2.4 round-123 (R123-16): 焦点恢复必须落在「最后一次重绘之后」—— render()
+//   会整体重建 #app，把刚聚焦的节点换掉。render() 可能同步执行，也可能被节流
+//   到下一帧，所以连等两帧再定位：第一帧让已排队的重绘落地，第二帧在新 DOM
+//   上聚焦。
+function _restoreFocusBySelector(selector){
+  const _focus=function(){
+    let el=null;
+    try{el=document.querySelector(selector);}catch(e){return false;}
+    if(!el||typeof el.focus!=='function')return false;
+    try{el.focus({preventScroll:true});}catch(e){try{el.focus();}catch(_){}}
+    return true;
+  };
+  requestAnimationFrame(function(){requestAnimationFrame(_focus);});
+}
 function _openModal(overlay,dlg,onEscape){
   if(!overlay||!dlg)return null;
-  const state={previousFocus:document.activeElement,onEscape:onEscape,keydown:null};
+  // v1.2.4 round-123 (R123-16): 记下可重定位的 selector —— 触发控件常被
+  //   render() 重建，旧节点断开后只能按 selector 找回新节点（头部「完成」
+  //   按钮的 id 由 ui.js 提供）。
+  const _prev=document.activeElement;
+  const state={previousFocus:_prev,previousSelector:(_prev&&_prev.id)?('#'+_prev.id):null,onEscape:onEscape,keydown:null};
   if(typeof dlg.hasAttribute!=='function'||!dlg.hasAttribute('tabindex'))dlg.setAttribute('tabindex','-1');
   state.keydown=function(e){
     if(_appModalStates.get(overlay)!==state)return;
@@ -800,6 +837,10 @@ function _closeModal(overlay){
   const previous=state&&state.previousFocus;
   if(previous&&previous.isConnected&&typeof previous.focus==='function'){
     try{previous.focus({preventScroll:true});}catch(e){try{previous.focus();}catch(_){}}
+  }else if(state&&state.previousSelector){
+    // v1.2.4 round-123 (R123-16): 旧节点已被 render() 换掉 —— 在最后一次
+    //   重绘之后按 selector 重新定位并聚焦新节点。
+    _restoreFocusBySelector(state.previousSelector);
   }
   return removed;
 }
@@ -881,6 +922,10 @@ function _r94ShowDialog(opts){
   ov.setAttribute('aria-label',title);
   const dlg=document.createElement('div');
   dlg.className='dlg';
+  // v1.2.4 round-123 (R123-17 / F12): 竖屏规则 .dlg:not([style*="max-width"])
+  //   把没有内联 max-width 的弹窗拉成通栏全屏；这三个 JS 建的弹窗按 round-114
+  //   的约定写成 380px 卡片。
+  dlg.style.maxWidth='380px';
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'
     +_r94Esc(title)+'</h2>'
     +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'
@@ -1475,6 +1520,10 @@ function _showSetupModifiedDialog(snap){
   overlay.onclick=function(e){if(e.target===overlay){_dismiss(null);}};
   const dlg=document.createElement('div');
   dlg.className='dlg';
+  // v1.2.4 round-123 (R123-17 / F12): 竖屏规则 .dlg:not([style*="max-width"])
+  //   把没有内联 max-width 的弹窗拉成通栏全屏；这三个 JS 建的弹窗按 round-114
+  //   的约定写成 380px 卡片。
+  dlg.style.maxWidth='380px';
   let html='<h2 style="color:var(--accent2,#7eb8da);margin-bottom:14px;font-size:1.05rem">'+_tSetupExit('setup_exit_modified_title')+'</h2>';
   html+='<p style="font-size:.82rem;line-height:1.6;margin-bottom:16px">'+_tSetupExit('setup_exit_modified_msg')+'</p>';
   html+='<div style="display:flex;flex-direction:column;gap:8px">';
@@ -2173,6 +2222,10 @@ function _showExitConfirmDialog(){
   overlay.onclick=function(e){if(e.target===overlay){_dismiss();}};
   const dlg=document.createElement('div');
   dlg.className='dlg';
+  // v1.2.4 round-123 (R123-17 / F12): 竖屏规则 .dlg:not([style*="max-width"])
+  //   把没有内联 max-width 的弹窗拉成通栏全屏；这三个 JS 建的弹窗按 round-114
+  //   的约定写成 380px 卡片。
+  dlg.style.maxWidth='380px';
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:14px;font-size:1.05rem">'+_esc(T('exit_confirm_title'))+'</h2>';
   html+='<p style="font-size:.85rem;line-height:1.6;margin-bottom:16px">'+_esc(T('exit_confirm_msg'))+'</p>';
   html+='<div style="display:flex;gap:8px;flex-wrap:wrap">';

@@ -47,7 +47,7 @@ v1.2.3 round-21 起，发布签名密钥已更换，**证书指纹与早期版�
 
 ### 已知兼容性
 
-小米 HyperOS 3 的兼容性已做静态核验（SDK / arm64-v8a ABI / 16 KB 页对齐原生库 / 非 debuggable release）。APK 采用 v1+v2+v3 签名。
+小米 HyperOS 3 的兼容性已做静态核验（SDK / arm64-v8a ABI / 非 debuggable release）。**16 KB 页兼容性仅静态核验且未通过**（官方 libstockfish.so 未完全 16 KB 对齐）。APK 采用 v1+v2+v3 签名。
 
 ## 功能一览
 

@@ -320,6 +320,15 @@ function _recoveryBuildSnapshot(){
     gameOverStatusKey:_gameOverStatusKey,
     lastMove:_recoveryJsonClone(lastMove),
     setupFEN:(typeof _setupFEN!=='undefined')?_setupFEN:null,
+    // v1.2.4 round-123 (R123-15): an unfinished setup session must carry the
+    //   PRE-SETUP baseline (window._setupEntrySnap: state + FEN). Without it a
+    //   crash during setup restored the EDITED board and used that board as its
+    //   own baseline, so the "position modified?" gate could never fire and
+    //   the game was silently restarted from a position that no longer
+    //   matched the recorded moves.
+    setupEntrySnap:(typeof window!=='undefined'&&window._setupEntrySnap&&window._setupEntrySnap.state)
+      ?{state:_recoveryEncodeState(window._setupEntrySnap.state),fen:window._setupEntrySnap.fen||null}
+      :null,
     // v1.2.4 round-120 (R120-06): an UNFINISHED setup session must be
     //   restorable as a setup session. Without this flag a crash that happened
     //   while the user was still arranging pieces (e.g. after deleting the
@@ -610,8 +619,25 @@ function _recoveryApplySnapshot(snap){
         selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;
         gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
         if(!(gameState.setupCastleMarks instanceof Set))gameState.setupCastleMarks=new Set();
-        if(typeof window!=='undefined'&&typeof cloneS==='function'){
-          window._setupEntrySnap={state:cloneS(gameState),fen:(typeof generateFEN==='function')?generateFEN(gameState):null};
+        // v1.2.4 round-123 (R123-15): restore the PRE-SETUP baseline the
+        //   snapshot carried -- NOT the edited board. The edited board is the
+        //   user's work in progress; using it as its own baseline made the
+        //   "position modified" gate (ui-interactions.js exitSetup) compare the
+        //   board with itself, so it never fired and the game was silently
+        //   restarted from the edited position.
+        if(typeof window!=='undefined'){
+          const _entry=(snap.setupEntrySnap&&snap.setupEntrySnap.state)?snap.setupEntrySnap:null;
+          if(_entry){
+            window._setupEntrySnap={state:_recoveryDecodeState(_entry.state),fen:_entry.fen||null};
+          }else if(Array.isArray(moveRecords)&&moveRecords.some(function(r){return r!=null;})){
+            // Old snapshot (no baseline): the pre-setup position is unknown.
+            //   Arm a baseline that cannot match the edited board, so the gate
+            //   fires ("position modified") instead of a silent restart.
+            //   shortcut: there is no original board to restore for such a
+            //   snapshot -- "restore board" is a no-op, while "new game from
+            //   this position" and "cancel" still work.
+            window._setupEntrySnap={state:null,fen:'8/8/8/8/8/8/8/8 w - - 0 1'};
+          }else window._setupEntrySnap=null;
         }
         if(typeof _pauseGameClock==='function')_pauseGameClock();
       }
@@ -1666,8 +1692,14 @@ function _buildReviewMovesInnerHTML(startIdx,endIdx){
         h+=_formatReviewEvalDelta(_vm,'.6rem');
         // Numeric text remains White-POV; only the internal quality label uses
         // mover-POV (Black improving therefore lowers the displayed number).
-        const _mcls=_classifyMove(_vm.classificationDeltaCp,_isMoverWhite);
-        h+=`<span style="font-size:.6rem;font-weight:700;color:${_esc(_mcls.color)};margin-left:4px">${_esc(_mcls.label)}</span>`;
+        // v1.2.4 round-123 (R123-22): a mate / terminal step carries NO cp
+        //   delta (classificationDeltaCp stays null) -- Math.abs(null) is 0,
+        //   so the cp classification labelled the most severe mistake as
+        //   "book". A step without a cp delta gets no cp label at all.
+        if(_vm.classificationDeltaCp!=null){
+          const _mcls=_classifyMove(_vm.classificationDeltaCp,_isMoverWhite);
+          h+=`<span style="font-size:.6rem;font-weight:700;color:${_esc(_mcls.color)};margin-left:4px">${_esc(_mcls.label)}</span>`;
+        }
       }
     }
     h+='</div></div>';
@@ -2179,6 +2211,9 @@ function _applyGameOver(cachedSt){
       // v1.2.4 round-122 (R122-06): 先结实行棋方棋钟；已归零就走正常超时路径，不显示申领
       if(_settleClockBeforeClaimPrompt())return;
       showDrawClaimPrompt=true;
+      // v1.2.4 round-123 (R123-13): stamp the prompt's open time here too --
+      //   the wait must not count towards the next move's %emt.
+      _claimPromptMarkOpened();
       _drawClaimStatusKey=st;
     }
     return;   // <- deliberately does NOT set gameOver
@@ -3066,6 +3101,25 @@ function _preClaimRepetitionCount(from,to,piece,promotion){
     return base+1;
   }catch(e){console.warn('[UI]',e?.message?e.message:e);return 0;}
 }
+// v1.2.4 round-123 (R123-13): the wait for the draw-claim prompt is NOT
+//   thinking time. In a timed game the chess clock is frozen by
+//   _pauseGameClock()/_resumeGameClock(), but an untimed game has no
+//   gameClocks at all -- there the whole wait was folded into this turn's
+//   elapsed time and exported as an inflated %emt. Stamp the moment the
+//   prompt opens and, when it closes, push _turnStartTime forward by the
+//   wait. The timed game's clock-freeze path is untouched.
+function _claimPromptMarkOpened(){
+  if(typeof window!=='undefined')window._claimPromptOpenedAt=_monoNow();
+}
+// Exclude the prompt wait from the current turn's elapsed time (%emt).
+function _claimPromptExcludeWait(){
+  if(typeof window==='undefined')return;
+  const _opened=window._claimPromptOpenedAt;
+  if(!_opened)return;
+  window._claimPromptOpenedAt=0;
+  const _wait=Math.max(0,_monoNow()-_opened);
+  if(_wait>0&&typeof setTurnStartTime==='function')setTurnStartTime(_turnStartTime+_wait);
+}
 // v1.2.4 round-122 (R122-06): 显示申领提示前先结实行棋方棋钟。暂停提交后若该方余额已归零，
 //   走正常超时路径（_onGameClockExpired），不显示申领——否则「申领和棋」会抢在超时之前结束对局。
 //   返回 true 表示已超时，调用方不得再显示申领提示。
@@ -3080,6 +3134,9 @@ function _settleClockBeforeClaimPrompt(){
     }
     return true;
   }
+  // v1.2.4 round-123 (R123-13): the prompt is about to open -- stamp it so the
+  //   wait can be excluded from this turn's elapsed time.
+  _claimPromptMarkOpened();
   return false;
 }
 
@@ -3117,6 +3174,9 @@ function _offerPreMoveDrawClaim(from,to,promotion){
 
 function _declineDrawClaim(){
   showDrawClaimPrompt=false;
+  // v1.2.4 round-123 (R123-13): exclude the wait for the prompt from this
+  //   turn's elapsed time (%emt).
+  _claimPromptExcludeWait();
   // v1.2.4 round-120 (R120-09): a PRE-MOVE claim is remembered under its own
   //   reason, so the move can be played right afterwards without the prompt
   //   reappearing while a genuine post-move claim for that position stays
@@ -3155,6 +3215,9 @@ function _declineDrawClaim(){
  */
 function _acceptDrawClaim(){
   showDrawClaimPrompt=false;
+  // v1.2.4 round-123 (R123-13): exclude the wait for the prompt from this
+  //   turn's elapsed time (%emt).
+  _claimPromptExcludeWait();
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
   // v1.2.4 round-120 (R120-16): record the REAL termination. Accepting a
   //   fifty-move / threefold claim used to end the game as "draw by agreement"
@@ -4333,7 +4396,7 @@ if(!setupMode){
 }
 const _hdrKingW='<span style="font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text">♔&#xFE0E;</span>';
 const _hdrKingB='<span style="font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text">♚&#xFE0E;</span>';
-let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
+let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
 return h;
 } // end _renderHeader
 
@@ -6392,6 +6455,10 @@ function _resetGameUIState(){
   if(showDrawClaimPrompt!==undefined)showDrawClaimPrompt=false;
   if(_drawClaimStatusKey!==undefined)_drawClaimStatusKey='';
   if(_drawClaimPreMove!==undefined)_drawClaimPreMove=false;
+  // v1.2.4 round-123 (R123-13): drop the prompt-wait stamp together with the
+  //   rest of the draw-claim state, so a prompt closed by the reset cannot
+  //   push the new game's turn start by a stale interval.
+  if(typeof window!=='undefined')window._claimPromptOpenedAt=0;
   if(typeof _setDrawClaimDeclinedHash==='function')_setDrawClaimDeclinedHash('');
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too
@@ -7911,7 +7978,14 @@ function _pgnCacheImport(name){
       //   a parse failure, so the callback must tell them apart — a user
       //   cancellation must not raise "import failed" in the new game.
       const _cancelsAtStart=(typeof pgnImportCancelCount==='function')?pgnImportCancelCount():0;
-      importPGNAsync(pgn).then(function(ok){
+      // v1.2.4 round-123 (R123-19): a NEWER import supersedes this one and
+      //   flags the token, so a superseded import can be told apart from a
+      //   FAILED one: report nothing at all -- no "import failed" toast and
+      //   no success UI -- and release the re-entrancy guard, because a
+      //   cancelled import must not latch the PGN cache manager.
+      const _tok={};
+      importPGNAsync(pgn,_tok).then(function(ok){
+        if(_tok.superseded){_pgnCacheOpInProgress=false;return;}   // superseded -- stay silent
         // v1.2.4 round-91 (P0-7): importPGN -> _resetGameUIState() clears
         //   _pgnCacheOpInProgress on the SUCCESS path, so testing that flag here
         //   skipped the whole callback (no success toast, no review re-entry).

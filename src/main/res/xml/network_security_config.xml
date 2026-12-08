@@ -57,7 +57,14 @@
          proxy certificate CAN bypass the pin-set — see the round-117 note
          inside <debug-overrides>. For local TLS inspection use a separate test
          configuration whose chain matches a controlled test pin; never weaken
-         the release pin-set. Release builds remain system CAs + pin-set only. -->
+         the release pin-set. Release builds remain system CAs + pin-set only.
+         v1.2.4 round-123 (R123-24): the two claims above are separate facts.
+         (1) "a release build ignores debug-overrides" holds unconditionally.
+         (2) The pin-set is enforced ONLY on API 24+ AND only while the pins
+         are unexpired (expiration 2028-12-31) — on API 23 this whole
+         configuration is not applied at all, so a release build there gets
+         NO platform pin-set enforcement. Comment only; the effective XML is
+         unchanged. -->
     <debug-overrides>
         <trust-anchors>
             <!-- v1.2.4 round-117 (PR#68 Minor) FACT CORRECTION, comment only:

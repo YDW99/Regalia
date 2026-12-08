@@ -71,6 +71,16 @@ function _setDrawClaimDeclinedHash(v){
     _drawClaimDeclinedHash=_drawClaimDeclinedHash?_drawClaimDeclinedHash+';'+key:key;
   }
 }
+// v1.2.4 round-123 (R123-11): the declined-claim records are scoped to the
+//   CURRENT claim opportunity. They used to accumulate for the whole game
+//   (';' appended, never cleared), so a position the player declined at its
+//   third occurrence could NEVER be claimed again -- not on its fourth
+//   occurrence, not in any later turn. Clearing them after a move is
+//   committed (and after undo/redo) lets the same position be claimed again
+//   in a later turn, while the prompt stays suppressed for the position that
+//   was just declined.
+//   Callers: ui-interactions.js executeMove / undoMove / redoMove.
+function clearDrawClaimDeclined(){_drawClaimDeclinedHash='';}
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -231,7 +241,7 @@ const _i18n={
 'draw_claim_title':{zh:'可以申领和棋',en:'Draw Claim Available'},
 'draw_claim_msg_50move':{zh:'已达成 50 步规则。你可以申领和棋，或选择继续对局。',en:'The fifty-move rule has been reached. You may claim a draw, or continue playing.'},
 'draw_claim_msg_50move_premove':{zh:'你即将走出的着法会使 50 步规则成立。你可以现在申领和棋，或继续走棋。',en:'The move you are about to play completes the fifty-move rule. You may claim the draw now, or keep playing.'},
-'draw_claim_msg_repetition_premove':{zh:'你即将走出的着法会使同一局面第三次出现。你可以现在申领和棋，或继续走棋。',en:'The move you are about to play creates the third occurrence of the same position. You may claim the draw now, or keep playing.'},
+'draw_claim_msg_repetition_premove':{zh:'你即将走出的着法完成后，同一局面将至少出现三次。你可以现在申领和棋，或继续走棋。',en:'After the move you are about to play, the same position will have occurred at least three times. You may claim the draw now, or keep playing.'},
 'draw_claim_msg_repetition':{zh:'已出现三次重复局面。你可以申领和棋，或选择继续对局。',en:'Threefold repetition has occurred. You may claim a draw, or continue playing.'},
 'draw_claim_accept':{zh:'接受和棋',en:'Claim Draw'},
 'draw_claim_continue':{zh:'继续对局',en:'Continue Playing'},
@@ -240,6 +250,10 @@ const _i18n={
 'pgn_multi_game_notice':{zh:'该 PGN 含多局，仅导入第 1 局',en:'This PGN contains multiple games — only the first was imported'},
 'pgn_imported_multi_game':{zh:'导入成功（该 PGN 含多局，仅导入第 1 局）',en:'Imported — this PGN contains multiple games, only the first was imported'},
 'pgn_file_read_stale':{zh:'已忽略较早选择的文件（对局已更新）',en:'Ignored an earlier file selection — the game has moved on.'},
+// v1.2.4 round-123 (R123-21 / R123-20): only ONE pending PGN file picker at a
+//   time, and the localized text for a failed PGN file read.
+'pgn_import_picker_busy':{zh:'已有文件选择器未完成，请先完成当前选择',en:'A file picker is already open; finish the current selection first'},
+'pgn_read_failed':{zh:'PGN 文件读取失败',en:'Failed to read PGN file'},
 'recovery_restored_setup':{zh:'已恢复未完成的摆棋局面，请检查后点「完成」',en:'Restored an unfinished setup position — review it, then tap Done.'},
 // v1.2.4 round-87 (T-11): SafPickerHelper.java asks for this key, but it was
 //   in NO i18n table -- the toast fell back to a raw English literal even in

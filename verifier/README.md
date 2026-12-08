@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-122，2026-12-08）**：`chess.html` SHA-256 `b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b`
-> / 1776277 B / 29074 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-123，2026-12-08）**：`chess.html` SHA-256 `a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8`
+> / 1788780 B / 29264 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -274,7 +274,7 @@ in `README.license`.
 
 - `round114-run-all.py`: requires every child to exist, exit zero and emit at
   least one `PASS ` line; missing, zero-assertion, exit-78 skip, non-zero and
-  180-second-timeout children fail closed. Default: 11 scripts / 350 assertions.
+  180-second-timeout children fail closed. Default: 11 scripts / 365 assertions.
   Explicit `--include-chromium`: 12 scripts / 367 assertions.
 - `round114-back-runtime-contract-test.js` (23): visible-layer BACK ordering,
   negative multi-choice behavior, generation acknowledgement and stale-ack
@@ -289,15 +289,15 @@ in `README.license`.
   doubles for init, recovery, notification and single-owner readyok behavior.
 - `round114-modal-contract-test.js` (49): modal focus ownership, themed dialogs,
   R-07 instance ownership and foreign-successor protection.
-- `round114-notification-contract-test.js` (17): throttle/coalescing and retry
+- `round114-notification-contract-test.js` (20): throttle/coalescing and retry
   only after a bridge failure, without false delivery commits or unbounded loops.
 - `round114-pgn-worker-lifecycle-test.js` (56): cancel/timeout/error/re-import,
   listener/Worker/Blob cleanup and Promise exactly-once settlement.
-- `round114-recovery-v2-contract-test.js` (43): schema v2 plus legacy fallback,
+- `round114-recovery-v2-contract-test.js` (54): schema v2 plus legacy fallback,
   history/redo, clocks, setup/variant state, repetition and castling markers.
 - `round114-stats-tactics-contract-test.js` (10): statistics tactics/evaluation
   contracts against the real inline script.
-- `round114-ui-feedback-contract-test.js` (63): bilingual picker, export, copy
+- `round114-ui-feedback-contract-test.js` (64): bilingual picker, export, copy
   and engine receipts without native exception/URI/token disclosure.
 
 

@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-122，2026-12-08）**：`chess.html` SHA-256 `b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b`
-> / 1776277 B / 29074 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-123，2026-12-08）**：`chess.html` SHA-256 `a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8`
+> / 1788780 B / 29264 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -10,7 +10,9 @@ v1.2.4 round-116 (2026-12-07): performance contracts + verifier governance.
   - New AGPL v3 files: round116-run-all.py, round116-perf-contract-test.js,
     round116-java-stream-test.py and round116-verifier-manifest-test.py. Each
     carries Copyright (C) 2026 Regalia, AI-GEN: AI assisted and the established
-    AGPL v3 header. The runner requires 3 children / 28 PASS assertions.
+    AGPL v3 header. The runner requires each of the 3 children to exit 0 with
+    at least one PASS line; 28 is that round's measured assertion count and is
+    used for the summary only.
   - New documentation file verifier/LIVE-MANIFEST.md classifies every verifier
     script as live / manual / archived / intentionally-failing; the round-116
     manifest gate fails closed when a workflow-invoked script is not live.
@@ -47,7 +49,7 @@ v1.2.4 round-97 (2026-12-03): compliance correction + source-gate range
 v1.2.4 round-89 (2026.12.01): chess.html rebuilt from the round-89 modules (25,242 LF lines / 1,553,564 bytes; SHA-256 5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36). The round-87 pin 4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b remains documented above. Trigger: CodeRabbit PR#68 review (10:59, Major) found the shared clock badge helper scoped inside _renderAIBar while _renderPlayerBar also calls it.
 v1.2.4 round-87 (2026.11.30): round-87 gates — candidate-tree CI gate, five new guardrails, bundle pin advanced.
   - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
-  - v11/source_archive.py, v13/source_archive.py (GPL v3): the BUNDLE_SHA256
+  - v11/source_archive.py, v13/source_archive.py (AGPL v3): the BUNDLE_SHA256
     pin follows the round-87 rebuilt chess.html (25,235 LF lines / 1,553,063
     bytes; SHA-256 4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b). The round-86 pin (83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67) is
     retained as a comment.
@@ -71,7 +73,7 @@ v1.2.4 round-87 (2026.11.30): round-87 gates — candidate-tree CI gate, five ne
 
 v1.2.4 round-86 (2026.11.30): round-86 gates — assert-based checks hardened, bundle pin advanced.
   - Version: versionCode=10204, versionName="1.2.4" (UNCHANGED).
-  - v11/source_archive.py, v13/source_archive.py (GPL v3): the BUNDLE_SHA256
+  - v11/source_archive.py, v13/source_archive.py (AGPL v3): the BUNDLE_SHA256
     pin follows the round-86 rebuilt chess.html (25,087 LF lines / 1,543,727
     bytes; SHA-256 83f4b3f7…dbb28b67). The round-85 review-3 pin
     (46397ee1…c871bcc9a) is retained as a comment.
@@ -599,7 +601,9 @@ additions only, bundle NOT rebuilt.
     round115-failed-engine-reset-test.py, round115-batch-lifecycle-test.py,
     round115-engine-teardown-test.py and round115-persistence-test.py. Each
     carries Copyright (C) 2026 Regalia, AI-GEN: AI assisted and the established
-    AGPL v3 header. The runner requires 5 children / 103 PASS assertions.
+    AGPL v3 header. The runner requires each of the 5 children to exit 0 with
+    at least one PASS line; 103 is that round's measured assertion count and is
+    used for the summary only.
   - round112-engine-error-test.py (AGPL v3) gains the V-06 bilingual negative
     fixtures: an engine-error mapping entry whose zh and en texts are identical
     is now rejected, and the generic engine_error fallback entry is checked too.

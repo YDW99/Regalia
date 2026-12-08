@@ -132,6 +132,25 @@ public class StatsActivity extends Activity {
      *  to that payload — a torn pair can only carry an OLDER number, which
      *  delays a dispatch instead of clearing a newer payload. */
     public static volatile long importedPgnRequestNo = 0L;
+
+    /**
+     * v1.2.4 round-123 (R123-36): publish the stats-page PGN handoff record.
+     * Static on purpose — every write here is to a static field, and keeping
+     * them in ONE static helper keeps the instance method free of static
+     * writes (SonarCloud java:S2696). Same shape as MainActivity's
+     * _beginStatsImportHandoff() / _clearStatsImportHandoffIfOwned()
+     * (round-120b).
+     *
+     * The payload is published BEFORE the request number, as before: a reader
+     * that snapshots payload-then-number sees the number that belongs to that
+     * payload (see importedPgnRequestNo). Every import takes a FRESH request
+     * number (round-122 R122-13) — the payload text alone cannot tell two
+     * imports of the same PGN apart.
+     */
+    private static void _publishStatsImportHandoff(String pgnText) {
+        importedPGNOnStats = pgnText;
+        importedPgnRequestNo = _importedPgnRequestNo.incrementAndGet();
+    }
     // v1.2.4 round-85 (PR #64 review): stats PGN import generation. PGN file
     //   reads run on a background thread ("regalia-stats-pgn-read") — a slow
     //   provider (cloud drive) can keep read A in flight long after the user
@@ -310,11 +329,15 @@ public class StatsActivity extends Activity {
     }
 
     // JavaScript is required by the bundled statistics application. This local
-    //   exemption is limited to this host: navigation is restricted to the
-    //   packaged stats.html asset, external links are handed to the browser,
-    //   file/content/universal-file access is disabled below, and the bridge
-    //   exposes only explicit @JavascriptInterface methods. Do not broaden it
-    //   to remote or arbitrary local content.
+    //   exemption is limited to this host: the page LOADED at startup is the
+    //   packaged stats.html asset, but the navigation ALLOW-LIST is the whole
+    //   file:///android_asset/ prefix — handleUrlOverride() below returns
+    //   false for it, so every asset packaged NEXT TO stats.html stays
+    //   reachable (that prefix is the real scope, not "stats.html only").
+    //   External links are handed to the browser, file/content/universal-file
+    //   access is disabled below, and the bridge exposes only explicit
+    //   @JavascriptInterface methods. Do not broaden it to remote or
+    //   arbitrary local content.
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -705,12 +728,14 @@ public class StatsActivity extends Activity {
             // One-shot: MainActivity clears the field after reading it.
             @JavascriptInterface
             public void setImportedPGN(String pgnText) {
-                // round-47 (S2696 kept): importedPGNOnStats / importedPgnRequestNo 为跨 Activity 静态握手字段（此处 stash、MainActivity.onResume 读取后清零），有意写 static 字段。
-                importedPGNOnStats = pgnText;
-                // v1.2.4 round-122 (R122-13): a fresh request number for EVERY
-                //   import — the payload text alone cannot tell two imports of
-                //   the same PGN apart.
-                importedPgnRequestNo = _importedPgnRequestNo.incrementAndGet();
+                // v1.2.4 round-123 (R123-36): the static writes live in ONE
+                //   private static helper (SonarCloud java:S2696 — an instance
+                //   method must not write static fields), the same shape as
+                //   MainActivity's _beginStatsImportHandoff() /
+                //   _clearStatsImportHandoffIfOwned() (round-120b). The fields
+                //   are still the cross-Activity handshake (stashed here,
+                //   read and cleared by MainActivity.onResume).
+                _publishStatsImportHandoff(pgnText);
                 Log.i(TAG, "Recorded imported PGN on stats page (" +
                         (pgnText != null ? pgnText.length() : 0) + " chars)"); // mobsf-ignore: android_logging
             }

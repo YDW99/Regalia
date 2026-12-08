@@ -1,5 +1,39 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
+
+round-122 落库后 CodeRabbit 第九批（3 次发布，去重 56 条：14 Major / 41 Minor / 1 Trivial）逐条先复现再改：10 条已在 round-122 闭环、38 条成立、7 条部分成立、1 条不成立（F36，PATCH-NOTES 位置属约定之争）。本轮实施 39 条，7 条留待决定，10 条不做。
+
+- **R123-01（F42，Major）** Chess960 就绪前改**有界重发循环**（最多 3 轮）：R122-03 只补发一次，第二次 setoption/readyok 等待期间（最多 3 s）再切换仍会丢。
+- **R123-02（F30，Major，部分成立）** 写失败可区分：`'sendUciCommand'` 的 IOException 分支留标记，启动块在 `'!applied'` 时把它纳入中止条件（仅 readyok 未确认仍照常发布）。
+- **R123-03（F05，Major）** `'onEngineReadyOk()'` 取 FIFO 前复核 reader 身份（uciok 分支同样）。
+- **R123-04（F04，Major）** go ponder 把排队时的 `'enqSeq'` 带到写入边界，发送后复核 `'_lastStopSeq'` 并补发 stop。
+- **R123-05（F20）** `'engineReady=true'` 之后、`'onEngineReady()'` 之前再查一次 `'shutdownLandedSince'`，命中回滚。
+- **R123-06（F51）** 初始 readyok 等待区分超时 / 中断 / 拆除取消错误码（未新增错误码常量）。
+- **R123-07（F24，部分成立）** 在清 `'_multiPVData'` 的边界顺手清空 `'_pendingMultiPvJs'` 的 8 个槽。
+- **R123-08（F22，部分成立）** 在 `'_engineOptionSendLock'` 内重读 `'isAutoConfigEnabled()'` 再决定是否发手动 Threads/Hash。
+- **R123-09（F23）** 另记「最后实际下发的 Threads/Hash」，`'notifyEngineInfo()'` 优先上报（手动偏好字段不写回，round-94 P1-11）。
+- **R123-10（F35）** StatsActivity 的 Lint 豁免注释与 `'handleUrlOverride'` 的实际放行范围一致（只改注释）。
+- **R123-11（F14 + F34）** 拒绝记录按回合限定：新增 `'clearDrawClaimDeclined()'`，在 executeMove 提交着法后与 undo/redo 后清空。
+- **R123-12（F44）** 走前申领文案改为「至少三次」。
+- **R123-13（F33）** 申领提示的等待时间不再计入 `'%emt'`（提示打开/关闭时推进 `'_turnStartTime'`）。
+- **R123-14（F47）** `'_snapshotClocks()'` 用同一次时钟读数同时算行棋方有效余额与已用宽限；棋钟已暂停时保存已结算值。
+- **R123-15（F32）** 崩溃快照带上进入摆棋前的局面（`'_setupEntrySnap'`），恢复时还原基准。
+- **R123-16（F15）** 摆棋确认框关闭后按 `'#setupDoneBtn'` 重定位并恢复键盘焦点。
+- **R123-17（F12）** 三个 JS 创建的确认弹窗加内联 `'max-width:380px'`（竖屏不再变通栏全高卡片）。
+- **R123-18（F46）** `'onPGNFileRead'` 先校验内容再取消在途导入（空/无效文件不再连带取消正在解析的棋谱）。
+- **R123-19（F13）** `'importPGNAsync(pgnText, token)'` 增加可选 token 区分「被取代」与「解析失败」，被新导入取代的缓存导入静默返回（不再弹假的「导入失败」；即 R120-24，本轮已复现）。
+- **R123-20（F39 + F56）** 读取失败与截断提示改为回调 `'onPGNFileReadFailed'` / `'onPGNFileReadTruncated'` 并带 requestId，页面按当前请求过滤。
+- **R123-21（F53）** 同一时间只允许一个待定 PGN 选择器：`'openPGNFilePicker(String)'` 返回 boolean，已有待定时拒绝并给双语提示；取消分支释放槽位（MainActivity 取消分支补一次 `'handlePGNFilePickerResult(null)'`）。
+- **R123-22（F18）** `'classificationDeltaCp'` 为 null 时不套 cp 分类（不再把最严重的失误显示为 book）。
+- **R123-23（F43）** 同一方完成将杀时 `'mateGood'` 保持 null（中性色），不再显示为红色「局势恶化」。
+- **R123-24～R123-35 文档与台账**：network_security_config 注释补 API 24+ 与 pin 未过期限定（有效 XML 逐字不变）、Troubleshooting 的证书固定适用范围与 PGN 回滚失败排查、Code-Map 的 RootDetector 职责、删除「16 KB 已对齐」兼容性结论（3 处）、verifier/README.md 的 round-114 数字与通知契约计数、chess.src/README.license 的 round-116 块移到末尾、verifier/README.license 的历史断言数措辞与 AGPL 分类、LIVE-MANIFEST 的 archived 理由与 verifier/runs/ 分类、v11/v13 pin 注释把 round-117 与 round-120 的摘要放回各自条目。
+- **R123-36** StatsActivity 的静态写入收口到 `'private static'` 辅助方法（SonarCloud `'java:S2696'`）。
+- **R123-37（F25）/ R123-38（F40）** workflow：中文关键词子串匹配、ZIP 投递后显式触发 publish-wiki（需手动上传）。
+- **门禁夹具**：`'round114-recovery-v2-contract-test.js'` 的快照夹具补 `'__setNow(4450)'`，使棋钟状态自洽（R123-14 按快照时刻重算行棋方余额）；断言数值未动，54/54 通过。
+- **未做**：F41/F08（可信门禁 vs 候选树，Heavy lift）、F06（初始化看门狗无截止时间）、F03（统计页交接原子消费）、F17（ai-bridge 构造期 TDZ，与 R120-22 同源）、F36（PATCH-NOTES 位置约定）、「US 延迟」跨回合顺延、SAF 字节预算与读线程池。
+- **bundle**：由 build-chess.py 重建，**1,788,780 B / 29,264 LF / a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8**（连续两次重建逐字节一致）；v11/v13 pin、8 份台账与 verifier/README.md 指针、wiki 事实标记（java-lines 19,150）同批推进。
+
 ## v1.2.4 round-122（2026-12-08）— 第八批评审响应 + 摆棋面板颜色一致性
 
 round-121 落库后 CodeRabbit 第八批（3 Major + 22 Minor）与一次实测缺陷（摆棋颜色）合并处理：逐条先复现再改。25 条评审意见中 20 条成立、5 条部分成立、0 条误报；另修 4 处台账/文档不一致与 2 处规范硬违规（JSDoc 错位、worklog 缺验证行）。

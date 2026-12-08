@@ -476,7 +476,13 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
      has NO inline max-width) gets height:100%. Smaller dialogs (resign, about,
      import, save-pgn, pgn-cache — all have inline style="max-width:Npx") keep
      their natural content height and are positioned "slightly above center"
-     by the .dov asymmetric padding rule (see Phase 21 fix below). */
+     by the .dov asymmetric padding rule (see Phase 21 fix below).
+     v1.2.4 round-123 (R123-17 / F12): the inline max-width is the ONLY
+     fullscreen switch — every dialog that must stay a round-114 card needs
+     one. The JS-created dialogs (ui-interactions.js _r94ShowDialog /
+     _showSetupModifiedDialog / _showExitConfirmDialog) therefore carry
+     style="max-width:380px"; without it the :not([style*="max-width"]) rule
+     below turned them into full-width, full-height cards in portrait. */
   /* v1.0.7 PHASE 21 (bug fix): Fullscreen dialog cancels the .dov asymmetric
      padding (padding-top:10px + padding-bottom:12vh) so it truly fills the
      entire overlay (not just the content area between paddings). Negative

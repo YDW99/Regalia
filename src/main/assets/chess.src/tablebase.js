@@ -2643,6 +2643,12 @@ function cancelPGNImport(){
   return true;
 }
 
+// v1.2.4 round-123 (R123-19): mark the caller's token as SUPERSEDED. A superseded
+//   import resolves false exactly like a parse failure, so the boolean alone cannot
+//   tell them apart; the token carries that difference (the cache import stays
+//   silent instead of reporting a false "import failed").
+function _pgnMarkSuperseded(token){if(token)token.superseded=true;}
+
 // v1.0.8 PHASE 34: Async PGN import with worker offloading + loading indicator.
 //   v1.0.8 PHASE 35: now resolves with a boolean success flag so callers can
 //     distinguish success from failure (importPGN returns void but shows its
@@ -2650,12 +2656,16 @@ function cancelPGNImport(){
 //     a misleading success toast).
 //   Returns Promise<boolean>: true = import succeeded, false = import failed
 //   (invalid PGN). The caller should check the flag before showing success UI.
+//   v1.2.4 round-123 (R123-19): the optional second argument `token` (an object)
+//     is marked `superseded=true` when a NEWER import took over — the promise
+//     still resolves false, but the caller can tell "superseded" from "failed"
+//     and stay silent instead of reporting a bogus import error.
 //   v1.2.4 round-112 (O-04): the text stage of a LARGE PGN is parsed in a Web
 //     Worker, so the UI thread stays responsive. Small PGNs keep the
 //     synchronous fast path (a worker round-trip costs more than parsing a
 //     few hundred bytes). Both paths produce the same result — the worker
 //     runs the very same source text.
-function importPGNAsync(pgnText){
+function importPGNAsync(pgnText,token){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);
   // v1.2.4 round-121 (R121-06): a newer paste / cache import is ACCEPTED here,
   //   so a SAF file read still pending natively is stale from this moment on —
@@ -2673,7 +2683,7 @@ function importPGNAsync(pgnText){
   if(pgnText.length<=_PGN_WORKER_MIN_BYTES){
     return new Promise(function(resolve){
       setTimeout(function(){
-        if(_gen!==_pgnImportGeneration){resolve(false);return;}   // superseded
+        if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);resolve(false);return;}   // superseded
         resolve(_importPGNSync(pgnText,null));
       },50); // 50ms yield for UI paint
     });
@@ -2682,12 +2692,12 @@ function importPGNAsync(pgnText){
   //   If the worker is unavailable or fails, the synchronous parser takes
   //   over, so the import outcome is the same either way.
   return _pgnParseInWorker(pgnText).then(function(_pre){
-    if(_pre&&_pre.cancelled)return false;                         // no fallback after cancel
-    if(_gen!==_pgnImportGeneration)return false;                  // superseded
+    if(_pre&&_pre.cancelled){_pgnMarkSuperseded(token);return false;}   // no fallback after cancel
+    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);return false;}   // superseded
     if(_pre&&_pre.ok)return _importPGNSync(pgnText,_pre);
     return _importPGNSync(pgnText,null);
   },function(){
-    if(_gen!==_pgnImportGeneration)return false;
+    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);return false;}
     return _importPGNSync(pgnText,null);
   });
 }
@@ -2707,6 +2717,11 @@ function invalidatePGNFileRequest(){_pgnFileRequestActive=null;}
 
 // Import PGN from file (SAF)
 function importPGNFile(){
+  // v1.2.4 round-123 (R123-21): remember the previous request id — when the native
+  //   side REFUSES the picker (another picker is still pending) it returns false
+  //   and no read will ever arrive for the new id, so the old id must stay
+  //   active or its read would be discarded as "superseded".
+  const _prev=_pgnFileRequestActive;
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
@@ -2714,11 +2729,16 @@ function importPGNFile(){
       // v1.2.4 round-122 (R122-04): 打开选择器不再取消仍在解析的旧导入（用户取消选择器时
       //   旧导入必须还能继续）。旧解析若先提交，_resetGameUIState() 不会作废这个更新的请求 id
       //   （见 ui.js 的 invalidatePGNFileRequest 调用）；新文件真正到达时才在 onPGNFileRead 里取消旧导入。
-      AndroidBridge.openPGNFilePicker(_req);
+      const _started=AndroidBridge.openPGNFilePicker(_req);
+      // v1.2.4 round-123 (R123-21): only an EXPLICIT false (refused / failed to
+      //   start) gives the request id back — an undefined return (older native
+      //   side) keeps the new id.
+      if(_started===false)_pgnFileRequestActive=_prev;
     }else{
       showToast(T('engine_unavailable_bridge'),3000);
     }
   }catch(e){
+    _pgnFileRequestActive=_prev;
     showToast(T('engine_unavailable_bridge'),3000);
   }
 }
@@ -2737,12 +2757,14 @@ function onPGNFileRead(content,requestId){
     return;
   }
   _pgnFileRequestActive=null;
-  // v1.2.4 round-122 (R122-04): 新文件真正到达才取消仍在解析的旧导入
-  if(typeof cancelPGNImport==='function')cancelPGNImport();
   if(!content||typeof content!=='string'){showToast(T('pgn_invalid'),3000);return;}
   // Sanitize: remove control characters that might remain after Java-side cleanup
   const sanitized=content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
   if(!sanitized.trim()){showToast(T('pgn_invalid'),3000);return;}
+  // v1.2.4 round-122 (R122-04): 新文件真正到达才取消仍在解析的旧导入
+  // v1.2.4 round-123 (R123-18): 校验通过之后才取消——一个空/无效的文件不得摧毁
+  //   正在解析的大棋谱（取消放在校验之前会让两份棋谱都不加载）。
+  if(typeof cancelPGNImport==='function')cancelPGNImport();
   // Always try PGN import. FEN-only files should use the FEN import button.
   // Check if the content looks like a FEN (8 ranks separated by /) vs PGN (has move text)
   const firstLine=sanitized.trim().split('\n')[0].trim();
@@ -2765,6 +2787,24 @@ function onPGNFileRead(content,requestId){
     console.error('onPGNFileRead: error processing file',e);
     showToast(T('pgn_invalid'),3000);
   }
+}
+
+// v1.2.4 round-123 (R123-20): the native side reports a failed / truncated file
+//   read WITH the request id, so a read that a newer action superseded cannot
+//   overwrite the current import's feedback (showToast is a single slot).
+function onPGNFileReadFailed(requestId){
+  if(requestId!=null&&requestId!==_pgnFileRequestActive){
+    console.warn('[Tablebase] ignoring a superseded PGN file read failure:',requestId);
+    return;
+  }
+  showToast(T('pgn_read_failed'),3000);
+}
+function onPGNFileReadTruncated(requestId){
+  if(requestId!=null&&requestId!==_pgnFileRequestActive){
+    console.warn('[Tablebase] ignoring a superseded PGN file truncation notice:',requestId);
+    return;
+  }
+  showToast(T('pgn_truncated_notice'),3500);
 }
 
 // Parse FEN string into game state (for import in setup mode)
@@ -3160,4 +3200,4 @@ _updateBoardLightweight();
 //     cause a ReferenceError; in bundled mode build-chess.py strips the
 //     `export {}` line so there was no production impact, but the list
 //     was incomplete/misleading.
-export {isTbOffline,countPieces,pieceCountLE7,probeTablebase,bestMoveFromTablebase,_triggerTbQuery,autoSelectTablebaseMove,importFEN,importPGN,importPGNAsync,cancelPGNImport,importPGNFile,onPGNFileRead,_applyImportedFEN,copyFEN,copyReviewFEN,fenToState};
+export {isTbOffline,countPieces,pieceCountLE7,probeTablebase,bestMoveFromTablebase,_triggerTbQuery,autoSelectTablebaseMove,importFEN,importPGN,importPGNAsync,cancelPGNImport,importPGNFile,onPGNFileRead,onPGNFileReadFailed,onPGNFileReadTruncated,_applyImportedFEN,copyFEN,copyReviewFEN,fenToState};

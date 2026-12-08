@@ -477,7 +477,13 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
      has NO inline max-width) gets height:100%. Smaller dialogs (resign, about,
      import, save-pgn, pgn-cache — all have inline style="max-width:Npx") keep
      their natural content height and are positioned "slightly above center"
-     by the .dov asymmetric padding rule (see Phase 21 fix below). */
+     by the .dov asymmetric padding rule (see Phase 21 fix below).
+     v1.2.4 round-123 (R123-17 / F12): the inline max-width is the ONLY
+     fullscreen switch — every dialog that must stay a round-114 card needs
+     one. The JS-created dialogs (ui-interactions.js _r94ShowDialog /
+     _showSetupModifiedDialog / _showExitConfirmDialog) therefore carry
+     style="max-width:380px"; without it the :not([style*="max-width"]) rule
+     below turned them into full-width, full-height cards in portrait. */
   /* v1.0.7 PHASE 21 (bug fix): Fullscreen dialog cancels the .dov asymmetric
      padding (padding-top:10px + padding-bottom:12vh) so it truly fills the
      entire overlay (not just the content area between paddings). Negative
@@ -1372,6 +1378,16 @@ function _setDrawClaimDeclinedHash(v){
     _drawClaimDeclinedHash=_drawClaimDeclinedHash?_drawClaimDeclinedHash+';'+key:key;
   }
 }
+// v1.2.4 round-123 (R123-11): the declined-claim records are scoped to the
+//   CURRENT claim opportunity. They used to accumulate for the whole game
+//   (';' appended, never cleared), so a position the player declined at its
+//   third occurrence could NEVER be claimed again -- not on its fourth
+//   occurrence, not in any later turn. Clearing them after a move is
+//   committed (and after undo/redo) lets the same position be claimed again
+//   in a later turn, while the prompt stays suppressed for the position that
+//   was just declined.
+//   Callers: ui-interactions.js executeMove / undoMove / redoMove.
+function clearDrawClaimDeclined(){_drawClaimDeclinedHash='';}
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -1532,7 +1548,7 @@ const _i18n={
 'draw_claim_title':{zh:'可以申领和棋',en:'Draw Claim Available'},
 'draw_claim_msg_50move':{zh:'已达成 50 步规则。你可以申领和棋，或选择继续对局。',en:'The fifty-move rule has been reached. You may claim a draw, or continue playing.'},
 'draw_claim_msg_50move_premove':{zh:'你即将走出的着法会使 50 步规则成立。你可以现在申领和棋，或继续走棋。',en:'The move you are about to play completes the fifty-move rule. You may claim the draw now, or keep playing.'},
-'draw_claim_msg_repetition_premove':{zh:'你即将走出的着法会使同一局面第三次出现。你可以现在申领和棋，或继续走棋。',en:'The move you are about to play creates the third occurrence of the same position. You may claim the draw now, or keep playing.'},
+'draw_claim_msg_repetition_premove':{zh:'你即将走出的着法完成后，同一局面将至少出现三次。你可以现在申领和棋，或继续走棋。',en:'After the move you are about to play, the same position will have occurred at least three times. You may claim the draw now, or keep playing.'},
 'draw_claim_msg_repetition':{zh:'已出现三次重复局面。你可以申领和棋，或选择继续对局。',en:'Threefold repetition has occurred. You may claim a draw, or continue playing.'},
 'draw_claim_accept':{zh:'接受和棋',en:'Claim Draw'},
 'draw_claim_continue':{zh:'继续对局',en:'Continue Playing'},
@@ -1541,6 +1557,10 @@ const _i18n={
 'pgn_multi_game_notice':{zh:'该 PGN 含多局，仅导入第 1 局',en:'This PGN contains multiple games — only the first was imported'},
 'pgn_imported_multi_game':{zh:'导入成功（该 PGN 含多局，仅导入第 1 局）',en:'Imported — this PGN contains multiple games, only the first was imported'},
 'pgn_file_read_stale':{zh:'已忽略较早选择的文件（对局已更新）',en:'Ignored an earlier file selection — the game has moved on.'},
+// v1.2.4 round-123 (R123-21 / R123-20): only ONE pending PGN file picker at a
+//   time, and the localized text for a failed PGN file read.
+'pgn_import_picker_busy':{zh:'已有文件选择器未完成，请先完成当前选择',en:'A file picker is already open; finish the current selection first'},
+'pgn_read_failed':{zh:'PGN 文件读取失败',en:'Failed to read PGN file'},
 'recovery_restored_setup':{zh:'已恢复未完成的摆棋局面，请检查后点「完成」',en:'Restored an unfinished setup position — review it, then tap Done.'},
 // v1.2.4 round-87 (T-11): SafPickerHelper.java asks for this key, but it was
 //   in NO i18n table -- the toast fell back to a raw English literal even in
@@ -14042,7 +14062,10 @@ function _buildReviewEvalViewModel(after,before,isMoverWhite){
       }
     }else{
       const internal=whiteValue-beforeValue;
-      vm.mateGood=playerSign*internal>0;
+      // v1.2.4 round-123 (R123-23): internal===0 → 同一方的终局与将杀是同一个分值
+      //   （白方 #+1 → 终局 1-0，两边都是 90000）：变化量为零时保持中性色，不能按
+      //   「没变好」染红（完成将杀会被显示成「局势恶化」）。非零变化沿用玩家视角配色。
+      vm.mateGood=internal===0?null:(playerSign*internal>0);
     }
     if(mateLabel&&!beforeMate)vm.deltaText=T('checkmate_arrow');
     else if(!mateLabel&&beforeMate)vm.deltaText=T('escape_mate');
@@ -16803,6 +16826,12 @@ function cancelPGNImport(){
   return true;
 }
 
+// v1.2.4 round-123 (R123-19): mark the caller's token as SUPERSEDED. A superseded
+//   import resolves false exactly like a parse failure, so the boolean alone cannot
+//   tell them apart; the token carries that difference (the cache import stays
+//   silent instead of reporting a false "import failed").
+function _pgnMarkSuperseded(token){if(token)token.superseded=true;}
+
 // v1.0.8 PHASE 34: Async PGN import with worker offloading + loading indicator.
 //   v1.0.8 PHASE 35: now resolves with a boolean success flag so callers can
 //     distinguish success from failure (importPGN returns void but shows its
@@ -16810,12 +16839,16 @@ function cancelPGNImport(){
 //     a misleading success toast).
 //   Returns Promise<boolean>: true = import succeeded, false = import failed
 //   (invalid PGN). The caller should check the flag before showing success UI.
+//   v1.2.4 round-123 (R123-19): the optional second argument `token` (an object)
+//     is marked `superseded=true` when a NEWER import took over — the promise
+//     still resolves false, but the caller can tell "superseded" from "failed"
+//     and stay silent instead of reporting a bogus import error.
 //   v1.2.4 round-112 (O-04): the text stage of a LARGE PGN is parsed in a Web
 //     Worker, so the UI thread stays responsive. Small PGNs keep the
 //     synchronous fast path (a worker round-trip costs more than parsing a
 //     few hundred bytes). Both paths produce the same result — the worker
 //     runs the very same source text.
-function importPGNAsync(pgnText){
+function importPGNAsync(pgnText,token){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);
   // v1.2.4 round-121 (R121-06): a newer paste / cache import is ACCEPTED here,
   //   so a SAF file read still pending natively is stale from this moment on —
@@ -16833,7 +16866,7 @@ function importPGNAsync(pgnText){
   if(pgnText.length<=_PGN_WORKER_MIN_BYTES){
     return new Promise(function(resolve){
       setTimeout(function(){
-        if(_gen!==_pgnImportGeneration){resolve(false);return;}   // superseded
+        if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);resolve(false);return;}   // superseded
         resolve(_importPGNSync(pgnText,null));
       },50); // 50ms yield for UI paint
     });
@@ -16842,12 +16875,12 @@ function importPGNAsync(pgnText){
   //   If the worker is unavailable or fails, the synchronous parser takes
   //   over, so the import outcome is the same either way.
   return _pgnParseInWorker(pgnText).then(function(_pre){
-    if(_pre&&_pre.cancelled)return false;                         // no fallback after cancel
-    if(_gen!==_pgnImportGeneration)return false;                  // superseded
+    if(_pre&&_pre.cancelled){_pgnMarkSuperseded(token);return false;}   // no fallback after cancel
+    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);return false;}   // superseded
     if(_pre&&_pre.ok)return _importPGNSync(pgnText,_pre);
     return _importPGNSync(pgnText,null);
   },function(){
-    if(_gen!==_pgnImportGeneration)return false;
+    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);return false;}
     return _importPGNSync(pgnText,null);
   });
 }
@@ -16867,6 +16900,11 @@ function invalidatePGNFileRequest(){_pgnFileRequestActive=null;}
 
 // Import PGN from file (SAF)
 function importPGNFile(){
+  // v1.2.4 round-123 (R123-21): remember the previous request id — when the native
+  //   side REFUSES the picker (another picker is still pending) it returns false
+  //   and no read will ever arrive for the new id, so the old id must stay
+  //   active or its read would be discarded as "superseded".
+  const _prev=_pgnFileRequestActive;
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
@@ -16874,11 +16912,16 @@ function importPGNFile(){
       // v1.2.4 round-122 (R122-04): 打开选择器不再取消仍在解析的旧导入（用户取消选择器时
       //   旧导入必须还能继续）。旧解析若先提交，_resetGameUIState() 不会作废这个更新的请求 id
       //   （见 ui.js 的 invalidatePGNFileRequest 调用）；新文件真正到达时才在 onPGNFileRead 里取消旧导入。
-      AndroidBridge.openPGNFilePicker(_req);
+      const _started=AndroidBridge.openPGNFilePicker(_req);
+      // v1.2.4 round-123 (R123-21): only an EXPLICIT false (refused / failed to
+      //   start) gives the request id back — an undefined return (older native
+      //   side) keeps the new id.
+      if(_started===false)_pgnFileRequestActive=_prev;
     }else{
       showToast(T('engine_unavailable_bridge'),3000);
     }
   }catch(e){
+    _pgnFileRequestActive=_prev;
     showToast(T('engine_unavailable_bridge'),3000);
   }
 }
@@ -16897,12 +16940,14 @@ function onPGNFileRead(content,requestId){
     return;
   }
   _pgnFileRequestActive=null;
-  // v1.2.4 round-122 (R122-04): 新文件真正到达才取消仍在解析的旧导入
-  if(typeof cancelPGNImport==='function')cancelPGNImport();
   if(!content||typeof content!=='string'){showToast(T('pgn_invalid'),3000);return;}
   // Sanitize: remove control characters that might remain after Java-side cleanup
   const sanitized=content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
   if(!sanitized.trim()){showToast(T('pgn_invalid'),3000);return;}
+  // v1.2.4 round-122 (R122-04): 新文件真正到达才取消仍在解析的旧导入
+  // v1.2.4 round-123 (R123-18): 校验通过之后才取消——一个空/无效的文件不得摧毁
+  //   正在解析的大棋谱（取消放在校验之前会让两份棋谱都不加载）。
+  if(typeof cancelPGNImport==='function')cancelPGNImport();
   // Always try PGN import. FEN-only files should use the FEN import button.
   // Check if the content looks like a FEN (8 ranks separated by /) vs PGN (has move text)
   const firstLine=sanitized.trim().split('\n')[0].trim();
@@ -16925,6 +16970,24 @@ function onPGNFileRead(content,requestId){
     console.error('onPGNFileRead: error processing file',e);
     showToast(T('pgn_invalid'),3000);
   }
+}
+
+// v1.2.4 round-123 (R123-20): the native side reports a failed / truncated file
+//   read WITH the request id, so a read that a newer action superseded cannot
+//   overwrite the current import's feedback (showToast is a single slot).
+function onPGNFileReadFailed(requestId){
+  if(requestId!=null&&requestId!==_pgnFileRequestActive){
+    console.warn('[Tablebase] ignoring a superseded PGN file read failure:',requestId);
+    return;
+  }
+  showToast(T('pgn_read_failed'),3000);
+}
+function onPGNFileReadTruncated(requestId){
+  if(requestId!=null&&requestId!==_pgnFileRequestActive){
+    console.warn('[Tablebase] ignoring a superseded PGN file truncation notice:',requestId);
+    return;
+  }
+  showToast(T('pgn_truncated_notice'),3500);
 }
 
 // Parse FEN string into game state (for import in setup mode)
@@ -18227,34 +18290,46 @@ function _updateClockDisplay(){
 //   but restoring it keeps the snapshot complete).
 function _snapshotClocks(){
   if(typeof gameClocks==='undefined'||!gameClocks)return null;
-  // v1.2.4 round-122 (R122-05): 快照要带上「本回合至今已消耗的延迟」，**含尚未提交的这一段**。
+  // v1.2.4 round-123 (R123-14 / F47): 一次读数算两件事 —— 行棋方的「有效余额」
+  //   与本回合「已用宽限」。旧实现用一次新的 _monoNow() 算宽限，却把上一次
+  //   tick（200ms 周期）留下的显示值写进快照，恢复时最多多还一个 tick 周期。
+  //   v1.2.4 round-122 (R122-05): 快照要带上「本回合至今已消耗的延迟」，**含尚未提交的这一段**。
   //   只记已提交段的话，撤销/恢复后同一回合的宽限会被重新发放，分段落子比连续计时少扣。
+  const _now=(typeof _monoNow==='function')?_monoNow():null;
+  // 棋钟已暂停：_pauseGameClock 已把暂停前的时间结算进 remainingSec，
+  //   冻结期不能按当前时间重算，否则暂停越久快照里的余额越低。
+  const _paused=(typeof window!=='undefined'&&window._clockPauseStart!=null);
+  const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+  const _side=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
   let _delayUsed=gameClocks.delayUsedSec||0;
   const _delayTotal=(gameClocks.type==='bronstein'||gameClocks.type==='usdelay')?(gameClocks.delaySec||0):0;
-  if(_delayTotal>0){
-    const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
-    const _c=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
-    if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _monoNow==='function'){
-      const _el=Math.max(0,(_monoNow()-_c.lastMoveTimestamp)/1000);
+  let _effective=null;
+  if(_side&&!_paused&&_now!=null&&typeof _side.lastMoveTimestamp==='number'&&typeof _side.remainingSec==='number'){
+    const _el=Math.max(0,(_now-_side.lastMoveTimestamp)/1000);
+    // 本回合开始时还没用掉的宽限（复用 ui-gameflow.js 的同一口径）
+    const _allow=(typeof _clockDelayAllowance==='function')?_clockDelayAllowance():0;
+    if(_delayTotal>0){
       _delayUsed=Math.min(_delayTotal,_delayUsed+Math.min(_el,Math.max(0,_delayTotal-_delayUsed)));
     }
+    // 有效余额 = 已提交余额 - 本回合实际扣掉的时间（与 _tickGameClock 同一公式）
+    _effective=Math.max(0,_side.remainingSec-Math.max(0,_el-_allow));
   }
+  const _sideSnap=function(c,isToMove){
+    const _eff=(isToMove&&_effective!=null)?_effective:null;
+    return {
+      remainingSec:_eff!=null?_eff:c.remainingSec,
+      displayRemainingSec:_eff!=null?_eff:c.displayRemainingSec,
+      lastMoveTimestamp:c.lastMoveTimestamp
+    };
+  };
   return {
     type:gameClocks.type,
     baseSec:gameClocks.baseSec||0,
     incrementSec:gameClocks.incrementSec||0,
     delaySec:gameClocks.delaySec||0,
     delayUsedSec:_delayUsed,
-    white:{
-      remainingSec:gameClocks.white.remainingSec,
-      displayRemainingSec:gameClocks.white.displayRemainingSec,
-      lastMoveTimestamp:gameClocks.white.lastMoveTimestamp
-    },
-    black:{
-      remainingSec:gameClocks.black.remainingSec,
-      displayRemainingSec:gameClocks.black.displayRemainingSec,
-      lastMoveTimestamp:gameClocks.black.lastMoveTimestamp
-    }
+    white:_sideSnap(gameClocks.white,_turn==='white'),
+    black:_sideSnap(gameClocks.black,_turn==='black')
   };
 }
 // Restore clocks from a snapshot, rebasing lastMoveTimestamp to the monotonic
@@ -18606,6 +18681,9 @@ const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({n
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
+// v1.2.4 round-123 (R123-11): 拒绝记录只在本回合有效 —— 落子提交后清空，
+//   否则同一局面以后再出现时会被旧记录挡住（函数由 game-logic.js 提供）。
+if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
 // v1.0.4 EXPANSION (this round): compute and cache visual annotations
 // ([%csl]/[%cal]) for this move. The cache key is the moveRecords index.
 // Selection rules:
@@ -18798,6 +18876,8 @@ _restoreClocks(prev.clocks);
 steps++;
 if(gameState.currentTurn===playerColor)break;
 }
+// v1.2.4 round-123 (R123-11): 撤销后本回合的拒绝记录失效（只在本回合有效）。
+if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
 // v1.0.5 Round-6 Rev64 (2026.6.27): Invalidate cached PGN-related data for the
 // undone moves. After undo, moveRecords is shorter; any cache entries keyed by
 // move index beyond the new length correspond to moves that no longer exist.
@@ -18902,6 +18982,8 @@ if(selectedSquare){
 moveRecords=nxt.moveRecords;lastMove=nxt.lastMove;gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
 // v1.2.3 round-23 (Q3 fix): restore clocks from snapshot after redo too.
 _restoreClocks(nxt.clocks);
+// v1.2.4 round-123 (R123-11): 重做后本回合的拒绝记录失效（只在本回合有效）。
+if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
 // v1.0.2 FIX (first-principles): Redo must NOT trigger AI.
 // The redo stack contains moves that were ALREADY played (and then undone).
 // Each redo pops one entry and restores the corresponding state. Undo always
@@ -18938,9 +19020,27 @@ function _appModalFocusables(dlg){
     return !el.disabled&&el.getAttribute('aria-hidden')!=='true'&&el.tabIndex!==-1;
   });
 }
+// v1.2.4 round-123 (R123-16): 焦点恢复必须落在「最后一次重绘之后」—— render()
+//   会整体重建 #app，把刚聚焦的节点换掉。render() 可能同步执行，也可能被节流
+//   到下一帧，所以连等两帧再定位：第一帧让已排队的重绘落地，第二帧在新 DOM
+//   上聚焦。
+function _restoreFocusBySelector(selector){
+  const _focus=function(){
+    let el=null;
+    try{el=document.querySelector(selector);}catch(e){return false;}
+    if(!el||typeof el.focus!=='function')return false;
+    try{el.focus({preventScroll:true});}catch(e){try{el.focus();}catch(_){}}
+    return true;
+  };
+  requestAnimationFrame(function(){requestAnimationFrame(_focus);});
+}
 function _openModal(overlay,dlg,onEscape){
   if(!overlay||!dlg)return null;
-  const state={previousFocus:document.activeElement,onEscape:onEscape,keydown:null};
+  // v1.2.4 round-123 (R123-16): 记下可重定位的 selector —— 触发控件常被
+  //   render() 重建，旧节点断开后只能按 selector 找回新节点（头部「完成」
+  //   按钮的 id 由 ui.js 提供）。
+  const _prev=document.activeElement;
+  const state={previousFocus:_prev,previousSelector:(_prev&&_prev.id)?('#'+_prev.id):null,onEscape:onEscape,keydown:null};
   if(typeof dlg.hasAttribute!=='function'||!dlg.hasAttribute('tabindex'))dlg.setAttribute('tabindex','-1');
   state.keydown=function(e){
     if(_appModalStates.get(overlay)!==state)return;
@@ -18975,6 +19075,10 @@ function _closeModal(overlay){
   const previous=state&&state.previousFocus;
   if(previous&&previous.isConnected&&typeof previous.focus==='function'){
     try{previous.focus({preventScroll:true});}catch(e){try{previous.focus();}catch(_){}}
+  }else if(state&&state.previousSelector){
+    // v1.2.4 round-123 (R123-16): 旧节点已被 render() 换掉 —— 在最后一次
+    //   重绘之后按 selector 重新定位并聚焦新节点。
+    _restoreFocusBySelector(state.previousSelector);
   }
   return removed;
 }
@@ -19056,6 +19160,10 @@ function _r94ShowDialog(opts){
   ov.setAttribute('aria-label',title);
   const dlg=document.createElement('div');
   dlg.className='dlg';
+  // v1.2.4 round-123 (R123-17 / F12): 竖屏规则 .dlg:not([style*="max-width"])
+  //   把没有内联 max-width 的弹窗拉成通栏全屏；这三个 JS 建的弹窗按 round-114
+  //   的约定写成 380px 卡片。
+  dlg.style.maxWidth='380px';
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'
     +_r94Esc(title)+'</h2>'
     +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'
@@ -19650,6 +19758,10 @@ function _showSetupModifiedDialog(snap){
   overlay.onclick=function(e){if(e.target===overlay){_dismiss(null);}};
   const dlg=document.createElement('div');
   dlg.className='dlg';
+  // v1.2.4 round-123 (R123-17 / F12): 竖屏规则 .dlg:not([style*="max-width"])
+  //   把没有内联 max-width 的弹窗拉成通栏全屏；这三个 JS 建的弹窗按 round-114
+  //   的约定写成 380px 卡片。
+  dlg.style.maxWidth='380px';
   let html='<h2 style="color:var(--accent2,#7eb8da);margin-bottom:14px;font-size:1.05rem">'+_tSetupExit('setup_exit_modified_title')+'</h2>';
   html+='<p style="font-size:.82rem;line-height:1.6;margin-bottom:16px">'+_tSetupExit('setup_exit_modified_msg')+'</p>';
   html+='<div style="display:flex;flex-direction:column;gap:8px">';
@@ -20348,6 +20460,10 @@ function _showExitConfirmDialog(){
   overlay.onclick=function(e){if(e.target===overlay){_dismiss();}};
   const dlg=document.createElement('div');
   dlg.className='dlg';
+  // v1.2.4 round-123 (R123-17 / F12): 竖屏规则 .dlg:not([style*="max-width"])
+  //   把没有内联 max-width 的弹窗拉成通栏全屏；这三个 JS 建的弹窗按 round-114
+  //   的约定写成 380px 卡片。
+  dlg.style.maxWidth='380px';
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:14px;font-size:1.05rem">'+_esc(T('exit_confirm_title'))+'</h2>';
   html+='<p style="font-size:.85rem;line-height:1.6;margin-bottom:16px">'+_esc(T('exit_confirm_msg'))+'</p>';
   html+='<div style="display:flex;gap:8px;flex-wrap:wrap">';
@@ -20933,6 +21049,15 @@ function _recoveryBuildSnapshot(){
     gameOverStatusKey:_gameOverStatusKey,
     lastMove:_recoveryJsonClone(lastMove),
     setupFEN:(typeof _setupFEN!=='undefined')?_setupFEN:null,
+    // v1.2.4 round-123 (R123-15): an unfinished setup session must carry the
+    //   PRE-SETUP baseline (window._setupEntrySnap: state + FEN). Without it a
+    //   crash during setup restored the EDITED board and used that board as its
+    //   own baseline, so the "position modified?" gate could never fire and
+    //   the game was silently restarted from a position that no longer
+    //   matched the recorded moves.
+    setupEntrySnap:(typeof window!=='undefined'&&window._setupEntrySnap&&window._setupEntrySnap.state)
+      ?{state:_recoveryEncodeState(window._setupEntrySnap.state),fen:window._setupEntrySnap.fen||null}
+      :null,
     // v1.2.4 round-120 (R120-06): an UNFINISHED setup session must be
     //   restorable as a setup session. Without this flag a crash that happened
     //   while the user was still arranging pieces (e.g. after deleting the
@@ -21223,8 +21348,25 @@ function _recoveryApplySnapshot(snap){
         selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;
         gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
         if(!(gameState.setupCastleMarks instanceof Set))gameState.setupCastleMarks=new Set();
-        if(typeof window!=='undefined'&&typeof cloneS==='function'){
-          window._setupEntrySnap={state:cloneS(gameState),fen:(typeof generateFEN==='function')?generateFEN(gameState):null};
+        // v1.2.4 round-123 (R123-15): restore the PRE-SETUP baseline the
+        //   snapshot carried -- NOT the edited board. The edited board is the
+        //   user's work in progress; using it as its own baseline made the
+        //   "position modified" gate (ui-interactions.js exitSetup) compare the
+        //   board with itself, so it never fired and the game was silently
+        //   restarted from the edited position.
+        if(typeof window!=='undefined'){
+          const _entry=(snap.setupEntrySnap&&snap.setupEntrySnap.state)?snap.setupEntrySnap:null;
+          if(_entry){
+            window._setupEntrySnap={state:_recoveryDecodeState(_entry.state),fen:_entry.fen||null};
+          }else if(Array.isArray(moveRecords)&&moveRecords.some(function(r){return r!=null;})){
+            // Old snapshot (no baseline): the pre-setup position is unknown.
+            //   Arm a baseline that cannot match the edited board, so the gate
+            //   fires ("position modified") instead of a silent restart.
+            //   shortcut: there is no original board to restore for such a
+            //   snapshot -- "restore board" is a no-op, while "new game from
+            //   this position" and "cancel" still work.
+            window._setupEntrySnap={state:null,fen:'8/8/8/8/8/8/8/8 w - - 0 1'};
+          }else window._setupEntrySnap=null;
         }
         if(typeof _pauseGameClock==='function')_pauseGameClock();
       }
@@ -22279,8 +22421,14 @@ function _buildReviewMovesInnerHTML(startIdx,endIdx){
         h+=_formatReviewEvalDelta(_vm,'.6rem');
         // Numeric text remains White-POV; only the internal quality label uses
         // mover-POV (Black improving therefore lowers the displayed number).
-        const _mcls=_classifyMove(_vm.classificationDeltaCp,_isMoverWhite);
-        h+=`<span style="font-size:.6rem;font-weight:700;color:${_esc(_mcls.color)};margin-left:4px">${_esc(_mcls.label)}</span>`;
+        // v1.2.4 round-123 (R123-22): a mate / terminal step carries NO cp
+        //   delta (classificationDeltaCp stays null) -- Math.abs(null) is 0,
+        //   so the cp classification labelled the most severe mistake as
+        //   "book". A step without a cp delta gets no cp label at all.
+        if(_vm.classificationDeltaCp!=null){
+          const _mcls=_classifyMove(_vm.classificationDeltaCp,_isMoverWhite);
+          h+=`<span style="font-size:.6rem;font-weight:700;color:${_esc(_mcls.color)};margin-left:4px">${_esc(_mcls.label)}</span>`;
+        }
       }
     }
     h+='</div></div>';
@@ -22792,6 +22940,9 @@ function _applyGameOver(cachedSt){
       // v1.2.4 round-122 (R122-06): 先结实行棋方棋钟；已归零就走正常超时路径，不显示申领
       if(_settleClockBeforeClaimPrompt())return;
       showDrawClaimPrompt=true;
+      // v1.2.4 round-123 (R123-13): stamp the prompt's open time here too --
+      //   the wait must not count towards the next move's %emt.
+      _claimPromptMarkOpened();
       _drawClaimStatusKey=st;
     }
     return;   // <- deliberately does NOT set gameOver
@@ -23679,6 +23830,25 @@ function _preClaimRepetitionCount(from,to,piece,promotion){
     return base+1;
   }catch(e){console.warn('[UI]',e?.message?e.message:e);return 0;}
 }
+// v1.2.4 round-123 (R123-13): the wait for the draw-claim prompt is NOT
+//   thinking time. In a timed game the chess clock is frozen by
+//   _pauseGameClock()/_resumeGameClock(), but an untimed game has no
+//   gameClocks at all -- there the whole wait was folded into this turn's
+//   elapsed time and exported as an inflated %emt. Stamp the moment the
+//   prompt opens and, when it closes, push _turnStartTime forward by the
+//   wait. The timed game's clock-freeze path is untouched.
+function _claimPromptMarkOpened(){
+  if(typeof window!=='undefined')window._claimPromptOpenedAt=_monoNow();
+}
+// Exclude the prompt wait from the current turn's elapsed time (%emt).
+function _claimPromptExcludeWait(){
+  if(typeof window==='undefined')return;
+  const _opened=window._claimPromptOpenedAt;
+  if(!_opened)return;
+  window._claimPromptOpenedAt=0;
+  const _wait=Math.max(0,_monoNow()-_opened);
+  if(_wait>0&&typeof setTurnStartTime==='function')setTurnStartTime(_turnStartTime+_wait);
+}
 // v1.2.4 round-122 (R122-06): 显示申领提示前先结实行棋方棋钟。暂停提交后若该方余额已归零，
 //   走正常超时路径（_onGameClockExpired），不显示申领——否则「申领和棋」会抢在超时之前结束对局。
 //   返回 true 表示已超时，调用方不得再显示申领提示。
@@ -23693,6 +23863,9 @@ function _settleClockBeforeClaimPrompt(){
     }
     return true;
   }
+  // v1.2.4 round-123 (R123-13): the prompt is about to open -- stamp it so the
+  //   wait can be excluded from this turn's elapsed time.
+  _claimPromptMarkOpened();
   return false;
 }
 
@@ -23730,6 +23903,9 @@ function _offerPreMoveDrawClaim(from,to,promotion){
 
 function _declineDrawClaim(){
   showDrawClaimPrompt=false;
+  // v1.2.4 round-123 (R123-13): exclude the wait for the prompt from this
+  //   turn's elapsed time (%emt).
+  _claimPromptExcludeWait();
   // v1.2.4 round-120 (R120-09): a PRE-MOVE claim is remembered under its own
   //   reason, so the move can be played right afterwards without the prompt
   //   reappearing while a genuine post-move claim for that position stays
@@ -23768,6 +23944,9 @@ function _declineDrawClaim(){
  */
 function _acceptDrawClaim(){
   showDrawClaimPrompt=false;
+  // v1.2.4 round-123 (R123-13): exclude the wait for the prompt from this
+  //   turn's elapsed time (%emt).
+  _claimPromptExcludeWait();
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
   // v1.2.4 round-120 (R120-16): record the REAL termination. Accepting a
   //   fifty-move / threefold claim used to end the game as "draw by agreement"
@@ -24946,7 +25125,7 @@ if(!setupMode){
 }
 const _hdrKingW='<span style="font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text">♔&#xFE0E;</span>';
 const _hdrKingB='<span style="font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text">♚&#xFE0E;</span>';
-let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
+let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
 return h;
 } // end _renderHeader
 
@@ -27005,6 +27184,10 @@ function _resetGameUIState(){
   if(showDrawClaimPrompt!==undefined)showDrawClaimPrompt=false;
   if(_drawClaimStatusKey!==undefined)_drawClaimStatusKey='';
   if(_drawClaimPreMove!==undefined)_drawClaimPreMove=false;
+  // v1.2.4 round-123 (R123-13): drop the prompt-wait stamp together with the
+  //   rest of the draw-claim state, so a prompt closed by the reset cannot
+  //   push the new game's turn start by a stale interval.
+  if(typeof window!=='undefined')window._claimPromptOpenedAt=0;
   if(typeof _setDrawClaimDeclinedHash==='function')_setDrawClaimDeclinedHash('');
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too
@@ -28524,7 +28707,14 @@ function _pgnCacheImport(name){
       //   a parse failure, so the callback must tell them apart — a user
       //   cancellation must not raise "import failed" in the new game.
       const _cancelsAtStart=(typeof pgnImportCancelCount==='function')?pgnImportCancelCount():0;
-      importPGNAsync(pgn).then(function(ok){
+      // v1.2.4 round-123 (R123-19): a NEWER import supersedes this one and
+      //   flags the token, so a superseded import can be told apart from a
+      //   FAILED one: report nothing at all -- no "import failed" toast and
+      //   no success UI -- and release the re-entrancy guard, because a
+      //   cancelled import must not latch the PGN cache manager.
+      const _tok={};
+      importPGNAsync(pgn,_tok).then(function(ok){
+        if(_tok.superseded){_pgnCacheOpInProgress=false;return;}   // superseded -- stay silent
         // v1.2.4 round-91 (P0-7): importPGN -> _resetGameUIState() clears
         //   _pgnCacheOpInProgress on the SUCCESS path, so testing that flag here
         //   skipped the whole callback (no success toast, no review re-entry).

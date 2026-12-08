@@ -68,8 +68,10 @@ Download the latest APK from [GitHub Releases](https://github.com/YDW99/Regalia/
 > - **ABI:** arm64-v8a is the only supported ABI
 >   (`abiFilters 'arm64-v8a'` in `build.gradle`).
 > - **Compatibility:** targets Android 15 (API 35); Xiaomi HyperOS 3
->   compatibility verified statically (SDK / arm64-v8a ABI / 16 KB page-aligned
->   native libs / non-debuggable release). APKs are v1+v2+v3 signed.
+>   compatibility verified statically (SDK / arm64-v8a ABI / non-debuggable
+>   release). 16 KB-page compatibility is static-only and does NOT pass: the
+>   pinned official `libstockfish.so` is not fully 16 KB-aligned. APKs are
+>   v1+v2+v3 signed.
 
 ## Requirements
 

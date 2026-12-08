@@ -1906,6 +1906,17 @@ public class MainActivity extends Activity {
                             + "');}catch(e){}", null);
                 } catch (Throwable ignored) {}
             }
+            // v1.2.4 round-123 (R123-21): the PGN import slot is now ARMED while a
+            //   picker is pending (a second open is refused as "busy"), so a cancelled
+            //   picker MUST release it — otherwise every later import would be refused
+            //   until restart. handlePGNFilePickerResult(null) takes SafPickerHelper's
+            //   cancel branch, which clears the slot. (The round-49 note above about
+            //   "nothing to clear" no longer holds for the PGN import chain.)
+            if (stockfishEngine != null && requestCode == StockfishNative.REQUEST_CODE_IMPORT_PGN) {
+                try {
+                    stockfishEngine.handlePGNFilePickerResult(null);
+                } catch (Exception ignored) {}
+            }
             return;
         }
         // v1.2.3 round-44 (B4): engine bridge missing — notify JS so the

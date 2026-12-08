@@ -885,6 +885,16 @@ public class StockfishNative {
     //   main field block for readability. Holds the pending Chess960 mode so
     //   the flag survives engine restarts and is re-applied by startEngineInternal.
     private volatile boolean _pendingChess960 = false;
+    // v1.2.4 round-123 (R123-01): bounded resend rounds for the Chess960
+    //   setoption during the engine start. One round is one
+    //   setoption/readyok round trip (up to 3s), so three rounds cover the
+    //   switches a user can make while the engine is still initialising.
+    private static final int CHESS960_RESEND_ROUNDS = 3;
+    // v1.2.4 round-123 (R123-02): the last UCI write failed with an
+    //   IOException. The start block needs it to tell "the option never
+    //   reached the engine" from "the readyok was not confirmed" — only the
+    //   first one may abort the start (the round-122 decision).
+    private volatile boolean _lastUciWriteFailed = false;
     // v18.4.1: Accumulated MultiPV data during current search
     private final java.util.concurrent.ConcurrentHashMap<Integer, JSONObject> _multiPVData =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -2630,6 +2640,13 @@ public class StockfishNative {
         }, "SF-Reader");
         readerThread.setDaemon(true);
         readerThread.start();
+        // v1.2.4 round-123 (R123-03): publish the reader thread that may
+        //   resolve this engine's readyok requests. The holder is updated on
+        //   every start and never cleared — a retired reader is rejected by
+        //   the identity re-check in onEngineReadyOk().
+        synchronized (_readyOkLock) {
+            ReadyOkRequest.ownerReader = readerThread;
+        }
 
         // Step 4: UCI handshake (60% -> 75%)
         postJsCallback("onInitProgress(60, " + escapeJsString(isEnglishMode() ? "Performing UCI handshake..." : "\u6b63\u5728\u6267\u884cUCI\u63e1\u624b...") + ")");
@@ -2648,6 +2665,7 @@ public class StockfishNative {
         // v1.2.3 round-44 (A5): drop stale MultiPV rows from a previous engine
         //   incarnation so the first post-restart search starts clean.
         _multiPVData.clear();
+        clearPendingMultiPvJs();
 
         isUciHandshakeActive = true;
 
@@ -2692,7 +2710,17 @@ public class StockfishNative {
         if (!awaitReadyOkRequest(initialReadyRequest, 10000L, "engine initialization")) {
             cleanupFailedEngine();
             initStarted = false;
-            postEngineError(ENGINE_ERROR_INIT, null);
+            // v1.2.4 round-123 (R123-06): report WHY the readyok barrier
+            //   failed — a timeout and an interrupt have their own bilingual
+            //   texts; a teardown cancellation keeps the existing generic code.
+            //   The cleanup and the retry path are unchanged.
+            if (initialReadyRequest.failureReason == ReadyOkRequest.FAILURE_TIMEOUT) {
+                postEngineError(ENGINE_ERROR_INIT_TIMEOUT, null);
+            } else if (initialReadyRequest.failureReason == ReadyOkRequest.FAILURE_INTERRUPTED) {
+                postEngineError(ENGINE_ERROR_INIT_INTERRUPTED, null);
+            } else {
+                postEngineError(ENGINE_ERROR_INIT, null);
+            }
             return;
         }
 
@@ -2732,21 +2760,42 @@ public class StockfishNative {
             //   behind the generation check below.
             if (engineSupportsOption("UCI_Chess960")) {
                 boolean applied = false;
+                boolean stable = false;
+                // v1.2.4 round-123 (R123-02): only a failed WRITE may abort the
+                //   start. The flag is reset here so it covers the Chess960
+                //   writes only — a missing readyok means the option is most
+                //   likely in place (the round-122 decision).
+                _lastUciWriteFailed = false;
                 try {
-                    final String want = _pendingChess960 ? "true" : "false";
-                    applied = sendSetOptionAndWait("UCI_Chess960", want);
-                    // v1.2.4 round-122 (R122-03): 启动期间切换棋种时补发一次（last-wins）。回执现在
-                    //   落在就绪发布之前，等待期间 setChess960Mode() 只记 _pendingChess960 不发命令
-                    //   （引擎未就绪分支），不补发就会「两侧都报已开启、引擎仍是旧值」。
-                    final String now = _pendingChess960 ? "true" : "false";
-                    if (!want.equals(now)) applied = sendSetOptionAndWait("UCI_Chess960", now);
+                    // v1.2.4 round-123 (R123-01): bounded resend loop. The
+                    //   setoption/readyok round trip takes up to 3s and a
+                    //   switch during that wait only updates _pendingChess960
+                    //   (the engine is not ready yet, so setChess960Mode sends
+                    //   nothing). A single resend could therefore still publish
+                    //   a stale value. Every round sends the current value and
+                    //   re-reads it; the loop ends when the value stayed the
+                    //   same.
+                    for (int round = 0; round < CHESS960_RESEND_ROUNDS; round++) {
+                        final String want = _pendingChess960 ? "true" : "false";
+                        applied = sendSetOptionAndWait("UCI_Chess960", want);
+                        final String now = _pendingChess960 ? "true" : "false";
+                        if (want.equals(now)) {
+                            stable = true;
+                            break;
+                        }
+                    }
                 } catch (Exception e) {
                     Log.w(TAG, "Failed to re-apply UCI_Chess960 after engine start: " + e.getMessage()); // mobsf-ignore: android_logging
                 }
-                // v1.2.4 round-122 (R122-07): 写失败（写入器或进程已不在）时不得发布就绪；仅 readyok
-                //   超时（选项其实已写入）照常发布——一刀切不发布会把好引擎判死。
-                if (!applied && (engineWriter == null || engineProcess == null || !isProcessAlive())) {
-                    Log.e(TAG, "startEngineInternal: UCI_Chess960 re-apply failed and the engine is gone — aborting without marking the engine ready"); // mobsf-ignore: android_logging
+                // v1.2.4 round-122 (R122-07) + round-123 (R123-01/R123-02): the
+                //   engine may only be published as ready when it carries the
+                //   current Chess960 value. A failed WRITE (the flag) or a
+                //   vanished engine aborts the start; a missing readyok alone
+                //   does not — the option is most likely written.
+                if (!stable
+                        || (!applied && (engineWriter == null || engineProcess == null
+                                || !isProcessAlive() || _lastUciWriteFailed))) {
+                    Log.e(TAG, "startEngineInternal: UCI_Chess960 was not applied — aborting without marking the engine ready"); // mobsf-ignore: android_logging
                     cleanupFailedEngine();
                     initStarted = false;
                     clearRestartInProgress();
@@ -2777,6 +2826,19 @@ public class StockfishNative {
             return;
         }
         engineReady = true;
+        // v1.2.4 round-123 (R123-05): the check above cannot be made atomic
+        //   with this publish without making the shutdown wait for a whole
+        //   init cycle (two 10s handshakes), so the generation is re-read
+        //   once more HERE — the last point before the page is told that the
+        //   engine is ready. A shutdown that landed in between rolls the
+        //   publish back instead of resurrecting a torn-down engine.
+        if (shutdownLandedSince(genAtStart)) {
+            Log.i(TAG, "startEngineInternal: shutdown landed while publishing the engine ready — rolling back"); // mobsf-ignore: android_logging
+            engineReady = false;
+            initStarted = false;
+            clearRestartInProgress();
+            return;
+        }
 
         // v1.2.4 round-121 (R121-03): the Chess960 re-apply moved into the
         //   configuration block above so that the readiness publish below is the
@@ -2932,6 +2994,23 @@ public class StockfishNative {
         final EngineConfigHelper.OptionBatchResult batch;
         volatile boolean confirmed = false;
         volatile boolean abandoned = false;
+        // v1.2.4 round-123 (R123-06): why a wait ended without a confirmation
+        //   (timeout / interrupt / teardown cancellation).
+        static final int FAILURE_NONE = 0;
+        static final int FAILURE_TIMEOUT = 1;
+        static final int FAILURE_INTERRUPTED = 2;
+        static final int FAILURE_CANCELLED = 3;
+        volatile int failureReason = FAILURE_NONE;
+        // v1.2.4 round-123 (R123-03): the reader thread of the CURRENT engine
+        //   incarnation — the only thread allowed to resolve a readyok. It is
+        //   published under _readyOkLock and never cleared: the next engine
+        //   start replaces it.
+        //
+        //   It lives on ReadyOkRequest (and not on StockfishNative) because
+        //   the round-112 O-03 verifier harness compiles ReadyOkRequest and
+        //   onEngineReadyOk() verbatim into its own transport class — a field
+        //   outside this class would not compile there.
+        static volatile Thread ownerReader = null;
 
         ReadyOkRequest(CountDownLatch latch, EngineConfigHelper.OptionBatchResult batch) {
             this.latch = latch;
@@ -3360,6 +3439,14 @@ public class StockfishNative {
             }
 
             if (UCIOK_PATTERN.matcher(line).find()) {
+                // v1.2.4 round-123 (R123-03): uciOkLatchHolder is an instance
+                //   field that every start replaces, so a retired reader's
+                //   stale uciok would release the CURRENT engine's handshake
+                //   barrier. Same identity rule as the dispatch check above.
+                if (Thread.currentThread() != readerThread) {
+                    Log.w(TAG, "Retired engine reader received uciok — not releasing the handshake barrier"); // mobsf-ignore: android_logging
+                    return;
+                }
                 if (optionsBuilder != null) {
                     optionsBuilder = null;
                 }
@@ -3411,6 +3498,7 @@ public class StockfishNative {
                     // v1.2.4 round-115 (P2-14): this bestmove belongs to a stopped
                     //   search — its MultiPV rows must not survive into the next one.
                     _multiPVData.clear();
+                    clearPendingMultiPvJs();
                     return;
                 }
                 // v1.0.8 PHASE 33: FIX: Discard bestmove from a stopped ponder.
@@ -3453,6 +3541,7 @@ public class StockfishNative {
                     // v1.2.4 round-115 (P2-14): the discarded search's MultiPV rows
                     //   would otherwise leak into the next search's JSON.
                     _multiPVData.clear();
+                    clearPendingMultiPvJs();
                     return;
                 }
                 String bestMove = bestMoveMatcher.group(1);
@@ -3481,6 +3570,7 @@ public class StockfishNative {
                     // v1.2.4 round-115 (P2-14): same stale-row release as the other
                     //   discard paths.
                     _multiPVData.clear();
+                    clearPendingMultiPvJs();
                     return;
                   }
                   // v1.2.4 round-103 (T-10): the go that produced THIS bestmove is consumed
@@ -3603,8 +3693,13 @@ public class StockfishNative {
             info.put("name", engineName);
             info.put("author", engineAuthor);
             info.put("path", currentEnginePath != null ? currentEnginePath : "");
-            info.put("threads", engineThreads);
-            info.put("hash", engineHash);
+            // v1.2.4 round-123 (R123-09): 上报引擎**实际下发**的 Threads/Hash——自动配置时它们与手动
+            //   偏好不同，页面与配置面板原先显示的是手动值。手动偏好字段仍只用于持久化与导入导出
+            //   （round-94 P1-11 不写回）。
+            final int _appliedThreads = _engineConfigHelper.getLastAppliedThreads();
+            final int _appliedHash = _engineConfigHelper.getLastAppliedHash();
+            info.put("threads", _appliedThreads > 0 ? _appliedThreads : engineThreads);
+            info.put("hash", _appliedHash > 0 ? _appliedHash : engineHash);
             info.put("autoConfig", autoConfigEnabled);
             postJsCallback("onEngineInfo(" + info.toString() + ")");
         } catch (Throwable e) {
@@ -3990,6 +4085,7 @@ public class StockfishNative {
         }
 
         _multiPVData.clear();
+        clearPendingMultiPvJs();
     }
 
     /**
@@ -4069,6 +4165,18 @@ public class StockfishNative {
             //   inline twice before this round).
             final boolean _isGoCommand = command != null
                     && (command.equals("go") || command.startsWith("go "));
+            // v1.2.4 round-123 (R123-07): a new search ("go") or the end of
+            //   the current one ("stop") invalidates the throttled MultiPV
+            //   payloads of the finished search — the 16ms throttle queue is
+            //   independent of _multiPVData, so a payload captured before the
+            //   boundary would be delivered into the NEXT game. This boundary
+            //   also covers stopPonder() and resetEngineRuntimeState(), which
+            //   cannot clear the queue themselves (the round-115 verifier
+            //   harnesses compile both methods verbatim into fixtures that
+            //   have no throttle queue).
+            if (_isGoCommand || "stop".equals(command)) {
+                clearPendingMultiPvJs();
+            }
             if (_isGoCommand) {
                 // Register the dispatch BEFORE any bestmove can exist, so the
                 //   post-flush publish can tell whether the reader already
@@ -4150,6 +4258,12 @@ public class StockfishNative {
                 //   — and stays for development diagnostics.)
                 Log.e(TAG, "Error sending command (length=" + command.length() + ")", e); // mobsf-ignore: android_logging
                 engineReady = false;
+                // v1.2.4 round-123 (R123-02): the write failed — the command
+                //   did NOT reach the engine. The start block reads this flag
+                //   to tell a failed write from a missing readyok; the writer
+                //   and the process can still be non-null here, so the old
+                //   "the engine is gone" test does not see this case.
+                _lastUciWriteFailed = true;
                 // round-96 (R96-X1): the "go" was NOT delivered. Roll back
                 //   the marker AND the state so engineStop() cannot arm the
                 //   discard flag for a bestmove that will never arrive.
@@ -4203,14 +4317,23 @@ public class StockfishNative {
             final boolean signalled = request.latch.await(timeoutMs, TimeUnit.MILLISECONDS);
             if (!signalled) {
                 request.abandon();
+                // v1.2.4 round-123 (R123-06): remember WHY the wait failed so
+                //   the caller can report a specific reason (the request
+                //   carries it — the caller cannot change this signature
+                //   without breaking the round-112 O-03 verifier harness).
+                request.failureReason = ReadyOkRequest.FAILURE_TIMEOUT;
                 Log.w(TAG, "Timeout waiting for readyok after " + operation); // mobsf-ignore: android_logging
                 return false;
             }
             // Teardown releases waiters with confirmed=false, not false success.
+            if (!request.confirmed) {
+                request.failureReason = ReadyOkRequest.FAILURE_CANCELLED;
+            }
             return request.confirmed;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             request.abandon();
+            request.failureReason = ReadyOkRequest.FAILURE_INTERRUPTED;
             Log.w(TAG, "Interrupted waiting for readyok after " + operation); // mobsf-ignore: android_logging
             return false;
         }
@@ -4323,6 +4446,19 @@ public class StockfishNative {
     private void onEngineReadyOk() {
         final ReadyOkRequest request;
         synchronized (_readyOkLock) {
+            // v1.2.4 round-123 (R123-03): a retired reader must not confirm a
+            //   request that belongs to the engine that replaced it. The
+            //   identity check at the dispatch site is NOT enough: teardown
+            //   joins the old reader for only 1s, so the old thread can be
+            //   parked between that check and this poll and would release the
+            //   new engine's barrier with the old process's readyok. The
+            //   re-check runs under _readyOkLock, i.e. atomically with the
+            //   FIFO poll.
+            final Thread owner = ReadyOkRequest.ownerReader;
+            if (owner != null && Thread.currentThread() != owner) {
+                Log.w(TAG, "Retired engine reader received readyok — not confirming a pending request"); // mobsf-ignore: android_logging
+                return;
+            }
             request = _pendingReadyOkRequests.pollFirst();
         }
         if (request == null) {
@@ -4404,6 +4540,18 @@ public class StockfishNative {
     private final java.util.concurrent.atomic.AtomicReferenceArray<String> _pendingMultiPvJs =
             new java.util.concurrent.atomic.AtomicReferenceArray<>(MULTIPV_SLOTS);
     private volatile boolean _multiPvFlushScheduled = false;
+
+    /**
+     * v1.2.4 round-123 (R123-07): drop the throttled onMultiPVProgress
+     *   payloads of a finished search. The 16ms throttle queue is
+     *   independent of _multiPVData: a payload captured just before a search
+     *   boundary would otherwise be delivered to the NEXT game.
+     */
+    private void clearPendingMultiPvJs() {
+        for (int i = 0; i < MULTIPV_SLOTS; i++) {
+            _pendingMultiPvJs.set(i, null);
+        }
+    }
 
     /**
      * v1.2.4 round-108 (P-02): throttled onMultiPVProgress delivery, one slot
@@ -5469,6 +5617,35 @@ public class StockfishNative {
                     sendUciCommand("go ponder wtime " + _wtime + " btime " + _btime +
                                    " winc " + _winc + " binc " + _binc);
                 }
+                // v1.2.4 round-123 (R123-04): a stop that landed BEFORE the go
+                //   was written is invisible to sendUciCommand()'s own checks:
+                //   it takes its stop baseline when the write starts, so the
+                //   already-incremented _stopRequestedSeq looks unchanged and
+                //   neither the pre-write check nor the post-write
+                //   compensation sees it. The engine would then keep pondering
+                //   with nobody able to stop it. Re-check the stop epoch at the
+                //   write boundary and compensate with the same "stop" that
+                //   stopPonder() would send.
+                if (_lastStopSeq >= enqSeq) {
+                    Log.i(TAG, "startPonder: stop arrived during the go write — sending a compensating stop"); // mobsf-ignore: android_logging
+                    boolean _armDiscard;
+                    synchronized (_discardFlagLock) {
+                        _armDiscard = _goIssuedForCurrentState;
+                        if (_armDiscard) {
+                            // The ponder's bestmove must be discarded — the
+                            // search is stopped, exactly like stopPonder().
+                            _discardingPonderBestmove = true;
+                        }
+                    }
+                    _isPondering = false;
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    if (_armDiscard) {
+                        _multiPVData.clear();
+                        clearPendingMultiPvJs();
+                        sendUciCommand("stop");
+                    }
+                    return;
+                }
                 // v1.2.3 round-44 (A3/A4): if ponderHit() raced ahead of this
                 //   queued "go ponder" (its direct ponderhit reached an idle
                 //   engine as a no-op), re-apply it here: the engine switches
@@ -5654,6 +5831,7 @@ public class StockfishNative {
             // v1.2.3 round-44 (A5): drop MultiPV rows accumulated by the stopped
             //   search so the next search never displays stale lines.
             _multiPVData.clear();
+            clearPendingMultiPvJs();
         }
         // v1.2.1: 若被打断的是 STATE_EVAL，需要主动恢复 gameplay 选项 ——
         //   applyEvalModeOptions() 设置的 Contempt=0/MultiPV=1/UCI_AnalyseMode=true
@@ -6859,8 +7037,11 @@ public class StockfishNative {
      *   would reject them.
      */
     @JavascriptInterface
-    public void openPGNFilePicker(String requestId) {
-        _safPickerHelper.openPGNFilePicker(requestId);
+    public boolean openPGNFilePicker(String requestId) {
+        // v1.2.4 round-123 (R123-21): the return value tells JS whether the
+        //   picker was actually started (false = a picker is already pending
+        //   or the Activity is gone). SafPickerHelper owns the decision.
+        return _safPickerHelper.openPGNFilePicker(requestId);
     }
 
     /**

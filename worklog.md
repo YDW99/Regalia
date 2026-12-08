@@ -1597,3 +1597,11 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 验证（本沙箱副本，无 JDK 17、无 .git）：wiki-facts / wiki-links / wiki-ledger OK；round114-run-all 10/11 子运行器 PASS、335 条断言（唯一失败项是缺 java 的 Java 子运行器）；round116-run-all 2/3（perf 15、manifest 6；java-stream 缺 javac）；round113-eval-contract 45/45、round113-workflow-contract 12、perft 23、rav-dedup 11、rav-flatten-diff 11、eval-persistence 19、draw-claim-scope 18、archive-scan-lzma 7、build-concurrency OK、syntax-checks OK、round114-notification-contract 20/20、round114-back-runtime 23、game-runtime 26、recovery-v2 54、pgn-worker-lifecycle 56、stats-tactics 10。
 - 未跑（须在权威环境补跑后才可上传）：javac、v11/v13 source-gate 与 integration-tests（需 git 基线）、round112/115 聚合（需 javac 与固定基线）、atomic-file-store、25 项全量电池与 APK。
 - Bundle rebuilt deterministically: 1,776,277 B / 29,074 LF / b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b; pins, 8 ledger pointers, verifier/README.md pointer and wiki fact markers advanced in the same batch (java-lines 18,740).
+
+## v1.2.4 round-123（2026-12-08）— 第九批评审响应
+
+- 代码 23 项（R123-01…R123-23）+ 文档与台账 13 项（R123-24…R123-36）+ workflow 2 项（R123-37、R123-38，需手动上传）。
+- 核验：56 条去重意见逐条对着落库树判定（10 已在 round-122 修复 / 38 成立 / 7 部分成立 / 1 不成立）；39 条实施，7 条留待决定，10 条不做。
+- 验证（本沙箱，JDK 17 + android-35 + BuildConfig/R 桩）：javac rc=0（112 类）；round114-run-all 11/11、366 条断言；round116-run-all 3/3（15+9+6）；atomic-file-store 12/12；archive-scan-lzma 7/7；build-concurrency OK；syntax-checks OK；perft 23；rav-dedup 11；rav-flatten-diff 11；eval-persistence 19；draw-claim-scope 18/18；round113-eval-contract 45/45；round113-workflow-contract 12；round114-notification-contract 20/20；wiki-facts / wiki-links / wiki-ledger OK。
+- 未跑（须在权威环境补跑）：v11/v13 source-gate 与 integration-tests（需 git 基线）、round112/115 聚合（需固定基线对象）、25 项全量电池的其余项与 APK。
+- Bundle rebuilt deterministically: 1,788,780 B / 29,264 LF / a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8; pins, 8 ledger pointers, verifier/README.md pointer and wiki fact markers advanced in the same batch (java-lines 19,150).

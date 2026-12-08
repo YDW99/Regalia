@@ -25,6 +25,10 @@ _(none)_
 
 | path | class | reason |
 |---|---|---|
+| `verifier/runs/r62-negative-tests.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/runs/r67-bench.js` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/runs/round94-contract-checks.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/runs/round96-behavior-checks.js` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v1/eval-stale-harness.js` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v10/round71-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v10/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
@@ -112,26 +116,26 @@ _(none)_
 | `verifier/v13/wiki-links.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v2/round53-sonar-triage.js` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v3/round54-pr56-triage.js` | archived | not referenced by any workflow; historical evidence only |
-| `verifier/v4/round71-acceptance.md` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v4/run-and-log.sh` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v5/mobsf-gate.py` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v5/pmd-sarif-check.py` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v5/round71-acceptance.md` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v5/source-gate.py` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v6/rename-only-proof.py` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v6/round71-acceptance.md` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v6/run-and-log.sh` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v6/source-gate.py` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v7/check-signing-identity.py` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v7/mobsf-gate.py` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v7/round71-acceptance.md` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v7/run-and-log.sh` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v7/source-gate.py` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v8/round71-acceptance.md` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v8/run-and-log.sh` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v8/secret_scan.py` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v8/source_archive.py` | archived | historical verifier (v4-v8 are never modified) |
-| `verifier/v8/verify-apk.py` | archived | historical verifier (v4-v8 are never modified) |
+| `verifier/v4/round71-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v4/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v5/mobsf-gate.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v5/pmd-sarif-check.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v5/round71-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v5/source-gate.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v6/rename-only-proof.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v6/round71-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v6/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v6/source-gate.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v7/check-signing-identity.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v7/mobsf-gate.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v7/round71-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v7/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v7/source-gate.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v8/round71-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v8/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v8/secret_scan.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v8/source_archive.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v8/verify-apk.py` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v9/round71-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v9/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v9/secret_scan.py` | archived | not referenced by any workflow; historical evidence only |
