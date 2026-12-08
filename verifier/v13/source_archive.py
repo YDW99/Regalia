@@ -196,17 +196,25 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 # v1.2.4 round-117: defect closure (recovery UCI_Chess960 before dispatch, MultiPV
 #   late-index cap, stats import handoff de-duplication, directory-fsync null
 #   guard, atomic option epoch, ponder discard-flag decision) rebuilt chess.html.
+#   Current SHA-256 ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557 / 1745788 B / 28621 LF.
+# v1.2.4 round-120: P1/P3 closure batch rebuilt chess.html.
 #   Current SHA-256 cc73a73f847a5d2dc77538c48a1bed027799ad4c57fea6ebb1449cb83da0637b / 1746488 B / 28632 LF.
-#   (v1.2.4 round-122: this line is the round-120 pin -- worklog.md round-120 -- whose SHA
-#    round-121 overwrote without touching the size/LF. Restored here.)
+#   (v1.2.4 round-123 (R123-33): round-122 had parked the round-120 pin under
+#    the round-117 heading. The round-117 pin is ca9a664a.../1745788/28621
+#    (worklog.md round-117); round-120 is cc73a73f.../1746488/28632 (worklog.md
+#    round-120). Rounds 118/119 rebuilt no bundle. Comment only -- the
+#    BUNDLE_SHA256 constant below is unchanged.)
 # v1.2.4 round-121: review batch 7 (10 code + 8 doc items) rebuilt chess.html.
 #   Current SHA-256 003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6 / 1769384 B / 28980 LF.
 #   Previous round-120b pin 3963219c814384ce9583335445b71dc4b4a92827daaab52131b623a0aef4ada5 / 1763056 B / 28890 LF retained above as history.
 # v1.2.4 round-122: review batch 8 response + setup-panel colour consistency rebuilt chess.html.
 #   Current SHA-256 b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b / 1776277 B / 29074 LF.
 #   Previous round-121 pin 003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6 / 1769384 B / 28980 LF retained above as history.
-#   Previous round-117 pin ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557 / 1745788 B / 28621 LF retained above as history.
-BUNDLE_SHA256 = "b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b"
+# v1.2.4 round-123: review batch 9 response (25 P0 items + 12 doc/ledger items + 2 workflow
+#   items) rebuilt chess.html.
+#   Current SHA-256 a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8 / 1788780 B / 29264 LF.
+#   Previous round-122 pin b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b / 1776277 B / 29074 LF retained above as history.
+BUNDLE_SHA256 = "a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

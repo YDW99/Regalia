@@ -89,6 +89,12 @@ exercise('schema v2 round trip',s=>{
     if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
     gameClockTimerId=setInterval(_tickGameClock,200);
     gameVariant='chess960';gameSPID=518;playerWhite='Alice';playerBlack='Bob';
+    // v1.2.4 round-123 (R123-14): _snapshotClocks() now derives the side to move's
+    //   effective balance from ONE clock read, so the fixture must be self-consistent:
+    //   black's display (221.5) is 1.25 s below its committed 222.75, which is exactly
+    //   max(0, elapsed - delaySec) at elapsed = 4.25 s => now = 4450 (ts 200 + 4250 ms).
+    //   Assertions are unchanged; only the impossible clock state is made possible.
+    __setNow(4450);
     window.__snap=JSON.parse(JSON.stringify(_recoveryBuildSnapshot()));
   `);
   check(run(s,'__snap.schemaVersion===2'),'snapshot declares schema v2');
