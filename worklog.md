@@ -1582,3 +1582,11 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 修复：两个序号字段改 `AtomicLong`；四个静态写入收口到 `_beginStatsImportHandoff` / `_clearStatsImportHandoffIfOwned` 两个静态方法（`java:S2696` ×2）；`_recoveryKingCounts()` 改单一 return（`javascript:S3516` BLOCKER）。
 - 验证：round114-init-recovery 30 例、recovery-v2-contract 54/54、v13 38 / v11 27 源码门禁、integration 19/19、wiki-facts / wiki-ledger / syntax-checks、javac rc=0（111 类）。
 - Bundle rebuilt deterministically: 1,763,056 B / 28,890 LF / 3963219c814384ce9583335445b71dc4b4a92827daaab52131b623a0aef4ada5; pins, ledger pointers and wiki fact markers advanced in the same batch (java-lines 18,636).
+
+## v1.2.4 round-121（2026-12-08）— 第七批：补完我上轮的 10 条漏洞 + 8 条文档
+
+- 代码 9 项：R121-01 走棋前申领扩到三次重复 + Chess960 己方目标格；R121-02 悔棋每次 pop 前保护恢复基准；R121-03 Chess960 回执移入配置块、就绪发布成为最后一步；R121-04 退役 reader 的 EOF/IOException 分支同样校验身份；R121-05 缓存导入取消计数 + 复盘定时器句柄；R121-06 SAF 请求 ID 双向失效；R121-07 暂停时提交已消耗时间；R121-08 高水位键移出访问键命名空间；R121-09 `O-O#!` 后缀提取顺序。
+- 文档 8 项：Architecture / Code-Map / Engine-Integration / Known-Issues ×2 / Manual 指针 / PRIVACY / LIVE-MANIFEST。
+- 未做：可信门禁 vs 候选树（Heavy lift）留给 CI 结构轮。
+- Bundle rebuilt deterministically: 1,769,384 B / 28,980 LF / 003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6; pins, ledger pointers and wiki fact markers advanced in the same batch (java-lines 18,659).
+- 过程中修掉一处门禁回归：`_pgnImportCancelCount` 原为模块级 `let`，而 `round114-pgn-worker-lifecycle-test.js` 会把 `cancelPGNImport()` 单独抽进裸 VM 上下文执行（ReferenceError）——按本仓既有约定改挂 `window._pgnImportCancelCount`。

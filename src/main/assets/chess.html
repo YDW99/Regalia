@@ -1532,6 +1532,7 @@ const _i18n={
 'draw_claim_title':{zh:'可以申领和棋',en:'Draw Claim Available'},
 'draw_claim_msg_50move':{zh:'已达成 50 步规则。你可以申领和棋，或选择继续对局。',en:'The fifty-move rule has been reached. You may claim a draw, or continue playing.'},
 'draw_claim_msg_50move_premove':{zh:'你即将走出的着法会使 50 步规则成立。你可以现在申领和棋，或继续走棋。',en:'The move you are about to play completes the fifty-move rule. You may claim the draw now, or keep playing.'},
+'draw_claim_msg_repetition_premove':{zh:'你即将走出的着法会使同一局面第三次出现。你可以现在申领和棋，或继续走棋。',en:'The move you are about to play creates the third occurrence of the same position. You may claim the draw now, or keep playing.'},
 'draw_claim_msg_repetition':{zh:'已出现三次重复局面。你可以申领和棋，或选择继续对局。',en:'Threefold repetition has occurred. You may claim a draw, or continue playing.'},
 'draw_claim_accept':{zh:'接受和棋',en:'Claim Draw'},
 'draw_claim_continue':{zh:'继续对局',en:'Continue Playing'},
@@ -16775,8 +16776,18 @@ function _importPGNSync(pgnText,preText){
 //   stops burning CPU. The user's game is left exactly as it was.
 //   Returns true — the cancellation was applied (every pending import is now
 //   stale). Calling it with no import in flight is a harmless no-op.
+// v1.2.4 round-121 (R121-05): how many times an import was CANCELLED (by a
+//   new game, a new pick, a new import). A caller that started an import can
+//   compare this counter to tell a user cancellation from a parse failure —
+//   cancelPGNImport() settles the pending promise with false, exactly like a
+//   failed parse, so the counter is the only way to distinguish them.
+//   The counter lives on window (same convention as window._clockPauseStart):
+//   round114-pgn-worker-lifecycle-test.js extracts cancelPGNImport() ALONE into
+//   a bare VM context, where a module-level `let` does not exist.
+function pgnImportCancelCount(){return (typeof window!=='undefined'&&window._pgnImportCancelCount)||0;}
 function cancelPGNImport(){
   _pgnImportGeneration++;
+  if(typeof window!=='undefined'){window._pgnImportCancelCount=(window._pgnImportCancelCount||0)+1;}
   _pgnCancelWorkerRequest();
   return true;
 }
@@ -16795,6 +16806,10 @@ function cancelPGNImport(){
 //     runs the very same source text.
 function importPGNAsync(pgnText){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);
+  // v1.2.4 round-121 (R121-06): a newer paste / cache import is ACCEPTED here,
+  //   so a SAF file read still pending natively is stale from this moment on —
+  //   it must not be able to cancel this import when it finally returns.
+  if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();
   // Starting another import supersedes ANY older request, including when this
   // one takes the small synchronous fast path. The old promise settles at once.
   _pgnCancelWorkerRequest();
@@ -16845,6 +16860,11 @@ function importPGNFile(){
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
       _pgnFileRequestActive=_req;
+      // v1.2.4 round-121 (R121-06): picking a new file supersedes an import that
+      //   is still parsing in JS. Without this the OLDER parse could commit
+      //   later, call _resetGameUIState() and clear THIS pick's request id —
+      //   the file the user just chose was then discarded as "stale".
+      if(typeof cancelPGNImport==='function')cancelPGNImport();
       AndroidBridge.openPGNFilePicker(_req);
     }else{
       showToast(T('engine_unavailable_bridge'),3000);
@@ -17876,9 +17896,32 @@ function _tickGameClock(){
 // flagged out; keeps the FIRST pause timestamp if already paused (nested
 // entry, e.g. setup entered during review, must not extend the freeze).
 function _pauseGameClock(){
-  if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired
-     &&(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null)){
-    window._clockPauseStart=_monoNow();
+  if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired){
+    // v1.2.4 round-121 (R121-07): COMMIT the time already spent before the
+    //   freeze. Resuming only rebases lastMoveTimestamp, so without this the
+    //   next tick recomputed display = remainingSec and REFUNDED everything
+    //   spent before the pause — declining a draw claim gave the player back
+    //   the whole turn. The deduction uses the same delay-aware formula as
+    //   _tickGameClock/recordMoveEnd, so a consumed Bronstein/US-delay is
+    //   preserved. A pause is not a move: no Fischer increment is credited.
+    const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+    const _c=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
+    if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _c.remainingSec==='number'){
+      const _now=_monoNow();
+      const _elapsedSec=Math.max(0,(_now-_c.lastMoveTimestamp)/1000);
+      let _deductSec=_elapsedSec;
+      if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
+        _deductSec=Math.max(0,_elapsedSec-gameClocks.delaySec);
+      }
+      if(_deductSec>0){
+        _c.remainingSec=Math.max(0,_c.remainingSec-_deductSec);
+        _c.displayRemainingSec=_c.remainingSec;
+      }
+      _c.lastMoveTimestamp=_now;
+    }
+    if(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null){
+      window._clockPauseStart=_monoNow();
+    }
   }
 }
 
@@ -18369,7 +18412,7 @@ if(gameOver){console.warn('[executeMove] rejected: the game is already over');re
 //   gate runs before any side effect of this call (ponder handling, promotion
 //   overlay, state mutation), so a raised prompt leaves the game exactly as it
 //   was; declining consumes the click and the player may play again.
-if(typeof _offerPreMoveFiftyClaim==='function'&&_offerPreMoveFiftyClaim(from,to))return;
+if(typeof _offerPreMoveDrawClaim==='function'&&_offerPreMoveDrawClaim(from,to,promotion))return;
 // Handle Ponder mode — if engine is pondering, check if the move matches the ponder move
 if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()&&typeof AndroidBridge.isPondering==='function'){
   if(AndroidBridge.isPondering()){
@@ -18670,6 +18713,12 @@ let steps=0;
 // one being undone — that pointed to the wrong square, so auto-select never fired.)
 let _playerMoveFrom=null;
 while(stateHistory.length>0&&steps<3){
+// v1.2.4 round-121 (R121-02): the synthetic recovery base must never be popped
+//   — not even in a LATER iteration of this loop. The entry guard above only
+//   protected the FIRST pop: after undoing the player's own move it can still
+//   be the engine's turn, and the loop would continue into the synthetic base
+//   and wipe the restored move list.
+if(stateHistory[stateHistory.length-1]&&stateHistory[stateHistory.length-1].recoveryBase===true)break;
 // Capture the move being undone BEFORE we pop the state history entry.
 // After we restore, gameState will be the pre-move state — and the piece
 // that was moved will be back at this from-square.
@@ -23527,9 +23576,9 @@ function _renderClassicOpeningsList(h){
  * action is also what the Android back button does.
  */
 function _renderDrawClaimDialog(h){
-  const _msg=_drawClaimStatusKey==='claim_50move'
-    ?(_drawClaimPreMove?T('draw_claim_msg_50move_premove'):T('draw_claim_msg_50move'))
-    :T('draw_claim_msg_repetition');
+  const _msg=_drawClaimPreMove
+    ?(_drawClaimStatusKey==='claim_50move'?T('draw_claim_msg_50move_premove'):T('draw_claim_msg_repetition_premove'))
+    :(_drawClaimStatusKey==='claim_50move'?T('draw_claim_msg_50move'):T('draw_claim_msg_repetition'));
   h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('draw_claim_title')}" onclick="if(event.target===this){_declineDrawClaim();}"><div class="dlg" style="max-width:380px"><h2>${T('draw_claim_title')}</h2><div class="dlg-sec"><p style="font-size:.9rem;line-height:1.6;color:var(--text)">${_msg}</p></div><div class="dlg-btns"><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_declineDrawClaim()" style="flex:1;justify-content:center">${T('draw_claim_continue')}</button><button type="button" class="btn btn-p" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_acceptDrawClaim()" style="flex:1;justify-content:center">${T('draw_claim_accept')}</button></div></div></div>`;
   return h;
 }
@@ -23557,17 +23606,40 @@ function _renderDrawClaimDialog(h){
 //   @param {Object} from - origin square {row,col}
 //   @param {Object} to   - destination square {row,col}
 //   @returns {boolean} true when the prompt was raised and the move must wait
-function _offerPreMoveFiftyClaim(from,to){
+function _preClaimRepetitionCount(from,to,piece,promotion){
+  // v1.2.4 round-121 (R121-01): how many times would the position AFTER this
+  //   move have occurred? Counted from the PRE-move repetition map plus one, so
+  //   the answer does not depend on whether makeMv() already bumped the cloned
+  //   map. A simulation failure returns 0 (no claim) — never a false prompt.
+  try{
+    if(typeof makeMv!=='function')return 0;
+    const ns=makeMv(gameState,{from:from,to:to,piece:piece,promotion:promotion||null});
+    if(!ns)return 0;
+    if(typeof syncHash==='function')syncHash(ns);
+    const base=(gameState.posCount instanceof Map&&gameState.posCount.get(ns.hash))||0;
+    return base+1;
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);return 0;}
+}
+function _offerPreMoveDrawClaim(from,to,promotion){
   if(gameOver||setupMode||reviewMode)return false;
   if(typeof playerColor==='undefined'||!gameState||gameState.currentTurn!==playerColor)return false;
-  if(gameState.halfMoveClock!==99)return false;
   const piece=gameState.board[from.row]&&gameState.board[from.row][from.col];
-  if(!piece||piece.type==='pawn')return false;      // a pawn move resets the counter
+  if(!piece)return false;
   const target=gameState.board[to.row]&&gameState.board[to.row][to.col];
-  if(target)return false;                            // a capture resets the counter
-  if(_isDrawClaimDeclined(gameState.hash,'claim_50move_premove'))return false;
+  // v1.2.4 round-121 (R121-01): only an OPPONENT piece is a capture. In
+  //   Chess960 a legal castling destination can hold the mover's OWN castling
+  //   rook (or the king itself); treating that as a capture silently skipped
+  //   the pre-move claim, and after the move it is the engine's turn.
+  const _isCapture=!!target&&target.color!==piece.color;
+  // FIDE 9.3.1 — the counter must reach 100 through THIS move.
+  const _reachesFifty=gameState.halfMoveClock===99&&piece.type!=='pawn'&&!_isCapture
+    &&!_isDrawClaimDeclined(gameState.hash,'claim_50move_premove');
+  // FIDE 9.2.2 — THIS move must create the third occurrence of a position.
+  const _reachesThreefold=!_isDrawClaimDeclined(gameState.hash,'claim_repetition_premove')
+    &&_preClaimRepetitionCount(from,to,piece,promotion)>=3;
+  if(!_reachesFifty&&!_reachesThreefold)return false;
   showDrawClaimPrompt=true;
-  _drawClaimStatusKey='claim_50move';
+  _drawClaimStatusKey=_reachesFifty?'claim_50move':'claim_repetition';
   _drawClaimPreMove=true;
   if(typeof _pauseGameClock==='function'){_pauseGameClock();_drawClaimPausedClock=true;}
   render();
@@ -23580,7 +23652,10 @@ function _declineDrawClaim(){
   //   reason, so the move can be played right afterwards without the prompt
   //   reappearing while a genuine post-move claim for that position stays
   //   available.
-  _setDrawClaimDeclinedHash(gameState.hash+'|'+(_drawClaimPreMove?'claim_50move_premove':_drawClaimStatusKey));
+  // v1.2.4 round-121 (R121-01): the pre-move key is derived from the claim
+  //   reason, so BOTH pre-move claims (fifty-move / threefold) are remembered
+  //   under their own reason without suppressing a post-move claim.
+  _setDrawClaimDeclinedHash(gameState.hash+'|'+(_drawClaimPreMove?(_drawClaimStatusKey+'_premove'):_drawClaimStatusKey));
   _drawClaimPreMove=false;
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
@@ -26790,6 +26865,12 @@ function _resetGameUIState(){
   //   supersedes a SAF file read that is still running natively — the late
   //   callback must not be able to overwrite what the user just started.
   if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();
+  // v1.2.4 round-121 (R121-05): a new game must also cancel the review re-entry
+  //   a cache import scheduled 100ms after its success — without a handle the
+  //   timer fired inside the NEW game and pushed it into review mode.
+  if(typeof window!=='undefined'&&window._pgnCacheReviewTimer){
+    clearTimeout(window._pgnCacheReviewTimer);window._pgnCacheReviewTimer=0;
+  }
   selectedSquare=null;
   legalMvs=[];
   legalSet=new Set();
@@ -28344,12 +28425,21 @@ function _pgnCacheImport(name){
   //   ensure the operation wasn't superseded. It also resets the flag on completion.
   try{
     if(typeof importPGNAsync==='function'){
+      // v1.2.4 round-121 (R121-05): a NEW GAME cancels the in-flight import
+      //   (cancelPGNImport()). That settles the promise with false exactly like
+      //   a parse failure, so the callback must tell them apart — a user
+      //   cancellation must not raise "import failed" in the new game.
+      const _cancelsAtStart=(typeof pgnImportCancelCount==='function')?pgnImportCancelCount():0;
       importPGNAsync(pgn).then(function(ok){
         // v1.2.4 round-91 (P0-7): importPGN -> _resetGameUIState() clears
         //   _pgnCacheOpInProgress on the SUCCESS path, so testing that flag here
         //   skipped the whole callback (no success toast, no review re-entry).
         //   Only a genuinely newer cache operation may supersede this one.
         if(_importEpoch!==_pgnCacheImportEpoch)return;
+        if(typeof pgnImportCancelCount==='function'&&pgnImportCancelCount()!==_cancelsAtStart){
+          _pgnCacheOpInProgress=false;
+          return;   // superseded by a new game / pick — not a failure
+        }
         _pgnCacheOpInProgress=false;
         // v1.0.8 PHASE 35: check success flag — importPGN shows its own error
         //   toast on invalid PGN, so only show success UI if import succeeded.
@@ -28362,7 +28452,7 @@ function _pgnCacheImport(name){
         if(wasReviewMode){
           try{
             if(typeof enterReview==='function'){
-              setTimeout(()=>{try{enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
+              window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
             }
           }catch(e){console.warn('[UI]',e?.message?e.message:e);}
         }
@@ -28390,7 +28480,7 @@ function _pgnCacheImport(name){
     try{
       if(typeof enterReview==='function'){
         // Slight delay to let importPGN settle
-        setTimeout(()=>{try{enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
+        window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
       }
     }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }

@@ -17,7 +17,7 @@
 |---|---|
 | Java → 引擎 | `ProcessBuilder("libstockfish.so")`，命令写入 stdin；**go 型命令**（`go` / `go ponder`）经单线程执行器（SF-Exec）**排队串行发出**，而 `stop` / `ponderhit` **绕过**执行器、在调用线程直写管道 |
 | 引擎 → Java | stdout 由独立读取线程逐行读取，解析 `info` / `bestmove` / `option` / `id` |
-| JS → Java | `AndroidBridge.<方法>()`，当前 **<!-- fact:bridge-methods -->106<!-- /fact --> 个** `@JavascriptInterface` 方法声明（按 WebView 拆分：`StockfishNative` 92 + `StatsActivity` 13 = 105；来源：CodeRabbit PR #68 实测，与逐个复算吻合，**复算命令待补**） |
+| JS → Java | `AndroidBridge.<方法>()`，当前 **<!-- fact:bridge-methods -->106<!-- /fact --> 个** `@JavascriptInterface` 方法声明（按 WebView 拆分：`StockfishNative` <!-- fact:bridge-methods-stockfish -->93<!-- /fact --> + `StatsActivity` <!-- fact:bridge-methods-stats -->13<!-- /fact --> = <!-- fact:bridge-methods -->106<!-- /fact -->；复算：`python3 verifier/v13/wiki-facts.py`） |
 | Java → JS | `postJsCallback("<jsFn>(<payload>)")` |
 
 **串行化是刻意的**：UCI 命令若交叉，引擎会收到非法序列。但「串行」发生在**三个层次**（第三层由两把各管一件事的锁构成），保证强度各不相同：

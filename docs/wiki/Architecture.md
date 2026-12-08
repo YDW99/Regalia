@@ -41,18 +41,18 @@ Regalia 是**四个执行域共享同一份状态**的架构：WebView(JS) ⇄ J
 
 | 层 | 规模 |
 |---|---|
-| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->18636<!-- /fact --> 行** |
+| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->18659<!-- /fact --> 行** |
 | 其中 `StockfishNative.java` | 引擎门面；逐文件行数易变，不在本页另钉一个未复算数字 |
 | JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | <!-- fact:js-module-count -->10<!-- /fact --> 模块 + 模板；模块清单以 `build-chess.py` 为准 |
-| 生成物 `chess.html` | **<!-- fact:bundle-lines -->28890<!-- /fact --> 行 / <!-- fact:bundle-bytes -->1763056<!-- /fact --> 字节** |
+| 生成物 `chess.html` | **<!-- fact:bundle-lines -->28980<!-- /fact --> 行 / <!-- fact:bundle-bytes -->1769384<!-- /fact --> 字节** |
 
 ## 桥接面是安全面
 
-全仓带 `@JavascriptInterface` 注解的方法声明当前共 **<!-- fact:bridge-methods -->106<!-- /fact --> 个**，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**（复算：`python3 verifier/v13/wiki-facts.py`）。它们全部对页面内任意 JS 可见。**注意口径**：直接 `grep -o` 会把注释里的注解名也计入；文本出现次数不是方法声明数。
+全仓带 `@JavascriptInterface` 注解的方法声明当前共 **<!-- fact:bridge-methods -->106<!-- /fact --> 个**，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**（复算：`python3 verifier/v13/wiki-facts.py`）。**每个页面只能访问该 WebView 注册的桥接对象**：`chess.html` 注册 `StockfishNative`、`stats.html` 注册 `StatsActivity`，页面内 JS 调用不到另一页的方法（v1.2.4 round-121 更正：此前写成「全部对页面内任意 JS 可见」）。**注意口径**：直接 `grep -o` 会把注释里的注解名也计入；文本出现次数不是方法声明数。
 
 **按 WebView 拆分**（来源：CodeRabbit PR #68 实测，与按注解声明逐个复算的结果吻合）：主对局页 `chess.html` 对应的 `StockfishNative` **<!-- fact:bridge-methods-stockfish -->93<!-- /fact -->** 个 + 统计页 `stats.html` 对应的 `StatsActivity` **<!-- fact:bridge-methods-stats -->13<!-- /fact -->** 个 = **<!-- fact:bridge-methods -->106<!-- /fact -->** 个声明（复算：`python3 verifier/v13/wiki-facts.py`）。
 
-WebView 侧的加固是正确的：禁 `file://` 访问、禁 universal access、CSP `default-src 'none'`。**因此"桥接面最小化"与"回调契约对齐"是安全属性，不只是整洁问题** —— 一旦页面内出现 XSS，这 <!-- fact:bridge-methods -->106<!-- /fact --> 个方法就是攻击面。
+WebView 侧的加固是正确的：禁 `file://` 访问、禁 universal access、CSP `default-src 'none'`。**因此"桥接面最小化"与"回调契约对齐"是安全属性，不只是整洁问题** —— 一旦页面内出现 XSS，该页注册的那部分方法就是攻击面。
 
 具体加固措施见 [安全姿态](Security-Posture)。
 
@@ -78,7 +78,7 @@ game-logic → chess960 → pgn-standard → state-store → ai-bridge
 python3 build-chess.py     # 两次运行必须逐字节一致
 ```
 
-当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → <!-- fact:bundle-sha256 -->3963219c814384ce9583335445b71dc4b4a92827daaab52131b623a0aef4ada5<!-- /fact -->。
+当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → <!-- fact:bundle-sha256 -->003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6<!-- /fact -->。
 
 > 历史文档里写过多个互相矛盾的"当前" bundle 指纹。round-110 已把 `BUILDING.md` 的措辞改为「round-N bundle」并注明**不代表下一轮已验证**。唯一可信的仍是 `verifier/v13/source_archive.py` 里钉住的值，因为它由构建流程校验。**永远以复算结果为准**。
 

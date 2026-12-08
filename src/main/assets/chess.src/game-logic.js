@@ -231,6 +231,7 @@ const _i18n={
 'draw_claim_title':{zh:'可以申领和棋',en:'Draw Claim Available'},
 'draw_claim_msg_50move':{zh:'已达成 50 步规则。你可以申领和棋，或选择继续对局。',en:'The fifty-move rule has been reached. You may claim a draw, or continue playing.'},
 'draw_claim_msg_50move_premove':{zh:'你即将走出的着法会使 50 步规则成立。你可以现在申领和棋，或继续走棋。',en:'The move you are about to play completes the fifty-move rule. You may claim the draw now, or keep playing.'},
+'draw_claim_msg_repetition_premove':{zh:'你即将走出的着法会使同一局面第三次出现。你可以现在申领和棋，或继续走棋。',en:'The move you are about to play creates the third occurrence of the same position. You may claim the draw now, or keep playing.'},
 'draw_claim_msg_repetition':{zh:'已出现三次重复局面。你可以申领和棋，或选择继续对局。',en:'Threefold repetition has occurred. You may claim a draw, or continue playing.'},
 'draw_claim_accept':{zh:'接受和棋',en:'Claim Draw'},
 'draw_claim_continue':{zh:'继续对局',en:'Continue Playing'},

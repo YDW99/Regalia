@@ -2722,6 +2722,21 @@ public class StockfishNative {
         initConfigInProgress = true; // v1.2.3 round-46 (PR53 CR#16): see field doc
         try {
             applySettings();
+            // v1.2.4 round-121 (R121-03): the Chess960 re-apply is a BLOCKING
+            //   setoption/readyok round trip. It used to run AFTER engineReady
+            //   was published, so a shutdown landing during that wait still
+            //   ended with onEngineReady() fired for a torn-down engine. It now
+            //   runs inside this configuration block — initConfigInProgress is
+            //   the same "ready" gate the option senders accept — and the
+            //   readiness publish happens once, after the whole configuration,
+            //   behind the generation check below.
+            if (engineSupportsOption("UCI_Chess960")) {
+                try {
+                    sendSetOptionAndWait("UCI_Chess960", _pendingChess960 ? "true" : "false");
+                } catch (Exception e) {
+                    Log.w(TAG, "Failed to re-apply UCI_Chess960 after engine start: " + e.getMessage()); // mobsf-ignore: android_logging
+                }
+            }
         } finally {
             initConfigInProgress = false;
         }
@@ -2746,20 +2761,9 @@ public class StockfishNative {
         }
         engineReady = true;
 
-        // v1.0.4 NEW: Re-apply the Chess960 mode flag if it was set before the
-        // (re)start. Without this, an engine auto-recovery after a crash would
-        // silently drop UCI_Chess960=true and the user's Chess960 game would
-        // be analyzed as standard chess (wrong castling handling).
-        // v1.2.1: 此前只在 _pendingChess960==true 时重新应用，导致用户从
-        //   Chess960 切回标准棋后崩溃恢复会把 UCI_Chess960=true 错误地保留。
-        //   现在根据 _pendingChess960 的实际值应用 true 或 false。
-        if (engineSupportsOption("UCI_Chess960")) {
-            try {
-                sendSetOptionAndWait("UCI_Chess960", _pendingChess960 ? "true" : "false");
-            } catch (Exception e) {
-                Log.w(TAG, "Failed to re-apply UCI_Chess960 after engine start: " + e.getMessage()); // mobsf-ignore: android_logging
-            }
-        }
+        // v1.2.4 round-121 (R121-03): the Chess960 re-apply moved into the
+        //   configuration block above so that the readiness publish below is the
+        //   LAST step of the start and is guarded by the generation check.
 
         // Step 7: Engine ready (90% -> 100%)
         postJsCallback("onInitProgress(90, " + escapeJsString(isEnglishMode() ? "Engine ready!" : "\u5f15\u64ce\u5c31\u7eea\uff01") + ")");
@@ -3261,6 +3265,17 @@ public class StockfishNative {
 
                 if (line == null) {
                     // End of stream — engine process has terminated
+                    // v1.2.4 round-121 (R121-04): a RETIRED reader must not
+                    //   schedule a recovery. After a handshake failure
+                    //   cleanupFailedEngine() destroys the process WITHOUT
+                    //   setting shutdownRequested, and join(1000) can time out,
+                    //   so an old reader that wakes up on EOF would call
+                    //   recoverEngine() and tear down the engine that replaced
+                    //   it. Same identity rule as the dispatch below.
+                    if (Thread.currentThread() != readerThread) {
+                        Log.w(TAG, "Retired engine reader saw EOF — not scheduling a recovery"); // mobsf-ignore: android_logging
+                        break;
+                    }
                     if (!shutdownRequested) {
                         Log.e(TAG, "Engine output stream ended unexpectedly — attempting auto-recovery");
                         // R1/R2 FIX: Use recoverEngine() instead of inline duplicate code
@@ -3299,7 +3314,11 @@ public class StockfishNative {
                 processEngineLine(line.trim());
             }
         } catch (IOException e) {
-            if (!shutdownRequested) {
+            // v1.2.4 round-121 (R121-04): same identity rule for the read-error
+            //   path — only the CURRENT reader may ask for a recovery.
+            if (Thread.currentThread() != readerThread) {
+                Log.w(TAG, "Retired engine reader hit an IOException — not scheduling a recovery"); // mobsf-ignore: android_logging
+            } else if (!shutdownRequested) {
                 Log.e(TAG, "Error reading engine output", e);
                 // R1/R2 FIX: Use recoverEngine() instead of inline duplicate code
                 recoverEngine("IOException", ENGINE_ERROR_RECOVERY);

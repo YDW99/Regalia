@@ -357,7 +357,11 @@ public class PgnCacheManager {
             //   in the epoch-millisecond domain (the eviction sort still falls
             //   back to File.lastModified() for never-touched entries) and can
             //   never be smaller than a stamp handed out earlier.
-            final String seqKey = ACCESS_KEY_PREFIX + "__seq_high_water__";
+            // v1.2.4 round-121 (R121-08): the high-water key must NOT live in
+            //   the ACCESS_KEY_PREFIX namespace — "__seq_high_water__" is a
+            //   legal cache name, so touching any other entry would have
+            //   rewritten that entry's access record through this key.
+            final String seqKey = "regalia_pgn_access_seq_high_water";
             final long prevMax = accessPrefs.getLong(seqKey, 0L);
             final long stamp = Math.max(System.currentTimeMillis(), prevMax + 1L);
             accessPrefs.edit()

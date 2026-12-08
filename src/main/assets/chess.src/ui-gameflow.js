@@ -354,9 +354,32 @@ function _tickGameClock(){
 // flagged out; keeps the FIRST pause timestamp if already paused (nested
 // entry, e.g. setup entered during review, must not extend the freeze).
 function _pauseGameClock(){
-  if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired
-     &&(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null)){
-    window._clockPauseStart=_monoNow();
+  if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired){
+    // v1.2.4 round-121 (R121-07): COMMIT the time already spent before the
+    //   freeze. Resuming only rebases lastMoveTimestamp, so without this the
+    //   next tick recomputed display = remainingSec and REFUNDED everything
+    //   spent before the pause — declining a draw claim gave the player back
+    //   the whole turn. The deduction uses the same delay-aware formula as
+    //   _tickGameClock/recordMoveEnd, so a consumed Bronstein/US-delay is
+    //   preserved. A pause is not a move: no Fischer increment is credited.
+    const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+    const _c=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
+    if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _c.remainingSec==='number'){
+      const _now=_monoNow();
+      const _elapsedSec=Math.max(0,(_now-_c.lastMoveTimestamp)/1000);
+      let _deductSec=_elapsedSec;
+      if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
+        _deductSec=Math.max(0,_elapsedSec-gameClocks.delaySec);
+      }
+      if(_deductSec>0){
+        _c.remainingSec=Math.max(0,_c.remainingSec-_deductSec);
+        _c.displayRemainingSec=_c.remainingSec;
+      }
+      _c.lastMoveTimestamp=_now;
+    }
+    if(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null){
+      window._clockPauseStart=_monoNow();
+    }
   }
 }
 

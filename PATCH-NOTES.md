@@ -1,5 +1,22 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+## v1.2.4 round-121（2026-12-08）— 第七批：把我自己上轮的漏洞补完
+
+round120b/120c 落库后 CodeRabbit 又发了三封（06:14 / 06:16 / 05:06），其中 **10 条是我上轮引入或修得不完整的**。本轮一次性补完，并同批处理 8 条文档项。
+
+- **R121-01（R120-09 补完）**：走棋前申领从「仅 50 步」扩到 **FIDE 9.2.2 三次重复**（`_offerPreMoveDrawClaim` + `_preClaimRepetitionCount`）；Chess960 易位目标格上的**己方**棋子不再被当成吃子（此前会静默跳过走棋前申领）；新增 `draw_claim_msg_repetition_premove` 双语键。
+- **R121-02（R120-10 补完）**：`undoMove` 的 while 循环在**每次 pop 前**检查栈顶 `recoveryBase`（入口守卫只保护了第一次 pop）。
+- **R121-03（R120-07 补完）**：Chess960 回执从「发布就绪之后」移入配置块，就绪发布成为启动的最后一步并置于代次检查之后。
+- **R121-04（R120-08 补完）**：退役读线程在 **EOF 与 IOException** 分支同样校验身份，不再为已替换的引擎登记恢复（旧 reader 原本会拆除新引擎）。
+- **R121-05（R120-24）**：新增 `_pgnImportCancelCount`，缓存导入被新局取消时**不再报「导入失败」**；同时给导入后的 100ms `enterReview()` 定时器补句柄并在 `_resetGameUIState()` 中取消。
+- **R121-06（R120-11 双向）**：选新文件时 `cancelPGNImport()` 取消仍在 JS 解析的旧导入；`importPGNAsync()` 被接受时即失效待返回的 SAF 请求 ID。
+- **R121-07**：`_pauseGameClock()` 现在**提交暂停前已消耗的时间**（沿用 tick/recordMoveEnd 的延迟感知公式），拒绝申领不再把整回合时间退回。
+- **R121-08**：PGN 缓存高水位键移出 `ACCESS_KEY_PREFIX` 命名空间（`__seq_high_water__` 是合法缓存名，会被误改访问记录）。
+- **R121-09**：`O-O#!` 先去注解后缀再提取将军/将杀后缀。
+- **文档 8 项**：Architecture（每页只能访问该 WebView 注册的桥接对象）、Code-Map（state-store 为部分迁移）、Engine-Integration（93+13=106 并补复算命令）、Known-Issues ×2（PyYAML 前置、setup 窗口仅部分覆盖）、Manual/README.license（手册指针重算）、PRIVACY（加载时裁剪仅在内存，不承诺同时写回）、verifier/LIVE-MANIFEST（Chromium 测试标 manual）。
+- **未做**：CodeRabbit 的「可信门禁 vs 候选树」结构问题（Heavy lift）仍留给专门的 CI 结构轮。
+- **bundle**：由 build-chess.py 重建，**1,769,384 B / 28,980 LF / 003fab04…**（连续两次重建逐字节一致）；v11/v13 pin、8 份台账指针与 wiki 事实标记（java-lines 18,659）同步推进。
+
 ## v1.2.4 round-120c（2026-12-08）— SonarCloud 质量门修复
 
 round120b 落库后 SonarCloud 质量门转红（PR#68 `qualityGateStatus=ERROR`，bugs 0→1）。根因是 round120 第一批 R120-02 引入的 `_statsImportHandoffSeq`：`volatile long` + `++` 是读-改-写，并发派发可能取到同一序号（`java:S3078`，BUG）。

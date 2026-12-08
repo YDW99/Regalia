@@ -271,7 +271,7 @@ if(gameOver){console.warn('[executeMove] rejected: the game is already over');re
 //   gate runs before any side effect of this call (ponder handling, promotion
 //   overlay, state mutation), so a raised prompt leaves the game exactly as it
 //   was; declining consumes the click and the player may play again.
-if(typeof _offerPreMoveFiftyClaim==='function'&&_offerPreMoveFiftyClaim(from,to))return;
+if(typeof _offerPreMoveDrawClaim==='function'&&_offerPreMoveDrawClaim(from,to,promotion))return;
 // Handle Ponder mode — if engine is pondering, check if the move matches the ponder move
 if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()&&typeof AndroidBridge.isPondering==='function'){
   if(AndroidBridge.isPondering()){
@@ -572,6 +572,12 @@ let steps=0;
 // one being undone — that pointed to the wrong square, so auto-select never fired.)
 let _playerMoveFrom=null;
 while(stateHistory.length>0&&steps<3){
+// v1.2.4 round-121 (R121-02): the synthetic recovery base must never be popped
+//   — not even in a LATER iteration of this loop. The entry guard above only
+//   protected the FIRST pop: after undoing the player's own move it can still
+//   be the engine's turn, and the loop would continue into the synthetic base
+//   and wipe the restored move list.
+if(stateHistory[stateHistory.length-1]&&stateHistory[stateHistory.length-1].recoveryBase===true)break;
 // Capture the move being undone BEFORE we pop the state history entry.
 // After we restore, gameState will be the pre-move state — and the piece
 // that was moved will be back at this from-square.

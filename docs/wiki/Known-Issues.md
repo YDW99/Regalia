@@ -24,7 +24,7 @@
 ```bash
 python3 - <<'PY'
 from pathlib import Path
-import yaml
+import yaml  # 需要 PyYAML；无该依赖时改用 `ls .github/workflows/*.yml | wc -l` 复算
 for p in sorted(Path('.github/workflows').glob('*.yml')):
     yaml.safe_load(p.read_text())
 print(len(list(Path('.github/workflows').glob('*.yml'))))
@@ -57,7 +57,7 @@ PY
 
 根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-<!-- fact:bundle-sha256 -->3963219c814384ce9583335445b71dc4b4a92827daaab52131b623a0aef4ada5<!-- /fact -->
+<!-- fact:bundle-sha256 -->003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html
@@ -115,7 +115,8 @@ python3 verifier/v13/wiki-ledger.py
 
 以下仅作防回归索引，具体实现以当前源码为准：
 
-- 引擎退出后被旧回调复活、握手超时阻断恢复、setup 窗口丢失 stop、选项能力为空误判支持。
+- 引擎退出后被旧回调复活、握手超时阻断恢复、选项能力为空误判支持。
+- setup 窗口丢失 stop —— **仅部分覆盖**：`startPonder()` 派发前已复查停止请求，但「最后一次检查」与「dispatch」之间的指令级窗口仍然存在，详见 [引擎集成](Engine-Integration)；不要把它当作已完全修复而不再排查。
 - 引擎未就绪时设置静默丢弃、设置导入失败误报成功、写入绕过原子发布。
 - 翻转棋盘导致引擎替玩家走棋、`Skill Level 0` 被默认值表达式覆盖。
 - round-112 的 PGN 重命名、引擎错误表面、SAF 中英反馈、缓存上限、导出清理、进度快照与选项批处理问题。

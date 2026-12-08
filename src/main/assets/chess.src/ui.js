@@ -3011,9 +3011,9 @@ function _renderClassicOpeningsList(h){
  * action is also what the Android back button does.
  */
 function _renderDrawClaimDialog(h){
-  const _msg=_drawClaimStatusKey==='claim_50move'
-    ?(_drawClaimPreMove?T('draw_claim_msg_50move_premove'):T('draw_claim_msg_50move'))
-    :T('draw_claim_msg_repetition');
+  const _msg=_drawClaimPreMove
+    ?(_drawClaimStatusKey==='claim_50move'?T('draw_claim_msg_50move_premove'):T('draw_claim_msg_repetition_premove'))
+    :(_drawClaimStatusKey==='claim_50move'?T('draw_claim_msg_50move'):T('draw_claim_msg_repetition'));
   h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('draw_claim_title')}" onclick="if(event.target===this){_declineDrawClaim();}"><div class="dlg" style="max-width:380px"><h2>${T('draw_claim_title')}</h2><div class="dlg-sec"><p style="font-size:.9rem;line-height:1.6;color:var(--text)">${_msg}</p></div><div class="dlg-btns"><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_declineDrawClaim()" style="flex:1;justify-content:center">${T('draw_claim_continue')}</button><button type="button" class="btn btn-p" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_acceptDrawClaim()" style="flex:1;justify-content:center">${T('draw_claim_accept')}</button></div></div></div>`;
   return h;
 }
@@ -3041,17 +3041,40 @@ function _renderDrawClaimDialog(h){
 //   @param {Object} from - origin square {row,col}
 //   @param {Object} to   - destination square {row,col}
 //   @returns {boolean} true when the prompt was raised and the move must wait
-function _offerPreMoveFiftyClaim(from,to){
+function _preClaimRepetitionCount(from,to,piece,promotion){
+  // v1.2.4 round-121 (R121-01): how many times would the position AFTER this
+  //   move have occurred? Counted from the PRE-move repetition map plus one, so
+  //   the answer does not depend on whether makeMv() already bumped the cloned
+  //   map. A simulation failure returns 0 (no claim) — never a false prompt.
+  try{
+    if(typeof makeMv!=='function')return 0;
+    const ns=makeMv(gameState,{from:from,to:to,piece:piece,promotion:promotion||null});
+    if(!ns)return 0;
+    if(typeof syncHash==='function')syncHash(ns);
+    const base=(gameState.posCount instanceof Map&&gameState.posCount.get(ns.hash))||0;
+    return base+1;
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);return 0;}
+}
+function _offerPreMoveDrawClaim(from,to,promotion){
   if(gameOver||setupMode||reviewMode)return false;
   if(typeof playerColor==='undefined'||!gameState||gameState.currentTurn!==playerColor)return false;
-  if(gameState.halfMoveClock!==99)return false;
   const piece=gameState.board[from.row]&&gameState.board[from.row][from.col];
-  if(!piece||piece.type==='pawn')return false;      // a pawn move resets the counter
+  if(!piece)return false;
   const target=gameState.board[to.row]&&gameState.board[to.row][to.col];
-  if(target)return false;                            // a capture resets the counter
-  if(_isDrawClaimDeclined(gameState.hash,'claim_50move_premove'))return false;
+  // v1.2.4 round-121 (R121-01): only an OPPONENT piece is a capture. In
+  //   Chess960 a legal castling destination can hold the mover's OWN castling
+  //   rook (or the king itself); treating that as a capture silently skipped
+  //   the pre-move claim, and after the move it is the engine's turn.
+  const _isCapture=!!target&&target.color!==piece.color;
+  // FIDE 9.3.1 — the counter must reach 100 through THIS move.
+  const _reachesFifty=gameState.halfMoveClock===99&&piece.type!=='pawn'&&!_isCapture
+    &&!_isDrawClaimDeclined(gameState.hash,'claim_50move_premove');
+  // FIDE 9.2.2 — THIS move must create the third occurrence of a position.
+  const _reachesThreefold=!_isDrawClaimDeclined(gameState.hash,'claim_repetition_premove')
+    &&_preClaimRepetitionCount(from,to,piece,promotion)>=3;
+  if(!_reachesFifty&&!_reachesThreefold)return false;
   showDrawClaimPrompt=true;
-  _drawClaimStatusKey='claim_50move';
+  _drawClaimStatusKey=_reachesFifty?'claim_50move':'claim_repetition';
   _drawClaimPreMove=true;
   if(typeof _pauseGameClock==='function'){_pauseGameClock();_drawClaimPausedClock=true;}
   render();
@@ -3064,7 +3087,10 @@ function _declineDrawClaim(){
   //   reason, so the move can be played right afterwards without the prompt
   //   reappearing while a genuine post-move claim for that position stays
   //   available.
-  _setDrawClaimDeclinedHash(gameState.hash+'|'+(_drawClaimPreMove?'claim_50move_premove':_drawClaimStatusKey));
+  // v1.2.4 round-121 (R121-01): the pre-move key is derived from the claim
+  //   reason, so BOTH pre-move claims (fifty-move / threefold) are remembered
+  //   under their own reason without suppressing a post-move claim.
+  _setDrawClaimDeclinedHash(gameState.hash+'|'+(_drawClaimPreMove?(_drawClaimStatusKey+'_premove'):_drawClaimStatusKey));
   _drawClaimPreMove=false;
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
@@ -6274,6 +6300,12 @@ function _resetGameUIState(){
   //   supersedes a SAF file read that is still running natively — the late
   //   callback must not be able to overwrite what the user just started.
   if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();
+  // v1.2.4 round-121 (R121-05): a new game must also cancel the review re-entry
+  //   a cache import scheduled 100ms after its success — without a handle the
+  //   timer fired inside the NEW game and pushed it into review mode.
+  if(typeof window!=='undefined'&&window._pgnCacheReviewTimer){
+    clearTimeout(window._pgnCacheReviewTimer);window._pgnCacheReviewTimer=0;
+  }
   selectedSquare=null;
   legalMvs=[];
   legalSet=new Set();
@@ -7828,12 +7860,21 @@ function _pgnCacheImport(name){
   //   ensure the operation wasn't superseded. It also resets the flag on completion.
   try{
     if(typeof importPGNAsync==='function'){
+      // v1.2.4 round-121 (R121-05): a NEW GAME cancels the in-flight import
+      //   (cancelPGNImport()). That settles the promise with false exactly like
+      //   a parse failure, so the callback must tell them apart — a user
+      //   cancellation must not raise "import failed" in the new game.
+      const _cancelsAtStart=(typeof pgnImportCancelCount==='function')?pgnImportCancelCount():0;
       importPGNAsync(pgn).then(function(ok){
         // v1.2.4 round-91 (P0-7): importPGN -> _resetGameUIState() clears
         //   _pgnCacheOpInProgress on the SUCCESS path, so testing that flag here
         //   skipped the whole callback (no success toast, no review re-entry).
         //   Only a genuinely newer cache operation may supersede this one.
         if(_importEpoch!==_pgnCacheImportEpoch)return;
+        if(typeof pgnImportCancelCount==='function'&&pgnImportCancelCount()!==_cancelsAtStart){
+          _pgnCacheOpInProgress=false;
+          return;   // superseded by a new game / pick — not a failure
+        }
         _pgnCacheOpInProgress=false;
         // v1.0.8 PHASE 35: check success flag — importPGN shows its own error
         //   toast on invalid PGN, so only show success UI if import succeeded.
@@ -7846,7 +7887,7 @@ function _pgnCacheImport(name){
         if(wasReviewMode){
           try{
             if(typeof enterReview==='function'){
-              setTimeout(()=>{try{enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
+              window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
             }
           }catch(e){console.warn('[UI]',e?.message?e.message:e);}
         }
@@ -7874,7 +7915,7 @@ function _pgnCacheImport(name){
     try{
       if(typeof enterReview==='function'){
         // Slight delay to let importPGN settle
-        setTimeout(()=>{try{enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
+        window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
       }
     }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }

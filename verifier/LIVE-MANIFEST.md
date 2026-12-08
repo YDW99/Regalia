@@ -78,7 +78,7 @@ _(none)_
 | `verifier/v13/round113-eval-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round113-workflow-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round114-back-runtime-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
-| `verifier/v13/round114-chromium-spid-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round114-chromium-spid-test.py` | manual | 本地可选执行：`python3 verifier/v13/round114-run-all.py --include-chromium`（CI 不传该参数，本沙箱无 `/usr/bin/chromium`） |
 | `verifier/v13/round114-eco-cache-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round114-game-runtime-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round114-heatmap-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |

@@ -2618,8 +2618,18 @@ function _importPGNSync(pgnText,preText){
 //   stops burning CPU. The user's game is left exactly as it was.
 //   Returns true — the cancellation was applied (every pending import is now
 //   stale). Calling it with no import in flight is a harmless no-op.
+// v1.2.4 round-121 (R121-05): how many times an import was CANCELLED (by a
+//   new game, a new pick, a new import). A caller that started an import can
+//   compare this counter to tell a user cancellation from a parse failure —
+//   cancelPGNImport() settles the pending promise with false, exactly like a
+//   failed parse, so the counter is the only way to distinguish them.
+//   The counter lives on window (same convention as window._clockPauseStart):
+//   round114-pgn-worker-lifecycle-test.js extracts cancelPGNImport() ALONE into
+//   a bare VM context, where a module-level `let` does not exist.
+function pgnImportCancelCount(){return (typeof window!=='undefined'&&window._pgnImportCancelCount)||0;}
 function cancelPGNImport(){
   _pgnImportGeneration++;
+  if(typeof window!=='undefined'){window._pgnImportCancelCount=(window._pgnImportCancelCount||0)+1;}
   _pgnCancelWorkerRequest();
   return true;
 }
@@ -2638,6 +2648,10 @@ function cancelPGNImport(){
 //     runs the very same source text.
 function importPGNAsync(pgnText){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);
+  // v1.2.4 round-121 (R121-06): a newer paste / cache import is ACCEPTED here,
+  //   so a SAF file read still pending natively is stale from this moment on —
+  //   it must not be able to cancel this import when it finally returns.
+  if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();
   // Starting another import supersedes ANY older request, including when this
   // one takes the small synchronous fast path. The old promise settles at once.
   _pgnCancelWorkerRequest();
@@ -2688,6 +2702,11 @@ function importPGNFile(){
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
       _pgnFileRequestActive=_req;
+      // v1.2.4 round-121 (R121-06): picking a new file supersedes an import that
+      //   is still parsing in JS. Without this the OLDER parse could commit
+      //   later, call _resetGameUIState() and clear THIS pick's request id —
+      //   the file the user just chose was then discarded as "stale".
+      if(typeof cancelPGNImport==='function')cancelPGNImport();
       AndroidBridge.openPGNFilePicker(_req);
     }else{
       showToast(T('engine_unavailable_bridge'),3000);

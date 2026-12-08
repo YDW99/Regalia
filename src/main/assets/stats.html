@@ -1070,7 +1070,10 @@ function parsePGN(pgnText){
     if(!clean)continue;
     // v1.2.4 round-120 (R120-18): hand the stripped check/mate suffix to
     //   applySANMove() — the castling branches cannot re-derive it.
-    const _tokSuffix=(token.match(/[+#]+$/)||[''])[0];
+    // v1.2.4 round-121 (R121-09): strip the annotation suffix FIRST — "O-O#!"
+    //   used to yield an empty suffix, so a castling mate with an annotation
+    //   counted as neither a check nor a checkmate.
+    const _tokSuffix=(token.replace(/[!?]+$/,'').match(/[+#]+$/)||[''])[0];
     // Try to apply the move
     const result=applySANMove(state,clean,_tokSuffix);
     if(result){

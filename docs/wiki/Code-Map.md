@@ -13,7 +13,7 @@
 
 ## Java 层（`src/main/java/com/Regalia/`）
 
-**<!-- fact:java-lines -->18636<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。逐文件行数会随修复变化，下表只列稳定职责；需要行数时运行 `wc -l src/main/java/com/Regalia/*.java`。
+**<!-- fact:java-lines -->18659<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。逐文件行数会随修复变化，下表只列稳定职责；需要行数时运行 `wc -l src/main/java/com/Regalia/*.java`。
 
 | 文件 | 职责 |
 |---|---|
@@ -52,7 +52,7 @@
 | `chess960.js` | Chess960 SP-ID、Shredder-FEN、960 易位规则 |
 | `pgn-standard.js` | 标准化 PGN 编解码、NAG、`[%csl]` / `[%cal]`、TimeControl |
 | `ui-gameflow.js` | 开局流程与棋钟子系统 |
-| `state-store.js` | 全局状态存储（类 Redux，单一真源） |
+| `state-store.js` | 全局状态存储（类 Redux，**部分迁移**）：大部分对局状态仍在模块全局变量中，`ui.js` 直接持有 `gameState`；Store 尚未成为对局状态的权威来源 |
 | `eco-data.js` | ECO 开局分类数据 + IndexedDB 缓存 |
 
 拼接顺序固定：`game-logic → chess960 → pgn-standard → state-store → ai-bridge → tablebase → eco-data → ui-gameflow → ui-interactions → ui`。**改模块顺序要格外小心**，见 [架构](Architecture)。
