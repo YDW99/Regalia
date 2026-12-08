@@ -115,9 +115,11 @@ def method(source: str, signature: str) -> str:
 
 
 def toolchain() -> tuple[str, str]:
-    java_home = Path(os.environ.get("JAVA_HOME", ""))
-    javac = java_home / "bin" / "javac" if java_home else shutil.which("javac")
-    java = java_home / "bin" / "java" if java_home else shutil.which("java")
+    # round-122 (R122-16): Path("") is truthy (PosixPath('.')), so the PATH
+    #   fallback was dead code — judge the raw env string before building a Path.
+    java_home = os.environ.get("JAVA_HOME")
+    javac = Path(java_home) / "bin" / "javac" if java_home else shutil.which("javac")
+    java = Path(java_home) / "bin" / "java" if java_home else shutil.which("java")
     if not javac or not java or not Path(javac).exists() or not Path(java).exists():
         raise RuntimeError("JDK 17 is required; set JAVA_HOME (no host javac found)")
     return str(javac), str(java)

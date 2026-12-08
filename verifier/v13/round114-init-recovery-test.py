@@ -71,9 +71,11 @@ def method(source: str, signature: str) -> str:
 
 def compile_and_run(directory: Path, class_name: str, source: str) -> subprocess.CompletedProcess[str]:
     directory.mkdir(parents=True, exist_ok=True)
-    java_home = Path(os.environ.get("JAVA_HOME", ""))
-    javac = java_home / "bin" / "javac" if java_home else shutil.which("javac")
-    java = java_home / "bin" / "java" if java_home else shutil.which("java")
+    # round-122 (R122-16): Path("") is truthy (PosixPath('.')), so the PATH
+    #   fallback was dead code — judge the raw env string before building a Path.
+    java_home = os.environ.get("JAVA_HOME")
+    javac = Path(java_home) / "bin" / "javac" if java_home else shutil.which("javac")
+    java = Path(java_home) / "bin" / "java" if java_home else shutil.which("java")
     if not javac or not java or not Path(javac).exists() or not Path(java).exists():
         raise RuntimeError("JDK 17 is required; set JAVA_HOME (no host javac found)")
     source_file = directory / f"{class_name}.java"
@@ -585,12 +587,16 @@ def main() -> int:
         # v1.2.4 round-118 (R118-07): the marker must be released in the COMPLETION
         #   callback, not merely somewhere in the file — a field initializer would
         #   otherwise satisfy a whole-file search while the callback never resets it.
-        callback_at = main_source.find("public void onReceiveValue(String v)")
-        reset_at = main_source.find("_statsImportHandoffDispatchedAt = 0L;", callback_at)
-        assert callback_at >= 0 and reset_at > callback_at, \
-            "the handoff marker is no longer released in the completion callback"
-        assert "_statsImportHandoffDispatchedPgn = null;" in main_source, \
-            "the dispatched-payload binding is no longer released in the callback"
+        # round-122 (R122-17): search the METHOD BODIES, not the file: the field
+        #   declarations matched the old whole-file searches, so deleting the
+        #   callback's release call still passed the gate.
+        callback = method(main_source, "public void onReceiveValue(String v)")
+        assert "_clearStatsImportHandoffIfOwned(myDispatchSeq);" in callback, \
+            "the completion callback no longer releases its own handoff record"
+        release = method(main_source, "private static void _clearStatsImportHandoffIfOwned(long seq)")
+        assert "_statsImportHandoffDispatchedAt = 0L;" in release \
+            and "_statsImportHandoffDispatchedPgn = null;" in release, \
+            "the handoff release helper no longer clears the timestamp and payload binding"
 
     java_version = subprocess.run(
         [str(Path(os.environ.get("JAVA_HOME", "")) / "bin" / "java"), "-version"]

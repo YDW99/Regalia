@@ -196,9 +196,17 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 # v1.2.4 round-117: defect closure (recovery UCI_Chess960 before dispatch, MultiPV
 #   late-index cap, stats import handoff de-duplication, directory-fsync null
 #   guard, atomic option epoch, ponder discard-flag decision) rebuilt chess.html.
-#   Current SHA-256 003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6 / 1746488 B / 28632 LF.
+#   Current SHA-256 cc73a73f847a5d2dc77538c48a1bed027799ad4c57fea6ebb1449cb83da0637b / 1746488 B / 28632 LF.
+#   (v1.2.4 round-122: this line is the round-120 pin -- worklog.md round-120 -- whose SHA
+#    round-121 overwrote without touching the size/LF. Restored here.)
+# v1.2.4 round-121: review batch 7 (10 code + 8 doc items) rebuilt chess.html.
+#   Current SHA-256 003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6 / 1769384 B / 28980 LF.
+#   Previous round-120b pin 3963219c814384ce9583335445b71dc4b4a92827daaab52131b623a0aef4ada5 / 1763056 B / 28890 LF retained above as history.
+# v1.2.4 round-122: review batch 8 response + setup-panel colour consistency rebuilt chess.html.
+#   Current SHA-256 b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b / 1776277 B / 29074 LF.
+#   Previous round-121 pin 003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6 / 1769384 B / 28980 LF retained above as history.
 #   Previous round-117 pin ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557 / 1745788 B / 28621 LF retained above as history.
-BUNDLE_SHA256 = "003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6"
+BUNDLE_SHA256 = "b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

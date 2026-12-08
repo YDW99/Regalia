@@ -37,8 +37,8 @@ function harness(){
   const sandbox={console:{warn(){},error(){}},Math,JSON,
     setTimeout(fn){const id=nextTimer++;timers.set(id,fn);return id;},
     clearTimeout(id){timers.delete(id);},
-    AndroidBridge:{attempts:[],delivered:[],failures:0,
-      updateEngineNotification(text){this.attempts.push(text);if(this.failures>0){this.failures--;throw new Error('injected native failure');}this.delivered.push(text);}}
+    AndroidBridge:{attempts:[],delivered:[],failures:0,rejects:0,
+      updateEngineNotification(text){this.attempts.push(text);if(this.failures>0){this.failures--;throw new Error('injected native failure');}if(this.rejects>0){this.rejects--;return false;}this.delivered.push(text);}}
   };
   sandbox.globalThis=sandbox;vm.createContext(sandbox);
   vm.runInContext(production,sandbox,{filename:'ai-bridge-notification.js'});
@@ -69,6 +69,17 @@ function harness(){
   h.tick();h.run("_updateEngineNotification('Ready');");
   check(b.attempts.length===2&&b.delivered.length===1,'identical info retries after a bridge exception');
   check(h.run('_lastNotificationInfo')==='Ready','successful retry commits the cache');
+}
+{
+  // The native method now reports the delivery outcome: false means the
+  //   notification was NOT posted, so the JS side must neither cache it nor
+  //   treat it as delivered — the identical info has to stay retryable.
+  const h=harness(),b=h.sandbox.AndroidBridge;b.rejects=1;
+  h.run("_updateEngineNotification('Ready');");
+  check(h.run('_lastNotificationInfo')==='','a bridge reporting a failed delivery does not commit the delivery cache');
+  h.tick();h.run("_updateEngineNotification('Ready');");
+  check(b.attempts.length===2&&b.delivered.length===1,'identical info is retried after the bridge reported a failed delivery');
+  check(h.run('_lastNotificationInfo')==='Ready','the successful retry commits the cache');
 }
 {
   const h=harness(),b=h.sandbox.AndroidBridge;b.failures=1;
