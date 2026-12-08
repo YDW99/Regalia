@@ -982,7 +982,22 @@ jobs:
           #   works on fork PRs where `origin` is the fork.
           BASE=f78317919818a02c1fa169a99b85cad6ebf8a1fe
           R112_BASE=5d2fdce4a12449397c58654e26110840ce1df01f
-          git fetch --no-tags -q https://github.com/YDW99/Regalia.git "$BASE" "$R112_BASE"
+          # round-122 (R122-18): a transient TLS/DNS fault must not red the whole
+          #   gate job — reuse the bounded-retry pattern of "Fetch fixed baseline
+          #   object" above instead of a bare fetch.
+          FETCHED=0
+          for i in 1 2 3 4 5; do
+            if git fetch --no-tags -q https://github.com/YDW99/Regalia.git "$BASE" "$R112_BASE"; then
+              FETCHED=1
+              break
+            fi
+            echo "fetch attempt $i failed (transient?); retrying"
+            sleep 10
+          done
+          if [ "$FETCHED" != 1 ]; then
+            echo "::error::fixed baseline objects unavailable from upstream"
+            exit 1
+          fi
           # FIX-18 / V-01: every fixed oracle must be present in this fresh
           # gate repository. A no-op fetch or an unreadable object is fatal,
           # never a zero-check success.
