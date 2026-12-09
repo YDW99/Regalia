@@ -128,14 +128,26 @@ def main() -> None:
     #   the same scope (round-79 #13 semantics preserved).
     try:
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        # v1.2.3 round-79 (CodeRabbit PR#60 #13): the target is replaced ONLY when
-        #   the downloaded bytes carry the approved identity; any other download
-        #   leaves the existing target untouched and its temporary is removed.
-        if (result["saved_bytes"], result["saved_sha256"]) != (
-            81_552_289,
-            "644919d57c690b54c56b26ed0ce91ec785d67a68e8e58eeaa6aed2946a5533fb",
-        ):
-            raise AssertionError("browser-downloaded APK identity mismatch")
+        # v1.2.4 round-108 (B-05): the byte-level APK identity pin is removed.
+        #   verify-apk.py retired this exact pin in round-85 (PR #64 Major) — its
+        #   header records the migration from the round-72 "exact inherited round-71
+        #   bytes" pin (APK sha256 644919d5…, 81,552,289 B, bundle cc69b869… /
+        #   1,500,732 B — all v1.2.3 round-71 identities) to the v13 "actual
+        #   delivered APK + current source bundle" semantics, on the grounds that a
+        #   re-signed APK must not invalidate the gate.
+        #   This script kept the old pin, so two tools in the SAME directory gave
+        #   mutually exclusive answers about what a legal APK is — and this one
+        #   could never pass for any APK produced by the current release flow.
+        #   A validator that always fails is worse than none: it implies a layer of
+        #   identity protection on the browser-download channel that does not
+        #   exist.
+        #   Identity is verified by verify-apk.py instead (certificate SHA-256 +
+        #   version + SDK/ABI + current bundle digest + exact engine bytes).
+        #   This script is not called by any workflow, so the contradiction never
+        #   surfaced in CI.
+        #   v1.2.3 round-79 (CodeRabbit PR#60 #13) intent is preserved in spirit:
+        #   the target is still replaced only after the download completed and the
+        #   temporary is still always removed in the finally block.
         os.replace(temp_path, args.output)
         print("BROWSER-DOWNLOAD-V11 OK")
     finally:

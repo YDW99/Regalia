@@ -81,8 +81,15 @@ def sha256_member(archive: zipfile.ZipFile, name: str) -> tuple[int, str]:
 
 def run(tool: Path, *args: str) -> str:
     env = os.environ.copy()
-    env.setdefault("JAVA_HOME", "/mnt/agents/buildenv/jdk17")
-    env["PATH"] = f"{env['JAVA_HOME']}/bin:{env.get('PATH', '')}"
+    # v1.2.4 round-100 (T-43): aligned with verifier/v13, which fixed this in
+    #   round-91 (P2-1). The v11 twin still hard-coded the private build
+    #   machine path /mnt/agents/buildenv/jdk17 AND prepended it to PATH
+    #   unconditionally, so on any other machine (including a CI runner) the
+    #   gate died with a bare FileNotFoundError. Only prepend when a real
+    #   JAVA_HOME is present; the runner PATH is already correct otherwise.
+    java_home = env.get("JAVA_HOME")
+    if java_home:
+        env["PATH"] = f"{java_home}/bin:{env.get('PATH', '')}"
     result = subprocess.run(
         [str(tool), *args], text=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, env=env, check=False,
@@ -160,8 +167,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("apk", type=Path)
     parser.add_argument("--source-bundle", type=Path, default=root / "src/main/assets/chess.html")
-    parser.add_argument("--apksigner", type=Path, default=Path("/mnt/agents/buildenv/sdk/build-tools/35.0.0/apksigner"))
-    parser.add_argument("--aapt", type=Path, default=Path("/mnt/agents/buildenv/sdk/build-tools/35.0.0/aapt"))
+    # v1.2.4 round-100 (T-43): resolve build-tools from the runner SDK, exactly
+    #   like verifier/v13 (round-91 P2-1). Explicit --apksigner / --aapt still
+    #   override these defaults.
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or ""
+    build_tools = (Path(sdk) / "build-tools/35.0.0") if sdk else Path("build-tools/35.0.0")
+    parser.add_argument("--apksigner", type=Path, default=build_tools / "apksigner")
+    parser.add_argument("--aapt", type=Path, default=build_tools / "aapt")
     args = parser.parse_args()
     apk = args.apk.resolve()
     bundle = args.source_bundle.resolve()

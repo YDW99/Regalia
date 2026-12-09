@@ -43,7 +43,7 @@ from archive_scan import ArchiveLimits, Budget, safe_member_name, scan_archive
 #   (v1.2.4 round-83 pin: "Regalia-v1.2.4-round83/").
 # v1.2.4 round-85: delivery prefix follows the current round
 #   (v1.2.4 round-84 pin: "Regalia-v1.2.4-round84/").
-PREFIX = "Regalia-v1.2.4-round85/"
+PREFIX = "Regalia-v1.2.4-round86/"
 ENGINE_SHA256 = "ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8"
 KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522ccc"
 # v1.2.3 round-81: bundle pin realigned with the current chess.html — the
@@ -64,7 +64,159 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   chess.html (review-2 pin: ba568b36ea9cfedb444576ca09ad366253cedb87f626
 # 5f117db87c3cbd402819; the interim round-85 build 041acb74… and the round-84
 #   build 7263c6a1… remain documented in PATCH-NOTES.md / BUILDING.md).
-BUNDLE_SHA256 = "46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a"
+# v1.2.4 round-89: BUNDLE_SHA256 follows the round-89 rebuilt chess.html (ui.js clock helper moved to module scope).
+# v1.2.4 round-86: bundle pin follows the round-86 rebuilt chess.html
+#   (round-85 review-3 pin: 46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a; the interim round-85 build
+#   041acb74… and the round-84 build 7263c6a1… remain documented in
+#   PATCH-NOTES.md / BUILDING.md).
+# v1.2.4 round-91: BUNDLE_SHA256 follows the round-91 rebuilt
+#   chess.html (P0-1/2/4/7/8, P1-7/8, Sonar #21, P4-1); previous
+#   round-89 pin 5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36 retained in PATCH-NOTES/BUILDING.
+# v1.2.4 round-92: BUNDLE_SHA256 follows the round-92 rebuilt
+#   chess.html (_uciToSAN now carries the Chess960 castle flag;
+#   CodeRabbit 03:36 Major). Previous round-91 pin ab4b0aea9697a8796bb5...
+#   stays above as history (append-only).
+# v1.2.4 round-93: BUNDLE_SHA256 follows the round-93 rebuilt
+#   chess.html (Sonar PR#68 two Reliability BLOCKERs fixed via
+#   cross-module setters; 23 further true positives). Previous
+#   round-92 pin e85fa2cb535e65777d36... stays above as history.
+# v1.2.4 round-94: BUNDLE_SHA256 follows the round-94 rebuilt
+#   chess.html (37 retained P1 fixes + bilingual dialog framework +
+#   flipBoard view/side decoupling + transactional PGN import).
+#   Previous round-93 pin 4686d017c6d5c2e6b0c3... stays above as history.
+# v1.2.4 round-95: BUNDLE_SHA256 follows the round-95 rebuilt
+#   chess.html (19 adopted PR#68 findings: transactional PGN
+#   rollback order, dialog generation fix, engine-init retry,
+#   bridge-injection reload, FGS retry, batch generation, etc.).
+#   Previous round-94 pin 250d21cb2ff0149747eddb7d... stays above
+#   as history (append-only).
+# v1.2.4 round-96: BUNDLE_SHA256 follows the round-96 rebuilt
+#   chess.html (BUG-03/04 legal-zero setters + explicit null
+#   display in ai-bridge.js). Previous round-95 pin
+#   043bd91ade108d5d2c828599... stays above as history.
+# v1.2.4 round-97: BUNDLE_SHA256 follows the round-97 rebuilt chess.html
+#   (BUG-01 ECO book standard-start guard, BUG-02 analyze-all termination
+#   releases the stats lockout; both land in chess.src/). New SHA-256
+#   d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0 / 1584899 B / 25775 LF. Previous round-96 pin
+#   7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2 stays above as history (append-only).
+# v1.2.4 round-98: BUNDLE_SHA256 follows the round-98 rebuilt
+#   chess.html (C-01 standard-start TYPE check, round-98 Sonar setter
+#   re-routing for the two Reliability BLOCKERs, var->let/const cleanup).
+#   New SHA-256 4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d / 1586612 B / 25799 LF. Previous round-97 pin
+#   d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0 stays above as history (append-only).
+    # v1.2.4 round-99: BUNDLE_SHA256 follows the round-99 rebuilt
+    #   chess.html (CodeRabbit C5 rollback snapshot, S2310 RAV while,
+    #   S2392/S2814 index rename). New SHA-256 e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0 / 1586950 B / 25803 LF.
+    #   Previous round-98 pin 4a10671bc82784eea17dad3ac0cce3944573b005321ed6dbcb8d3d38918b7c5d / 1586612 B / 25799 LF retained above as history.
+    # v1.2.4 round-100: BUNDLE_SHA256 follows the round-100 rebuilt
+    #   chess.html (T-04 engine re-init retry entry, T-05 rollback toast, T-24
+    #   dead branch, T-26 ECO standard-start reachability guard + unified ECO
+    #   switch, T-27/T-32 manifest-driven PGN rollback, T-28 multi-game PGN
+    #   split, T-29 bounded go-ack watchdog, T-30 eval settle, T-35/T-36/
+    #   T-37/T-38/T-39/T-40/T-41/T-42 UI fixes).
+    #   New SHA-256 0abfdd24dd13bc9db815b8d3696e440df9b68b8300fc051d4f97498a4397446b / 1621526 B / 26350 LF.
+    #   Previous round-99 pin e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0 / 1586950 B / 25803 LF retained above as history.
+    # v1.2.4 round-101: BUNDLE_SHA256 follows the round-101 rebuilt
+    #   chess.html (「已分析数」consistency fix 方案 A: new single source of
+    #   truth _reviewAnalyzedCount() used by BOTH the notification and the
+    #   review UI, plus _reviewEvalCacheBindGame() cross-game key-space
+    #   purge via an independent persisted game token).
+    #   New SHA-256 106b14051c404e349b848377101885177b11ba98c93efe7ee4690e79f811a48a / 1627184 B / 26451 LF.
+    #   Previous round-100 pin 0abfdd24dd13bc9db815b8d3696e440df9b68b8300fc051d4f97498a4397446b / 1621526 B / 26350 LF retained above as history.
+# v1.2.4 round-103: BUNDLE_SHA256 follows the round-103 rebuilt
+#   chess.html (T-01/02/03 per-step eval-cache invalidation instead of the
+#   round-101 whole-cache purge; T-04 visual-annotation rollback iterating the
+#   snapshot; T-05 clock tick-interval restart on rollback; T-06 eval-cache
+#   rollback; T-07 rollback toast honesty; T-08 first-game escape-line strip;
+#   T-09 designated-rook castling; T-13 cross-module write accessors;
+#   T-14 analyzing vs no-result; T-15 10-ply cap checked first; T-16 Shredder
+#   FEN; T-20 BACK follows the real z-order; T-26 dead code; T-27 catch reason;
+#   T-32 pawn emoji variation selector).
+#   New SHA-256 2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889 / 1662396 B / 27003 LF.
+#   Previous round-101 pin 106b14051c404e349b848377101885177b11ba98c93efe7ee4690e79f811a48a / 1627184 B / 26451 LF retained above as history.
+# v1.2.4 round-104: BUNDLE_SHA256 follows the round-104 rebuilt
+#   chess.html (T-04 rollback AI re-dispatch, T-02 token/cache flush order,
+#   T-03 ack watchdog on all-failed dispatch, T-05 eval-cache restore gating,
+#   T-06 BACK z-order incl. the export/partial-eval/setup dialogs, T-07 lock-held
+#   autoConfig re-read, T-08 eval-option restore race, T-09 S4973 owner-code
+#   refactor, T-10..14 five S2703 accessors, T-15/16 extractPvMoves complexity,
+#   T-17/18 comment-only catches, T-19 catch Exception, T-20/21 nested ternaries).
+#   New SHA-256 042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b / 1668520 B / 27090 LF.
+#   Previous round-103 pin 2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889 / 1662396 B / 27003 LF retained above as history.
+# v1.2.4 round-105: BUNDLE_SHA256 follows the round-105 rebuilt
+#   chess.html (T-01 tablebase-probe guard after import rollback, T-02
+#   _evalOptionLock ordering batch-begin vs engineStop restore, T-03
+#   _engineOptionSendLock for Threads/Hash sends, T-04 go-marker dispatch/claim
+#   sequence, T-05 license digest suffix, T-06 ledger order wording, T-07 S7741
+#   typeof, T-08 S6582 optional chain, T-09 S4165 redundant isWhite, T-10 S4138
+#   for...of, T-11 S6201 instanceof pattern).
+#   New SHA-256 ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47 / 1670453 B / 27124 LF.
+#   Previous round-104 pin 042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b / 1668520 B / 27090 LF retained above as history.
+# v1.2.4 round-106: BUNDLE_SHA256 follows the round-106 rebuilt
+#   chess.html (T-01 the New Game dialog over-closed .dlg-content, which let
+#   .dlg-btns escape .dlg and become its flex sibling inside .dov -- on a
+#   tablet Cancel/Start rendered BESIDE the card and in portrait the ECO
+#   description line was sliced horizontally).
+#   New SHA-256 511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4 / 1671018 B / 27131 LF.
+#   Previous round-105 pin ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47 / 1670453 B / 27124 LF retained above as history.
+# v1.2.4 round-108: BUNDLE_SHA256 follows the round-108a+b+c rebuilt
+#   chess.html (a=27 items zero-bundle-risk, b=11 concurrency fixes,
+#   c=16 chess.src changes incl. B-01 executeMove game-over guard, 7.2
+#   legalMoves/allLegalMoves split, 7.4 S4624 template flattening).
+#   New SHA-256 bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518 / 1682884 B / 27292 LF.
+#   Previous round-106 pin 511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4 / 1671018 B / 27131 LF retained above as history.
+# v1.2.4 round-109: BUNDLE_SHA256 follows the round-109 rebuilt chess.html
+#   (CR-2 restored the synchronous ctrl-card hide in ui.js; CR-3 added
+#   queryECOCompleted() in game-logic.js and switched the exported [ECO] /
+#   [Opening] tags in ai-bridge.js to it).
+#   New SHA-256 dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645 / 1684305 B / 27321 LF.
+#   Previous round-108 pin bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518 / 1682884 B / 27292 LF retained above as history.
+# v1.2.4 round-112: BUNDLE_SHA256 follows the round-112 rebuilt chess.html
+#   (F-01 repetition en-passant key, F-05a/F-05b MultiPV display, WORK-02 clock
+#   fallback, WORK-03 MultiPV info-bar split, O-04 PGN text stage in a Blob
+#   worker, O-05/O-09/O-07 in ui.js / state-store.js / pgn-standard.js).
+#   New SHA-256 220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c / 1724119 B / 28176 LF.
+#   Previous round-109 pin dcbc83f8edddcce6d332ee9e02667045f865aec3b63db40bdb0f3932c136b645 / 1684305 B / 27321 LF retained above as history.
+# v1.2.4 round-113: BUNDLE_SHA256 follows the round-113 rebuilt chess.html
+#   (shared White-POV review evaluation view-model, same-step deltas, and
+#   trend-chart mate/invalid-sample handling in ai-bridge.js and ui.js).
+#   New SHA-256 2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf / 1724801 B / 28199 LF.
+#   Previous round-112 pin 220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c / 1724119 B / 28176 LF retained above as history.
+# v1.2.4 round-113 review-remediation checkpoint: dialog/PGN-worker/
+#   recovery, Java/CI and verifier remediation followed the eval-only entry.
+#   Current SHA-256 3d0ccead334c896a2495bf39a6cd8d4baa01a6d6ae3cad7df06615ef72e7a05a / 1731667 B / 28332 LF.
+#   Previous eval-only round-113 pin 2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf / 1724801 B / 28199 LF retained above as history.
+# v1.2.4 round-114: recovery v2, dialog ownership, layered BACK, PGN Worker
+#   cleanup and runtime feedback remediation rebuilt chess.html.
+#   Current SHA-256 12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a / 1739845 B / 28518 LF.
+#   Previous round-113 checkpoint pin 3d0ccead334c896a2495bf39a6cd8d4baa01a6d6ae3cad7df06615ef72e7a05a / 1731667 B / 28332 LF retained above as history.
+# v1.2.4 round-116: performance and maintenance closure (progress DOM dirty-check,
+#   memoised analyzed count, cache trim at load, audio node release, PV->SAN cache
+#   reuse, streaming eval-cache write) rebuilt chess.html.
+#   Current SHA-256 19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d / 1743856 B / 28594 LF.
+#   Previous round-114 pin 12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a / 1739845 B / 28518 LF retained above as history.
+# v1.2.4 round-117: defect closure (recovery UCI_Chess960 before dispatch, MultiPV
+#   late-index cap, stats import handoff de-duplication, directory-fsync null
+#   guard, atomic option epoch, ponder discard-flag decision) rebuilt chess.html.
+#   Current SHA-256 ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557 / 1745788 B / 28621 LF.
+# v1.2.4 round-120: P1/P3 closure batch rebuilt chess.html.
+#   Current SHA-256 cc73a73f847a5d2dc77538c48a1bed027799ad4c57fea6ebb1449cb83da0637b / 1746488 B / 28632 LF.
+#   (v1.2.4 round-123 (R123-33): round-122 had parked the round-120 pin under
+#    the round-117 heading. The round-117 pin is ca9a664a.../1745788/28621
+#    (worklog.md round-117); round-120 is cc73a73f.../1746488/28632 (worklog.md
+#    round-120). Rounds 118/119 rebuilt no bundle. Comment only -- the
+#    BUNDLE_SHA256 constant below is unchanged.)
+# v1.2.4 round-121: review batch 7 (10 code + 8 doc items) rebuilt chess.html.
+#   Current SHA-256 003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6 / 1769384 B / 28980 LF.
+#   Previous round-120b pin 3963219c814384ce9583335445b71dc4b4a92827daaab52131b623a0aef4ada5 / 1763056 B / 28890 LF retained above as history.
+# v1.2.4 round-122: review batch 8 response + setup-panel colour consistency rebuilt chess.html.
+#   Current SHA-256 b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b / 1776277 B / 29074 LF.
+#   Previous round-121 pin 003fab0460b5754af677762999097efec2596ef34a80353db8d2e4fb766aa1f6 / 1769384 B / 28980 LF retained above as history.
+# v1.2.4 round-123: review batch 9 response (25 P0 items + 12 doc/ledger items + 2 workflow
+#   items) rebuilt chess.html.
+#   Current SHA-256 a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8 / 1788780 B / 29264 LF.
+#   Previous round-122 pin b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b / 1776277 B / 29074 LF retained above as history.
+BUNDLE_SHA256 = "a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
