@@ -160,37 +160,65 @@ let _reviewEvalCache=new function(){
     }
   }
 
+  // v1.2.4 round-124 (B9): the game token and the eval payload live in ONE record
+  //   with a schema version, a monotonic generation and a content checksum, so the
+  //   two can never represent different versions. Every backend (primary file and
+  //   both fallbacks) stores the SAME record; a read validates each candidate and
+  //   keeps the highest valid generation — a failed atomic replace with a successful
+  //   fallback therefore still yields the new evaluation. The separate token key is
+  //   only a derived cache from here on.
+  const _RECORD_SCHEMA=1;
+  let _recordGeneration=0;
+  let _loadedRecordToken=null;
+  function _recordChecksum(entriesJson,token){
+    let h=2166136261>>>0;
+    const s=entriesJson+'|'+String(token==null?'':token);
+    for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}
+    return h>>>0;
+  }
+  function _buildRecord(){
+    const entries=Array.from(m.entries());
+    const entriesJson=JSON.stringify(entries);
+    // v1.2.4 round-124 (F17/P11): the token is read through the hoisted accessor
+    //   only at WRITE time — the constructor's synchronous load must not touch a
+    //   binding that is declared later in the module.
+    const token=(typeof _reviewGameToken==='function')?_reviewGameToken():'';
+    return JSON.stringify({recordSchema:_RECORD_SCHEMA,generation:++_recordGeneration,
+      checksum:_recordChecksum(entriesJson,token),token:token,entries:entries});
+  }
+  function _parseRecord(raw){
+    if(typeof raw!=='string'||raw==='')return null;
+    let rec=null;
+    try{rec=JSON.parse(raw);}catch(e){return null;}
+    if(Array.isArray(rec))return {legacy:true,generation:0,token:null,entries:rec};
+    if(!rec||typeof rec!=='object'||rec.recordSchema!==_RECORD_SCHEMA)return null;
+    if(!Array.isArray(rec.entries)||!Number.isFinite(rec.generation)||rec.generation<0)return null;
+    if(_recordChecksum(JSON.stringify(rec.entries),rec.token)!==rec.checksum)return null;
+    return {legacy:false,generation:rec.generation,token:typeof rec.token==='string'?rec.token:null,entries:rec.entries};
+  }
   function _readPersisted(){
-    // Try the dedicated eval cache file FIRST (Rev20 — durable, fast).
+    const candidates=[];
+    const _push=function(raw){const r=_parseRecord(raw);if(r)candidates.push(r);};
+    // Primary: the dedicated eval cache file (Rev20 — durable, fast).
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.loadEvalCacheSync){
-        const json=AndroidBridge.loadEvalCacheSync();
-        if(json){
-          const arr=JSON.parse(json);
-          if(Array.isArray(arr))return arr;
-        }
+        _push(AndroidBridge.loadEvalCacheSync());
       }
     }catch(e){_warnEvalCache('load (file path)',e);}
-    // Fall back to localStorage (fast in-memory, may be wiped by HyperOS)
-    try{
-      const saved=localStorage.getItem(STORAGE_KEY);
-      if(saved){const arr=JSON.parse(saved);if(Array.isArray(arr))return arr;}
-    }catch(e){_warnEvalCache('load (localStorage path)',e);}
-    // Fall back to legacy SharedPreferences-backed persistentGet (Rev17 path)
+    // localStorage (fast in-memory, may be wiped by HyperOS)
+    try{_push(localStorage.getItem(STORAGE_KEY));}catch(e){_warnEvalCache('load (localStorage path)',e);}
+    // Legacy SharedPreferences-backed persistentGet (Rev17 path)
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
-        const persisted=AndroidBridge.persistentGet(STORAGE_KEY);
-        if(persisted){
-          const arr=JSON.parse(persisted);
-          if(Array.isArray(arr)){
-            // Rehydrate localStorage so subsequent reads hit the fast path
-            try{localStorage.setItem(STORAGE_KEY,persisted);}catch(e){_warnEvalCache('rehydrate localStorage',e);}
-            return arr;
-          }
-        }
+        _push(AndroidBridge.persistentGet(STORAGE_KEY));
       }
     }catch(e){_warnEvalCache('load (legacy path)',e);}
-    return null;
+    if(!candidates.length)return null;
+    candidates.sort(function(a,b){return b.generation-a.generation;});
+    const best=candidates[0];
+    if(best.generation>_recordGeneration)_recordGeneration=best.generation;
+    _loadedRecordToken=best.token;
+    return best.entries;
   }
   // Load from persisted storage on construction (instant — synchronous JNI call)
   try{
@@ -239,25 +267,33 @@ let _reviewEvalCache=new function(){
     },DEBOUNCE_MS);
   }
   function _writeToDiskNow(){
-    const arr=Array.from(m.entries());
-    const json=JSON.stringify(arr);
-    // Primary: dedicated eval cache file (atomic write, fsync, never cleared by HyperOS)
+    // v1.2.4 round-124 (B9): ONE record (schema + generation + checksum + token +
+    //   entries) goes to the primary AND to both fallbacks, so a failed atomic
+    //   replace still leaves a readable newer generation behind.
+    const json=_buildRecord();
     let fileOk=false,legacyOk=false;
+    // Primary: dedicated eval cache file (atomic write, fsync, never cleared by HyperOS)
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveEvalCacheSync){
         fileOk=AndroidBridge.saveEvalCacheSync(json)===true;
       }
     }catch(e){_warnEvalCache('save (file path)',e);}
-    // Always write to localStorage as a fast in-memory read cache (best-effort)
+    // localStorage as a fast in-memory read cache (best-effort)
     try{localStorage.setItem(STORAGE_KEY,json);}catch(e){_warnEvalCache('save (localStorage path)',e);}
-    // Also write to SharedPreferences persistentGet backing store (legacy compat)
-    if(!fileOk){
-      try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync)legacyOk=AndroidBridge.persistentSetSync(STORAGE_KEY,json)===true;}catch(e){_warnEvalCache('save (legacy path)',e);}
-    }
+    // Legacy SharedPreferences backing store — now ALWAYS written, so the fallback
+    //   carries the same version as the primary.
+    try{
+      if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
+        legacyOk=AndroidBridge.persistentSetSync(STORAGE_KEY,json)===true;
+      }
+    }catch(e){_warnEvalCache('save (legacy path)',e);}
     return fileOk||legacyOk;
   }
   // Public flush method — called from Java onPause/onStop/onUserLeaveHint
   // and from JS pagehide/visibilitychange/beforeunload handlers.
+  // v1.2.4 round-124 (B9): the token that travelled INSIDE the loaded record (null for
+  //   a pre-B9 array or when nothing was loaded). The separate token key is derived.
+  this.recordToken=function(){return _loadedRecordToken;};
   this._flushSync=function(){
     if(_saveTimer){clearTimeout(_saveTimer);_saveTimer=null;}
     if(_dirty&&_writeToDiskNow())_dirty=false;
@@ -375,6 +411,9 @@ window._flushReviewEvalCache=function(){
 (function(){
   function _flushOnExit(){
     try{window._flushReviewEvalCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    // v1.2.4 round-124 (exit save): the game snapshot goes with the eval cache, so a
+    //   background kill also leaves something to recover.
+    try{if(typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     // Also flush SharedPreferences pending writes (covers persistentSet async writes)
     try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentFlush)AndroidBridge.persistentFlush();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   }
@@ -708,7 +747,10 @@ function _reviewEvalCacheBindGame(){
   try{
     if(_reviewEvalCache===undefined||!_reviewEvalCache)return;
     const _tok=_reviewGameToken();
-    const _prev=_reviewEvalCacheReadToken();
+    // v1.2.4 round-124 (B9): the record's own token is authoritative; the separate
+    //   key is only a derived cache and is used when no record token exists.
+    const _recTok=(typeof _reviewEvalCache.recordToken==='function')?_reviewEvalCache.recordToken():null;
+    const _prev=(_recTok!==null&&_recTok!==undefined)?_recTok:_reviewEvalCacheReadToken();
     if(_prev===null){
       // T-03：升级后尚无 token key —— **采用**现有缓存并写入 token。在此处清空
       //   会静默丢掉用户已经付出引擎时间的评估。
@@ -4350,8 +4392,11 @@ function renderEngineConfig(){
     h+='<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:10px;font-size:.8rem;line-height:1.6">';
     h+='<div><span style="color:var(--muted)">'+T('engine_name')+': </span><span style="font-weight:700">'+_esc(info.name||'Stockfish 19')+'</span><span style="color:var(--accent);font-size:.65rem;margin-left:6px">['+T('built_in')+']</span></div>';
     h+='<div><span style="color:var(--muted)">'+T('engine_author')+': </span><span>'+_esc(info.author||'--')+'</span></div>';
-    if(info.threads!=null)h+='<div><span style="color:var(--muted)">'+T('engine_threads')+': </span><span>'+info.threads+'</span></div>';
-    if(info.hash!=null)h+='<div><span style="color:var(--muted)">'+T('engine_hash')+': </span><span>'+info.hash+' MB</span></div>';
+    // v1.2.4 round-124 (B4): a value that was only DISPATCHED (no readyok yet) or
+    //   whose write failed must not read as "in effect" — the marker says which.
+    const _optState=function(st){return (st&&st!=='confirmed')?' <span style="color:#f59e0b;font-size:.7rem">('+T(st==='unconfirmed'?'engine_opt_unconfirmed':st==='failed'?'engine_opt_failed':'engine_opt_unknown')+')</span>':'';};
+    if(info.threads!=null)h+='<div><span style="color:var(--muted)">'+T('engine_threads')+': </span><span>'+info.threads+'</span>'+_optState(info.threadsState)+'</div>';
+    if(info.hash!=null)h+='<div><span style="color:var(--muted)">'+T('engine_hash')+': </span><span>'+info.hash+' MB</span>'+_optState(info.hashState)+'</div>';
     h+='</div></div>';
     // v1.0.8 PHASE 39: compact button row — no .btn class (min-height:40px wastes space)
     // v1.0.8 PHASE 50: added .btn-row class — opts out of the portrait grid transform
@@ -5869,6 +5914,10 @@ function onEngineError(msg){
 //   user-nav eval requests are blocked (serve from cache or show "analyzing")
 //   to avoid canceling the batch's in-flight engine call.
 function requestEngineEval(){
+  // v1.2.4 round-124 (B8-08): a pending setup start must not dispatch an evaluation
+  //   from ANY entry — onEngineReady()'s delayed callback reaches here too, and the
+  //   game only begins after the explicit time-control choice.
+  if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
   // v1.2.3 round-58b: engine-restart window (JS _engineReady false between
   //   onEngineRestarting/onEngineError and onEngineReady). reviewGoTo no
   //   longer pre-sets the analyzing state, so without this the bar would show

@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `4eda7d806e8e0ee79ed712ebc1956097404384fea8c21262a9d59bbf2b4de206`
-> / 1812758 B / 29608 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee`
+> / 1830859 B / 29880 LF。下方变更台账**不是单一顺序**，分三段：
 > **当前交付手册摘要（round-121 复算）**：`Regalia-v1.2.4-manual-en.html` 3547779 B /
 > SHA-256 `b7fd8ea7fb94b7de484f82840ce806c8169fa844b17dc0f1e3bc1a1e1a525646`；
 > `Regalia-v1.2.4-manual-zh.html` 3409358 B / SHA-256
@@ -1224,3 +1224,7 @@ v1.2.4 round-114 (2026-12-06): bilingual manuals synchronized to the current run
     Captures are 412x915 CSS-pixel Chromium DOM evidence, not Android WebView,
     emulator, physical-device, Actions or HyperOS 3 runtime evidence.
   - Historical v1.2.3 manuals and all earlier ledger entries are unchanged.
+
+v1.2.4 round-124 (2026-12-09): batches 8/9/10 — Regalia-v1.2.4-manual-en.html and
+  -zh.html (B8-16 import cancellation wording, B8-17 title-bar WDL wording, both
+  languages). License classification UNCHANGED.

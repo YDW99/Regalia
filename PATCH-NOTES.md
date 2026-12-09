@@ -1454,3 +1454,16 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 
 - **round-124 门禁修正（WORK-01，2026-12-09）**：我在 `MainActivity` 的 `data == null` 分支新增的空 `catch (Exception ignored) {}` 违反 `verifier/v13/round112-export-cleanup-test.py` 的源码断言（「该分支不得有空的 `catch (Exception…) {}`」），且新增的 `peekPendingPgnRequestId()`／`handlePGNFilePickerResult()` 与 `StockfishNative.REQUEST_CODE_IMPORT_PGN` 不在该门禁的编译桩里——CI `verifier_gate` 因此报 `round112-export-cleanup-test: source gate FAILED WORK-01: the catch block is no longer empty`。修法：① 两处 catch 补**静态** `Log.w`（无 id／URI／导出内容，符合该路径的内容禁令）；② 该门禁的桩补上两个方法与常量，harness 的 `requestCode` 改为 PGN 导入码以真正走到新分支，并新增两条断言（槽位已释放、取消回执已发）——**断言只增强、不削弱**。
 - **验证（本沙箱）**：`round112-export-cleanup-test: OK`（23 checks）；`round112-run-all` 的 WORK-01 通过（其余 3 项与 `round115-run-all` 全部因缺固定基线 `5d2fdce4…` 本地 SKIP，只能由 CI 复核）；`round114-run-all` 11 脚本 387 断言 OK；`round116-run-all` 3 脚本 30 断言 OK；javac rc=0。
+
+## v1.2.4 round-124 第八／九／十批 ＋ 引擎包／分析包（2026-12-09）
+
+- **规则与恢复**：B8-02（合成恢复基线不再当真实起点重放，玩家无法提前一次申领三次重复）、B9-04（被跳过的记号之后的历史前缀标为无法验证）、B8-09（快照保存待开始状态，恢复时重新询问、不建钟、不派发）、B8-01／B8-08（待开始期间不弹申领、不派发评估）、B8-14（摆棋新局清 repetitionUnknown）、B9-01（跳过分支同步重算 posKey）、B9-03（进摆棋先暂停棋钟再清终局）、B9-10（计时派发按派发时刻读钟）。
+- **PGN**：B8-07／B9-02（按真实标签结束标签区，注释不再被当走着法）、B10-02／03／05（选择器拒绝或异步启动失败时归还旧请求；新选择未确认前旧读取结果暂存并在新选择取消后重放）、B9-05（复盘往返保留历史与重做项的棋钟快照）、B9-06／07／08／09 与 B10-07／08（统计页变例回放、步数编号、展平器起始方、和棋终局不计入走法质量、展平器去掉父链重走）。
+- **引擎包**：B22（readyok 三重身份匹配，移除跨实例 static ownerReader）、#28（就绪发布与 shutdown 原子化）、CR-6／B23（go 写入与 stop 判定同在 _writerLock）、B10-11（go 写成功后才发开始回执，失败发带 requestId 的失败回执）、B4／B6-05（下发与确认分离，四态结果，页面显示未确认／失败）。
+- **分析包**：B9（评估持久化单一记录：schemaVersion＋generation＋校验和＋token＋entries，主/回退同版本，读取取最高有效版本）、F17／P11（构造期同步加载不触碰模块后段绑定）。
+- **未实施**：B8-13（build.gradle 受门禁固定基线逐字比对约束）；B9-11 workflow 已改好待手动上传。
+- **bundle**：由 build-chess.py 重建，**1,828,774 B / 29,851 LF / 81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2**；v11/v13 pin、bundle 指针与 wiki 事实标记（java-lines 19,288→19,630）同批推进。
+
+- **round-124 CI 修正（2026-12-09）**：\`o04\` 在 CI 报 \`_pgmLeadingTagsEnd is not defined\` —— B8-07／B9-02 的两个标签解析辅助函数没有进 \`_pgnWorkerSource()\`，Worker 解析全部失败回退同步解析器。已把两个函数加入 Worker 源码清单；bundle 重建为 **1,829,103 B / 29,856 LF / 852a2d5b8cd24f9aa74d7b922039e6d7ac7c37ffc0523d5491739dcd334e6bae**。
+
+- **round-124 退出保存（2026-12-10）**：退出弹窗承诺「当前对局与复盘进度已自动保存」，此前只有复盘进度真的落盘，对局快照仅在 JS 报错时写入。现已在退出确认处与全部生命周期刷盘点（pagehide／visibilitychange／beforeunload／\`flushAllState\`）写入对局恢复快照；未开局与恢复应用期间不写。bundle 重建为 **1,830,859 B / 29,880 LF / 910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee**。

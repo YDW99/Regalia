@@ -688,7 +688,20 @@ public class SafPickerHelper {
         return openOpenDocumentPicker(new String[]{"application/x-chess-pgn", "text/plain", "application/octet-stream"},
                 REQUEST_CODE_IMPORT_PGN, "openPGNFilePicker",
                 new Runnable() {
-                    @Override public void run() { _clearPendingPgnRequest(); }
+                    @Override public void run() {
+                        // v1.2.4 round-124 (B10-02): a launch that fails AFTER this method
+                        //   returned (UI-thread failure) must tell the page WHICH pick never
+                        //   opened — otherwise the page keeps the failed id active and an
+                        //   earlier read that is still running is discarded. The page restores
+                        //   the previous request only for the id that is still active.
+                        final String failedId = _takePendingPgnRequestId();
+                        if (callbacks != null) {
+                            callbacks.postJsCallback(
+                                    "if(typeof onPGNFilePickerStartFailed==='function'){"
+                                    + "try{onPGNFilePickerStartFailed(" + jsRequestIdLiteral(failedId) + ");}"
+                                    + "catch(e){console.error('PGN picker start failed callback error:',e);}}");
+                        }
+                    }
                 });
     }
 
@@ -699,9 +712,19 @@ public class SafPickerHelper {
      * import fail with "a picker is already open".
      */
     private void _clearPendingPgnRequest() {
+        _takePendingPgnRequestId();
+    }
+
+    /**
+     * v1.2.4 round-124 (B10-02 / B10-09): read AND release the pending pick id in one
+     * step, so a receipt can name the pick that never opened / produced no file.
+     */
+    private String _takePendingPgnRequestId() {
         synchronized (_pgnRequestLock) {
+            final String id = _pendingPgnRequestId;
             _pendingPgnRequestId = null;
             _pendingPgnRequestClaimed = false;
+            return id;
         }
     }
 
@@ -810,7 +833,19 @@ public class SafPickerHelper {
             // v1.2.4 round-123 (R123-21): the pick produced no file — the
             //   pending pick must be released, or every later import would be
             //   refused as "a picker is already open".
-            _clearPendingPgnRequest();
+            // v1.2.4 round-124 (B10-09): a RESULT_OK Intent WITHOUT a URI used to end
+            //   here silently. MainActivity already reports the null-Intent case
+            //   (no_data + cancel receipt); only the null-URI case reaches this branch
+            //   alone, so the page kept treating pick B as current and a still-running
+            //   earlier read (A) was discarded. Take B's id before the slot is released
+            //   and send the same two receipts.
+            final String cancelledId = _takePendingPgnRequestId();
+            if (data != null && callbacks != null) {
+                callbacks.postJsCallback(
+                        "try{if(typeof onFilePickerError==='function')onFilePickerError('no_data');"
+                        + "if(typeof onImportCancelled==='function')onImportCancelled('pgn',"
+                        + jsRequestIdLiteral(cancelledId) + ");}catch(e){}");
+            }
             return;
         }
         // v1.2.4 round-120 (R120-11): claim the identity ONCE, on the UI thread,

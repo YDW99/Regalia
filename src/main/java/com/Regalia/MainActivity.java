@@ -1447,7 +1447,8 @@ public class MainActivity extends Activity {
                     new java.util.concurrent.atomic.AtomicBoolean(false);
             try {
                 webView.evaluateJavascript(
-                        "try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){}",
+                        "try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();"
+                        + "if(typeof _saveRecoverySnapshot==='function')_saveRecoverySnapshot();}catch(e){}",
                         new android.webkit.ValueCallback<String>() {
                             @Override
                             public void onReceiveValue(String value) {

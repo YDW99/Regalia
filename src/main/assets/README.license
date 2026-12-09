@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `4eda7d806e8e0ee79ed712ebc1956097404384fea8c21262a9d59bbf2b4de206`
-> / 1812758 B / 29608 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee`
+> / 1830859 B / 29880 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -2144,3 +2144,9 @@ v1.2.4 round-114 (2026-12-06): generated bundle and statistics runtime.
     12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a.
     The Round-113 identity remains historical; SVG logo classifications are
     unchanged and no asset was added.
+
+v1.2.4 round-124 (2026-12-09): batches 8/9/10 — chess.html rebuilt (29851 LF /
+  1828774 B / SHA-256 81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2)
+  and stats.html (B9-06/07/08/09, B10-07/08: variation replay start position, move
+  numbering, flattener start side, draw terminal not classified, no parent-chain
+  re-walk). License classification UNCHANGED.

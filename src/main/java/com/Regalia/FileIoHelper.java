@@ -730,6 +730,9 @@ public class FileIoHelper {
             char[] chunk = new char[8192];
             int lineCount = 0;
             boolean prevWasCr = false;
+            // v1.2.4 round-124 (B8-15): the line cap was reached exactly at a CR whose LF
+            //   has not been seen yet (it may be the next chunk's first byte).
+            boolean capReachedAtCr = false;
             boolean truncated = false;
             int n;
             while ((n = reader.read(chunk, 0, chunk.length)) != -1) {
@@ -741,7 +744,23 @@ public class FileIoHelper {
                 if (Thread.currentThread().isInterrupted()) {
                     throw new IOException("read cancelled");
                 }
-                if (maxLines > 0 && lineCount >= maxLines) { truncated = true; break; }
+                if (maxLines > 0 && lineCount >= maxLines) {
+                    // v1.2.4 round-124 (B8-15): the cap may have been reached at the CR of a
+                    //   CRLF pair whose LF is the FIRST byte of this chunk. That LF closes the
+                    //   same line — consuming it is not "more content", so only what follows it
+                    //   may set the truncation flag.
+                    if (capReachedAtCr && n > 0 && chunk[0] == '\n') {
+                        if (sb.length() + 1 > maxChars) {
+                            throw new IOException(tooLargeLabel + " too large (>" + maxChars + " chars)");
+                        }
+                        sb.append(chunk, 0, 1);
+                        capReachedAtCr = false;
+                        truncated = n > 1;
+                    } else {
+                        truncated = true;
+                    }
+                    break;
+                }
                 // v1.2.3 round-66 (F-8): the line-cap truncation point is computed
                 //   FIRST and the char cap now applies to what would ACTUALLY be
                 //   appended (appendLen), not to the raw chunk length. Previously a
@@ -762,7 +781,22 @@ public class FileIoHelper {
                         } else {
                             prevWasCr = false;
                         }
-                        if (lineCount >= maxLines) { appendLen = i + 1; break; }
+                        if (lineCount >= maxLines) {
+                            appendLen = i + 1;
+                            // v1.2.4 round-124 (B8-15): the CR that reached the cap may be half
+                            //   of a CRLF pair — its LF closes the same line and must be consumed
+                            //   before deciding whether anything is left over (a file with exactly
+                            //   maxLines lines ending in CRLF was reported as truncated).
+                            if (chunk[i] == '\r') {
+                                if (appendLen < n && chunk[appendLen] == '\n') {
+                                    appendLen++;
+                                    prevWasCr = false;
+                                } else {
+                                    capReachedAtCr = true;
+                                }
+                            }
+                            break;
+                        }
                     }
                 }
                 if (sb.length() + appendLen > maxChars) {

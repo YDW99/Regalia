@@ -160,6 +160,27 @@ if(gameState.currentTurn!==playerColor)doAIMove();
 //   classes; round67-audit.md §T8). Isomorphic twin of stats.html's
 //   _pgnFirstGameSplit — the two files share no bundle, so the algorithm is
 //   necessarily duplicated and kept in shape-sync by V3-45.
+// v1.2.4 round-124 (B8-07 / B9-02): index just past the last REAL PGN tag pair at the
+//   start of a line (`[Name "Value"]`, repeats allowed), or -1 when the line does not
+//   start with one. A ']' inside a tag value or in a trailing comment is never mistaken
+//   for the end of the tag section.
+function _pgmLeadingTagsEnd(line){
+  let i=0,end=-1;
+  const n=line.length;
+  while(i<n){
+    while(i<n&&(line.charAt(i)===' '||line.charAt(i)==='\t'))i++;
+    if(line.charAt(i)!=='[')break;
+    const m=/^\[[A-Za-z0-9_]+\s+"((?:[^"\\]|\\.)*)"\s*\]/.exec(line.slice(i));
+    if(!m)break;
+    i+=m[0].length;end=i;
+  }
+  return end;
+}
+// v1.2.4 round-124 (B8-07 / B9-02): drop the `{...}` and `;`-to-end-of-line comments
+//   that follow the tag pairs — only real movetext ends the tag section.
+function _pgmStripTrailingComments(rest){
+  return rest.replace(/\{[^}]*\}/g,' ').replace(/;.*$/,' ');
+}
 function _pgnFirstGameSplit(text){
   const _ls=text.split('\n');
   const _pos=new Array(_ls.length+1);
@@ -223,8 +244,13 @@ function _pgnFirstGameSplit(text){
       //   (`[Event "A"] 1. Nf3 Nf6 2. Ng1 Ng8 *`). The tag section ends there,
       //   so the next game's tag line after a blank line still starts a new
       //   game instead of both games being replayed as one.
-      const _tagClose=_ln.lastIndexOf(']');
-      if(_inTags&&_tagClose>=0&&/\S/.test(_ln.slice(_tagClose+1)))_inTags=false;
+      // v1.2.4 round-124 (B8-07 / B9-02): read the REAL tag pairs from the start of
+      //   the line and skip the comments that follow them. lastIndexOf(']') landed
+      //   inside a trailing `; [%eval 0.00]` comment (movetext on the same line went
+      //   unseen, so the next game was merged into this one) and took a trailing
+      //   `; note` for movetext (the tag section ended before any move existed).
+      const _tagEnd=_pgmLeadingTagsEnd(_ln);
+      if(_inTags&&_tagEnd>=0&&/\S/.test(_pgmStripTrailingComments(_ln.slice(_tagEnd))))_inTags=false;
     }else if(!_isBlank){
       // Movetext (any other non-blank content) ends the tag section.
       _inTags=false;
@@ -1727,6 +1753,11 @@ function importPGN(pgnText,preText){
       if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
       replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
       replayState.hash^=zobrist.side;
+      // v1.2.4 round-124 (B9-01): the normalized position key must follow the flipped
+      //   side to move too — B7/N03 reads repetition from posKey, so a skip branch that
+      //   leaves the mover's key behind lets the next gameStatus() read another side's
+      //   repetition count. A skipped token adds NO occurrence.
+      replayState.posKey=_positionKey(replayState);
       moveIdx++;
       continue;
     }
@@ -1757,6 +1788,11 @@ function importPGN(pgnText,preText){
       if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
       replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
       replayState.hash^=zobrist.side;
+      // v1.2.4 round-124 (B9-01): the normalized position key must follow the flipped
+      //   side to move too — B7/N03 reads repetition from posKey, so a skip branch that
+      //   leaves the mover's key behind lets the next gameStatus() read another side's
+      //   repetition count. A skipped token adds NO occurrence.
+      replayState.posKey=_positionKey(replayState);
       moveIdx++;
       continue;
     }
@@ -1780,6 +1816,11 @@ function importPGN(pgnText,preText){
       if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
       replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
       replayState.hash^=zobrist.side;
+      // v1.2.4 round-124 (B9-01): the normalized position key must follow the flipped
+      //   side to move too — B7/N03 reads repetition from posKey, so a skip branch that
+      //   leaves the mover's key behind lets the next gameStatus() read another side's
+      //   repetition count. A skipped token adds NO occurrence.
+      replayState.posKey=_positionKey(replayState);
       moveIdx++;
       continue;
     }
@@ -2461,6 +2502,11 @@ let _pgnImportGeneration=0;
 function _pgnWorkerSource(){
   return [
     "'use strict';",
+    // v1.2.4 round-124 (B8-07 / B9-02): the splitter's tag helpers must travel with
+    //   it — the worker only gets these toString() sources, and a missing helper
+    //   made every worker parse fail with "is not defined" (caught by o04 in CI).
+    _pgmLeadingTagsEnd.toString(),
+    _pgmStripTrailingComments.toString(),
     _pgnFirstGameSplit.toString(),
     _parsePGNText.toString(),
     "self.onmessage=function(e){",
@@ -2722,13 +2768,53 @@ let _pgnFileRequestActive=null;
 //   a cancelled pick can hand it back and an earlier read that is still running
 //   is not silently discarded.
 let _pgnFileRequestPrev=null;
+// v1.2.4 round-124 (B10-05): _pgnFileRequestPrev as it was BEFORE the current pick was
+//   requested — a refused / failed pick must restore BOTH fields, or a later cancel
+//   hands the still-running earlier read back to itself.
+let _pgnFileRequestPrevBeforePick=null;
+// v1.2.4 round-124 (B10-03): a read that arrived while a NEWER pick is still
+//   unconfirmed. It is replayed when that pick is cancelled / fails to start, and
+//   dropped once the newer pick confirms a valid file.
+let _pgnFileReadStashed=null;
+function _replayStashedPgnRead(){
+  const _st=_pgnFileReadStashed;
+  if(!_st)return;
+  _pgnFileReadStashed=null;
+  if(_st.requestId===_pgnFileRequestActive)onPGNFileRead(_st.content,_st.requestId);
+}
+function _restorePgnRequestsAfterFailedPick(){
+  _pgnFileRequestActive=_pgnFileRequestPrev;
+  _pgnFileRequestPrev=_pgnFileRequestPrevBeforePick;
+  _pgnFileRequestPrevBeforePick=null;
+  _replayStashedPgnRead();
+}
+// v1.2.4 round-124 (B10-03): the newest pick did NOT confirm a valid file, so the
+//   previous request stays active — its read may still arrive and must not be lost.
+function _pgnFileReadUnconfirmed(){
+  _pgnFileRequestActive=_pgnFileRequestPrev;
+  _pgnFileRequestPrev=null;
+  _pgnFileRequestPrevBeforePick=null;
+  _replayStashedPgnRead();
+}
 function onPGNImportCancelled(requestId){
   if(requestId==null||requestId!==_pgnFileRequestActive)return;
   _pgnFileRequestActive=_pgnFileRequestPrev;
   _pgnFileRequestPrev=null;
+  _pgnFileRequestPrevBeforePick=null;
+  _replayStashedPgnRead();
+}
+// v1.2.4 round-124 (B10-02): the native side reports an ASYNC start failure WITH the
+//   request id. Only the still-active pick gives the previous request back — a newer
+//   pick or a new game must not be overwritten.
+function onPGNFilePickerStartFailed(requestId){
+  if(requestId==null||requestId!==_pgnFileRequestActive)return;
+  _restorePgnRequestsAfterFailedPick();
 }
 function setPgnFileRequestActive(v){_pgnFileRequestActive=v;}
-function invalidatePGNFileRequest(){_pgnFileRequestActive=null;}
+function invalidatePGNFileRequest(){
+  _pgnFileRequestActive=null;_pgnFileRequestPrev=null;
+  _pgnFileRequestPrevBeforePick=null;_pgnFileReadStashed=null;
+}
 
 // Import PGN from file (SAF)
 function importPGNFile(){
@@ -2737,7 +2823,9 @@ function importPGNFile(){
   //   and no read will ever arrive for the new id, so the old id must stay
   //   active or its read would be discarded as "superseded".
   const _prev=_pgnFileRequestActive;
+  const _prevPrev=_pgnFileRequestPrev;
   _pgnFileRequestPrev=_prev;
+  _pgnFileRequestPrevBeforePick=_prevPrev;
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
@@ -2749,12 +2837,18 @@ function importPGNFile(){
       // v1.2.4 round-123 (R123-21): only an EXPLICIT false (refused / failed to
       //   start) gives the request id back — an undefined return (older native
       //   side) keeps the new id.
-      if(_started===false)_pgnFileRequestActive=_prev;
+      // v1.2.4 round-124 (B10-05): a refused pick must restore BOTH fields. With A
+      //   reading and B open, requesting C overwrote prev with B; restoring only the
+      //   active id made a later "cancel B" hand B back to itself and A's read was
+      //   discarded. An ASYNC start failure arrives on
+      //   onPGNFilePickerStartFailed(requestId) and restores the same way.
+      if(_started===false)_restorePgnRequestsAfterFailedPick();
     }else{
+      _restorePgnRequestsAfterFailedPick();
       showToast(T('engine_unavailable_bridge'),3000);
     }
   }catch(e){
-    _pgnFileRequestActive=_prev;
+    _restorePgnRequestsAfterFailedPick();
     showToast(T('engine_unavailable_bridge'),3000);
   }
 }
@@ -2767,17 +2861,28 @@ function onPGNFileRead(content,requestId){
   //   NOTHING about the current game. A callback without an id (pre-round-120
   //   native side) keeps the old behaviour.
   if(requestId!=null&&requestId!==_pgnFileRequestActive){
+    // v1.2.4 round-124 (B10-03): the newer pick (B) is still UNCONFIRMED, so this older
+    //   read (A) must not be lost. Stash it: it is replayed when B is cancelled or fails
+    //   to start, and dropped once B confirms a valid file.
+    if(requestId===_pgnFileRequestPrev&&_pgnFileRequestActive!=null){
+      _pgnFileReadStashed={content:content,requestId:requestId};
+      return;
+    }
     // v1.2.4 round-122 (R122-12): 被取代的回调只记诊断信息。原来的提示会顶掉当前操作的提示
     //   （showToast 是单槽），例如刚发出的「导入成功（该 PGN 含多局，仅导入第 1 局）」。
     console.warn('[Tablebase] discarding a superseded PGN file read:',requestId);
     return;
   }
-  _pgnFileRequestActive=null;
-  _pgnFileRequestPrev=null;
-  if(!content||typeof content!=='string'){showToast(T('pgn_invalid'),3000);return;}
+  if(!content||typeof content!=='string'){_pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;}
   // Sanitize: remove control characters that might remain after Java-side cleanup
   const sanitized=content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
-  if(!sanitized.trim()){showToast(T('pgn_invalid'),3000);return;}
+  if(!sanitized.trim()){_pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;}
+  // v1.2.4 round-124 (B10-03): this pick confirmed a valid file — the request is
+  //   consumed and an older stashed read is stale now.
+  _pgnFileRequestActive=null;
+  _pgnFileRequestPrev=null;
+  _pgnFileRequestPrevBeforePick=null;
+  _pgnFileReadStashed=null;
   // v1.2.4 round-122 (R122-04): 新文件真正到达才取消仍在解析的旧导入
   // v1.2.4 round-123 (R123-18): 校验通过之后才取消——一个空/无效的文件不得摧毁
   //   正在解析的大棋谱（取消放在校验之前会让两份棋谱都不加载）。
@@ -2810,14 +2915,16 @@ function onPGNFileRead(content,requestId){
 //   read WITH the request id, so a read that a newer action superseded cannot
 //   overwrite the current import's feedback (showToast is a single slot).
 function onPGNFileReadFailed(requestId){
-  if(requestId!=null&&requestId!==_pgnFileRequestActive){
+  // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
+  //   latest confirmed choice while a newer pick is unconfirmed — do not swallow it.
+  if(requestId!=null&&requestId!==_pgnFileRequestActive&&requestId!==_pgnFileRequestPrev){
     console.warn('[Tablebase] ignoring a superseded PGN file read failure:',requestId);
     return;
   }
   showToast(T('pgn_read_failed'),3000);
 }
 function onPGNFileReadTruncated(requestId){
-  if(requestId!=null&&requestId!==_pgnFileRequestActive){
+  if(requestId!=null&&requestId!==_pgnFileRequestActive&&requestId!==_pgnFileRequestPrev){
     console.warn('[Tablebase] ignoring a superseded PGN file truncation notice:',requestId);
     return;
   }
@@ -3217,4 +3324,4 @@ _updateBoardLightweight();
 //     cause a ReferenceError; in bundled mode build-chess.py strips the
 //     `export {}` line so there was no production impact, but the list
 //     was incomplete/misleading.
-export {isTbOffline,countPieces,pieceCountLE7,probeTablebase,bestMoveFromTablebase,_triggerTbQuery,autoSelectTablebaseMove,importFEN,importPGN,importPGNAsync,cancelPGNImport,importPGNFile,onPGNFileRead,onPGNFileReadFailed,onPGNFileReadTruncated,_applyImportedFEN,copyFEN,copyReviewFEN,fenToState};
+export {isTbOffline,countPieces,pieceCountLE7,probeTablebase,bestMoveFromTablebase,_triggerTbQuery,autoSelectTablebaseMove,importFEN,importPGN,importPGNAsync,cancelPGNImport,importPGNFile,onPGNFileRead,onPGNFileReadFailed,onPGNFileReadTruncated,onPGNFilePickerStartFailed,_applyImportedFEN,copyFEN,copyReviewFEN,fenToState};

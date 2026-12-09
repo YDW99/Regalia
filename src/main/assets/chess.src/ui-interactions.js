@@ -302,6 +302,8 @@ function _askSetupGameStart(){
   const types=[['off','time_control_off'],['sudden','time_control_sudden'],['fischer','time_control_fischer'],['bronstein','time_control_bronstein'],['usdelay','time_control_usdelay']];
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'+T('setup_start_title')+'</h2>'
     +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'+T('setup_start_msg')+'</div>'
+    // v1.2.4 round-124 (B10-06): the selector gets a visible label associated by id.
+    +'<label for="setupStartType" style="display:block;font-size:.78rem;color:var(--muted);margin-bottom:4px">'+T('time_control_type')+'</label>'
     +'<select id="setupStartType" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;margin-bottom:10px" onchange="window._setupStartCfg.type=this.value;_refreshSetupStartFields()">';
   for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]==='off'?' selected':'')+'>'+T(pair[1])+'</option>';}
   html+='</select><div id="setupStartFields"></div>'
@@ -318,10 +320,14 @@ function _refreshSetupStartFields(){
   const box=(typeof document!=='undefined')?document.getElementById('setupStartFields'):null;
   const cfg=window._setupStartCfg;if(!box||!cfg)return;
   if(cfg.type==='off'){box.innerHTML='';return;}
-  const num=function(label,value,min,max,handler){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="'+handler+'"></div>';};
-  let h=num(T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<1)return;window._setupStartCfg.baseSec=Math.min(600,v)*60;');
-  if(cfg.type==='fischer')h+=num(T('time_control_inc_sec'),cfg.incrementSec,0,60,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0)return;window._setupStartCfg.incrementSec=Math.min(60,v);');
-  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num(T('time_control_delay_sec'),cfg.delaySec,0,60,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0)return;window._setupStartCfg.delaySec=Math.min(60,v);');
+  // v1.2.4 round-124 (B8-06 / B10-06): every input has an id its visible label points
+  //   at (a screen reader can name the two numbers), and the control always SHOWS what
+  //   the config holds — an out-of-range entry is clamped back into the field and a
+  //   cleared field is refilled from the config instead of silently keeping a stale one.
+  const num=function(id,label,value,min,max,key,scale,refill){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<'+min+'){this.value='+refill+';return;}const k=Math.min('+max+',v);window._setupStartCfg.'+key+'='+(scale?('k*'+scale):'k')+';if(k!==v)this.value=k;"></div>';};
+  let h=num('setupStartBase',T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'baseSec',60,'Math.round(window._setupStartCfg.baseSec/60)');
+  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),cfg.incrementSec,0,60,'incrementSec',0,'window._setupStartCfg.incrementSec');
+  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),cfg.delaySec,0,60,'delaySec',0,'window._setupStartCfg.delaySec');
   box.innerHTML=h;
 }
 function _confirmSetupGameStart(){
@@ -1439,13 +1445,17 @@ function toggleSetup(){if(isAIThinking&&!setupMode){return;}_cachedStatus=null;_
 _clearAnimationState();
 // v1.0.8 PHASE 22 supplement: setup-toggle sound (木质放置音)
 try{if(typeof playSound==='function')playSound('setupToggle');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-// v1.0.2 FIX (audit): extract common reset out of both branches.
-gameOver=null;_gameOverStatusKey=null;
-if(setupMode){setupPiece='pawn';setupColor='white';selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;gameOverSoundPlayed=false;setupErrors=[];setupHistory=[];
+// v1.2.4 round-124 (B9-03): freeze the clock BEFORE the terminal state is cleared —
+//   _pauseGameClock()'s !gameOver guard must still see a finished game, otherwise the
+//   wait after a resignation / timeout is committed into the old clock. A LIVE game
+//   still settles the time spent so far.
 // v1.2.3 round-48 (BUG-1): pause the game clock while in setup mode — the
 //   tick early-returns on setupMode (ui-gameflow.js), so record the freeze;
 //   the matching exit branch below calls _resumeGameClock().
-if(typeof _pauseGameClock==='function')_pauseGameClock();
+if(setupMode&&typeof _pauseGameClock==='function')_pauseGameClock();
+// v1.0.2 FIX (audit): extract common reset out of both branches.
+gameOver=null;_gameOverStatusKey=null;
+if(setupMode){setupPiece='pawn';setupColor='white';selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;gameOverSoundPlayed=false;setupErrors=[];setupHistory=[];
 // v1.0.8: Initialize castle-marker set and en-passant marker on gameState.
 // v1.2.3 round-49 Stage-3 (BUG-13 follow-up): the seeding logic was extracted
 //   VERBATIM to _seedSetupMarkersFromState() (shared with the setup-modified
@@ -1865,6 +1875,12 @@ if(gameState.enPassantTarget){
 }
 // Setup commit starts a NEW repetition history: no count from the previous
 // game may survive, and the committed position itself is the first occurrence.
+// v1.2.4 round-124 (B8-14): the previous game's "history could not be rebuilt" marker
+//   must not survive either — cloneS() copies it into every later state, which would
+//   disable threefold claims and the fivefold draw for this NEW game (whose history
+//   is fully known: one occurrence). Ordinary move clones and the original game's
+//   restore keep the marker.
+gameState.repetitionUnknown=false;
 gameState.posCount=new Map([[gameState.posKey,1]]);
 // v1.2.4 round-124 (P14): _resetGameUIState() already nulled the old clocks.
 //   NONE are rebuilt here — the previous game's dlgTimeControl must never leak
@@ -2357,6 +2373,9 @@ function _showExitConfirmDialog(){
       //   already guaranteed the freshest eval data hit disk. Both paths
       //   are idempotent (the cache write is a whole-file replace).
       try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      // v1.2.4 round-124 (exit save): the dialog promises the game is saved — write
+      //   the recovery snapshot before the Activity is finished.
+      try{if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       try{
         if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){
           AndroidBridge.exitApp();

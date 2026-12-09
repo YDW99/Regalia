@@ -1612,7 +1612,7 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - Bundle rebuilt deterministically: 1,790,444 B / 29,279 LF / 567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c; v11/v13 pins, 9 bundle pointers and wiki fact markers (java-lines 19,150→19,173) advanced in the same batch.
 
 - round-124 规则包（2026-12-09）：B7／N03（规范化局面键＋恢复逐 ply 重放＋不再静默重置为 1）、N02（点车执行引擎条目＋同格双解释显式消歧＋`_castleSide` 显式 null＋金环无障碍文本）、P14（摆棋提交不建钟＋显式选择计时后才开局）、US delay（语义测试补齐）。
-- 验证（本沙箱）：22 个 v13 JS 合约脚本全绿；round114-run-all 11/11（game-runtime 47 / recovery-v2 54 / ep-repetition 19 / perft 23 …）；round116-run-all 3/3（30）；syntax-checks / wiki-facts / wiki-links / wiki-ledger OK。
+- 验证（本沙箱）：22 个 v13 JS 合约脚本全绿；round114-run-all 11/11（game-runtime 47 / recovery-v2 54 …；该聚合器不含 ep-repetition 与 perft，二者独立运行：ep-repetition 19/19、perft 23/23）；round116-run-all 3/3（30）；syntax-checks / wiki-facts / wiki-links / wiki-ledger OK。
 - 过程中修掉一个自己的实现缺陷：`unmakeMv` 的 `posKey` 重算原本在 `currentTurn` 恢复之前，导致每次 `allLegalMoves()` 之后状态留下按错误行棋方算出的键（五连重复不触发）；移到函数末尾后 `ep-repetition` 由 2 条失败转为 19/19。
 - 未跑／环境性失败（已在未改动权威树对照确认同样失败）：v11/v13 source-gate（需 `--base`）、source-checks / forbidden-suffix（需 git）、integration-tests（gradlew ZIP 模式）、round112/115 聚合（需固定基线对象）；APK／真机未执行。
 - Bundle rebuilt deterministically: 1,805,961 B / 29,504 LF / 57de0f9e9269574fa2e334c5b46bd47239bfddcfd3795f121268a24d5670de68; v11/v13 pins, 9 bundle pointers and wiki fact markers advanced in the same batch.
@@ -1643,3 +1643,27 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 根因是我自己的改动：`MainActivity` 的 `data == null` 分支里新增了空的 `catch (Exception ignored) {}`，且新增的两个桥接调用不在该门禁的编译桩里。
 - 修法：两处 catch 补静态 `Log.w`；门禁桩补 `peekPendingPgnRequestId()`／`handlePGNFilePickerResult()`／`StockfishNative.REQUEST_CODE_IMPORT_PGN`，harness 改走 PGN 导入码，并新增两条断言（只增强）。
 - 验证：`round112-export-cleanup-test: OK`（23 checks）；`round114-run-all` 387 断言 OK；`round116-run-all` 30 断言 OK；javac rc=0。基线对照项本地仍 SKIP。
+
+## round-124 第八／九／十批 ＋ 引擎包／分析包（2026-12-09）
+
+- 第八批（6260732618）17 条、第九批（6261516801）11 条、第十批（6261965310）12 条：逐条核验后实施 38 条（P0 B8-02；P1 B8-01/04/07/08/14、B9-01/02/03/04、B10-01/02/03/05；其余 P2/P3；B9-02 与 B8-07 同一条修法，第十批第 4 条与 B9-01 重复）。**B8-13 未实施**：build.gradle 受 v11/v13 门禁「固定基线逐字比对」约束（只允许 O-06 诊断块与版本号字面量差异），本轮无法在不改门禁基线的前提下落地。
+- 引擎包（同批）：B22（readyok 改为「当前实例 reader ＋ 当前会话 ＋ FIFO 头请求」三重匹配，移除跨实例 static ownerReader）、#28（就绪发布与 shutdown 代次在同一 _readyPublishLock 内原子化）、CR-6／B23（go 写入在 _writerLock 内复核 stop epoch；engineStop()／stopPonder() 的判定与 stop 写入同锁）、B10-11（onEngineGoStarted 只在 go 写成功后发出，写失败发 onEngineGoFailed(requestId)）、B4／B6-05（下发与确认分离，OptionState 四态，页面显示「已下发未确认／写入失败」）。
+- 分析包（同批）：B9（评估持久化改为单一记录：schemaVersion＋单调 generation＋校验和＋token＋entries，主文件与两个回退同版本，读取取最高有效版本；独立 token key 降级为派生缓存）、F17／P11（构造期同步加载不再触碰模块后段绑定，token 仅在写入时惰性读取）。
+- 夹具（只改强）：recovery-v2（B8-02／B9-04／B8-09）、game-runtime（B8-01/06/08/10/14、B9-01/03/10、B10-01/02/03/05/06）、stats-tactics（B9-06/07、B10-07/08）、rav-flatten-diff（B9-08/09）、o04（B8-07／B9-02）、eval-persistence（B9）、round112_o03_harness（会话身份字段＋sendSetOptionAndWait 返回 boolean）。
+- 验证（本沙箱）：javac rc=0；wiki-facts／wiki-links／wiki-ledger／syntax-checks OK；atomic-file-store 12/12、archive-scan-lzma 7/7、round112-export-cleanup OK；v13 JS 合约脚本全绿（eval-persistence 22/22、round113-eval-contract 45/45、game-runtime 67、recovery-v2 60、stats-tactics 17 …）；round114-run-all 11/11、round116-run-all 3/3。o04／o07／round112／round115 的 A/B 段仍因缺固定基线 SKIP（只能 CI 复核）。
+- Bundle rebuilt deterministically: 1,828,774 B / 29,851 LF / 81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2；v11/v13 pin、bundle 指针、wiki 事实标记（java-lines 19,288→19,630）同批推进。
+- B9-11（issue-auto-label.yml 的异常类名匹配）已改好，但 workflow 只能手动上传。
+
+## round-124 CI 修正（2026-12-09）：PGN Worker 源码清单
+
+- CI run 48346142977（zip 上传后）\`verifier_gate\` 失败：\`o04-pgn-worker-test.js\` 的 Worker 路径报 \`_pgmLeadingTagsEnd is not defined\`。
+- 根因是我自己的漏口：B8-07／B9-02 给 \`_pgnFirstGameSplit\` 加了两个标签解析辅助函数，但 \`_pgnWorkerSource()\` 只带 \`_pgnFirstGameSplit\` 与 \`_parsePGNText\` 的 \`toString()\`，Worker 里没有这两个函数 → 每次 Worker 解析失败并回退同步解析器。\`o04\` 的 A/B 段本地缺基线 SKIP，所以本地没跑到。
+- 修法：两个辅助函数加入 Worker 源码清单；自检 \`worker-check\`（Worker 源码内函数齐全、B8-07 两局／B9-02 一局、\`_parsePGNText\` 不抛）。
+- Bundle rebuilt deterministically: 1,829,103 B / 29,856 LF / 852a2d5b8cd24f9aa74d7b922039e6d7ac7c37ffc0523d5491739dcd334e6bae；v11/v13 pin、bundle 指针、wiki 事实标记同批推进。
+
+## round-124 退出保存（2026-12-10）：弹窗承诺与实际一致
+
+- 核查：退出弹窗写「当前对局与复盘进度已自动保存」，但 \`Regalia_recovery\` 全仓只在 \`window.onerror\` 错误边界里写（ui.js），正常退出不存对局；复盘进度（评估缓存）确实在退出前同步刷盘。
+- 修法（用户选 A）：新增 \`_recoverySaveSnapshotNow()\`（导出为 \`window._saveRecoverySnapshot\`），接到退出弹窗确认处、\`pagehide\`／\`visibilitychange\`／\`beforeunload\` 与 \`MainActivity.flushAllState\` 的 JS 调用；未开局不写（避免空恢复提示）、恢复应用期间不写（不捕获半应用状态）。
+- 夹具：round114-recovery-v2 新增 3 条断言（未开局不写／进行中写入 localStorage 与 Java 存储／恢复应用期间不写），63/63。
+- Bundle rebuilt deterministically: 1,830,859 B / 29,880 LF / 910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee；java-lines 19,630→19,631。

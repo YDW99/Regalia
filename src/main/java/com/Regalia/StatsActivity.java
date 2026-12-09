@@ -637,12 +637,12 @@ public class StatsActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        // round-89: mint the token for THIS file import and
-                        //   mirror it into the page. Only a callback carrying
-                        //   this exact token may mutate _payload.pgn.
-                        final String token = "f" + System.nanoTime();
-                        statsImportToken = token;
-                        evalJs("if(typeof _statsSetImportToken==='function')_statsSetImportToken('" + token + "');");
+                        // v1.2.4 round-124 (B10-10): the token is NOT replaced here. With A
+                        //   still reading, opening picker B used to swap the page token, so
+                        //   cancelling B left A's late result looking stale and the already
+                        //   selected game was lost. The token is minted in onActivityResult,
+                        //   when the user has actually selected a file (the generation is
+                        //   bumped in that same step); a cancel or a launch failure keeps A.
                         try {
                             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1077,14 +1077,14 @@ public class StatsActivity extends Activity {
                 return;
             }
             final Uri uri = data.getData();
-            // v1.2.4 round-85 (PR #64 review): this new read bumps the import
-            //   generation — any older in-flight read (slow provider A racing
-            //   this import B) is now stale and its dispatch will be dropped.
+            // v1.2.4 round-124 (B10-10): the user has ACTUALLY selected a file, so this is
+            //   where the read token is replaced and the generation bumped — any older
+            //   in-flight read (slow provider A racing this import B) is stale from here on,
+            //   while a cancelled picker left A valid.
             final int importGeneration = statsImportGeneration.incrementAndGet();
-            // round-89: capture the token that was minted when the picker was
-            //   opened; a paste that started in the meantime has already
-            //   cleared both copies, so this read can no longer deliver.
-            final String readToken = statsImportToken;
+            final String readToken = "f" + System.nanoTime();
+            statsImportToken = readToken;
+            evalJs("if(typeof _statsSetImportToken==='function')_statsSetImportToken('" + readToken + "');");
             // v1.2.4 round-84 (R77 ROB-15/PERF-04): the bounded read (up to
             //   10M chars), the control-char sanitize and the JSON encode used
             //   to run on the UI thread inside onActivityResult — a large PGN

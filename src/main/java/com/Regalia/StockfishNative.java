@@ -1035,7 +1035,13 @@ public class StockfishNative {
                 //   superinterface method in the latter. importSettings()
                 //   calls the EngineSettingsHelper callback, so the direct
                 //   UCI re-assert is restored here.
-                StockfishNative.this.sendSetOptionAndWait(name, value);
+                // v1.2.4 round-124 (B8-05): this explicit re-assert bypasses
+                //   EngineConfigHelper, so the "last actually applied" record stayed at
+                //   the previous values and notifyEngineInfo() kept pushing them. Update
+                //   the same record when the write is confirmed.
+                if (StockfishNative.this.sendSetOptionAndWait(name, value)) {
+                    _engineConfigHelper.recordExplicitlyApplied(name, value);
+                }
             }
         });
         // v1.2.0 Phase 81: Engine config helper — Callbacks provide raw field access
@@ -1067,7 +1073,7 @@ public class StockfishNative {
             @Override public boolean setEloField(int v) { engineElo = v; return saveIntSetting("engineElo", v); }
             @Override public boolean setAutoConfigField(boolean v) { autoConfigEnabled = v; return saveBoolSetting("autoConfig", v); }
             @Override public boolean engineSupportsOption(String name) { return StockfishNative.this.engineSupportsOption(name); }
-            @Override public void sendSetOptionAndWait(String name, String value) { StockfishNative.this.sendSetOptionAndWait(name, value); }
+            @Override public boolean sendSetOptionAndWait(String name, String value) { return StockfishNative.this.sendSetOptionAndWait(name, value); }
             // v1.2.4 round-112 (O-03): the batched setoption write — ONE
             //   isready/readyok for the whole list and NO blocking wait on the
             //   readyok (a running search does not answer isready, and blocking
@@ -1412,7 +1418,7 @@ public class StockfishNative {
                     return;
                 }
                 sendPositionFen(fen);
-                sendUciCommand("go depth " + safeDepth);
+                sendUciCommand("go depth " + safeDepth, enqSeq);
             }
         }, TAG_GO_DEPTH);
     }
@@ -1575,7 +1581,7 @@ public class StockfishNative {
      */
     private void awaitReadyAfterNewGame(String callerTag) {
         sendUciCommand("ucinewgame");
-        final ReadyOkRequest request = new ReadyOkRequest(new CountDownLatch(1), null);
+        final ReadyOkRequest request = newReadyOkRequest(new CountDownLatch(1), null);
         synchronized (_readyOkLock) {
             _pendingReadyOkRequests.add(request);
             if (!sendUciCommand("isready")) {
@@ -1616,7 +1622,10 @@ public class StockfishNative {
                 //   position (R77 BUG-01 stale-bestmove-across-games residual
                 //   window). A superseded task's ack is now ignored by JS and
                 //   its late bestmove fails the guard and is discarded.
-                postJsCallback("onEngineGoStarted(" + requestId + ")");
+                // v1.2.4 round-124 (B10-11): the start receipt is posted only AFTER the
+                //   `go` was actually written (below). A failed write used to leave the
+                //   page believing a search had started and waiting for the 360 s safety
+                //   timer; it now receives onEngineGoFailed(requestId) instead.
                 if (needNewGame) {
                     // v1.2.4 round-100 (T-20): the ucinewgame + isready handshake
                     //   now lives in ONE helper (see awaitReadyAfterNewGame).
@@ -1628,7 +1637,12 @@ public class StockfishNative {
                 if (stopArrivedDuringSetup(enqSeq, TAG_GO_INTERNAL)) return;
                 sendPositionFen(fen);
                 int movetime = (level >= 1 && level < MOVETIME_MAP.length) ? MOVETIME_MAP[level] : 5000;
-                sendUciCommand("go movetime " + movetime);
+                if (sendUciCommand("go movetime " + movetime, enqSeq)) {
+                    postJsCallback("onEngineGoStarted(" + requestId + ")");
+                } else {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    postJsCallback("onEngineGoFailed(" + requestId + ")");
+                }
             }
         }, TAG_GO_INTERNAL);
     }
@@ -1703,7 +1717,8 @@ public class StockfishNative {
                 //   queued task, so stale pre-drain bestmoves cannot pass the
                 //   identity guard. See game-logic.js's request-epoch block
                 //   comment for the full invariant.
-                postJsCallback("onEngineGoStarted(" + requestId + ")");
+                // v1.2.4 round-124 (B10-11): the start receipt follows a successful
+                //   `go` write (below); a failed write posts the failure receipt.
                 if (needNewGame) {
                     // v1.2.4 round-100 (T-20): the ucinewgame + isready handshake
                     //   now lives in ONE helper (see awaitReadyAfterNewGame).
@@ -1743,8 +1758,13 @@ public class StockfishNative {
                 // UCI go command with time management. Stockfish 18 will allocate
                 // search time intelligently based on remaining clock + increment.
                 if (stopArrivedDuringSetup(enqSeq, TAG_GO_TIMED)) return;
-                sendUciCommand("go wtime " + _wtime + " btime " + _btime +
-                               " winc " + _winc + " binc " + _binc);
+                if (sendUciCommand("go wtime " + _wtime + " btime " + _btime +
+                               " winc " + _winc + " binc " + _binc, enqSeq)) {
+                    postJsCallback("onEngineGoStarted(" + requestId + ")");
+                } else {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    postJsCallback("onEngineGoFailed(" + requestId + ")");
+                }
                 if (setupElapsedMs > 100) {
                     Log.i(TAG, "engineGoTimed: setup took " + setupElapsedMs + "ms, deducted from clock; wtime=" + _wtime + " btime=" + _btime + " margin=" + safetyMarginMs);
                 } // mobsf-ignore: android_logging
@@ -1771,7 +1791,7 @@ public class StockfishNative {
                 forceFullStrength();
                 if (stopArrivedDuringSetup(enqSeq, TAG_HINT)) return;
                 sendPositionFen(fen);
-                sendUciCommand("go movetime 5000");
+                sendUciCommand("go movetime 5000", enqSeq);
             }
         }, TAG_HINT);
     }
@@ -1824,7 +1844,7 @@ public class StockfishNative {
                     return;
                 }
                 sendPositionFen(fen);
-                sendUciCommand("go depth 15");
+                sendUciCommand("go depth 15", enqSeq);
             }
         }, TAG_EVAL);
     }
@@ -1882,7 +1902,7 @@ public class StockfishNative {
                     return;
                 }
                 sendPositionFen(fen);
-                sendUciCommand("go depth 22");
+                sendUciCommand("go depth 22", enqSeq);
                 // v1.2.3 round-51 (BG-2): re-arm the EngineService partial wake lock
                 //   on every batch step dispatch. Steps arrive 5-15s apart, so the
                 //   30-minute lock can never lapse while a background analyze-all
@@ -2067,7 +2087,8 @@ public class StockfishNative {
                 // round-53 (S6201): pattern matching for instanceof — the
                 //   pattern variable is effectively final, so the anonymous
                 //   Runnable captures it directly (no cast needed).
-                dispatchEvalDeepBatchEnded();
+                // v1.2.4 round-124 (B8-04): the Activity notification moved into the
+                //   finally block below — it must run AFTER this batch's state is cleared.
                 if (!engineReady) return;
                 // v1.2.3 round-58 (ghost-EVAL fix, mirror): only run the
                 //   stop-and-wait when a search COULD be in flight. After a
@@ -2109,6 +2130,13 @@ public class StockfishNative {
                         _evalOptionsApplied = false;   // round-108 (R-01): keep the window flag in lockstep
                         _evalDeepBatchActiveSeq = -1;
                     }
+                    // v1.2.4 round-124 (B8-04): notify only AFTER the batch state is cleared.
+                    //   MainActivity.onEvalDeepBatchEnded() returns early while
+                    //   isEvalDeepBatchActive() is still true, so dispatching before this
+                    //   finally made the check always see "still active" — the deferred
+                    //   webView.onPause() was never applied and the backgrounded WebView
+                    //   kept ticking. The Activity's check for a genuinely newer batch stays.
+                    dispatchEvalDeepBatchEnded();
                 }
             }
         }, "engineEvalDeepEndBatch", new Runnable() {
@@ -2646,12 +2674,17 @@ public class StockfishNative {
         //   the identity re-check in onEngineReadyOk().
         final CountDownLatch uciOkLatch = new CountDownLatch(1);
         synchronized (_readyOkLock) {
-            ReadyOkRequest.ownerReader = readerThread;
+            // v1.2.4 round-124 (B22): publish this start's session id and its reader
+            //   together with the handshake barrier — a retired reader can neither
+            //   release the new barrier nor confirm a request of this session.
+            _engineSessionId = _engineSessionSeq.incrementAndGet();
+            _readyOkOwnerReader = readerThread;
             // v1.2.4 round-124 (T14): install the handshake barrier under the
             //   same lock the uciok branch uses for its identity re-check, so a
             //   retired reader can never capture the NEW engine's latch.
             uciOkLatchHolder = uciOkLatch;
         }
+        final long sessionAtStart = _engineSessionId;
 
         // Step 4: UCI handshake (60% -> 75%)
         postJsCallback("onInitProgress(60, " + escapeJsString(isEnglishMode() ? "Performing UCI handshake..." : "\u6b63\u5728\u6267\u884cUCI\u63e1\u624b...") + ")");
@@ -2699,7 +2732,7 @@ public class StockfishNative {
         // Step 5: Wait for engine ready (75% -> 90%)
         postJsCallback("onInitProgress(75, " + escapeJsString(isEnglishMode() ? "Waiting for engine ready..." : "\u6b63\u5728\u7b49\u5f85\u5f15\u64ce\u5c31\u7eea...") + ")");
         final ReadyOkRequest initialReadyRequest =
-                new ReadyOkRequest(new CountDownLatch(1), null);
+                newReadyOkRequest(new CountDownLatch(1), null);
         synchronized (_readyOkLock) {
             _pendingReadyOkRequests.add(initialReadyRequest);
             if (!sendUciCommand("isready")) {
@@ -2844,26 +2877,20 @@ public class StockfishNative {
         //   torn-down engine and fire onEngineReady() for it, so the check is
         //   repeated immediately before the publish — the last point at which
         //   the engine can still be abandoned cleanly.
-        if (shutdownLandedSince(genAtStart)) {
-            Log.i(TAG, "startEngineInternal: shutdown landed while applying settings — aborting without marking the engine ready"); // mobsf-ignore: android_logging
-            cleanupFailedEngine();
-            initStarted = false;
-            clearRestartInProgress();
-            return;
-        }
-        engineReady = true;
-        // v1.2.4 round-123 (R123-05): the check above cannot be made atomic
-        //   with this publish without making the shutdown wait for a whole
-        //   init cycle (two 10s handshakes), so the generation is re-read
-        //   once more HERE — the last point before the page is told that the
-        //   engine is ready. A shutdown that landed in between rolls the
-        //   publish back instead of resurrecting a torn-down engine.
-        if (shutdownLandedSince(genAtStart)) {
-            Log.i(TAG, "startEngineInternal: shutdown landed while publishing the engine ready — rolling back"); // mobsf-ignore: android_logging
-            engineReady = false;
-            initStarted = false;
-            clearRestartInProgress();
-            return;
+        // v1.2.4 round-124 (#28): the shutdown check and the publish are ONE atomic
+        //   decision under _readyPublishLock (shutdown bumps the generation inside the
+        //   same lock), and the session must still be the one this start published.
+        //   The old "check → publish → re-check → roll back" let a shutdown land
+        //   between the check and the assignment, so isEngineReady() could return true
+        //   for an engine that was already being torn down.
+        synchronized (_readyPublishLock) {
+            if (shutdownLandedSince(genAtStart) || _engineSessionId != sessionAtStart) {
+                Log.i(TAG, "startEngineInternal: shutdown landed while applying settings — aborting without marking the engine ready"); // mobsf-ignore: android_logging
+                initStarted = false;
+                clearRestartInProgress();
+                return;
+            }
+            engineReady = true;
         }
 
         // v1.2.4 round-121 (R121-03): the Chess960 re-apply moved into the
@@ -2914,6 +2941,11 @@ public class StockfishNative {
 
         // Ensure the file is executable
         makeExecutable(engineBin);
+
+        // v1.2.4 round-124 (B8-11): a NEW process has applied nothing yet. Keeping the
+        //   previous process's Threads/Hash records made notifyEngineInfo() push 4/128
+        //   even when this process's first auto-config write failed. 0 = unknown.
+        if (_engineConfigHelper != null) _engineConfigHelper.clearLastApplied();
 
         // Attempt 1: Direct ProcessBuilder
         try {
@@ -3027,20 +3059,19 @@ public class StockfishNative {
         static final int FAILURE_INTERRUPTED = 2;
         static final int FAILURE_CANCELLED = 3;
         volatile int failureReason = FAILURE_NONE;
-        // v1.2.4 round-123 (R123-03): the reader thread of the CURRENT engine
-        //   incarnation — the only thread allowed to resolve a readyok. It is
-        //   published under _readyOkLock and never cleared: the next engine
-        //   start replaces it.
-        //
-        //   It lives on ReadyOkRequest (and not on StockfishNative) because
-        //   the round-112 O-03 verifier harness compiles ReadyOkRequest and
-        //   onEngineReadyOk() verbatim into its own transport class — a field
-        //   outside this class would not compile there.
-        static volatile Thread ownerReader = null;
+        // v1.2.4 round-124 (B22): the engine session this request belongs to and its
+        //   own monotonic id. The cross-instance static ownerReader is gone — the
+        //   owner reader now lives on the instance (_readyOkOwnerReader) and the
+        //   callback must match instance + session + FIFO head.
+        final long sessionId;
+        final long requestId;
 
-        ReadyOkRequest(CountDownLatch latch, EngineConfigHelper.OptionBatchResult batch) {
+        ReadyOkRequest(CountDownLatch latch, EngineConfigHelper.OptionBatchResult batch,
+                       long sessionId, long requestId) {
             this.latch = latch;
             this.batch = batch;
+            this.sessionId = sessionId;
+            this.requestId = requestId;
         }
 
         void confirm() {
@@ -3061,6 +3092,22 @@ public class StockfishNative {
             if (latch != null) latch.countDown();
         }
     }
+
+    // v1.2.4 round-124 (B22): one monotonic session id per engine start and one
+    //   request id per isready. A readyok is accepted only by the CURRENT instance's
+    //   reader, for the CURRENT session and the CURRENT (FIFO head) request — the old
+    //   cross-instance static ownerReader could let a retired reader of another
+    //   instance confirm a live request.
+    private final java.util.concurrent.atomic.AtomicLong _engineSessionSeq =
+            new java.util.concurrent.atomic.AtomicLong(0);
+    private volatile long _engineSessionId = 0;
+    private final java.util.concurrent.atomic.AtomicLong _readyOkRequestSeq =
+            new java.util.concurrent.atomic.AtomicLong(0);
+    private volatile Thread _readyOkOwnerReader = null;
+    // v1.2.4 round-124 (#28): the readiness publish and the shutdown generation bump
+    //   take this lock, so "did a shutdown land?" and "publish engineReady" are one
+    //   atomic decision. Lock order: _readyPublishLock -> _readyOkLock.
+    private final Object _readyPublishLock = new Object();
 
     private final Object _readyOkLock = new Object();
     private final java.util.ArrayDeque<ReadyOkRequest> _pendingReadyOkRequests =
@@ -3127,6 +3174,8 @@ public class StockfishNative {
      * zombie recovery to avoid duplicate code.
      */
     private void cleanupEngineResources() {
+        // v1.2.4 round-124 (B22): invalidate the session before anything else.
+        invalidateEngineSession();
         // v1.2.1 round-9: Reset currentState to STATE_NONE FIRST so that any
         //   buffered bestmove/info lines the reader thread processes during
         //   the teardown below (before it sees `interrupt()`) route through
@@ -3734,6 +3783,10 @@ public class StockfishNative {
             final int _appliedHash = _engineConfigHelper.getLastAppliedHash();
             info.put("threads", _appliedThreads > 0 ? _appliedThreads : engineThreads);
             info.put("hash", _appliedHash > 0 ? _appliedHash : engineHash);
+            // v1.2.4 round-124 (B4): the page must be able to tell a CONFIRMED value
+            //   from one that was only dispatched or whose write failed.
+            info.put("threadsState", _engineConfigHelper.getThreadsState());
+            info.put("hashState", _engineConfigHelper.getHashState());
             info.put("autoConfig", autoConfigEnabled);
             postJsCallback("onEngineInfo(" + info.toString() + ")");
         } catch (Throwable e) {
@@ -4173,6 +4226,16 @@ public class StockfishNative {
      *   care about the outcome keep ignoring it (the behaviour is unchanged).
      */
     private synchronized boolean sendUciCommand(String command) {
+        return sendUciCommand(command, 0L);
+    }
+
+    /**
+     * v1.2.4 round-124 (CR-6 / B23): the write with the caller's enqueue epoch. A go
+     * whose epoch a stop already covers is cancelled INSIDE the write boundary — the
+     * stop paths take the same _writerLock for their decision, so "was a stop
+     * requested?" and "write the go" can no longer interleave.
+     */
+    private synchronized boolean sendUciCommand(String command, long enqSeq) {
         // round-109 (CR-6): stop-vs-commit bookkeeping for a go command.
         long _stopSeqAtDispatch = 0;
         boolean _stopAfterGoWrite = false;
@@ -4212,6 +4275,16 @@ public class StockfishNative {
                 clearPendingMultiPvJs();
             }
             if (_isGoCommand) {
+                // v1.2.4 round-124 (CR-6 / B23): a stop that was ALREADY requested for
+                //   this task's enqueue epoch cancels the go here, inside the write
+                //   boundary. The stop paths snapshot _lastStopSeq and decide whether
+                //   to write "stop" under this same lock, so a stop that bumped the
+                //   epoch without writing "stop" (no go outstanding yet) can no longer
+                //   be missed by a go that takes its baseline afterwards.
+                if (enqSeq > 0 && _lastStopSeq >= enqSeq) {
+                    Log.i(TAG, "go cancelled at the write boundary — a stop covers this task (seq=" + enqSeq + ")"); // mobsf-ignore: android_logging
+                    return false;
+                }
                 // Register the dispatch BEFORE any bestmove can exist, so the
                 //   post-flush publish can tell whether the reader already
                 //   claimed THIS go result.
@@ -4318,6 +4391,24 @@ public class StockfishNative {
     }
 
     /**
+     * v1.2.4 round-124 (CR-6 / B23): the raw write for a caller that ALREADY holds
+     * _writerLock (the stop paths). It must not take the instance monitor — the write
+     * lock is the outer lock there and sendUciCommand() takes them in the opposite
+     * order.
+     */
+    private boolean writeUciLineLocked(String command) {
+        if (engineWriter == null) return false;
+        try {
+            engineWriter.write(command + "\n");
+            engineWriter.flush();
+            return true;
+        } catch (IOException e) {
+            Log.w(TAG, "writeUciLineLocked failed", e); // mobsf-ignore: android_logging
+            return false;
+        }
+    }
+
+    /**
      * Send a setoption command and wait for readyok confirmation.
      * v1.2.4 round-114 (R-02): queue insertion and writes are synchronized on
      *   _readyOkLock; the wait itself is outside the lock. Every isready owns
@@ -4330,7 +4421,7 @@ public class StockfishNative {
         }
         final String safeName = stripNewlines(name);
         final String safeValue = stripNewlines(value);
-        final ReadyOkRequest request = new ReadyOkRequest(new CountDownLatch(1), null);
+        final ReadyOkRequest request = newReadyOkRequest(new CountDownLatch(1), null);
         synchronized (_readyOkLock) {
             _pendingReadyOkRequests.add(request);
             if (!sendUciCommand("setoption name " + safeName + " value " + safeValue)
@@ -4343,6 +4434,25 @@ public class StockfishNative {
             }
         }
         return awaitReadyOkRequest(request, 3000L, "setting " + safeName);
+    }
+
+    /** v1.2.4 round-124 (B22): every isready request is stamped with the current session and its own id. */
+    private ReadyOkRequest newReadyOkRequest(CountDownLatch latch,
+                                             EngineConfigHelper.OptionBatchResult batch) {
+        return new ReadyOkRequest(latch, batch, _engineSessionId, _readyOkRequestSeq.incrementAndGet());
+    }
+
+    /**
+     * v1.2.4 round-124 (B22): invalidate the session BEFORE anything else can publish
+     * a new one — a retired reader must not be able to confirm or release anything.
+     */
+    private void invalidateEngineSession() {
+        synchronized (_readyPublishLock) {
+            synchronized (_readyOkLock) {
+                _engineSessionId = 0;
+                _readyOkOwnerReader = null;
+            }
+        }
     }
 
     /** Wait for one registered request without holding the producer lock. */
@@ -4441,7 +4551,7 @@ public class StockfishNative {
             Log.w(TAG, "Cannot set " + n + " engine options - engine not ready"); // mobsf-ignore: android_logging
             return result;
         }
-        final ReadyOkRequest request = new ReadyOkRequest(null, result);
+        final ReadyOkRequest request = newReadyOkRequest(null, result);
         synchronized (_readyOkLock) {
             for (int i = 0; i < n; i++) {
                 final EngineConfigHelper.OptionRequest opt = options.get(i);
@@ -4480,24 +4590,29 @@ public class StockfishNative {
     private void onEngineReadyOk() {
         final ReadyOkRequest request;
         synchronized (_readyOkLock) {
-            // v1.2.4 round-123 (R123-03): a retired reader must not confirm a
-            //   request that belongs to the engine that replaced it. The
-            //   identity check at the dispatch site is NOT enough: teardown
-            //   joins the old reader for only 1s, so the old thread can be
-            //   parked between that check and this poll and would release the
-            //   new engine's barrier with the old process's readyok. The
-            //   re-check runs under _readyOkLock, i.e. atomically with the
-            //   FIFO poll.
-            final Thread owner = ReadyOkRequest.ownerReader;
-            if (owner != null && Thread.currentThread() != owner) {
+            // v1.2.4 round-124 (B22): the callback must match the CURRENT instance's
+            //   reader, the CURRENT session and the CURRENT (FIFO head) request. The
+            //   check and the FIFO poll run under _readyOkLock, i.e. atomically with
+            //   the session publication in startEngineInternal().
+            final Thread owner = _readyOkOwnerReader;
+            if (owner == null || Thread.currentThread() != owner) {
                 Log.w(TAG, "Retired engine reader received readyok — not confirming a pending request"); // mobsf-ignore: android_logging
                 return;
             }
-            request = _pendingReadyOkRequests.pollFirst();
-        }
-        if (request == null) {
-            Log.d(TAG, "readyok received with no pending request");
-            return;
+            request = _pendingReadyOkRequests.peekFirst();
+            if (request == null) {
+                Log.d(TAG, "readyok received with no pending request");
+                return;
+            }
+            if (request.sessionId != _engineSessionId) {
+                // A request of a retired session can never be confirmed by this
+                // engine's readyok: drop it and release its waiter as cancelled.
+                _pendingReadyOkRequests.pollFirst();
+                Log.w(TAG, "readyok for a retired engine session — dropping the stale request"); // mobsf-ignore: android_logging
+                request.cancelForTeardown();
+                return;
+            }
+            _pendingReadyOkRequests.pollFirst();
         }
         request.confirm();
     }
@@ -4827,8 +4942,19 @@ public class StockfishNative {
         //   window the heartbeat's own guards still read the OLD values — a tick
         //   (or an in-flight recoverEngine) could pass them and resurrect the
         //   engine after the user already exited.
-        _lifecycleGeneration.incrementAndGet();
-        shutdownRequested = true;
+        // v1.2.4 round-124 (#28 / B22): the generation bump, the shutdown flag and
+        //   the session invalidation are ONE atomic step against the readiness
+        //   publish — a start that already passed its last check can no longer
+        //   publish engineReady=true, and a retired reader can no longer confirm
+        //   anything of this session.
+        synchronized (_readyPublishLock) {
+            _lifecycleGeneration.incrementAndGet();
+            shutdownRequested = true;
+            synchronized (_readyOkLock) {
+                _engineSessionId = 0;
+                _readyOkOwnerReader = null;
+            }
+        }
         // v1.2.4 round-119 (R119-22): read the reference ONCE. The old code
         //   re-read the field for interrupt() and join(); the heartbeat thread can
         //   exit and null the field in between, so the second read could NPE
@@ -4933,6 +5059,9 @@ public class StockfishNative {
      * Clean up partially-initialized engine after UCI handshake timeout.
      */
     private void cleanupFailedEngine() {
+        // v1.2.4 round-124 (B22): the session is invalidated FIRST — a reader of
+        //   this failed start must not confirm a request of the next one.
+        invalidateEngineSession();
         // v1.2.4 round-94 (P1-02): a HANDSHAKE FAILURE is not a user exit.
         //   Setting shutdownRequested here permanently disabled both
         //   recoverEngine() and every later startEngineInternal(), because
@@ -5663,10 +5792,10 @@ public class StockfishNative {
                 // For untimed games (all zeros), send plain "go ponder" to avoid
                 // any engine confusion about zero-time scenarios.
                 if (_wtime == 0 && _btime == 0 && _winc == 0 && _binc == 0) {
-                    sendUciCommand("go ponder");
+                    sendUciCommand("go ponder", enqSeq);
                 } else {
                     sendUciCommand("go ponder wtime " + _wtime + " btime " + _btime +
-                                   " winc " + _winc + " binc " + _binc);
+                                   " winc " + _winc + " binc " + _binc, enqSeq);
                 }
                 // v1.2.4 round-123 (R123-04): a stop that landed BEFORE the go
                 //   was written is invisible to sendUciCommand()'s own checks:
@@ -5761,6 +5890,9 @@ public class StockfishNative {
         //   Recording the snapshot first makes the queued startPonder skip
         //   itself (see the _cmdSeq contract above compensateRacedStop); for
         //   an already-idle engine a compensating "stop" is a UCI no-op.
+        // v1.2.4 round-124 (CR-6 / B23): the epoch snapshot, the decision and the
+        //   "stop" write are one atomic step against the go writer (see engineStop).
+        synchronized (_writerLock) {
         _lastStopSeq = _cmdSeq.get();
         if (!_isPondering) return;
         Log.i(TAG, "Stopping ponder — opponent played unexpected move");
@@ -5809,8 +5941,12 @@ public class StockfishNative {
             //   ponder has no rows of its own, so whatever is still there may
             //   belong to an in-flight earlier search and must stay.
             _multiPVData.clear();
-            sendUciCommand("stop");
+            // v1.2.4 round-124 (CR-6): raw write — this thread already holds
+            //   _writerLock (see engineStop for the lock order).
+            clearPendingMultiPvJs();
+            writeUciLineLocked("stop");
         }
+        } // end synchronized (_writerLock)
     }
 
     /**
@@ -5835,6 +5971,17 @@ public class StockfishNative {
         // v1.2.3 round-44 (A3/A4): snapshot the submission counter BEFORE the
         //   direct "stop" below — every go-task enqueued up to this point
         //   re-issues stop before its go (see compensateRacedStop).
+        // v1.2.4 round-124 (CR-6 / B23): the stop epoch, the "is a go outstanding?"
+        //   decision and the compensating "stop" write are ONE atomic step against the
+        //   go writer. A go task used to take its stop baseline when its write started,
+        //   so a stop that had already bumped the epoch but decided not to write "stop"
+        //   (no go outstanding yet) was invisible to it — the go was then issued with
+        //   nobody able to stop it. Holding _writerLock across the decision makes the
+        //   two mutually exclusive: either the go is written first (this stop then sees
+        //   _goIssuedForCurrentState and writes "stop") or this stop lands first (the
+        //   go's in-boundary check cancels it).
+        final int stateBefore;
+        synchronized (_writerLock) {
         _lastStopSeq = _cmdSeq.get();
         // v1.2.4 round-115 (P2-11): any stop invalidates a concurrent batch-begin
         //   option application. The begin task re-checks this epoch before it
@@ -5848,7 +5995,6 @@ public class StockfishNative {
         // is idle (STATE_NONE), setting this flag would cause the NEXT game's
         // first bestmove to be silently discarded — manifesting as a 15s
         // safety-timer delay on the AI's first move of the new game.
-        int stateBefore;
         synchronized (stateLock) {
             stateBefore = currentState;
             currentState = STATE_NONE;
@@ -5875,15 +6021,19 @@ public class StockfishNative {
         }
         if (_armDiscard) {
             try {
-                sendUciCommand("stop");
+                // v1.2.4 round-124 (CR-6): the raw write — this thread already holds
+                //   _writerLock and sendUciCommand() would take the instance monitor
+                //   in the opposite order.
+                clearPendingMultiPvJs();
+                writeUciLineLocked("stop");
             } catch (Exception e) {
-                Log.w(TAG, "engineStop: sendUciCommand failed", e);
+                Log.w(TAG, "engineStop: stop write failed", e);
             }
             // v1.2.3 round-44 (A5): drop MultiPV rows accumulated by the stopped
             //   search so the next search never displays stale lines.
             _multiPVData.clear();
-            clearPendingMultiPvJs();
         }
+        } // end synchronized (_writerLock) — the eval-option restore below must not hold it
         // v1.2.1: 若被打断的是 STATE_EVAL，需要主动恢复 gameplay 选项 ——
         //   applyEvalModeOptions() 设置的 Contempt=0/MultiPV=1/UCI_AnalyseMode=true
         //   否则会泄漏到下一次 gameplay 搜索（handleBestMove 的 STATE_EVAL 分支

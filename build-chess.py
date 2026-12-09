@@ -161,13 +161,21 @@ def main():
         # Default exports are not part of this classic-script bundle format.
         # Reject them instead of deleting only the first physical line: a
         # multiline default export would otherwise leave executable fragments.
-        if re.search(r'^\s*export\s+default\b', content, flags=re.MULTILINE):
+        # v1.2.4 round-124 (B8-03): both checks below used to require whitespace right
+        #   after `export`, so a comment-separated form (`export/* c */default 1;`)
+        #   slipped through and would reach chess.html as a runtime SyntaxError while
+        #   the build reported success. Match the keyword as a JS token at a statement
+        #   boundary (line start, or after ; { }) with comments allowed between it and
+        #   what follows. The `export {name}` stripping above and exit code 3 are kept.
+        _gap = r'(?:[ \t]|/\*.*?\*/|//[^\n]*)*'
+        _boundary = r'(?:^|(?<=[;{}]))[ \t]*'
+        if re.search(_boundary + r'export\b' + _gap + r'default\b', content, flags=re.MULTILINE | re.DOTALL):
             print(f"ERROR: unsupported 'export default' in module {mod}; use a named export or classic-script declaration", file=sys.stderr)
             sys.exit(3)
         # v1.2.3 round-41: fail the build if any `export ` survived stripping
         #   (e.g. a new export form the regexes above don't cover). A leftover
         #   export in the bundled inline <script> is a runtime SyntaxError.
-        if re.search(r'^\s*export\s', content, flags=re.MULTILINE):
+        if re.search(_boundary + r'export\b' + _gap + r'(?:\{|\*|[A-Za-z_$])', content, flags=re.MULTILINE | re.DOTALL):
             print(f"ERROR: residual 'export' statement in module {mod} after stripping", file=sys.stderr)
             sys.exit(3)
         # v1.2.3 round-49 (R5-8): fail the build if a module contains

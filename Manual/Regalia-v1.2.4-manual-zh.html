@@ -597,7 +597,7 @@ details summary:hover { color: var(--accent2); }
     <li><strong>PGN 缓存管理器（📚）</strong>：复盘界面新增 📚 按钮，弹出缓存管理窗口，支持保存/导入/重命名/添加标签/搜索/筛选/批量删除 PGN 缓存条目；存储于应用私有目录 <code>/data/data/com.Regalia/files/pgn_cache/</code>，不被 HyperOS 3 缓存清理器清除 <span class="new-tag">v1.0.4</span></li>
     <li><strong>玩家重命名（📝）</strong>：可重命名 PGN 头部 [White] / [Black] 玩家名；导出的 PGN 中 AI 对手名称现包含难度档位后缀（如 <code>[Black "AI对手 Lv.4"]</code>） <span class="new-tag">v1.0.4</span></li>
     <li><strong>中英双语 UI（🌐 ↔️中 / ↔️EN）</strong>：评估栏左侧的切换按钮可一键切换中英文模式，所有 UI 文本（工具栏、AI 对手栏、侧面板、新游戏对话框、引擎配置、Toast 通知、关于页、前台服务通知）均双语化 <span class="new-tag">v1.0.1</span></li>
-    <li><strong>统计页热力图后台计算</strong>：统计页（stats.html）通过页内联 Web Worker 在后台线程计算全对局控制热力图，避免阻塞页面交互。PGN 导入现采用 generation 所有的异步管线：小输入保留让帧绘制路径，符合条件的大输入在支持时使用独立 Worker；取消、超时或 Worker 失败会回到安全的同步 fallback。Worker 监听器、超时、Worker 与 Blob URL 均会释放，每个导入 Promise 恰好结算一次 <span class="new-tag">v1.2.4 round-114</span></li>
+    <li><strong>统计页热力图后台计算</strong>：统计页（stats.html）通过页内联 Web Worker 在后台线程计算全对局控制热力图，避免阻塞页面交互。PGN 导入现采用 generation 所有的异步管线：小输入保留让帧绘制路径，符合条件的大输入在支持时使用独立 Worker；取消或被新导入取代时终止当前导入；超时或 Worker 失败时才回到安全的同步 fallback。Worker 监听器、超时、Worker 与 Blob URL 均会释放，每个导入 Promise 恰好结算一次 <span class="new-tag">v1.2.4 round-114</span></li>
     <li>6 级预设 AI 难度 + SL档（Skill Level 自定义）+ ⚙️手动设置，适合各水平棋手</li>
     <li>AI 思考进度条实时显示搜索深度、节点数、速度与评估分数</li>
     <li>Ponder（预判）模式，AI 在对手回合继续思考，充电时推荐开启以加速后续走法</li>
@@ -1261,7 +1261,7 @@ function makeMvInPlace(state, move){
   </div>
 
   <h3>评估显示详解</h3>
-  <p>标题栏评估区域采用统一格式：表情与文字描述以玩家视角呈现，分值为白方视角（正 = 白方优势，负 = 黑方优势）。已有结果和分析进度通常是两种不同状态：前者显示评分与 D／SD，后者显示“分析中”及可用的节点／NPS 进度。复盘中，已缓存评分的步骤可能与仍在分析的步骤同时出现：分值与**立即恢复的 D／SD** 属于当前查看的步骤，节点数与 NPS 属于正在搜索的步骤；下一次进度回调会用实时值覆盖 D／SD。现版普通评分显示一位小数；标题栏不显示旧示意图中的 WDL 百分比。</p>
+  <p>标题栏评估区域采用统一格式：表情与文字描述以玩家视角呈现，分值为白方视角（正 = 白方优势，负 = 黑方优势）。已有结果和分析进度通常是两种不同状态：前者显示评分与 D／SD，后者显示“分析中”及可用的节点／NPS 进度。复盘中，已缓存评分的步骤可能与仍在分析的步骤同时出现：分值与**立即恢复的 D／SD** 属于当前查看的步骤，节点数与 NPS 属于正在搜索的步骤；下一次进度回调会用实时值覆盖 D／SD。现版普通评分显示一位小数；完整页面渲染不显示旧示意图中的 WDL 百分比，但增量更新路径（<code>_updateEvalDisplay()</code> → <code>_buildEvalHTML()</code>）在 WDL 有效时会追加百分比，因此静态截图不能作为所有更新路径的保证。</p>
   <table>
     <tr><th>评估范围</th><th>表情</th><th>描述</th></tr>
     <tr><td>&gt;600 cp</td><td>🏆</td><td>你必胜</td></tr>

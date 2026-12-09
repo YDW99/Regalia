@@ -198,6 +198,8 @@ const _i18n={
 'chess960_note':{zh:'Chess960 模式下不使用 ECO 开局库（无固定开局理论）。王车易位规则：王走至 g1/c1，车走至 f1/d1，与标准象棋终点相同。',en:'Chess960 mode disables ECO opening book (no fixed opening theory). Castling: King ends on g1/c1, Rook ends on f1/d1 — same final squares as standard chess.'},
 // Time Control UI strings
 'time_control_label':{zh:'计时赛设置',en:'Time Control'},
+// v1.2.4 round-124 (B10-06): visible label for the setup-start time-control selector.
+'time_control_type':{zh:'计时方式',en:'Time control'},
 'time_control_off':{zh:'不计时（日常对局）',en:'Untimed (casual)'},
 'time_control_sudden':{zh:'突然死亡制',en:'Sudden Death'},
 'time_control_fischer':{zh:'菲舍尔加秒制',en:'Fischer Increment'},
@@ -715,6 +717,12 @@ const _i18n={
 //   so the request is treated as CANCELLED after the bounded timeout.
 'engine_go_ack_retry':{zh:'引擎未响应，正在重试…',en:'Engine did not respond; retrying…'},
 'engine_go_ack_cancelled':{zh:'引擎未响应，本次请求已取消',en:'Engine did not respond; the request was cancelled'},
+// v1.2.4 round-124 (B10-11): the `go` write failed, so no search was started.
+'engine_go_write_failed':{zh:'引擎写入失败，本次请求已取消',en:'Engine write failed; the request was cancelled'},
+// v1.2.4 round-124 (B4): the reported Threads/Hash is not (yet) confirmed by the engine.
+'engine_opt_unconfirmed':{zh:'已下发未确认',en:'sent, not confirmed'},
+'engine_opt_failed':{zh:'写入失败，显示上次确认值',en:'write failed — last confirmed value'},
+'engine_opt_unknown':{zh:'未知',en:'unknown'},
 'stats_pgn_handoff_title':{zh:'🗃️ 导入内容未送达',en:'🗃️ Import not delivered'},
 'stats_pgn_handoff_msg':{zh:'统计页的 PGN 尚未送达主界面，是否重试？',en:'The PGN from the stats page did not reach the game. Retry?'},
 'bridge_unavailable_title':{zh:'⚠️ 引擎接口不可用',en:'⚠️ Engine bridge unavailable'},
@@ -3626,8 +3634,23 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
   //   exactly the positions where it had thought longest.
   //   Precedence matches ai-bridge.js:2983-2984 and ui-gameflow.js:528-529:
   //   live (displayRemainingSec) first, committed (remainingSec) as fallback.
-  const _wRem=(gameClocks.white.displayRemainingSec!=null)?gameClocks.white.displayRemainingSec:gameClocks.white.remainingSec;
-  const _bRem=(gameClocks.black.displayRemainingSec!=null)?gameClocks.black.displayRemainingSec:gameClocks.black.remainingSec;
+  // v1.2.4 round-124 (B9-10): displayRemainingSec is the LAST 200 ms tick's reading, so
+  //   a dispatch 150 ms after a tick handed the engine time it does not have. Read the
+  //   clock ONCE here with the same formula _snapshotClocks() uses (elapsed minus the
+  //   delay allowance still left this turn); the side NOT to move keeps its committed
+  //   balance.
+  const _dispatchNow=(typeof _monoNow==='function')?_monoNow():null;
+  const _clockFrozen=(typeof window!=='undefined'&&window._clockPauseStart!=null)||!!gameOver;
+  const _liveRem=function(c){
+    if(!c||_dispatchNow==null||_clockFrozen||typeof c.lastMoveTimestamp!=='number'||typeof c.remainingSec!=='number'){
+      return (c&&c.displayRemainingSec!=null)?c.displayRemainingSec:(c?c.remainingSec:0);
+    }
+    const _el=Math.max(0,(_dispatchNow-c.lastMoveTimestamp)/1000);
+    const _allow=(typeof _clockDelayAllowance==='function')?_clockDelayAllowance():0;
+    return Math.max(0,c.remainingSec-Math.max(0,_el-_allow));
+  };
+  const _wRem=(gameState.currentTurn==='white')?_liveRem(gameClocks.white):gameClocks.white.remainingSec;
+  const _bRem=(gameState.currentTurn==='black')?_liveRem(gameClocks.black):gameClocks.black.remainingSec;
   const wMs=Math.round(_wRem*1000);
   const bMs=Math.round(_bRem*1000);
   const wincMs=(gameClocks.type==='fischer')?Math.round((gameClocks.incrementSec||0)*1000):0;
@@ -3879,6 +3902,18 @@ function onEngineGoStarted(requestId){
     _goAckRetryCount=0;
   }
 }
+// v1.2.4 round-124 (B10-11): the `go` write failed — recover ONLY the request that
+//   is still current (a superseded request is already owned by its successor) instead
+//   of leaving the page waiting for the 360 s safety timer.
+function onEngineGoFailed(requestId){
+  if(requestId!==_aiMoveRequestId)return;
+  _clearGoAckWatchdog();
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('go-write-failed');
+  if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+  isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
+  showToast(T('engine_go_write_failed'));
+  render();
+}
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
 // v1.2.4 round-124 (B5-03): a pending setup start must not dispatch an engine
@@ -3933,8 +3968,13 @@ _aiSafetyTimerId=_aiSafetyTimer;
 //   Java-side drain would pass the identity guard and execute on the NEW
 //   position.
 _aiMoveRequestId++;
+// v1.2.4 round-124 (B10-01): this queued callback belongs to THIS request only — a
+//   newer doAIMove() (new game, engine restart) bumps the id, and the stale callback
+//   must not dispatch a search into the new game.
+const _queuedRequestId=_aiMoveRequestId;
 setTimeout(()=>{
 // P0 FIX: Validate state freshness — game may have changed during 0ms delay
+if(_queuedRequestId!==_aiMoveRequestId)return;
 if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAIThinking)return;
 // Level 7: probe tablebase for endgame positions (7 pieces or fewer) before Stockfish
 // v1.2.1 round-11 (review fix): restore the typeof guard around pieceCountLE7.

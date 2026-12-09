@@ -2398,8 +2398,18 @@ function _statsMoveNumber(parsed,i){
   const _tok=function(m){return (m&&typeof m.tokenIdx==='number'&&m.tokenIdx>=0)?m.tokenIdx:null;};
   const ply=_tok(moves&&moves[i]);
   const first=_tok(moves&&moves[0]);
-  const off=(parsed&&parsed.isBlackToMoveStart&&first!==null)?first:0;
-  return Math.floor(((ply===null?i:ply)-off)/2)+1;
+  // v1.2.4 round-124 (B9-07 / B10-07): first convert to the ply RELATIVE to the first
+  //   move — the main-app record stream starts with a black-first placeholder (tokenIdx
+  //   1), the standalone PGN does not (tokenIdx 0) — then add the black-first offset
+  //   and the FEN start move. A variation move has no tokenIdx: its moves[] index
+  //   already IS that relative ply, so the mainline placeholder offset must not be
+  //   subtracted from it either ("23... e5 24. e4" must show 23... / 24. on both paths).
+  const rel=(ply===null)?i:(first===null?ply:ply-first);
+  let startMove=1;
+  const fen=parsed&&parsed.startFEN;
+  if(fen){const _p=String(fen).trim().split(/\s+/);const _n=Number.parseInt(_p[5],10);if(!Number.isNaN(_n)&&_n>0)startMove=_n;}
+  const off=(parsed&&parsed.isBlackToMoveStart)?1:0;
+  return startMove+Math.floor((rel+off)/2);
 }
 
 // v1.2.4 round-113 (R-06): evalData is indexed by the ORIGINAL moveRecords
@@ -2456,6 +2466,13 @@ function _statsEvalWhiteValue(e){
 //   ordinary score — the handoff now carries kind/result so the stats page can
 //   exclude it instead of inventing a cp swing the review page never shows.
 function _statsEvalIsTerminal(e){return !!(e&&e.kind==='terminal');}
+// v1.2.4 round-124 (B10-08): a DRAW terminal carries no cp score — the main app keeps
+//   classificationDeltaCp null for it and shows ½–½, so the stats page must neither
+//   classify it nor print a numeric 0.00 for it.
+function _statsEvalIsDrawTerminal(e){return !!(e&&e.kind==='terminal'&&e.result==='1/2-1/2');}
+function _statsPairHasNoCpClass(pair){
+  return !!(pair&&_statsEvalIsDrawTerminal(pair.after)&&!_statsEvalIsMate(pair.before));
+}
 function _statsEvalOrdinaryDelta(pair){
   if(!pair||!pair.before||!pair.after||_statsEvalIsMate(pair.before)||_statsEvalIsMate(pair.after))return null;
   if(_statsEvalIsTerminal(pair.before)||_statsEvalIsTerminal(pair.after))return null;
@@ -2464,6 +2481,7 @@ function _statsEvalOrdinaryDelta(pair){
 }
 function _statsEvalLabel(e){
   if(!e||!Number.isFinite(e.eval))return '—';
+  if(_statsEvalIsDrawTerminal(e))return '½–½';
   const md=Number.isFinite(e.mate)?Math.trunc(e.mate):0;
   if(md!==0)return (md>0?'#+':'#-')+Math.abs(md);
   if(Math.abs(e.eval)>=90000)return e.eval>0?'#+':'#-';
@@ -2548,8 +2566,12 @@ function renderStats(parsed,evalData){
       // They never enter a CPL average or a displayed numeric cp delta.
       const delta=curEv-prevEv;
       const isWhite=moverIsWhite(i,parsed);
-      const cls=classifyMove(delta,isWhite);
-      classifications[cls.cls]++;
+      // v1.2.4 round-124 (B10-08): see _statsPairHasNoCpClass — no classification for a
+      //   draw terminal (the main app shows none).
+      if(!_statsPairHasNoCpClass(pair)){
+        const cls=classifyMove(delta,isWhite);
+        classifications[cls.cls]++;
+      }
       const cpDelta=_statsEvalOrdinaryDelta(pair);
       if(cpDelta===null)continue;
       if(isWhite)wCPL.push(Math.max(0,-cpDelta));
@@ -2812,7 +2834,8 @@ function renderStats(parsed,evalData){
       const curr=_statsEvalWhiteValue(pair.after);
       if(prev===null||curr===null)continue;
       const delta=Math.abs(curr-prev);
-      if(delta>=100){
+      // v1.2.4 round-124 (B10-08): a draw terminal is not a swing — no turning row.
+      if(delta>=100&&!_statsPairHasNoCpClass(pair)){
         swings.push({move:i,delta:delta,prev:prev,curr:curr,pair:pair});
       }
     }
@@ -4369,6 +4392,13 @@ function _flattenNestedRavToParallel(text){
         var fn=Number.parseInt(fp[5],10);
         if(!Number.isNaN(fn)&&fn>0)startFullMove=fn;
       }
+    }else{
+      // v1.2.4 round-124 (B9-08): no FEN header — the mainline parse detects a
+      //   Black-to-move start from the first move-number token ("1..." / "N..."), and
+      //   the flattener must number its RAVs the same way; otherwise the black
+      //   variations were emitted as White moves (1.d5 / 1.c5). FEN keeps priority.
+      var _firstNum=body.trim().match(/^(\d+\.+)/);
+      if(_firstNum&&_firstNum[1].includes('...'))mainStartIsWhite=false;
     }
 
     // The body length is needed by the rebuild pass below. It used to live in
@@ -4385,10 +4415,14 @@ function _flattenNestedRavToParallel(text){
 
     // --- collect the frames in DOCUMENT order ----------------------------
     var frames=[];
-    (function walk(fr){
-      if(fr!==root&&fr.moves>0)frames.push(fr);
-      (fr.subs||[]).forEach(walk);
-    })(root);
+    // v1.2.4 round-124 (B9-09): carry the TOP-LEVEL frame down the walk instead of
+    //   re-walking every parent chain per frame — 2,000 nested levels cost ~2M parent
+    //   visits on the synchronous first render.
+    (function walk(fr,top){
+      const _top=(fr===root)?null:(top||fr);
+      if(fr!==root&&fr.moves>0){fr.top=_top;frames.push(fr);}
+      (fr.subs||[]).forEach(function(sub){walk(sub,_top);});
+    })(root,null);
     frames.sort(function(a,b){return a.order-b.order;});
     if(!frames.length)return text;
 
@@ -4420,8 +4454,7 @@ function _flattenNestedRavToParallel(text){
       var rav=_pgnRavTextOf(fr,moveNumOf,sideOf);
       if(emittedSeen[rav])continue;             // I4 / de-duplication
       emittedSeen[rav]=1;
-      var top=fr;
-      while(top.parent&&top.parent!==root)top=top.parent;
+      var top=fr.top;
       if(!slotOf[top.order]){slotOf[top.order]=top;slotList[top.order]=[];}
       slotList[top.order].push(rav);
     }
@@ -5038,6 +5071,11 @@ function selectVariationMove(varId,varClickedIdx){
     state=_cloneStatsState(parsed.moves[v.mainIdxBefore-1].state);
   }else{
     state=parsed.startFEN?fenToState(parsed.startFEN):initState();
+    // v1.2.4 round-124 (B9-06): reuse the initial position the MAINLINE parse used —
+    //   a Black-to-move game without a FEN starts from initState() with black to move.
+    //   Without this the variation's first move (black's) could not be applied and the
+    //   variation board stayed on the initial position.
+    if(parsed.isBlackToMoveStart&&!parsed.startFEN)state.currentTurn='black';
   }
   // Build the synthetic move sequence.
   const synthMoves=[];

@@ -840,8 +840,17 @@ public class PgnCacheManager {
             Collections.sort(pgns, (a, b) -> {
                 long ta = _accessTime(a);
                 long tb = _accessTime(b);
-                if (ta == 0L) ta = a.lastModified();
-                if (tb == 0L) tb = b.lastModified();
+                // v1.2.4 round-124 (B8-12): the two groups live on different clocks. An
+                //   access stamp is a monotonically clamped epoch value, a file mtime is
+                //   whatever the filesystem says — after a clock rollback (or right after
+                //   the upgrade, when no access record exists yet) a just-read entry could
+                //   sort BEHIND an unread old one and be evicted first. Entries with no
+                //   access record have not been saved or read since the feature existed, so
+                //   they are the least recently used: they come first, ordered among
+                //   themselves by mtime; entries with a record follow in access order.
+                if (ta == 0L && tb == 0L) return Long.compare(a.lastModified(), b.lastModified());
+                if (ta == 0L) return -1;
+                if (tb == 0L) return 1;
                 return Long.compare(ta, tb);
             });
             total = evictOldestPgns(dir, pgns, justSaved, total);

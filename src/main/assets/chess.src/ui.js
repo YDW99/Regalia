@@ -287,6 +287,10 @@ function _recoveryReplayCounts(initState,records){
   work.posCount.set(work.posKey,1);
   const byPly=[new Map(work.posCount)],keys=[work.posKey];
   const list=Array.isArray(records)?records:[];
+  // v1.2.4 round-124 (B9-04): number of records from which the replayed prefixes are
+  //   no longer verified (a skipped token was never a real position). Infinity = all
+  //   prefixes verified.
+  let unverifiedFrom=Infinity;
   for(let i=0;i<list.length;i++){
     const rec=list[i];
     if(rec===null||rec===undefined){
@@ -295,7 +299,13 @@ function _recoveryReplayCounts(initState,records){
       //   keeps the index, but the side to move is already black, so it must
       //   NOT be replayed as a skipped move. Any other null IS a skipped move.
       const _isLeadingPlaceholder=(i===0&&initState.currentTurn==='black');
-      if(!_isLeadingPlaceholder)work.currentTurn=OPP_COLOR[work.currentTurn];
+      if(!_isLeadingPlaceholder){
+        work.currentTurn=OPP_COLOR[work.currentTurn];
+        // v1.2.4 round-124 (B9-04): a skipped token was never a verified position —
+        //   every prefix from here on depends on it, so the caller marks them unknown
+        //   instead of accepting a matching final key.
+        if(unverifiedFrom===Infinity)unverifiedFrom=i+1;
+      }
       work.posKey=_positionKey(work);
       byPly.push(new Map(work.posCount));keys.push(work.posKey);
       continue;
@@ -312,7 +322,7 @@ function _recoveryReplayCounts(initState,records){
     if(!undo)return null;
     byPly.push(new Map(work.posCount));keys.push(work.posKey);
   }
-  return {byPly:byPly,keys:keys};
+  return {byPly:byPly,keys:keys,unverifiedFrom:unverifiedFrom};
 }
 /**
  * v1.2.4 round-120 (R120-06): count the kings actually standing on a board.
@@ -383,6 +393,9 @@ function _recoveryBuildSnapshot(){
     //   restore path loaded it into a normal game — where the position is not
     //   a legal one and the rule checks can declare a bogus result.
     setupMode:(typeof setupMode!=='undefined')?!!setupMode:false,
+    // v1.2.4 round-124 (B8-09): a game whose explicit start choice was still open
+    //   must be restored as "not started yet" — no clock, no eval / AI dispatch.
+    setupStartPending:(typeof isSetupStartPending==='function')?isSetupStartPending():false,
     importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined')?_importedStartMoveNum:1,
     gameClocks:(typeof _snapshotClocks==='function')?_snapshotClocks():null,
     timeControl:_recoveryJsonClone(dlgTimeControl),
@@ -400,6 +413,24 @@ function _recoveryBuildSnapshot(){
     timestamp:Date.now()
   };
 }
+/**
+ * v1.2.4 round-124 (exit save): the exit dialog promises "当前对局与复盘进度已自动保存",
+ *   so the game snapshot is written at the same points the eval cache is flushed
+ *   (exit confirm, pagehide / visibilitychange / beforeunload, Java flushAllState).
+ *   Nothing is written for an untouched game (no prompt noise) or while a restore is
+ *   being applied (a half-applied state must never be captured).
+ */
+function _recoverySaveSnapshotNow(){
+  try{
+    const R=(typeof window!=='undefined')?window._recovery:null;
+    if(R&&R.applying)return;
+    if(!setupMode&&moveRecords.length===0&&!gameOver)return;
+    const json=JSON.stringify(_recoveryBuildSnapshot());
+    try{localStorage.setItem('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+}
+if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapshotNow;
 /**
  * Global error boundary — catches rendering errors and shows
  * user-friendly recovery UI instead of white screen.
@@ -607,7 +638,12 @@ function _recoveryApplySnapshot(snap){
       // v1.2.4 round-124 (B5-02): a black-to-move game's first history entry
       //   carries the display placeholder ([null]) — it is still the initial
       //   position, so the replay must start from it.
-      const _initEntry=(_first&&(_first.moveRecords.length===0
+      // v1.2.4 round-124 (B8-02): the R120-10 fallback entry is SYNTHETIC — it holds
+      //   the CURRENT position with an EMPTY move list, so replaying from it counted
+      //   that position twice and let the player claim a threefold repetition one
+      //   occurrence early. Only a real start (including the black-first placeholder)
+      //   may seed the replay; otherwise every prefix stays repetitionUnknown.
+      const _initEntry=(_first&&!_first.recoveryBase&&(_first.moveRecords.length===0
         ||(_first.moveRecords.length===1&&_first.moveRecords[0]===null
            &&_first.state.currentTurn==='black')))?_first:null;
       const _replay=_initEntry?_recoveryReplayCounts(_initEntry.state,moveRecords):null;
@@ -615,14 +651,16 @@ function _recoveryApplySnapshot(snap){
         if(!entry||!entry.state||!Array.isArray(entry.state.board))return;
         const k=Array.isArray(entry.moveRecords)?entry.moveRecords.length:0;
         let r=null;
-        if(_replay&&k<_replay.byPly.length)r={counts:_replay.byPly[k],key:_replay.keys[k]};
-        else if(_initEntry){const own=_recoveryReplayCounts(_initEntry.state,entry.moveRecords);if(own&&k<own.byPly.length)r={counts:own.byPly[k],key:own.keys[k]};}
+        // v1.2.4 round-124 (B9-04): a prefix at or past a skipped token is NOT verified
+        //   (see _recoveryReplayCounts) — a matching key alone is not enough.
+        if(_replay&&k<_replay.byPly.length&&k<_replay.unverifiedFrom)r={counts:_replay.byPly[k],key:_replay.keys[k]};
+        else if(_initEntry){const own=_recoveryReplayCounts(_initEntry.state,entry.moveRecords);if(own&&k<own.byPly.length&&k<own.unverifiedFrom)r={counts:own.byPly[k],key:own.keys[k]};}
         if(r&&r.key===_positionKey(entry.state)){entry.state.posCount=new Map(r.counts);entry.state.repetitionUnknown=false;}
         else{entry.state.posCount=new Map();entry.state.repetitionUnknown=true;}
         entry.state.posKey=_positionKey(entry.state);
       };
       for(const _e of stateHistory)_replayApply(_e);
-      if(_replay&&_replay.keys[_replay.keys.length-1]===_positionKey(gameState)){
+      if(_replay&&moveRecords.length<_replay.unverifiedFrom&&_replay.keys[_replay.keys.length-1]===_positionKey(gameState)){
         gameState.posCount=new Map(_replay.byPly[_replay.byPly.length-1]);
         gameState.repetitionUnknown=false;
       }else{
@@ -649,7 +687,8 @@ function _recoveryApplySnapshot(snap){
 
       if(snap.timeControl&&typeof snap.timeControl==='object')dlgTimeControl=_recoveryJsonClone(snap.timeControl);
       const savedClocks=snap.gameClocks;
-      if(savedClocks&&savedClocks.white&&savedClocks.black&&
+      if(snap.setupStartPending===true)gameClocks=null;
+      else if(savedClocks&&savedClocks.white&&savedClocks.black&&
          Number.isFinite(savedClocks.white.remainingSec)&&Number.isFinite(savedClocks.black.remainingSec)){
         const now=_monoNow();
         gameClocks=_recoveryJsonClone(savedClocks);
@@ -744,6 +783,14 @@ function _recoveryApplySnapshot(snap){
       // v1.2.4 round-120: the restored game is an UNFINISHED setup session, not
       //   a live game — say so instead of leaving the user to discover it.
       try{showToast(T('recovery_restored_setup'),4000);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      return true;
+    }
+    if(snap.setupStartPending===true){
+      // v1.2.4 round-124 (B8-09): the snapshot was taken while the explicit start
+      //   choice was still open. Restore that state: ask again, build no clock and
+      //   dispatch nothing until the player confirms.
+      if(typeof setSetupStartPending==='function')setSetupStartPending(true);
+      try{if(typeof _askSetupGameStart==='function')_askSetupGameStart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       return true;
     }
     try{if(typeof requestEngineEval==='function')requestEngineEval();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -2291,6 +2338,10 @@ function _applyGameOver(cachedSt){
      &&gameState.currentTurn!==playerColor){
     return;   // engine to move: no claim prompt, the game continues
   }
+  // v1.2.4 round-124 (B8-01): the game has NOT started yet (the explicit time-control
+  //   choice is still open) — there is no clock to freeze, so no claim may be offered.
+  if((st==='claim_50move'||st==='claim_repetition')
+     &&typeof isSetupStartPending==='function'&&isSetupStartPending())return;
   if(st==='claim_50move'||st==='claim_repetition'){
     if(!showDrawClaimPrompt){
       // v1.2.4 round-122 (R122-06): 先结实行棋方棋钟；已归零就走正常超时路径，不显示申领
@@ -3236,6 +3287,9 @@ function _settleClockBeforeClaimPrompt(){
 
 function _offerPreMoveDrawClaim(from,to,promotion){
   if(gameOver||setupMode||reviewMode)return false;
+  // v1.2.4 round-124 (B8-01): see _applyGameOver — nothing is claimable before the
+  //   explicit start choice.
+  if(typeof isSetupStartPending==='function'&&isSetupStartPending())return false;
   if(typeof playerColor==='undefined'||!gameState||gameState.currentTurn!==playerColor)return false;
   const piece=gameState.board[from.row]&&gameState.board[from.row][from.col];
   if(!piece)return false;
@@ -5694,8 +5748,11 @@ _preReviewSnapshot={
   gameState:cloneS(gameState),
   moveRecords:moveRecords.map(function(r){if(r===null){return null;}const c={...r};if(r.variations){c.variations=r.variations.map(function(v){return {...v};});}return c;}),
   lastMove:lastMove?{from:{row:lastMove.from.row,col:lastMove.from.col},to:{row:lastMove.to.row,col:lastMove.to.col}}:null,
-  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver};}),
-  _redoStack:_redoStack.map(function(s){return{state:cloneS(s.state),moveRecords:[].concat(s.moveRecords),lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null};}),
+  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver,clocks:s.clocks?_recoveryJsonClone(s.clocks):null};}),
+  // v1.2.4 round-124 (B9-05): history AND redo entries must carry their clocks —
+  //   without them _restoreClocks() gets an empty snapshot after a review round trip
+  //   and the player resumes from another position's balance / delay state.
+  _redoStack:_redoStack.map(function(s){return{state:cloneS(s.state),moveRecords:[].concat(s.moveRecords),lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,clocks:s.clocks?_recoveryJsonClone(s.clocks):null};}),
   gameOver:gameOver,
   selectedSquare:selectedSquare?{row:selectedSquare.row,col:selectedSquare.col}:null,
   legalMvs:[].concat(legalMvs),

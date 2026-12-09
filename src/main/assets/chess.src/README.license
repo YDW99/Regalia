@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `4eda7d806e8e0ee79ed712ebc1956097404384fea8c21262a9d59bbf2b4de206`
-> / 1812758 B / 29608 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee`
+> / 1830859 B / 29880 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -4995,3 +4995,15 @@ v1.2.4 round-116 (2026-12-07): performance closure in ai-bridge.js / ui.js (GPL 
     1739845 B / 28518 LF is retained above as history.
   - License classification UNCHANGED. No engine binary, signing material,
     gradlew mode or version change.
+
+v1.2.4 round-124 (2026-12-09): batches 8/9/10 + engine/analysis packages — ui.js
+  (B8-02 synthetic base, B8-09 pending start, B9-04 skipped tokens, B9-05 review
+  clocks, B8-01 claim gate), ai-bridge.js (B8-08 eval gate, B9 single-record eval
+  persistence, F17/P11), game-logic.js (B9-10 dispatch clock, B10-01 stale queued
+  callback, onEngineGoFailed + 4 i18n keys), tablebase.js (B8-07/B9-02 real tag
+  scan, B9-01 posKey in skip branches, B10-02/03/05 request slot),
+  ui-interactions.js (B9-03 pause order, B8-14, B8-06/B10-06). chess.html rebuilt:
+  29851 LF / 1828774 B / SHA-256
+  81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2;
+  v11/v13 BUNDLE_SHA256 advanced in the SAME atomic batch. License classification
+  UNCHANGED. No engine binary, signing material, gradlew mode or version change.

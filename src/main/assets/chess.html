@@ -1505,6 +1505,8 @@ const _i18n={
 'chess960_note':{zh:'Chess960 模式下不使用 ECO 开局库（无固定开局理论）。王车易位规则：王走至 g1/c1，车走至 f1/d1，与标准象棋终点相同。',en:'Chess960 mode disables ECO opening book (no fixed opening theory). Castling: King ends on g1/c1, Rook ends on f1/d1 — same final squares as standard chess.'},
 // Time Control UI strings
 'time_control_label':{zh:'计时赛设置',en:'Time Control'},
+// v1.2.4 round-124 (B10-06): visible label for the setup-start time-control selector.
+'time_control_type':{zh:'计时方式',en:'Time control'},
 'time_control_off':{zh:'不计时（日常对局）',en:'Untimed (casual)'},
 'time_control_sudden':{zh:'突然死亡制',en:'Sudden Death'},
 'time_control_fischer':{zh:'菲舍尔加秒制',en:'Fischer Increment'},
@@ -2022,6 +2024,12 @@ const _i18n={
 //   so the request is treated as CANCELLED after the bounded timeout.
 'engine_go_ack_retry':{zh:'引擎未响应，正在重试…',en:'Engine did not respond; retrying…'},
 'engine_go_ack_cancelled':{zh:'引擎未响应，本次请求已取消',en:'Engine did not respond; the request was cancelled'},
+// v1.2.4 round-124 (B10-11): the `go` write failed, so no search was started.
+'engine_go_write_failed':{zh:'引擎写入失败，本次请求已取消',en:'Engine write failed; the request was cancelled'},
+// v1.2.4 round-124 (B4): the reported Threads/Hash is not (yet) confirmed by the engine.
+'engine_opt_unconfirmed':{zh:'已下发未确认',en:'sent, not confirmed'},
+'engine_opt_failed':{zh:'写入失败，显示上次确认值',en:'write failed — last confirmed value'},
+'engine_opt_unknown':{zh:'未知',en:'unknown'},
 'stats_pgn_handoff_title':{zh:'🗃️ 导入内容未送达',en:'🗃️ Import not delivered'},
 'stats_pgn_handoff_msg':{zh:'统计页的 PGN 尚未送达主界面，是否重试？',en:'The PGN from the stats page did not reach the game. Retry?'},
 'bridge_unavailable_title':{zh:'⚠️ 引擎接口不可用',en:'⚠️ Engine bridge unavailable'},
@@ -4933,8 +4941,23 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
   //   exactly the positions where it had thought longest.
   //   Precedence matches ai-bridge.js:2983-2984 and ui-gameflow.js:528-529:
   //   live (displayRemainingSec) first, committed (remainingSec) as fallback.
-  const _wRem=(gameClocks.white.displayRemainingSec!=null)?gameClocks.white.displayRemainingSec:gameClocks.white.remainingSec;
-  const _bRem=(gameClocks.black.displayRemainingSec!=null)?gameClocks.black.displayRemainingSec:gameClocks.black.remainingSec;
+  // v1.2.4 round-124 (B9-10): displayRemainingSec is the LAST 200 ms tick's reading, so
+  //   a dispatch 150 ms after a tick handed the engine time it does not have. Read the
+  //   clock ONCE here with the same formula _snapshotClocks() uses (elapsed minus the
+  //   delay allowance still left this turn); the side NOT to move keeps its committed
+  //   balance.
+  const _dispatchNow=(typeof _monoNow==='function')?_monoNow():null;
+  const _clockFrozen=(typeof window!=='undefined'&&window._clockPauseStart!=null)||!!gameOver;
+  const _liveRem=function(c){
+    if(!c||_dispatchNow==null||_clockFrozen||typeof c.lastMoveTimestamp!=='number'||typeof c.remainingSec!=='number'){
+      return (c&&c.displayRemainingSec!=null)?c.displayRemainingSec:(c?c.remainingSec:0);
+    }
+    const _el=Math.max(0,(_dispatchNow-c.lastMoveTimestamp)/1000);
+    const _allow=(typeof _clockDelayAllowance==='function')?_clockDelayAllowance():0;
+    return Math.max(0,c.remainingSec-Math.max(0,_el-_allow));
+  };
+  const _wRem=(gameState.currentTurn==='white')?_liveRem(gameClocks.white):gameClocks.white.remainingSec;
+  const _bRem=(gameState.currentTurn==='black')?_liveRem(gameClocks.black):gameClocks.black.remainingSec;
   const wMs=Math.round(_wRem*1000);
   const bMs=Math.round(_bRem*1000);
   const wincMs=(gameClocks.type==='fischer')?Math.round((gameClocks.incrementSec||0)*1000):0;
@@ -5186,6 +5209,18 @@ function onEngineGoStarted(requestId){
     _goAckRetryCount=0;
   }
 }
+// v1.2.4 round-124 (B10-11): the `go` write failed — recover ONLY the request that
+//   is still current (a superseded request is already owned by its successor) instead
+//   of leaving the page waiting for the 360 s safety timer.
+function onEngineGoFailed(requestId){
+  if(requestId!==_aiMoveRequestId)return;
+  _clearGoAckWatchdog();
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('go-write-failed');
+  if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+  isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
+  showToast(T('engine_go_write_failed'));
+  render();
+}
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
 // v1.2.4 round-124 (B5-03): a pending setup start must not dispatch an engine
@@ -5240,8 +5275,13 @@ _aiSafetyTimerId=_aiSafetyTimer;
 //   Java-side drain would pass the identity guard and execute on the NEW
 //   position.
 _aiMoveRequestId++;
+// v1.2.4 round-124 (B10-01): this queued callback belongs to THIS request only — a
+//   newer doAIMove() (new game, engine restart) bumps the id, and the stale callback
+//   must not dispatch a search into the new game.
+const _queuedRequestId=_aiMoveRequestId;
 setTimeout(()=>{
 // P0 FIX: Validate state freshness — game may have changed during 0ms delay
+if(_queuedRequestId!==_aiMoveRequestId)return;
 if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAIThinking)return;
 // Level 7: probe tablebase for endgame positions (7 pieces or fewer) before Stockfish
 // v1.2.1 round-11 (review fix): restore the typeof guard around pieceCountLE7.
@@ -7848,37 +7888,65 @@ let _reviewEvalCache=new function(){
     }
   }
 
+  // v1.2.4 round-124 (B9): the game token and the eval payload live in ONE record
+  //   with a schema version, a monotonic generation and a content checksum, so the
+  //   two can never represent different versions. Every backend (primary file and
+  //   both fallbacks) stores the SAME record; a read validates each candidate and
+  //   keeps the highest valid generation — a failed atomic replace with a successful
+  //   fallback therefore still yields the new evaluation. The separate token key is
+  //   only a derived cache from here on.
+  const _RECORD_SCHEMA=1;
+  let _recordGeneration=0;
+  let _loadedRecordToken=null;
+  function _recordChecksum(entriesJson,token){
+    let h=2166136261>>>0;
+    const s=entriesJson+'|'+String(token==null?'':token);
+    for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}
+    return h>>>0;
+  }
+  function _buildRecord(){
+    const entries=Array.from(m.entries());
+    const entriesJson=JSON.stringify(entries);
+    // v1.2.4 round-124 (F17/P11): the token is read through the hoisted accessor
+    //   only at WRITE time — the constructor's synchronous load must not touch a
+    //   binding that is declared later in the module.
+    const token=(typeof _reviewGameToken==='function')?_reviewGameToken():'';
+    return JSON.stringify({recordSchema:_RECORD_SCHEMA,generation:++_recordGeneration,
+      checksum:_recordChecksum(entriesJson,token),token:token,entries:entries});
+  }
+  function _parseRecord(raw){
+    if(typeof raw!=='string'||raw==='')return null;
+    let rec=null;
+    try{rec=JSON.parse(raw);}catch(e){return null;}
+    if(Array.isArray(rec))return {legacy:true,generation:0,token:null,entries:rec};
+    if(!rec||typeof rec!=='object'||rec.recordSchema!==_RECORD_SCHEMA)return null;
+    if(!Array.isArray(rec.entries)||!Number.isFinite(rec.generation)||rec.generation<0)return null;
+    if(_recordChecksum(JSON.stringify(rec.entries),rec.token)!==rec.checksum)return null;
+    return {legacy:false,generation:rec.generation,token:typeof rec.token==='string'?rec.token:null,entries:rec.entries};
+  }
   function _readPersisted(){
-    // Try the dedicated eval cache file FIRST (Rev20 — durable, fast).
+    const candidates=[];
+    const _push=function(raw){const r=_parseRecord(raw);if(r)candidates.push(r);};
+    // Primary: the dedicated eval cache file (Rev20 — durable, fast).
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.loadEvalCacheSync){
-        const json=AndroidBridge.loadEvalCacheSync();
-        if(json){
-          const arr=JSON.parse(json);
-          if(Array.isArray(arr))return arr;
-        }
+        _push(AndroidBridge.loadEvalCacheSync());
       }
     }catch(e){_warnEvalCache('load (file path)',e);}
-    // Fall back to localStorage (fast in-memory, may be wiped by HyperOS)
-    try{
-      const saved=localStorage.getItem(STORAGE_KEY);
-      if(saved){const arr=JSON.parse(saved);if(Array.isArray(arr))return arr;}
-    }catch(e){_warnEvalCache('load (localStorage path)',e);}
-    // Fall back to legacy SharedPreferences-backed persistentGet (Rev17 path)
+    // localStorage (fast in-memory, may be wiped by HyperOS)
+    try{_push(localStorage.getItem(STORAGE_KEY));}catch(e){_warnEvalCache('load (localStorage path)',e);}
+    // Legacy SharedPreferences-backed persistentGet (Rev17 path)
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
-        const persisted=AndroidBridge.persistentGet(STORAGE_KEY);
-        if(persisted){
-          const arr=JSON.parse(persisted);
-          if(Array.isArray(arr)){
-            // Rehydrate localStorage so subsequent reads hit the fast path
-            try{localStorage.setItem(STORAGE_KEY,persisted);}catch(e){_warnEvalCache('rehydrate localStorage',e);}
-            return arr;
-          }
-        }
+        _push(AndroidBridge.persistentGet(STORAGE_KEY));
       }
     }catch(e){_warnEvalCache('load (legacy path)',e);}
-    return null;
+    if(!candidates.length)return null;
+    candidates.sort(function(a,b){return b.generation-a.generation;});
+    const best=candidates[0];
+    if(best.generation>_recordGeneration)_recordGeneration=best.generation;
+    _loadedRecordToken=best.token;
+    return best.entries;
   }
   // Load from persisted storage on construction (instant — synchronous JNI call)
   try{
@@ -7927,25 +7995,33 @@ let _reviewEvalCache=new function(){
     },DEBOUNCE_MS);
   }
   function _writeToDiskNow(){
-    const arr=Array.from(m.entries());
-    const json=JSON.stringify(arr);
-    // Primary: dedicated eval cache file (atomic write, fsync, never cleared by HyperOS)
+    // v1.2.4 round-124 (B9): ONE record (schema + generation + checksum + token +
+    //   entries) goes to the primary AND to both fallbacks, so a failed atomic
+    //   replace still leaves a readable newer generation behind.
+    const json=_buildRecord();
     let fileOk=false,legacyOk=false;
+    // Primary: dedicated eval cache file (atomic write, fsync, never cleared by HyperOS)
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveEvalCacheSync){
         fileOk=AndroidBridge.saveEvalCacheSync(json)===true;
       }
     }catch(e){_warnEvalCache('save (file path)',e);}
-    // Always write to localStorage as a fast in-memory read cache (best-effort)
+    // localStorage as a fast in-memory read cache (best-effort)
     try{localStorage.setItem(STORAGE_KEY,json);}catch(e){_warnEvalCache('save (localStorage path)',e);}
-    // Also write to SharedPreferences persistentGet backing store (legacy compat)
-    if(!fileOk){
-      try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync)legacyOk=AndroidBridge.persistentSetSync(STORAGE_KEY,json)===true;}catch(e){_warnEvalCache('save (legacy path)',e);}
-    }
+    // Legacy SharedPreferences backing store — now ALWAYS written, so the fallback
+    //   carries the same version as the primary.
+    try{
+      if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
+        legacyOk=AndroidBridge.persistentSetSync(STORAGE_KEY,json)===true;
+      }
+    }catch(e){_warnEvalCache('save (legacy path)',e);}
     return fileOk||legacyOk;
   }
   // Public flush method — called from Java onPause/onStop/onUserLeaveHint
   // and from JS pagehide/visibilitychange/beforeunload handlers.
+  // v1.2.4 round-124 (B9): the token that travelled INSIDE the loaded record (null for
+  //   a pre-B9 array or when nothing was loaded). The separate token key is derived.
+  this.recordToken=function(){return _loadedRecordToken;};
   this._flushSync=function(){
     if(_saveTimer){clearTimeout(_saveTimer);_saveTimer=null;}
     if(_dirty&&_writeToDiskNow())_dirty=false;
@@ -8063,6 +8139,9 @@ window._flushReviewEvalCache=function(){
 (function(){
   function _flushOnExit(){
     try{window._flushReviewEvalCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    // v1.2.4 round-124 (exit save): the game snapshot goes with the eval cache, so a
+    //   background kill also leaves something to recover.
+    try{if(typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     // Also flush SharedPreferences pending writes (covers persistentSet async writes)
     try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentFlush)AndroidBridge.persistentFlush();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   }
@@ -8396,7 +8475,10 @@ function _reviewEvalCacheBindGame(){
   try{
     if(_reviewEvalCache===undefined||!_reviewEvalCache)return;
     const _tok=_reviewGameToken();
-    const _prev=_reviewEvalCacheReadToken();
+    // v1.2.4 round-124 (B9): the record's own token is authoritative; the separate
+    //   key is only a derived cache and is used when no record token exists.
+    const _recTok=(typeof _reviewEvalCache.recordToken==='function')?_reviewEvalCache.recordToken():null;
+    const _prev=(_recTok!==null&&_recTok!==undefined)?_recTok:_reviewEvalCacheReadToken();
     if(_prev===null){
       // T-03：升级后尚无 token key —— **采用**现有缓存并写入 token。在此处清空
       //   会静默丢掉用户已经付出引擎时间的评估。
@@ -12038,8 +12120,11 @@ function renderEngineConfig(){
     h+='<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:10px;font-size:.8rem;line-height:1.6">';
     h+='<div><span style="color:var(--muted)">'+T('engine_name')+': </span><span style="font-weight:700">'+_esc(info.name||'Stockfish 19')+'</span><span style="color:var(--accent);font-size:.65rem;margin-left:6px">['+T('built_in')+']</span></div>';
     h+='<div><span style="color:var(--muted)">'+T('engine_author')+': </span><span>'+_esc(info.author||'--')+'</span></div>';
-    if(info.threads!=null)h+='<div><span style="color:var(--muted)">'+T('engine_threads')+': </span><span>'+info.threads+'</span></div>';
-    if(info.hash!=null)h+='<div><span style="color:var(--muted)">'+T('engine_hash')+': </span><span>'+info.hash+' MB</span></div>';
+    // v1.2.4 round-124 (B4): a value that was only DISPATCHED (no readyok yet) or
+    //   whose write failed must not read as "in effect" — the marker says which.
+    const _optState=function(st){return (st&&st!=='confirmed')?' <span style="color:#f59e0b;font-size:.7rem">('+T(st==='unconfirmed'?'engine_opt_unconfirmed':st==='failed'?'engine_opt_failed':'engine_opt_unknown')+')</span>':'';};
+    if(info.threads!=null)h+='<div><span style="color:var(--muted)">'+T('engine_threads')+': </span><span>'+info.threads+'</span>'+_optState(info.threadsState)+'</div>';
+    if(info.hash!=null)h+='<div><span style="color:var(--muted)">'+T('engine_hash')+': </span><span>'+info.hash+' MB</span>'+_optState(info.hashState)+'</div>';
     h+='</div></div>';
     // v1.0.8 PHASE 39: compact button row — no .btn class (min-height:40px wastes space)
     // v1.0.8 PHASE 50: added .btn-row class — opts out of the portrait grid transform
@@ -13557,6 +13642,10 @@ function onEngineError(msg){
 //   user-nav eval requests are blocked (serve from cache or show "analyzing")
 //   to avoid canceling the batch's in-flight engine call.
 function requestEngineEval(){
+  // v1.2.4 round-124 (B8-08): a pending setup start must not dispatch an evaluation
+  //   from ANY entry — onEngineReady()'s delayed callback reaches here too, and the
+  //   game only begins after the explicit time-control choice.
+  if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
   // v1.2.3 round-58b: engine-restart window (JS _engineReady false between
   //   onEngineRestarting/onEngineError and onEngineReady). reviewGoTo no
   //   longer pre-sets the analyzing state, so without this the bar would show
@@ -14436,6 +14525,27 @@ if(gameState.currentTurn!==playerColor)doAIMove();
 //   classes; round67-audit.md §T8). Isomorphic twin of stats.html's
 //   _pgnFirstGameSplit — the two files share no bundle, so the algorithm is
 //   necessarily duplicated and kept in shape-sync by V3-45.
+// v1.2.4 round-124 (B8-07 / B9-02): index just past the last REAL PGN tag pair at the
+//   start of a line (`[Name "Value"]`, repeats allowed), or -1 when the line does not
+//   start with one. A ']' inside a tag value or in a trailing comment is never mistaken
+//   for the end of the tag section.
+function _pgmLeadingTagsEnd(line){
+  let i=0,end=-1;
+  const n=line.length;
+  while(i<n){
+    while(i<n&&(line.charAt(i)===' '||line.charAt(i)==='\t'))i++;
+    if(line.charAt(i)!=='[')break;
+    const m=/^\[[A-Za-z0-9_]+\s+"((?:[^"\\]|\\.)*)"\s*\]/.exec(line.slice(i));
+    if(!m)break;
+    i+=m[0].length;end=i;
+  }
+  return end;
+}
+// v1.2.4 round-124 (B8-07 / B9-02): drop the `{...}` and `;`-to-end-of-line comments
+//   that follow the tag pairs — only real movetext ends the tag section.
+function _pgmStripTrailingComments(rest){
+  return rest.replace(/\{[^}]*\}/g,' ').replace(/;.*$/,' ');
+}
 function _pgnFirstGameSplit(text){
   const _ls=text.split('\n');
   const _pos=new Array(_ls.length+1);
@@ -14499,8 +14609,13 @@ function _pgnFirstGameSplit(text){
       //   (`[Event "A"] 1. Nf3 Nf6 2. Ng1 Ng8 *`). The tag section ends there,
       //   so the next game's tag line after a blank line still starts a new
       //   game instead of both games being replayed as one.
-      const _tagClose=_ln.lastIndexOf(']');
-      if(_inTags&&_tagClose>=0&&/\S/.test(_ln.slice(_tagClose+1)))_inTags=false;
+      // v1.2.4 round-124 (B8-07 / B9-02): read the REAL tag pairs from the start of
+      //   the line and skip the comments that follow them. lastIndexOf(']') landed
+      //   inside a trailing `; [%eval 0.00]` comment (movetext on the same line went
+      //   unseen, so the next game was merged into this one) and took a trailing
+      //   `; note` for movetext (the tag section ended before any move existed).
+      const _tagEnd=_pgmLeadingTagsEnd(_ln);
+      if(_inTags&&_tagEnd>=0&&/\S/.test(_pgmStripTrailingComments(_ln.slice(_tagEnd))))_inTags=false;
     }else if(!_isBlank){
       // Movetext (any other non-blank content) ends the tag section.
       _inTags=false;
@@ -16003,6 +16118,11 @@ function importPGN(pgnText,preText){
       if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
       replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
       replayState.hash^=zobrist.side;
+      // v1.2.4 round-124 (B9-01): the normalized position key must follow the flipped
+      //   side to move too — B7/N03 reads repetition from posKey, so a skip branch that
+      //   leaves the mover's key behind lets the next gameStatus() read another side's
+      //   repetition count. A skipped token adds NO occurrence.
+      replayState.posKey=_positionKey(replayState);
       moveIdx++;
       continue;
     }
@@ -16033,6 +16153,11 @@ function importPGN(pgnText,preText){
       if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
       replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
       replayState.hash^=zobrist.side;
+      // v1.2.4 round-124 (B9-01): the normalized position key must follow the flipped
+      //   side to move too — B7/N03 reads repetition from posKey, so a skip branch that
+      //   leaves the mover's key behind lets the next gameStatus() read another side's
+      //   repetition count. A skipped token adds NO occurrence.
+      replayState.posKey=_positionKey(replayState);
       moveIdx++;
       continue;
     }
@@ -16056,6 +16181,11 @@ function importPGN(pgnText,preText){
       if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
       replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
       replayState.hash^=zobrist.side;
+      // v1.2.4 round-124 (B9-01): the normalized position key must follow the flipped
+      //   side to move too — B7/N03 reads repetition from posKey, so a skip branch that
+      //   leaves the mover's key behind lets the next gameStatus() read another side's
+      //   repetition count. A skipped token adds NO occurrence.
+      replayState.posKey=_positionKey(replayState);
       moveIdx++;
       continue;
     }
@@ -16737,6 +16867,11 @@ let _pgnImportGeneration=0;
 function _pgnWorkerSource(){
   return [
     "'use strict';",
+    // v1.2.4 round-124 (B8-07 / B9-02): the splitter's tag helpers must travel with
+    //   it — the worker only gets these toString() sources, and a missing helper
+    //   made every worker parse fail with "is not defined" (caught by o04 in CI).
+    _pgmLeadingTagsEnd.toString(),
+    _pgmStripTrailingComments.toString(),
     _pgnFirstGameSplit.toString(),
     _parsePGNText.toString(),
     "self.onmessage=function(e){",
@@ -16998,13 +17133,53 @@ let _pgnFileRequestActive=null;
 //   a cancelled pick can hand it back and an earlier read that is still running
 //   is not silently discarded.
 let _pgnFileRequestPrev=null;
+// v1.2.4 round-124 (B10-05): _pgnFileRequestPrev as it was BEFORE the current pick was
+//   requested — a refused / failed pick must restore BOTH fields, or a later cancel
+//   hands the still-running earlier read back to itself.
+let _pgnFileRequestPrevBeforePick=null;
+// v1.2.4 round-124 (B10-03): a read that arrived while a NEWER pick is still
+//   unconfirmed. It is replayed when that pick is cancelled / fails to start, and
+//   dropped once the newer pick confirms a valid file.
+let _pgnFileReadStashed=null;
+function _replayStashedPgnRead(){
+  const _st=_pgnFileReadStashed;
+  if(!_st)return;
+  _pgnFileReadStashed=null;
+  if(_st.requestId===_pgnFileRequestActive)onPGNFileRead(_st.content,_st.requestId);
+}
+function _restorePgnRequestsAfterFailedPick(){
+  _pgnFileRequestActive=_pgnFileRequestPrev;
+  _pgnFileRequestPrev=_pgnFileRequestPrevBeforePick;
+  _pgnFileRequestPrevBeforePick=null;
+  _replayStashedPgnRead();
+}
+// v1.2.4 round-124 (B10-03): the newest pick did NOT confirm a valid file, so the
+//   previous request stays active — its read may still arrive and must not be lost.
+function _pgnFileReadUnconfirmed(){
+  _pgnFileRequestActive=_pgnFileRequestPrev;
+  _pgnFileRequestPrev=null;
+  _pgnFileRequestPrevBeforePick=null;
+  _replayStashedPgnRead();
+}
 function onPGNImportCancelled(requestId){
   if(requestId==null||requestId!==_pgnFileRequestActive)return;
   _pgnFileRequestActive=_pgnFileRequestPrev;
   _pgnFileRequestPrev=null;
+  _pgnFileRequestPrevBeforePick=null;
+  _replayStashedPgnRead();
+}
+// v1.2.4 round-124 (B10-02): the native side reports an ASYNC start failure WITH the
+//   request id. Only the still-active pick gives the previous request back — a newer
+//   pick or a new game must not be overwritten.
+function onPGNFilePickerStartFailed(requestId){
+  if(requestId==null||requestId!==_pgnFileRequestActive)return;
+  _restorePgnRequestsAfterFailedPick();
 }
 function setPgnFileRequestActive(v){_pgnFileRequestActive=v;}
-function invalidatePGNFileRequest(){_pgnFileRequestActive=null;}
+function invalidatePGNFileRequest(){
+  _pgnFileRequestActive=null;_pgnFileRequestPrev=null;
+  _pgnFileRequestPrevBeforePick=null;_pgnFileReadStashed=null;
+}
 
 // Import PGN from file (SAF)
 function importPGNFile(){
@@ -17013,7 +17188,9 @@ function importPGNFile(){
   //   and no read will ever arrive for the new id, so the old id must stay
   //   active or its read would be discarded as "superseded".
   const _prev=_pgnFileRequestActive;
+  const _prevPrev=_pgnFileRequestPrev;
   _pgnFileRequestPrev=_prev;
+  _pgnFileRequestPrevBeforePick=_prevPrev;
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
@@ -17025,12 +17202,18 @@ function importPGNFile(){
       // v1.2.4 round-123 (R123-21): only an EXPLICIT false (refused / failed to
       //   start) gives the request id back — an undefined return (older native
       //   side) keeps the new id.
-      if(_started===false)_pgnFileRequestActive=_prev;
+      // v1.2.4 round-124 (B10-05): a refused pick must restore BOTH fields. With A
+      //   reading and B open, requesting C overwrote prev with B; restoring only the
+      //   active id made a later "cancel B" hand B back to itself and A's read was
+      //   discarded. An ASYNC start failure arrives on
+      //   onPGNFilePickerStartFailed(requestId) and restores the same way.
+      if(_started===false)_restorePgnRequestsAfterFailedPick();
     }else{
+      _restorePgnRequestsAfterFailedPick();
       showToast(T('engine_unavailable_bridge'),3000);
     }
   }catch(e){
-    _pgnFileRequestActive=_prev;
+    _restorePgnRequestsAfterFailedPick();
     showToast(T('engine_unavailable_bridge'),3000);
   }
 }
@@ -17043,17 +17226,28 @@ function onPGNFileRead(content,requestId){
   //   NOTHING about the current game. A callback without an id (pre-round-120
   //   native side) keeps the old behaviour.
   if(requestId!=null&&requestId!==_pgnFileRequestActive){
+    // v1.2.4 round-124 (B10-03): the newer pick (B) is still UNCONFIRMED, so this older
+    //   read (A) must not be lost. Stash it: it is replayed when B is cancelled or fails
+    //   to start, and dropped once B confirms a valid file.
+    if(requestId===_pgnFileRequestPrev&&_pgnFileRequestActive!=null){
+      _pgnFileReadStashed={content:content,requestId:requestId};
+      return;
+    }
     // v1.2.4 round-122 (R122-12): 被取代的回调只记诊断信息。原来的提示会顶掉当前操作的提示
     //   （showToast 是单槽），例如刚发出的「导入成功（该 PGN 含多局，仅导入第 1 局）」。
     console.warn('[Tablebase] discarding a superseded PGN file read:',requestId);
     return;
   }
-  _pgnFileRequestActive=null;
-  _pgnFileRequestPrev=null;
-  if(!content||typeof content!=='string'){showToast(T('pgn_invalid'),3000);return;}
+  if(!content||typeof content!=='string'){_pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;}
   // Sanitize: remove control characters that might remain after Java-side cleanup
   const sanitized=content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
-  if(!sanitized.trim()){showToast(T('pgn_invalid'),3000);return;}
+  if(!sanitized.trim()){_pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;}
+  // v1.2.4 round-124 (B10-03): this pick confirmed a valid file — the request is
+  //   consumed and an older stashed read is stale now.
+  _pgnFileRequestActive=null;
+  _pgnFileRequestPrev=null;
+  _pgnFileRequestPrevBeforePick=null;
+  _pgnFileReadStashed=null;
   // v1.2.4 round-122 (R122-04): 新文件真正到达才取消仍在解析的旧导入
   // v1.2.4 round-123 (R123-18): 校验通过之后才取消——一个空/无效的文件不得摧毁
   //   正在解析的大棋谱（取消放在校验之前会让两份棋谱都不加载）。
@@ -17086,14 +17280,16 @@ function onPGNFileRead(content,requestId){
 //   read WITH the request id, so a read that a newer action superseded cannot
 //   overwrite the current import's feedback (showToast is a single slot).
 function onPGNFileReadFailed(requestId){
-  if(requestId!=null&&requestId!==_pgnFileRequestActive){
+  // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
+  //   latest confirmed choice while a newer pick is unconfirmed — do not swallow it.
+  if(requestId!=null&&requestId!==_pgnFileRequestActive&&requestId!==_pgnFileRequestPrev){
     console.warn('[Tablebase] ignoring a superseded PGN file read failure:',requestId);
     return;
   }
   showToast(T('pgn_read_failed'),3000);
 }
 function onPGNFileReadTruncated(requestId){
-  if(requestId!=null&&requestId!==_pgnFileRequestActive){
+  if(requestId!=null&&requestId!==_pgnFileRequestActive&&requestId!==_pgnFileRequestPrev){
     console.warn('[Tablebase] ignoring a superseded PGN file truncation notice:',requestId);
     return;
   }
@@ -18654,6 +18850,8 @@ function _askSetupGameStart(){
   const types=[['off','time_control_off'],['sudden','time_control_sudden'],['fischer','time_control_fischer'],['bronstein','time_control_bronstein'],['usdelay','time_control_usdelay']];
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'+T('setup_start_title')+'</h2>'
     +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'+T('setup_start_msg')+'</div>'
+    // v1.2.4 round-124 (B10-06): the selector gets a visible label associated by id.
+    +'<label for="setupStartType" style="display:block;font-size:.78rem;color:var(--muted);margin-bottom:4px">'+T('time_control_type')+'</label>'
     +'<select id="setupStartType" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;margin-bottom:10px" onchange="window._setupStartCfg.type=this.value;_refreshSetupStartFields()">';
   for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]==='off'?' selected':'')+'>'+T(pair[1])+'</option>';}
   html+='</select><div id="setupStartFields"></div>'
@@ -18670,10 +18868,14 @@ function _refreshSetupStartFields(){
   const box=(typeof document!=='undefined')?document.getElementById('setupStartFields'):null;
   const cfg=window._setupStartCfg;if(!box||!cfg)return;
   if(cfg.type==='off'){box.innerHTML='';return;}
-  const num=function(label,value,min,max,handler){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="'+handler+'"></div>';};
-  let h=num(T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<1)return;window._setupStartCfg.baseSec=Math.min(600,v)*60;');
-  if(cfg.type==='fischer')h+=num(T('time_control_inc_sec'),cfg.incrementSec,0,60,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0)return;window._setupStartCfg.incrementSec=Math.min(60,v);');
-  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num(T('time_control_delay_sec'),cfg.delaySec,0,60,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0)return;window._setupStartCfg.delaySec=Math.min(60,v);');
+  // v1.2.4 round-124 (B8-06 / B10-06): every input has an id its visible label points
+  //   at (a screen reader can name the two numbers), and the control always SHOWS what
+  //   the config holds — an out-of-range entry is clamped back into the field and a
+  //   cleared field is refilled from the config instead of silently keeping a stale one.
+  const num=function(id,label,value,min,max,key,scale,refill){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<'+min+'){this.value='+refill+';return;}const k=Math.min('+max+',v);window._setupStartCfg.'+key+'='+(scale?('k*'+scale):'k')+';if(k!==v)this.value=k;"></div>';};
+  let h=num('setupStartBase',T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'baseSec',60,'Math.round(window._setupStartCfg.baseSec/60)');
+  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),cfg.incrementSec,0,60,'incrementSec',0,'window._setupStartCfg.incrementSec');
+  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),cfg.delaySec,0,60,'delaySec',0,'window._setupStartCfg.delaySec');
   box.innerHTML=h;
 }
 function _confirmSetupGameStart(){
@@ -19791,13 +19993,17 @@ function toggleSetup(){if(isAIThinking&&!setupMode){return;}_cachedStatus=null;_
 _clearAnimationState();
 // v1.0.8 PHASE 22 supplement: setup-toggle sound (木质放置音)
 try{if(typeof playSound==='function')playSound('setupToggle');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-// v1.0.2 FIX (audit): extract common reset out of both branches.
-gameOver=null;_gameOverStatusKey=null;
-if(setupMode){setupPiece='pawn';setupColor='white';selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;gameOverSoundPlayed=false;setupErrors=[];setupHistory=[];
+// v1.2.4 round-124 (B9-03): freeze the clock BEFORE the terminal state is cleared —
+//   _pauseGameClock()'s !gameOver guard must still see a finished game, otherwise the
+//   wait after a resignation / timeout is committed into the old clock. A LIVE game
+//   still settles the time spent so far.
 // v1.2.3 round-48 (BUG-1): pause the game clock while in setup mode — the
 //   tick early-returns on setupMode (ui-gameflow.js), so record the freeze;
 //   the matching exit branch below calls _resumeGameClock().
-if(typeof _pauseGameClock==='function')_pauseGameClock();
+if(setupMode&&typeof _pauseGameClock==='function')_pauseGameClock();
+// v1.0.2 FIX (audit): extract common reset out of both branches.
+gameOver=null;_gameOverStatusKey=null;
+if(setupMode){setupPiece='pawn';setupColor='white';selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;gameOverSoundPlayed=false;setupErrors=[];setupHistory=[];
 // v1.0.8: Initialize castle-marker set and en-passant marker on gameState.
 // v1.2.3 round-49 Stage-3 (BUG-13 follow-up): the seeding logic was extracted
 //   VERBATIM to _seedSetupMarkersFromState() (shared with the setup-modified
@@ -20217,6 +20423,12 @@ if(gameState.enPassantTarget){
 }
 // Setup commit starts a NEW repetition history: no count from the previous
 // game may survive, and the committed position itself is the first occurrence.
+// v1.2.4 round-124 (B8-14): the previous game's "history could not be rebuilt" marker
+//   must not survive either — cloneS() copies it into every later state, which would
+//   disable threefold claims and the fivefold draw for this NEW game (whose history
+//   is fully known: one occurrence). Ordinary move clones and the original game's
+//   restore keep the marker.
+gameState.repetitionUnknown=false;
 gameState.posCount=new Map([[gameState.posKey,1]]);
 // v1.2.4 round-124 (P14): _resetGameUIState() already nulled the old clocks.
 //   NONE are rebuilt here — the previous game's dlgTimeControl must never leak
@@ -20709,6 +20921,9 @@ function _showExitConfirmDialog(){
       //   already guaranteed the freshest eval data hit disk. Both paths
       //   are idempotent (the cache write is a whole-file replace).
       try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      // v1.2.4 round-124 (exit save): the dialog promises the game is saved — write
+      //   the recovery snapshot before the Activity is finished.
+      try{if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       try{
         if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){
           AndroidBridge.exitApp();
@@ -21241,6 +21456,10 @@ function _recoveryReplayCounts(initState,records){
   work.posCount.set(work.posKey,1);
   const byPly=[new Map(work.posCount)],keys=[work.posKey];
   const list=Array.isArray(records)?records:[];
+  // v1.2.4 round-124 (B9-04): number of records from which the replayed prefixes are
+  //   no longer verified (a skipped token was never a real position). Infinity = all
+  //   prefixes verified.
+  let unverifiedFrom=Infinity;
   for(let i=0;i<list.length;i++){
     const rec=list[i];
     if(rec===null||rec===undefined){
@@ -21249,7 +21468,13 @@ function _recoveryReplayCounts(initState,records){
       //   keeps the index, but the side to move is already black, so it must
       //   NOT be replayed as a skipped move. Any other null IS a skipped move.
       const _isLeadingPlaceholder=(i===0&&initState.currentTurn==='black');
-      if(!_isLeadingPlaceholder)work.currentTurn=OPP_COLOR[work.currentTurn];
+      if(!_isLeadingPlaceholder){
+        work.currentTurn=OPP_COLOR[work.currentTurn];
+        // v1.2.4 round-124 (B9-04): a skipped token was never a verified position —
+        //   every prefix from here on depends on it, so the caller marks them unknown
+        //   instead of accepting a matching final key.
+        if(unverifiedFrom===Infinity)unverifiedFrom=i+1;
+      }
       work.posKey=_positionKey(work);
       byPly.push(new Map(work.posCount));keys.push(work.posKey);
       continue;
@@ -21266,7 +21491,7 @@ function _recoveryReplayCounts(initState,records){
     if(!undo)return null;
     byPly.push(new Map(work.posCount));keys.push(work.posKey);
   }
-  return {byPly:byPly,keys:keys};
+  return {byPly:byPly,keys:keys,unverifiedFrom:unverifiedFrom};
 }
 /**
  * v1.2.4 round-120 (R120-06): count the kings actually standing on a board.
@@ -21337,6 +21562,9 @@ function _recoveryBuildSnapshot(){
     //   restore path loaded it into a normal game — where the position is not
     //   a legal one and the rule checks can declare a bogus result.
     setupMode:(typeof setupMode!=='undefined')?!!setupMode:false,
+    // v1.2.4 round-124 (B8-09): a game whose explicit start choice was still open
+    //   must be restored as "not started yet" — no clock, no eval / AI dispatch.
+    setupStartPending:(typeof isSetupStartPending==='function')?isSetupStartPending():false,
     importedStartMoveNum:(typeof _importedStartMoveNum!=='undefined')?_importedStartMoveNum:1,
     gameClocks:(typeof _snapshotClocks==='function')?_snapshotClocks():null,
     timeControl:_recoveryJsonClone(dlgTimeControl),
@@ -21354,6 +21582,24 @@ function _recoveryBuildSnapshot(){
     timestamp:Date.now()
   };
 }
+/**
+ * v1.2.4 round-124 (exit save): the exit dialog promises "当前对局与复盘进度已自动保存",
+ *   so the game snapshot is written at the same points the eval cache is flushed
+ *   (exit confirm, pagehide / visibilitychange / beforeunload, Java flushAllState).
+ *   Nothing is written for an untouched game (no prompt noise) or while a restore is
+ *   being applied (a half-applied state must never be captured).
+ */
+function _recoverySaveSnapshotNow(){
+  try{
+    const R=(typeof window!=='undefined')?window._recovery:null;
+    if(R&&R.applying)return;
+    if(!setupMode&&moveRecords.length===0&&!gameOver)return;
+    const json=JSON.stringify(_recoveryBuildSnapshot());
+    try{localStorage.setItem('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+}
+if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapshotNow;
 /**
  * Global error boundary — catches rendering errors and shows
  * user-friendly recovery UI instead of white screen.
@@ -21561,7 +21807,12 @@ function _recoveryApplySnapshot(snap){
       // v1.2.4 round-124 (B5-02): a black-to-move game's first history entry
       //   carries the display placeholder ([null]) — it is still the initial
       //   position, so the replay must start from it.
-      const _initEntry=(_first&&(_first.moveRecords.length===0
+      // v1.2.4 round-124 (B8-02): the R120-10 fallback entry is SYNTHETIC — it holds
+      //   the CURRENT position with an EMPTY move list, so replaying from it counted
+      //   that position twice and let the player claim a threefold repetition one
+      //   occurrence early. Only a real start (including the black-first placeholder)
+      //   may seed the replay; otherwise every prefix stays repetitionUnknown.
+      const _initEntry=(_first&&!_first.recoveryBase&&(_first.moveRecords.length===0
         ||(_first.moveRecords.length===1&&_first.moveRecords[0]===null
            &&_first.state.currentTurn==='black')))?_first:null;
       const _replay=_initEntry?_recoveryReplayCounts(_initEntry.state,moveRecords):null;
@@ -21569,14 +21820,16 @@ function _recoveryApplySnapshot(snap){
         if(!entry||!entry.state||!Array.isArray(entry.state.board))return;
         const k=Array.isArray(entry.moveRecords)?entry.moveRecords.length:0;
         let r=null;
-        if(_replay&&k<_replay.byPly.length)r={counts:_replay.byPly[k],key:_replay.keys[k]};
-        else if(_initEntry){const own=_recoveryReplayCounts(_initEntry.state,entry.moveRecords);if(own&&k<own.byPly.length)r={counts:own.byPly[k],key:own.keys[k]};}
+        // v1.2.4 round-124 (B9-04): a prefix at or past a skipped token is NOT verified
+        //   (see _recoveryReplayCounts) — a matching key alone is not enough.
+        if(_replay&&k<_replay.byPly.length&&k<_replay.unverifiedFrom)r={counts:_replay.byPly[k],key:_replay.keys[k]};
+        else if(_initEntry){const own=_recoveryReplayCounts(_initEntry.state,entry.moveRecords);if(own&&k<own.byPly.length&&k<own.unverifiedFrom)r={counts:own.byPly[k],key:own.keys[k]};}
         if(r&&r.key===_positionKey(entry.state)){entry.state.posCount=new Map(r.counts);entry.state.repetitionUnknown=false;}
         else{entry.state.posCount=new Map();entry.state.repetitionUnknown=true;}
         entry.state.posKey=_positionKey(entry.state);
       };
       for(const _e of stateHistory)_replayApply(_e);
-      if(_replay&&_replay.keys[_replay.keys.length-1]===_positionKey(gameState)){
+      if(_replay&&moveRecords.length<_replay.unverifiedFrom&&_replay.keys[_replay.keys.length-1]===_positionKey(gameState)){
         gameState.posCount=new Map(_replay.byPly[_replay.byPly.length-1]);
         gameState.repetitionUnknown=false;
       }else{
@@ -21603,7 +21856,8 @@ function _recoveryApplySnapshot(snap){
 
       if(snap.timeControl&&typeof snap.timeControl==='object')dlgTimeControl=_recoveryJsonClone(snap.timeControl);
       const savedClocks=snap.gameClocks;
-      if(savedClocks&&savedClocks.white&&savedClocks.black&&
+      if(snap.setupStartPending===true)gameClocks=null;
+      else if(savedClocks&&savedClocks.white&&savedClocks.black&&
          Number.isFinite(savedClocks.white.remainingSec)&&Number.isFinite(savedClocks.black.remainingSec)){
         const now=_monoNow();
         gameClocks=_recoveryJsonClone(savedClocks);
@@ -21698,6 +21952,14 @@ function _recoveryApplySnapshot(snap){
       // v1.2.4 round-120: the restored game is an UNFINISHED setup session, not
       //   a live game — say so instead of leaving the user to discover it.
       try{showToast(T('recovery_restored_setup'),4000);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      return true;
+    }
+    if(snap.setupStartPending===true){
+      // v1.2.4 round-124 (B8-09): the snapshot was taken while the explicit start
+      //   choice was still open. Restore that state: ask again, build no clock and
+      //   dispatch nothing until the player confirms.
+      if(typeof setSetupStartPending==='function')setSetupStartPending(true);
+      try{if(typeof _askSetupGameStart==='function')_askSetupGameStart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       return true;
     }
     try{if(typeof requestEngineEval==='function')requestEngineEval();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -23245,6 +23507,10 @@ function _applyGameOver(cachedSt){
      &&gameState.currentTurn!==playerColor){
     return;   // engine to move: no claim prompt, the game continues
   }
+  // v1.2.4 round-124 (B8-01): the game has NOT started yet (the explicit time-control
+  //   choice is still open) — there is no clock to freeze, so no claim may be offered.
+  if((st==='claim_50move'||st==='claim_repetition')
+     &&typeof isSetupStartPending==='function'&&isSetupStartPending())return;
   if(st==='claim_50move'||st==='claim_repetition'){
     if(!showDrawClaimPrompt){
       // v1.2.4 round-122 (R122-06): 先结实行棋方棋钟；已归零就走正常超时路径，不显示申领
@@ -24190,6 +24456,9 @@ function _settleClockBeforeClaimPrompt(){
 
 function _offerPreMoveDrawClaim(from,to,promotion){
   if(gameOver||setupMode||reviewMode)return false;
+  // v1.2.4 round-124 (B8-01): see _applyGameOver — nothing is claimable before the
+  //   explicit start choice.
+  if(typeof isSetupStartPending==='function'&&isSetupStartPending())return false;
   if(typeof playerColor==='undefined'||!gameState||gameState.currentTurn!==playerColor)return false;
   const piece=gameState.board[from.row]&&gameState.board[from.row][from.col];
   if(!piece)return false;
@@ -26648,8 +26917,11 @@ _preReviewSnapshot={
   gameState:cloneS(gameState),
   moveRecords:moveRecords.map(function(r){if(r===null){return null;}const c={...r};if(r.variations){c.variations=r.variations.map(function(v){return {...v};});}return c;}),
   lastMove:lastMove?{from:{row:lastMove.from.row,col:lastMove.from.col},to:{row:lastMove.to.row,col:lastMove.to.col}}:null,
-  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver};}),
-  _redoStack:_redoStack.map(function(s){return{state:cloneS(s.state),moveRecords:[].concat(s.moveRecords),lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null};}),
+  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver,clocks:s.clocks?_recoveryJsonClone(s.clocks):null};}),
+  // v1.2.4 round-124 (B9-05): history AND redo entries must carry their clocks —
+  //   without them _restoreClocks() gets an empty snapshot after a review round trip
+  //   and the player resumes from another position's balance / delay state.
+  _redoStack:_redoStack.map(function(s){return{state:cloneS(s.state),moveRecords:[].concat(s.moveRecords),lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,clocks:s.clocks?_recoveryJsonClone(s.clocks):null};}),
   gameOver:gameOver,
   selectedSquare:selectedSquare?{row:selectedSquare.row,col:selectedSquare.col}:null,
   legalMvs:[].concat(legalMvs),

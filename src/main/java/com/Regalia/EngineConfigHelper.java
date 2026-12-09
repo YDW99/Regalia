@@ -143,6 +143,15 @@ public class EngineConfigHelper {
     //   means "nothing applied yet" (a valid Threads/Hash value is >= 1).
     private volatile int _lastAppliedThreads = 0;
     private volatile int _lastAppliedHash = 0;
+    // v1.2.4 round-124 (B4): "last actually written" and "last confirmed" are kept
+    //   apart. _lastApplied* stays the CONFIRMED value (what the page may report as
+    //   in effect); _dispatched* is the value of the latest batch that was written
+    //   but whose readyok has not arrived yet.
+    private volatile int _dispatchedThreads = 0;
+    private volatile int _dispatchedHash = 0;
+    private volatile OptionBatchResult _lastBatch = null;
+    private volatile int _lastBatchThreadsIdx = -1;
+    private volatile int _lastBatchHashIdx = -1;
 
     /** 回调接口 — 由 StockfishNative 实现 */
     public interface Callbacks {
@@ -243,7 +252,10 @@ public class EngineConfigHelper {
 
         // ----- 引擎操作 -----
         boolean engineSupportsOption(String name);
-        void sendSetOptionAndWait(String name, String value);
+        // v1.2.4 round-124 (B4): the blocking handshake now REPORTS whether the
+        //   readyok confirmed the write (true = ACKNOWLEDGED). A caller must not
+        //   record a value the engine never took.
+        boolean sendSetOptionAndWait(String name, String value);
         /**
          * v1.2.4 round-112 (O-03): send a BATCH of options with ONE
          * isready/readyok round-trip.
@@ -344,6 +356,20 @@ public class EngineConfigHelper {
         public String failedValue() {
             final int i = failedIndex();
             return i < 0 ? null : values[i];
+        }
+
+        /**
+         * v1.2.4 round-124 (B4): the distinguishable per-option outcome — a written
+         * option is only DISPATCHED until the batch's readyok arrives.
+         */
+        public enum OptionState { NOT_SENT, WRITE_FAILED, SENT_UNCONFIRMED, ACKNOWLEDGED }
+
+        public OptionState stateOf(int index) {
+            if (index < 0 || index >= count) return OptionState.NOT_SENT;
+            final int s = status[index];
+            if (s == WRITE_FAILED) return OptionState.WRITE_FAILED;
+            if (s == NOT_SENT) return OptionState.NOT_SENT;
+            return confirmed ? OptionState.ACKNOWLEDGED : OptionState.SENT_UNCONFIRMED;
         }
 
         /** v1.2.4 round-124 (B3): whether the option at {@code index} reached the engine. */
@@ -488,8 +514,12 @@ public class EngineConfigHelper {
                                 //   that DID reach the engine when Hash failed,
                                 //   and the reverse case recorded a Hash that was
                                 //   never sent.
-                                if (restored != null && restored.isSent(0)) _lastAppliedThreads = restoreThreads;
-                                if (restored != null && restored.isSent(1)) _lastAppliedHash = restoreHash;
+                                // v1.2.4 round-124 (B4): dispatched, confirmed on readyok.
+                                _lastBatch = restored;
+                                _lastBatchThreadsIdx = (restored != null && restored.isSent(0)) ? 0 : -1;
+                                _lastBatchHashIdx = (restored != null && restored.isSent(1)) ? 1 : -1;
+                                if (_lastBatchThreadsIdx >= 0) _dispatchedThreads = restoreThreads;
+                                if (_lastBatchHashIdx >= 0) _dispatchedHash = restoreHash;
                             }
                         }
                     // v1.2.4 round-104 (T-19): catch Exception, not Throwable — the
@@ -647,8 +677,12 @@ public class EngineConfigHelper {
                         // v1.2.4 round-124 (B3): per-option recording — see the
                         //   restore task above for why the all-or-nothing test
                         //   both lost a sent value and recorded an unsent one.
-                        if (published != null && published.isSent(0)) _lastAppliedThreads = optimalThreads;
-                        if (published != null && published.isSent(1)) _lastAppliedHash = (int) optimalHashMB;
+                        // v1.2.4 round-124 (B4): dispatched, confirmed on readyok.
+                        _lastBatch = published;
+                        _lastBatchThreadsIdx = (published != null && published.isSent(0)) ? 0 : -1;
+                        _lastBatchHashIdx = (published != null && published.isSent(1)) ? 1 : -1;
+                        if (_lastBatchThreadsIdx >= 0) _dispatchedThreads = optimalThreads;
+                        if (_lastBatchHashIdx >= 0) _dispatchedHash = (int) optimalHashMB;
                     }
                     // v1.2.4 round-94 (P1-11): NEVER persist detected values
                     //   into the MANUAL preference fields. Auto-detected
@@ -774,7 +808,46 @@ public class EngineConfigHelper {
      * preference field, so the page shows what the engine really runs.
      */
     public int getLastAppliedThreads() {
+        resolveApplied();
         return _lastAppliedThreads;
+    }
+
+    /**
+     * v1.2.4 round-124 (B4): promote a dispatched value to confirmed once the batch's
+     * readyok arrived. A batch that was written but never confirmed leaves the last
+     * confirmed value in place and is reported as "unconfirmed".
+     */
+    private void resolveApplied() {
+        final OptionBatchResult r = _lastBatch;
+        if (r == null) return;
+        if (_lastBatchThreadsIdx >= 0
+                && r.stateOf(_lastBatchThreadsIdx) == OptionBatchResult.OptionState.ACKNOWLEDGED) {
+            _lastAppliedThreads = _dispatchedThreads;
+        }
+        if (_lastBatchHashIdx >= 0
+                && r.stateOf(_lastBatchHashIdx) == OptionBatchResult.OptionState.ACKNOWLEDGED) {
+            _lastAppliedHash = _dispatchedHash;
+        }
+    }
+
+    /** v1.2.4 round-124 (B4): "confirmed" / "unconfirmed" / "failed" / "unknown" for the page. */
+    public String getThreadsState() {
+        return optionState(_lastBatch, _lastBatchThreadsIdx, _lastAppliedThreads);
+    }
+
+    /** v1.2.4 round-124 (B4): see getThreadsState(). */
+    public String getHashState() {
+        return optionState(_lastBatch, _lastBatchHashIdx, _lastAppliedHash);
+    }
+
+    private static String optionState(OptionBatchResult batch, int index, int confirmedValue) {
+        if (batch == null || index < 0) return confirmedValue > 0 ? "confirmed" : "unknown";
+        switch (batch.stateOf(index)) {
+            case ACKNOWLEDGED: return "confirmed";
+            case SENT_UNCONFIRMED: return "unconfirmed";
+            case WRITE_FAILED: return "failed";
+            default: return "unknown";
+        }
     }
 
     /**
@@ -783,6 +856,39 @@ public class EngineConfigHelper {
      */
     public int getLastAppliedHash() {
         return _lastAppliedHash;
+    }
+
+    /**
+     * v1.2.4 round-124 (B8-05): an explicit re-assert (settings import) sends the UCI
+     * option directly, bypassing this helper — record it here so the "last actually
+     * applied" mirror stays truthful. Unknown names and non-positive / non-integer
+     * values are ignored (a valid Threads/Hash value is &gt;= 1).
+     */
+    public void recordExplicitlyApplied(String name, String value) {
+        final int v;
+        try {
+            v = Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return;
+        }
+        if (v <= 0) return;
+        if ("Threads".equals(name)) _lastAppliedThreads = v;
+        else if ("Hash".equals(name)) _lastAppliedHash = v;
+    }
+
+    /**
+     * v1.2.4 round-124 (B8-11): a new engine process has applied nothing yet — clear
+     * the records so a first auto-config write that fails does not keep reporting the
+     * previous process's Threads/Hash. 0 means "unknown" for the page.
+     */
+    public void clearLastApplied() {
+        _lastAppliedThreads = 0;
+        _lastAppliedHash = 0;
+        _dispatchedThreads = 0;
+        _dispatchedHash = 0;
+        _lastBatch = null;
+        _lastBatchThreadsIdx = -1;
+        _lastBatchHashIdx = -1;
     }
 
     // ===================== APPLY ALL SETTINGS =====================
@@ -926,12 +1032,15 @@ public class EngineConfigHelper {
             //   engine may update the record. The old "failed name" test recorded
             //   a Hash that was never sent (the batch aborted on Threads) and
             //   recorded options that were not in the batch at all (autoConfig on).
-            if (manualThreads > 0 && result != null && result.isSent(threadsIdx)) {
-                _lastAppliedThreads = manualThreads;
-            }
-            if (manualHash > 0 && result != null && result.isSent(hashIdx)) {
-                _lastAppliedHash = manualHash;
-            }
+            // v1.2.4 round-124 (B4): a written option is only DISPATCHED — it becomes
+            //   the confirmed value once the batch's readyok arrives (resolveApplied()).
+            _lastBatch = result;
+            _lastBatchThreadsIdx = (manualThreads > 0 && result != null && result.isSent(threadsIdx))
+                    ? threadsIdx : -1;
+            _lastBatchHashIdx = (manualHash > 0 && result != null && result.isSent(hashIdx))
+                    ? hashIdx : -1;
+            if (_lastBatchThreadsIdx >= 0) _dispatchedThreads = manualThreads;
+            if (_lastBatchHashIdx >= 0) _dispatchedHash = manualHash;
         }
         if (!callbacks.isEngineReady()) return;
         if (result != null && result.sentCount() < result.count) {
@@ -980,9 +1089,12 @@ public class EngineConfigHelper {
             // v1.2.4 round-105 (T-03): persist stays OUTSIDE the lock, the send goes
             //   INSIDE it -- see _engineOptionSendLock.
             synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(threads));
-                // v1.2.4 round-123 (R123-09): the engine runs this value now.
-                _lastAppliedThreads = threads;
+                // v1.2.4 round-124 (B4 / B6-05): only a CONFIRMED write (readyok
+                //   received) may update the record — a failed explicit write used to
+                //   report a value the engine never took.
+                if (callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(threads))) {
+                    _lastAppliedThreads = threads;
+                }
             }
         }
     }
@@ -1007,9 +1119,11 @@ public class EngineConfigHelper {
         // v1.2.4 round-94 (P1-11/12): see setEngineThreads above.
         if (callbacks.isEngineReady()) {
             synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("Hash", String.valueOf(hashMB));
-                // v1.2.4 round-123 (R123-09): the engine runs this value now.
-                _lastAppliedHash = hashMB;
+                // v1.2.4 round-124 (B4 / B6-05): only a CONFIRMED write may update
+                //   the record — see setEngineThreads.
+                if (callbacks.sendSetOptionAndWait("Hash", String.valueOf(hashMB))) {
+                    _lastAppliedHash = hashMB;
+                }
             }
         }
     }
