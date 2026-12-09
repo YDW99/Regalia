@@ -206,9 +206,13 @@ check(all('isEngineReady(' not in b for b in send_blocks),
 # have reintroduced interleaved setoption streams.
 difficulty = H.extract_method(helper_code, 'public void setGameDifficulty(int level)')
 full_strength = H.extract_method(helper_code, 'public void forceFullStrength()')
-check(difficulty.count('synchronized (_engineOptionSendLock)') == 2
+# v1.2.4 round-130: a third write branch (level 8 = a MANUAL strength profile,
+#   round-127) joined the preset (1-6) and the Skill-Level fallback. The invariant
+#   is unchanged — EVERY branch serialises under the option-send lock and none
+#   takes _autoConfigLock — so the pinned count follows the branch count.
+check(difficulty.count('synchronized (_engineOptionSendLock)') == 3
       and '_autoConfigLock' not in difficulty,
-      'R-08: both difficulty branches serialise writes without inverting auto-config lock order')
+      'R-08: every difficulty branch serialises writes without inverting auto-config lock order')
 check('synchronized (_engineOptionSendLock)' in full_strength,
       'R-08: full-strength writes share the same option-send lock')
 
