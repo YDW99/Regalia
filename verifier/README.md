@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-129，2026-12-10）**：`chess.html` SHA-256 `4ccc14d4ddf32a6f8bbf495dcfa8c6cd75e9ca609c3bb0e8299789075254c92e`
-> / 1845351 B / 30085 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-131，2026-12-10）**：`chess.html` SHA-256 `bd89607a4392524c89b3d14eb3f9c17db4a32bdd22110099b345ff3149621828`
+> / 1849042 B / 30139 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -390,8 +390,9 @@ remain distinct from Android WebView, emulator, device and GitHub Actions runs.
   message)` declaration and fails when the method is missing.
 - `round116-perf-contract-test.js`: the uncached-preview counter is exposed into
   the vm context and the first pass must convert at least once.
-- `round116-verifier-manifest-test.py`: enumerates the real `verifier/v11` and
-  `verifier/v13` script set and rejects anything the manifest does not classify.
+- `round116-verifier-manifest-test.py`: enumerates only the `.py` / `.js` files
+  DIRECTLY under `verifier/v11` and `verifier/v13` (nested subdirectories are not
+  covered) and rejects anything the manifest does not classify.
 - `round114-run-all.py` counts `^PASS ` result lines only, so a script that ran
   zero assertions can no longer be recorded as one passing check; seven scripts
   fail closed under `python -O` instead of printing PASS with stripped asserts.

@@ -61,7 +61,7 @@ _(none)_
 | `verifier/v13/forbidden-suffix-test.py` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v13/integration-tests.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/multipv-display-test.js` | live | invoked by a workflow, a live runner, or imported by one |
-| `verifier/v13/ndk-check.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v13/ndk-check.py` | manual | not referenced by any workflow, therefore not part of the CI gate; run it by hand when the NDK changes |
 | `verifier/v13/o04-pgn-worker-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/o07-recovery-prompt-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/perft-test.js` | live | invoked by a workflow, a live runner, or imported by one |
