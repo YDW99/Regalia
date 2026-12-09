@@ -876,6 +876,10 @@ def main() -> None:
         #   round-84 Java files are listed in allowed_java above and here so
         #   the out-of-scope boundary keeps covering them.
         "src/main/assets/chess.src/ui-interactions.js", "src/main/assets/chess.src/tablebase.js",
+    # v1.2.4 round-124 (B7/N03): the Chess960 initial state seeds its repetition
+    #   count with the canonical position key — RANGE REGISTRATION only, the 38
+    #   check() count is unchanged (same shape as the round-97 R97-X2 entry).
+    "src/main/assets/chess.src/chess960.js",
         "src/main/assets/chess.src/ui-gameflow.js",
         "src/main/java/com/Regalia/StabilizationHelper.java", "src/main/java/com/Regalia/EngineProcessManager.java",
         "src/main/java/com/Regalia/SafPickerHelper.java", "src/main/java/com/Regalia/JsBridgeGateway.java",

@@ -757,6 +757,10 @@ def main() -> None:
         #   ROB-08/BUG-06/10, FUNC-02/03/04 JS-side fixes and the five
         #   round-84 Java files join the allowed boundary (aligned with v13).
         "src/main/assets/chess.src/ui-interactions.js", "src/main/assets/chess.src/tablebase.js",
+    # v1.2.4 round-124 (B7/N03): the Chess960 initial state seeds its repetition
+    #   count with the canonical position key — RANGE REGISTRATION only, the 27
+    #   check() count is unchanged (same shape as the round-97 R97-X2 entry).
+    "src/main/assets/chess.src/chess960.js",
         "src/main/assets/chess.src/ui-gameflow.js",
         # v1.2.4 round-85 (PR #64 review): StatsActivity's import-generation
         #   guard required one stats.html line — the paste-import handler
