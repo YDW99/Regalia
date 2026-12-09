@@ -1444,7 +1444,9 @@ jobs:
         #
         #   publish-wiki.yml declares workflow_dispatch with no inputs, so none
         #   are passed. The job already holds `actions: write`.
-        if: ${{ steps.commit.outputs.pushed == 'true' }}
+        #   v1.2.4 round-124 (B4-10): only dispatch on `upload` — a ZIP landing on
+        #   `main` would publish main's (older) docs/wiki over the shared wiki.
+        if: ${{ github.ref_name == 'upload' && steps.commit.outputs.pushed == 'true' }}
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
