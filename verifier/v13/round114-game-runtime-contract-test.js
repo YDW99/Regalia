@@ -393,6 +393,15 @@ async function exercise(name,body){
     check(run(s,'__go&&__go.w===10000'),'B9-10 the side not to move keeps its committed balance');
   });
 
+  await exercise('R129 levels 1-6 span the declared UCI_Elo range evenly',async s=>{
+    run(s,`
+      window.__m=ELO_MATCH;
+      window.__steps=[];for(let i=2;i<=6;i++)__steps.push(__m[i]-__m[i-1]);
+    `);
+    check(run(s,'__m[1]===1320&&__m[6]===3190'),'R129 level 1 is the declared minimum and level 6 the maximum');
+    check(run(s,'__steps.every(function(d){return d===374;})'),'R129 the five gaps between levels 1-6 are equal (374)');
+  });
+
   await exercise('R128 the Elo target input clamps to the engine UCI_Elo range',async s=>{
     run(s,`
       _bridgeCall=function(){};
@@ -423,7 +432,7 @@ async function exercise(name,body){
       _requestStockfishMove();
     `);
     check(run(s,'__lv===8'),'R127 a manual Elo (3500, no preset match) dispatches level 8 so the stored pair survives');
-    run(s,`engineSettingsData={limitStrength:true,elo:2000,skillLevel:20};window.__lv=null;_requestStockfishMove();`);
+    run(s,`engineSettingsData={limitStrength:true,elo:2442,skillLevel:20};window.__lv=null;_requestStockfishMove();`);
     check(run(s,'__lv===4'),'R127 a preset Elo still dispatches its own level');
   });
 
