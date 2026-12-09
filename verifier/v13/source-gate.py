@@ -942,6 +942,11 @@ def main() -> None:
         #   no security assertion is relaxed. docs/ previously had no license
         #   record; see docs/README.license for the classification.
         "docs/README.license",
+        # v1.2.4 round-129 (RANGE REGISTRATION): the AI Level glossary row now
+        #   carries the 1320..3190 mapping. Documentation only — no check() is
+        #   added, the 27 / 38 statement counts are unchanged and no security
+        #   assertion is relaxed.
+        "UBIQUITOUS_LANGUAGE.md",
         "docs/kimi-code-reviewer-app.env.example",
         "docs/kimi-code-reviewer-app-manifest.json",
         # v1.2.4 round-96 (W3-2 / W5): two new review-record documents.
