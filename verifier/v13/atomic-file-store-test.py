@@ -27,6 +27,7 @@ if not PRODUCTION.is_file():
 
 STUB_OS='''package android.system;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.IOException;
 public final class Os {
   public static volatile boolean failNextRename=false;
@@ -35,6 +36,36 @@ public final class Os {
     try{java.nio.file.Files.move(new File(oldPath).toPath(),new File(newPath).toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}
     catch(IOException e){throw new ErrnoException(e.toString(),1);}
   }
+  // v1.2.4 round-108 (F-03): AtomicFileStore.fsyncDirectoryBestEffort() (round-84
+  //   ROB-03) also calls Os.open / Os.fsync / Os.close. This stub used to stop at
+  //   rename(), so the guardrail had been failing to COMPILE against the current
+  //   production file since round-84 -- it was never exercised in CI before the
+  //   round-108 F-03 wiring, which is why nobody saw it.
+  //   The host JVM cannot open a DIRECTORY read-only and fsync it, so open()
+  //   reports the refusal the way a filesystem that cannot fsync a directory
+  //   would. That is the production contract: the helper is best-effort
+  //   (catch Throwable -> Log.w -> continue), so the harness still exercises the
+  //   real write / rename / temp-cleanup / concurrency path.
+  public static FileDescriptor open(String path,int flags,int mode) throws ErrnoException {
+    throw new ErrnoException("host stub: directory open for fsync is unsupported",1);
+  }
+  public static void fsync(FileDescriptor fd) throws ErrnoException { }
+  public static void close(FileDescriptor fd) throws ErrnoException { }
+}
+'''
+STUB_OSCONSTANTS='''package android.system;
+public final class OsConstants {
+  // android.system.OsConstants.O_RDONLY. The production helper deliberately
+  // avoids O_DIRECTORY (0200000) because the public class does not export it.
+  public static final int O_RDONLY = 0;
+}
+'''
+STUB_LOG='''package android.util;
+public final class Log {
+  // Host stub: Android's Log has no JVM equivalent. Diagnostics go to stderr so
+  // the harness stdout keeps only its PASS lines and the summary.
+  public static int w(String tag,String msg){System.err.println("STUB-LOG W "+tag+": "+msg);return 0;}
+  public static int w(String tag,String msg,Throwable tr){System.err.println("STUB-LOG W "+tag+": "+msg+" ("+tr+")");return 0;}
 }
 '''
 STUB_ERRNO='''package android.system;
@@ -84,16 +115,24 @@ public final class AtomicFileStoreHarness {
     check(nullRejected&&read(target).equals(finalValue),"null input rejected without damage");
     boolean parentRejected=false;try{AtomicFileStore.writeUtf8(new File(new File(dir,"missing"),"x"),"x");}catch(java.io.IOException expected){parentRejected=true;}
     check(parentRejected&&read(target).equals(finalValue),"missing parent rejected without damage");
+    // v1.2.4 round-117 (R117-01): a null directory must be a logged no-op. Before
+    //   the guard the NPE from Os.open() was caught and then re-thrown by the
+    //   catch block's own dir.getName(), breaking the "never throws" contract.
+    boolean nullDirThrew=false;
+    try{AtomicFileStore.fsyncDirectoryBestEffort(null);}catch(Throwable t){nullDirThrew=true;System.out.println("EXCEPTION "+t);}
+    check(!nullDirThrew,"a null directory is a logged no-op and never throws");
     System.out.println("atomic-checks passed="+passed+" total="+total+" concurrent_writes=96");
   }
 }
 '''
 with tempfile.TemporaryDirectory(prefix='regalia-r77-atomic-') as tmp:
     base=Path(tmp); src=base/'src'; classes=base/'classes'; work=base/'work'
-    (src/'android/system').mkdir(parents=True); (src/'com/Regalia').mkdir(parents=True); classes.mkdir(); work.mkdir()
+    (src/'android/system').mkdir(parents=True); (src/'android/util').mkdir(parents=True); (src/'com/Regalia').mkdir(parents=True); classes.mkdir(); work.mkdir()
     (src/'android/system/Os.java').write_text(STUB_OS,encoding='utf-8')
+    (src/'android/system/OsConstants.java').write_text(STUB_OSCONSTANTS,encoding='utf-8')
     (src/'android/system/ErrnoException.java').write_text(STUB_ERRNO,encoding='utf-8')
+    (src/'android/util/Log.java').write_text(STUB_LOG,encoding='utf-8')
     (src/'com/Regalia/AtomicFileStoreHarness.java').write_text(HARNESS,encoding='utf-8')
-    sources=[str(PRODUCTION),str(src/'android/system/Os.java'),str(src/'android/system/ErrnoException.java'),str(src/'com/Regalia/AtomicFileStoreHarness.java')]
+    sources=[str(PRODUCTION),str(src/'android/system/Os.java'),str(src/'android/system/OsConstants.java'),str(src/'android/system/ErrnoException.java'),str(src/'android/util/Log.java'),str(src/'com/Regalia/AtomicFileStoreHarness.java')]
     subprocess.run(['javac','-encoding','UTF-8','-d',str(classes),*sources],check=True)
     subprocess.run(['java','-cp',str(classes),'com.Regalia.AtomicFileStoreHarness',str(work)],check=True)

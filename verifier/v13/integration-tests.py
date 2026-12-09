@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parents[2]
 #   (v1.2.4 round-83 pin: "Regalia-v1.2.4-round83/").
 # v1.2.4 round-85: fixture prefix follows the current delivery prefix
 #   (v1.2.4 round-84 pin: "Regalia-v1.2.4-round84/").
-PREFIX = "Regalia-v1.2.4-round85/"
+PREFIX = "Regalia-v1.2.4-round86/"
 checks = 0
 
 
@@ -284,7 +284,8 @@ def main() -> None:
     test_source_gate()
     # v1.2.4 round-83: 18 -> 19 — the stale round-77 comment-only-negative
     #   block became a comment-only positive + active-edit negative pair.
-    assert checks == 19, checks
+    if not (checks == 19):
+        raise SystemExit("FAIL: " + str(checks))
     print(f"V13-INTEGRATION OK: {checks}/{checks}")
 
 

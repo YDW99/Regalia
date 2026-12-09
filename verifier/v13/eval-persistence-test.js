@@ -21,7 +21,8 @@
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const root=path.resolve(__dirname,'../..');
 const source=fs.readFileSync(path.join(root,'src/main/assets/chess.src/ai-bridge.js'),'utf8');
-const start=source.indexOf('let _reviewEvalCache=new function(){');
+// Include the production schema normaliser used by the cache constructor.
+const start=source.indexOf('const _REVIEW_EVAL_CACHE_SCHEMA=2;');
 const endMarker='}();\n// v1.0.4 Round-5 Rev20: Expose';
 const end=source.indexOf(endMarker,start);
 if(start<0||end<0)throw new Error('cache closure anchors not found');
@@ -78,16 +79,16 @@ function make(opts={}){
   const x=make({file:'throw',legacy:'throw'});x.cache.clear();const writes=x.calls.file;x.cache._flushSync();check(x.cache._isDirty()&&x.calls.file===writes+1,'exceptions are retryable on a later flush');
 }
 {
-  const x=make({file:true});x.cache.set(1,{cp:10});const dirtyBefore=x.cache._isDirty();const ran=x.runTimer();check(dirtyBefore&&ran&&!x.cache._isDirty(),'debounce success clears only after write');
+  const x=make({file:true});x.cache.set(1,{eval:10});const dirtyBefore=x.cache._isDirty();const ran=x.runTimer();check(dirtyBefore&&ran&&!x.cache._isDirty(),'debounce success clears only after write');
 }
 {
-  const x=make({file:false,legacy:false});x.cache.set(1,{cp:10});x.runTimer();check(x.cache._isDirty(),'debounce failure retains dirty');
+  const x=make({file:false,legacy:false});x.cache.set(1,{eval:10});x.runTimer();check(x.cache._isDirty(),'debounce failure retains dirty');
 }
 {
   const x=make({file:true});x.cache._flushSync();check(x.calls.file===0&&x.calls.local===0,'clean flush performs no redundant write');
 }
 {
-  const x=make({file:true});x.cache.set(1,{cp:10});x.cache._flushSync();check(x.calls.file===1&&x.timers.size===0&&!x.cache._isDirty(),'flush cancels timer and writes once');
+  const x=make({file:true});x.cache.set(1,{eval:10});x.cache._flushSync();check(x.calls.file===1&&x.timers.size===0&&!x.cache._isDirty(),'flush cancels timer and writes once');
 }
 {
   const x=make({legacy:true});x.cache.clear();check(!x.cache._isDirty()&&x.calls.legacy===1,'legacy backend works when file API is absent');
@@ -96,6 +97,6 @@ function make(opts={}){
   const x=make({file:false});x.cache.clear();check(x.cache._isDirty(),'file failure without legacy API retains dirty');
 }
 {
-  const x=make({file:false,legacy:false});x.cache.clear();x.cache.set(2,{cp:20});x.runTimer();check(x.cache._isDirty()&&x.calls.file===2,'a later mutation retries after forced failure');
+  const x=make({file:false,legacy:false});x.cache.clear();x.cache.set(2,{eval:20});x.runTimer();check(x.cache._isDirty()&&x.calls.file===2,'a later mutation retries after forced failure');
 }
 console.log(`eval-persistence passed=${passed} total=${total}`);

@@ -59,20 +59,27 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("usage: stage-engine.py SF19_ANDROID_ARM64_UNIVERSAL_TAR_GZ")
     source = Path(sys.argv[1])
-    assert source.stat().st_size == ASSET_SIZE, "official sf_19 asset size mismatch"
+    if not (source.stat().st_size == ASSET_SIZE):
+        raise SystemExit("FAIL: " + str("official sf_19 asset size mismatch"))
     actual_asset_digest = file_digest(source)
-    assert actual_asset_digest == ASSET_SHA256, "official sf_19 asset identity mismatch"
+    if not (actual_asset_digest == ASSET_SHA256):
+        raise SystemExit("FAIL: " + str("official sf_19 asset identity mismatch"))
     with tarfile.open(source, "r:gz") as archive:
         member = archive.getmember(MEMBER)
-        assert member.isfile(), "engine member is not a regular file"
-        assert member.size == ENGINE_SIZE, "engine member size mismatch"
+        if not (member.isfile()):
+            raise SystemExit("FAIL: " + str("engine member is not a regular file"))
+        if not (member.size == ENGINE_SIZE):
+            raise SystemExit("FAIL: " + str("engine member size mismatch"))
         extracted = archive.extractfile(member)
-        assert extracted is not None, "engine member could not be extracted"
+        if not (extracted is not None):
+            raise SystemExit("FAIL: " + str("engine member could not be extracted"))
         payload = extracted.read()
     actual_engine_digest = hashlib.sha256(payload).hexdigest()
-    assert len(payload) == ENGINE_SIZE and actual_engine_digest == ENGINE_SHA256, "engine payload identity mismatch"
+    if not (len(payload) == ENGINE_SIZE and actual_engine_digest == ENGINE_SHA256):
+        raise SystemExit("FAIL: " + str("engine payload identity mismatch"))
     target = ROOT / "src/main/jniLibs/arm64-v8a/libstockfish.so"
-    assert not target.exists(), "refusing to overwrite an existing engine"
+    if not (not target.exists()):
+        raise SystemExit("FAIL: " + str("refusing to overwrite an existing engine"))
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=target.parent)
     try:

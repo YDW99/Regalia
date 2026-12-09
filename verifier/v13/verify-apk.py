@@ -70,9 +70,13 @@ def sha256_member(archive: zipfile.ZipFile, name: str) -> tuple[int, str]:
 
 
 def run(tool: Path, *args: str) -> str:
+    # v1.2.4 round-91 (P2-1): never inject a private build-machine JDK.
+    #   On a GitHub runner JAVA_HOME comes from actions/setup-java; when the
+    #   variable is absent the runner's PATH is already correct.
     env = os.environ.copy()
-    env.setdefault("JAVA_HOME", "/mnt/agents/buildenv/jdk17")
-    env["PATH"] = f"{env['JAVA_HOME']}/bin:{env.get('PATH', '')}"
+    java_home = env.get("JAVA_HOME")
+    if java_home:
+        env["PATH"] = f"{java_home}/bin:{env.get('PATH', '')}"
     result = subprocess.run(
         [str(tool), *args], text=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, env=env, check=False,
@@ -150,8 +154,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("apk", type=Path)
     parser.add_argument("--source-bundle", type=Path, default=root / "src/main/assets/chess.html")
-    parser.add_argument("--apksigner", type=Path, default=Path("/mnt/agents/buildenv/sdk/build-tools/35.0.0/apksigner"))
-    parser.add_argument("--aapt", type=Path, default=Path("/mnt/agents/buildenv/sdk/build-tools/35.0.0/aapt"))
+    # v1.2.4 round-91 (P2-1): resolve build-tools from the runner's SDK.
+    #   Explicit --apksigner / --aapt still override these defaults.
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or ""
+    build_tools = (Path(sdk) / "build-tools/35.0.0") if sdk else Path("build-tools/35.0.0")
+    parser.add_argument("--apksigner", type=Path, default=build_tools / "apksigner")
+    parser.add_argument("--aapt", type=Path, default=build_tools / "aapt")
     args = parser.parse_args()
     apk = args.apk.resolve()
     bundle = args.source_bundle.resolve()
