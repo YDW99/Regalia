@@ -65,7 +65,10 @@ check(run('moveNumDisplay(2,__p3)')==='2...','B10-07 a variation move without a 
 // v1.2.4 round-124 (B10-08): a draw terminal carries no cp score.
 run("window.__draw={eval:0,kind:'terminal',result:'1/2-1/2'};");
 check(run('_statsEvalLabel(__draw)')==='½–½','B10-08 a draw terminal is labelled ½–½, never a numeric 0.00');
-check(run('_statsPairHasNoCpClass({before:{eval:800},after:__draw})')===true&&run('_statsPairHasNoCpClass({before:{eval:99999,mate:1},after:__draw})')===false,'B10-08 a draw terminal after a non-mate evaluation has no cp classification');
+// v1.2.4 round-125: a terminal draw NEVER carries a cp classification — a mate chance
+//   that was played into a stalemate must not be re-admitted as a mistake or a key
+//   turning point (the old assertion demanded the re-admission).
+check(run('_statsPairHasNoCpClass({before:{eval:800},after:__draw})')===true&&run('_statsPairHasNoCpClass({before:{eval:99999,mate:1},after:__draw})')===true,'B10-08 a draw terminal has no cp classification, not even after a mate chance');
 sandbox._r124Pgn2='1. e4 e5 2. Nf3';
 run("_payload={pgn:_r124Pgn2,moveRecords:null,evals:[{eval:800},{eval:800},{eval:0,kind:'terminal',result:'1/2-1/2'}],visualAnnotations:null,gameVariant:null};_lang='en';");
 const drawHtml=run('renderStats(parsePGN(_r124Pgn2),_payload.evals)');
