@@ -15,7 +15,7 @@
 
 | 目录 | 内容 |
 |---|---|
-| `verifier/v1` … `v13` | 12 个版本的验证脚本（**没有 v12**）。当前主用 **v11 + v13 双门禁**：v11 `source-gate.py` **<!-- fact:v11-gate-lines -->987<!-- /fact --> 行**、v13 **<!-- fact:v13-gate-lines -->1076<!-- /fact --> 行**，另有 round-109 抽出的共享模块 `verifier/v11/_gate_common.py` **<!-- fact:gate-common-lines -->630<!-- /fact --> 行**（20 个逐字节相同的名字，**不含 `check(`**） |
+| `verifier/v1` … `v13` | 12 个版本的验证脚本（**没有 v12**）。当前主用 **v11 + v13 双门禁**：v11 `source-gate.py` **<!-- fact:v11-gate-lines -->992<!-- /fact --> 行**、v13 **<!-- fact:v13-gate-lines -->1081<!-- /fact --> 行**，另有 round-109 抽出的共享模块 `verifier/v11/_gate_common.py` **<!-- fact:gate-common-lines -->630<!-- /fact --> 行**（20 个逐字节相同的名字，**不含 `check(`**） |
 | `verifier/runs/` | 历史运行日志，append-only；数量会增长，不把某个历史计数当作当前事实 |
 | `verifier/README.md` | 逐版本追加的索引（append-only，本身就是一份"变更日志"） |
 
