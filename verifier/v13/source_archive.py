@@ -248,8 +248,8 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 # v1.2.4 round-125: CodeRabbit batches 11 + 12 — the first-game split carries brace
 #   comments across lines, the exit save outlives the crash-snapshot expiry, and the go
 #   start receipt now precedes the bestmove of the same search. Rebuilt chess.html.
-#   Current SHA-256 e820465d162d08e034f9400222631093697f07bd2476fdf50ec507c09919ddaf / 1839868 B / 30013 LF.
-BUNDLE_SHA256 = "e820465d162d08e034f9400222631093697f07bd2476fdf50ec507c09919ddaf"
+#   Current SHA-256 429254b81ca391322bbcefbbd74020d078f7309639520cebf7c920b1c2f788af / 1840390 B / 30020 LF.
+BUNDLE_SHA256 = "429254b81ca391322bbcefbbd74020d078f7309639520cebf7c920b1c2f788af"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
