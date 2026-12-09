@@ -1620,3 +1620,11 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - round-124 第四批（2026-12-09，不重建 bundle）：B4-03（stats 主线易位 `+#` 后缀）、B4-04（stats 回放与 buildSAN 两处按 Shredder-FEN 指定车列取车）、B4-05（T09 回归：变例 `tokenIdx:-1` 不再当 ply）、B4-09（`updateNotification` 增查 `areNotificationsEnabled`，API 24+ 守卫）、B4-11（`Engine-Integration.md` readyok 表述勘误）、B4-10（Wiki 派发限定 upload，需手动上传）。
 - 验证（本沙箱）：自检 `repro-b4` 12/12；javac rc=0；wiki-facts OK（`java-lines` 19173→19178）；打包前核：4 个改动文件均在门禁允许集内。
 - 过程中发现并修掉两处自己的疏漏：① B4-04 的「取最外侧车」缺陷在 `executeMove` 与 `buildSAN` **两处**都存在（评审只指出第一处）；② 改 `EngineService.java` 使 `java-lines` 事实变化，未同步 wiki 标记（打包前核已补上）。
+
+## round-124 第五批（2026-12-09）
+
+- CodeRabbit `6258666075`／`6258686747`（24 条）逐条对 `upload@c4829fb7` 核验：误报 0、不采纳 1、并入 9、新增 14。
+- 实施 19 条（JS 批需重建 bundle）：B5-01／02／03／04／06／09／11／12、M05（＋B4-01／B4-02）、B14／M02（＋B5-08）、B4-07、B5-16、B5-17、B5-23、B3、M11／B5-18、B5-20、B5-21、B5-22、B5-24。
+- Bundle rebuilt deterministically: 1,810,684 B / 29,573 LF / 8dec282ffdbadf905ad66079e62900cb9f1955c9e1da3941e7e05c983cc3bc72；v11/v13 pin、13 处指针、wiki 事实标记同批推进。
+- 验证（本沙箱）：`repro-b5` 28/28；javac rc=0（112 类）；24 个 v13 JS 脚本 22 通过／0 失败／2 跳过（`o04`／`o07` 缺固定基线）；`wiki-facts`／`wiki-ledger`／`wiki-links` OK；允许集核通过（33 文件／5 Java）。
+- 未做：B4＋B22（＋O-03 夹具同批改造）、B23／N01＋CR-6＋#28、B9＋F17／P11；B5-19 不采纳。

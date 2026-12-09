@@ -428,7 +428,18 @@ public class FileIoHelper {
             // the sandbox and are not writable under scoped storage. Keep every
             // fallback in internal app-private storage, even if external files
             // storage itself was the operation that failed.
-            final String privateDir = context.getFilesDir().getAbsolutePath();
+            // v1.2.4 round-124 (M11 / B5-18): this fallback must not call
+            // getFilesDir() unprotected a second time — a second failure
+            // escaped the bridge instead of returning the agreed JSON.
+            final String privateDir;
+            try {
+                final File fallbackFilesDir = context.getFilesDir();
+                privateDir = (fallbackFilesDir != null) ? fallbackFilesDir.getAbsolutePath() : null;
+            } catch (Throwable dirFailure) {
+                Log.e(TAG, "getDefaultPaths private dir fallback failed", dirFailure);
+                return "{}";
+            }
+            if (privateDir == null) return "{}";
             try {
                 JSONObject fallback = new JSONObject();
                 fallback.put("filesDir", privateDir);

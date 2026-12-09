@@ -60,7 +60,12 @@ function _snapshotClocks(){
   const _now=(typeof _monoNow==='function')?_monoNow():null;
   // 棋钟已暂停：_pauseGameClock 已把暂停前的时间结算进 remainingSec，
   //   冻结期不能按当前时间重算，否则暂停越久快照里的余额越低。
-  const _paused=(typeof window!=='undefined'&&window._clockPauseStart!=null);
+  // v1.2.4 round-124 (M05 / B5-10): a FINISHED game is frozen too — resign and
+  //   timeout stop the tick interval without setting _clockPauseStart, so the
+  //   snapshot kept recomputing the balance from the last timestamp and
+  //   deducted the wall-clock time that passed after the game ended.
+  const _paused=(typeof window!=='undefined'&&window._clockPauseStart!=null)
+    ||(typeof gameOver!=='undefined'&&!!gameOver);
   const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
   const _side=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
   let _delayUsed=gameClocks.delayUsedSec||0;
@@ -301,7 +306,11 @@ function _askSetupGameStart(){
   for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]==='off'?' selected':'')+'>'+T(pair[1])+'</option>';}
   html+='</select><div id="setupStartFields"></div>'
     +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-p" style="flex:1 1 100%;justify-content:center;margin-top:4px" onclick="_confirmSetupGameStart()">'+T('setup_start_begin')+'</button></div>';
-  dlg.innerHTML=html;ov.appendChild(dlg);document.body.appendChild(ov);
+  dlg.innerHTML=html;ov.appendChild(dlg);
+  // v1.2.4 round-124 (B5-11): go through _openModal() so the dialog owns the
+  //   initial focus and the Tab trap. Escape must NOT start the game and must
+  //   not close the dialog without a choice — hence the no-op handler.
+  _openModal(ov,dlg,function(){});
   window._setupStartOverlay=ov;
   _refreshSetupStartFields();
 }
@@ -318,11 +327,15 @@ function _refreshSetupStartFields(){
 function _confirmSetupGameStart(){
   const cfg=window._setupStartCfg;if(!cfg)return;
   const ov=window._setupStartOverlay;
-  if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
+  if(ov&&typeof _closeModal==='function')_closeModal(ov);
+  else if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
   window._setupStartOverlay=null;window._setupStartCfg=null;
   if(typeof setDlgTimeControl==='function')setDlgTimeControl({type:cfg.type,baseSec:cfg.baseSec,incrementSec:cfg.incrementSec,delaySec:cfg.delaySec});
   if(typeof setSetupStartPending==='function')setSetupStartPending(false);
   if(typeof initGameClocks==='function')initGameClocks();
+  // v1.2.4 round-124 (B5-12): the first move's elapsed time starts HERE — the
+  //   wait in this dialog is not thinking time and must not reach %emt.
+  if(typeof setTurnStartTime==='function')setTurnStartTime(_monoNow());
   // The initial undo snapshot was taken before the choice — refresh its clocks.
   if(Array.isArray(stateHistory)&&stateHistory.length&&typeof _snapshotClocks==='function')stateHistory[0].clocks=_snapshotClocks();
   render();
@@ -2158,6 +2171,12 @@ function handleBackPress(){
   //   Cancel button).
   if(typeof window!=='undefined'&&typeof window._setupExitDialogDismiss==='function'){
     window._setupExitDialogDismiss();
+    return;
+  }
+  // v1.2.4 round-124 (B5-11): the setup-start dialog has exactly ONE action
+  //   ("start"), so BACK must neither start the game nor fall through to the
+  //   exit confirmation — it stays on the dialog until the player chooses.
+  if(typeof window!=='undefined'&&window._setupStartOverlay){
     return;
   }
   // Promotion (z-index:320) paints above the draw-claim prompt (z-index:300).

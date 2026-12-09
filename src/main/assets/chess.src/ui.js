@@ -286,9 +286,16 @@ function _recoveryReplayCounts(initState,records){
   work.posKey=_positionKey(work);
   work.posCount.set(work.posKey,1);
   const byPly=[new Map(work.posCount)],keys=[work.posKey];
-  for(const rec of (Array.isArray(records)?records:[])){
+  const list=Array.isArray(records)?records:[];
+  for(let i=0;i<list.length;i++){
+    const rec=list[i];
     if(rec===null||rec===undefined){
-      work.currentTurn=OPP_COLOR[work.currentTurn];
+      // v1.2.4 round-124 (B5-02): the FIRST record of a black-to-move game is the
+      //   display placeholder pushed by _prependBlackToMovePlaceholder() — it
+      //   keeps the index, but the side to move is already black, so it must
+      //   NOT be replayed as a skipped move. Any other null IS a skipped move.
+      const _isLeadingPlaceholder=(i===0&&initState.currentTurn==='black');
+      if(!_isLeadingPlaceholder)work.currentTurn=OPP_COLOR[work.currentTurn];
       work.posKey=_positionKey(work);
       byPly.push(new Map(work.posCount));keys.push(work.posKey);
       continue;
@@ -296,7 +303,12 @@ function _recoveryReplayCounts(initState,records){
     const from=typeof rec.from==='string'?algPos(rec.from):rec.from;
     const to=typeof rec.to==='string'?algPos(rec.to):rec.to;
     if(!from||!to||!rec.piece)return null;
-    const undo=makeMvInPlace(work,{from:from,to:to,piece:rec.piece,promotion:rec.promotion||null});
+    const mv={from:from,to:to,piece:rec.piece,promotion:rec.promotion||null};
+    // v1.2.4 round-124 (B5-01): Chess960 castling is recognised ONLY from the
+    //   explicit flag (round-91), so the replay must carry it — enterReview()
+    //   and _replayMovesToState() already do.
+    if(rec.isCastling&&rec.piece.type==='king')mv.castle=(to.col===6)?'kingside':'queenside';
+    const undo=makeMvInPlace(work,mv);
     if(!undo)return null;
     byPly.push(new Map(work.posCount));keys.push(work.posKey);
   }
@@ -590,8 +602,14 @@ function _recoveryApplySnapshot(snap){
       //   keys written by an older scheme or by a different position, so they are
       //   never trusted. Replay from the initial position (the first history
       //   entry that precedes every record) and rebuild every prefix.
-      const _initEntry=(stateHistory.length&&stateHistory[0]&&stateHistory[0].state&&Array.isArray(stateHistory[0].state.board)
-        &&Array.isArray(stateHistory[0].moveRecords)&&stateHistory[0].moveRecords.length===0)?stateHistory[0]:null;
+      const _first=(stateHistory.length&&stateHistory[0]&&stateHistory[0].state&&Array.isArray(stateHistory[0].state.board)
+        &&Array.isArray(stateHistory[0].moveRecords))?stateHistory[0]:null;
+      // v1.2.4 round-124 (B5-02): a black-to-move game's first history entry
+      //   carries the display placeholder ([null]) — it is still the initial
+      //   position, so the replay must start from it.
+      const _initEntry=(_first&&(_first.moveRecords.length===0
+        ||(_first.moveRecords.length===1&&_first.moveRecords[0]===null
+           &&_first.state.currentTurn==='black')))?_first:null;
       const _replay=_initEntry?_recoveryReplayCounts(_initEntry.state,moveRecords):null;
       const _replayApply=function(entry){
         if(!entry||!entry.state||!Array.isArray(entry.state.board))return;
@@ -3261,8 +3279,15 @@ function _declineDrawClaim(){
   //   reason, so BOTH pre-move claims (fifty-move / threefold) are remembered
   //   under their own reason without suppressing a post-move claim.
   // v1.2.4 round-122 (R122-10): 走棋前的三次重复按结果局面记录，其余情况仍按当前局面
-  const _declinedHash=(_drawClaimPreMove&&_drawClaimStatusKey==='claim_repetition'&&_drawClaimPreMoveKey!=null)
-    ?_drawClaimPreMoveKey:gameState.hash;
+  // v1.2.4 round-124 (B5-04): a POST-move claim is looked up by gameStatus()
+  //   under the position key (game-logic.js `_pk`), so it must be RECORDED
+  //   under the same key — recording the Zobrist hash made every decline a
+  //   no-op and the prompt reopened at once. Pre-move claims keep hash /
+  //   _drawClaimPreMoveKey (that is what _offerPreMoveDrawClaim checks).
+  let _declinedHash;
+  if(_drawClaimPreMove&&_drawClaimStatusKey==='claim_repetition'&&_drawClaimPreMoveKey!=null)_declinedHash=_drawClaimPreMoveKey;
+  else if(_drawClaimPreMove)_declinedHash=gameState.hash;
+  else _declinedHash=gameState.posKey||_positionKey(gameState);
   _setDrawClaimDeclinedKey(_declinedHash+'|'+(_drawClaimPreMove?(_drawClaimStatusKey+'_premove'):_drawClaimStatusKey));
   _drawClaimPreMoveKey=null;
   _drawClaimPreMove=false;
@@ -8061,12 +8086,16 @@ function _pgnCacheImport(name){
       //   cancelled import must not latch the PGN cache manager.
       const _tok={};
       importPGNAsync(pgn,_tok).then(function(ok){
-        if(_tok.superseded){_pgnCacheOpInProgress=false;return;}   // superseded -- stay silent
+        // v1.2.4 round-124 (B14/M02 + B5-08): the generation check comes FIRST.
+        //   A newer cache import owns the re-entrancy flag now, so this callback
+        //   must not clear it — the old order cleared the NEWER operation's flag
+        //   and let a third cache operation start while it was still parsing.
+        if(_importEpoch!==_pgnCacheImportEpoch)return;
+        if(_tok.superseded){_pgnCacheOpInProgress=false;return;}   // superseded by a non-cache op -- still ours
         // v1.2.4 round-91 (P0-7): importPGN -> _resetGameUIState() clears
         //   _pgnCacheOpInProgress on the SUCCESS path, so testing that flag here
         //   skipped the whole callback (no success toast, no review re-entry).
         //   Only a genuinely newer cache operation may supersede this one.
-        if(_importEpoch!==_pgnCacheImportEpoch)return;
         if(typeof pgnImportCancelCount==='function'&&pgnImportCancelCount()!==_cancelsAtStart){
           _pgnCacheOpInProgress=false;
           return;   // superseded by a new game / pick — not a failure
@@ -8083,7 +8112,10 @@ function _pgnCacheImport(name){
         if(wasReviewMode){
           try{
             if(typeof enterReview==='function'){
-              window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
+              // v1.2.4 round-124 (B4-07): the user may have entered review by hand
+          //   inside this 100 ms window — entering again would overwrite
+          //   _preReviewSnapshot.gameState with the older position.
+          window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{if(typeof reviewMode==='undefined'||!reviewMode)enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
             }
           }catch(e){console.warn('[UI]',e?.message?e.message:e);}
         }

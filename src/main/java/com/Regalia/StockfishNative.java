@@ -2753,6 +2753,12 @@ public class StockfishNative {
         postJsCallback("onInitProgress(80, " + escapeJsString(isEnglishMode() ? "Applying engine configuration..." : "\u6b63\u5728\u5e94\u7528\u5f15\u64ce\u914d\u7f6e...") + ")");
         initConfigInProgress = true; // v1.2.3 round-46 (PR53 CR#16): see field doc
         try {
+            // v1.2.4 round-124 (B6-06): the flag must describe THIS start only.
+            //   sendUciCommand()'s IOException branch sets it and it used to be
+            //   reset only inside the Chess960 branch, so a stale value from an
+            //   earlier engine process aborted every later start — and B5-16
+            //   would have made the Chess960 branch abort on it as well.
+            _lastUciWriteFailed = false;
             applySettings();
             // v1.2.4 round-121 (R121-03): the Chess960 re-apply is a BLOCKING
             //   setoption/readyok round trip. It used to run AFTER engineReady
@@ -2769,6 +2775,10 @@ public class StockfishNative {
                 //   start. The flag is reset here so it covers the Chess960
                 //   writes only — a missing readyok means the option is most
                 //   likely in place (the round-122 decision).
+                // v1.2.4 round-124 (B5-16): the reset must NOT swallow the
+                //   configuration batch's own write failure (T13 only covered the
+                //   engine without UCI_Chess960) — remember it and abort on it.
+                final boolean cfgWriteFailed = _lastUciWriteFailed;
                 _lastUciWriteFailed = false;
                 try {
                     // v1.2.4 round-123 (R123-01): bounded resend loop. The
@@ -2797,6 +2807,7 @@ public class StockfishNative {
                 //   vanished engine aborts the start; a missing readyok alone
                 //   does not — the option is most likely written.
                 if (!stable
+                        || cfgWriteFailed
                         || (!applied && (engineWriter == null || engineProcess == null
                                 || !isProcessAlive() || _lastUciWriteFailed))) {
                     Log.e(TAG, "startEngineInternal: UCI_Chess960 was not applied — aborting without marking the engine ready"); // mobsf-ignore: android_logging

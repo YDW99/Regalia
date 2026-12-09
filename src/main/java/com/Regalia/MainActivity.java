@@ -1619,6 +1619,13 @@ public class MainActivity extends Activity {
             return;
         }
         boolean wasDeferred = _webViewPausedForBatch;
+        // v1.2.4 round-124 (B5-17): a NEWER batch may already be requested or
+        //   running — pausing the WebView now would stop ITS JS timers until the
+        //   app returns to the foreground. Keep the deferred flag for that
+        //   batch's own END notification (onResume() clears it).
+        if (wasDeferred && stockfishEngine != null && stockfishEngine.isEvalDeepBatchActive()) {
+            return;
+        }
         _webViewPausedForBatch = false;
         if (wasDeferred && !_activityResumed && webView != null) {
             try {

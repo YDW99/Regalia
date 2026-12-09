@@ -1,5 +1,7 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
+> **当前状态（2026-12-09）**：本树已实施 **round-124** —— A 批、阶段 1 规则包（B7/N03、N02、P14、US delay）、第四批 6 条，以及第五批评审的 14 条新增与 B3／M05／M11／B14 并入项。round-124 的逐条记录按 append-only 台账保留在**本文件末尾的 round-120 段落内**；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
 round-122 落库后 CodeRabbit 第九批（3 次发布，去重 56 条：14 Major / 41 Minor / 1 Trivial）逐条先复现再改：10 条已在 round-122 闭环、38 条成立、7 条部分成立、1 条不成立（F36，PATCH-NOTES 位置属约定之争）。本轮实施 39 条，7 条留待决定，10 条不做。
@@ -1437,3 +1439,9 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；**bundle 未重建**（本批只动 `stats.html`／Java／文档／workflow），`BUNDLE_SHA256` 仍为 `57de0f9e…`；`LICENSE&NOTICE.zip` 未动。
 - **验证（本沙箱）**：自检 `repro-b4` 12/12（B4-03 正则 5 条、B4-04 指定车 3 条、B4-05 变例 3 条）；javac rc=0；`wiki-facts`／`wiki-ledger`／`wiki-links` OK（含 `java-lines` 19173→19178）；打包前核：4 个改动文件均在门禁 `allowed_exact`／`allowed_prefixes` 内。
 - **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；远端写入仅限直推通道。
+
+- **round-124 第五批（CodeRabbit `6258666075`／`6258686747`，2026-12-09）**：24 条独立发现 → 误报 0、不采纳 1（B5-19）、并入既有条目 9、新增 14。**已实施**：B5-01（恢复重放带 `isCastling`，Chess960 易位不再丢车）、B5-02（黑先棋谱的显示占位不再被当作跳过着法，`_initEntry` 接受 `[null]`）、B5-04（走后申领的拒绝键改用 `posKey`，与 `gameStatus()` 同键——此前玩家无法拒绝和棋申领）、B5-09（`cloneS` 复制 `repetitionUnknown`）、B5-03（`doAIMove()` 入口加待开始检查）、B5-12（确认开局时重设 `_turnStartTime`）、B5-06（标签与着法同行的首局边界）、B5-11（摆棋开始对话框走 `_openModal` 接管焦点与 Tab，返回键不再落到退出确认）、M05（终局快照不扣时：`_snapshotClocks` 与 `_pauseGameClock` 两处）、B14／M02＋B5-08（缓存导入回调先校验代次再清忙状态）、B4-07（延迟 `enterReview()` 前校验 `reviewMode`）、B5-16（Chess960 启动不再吞掉配置批次的写失败）、B5-17（批次 A 的结束通知不再暂停仍在运行的批次 B）、B5-23（统计页读取失败回执带令牌）、B3（`EngineConfigHelper` 按选项记录写入结果）、M11／B5-18（`getDefaultPaths` 后备不再二次裸调 `getFilesDir()`）、B5-20（`PATCH-NOTES` 顶部当前状态索引＋两份 README 交付轮次改 round-124）、B5-21（`Known-Issues` §8 改为当前实现）、B5-22（`Troubleshooting` 区分输入校验失败与中途回滚）、B5-24（中英说明书限定「加载期间返回键为空操作」的例外）。
+- **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；workflow 未改；未新增依赖。
+- **bundle**：由 `build-chess.py` 重建，**1,810,684 B / 29,573 LF / 8dec282ffdbadf905ad66079e62900cb9f1955c9e1da3941e7e05c983cc3bc72**；v11/v13 pin、13 处 bundle 指针与 wiki 事实标记（`bundle-sha256`／`bundle-bytes`／`bundle-lines`／`java-lines` 19,178→19,213）同批推进。
+- **验证（本沙箱）**：自检 `repro-b5` 28/28；javac rc=0（112 类）；24 个 v13 JS 合约脚本 22 通过／0 失败／2 跳过（`o04`／`o07` 的 A/B 段缺固定基线，按设计 exit=78）；`wiki-facts`／`wiki-ledger`／`wiki-links` OK；打包前核：本轮 33 个改动文件全部在 v11/v13 `allowed_exact`／`allowed_prefixes` 内，5 个 Java 文件均在 `allowed_java` 内。
+- **未做**：B4（`sendSetOptionAndWait` 结果类型）＋B22（readyok 会话模型）及其 `round112_o03_harness.py`／`round112-o03-batch-test.py` 同批改造、B23／N01＋CR-6＋#28（引擎写入单一线性化状态机）、B9（评估缓存令牌与内容同版本化）＋F17／P11；B5-19 判不采纳（旧版临时文件命名无法确证 + ROB-03 已决）。

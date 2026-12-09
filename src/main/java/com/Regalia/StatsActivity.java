@@ -1161,7 +1161,11 @@ public class StatsActivity extends Activity {
                         //   content callback is indistinguishable from a cancelled
                         //   picker in stats.html, so a failed import (e.g. over the
                         //   10M-char cap) previously failed silently.
-                        evalJsForImport("if(typeof onStatsPGNFileError==='function'){onStatsPGNFileError();}"
+                        // v1.2.4 round-124 (B5-23): the failure receipt carries the
+                        //   same token as the success receipt — a read that failed for
+                        //   a file the user already replaced must not raise an error
+                        //   for the CURRENT import.
+                        evalJsForImport("if(typeof onStatsPGNFileError==='function'){onStatsPGNFileError('" + readToken + "');}"
                                 + "else if(typeof onStatsPGNFileRead==='function'){onStatsPGNFileRead('');}", importGeneration);
                     } finally {
                         // round-96 (ROB-03): clear ONLY if we are still the

@@ -386,7 +386,11 @@ function _pauseGameClock(){
     if(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null){
       const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
       const _c=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
-      if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _c.remainingSec==='number'){
+      // v1.2.4 round-124 (M05 / B4-01): entering review/setup after the game
+      //   ended must not commit the wall-clock time since the last tick —
+      //   nothing was ticking, so there is nothing to deduct.
+      if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _c.remainingSec==='number'
+         &&!(typeof gameOver!=='undefined'&&gameOver)){
         const _now=_monoNow();
         const _elapsedSec=Math.max(0,(_now-_c.lastMoveTimestamp)/1000);
         let _deductSec=_elapsedSec;

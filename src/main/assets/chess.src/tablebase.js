@@ -219,6 +219,12 @@ function _pgnFirstGameSplit(text){
         _cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
         _inTags=true;   // the next game opens its own tag section
       }
+      // v1.2.4 round-124 (B5-06): one line may carry tags AND movetext
+      //   (`[Event "A"] 1. Nf3 Nf6 2. Ng1 Ng8 *`). The tag section ends there,
+      //   so the next game's tag line after a blank line still starts a new
+      //   game instead of both games being replayed as one.
+      const _tagClose=_ln.lastIndexOf(']');
+      if(_inTags&&_tagClose>=0&&/\S/.test(_ln.slice(_tagClose+1)))_inTags=false;
     }else if(!_isBlank){
       // Movetext (any other non-blank content) ends the tag section.
       _inTags=false;

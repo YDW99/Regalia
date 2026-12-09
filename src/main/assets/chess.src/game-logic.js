@@ -2072,7 +2072,11 @@ moveHistory:s.moveHistory?s.moveHistory.slice():[],posCount:new Map(s.posCount),
 // Chess960 identity fields — only present on Chess960 states (chess960.js).
 // Using conditional spread avoids adding undefined keys to standard-chess states.
 ...(s.chess960?{chess960:true}:{}),
-...(s.spid!=null?{spid:s.spid}:{})}}
+...(s.spid!=null?{spid:s.spid}:{}),
+// v1.2.4 round-124 (B5-09): an unreplayable restored history must STAY
+//   unreplayable — dropping the flag on the first clone re-enabled exactly the
+//   repetition claims the recovery prompt had just disabled.
+...(s.repetitionUnknown?{repetitionUnknown:true}:{})}}
 
 function sqAttackedFast(b,pos,byCo){if(!b||!pos||!inB(pos.row,pos.col)){return false;}const r=pos.row,c=pos.col;const pd=byCo==='white'?1:-1;if(inB(r+pd,c-1)&&b[r+pd][c-1]&&b[r+pd][c-1].color===byCo&&b[r+pd][c-1].type==='pawn'){return true;}if(inB(r+pd,c+1)&&b[r+pd][c+1]&&b[r+pd][c+1].color===byCo&&b[r+pd][c+1].type==='pawn'){return true;}for(const[dr,dc]of KNIGHT_OFFSETS){if(inB(r+dr,c+dc)&&b[r+dr][c+dc]&&b[r+dr][c+dc].color===byCo&&b[r+dr][c+dc].type==='knight')return true}for(let dr=-1;dr<=1;dr++){for(let dc=-1;dc<=1;dc++){if(!dr&&!dc){continue;}if(inB(r+dr,c+dc)&&b[r+dr][c+dc]&&b[r+dr][c+dc].color===byCo&&b[r+dr][c+dc].type==='king')return true}}for(const[dr,dc]of DIR_ROOK){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){const p=b[nr][nc];if(p){if(p.color===byCo&&(p.type==='rook'||p.type==='queen')){return true;}break}nr+=dr;nc+=dc}}for(const[dr,dc]of DIR_BISHOP){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){const p=b[nr][nc];if(p){if(p.color===byCo&&(p.type==='bishop'||p.type==='queen')){return true;}break}nr+=dr;nc+=dc}}return false}
 /**
@@ -3877,6 +3881,10 @@ function onEngineGoStarted(requestId){
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
+// v1.2.4 round-124 (B5-03): a pending setup start must not dispatch an engine
+//   move from ANY entry — onEngineReady()'s delayed callback reaches here too,
+//   and the game only begins after the explicit time-control choice.
+if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
 // v1.2.4 round-86 (P0-39): while the draw-claim prompt is up the game is
 //   suspended -- the AI must not move until the player accepts or declines.
 if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;

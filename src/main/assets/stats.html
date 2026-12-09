@@ -5545,7 +5545,16 @@ function onStatsPGNFileRead(content,truncated,token){
 }
 // round-54 (PR56 CR#11): explicit failure callback from StatsActivity —
 // separates "read failed" from "picker cancelled" (empty onStatsPGNFileRead).
-function onStatsPGNFileError(){_showStatsToast(T('pgn_read_failed'));}
+// v1.2.4 round-124 (B5-23): a failure receipt for a file the user already
+//   replaced (a paste clears the token) must not raise an error for the current
+//   import — same token filter as onStatsPGNFileRead.
+function onStatsPGNFileError(token){
+  if(typeof token==='string'&&token!==_statsImportToken){
+    console.warn('[stats] dropping stale PGN file read failure');
+    return;
+  }
+  _showStatsToast(T('pgn_read_failed'));
+}
 // v1.2.4 round-94 (P1-20 / I3): StatsActivity.onActivityResult posts
 //   onStatsHTMLExported(true,name) / (false,'') but stats.html had NO
 //   definition (only chess.src/ai-bridge.js defined it — a DIFFERENT page).

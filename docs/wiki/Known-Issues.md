@@ -57,7 +57,7 @@ PY
 
 根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-<!-- fact:bundle-sha256 -->57de0f9e9269574fa2e334c5b46bd47239bfddcfd3795f121268a24d5670de68<!-- /fact -->
+<!-- fact:bundle-sha256 -->8dec282ffdbadf905ad66079e62900cb9f1955c9e1da3941e7e05c983cc3bc72<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html
@@ -79,15 +79,15 @@ python3 verifier/v13/wiki-ledger.py
 
 本地生成的 APK 同样不等于已发布。远端写操作前必须展示变更并取得明确授权；不得根据历史授权自动 push、merge、发布或修改 PR。
 
-## 八、恢复快照的哈希重算尚未实施（round-117 记录）
+## 八、恢复快照的重复局面计数已改为逐 ply 重放（round-124 落地）
 
-**位置**：`src/main/assets/chess.src/ui.js` 的 `_recoveryDecodeState()`
+**位置**：`src/main/assets/chess.src/ui.js` 的 `_recoveryDecodeState()` / `_recoveryReplayCounts()`，以及 `game-logic.js` 的 `_positionKey()` / `cloneS()`
 
-恢复时用快照里保存的 `restored.hash` 直接播种 `posCount`，没有先按当前规则重算（`syncHash()`）。只有**跨版本恢复**（快照由哈希规则变更前的版本写入）才会出现保存值与同一棋盘全量哈希不一致；同一版本内写入的快照不受影响。
+round-124 起，恢复**不再**用快照里保存的 `restored.hash` 播种 `posCount`：快照自带的计数一律不信任，改为从初始局面**逐 ply 重放** `moveRecords`，用 `_positionKey()`（棋子＋行棋方＋绑具体王车的易位权＋仅合法时计入的 EP，139 字符定宽键）重建当前局面与每个历史前缀的计数。重放无法完成时**不再静默重置为 1**，而是清空计数并置 `repetitionUnknown`（三次申领与五次自动判和同时停用，并给出中英提示）；该标志随 `cloneS()` 传播，只有开新局或成功重建历史时才清除。
 
-**为什么 round-117 不做**：修复需要先确定契约（历史 `posCount` 键如何处理），并且与 `verifier/v13/round114-recovery-v2-contract-test.js` 的现有夹具（`hash=7000` + `posCount{7000:4}`）耦合；改动恢复路径的风险高于当前可达性。修复方向：恢复时先 `syncHash(restored)`，再用重算后的键重建 `posCount`（`tablebase.js:2814` 已有同形先例）。
+**仍然存在的限制**：Zobrist 哈希本身仍未在恢复时重算（`syncHash()` 只在落子路径上调用），因此跨版本快照的 `hash` 字段仍可能与当前规则不一致——但它**不再参与重复局面判定**，请勿再用它重建 `posCount`（round-117 记录的「先 `syncHash(restored)` 再用重算后的键重建」这一修复方向已作废）。
 
-**来源**：PR #68 CodeRabbit 评审（round-117 分诊，条目 A-5）。
+**来源**：PR #68 CodeRabbit 评审（round-117 分诊条目 A-5 → round-124 规则包 B7/N03 落地；第五批评审 B5-21 指出本节未同步）。
 
 ## 防回归说明：本轮已闭合的旧文档结论
 

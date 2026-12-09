@@ -346,6 +346,11 @@ public class EngineConfigHelper {
             return i < 0 ? null : values[i];
         }
 
+        /** v1.2.4 round-124 (B3): whether the option at {@code index} reached the engine. */
+        public boolean isSent(int index) {
+            return index >= 0 && index < count && status[index] == SENT;
+        }
+
         /** How many options actually reached the engine. */
         public int sentCount() {
             int sent = 0;
@@ -478,12 +483,13 @@ public class EngineConfigHelper {
                                 restore.add(new OptionRequest("Hash",
                                         String.valueOf(restoreHash)));
                                 final OptionBatchResult restored = callbacks.sendSetOptionBatch(restore);
-                                // v1.2.4 round-123 (R123-09): the restored manual
-                                //   values are what the engine runs now.
-                                if (restored != null && restored.sentCount() == restored.count) {
-                                    _lastAppliedThreads = restoreThreads;
-                                    _lastAppliedHash = restoreHash;
-                                }
+                                // v1.2.4 round-124 (B3): record PER OPTION. The
+                                //   all-or-nothing test dropped a Threads value
+                                //   that DID reach the engine when Hash failed,
+                                //   and the reverse case recorded a Hash that was
+                                //   never sent.
+                                if (restored != null && restored.isSent(0)) _lastAppliedThreads = restoreThreads;
+                                if (restored != null && restored.isSent(1)) _lastAppliedHash = restoreHash;
                             }
                         }
                     // v1.2.4 round-104 (T-19): catch Exception, not Throwable — the
@@ -638,15 +644,11 @@ public class EngineConfigHelper {
                         publish.add(new OptionRequest(OPT_THREADS, String.valueOf(optimalThreads)));
                         publish.add(new OptionRequest("Hash", String.valueOf(optimalHashMB)));
                         final OptionBatchResult published = callbacks.sendSetOptionBatch(publish);
-                        // v1.2.4 round-123 (R123-09): the detected values ARE what
-                        //   the engine runs from now on — record them as the last
-                        //   applied ones. The manual preference fields stay
-                        //   untouched (round-94 P1-11); a failed write leaves the
-                        //   previous record in place.
-                        if (published != null && published.sentCount() == published.count) {
-                            _lastAppliedThreads = optimalThreads;
-                            _lastAppliedHash = (int) optimalHashMB;
-                        }
+                        // v1.2.4 round-124 (B3): per-option recording — see the
+                        //   restore task above for why the all-or-nothing test
+                        //   both lost a sent value and recorded an unsent one.
+                        if (published != null && published.isSent(0)) _lastAppliedThreads = optimalThreads;
+                        if (published != null && published.isSent(1)) _lastAppliedHash = (int) optimalHashMB;
                     }
                     // v1.2.4 round-94 (P1-11): NEVER persist detected values
                     //   into the MANUAL preference fields. Auto-detected
@@ -859,6 +861,10 @@ public class EngineConfigHelper {
         int manualHash = 0;
         synchronized (_engineOptionSendLock) {
             final java.util.List<OptionRequest> batch = new java.util.ArrayList<OptionRequest>();
+            // v1.2.4 round-124 (B3): remember WHERE Threads/Hash sit in the batch
+            //   so the record can be updated per option after the send.
+            int threadsIdx = -1;
+            int hashIdx = -1;
             // v1.2.4 round-123 (R123-08): the switch is re-read HERE, inside the
             //   send lock — the snapshot taken at the top of the method was read
             //   OUTSIDE any lock, so a switch flipped in between decided from a
@@ -878,10 +884,12 @@ public class EngineConfigHelper {
                 //   setEngineThreads() is reachable from the JS bridge thread.
                 if (callbacks.engineSupportsOption(OPT_THREADS)) {
                     manualThreads = callbacks.getEngineThreads();
+                    threadsIdx = batch.size();
                     batch.add(new OptionRequest(OPT_THREADS, String.valueOf(manualThreads)));
                 }
                 if (callbacks.engineSupportsOption("Hash")) {
                     manualHash = callbacks.getEngineHash();
+                    hashIdx = batch.size();
                     batch.add(new OptionRequest("Hash", String.valueOf(manualHash)));
                 }
             }
@@ -914,14 +922,14 @@ public class EngineConfigHelper {
                 }
             }
             result = callbacks.sendSetOptionBatch(batch);
-            // v1.2.4 round-123 (R123-09): the manual values that just went out
-            //   are what the engine runs now. A failed write is named by the
-            //   batch ledger, so a failed option does not overwrite the record.
-            final String failedOption = (result != null) ? result.failedName() : null;
-            if (manualThreads > 0 && !OPT_THREADS.equals(failedOption)) {
+            // v1.2.4 round-124 (B3): only an option that actually reached the
+            //   engine may update the record. The old "failed name" test recorded
+            //   a Hash that was never sent (the batch aborted on Threads) and
+            //   recorded options that were not in the batch at all (autoConfig on).
+            if (manualThreads > 0 && result != null && result.isSent(threadsIdx)) {
                 _lastAppliedThreads = manualThreads;
             }
-            if (manualHash > 0 && !"Hash".equals(failedOption)) {
+            if (manualHash > 0 && result != null && result.isSent(hashIdx)) {
                 _lastAppliedHash = manualHash;
             }
         }

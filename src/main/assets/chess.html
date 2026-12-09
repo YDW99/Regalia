@@ -3379,7 +3379,11 @@ moveHistory:s.moveHistory?s.moveHistory.slice():[],posCount:new Map(s.posCount),
 // Chess960 identity fields — only present on Chess960 states (chess960.js).
 // Using conditional spread avoids adding undefined keys to standard-chess states.
 ...(s.chess960?{chess960:true}:{}),
-...(s.spid!=null?{spid:s.spid}:{})}}
+...(s.spid!=null?{spid:s.spid}:{}),
+// v1.2.4 round-124 (B5-09): an unreplayable restored history must STAY
+//   unreplayable — dropping the flag on the first clone re-enabled exactly the
+//   repetition claims the recovery prompt had just disabled.
+...(s.repetitionUnknown?{repetitionUnknown:true}:{})}}
 
 function sqAttackedFast(b,pos,byCo){if(!b||!pos||!inB(pos.row,pos.col)){return false;}const r=pos.row,c=pos.col;const pd=byCo==='white'?1:-1;if(inB(r+pd,c-1)&&b[r+pd][c-1]&&b[r+pd][c-1].color===byCo&&b[r+pd][c-1].type==='pawn'){return true;}if(inB(r+pd,c+1)&&b[r+pd][c+1]&&b[r+pd][c+1].color===byCo&&b[r+pd][c+1].type==='pawn'){return true;}for(const[dr,dc]of KNIGHT_OFFSETS){if(inB(r+dr,c+dc)&&b[r+dr][c+dc]&&b[r+dr][c+dc].color===byCo&&b[r+dr][c+dc].type==='knight')return true}for(let dr=-1;dr<=1;dr++){for(let dc=-1;dc<=1;dc++){if(!dr&&!dc){continue;}if(inB(r+dr,c+dc)&&b[r+dr][c+dc]&&b[r+dr][c+dc].color===byCo&&b[r+dr][c+dc].type==='king')return true}}for(const[dr,dc]of DIR_ROOK){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){const p=b[nr][nc];if(p){if(p.color===byCo&&(p.type==='rook'||p.type==='queen')){return true;}break}nr+=dr;nc+=dc}}for(const[dr,dc]of DIR_BISHOP){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){const p=b[nr][nc];if(p){if(p.color===byCo&&(p.type==='bishop'||p.type==='queen')){return true;}break}nr+=dr;nc+=dc}}return false}
 /**
@@ -5184,6 +5188,10 @@ function onEngineGoStarted(requestId){
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
+// v1.2.4 round-124 (B5-03): a pending setup start must not dispatch an engine
+//   move from ANY entry — onEngineReady()'s delayed callback reaches here too,
+//   and the game only begins after the explicit time-control choice.
+if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
 // v1.2.4 round-86 (P0-39): while the draw-claim prompt is up the game is
 //   suspended -- the AI must not move until the player accepts or declines.
 if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
@@ -14474,6 +14482,12 @@ function _pgnFirstGameSplit(text){
         _cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
         _inTags=true;   // the next game opens its own tag section
       }
+      // v1.2.4 round-124 (B5-06): one line may carry tags AND movetext
+      //   (`[Event "A"] 1. Nf3 Nf6 2. Ng1 Ng8 *`). The tag section ends there,
+      //   so the next game's tag line after a blank line still starts a new
+      //   game instead of both games being replayed as one.
+      const _tagClose=_ln.lastIndexOf(']');
+      if(_inTags&&_tagClose>=0&&/\S/.test(_ln.slice(_tagClose+1)))_inTags=false;
     }else if(!_isBlank){
       // Movetext (any other non-blank content) ends the tag section.
       _inTags=false;
@@ -18073,7 +18087,11 @@ function _pauseGameClock(){
     if(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null){
       const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
       const _c=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
-      if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _c.remainingSec==='number'){
+      // v1.2.4 round-124 (M05 / B4-01): entering review/setup after the game
+      //   ended must not commit the wall-clock time since the last tick —
+      //   nothing was ticking, so there is nothing to deduct.
+      if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _c.remainingSec==='number'
+         &&!(typeof gameOver!=='undefined'&&gameOver)){
         const _now=_monoNow();
         const _elapsedSec=Math.max(0,(_now-_c.lastMoveTimestamp)/1000);
         let _deductSec=_elapsedSec;
@@ -18370,7 +18388,12 @@ function _snapshotClocks(){
   const _now=(typeof _monoNow==='function')?_monoNow():null;
   // 棋钟已暂停：_pauseGameClock 已把暂停前的时间结算进 remainingSec，
   //   冻结期不能按当前时间重算，否则暂停越久快照里的余额越低。
-  const _paused=(typeof window!=='undefined'&&window._clockPauseStart!=null);
+  // v1.2.4 round-124 (M05 / B5-10): a FINISHED game is frozen too — resign and
+  //   timeout stop the tick interval without setting _clockPauseStart, so the
+  //   snapshot kept recomputing the balance from the last timestamp and
+  //   deducted the wall-clock time that passed after the game ended.
+  const _paused=(typeof window!=='undefined'&&window._clockPauseStart!=null)
+    ||(typeof gameOver!=='undefined'&&!!gameOver);
   const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
   const _side=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
   let _delayUsed=gameClocks.delayUsedSec||0;
@@ -18611,7 +18634,11 @@ function _askSetupGameStart(){
   for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]==='off'?' selected':'')+'>'+T(pair[1])+'</option>';}
   html+='</select><div id="setupStartFields"></div>'
     +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-p" style="flex:1 1 100%;justify-content:center;margin-top:4px" onclick="_confirmSetupGameStart()">'+T('setup_start_begin')+'</button></div>';
-  dlg.innerHTML=html;ov.appendChild(dlg);document.body.appendChild(ov);
+  dlg.innerHTML=html;ov.appendChild(dlg);
+  // v1.2.4 round-124 (B5-11): go through _openModal() so the dialog owns the
+  //   initial focus and the Tab trap. Escape must NOT start the game and must
+  //   not close the dialog without a choice — hence the no-op handler.
+  _openModal(ov,dlg,function(){});
   window._setupStartOverlay=ov;
   _refreshSetupStartFields();
 }
@@ -18628,11 +18655,15 @@ function _refreshSetupStartFields(){
 function _confirmSetupGameStart(){
   const cfg=window._setupStartCfg;if(!cfg)return;
   const ov=window._setupStartOverlay;
-  if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
+  if(ov&&typeof _closeModal==='function')_closeModal(ov);
+  else if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
   window._setupStartOverlay=null;window._setupStartCfg=null;
   if(typeof setDlgTimeControl==='function')setDlgTimeControl({type:cfg.type,baseSec:cfg.baseSec,incrementSec:cfg.incrementSec,delaySec:cfg.delaySec});
   if(typeof setSetupStartPending==='function')setSetupStartPending(false);
   if(typeof initGameClocks==='function')initGameClocks();
+  // v1.2.4 round-124 (B5-12): the first move's elapsed time starts HERE — the
+  //   wait in this dialog is not thinking time and must not reach %emt.
+  if(typeof setTurnStartTime==='function')setTurnStartTime(_monoNow());
   // The initial undo snapshot was taken before the choice — refresh its clocks.
   if(Array.isArray(stateHistory)&&stateHistory.length&&typeof _snapshotClocks==='function')stateHistory[0].clocks=_snapshotClocks();
   render();
@@ -20470,6 +20501,12 @@ function handleBackPress(){
     window._setupExitDialogDismiss();
     return;
   }
+  // v1.2.4 round-124 (B5-11): the setup-start dialog has exactly ONE action
+  //   ("start"), so BACK must neither start the game nor fall through to the
+  //   exit confirmation — it stays on the dialog until the player chooses.
+  if(typeof window!=='undefined'&&window._setupStartOverlay){
+    return;
+  }
   // Promotion (z-index:320) paints above the draw-claim prompt (z-index:300).
   // BACK therefore dismisses promotion first; accepting/declining a covered
   // draw claim here would close the wrong layer.
@@ -21179,9 +21216,16 @@ function _recoveryReplayCounts(initState,records){
   work.posKey=_positionKey(work);
   work.posCount.set(work.posKey,1);
   const byPly=[new Map(work.posCount)],keys=[work.posKey];
-  for(const rec of (Array.isArray(records)?records:[])){
+  const list=Array.isArray(records)?records:[];
+  for(let i=0;i<list.length;i++){
+    const rec=list[i];
     if(rec===null||rec===undefined){
-      work.currentTurn=OPP_COLOR[work.currentTurn];
+      // v1.2.4 round-124 (B5-02): the FIRST record of a black-to-move game is the
+      //   display placeholder pushed by _prependBlackToMovePlaceholder() — it
+      //   keeps the index, but the side to move is already black, so it must
+      //   NOT be replayed as a skipped move. Any other null IS a skipped move.
+      const _isLeadingPlaceholder=(i===0&&initState.currentTurn==='black');
+      if(!_isLeadingPlaceholder)work.currentTurn=OPP_COLOR[work.currentTurn];
       work.posKey=_positionKey(work);
       byPly.push(new Map(work.posCount));keys.push(work.posKey);
       continue;
@@ -21189,7 +21233,12 @@ function _recoveryReplayCounts(initState,records){
     const from=typeof rec.from==='string'?algPos(rec.from):rec.from;
     const to=typeof rec.to==='string'?algPos(rec.to):rec.to;
     if(!from||!to||!rec.piece)return null;
-    const undo=makeMvInPlace(work,{from:from,to:to,piece:rec.piece,promotion:rec.promotion||null});
+    const mv={from:from,to:to,piece:rec.piece,promotion:rec.promotion||null};
+    // v1.2.4 round-124 (B5-01): Chess960 castling is recognised ONLY from the
+    //   explicit flag (round-91), so the replay must carry it — enterReview()
+    //   and _replayMovesToState() already do.
+    if(rec.isCastling&&rec.piece.type==='king')mv.castle=(to.col===6)?'kingside':'queenside';
+    const undo=makeMvInPlace(work,mv);
     if(!undo)return null;
     byPly.push(new Map(work.posCount));keys.push(work.posKey);
   }
@@ -21483,8 +21532,14 @@ function _recoveryApplySnapshot(snap){
       //   keys written by an older scheme or by a different position, so they are
       //   never trusted. Replay from the initial position (the first history
       //   entry that precedes every record) and rebuild every prefix.
-      const _initEntry=(stateHistory.length&&stateHistory[0]&&stateHistory[0].state&&Array.isArray(stateHistory[0].state.board)
-        &&Array.isArray(stateHistory[0].moveRecords)&&stateHistory[0].moveRecords.length===0)?stateHistory[0]:null;
+      const _first=(stateHistory.length&&stateHistory[0]&&stateHistory[0].state&&Array.isArray(stateHistory[0].state.board)
+        &&Array.isArray(stateHistory[0].moveRecords))?stateHistory[0]:null;
+      // v1.2.4 round-124 (B5-02): a black-to-move game's first history entry
+      //   carries the display placeholder ([null]) — it is still the initial
+      //   position, so the replay must start from it.
+      const _initEntry=(_first&&(_first.moveRecords.length===0
+        ||(_first.moveRecords.length===1&&_first.moveRecords[0]===null
+           &&_first.state.currentTurn==='black')))?_first:null;
       const _replay=_initEntry?_recoveryReplayCounts(_initEntry.state,moveRecords):null;
       const _replayApply=function(entry){
         if(!entry||!entry.state||!Array.isArray(entry.state.board))return;
@@ -24154,8 +24209,15 @@ function _declineDrawClaim(){
   //   reason, so BOTH pre-move claims (fifty-move / threefold) are remembered
   //   under their own reason without suppressing a post-move claim.
   // v1.2.4 round-122 (R122-10): 走棋前的三次重复按结果局面记录，其余情况仍按当前局面
-  const _declinedHash=(_drawClaimPreMove&&_drawClaimStatusKey==='claim_repetition'&&_drawClaimPreMoveKey!=null)
-    ?_drawClaimPreMoveKey:gameState.hash;
+  // v1.2.4 round-124 (B5-04): a POST-move claim is looked up by gameStatus()
+  //   under the position key (game-logic.js `_pk`), so it must be RECORDED
+  //   under the same key — recording the Zobrist hash made every decline a
+  //   no-op and the prompt reopened at once. Pre-move claims keep hash /
+  //   _drawClaimPreMoveKey (that is what _offerPreMoveDrawClaim checks).
+  let _declinedHash;
+  if(_drawClaimPreMove&&_drawClaimStatusKey==='claim_repetition'&&_drawClaimPreMoveKey!=null)_declinedHash=_drawClaimPreMoveKey;
+  else if(_drawClaimPreMove)_declinedHash=gameState.hash;
+  else _declinedHash=gameState.posKey||_positionKey(gameState);
   _setDrawClaimDeclinedKey(_declinedHash+'|'+(_drawClaimPreMove?(_drawClaimStatusKey+'_premove'):_drawClaimStatusKey));
   _drawClaimPreMoveKey=null;
   _drawClaimPreMove=false;
@@ -28954,12 +29016,16 @@ function _pgnCacheImport(name){
       //   cancelled import must not latch the PGN cache manager.
       const _tok={};
       importPGNAsync(pgn,_tok).then(function(ok){
-        if(_tok.superseded){_pgnCacheOpInProgress=false;return;}   // superseded -- stay silent
+        // v1.2.4 round-124 (B14/M02 + B5-08): the generation check comes FIRST.
+        //   A newer cache import owns the re-entrancy flag now, so this callback
+        //   must not clear it — the old order cleared the NEWER operation's flag
+        //   and let a third cache operation start while it was still parsing.
+        if(_importEpoch!==_pgnCacheImportEpoch)return;
+        if(_tok.superseded){_pgnCacheOpInProgress=false;return;}   // superseded by a non-cache op -- still ours
         // v1.2.4 round-91 (P0-7): importPGN -> _resetGameUIState() clears
         //   _pgnCacheOpInProgress on the SUCCESS path, so testing that flag here
         //   skipped the whole callback (no success toast, no review re-entry).
         //   Only a genuinely newer cache operation may supersede this one.
-        if(_importEpoch!==_pgnCacheImportEpoch)return;
         if(typeof pgnImportCancelCount==='function'&&pgnImportCancelCount()!==_cancelsAtStart){
           _pgnCacheOpInProgress=false;
           return;   // superseded by a new game / pick — not a failure
@@ -28976,7 +29042,10 @@ function _pgnCacheImport(name){
         if(wasReviewMode){
           try{
             if(typeof enterReview==='function'){
-              window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
+              // v1.2.4 round-124 (B4-07): the user may have entered review by hand
+          //   inside this 100 ms window — entering again would overwrite
+          //   _preReviewSnapshot.gameState with the older position.
+          window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{if(typeof reviewMode==='undefined'||!reviewMode)enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
             }
           }catch(e){console.warn('[UI]',e?.message?e.message:e);}
         }
