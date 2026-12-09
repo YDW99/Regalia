@@ -437,9 +437,7 @@ __BATCH_RESULT_FIELD__
     @Override public boolean setEloField(int v) { return true; }
     @Override public boolean setAutoConfigField(boolean v) { return true; }
     @Override public boolean engineSupportsOption(String name) { return true; }
-    @Override public boolean sendSetOptionAndWait(String name, String value) {
-        return transport.callSendSetOptionAndWait(name, value);
-    }
+__SEND_SET_OPTION_AND_WAIT__
 __BATCH_CALLBACK__
     @Override public void sendUciCommand(String command) { transport.sendUciCommand(command); }
     @Override public void notifyEngineInfo() {}
@@ -743,12 +741,29 @@ def build_transport(stockfish_src, has_batch):
     return out, harness
 
 
+def fill_callbacks_signature(harness_src, config_helper_src):
+    """v1.2.4 round-124 (B4): the Callbacks override must match the interface of the
+    variant under test — the fixed pre-round-112 baseline still declares
+    sendSetOptionAndWait as void, the production helper returns boolean. The A/B
+    diff test compiles this SAME template against both."""
+    if re.search(r'boolean\s+sendSetOptionAndWait\s*\(', config_helper_src):
+        impl = ('    @Override public boolean sendSetOptionAndWait(String name, String value) {\n'
+                '        return transport.callSendSetOptionAndWait(name, value);\n'
+                '    }')
+    else:
+        impl = ('    @Override public void sendSetOptionAndWait(String name, String value) {\n'
+                '        transport.callSendSetOptionAndWait(name, value);\n'
+                '    }')
+    return harness_src.replace('__SEND_SET_OPTION_AND_WAIT__', impl)
+
+
 def run_variant(config_helper_src, stockfish_src, has_batch, label):
     """Compile one variant (production or baseline) and run the scenarios.
 
     Returns the parsed report: {scenario: {...}}.
     """
     transport_src, harness_src = build_transport(stockfish_src, has_batch)
+    harness_src = fill_callbacks_signature(harness_src, config_helper_src)
     with tempfile.TemporaryDirectory(prefix='regalia-r112-o03-') as tmp:
         base = Path(tmp)
         src = base / 'src'
