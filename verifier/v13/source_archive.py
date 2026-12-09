@@ -263,8 +263,13 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   Previous round-128 pin fa8d9d71911c45edfd7aec8899a511f76f8a1df97ffe5db1c6b383a8184b5e88 / 1845171 B / 30083 LF retained above as history.
 # v1.2.4 round-129: AI levels 1-6 now span Stockfish's declared UCI_Elo range evenly
 #   (1320/1694/2068/2442/2816/3190); manuals and docs updated. Rebuilt chess.html.
-#   Current SHA-256 4ccc14d4ddf32a6f8bbf495dcfa8c6cd75e9ca609c3bb0e8299789075254c92e / 1845351 B / 30085 LF.
-BUNDLE_SHA256 = "4ccc14d4ddf32a6f8bbf495dcfa8c6cd75e9ca609c3bb0e8299789075254c92e"
+#   Previous round-130 pin 4ccc14d4ddf32a6f8bbf495dcfa8c6cd75e9ca609c3bb0e8299789075254c92e / 1845351 B / 30085 LF retained above as history.
+# v1.2.4 round-131: CodeRabbit batches 16-18 — go-write toast timing, flip-side request
+#   invalidation, Elo valueAsNumber, MultiPV receipt trimming, PGN scanner/pre-check,
+#   recovery snapshot source, stats move-number/nested-RAV handling and the Java option
+#   bookkeeping. Rebuilt chess.html.
+#   Current SHA-256 bd89607a4392524c89b3d14eb3f9c17db4a32bdd22110099b345ff3149621828 / 1849042 B / 30139 LF.
+BUNDLE_SHA256 = "bd89607a4392524c89b3d14eb3f9c17db4a32bdd22110099b345ff3149621828"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
