@@ -68,16 +68,12 @@ def read_source(relative: str, revision: str | None) -> str:
     )
 
 
-def method(source: str, signature: str) -> str:
-    """Return one method verbatim, skipping string/char literals and comments.
+def _matching_brace(source: str, opening: int) -> int:
+    """Index of the '}' that closes the '{' at `opening`, or -1.
 
-    A naive brace counter terminates early on a brace inside a literal or a
-    comment, which silently truncated the extracted body.
+    String/char literals and comments are skipped: a naive brace counter terminates
+    early on a brace inside one, which silently truncated the extracted body.
     """
-    start = source.find(signature)
-    if start < 0:
-        raise AssertionError(f"missing production method: {signature}")
-    opening = source.find("{", start)
     depth = 0
     index = opening
     length = len(source)
@@ -109,9 +105,20 @@ def method(source: str, signature: str) -> str:
         elif char == "}":
             depth -= 1
             if depth == 0:
-                return source[start : index + 1]
+                return index
         index += 1
-    raise AssertionError(f"unterminated production method: {signature}")
+    return -1
+
+
+def method(source: str, signature: str) -> str:
+    """Return one method verbatim, skipping string/char literals and comments."""
+    start = source.find(signature)
+    if start < 0:
+        raise AssertionError(f"missing production method: {signature}")
+    end = _matching_brace(source, source.find("{", start))
+    if end < 0:
+        raise AssertionError(f"unterminated production method: {signature}")
+    return source[start : end + 1]
 
 
 def toolchain() -> tuple[str, str]:
@@ -329,9 +336,9 @@ def critical_section_containing(source: str, needle: str) -> str:
     """Return the innermost `synchronized (_evalOptionLock) { ... }` block that
     contains `needle`.
 
-    Brace-aware so a LATER critical section cannot satisfy the check, and the
-    needle is re-verified inside the located block. Comments/strings are not
-    skipped: the call sites this is used on contain neither.
+    Brace-aware through the SHARED scanner (string/char literals and comments are
+    skipped), so a LATER critical section cannot satisfy the check, and the needle
+    is re-verified inside the located block.
     """
     position = source.find(needle)
     if position < 0:
@@ -340,19 +347,13 @@ def critical_section_containing(source: str, needle: str) -> str:
     if opening < 0:
         raise AssertionError("needle is not inside a _evalOptionLock critical section")
     start = source.find("{", opening)
-    depth = 0
-    for index in range(start, len(source)):
-        char = source[index]
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                block = source[start:index + 1]
-                if needle not in block:
-                    raise AssertionError("needle is outside the located critical section")
-                return block
-    raise AssertionError("unterminated _evalOptionLock critical section")
+    end = _matching_brace(source, start)
+    if end < 0:
+        raise AssertionError("unterminated _evalOptionLock critical section")
+    block = source[start : end + 1]
+    if needle not in block:
+        raise AssertionError("needle is outside the located critical section")
+    return block
 
 
 def build(class_name: str, source: str, expect_old: bool, baseline: bool) -> str:
