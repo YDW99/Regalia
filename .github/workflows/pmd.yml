@@ -46,4 +46,6 @@ jobs:
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: pmd-report.sarif
-        if: always()
+        # PMD 在 analyzeModifiedFilesOnly 且无改动 Java 文件时会提前退出、不产出 SARIF；
+        # 此时跳过上传，否则 upload-sarif 因缺文件而失败（会让不含 Java 改动的 PR 永远红灯）。
+        if: always() && hashFiles('pmd-report.sarif') != ''
