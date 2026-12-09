@@ -437,8 +437,8 @@ __BATCH_RESULT_FIELD__
     @Override public boolean setEloField(int v) { return true; }
     @Override public boolean setAutoConfigField(boolean v) { return true; }
     @Override public boolean engineSupportsOption(String name) { return true; }
-    @Override public void sendSetOptionAndWait(String name, String value) {
-        transport.callSendSetOptionAndWait(name, value);
+    @Override public boolean sendSetOptionAndWait(String name, String value) {
+        return transport.callSendSetOptionAndWait(name, value);
     }
 __BATCH_CALLBACK__
     @Override public void sendUciCommand(String command) { transport.sendUciCommand(command); }
@@ -552,14 +552,30 @@ def build_transport(stockfish_src, has_batch):
             extract_method(code, 'private void scheduleOptionBatchWatchdog('),
             extract_method(code, 'private void awaitReadyAfterNewGame(String callerTag)'),
         ])
-        resolve = '            onEngineReadyOk();'
+        resolve = ('            _readyOkOwnerReader = Thread.currentThread();\n'
+                   '            onEngineReadyOk();')
         batch_fields = ('    final java.util.ArrayDeque<ReadyOkRequest> _pendingReadyOkRequests =\n'
-                       '            new java.util.ArrayDeque<ReadyOkRequest>();')
+                       '            new java.util.ArrayDeque<ReadyOkRequest>();\n'
+                       '    // v1.2.4 round-124 (B22): the session / request identity the extracted\n'
+                       '    //   production methods rely on (no cross-instance static owner any more).\n'
+                       '    final java.util.concurrent.atomic.AtomicLong _engineSessionSeq =\n'
+                       '            new java.util.concurrent.atomic.AtomicLong(0);\n'
+                       '    volatile long _engineSessionId = 0;\n'
+                       '    final java.util.concurrent.atomic.AtomicLong _readyOkRequestSeq =\n'
+                       '            new java.util.concurrent.atomic.AtomicLong(0);\n'
+                       '    volatile Thread _readyOkOwnerReader = null;\n'
+                       '    final Object _readyPublishLock = new Object();\n'
+                       '    private ReadyOkRequest newReadyOkRequest(CountDownLatch latch,\n'
+                       '                                             EngineConfigHelper.OptionBatchResult batch) {\n'
+                       '        return new ReadyOkRequest(latch, batch, _engineSessionId,\n'
+                       '                _readyOkRequestSeq.incrementAndGet());\n'
+                       '    }')
         batch_wrapper = '''    EngineConfigHelper.OptionBatchResult callSendSetOptionBatch(
             java.util.List<EngineConfigHelper.OptionRequest> options) {
         return sendSetOptionBatch(options);
     }
-    void respondReadyOk() { onEngineReadyOk(); }
+    void respondReadyOk() { _readyOkOwnerReader = Thread.currentThread(); onEngineReadyOk(); }
+    void respondReadyOkFromRetiredReader() { onEngineReadyOk(); }
     int pendingReadyCount() {
         synchronized (_readyOkLock) { return _pendingReadyOkRequests.size(); }
     }

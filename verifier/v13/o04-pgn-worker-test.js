@@ -613,6 +613,21 @@ function compareTextStage(syncText,workerText,label){
     H.check(fen!=='','the newest small import was applied');
   }
 
+  // -------------------------------------------------------------------------
+  // v1.2.4 round-124 (B8-07 / B9-02): the tag section ends at the last REAL tag
+  //   pair. A trailing comment is not movetext, and a ']' inside a comment is
+  //   not the end of the tags.
+  // -------------------------------------------------------------------------
+  {
+    const split=vm.runInContext('_pgnFirstGameSplit',S);
+    const a=split('[Event "A"] 1. Nf3 Nf6 2. Ng1 Ng8 * ; [%eval 0.00]\n\n[Event "B"]\n\n1. e4 *');
+    H.check(a.length===2,'B8-07 movetext followed by a "; [%eval ...]" comment still starts the next game');
+    const b=split('[Event "A"] ; note\n[Site "S"]\n\n1. e4 *');
+    H.check(b.length===1,'B9-02 a trailing "; note" after a tag is not movetext');
+    const c=split('[Event "A"] {note} 1. e4 *\n\n[Event "B"]\n\n1. d4 *');
+    H.check(c.length===2,'B9-02 a brace comment after the tags does not hide the movetext on the same line');
+  }
+
   H.summary('o04-pgn-worker-test');
 })().catch(e=>{
   console.error('o04-pgn-worker-test: ERROR',e&&e.stack?e.stack:e);

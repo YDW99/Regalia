@@ -121,6 +121,11 @@ const CASES=[
     pgn:'[FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"]\n\n1. e4 (1. d4 d5 (1... Nf6)) e5',
     expect:(out)=>out.includes('(1.d4 d5) (1.d4 Nf6)'),
   },
+  {
+    name:'a Black-to-move start numbers its RAVs as Black moves (round-124 B9-08)',
+    pgn:'[Event "x"]\n\n1... e5 (1... d5 (1... c5)) 2. e4 *',
+    expect:(out)=>out.includes('(1...d5)')&&out.includes('(1...c5)')&&!out.includes('1.d5')&&!out.includes('1.c5'),
+  },
 ];
 
 for(const c of CASES){
@@ -128,6 +133,10 @@ for(const c of CASES){
   try{out=flatten(c.pgn);}catch(e){err=e;}
   check(err===null&&c.expect(out),c.name+(err?(' ('+err.message+')'):('')));
 }
+
+// v1.2.4 round-124 (B9-09): the flattened RAV of a frame must not re-walk its parent
+//   chain — 2,000 nested levels cost ~2M parent visits on the synchronous first render.
+check(source.indexOf('while(top.parent&&top.parent!==root)top=top.parent')===-1&&source.indexOf('var top=fr.top;')>=0,'B9-09 the flattener carries the top-level frame instead of re-walking every parent chain');
 
 // ---- the negative space: without the ";" branch the comment becomes moves --
 {

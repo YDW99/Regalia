@@ -53,5 +53,26 @@ for(const [lang,checksLabel,matesLabel] of [['zh','将军','将杀'],['en','Chec
 }
 run("_lang='zh';");check(run("T('checkmates')")==='将杀','Chinese checkmate label resolves through production i18n');
 run("_lang='en';");check(run("T('checkmates')")==='Checkmates','English checkmate label resolves through production i18n');
+// v1.2.4 round-124 (B9-07 / B10-07): the displayed move number comes from the ply
+//   RELATIVE to the first move, plus the black-first offset and the FEN start move.
+sandbox._r124Pgn='[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23"]\n\n23... e5 24. e4 *';
+run('window.__p1=parsePGN(_r124Pgn);');
+check(run('moveNumDisplay(0,__p1)')==='23...'&&run('moveNumDisplay(1,__p1)')==='24.','B9-07 a standalone FEN-started Black-to-move PGN shows 23... and 24.');
+run("window.__p2={moves:[{tokenIdx:1},{tokenIdx:2}],isBlackToMoveStart:true,startFEN:null};");
+check(run('moveNumDisplay(0,__p2)')==='1...'&&run('moveNumDisplay(1,__p2)')==='2.','B9-07 the main-app handoff with its black-first placeholder shows 1... and 2.');
+run("window.__p3={moves:[{tokenIdx:1},{tokenIdx:2},{tokenIdx:-1}],isBlackToMoveStart:true,startFEN:null};");
+check(run('moveNumDisplay(2,__p3)')==='2...','B10-07 a variation move without a token index is numbered by its own display order');
+// v1.2.4 round-124 (B10-08): a draw terminal carries no cp score.
+run("window.__draw={eval:0,kind:'terminal',result:'1/2-1/2'};");
+check(run('_statsEvalLabel(__draw)')==='½–½','B10-08 a draw terminal is labelled ½–½, never a numeric 0.00');
+check(run('_statsPairHasNoCpClass({before:{eval:800},after:__draw})')===true&&run('_statsPairHasNoCpClass({before:{eval:99999,mate:1},after:__draw})')===false,'B10-08 a draw terminal after a non-mate evaluation has no cp classification');
+sandbox._r124Pgn2='1. e4 e5 2. Nf3';
+run("_payload={pgn:_r124Pgn2,moveRecords:null,evals:[{eval:800},{eval:800},{eval:0,kind:'terminal',result:'1/2-1/2'}],visualAnnotations:null,gameVariant:null};_lang='en';");
+const drawHtml=run('renderStats(parsePGN(_r124Pgn2),_payload.evals)');
+check(drawHtml.includes('<span class="classification blunder">Blunder: 0</span>'),'B10-08 a draw terminal is not counted as a blunder');
+// v1.2.4 round-124 (B9-06): a variation of a Black-to-move game replays from the
+//   initial position the MAINLINE parse used (initState with black to move).
+run("_payload={pgn:'1... e5 (1... d5) 2. e4 *',moveRecords:null,evals:null,visualAnnotations:null,gameVariant:null};_variations=[{mainIdxBefore:0,moves:['d5'],sideAtStart:'black'}];render=function(){};selectVariationMove(0,0);");
+check(run("_variationMoves&&_variationMoves.length===1&&_variationMoves[0].notation==='d5'"),'B9-06 a variation of a Black-to-move game is replayed from the mainline initial position');
 if(failed){console.error(`round114-stats-tactics-contract: passed=${passed} failed=${failed}`);process.exitCode=1;}
 else console.log(`round114-stats-tactics-contract: OK passed=${passed}`);

@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `4eda7d806e8e0ee79ed712ebc1956097404384fea8c21262a9d59bbf2b4de206`
-> / 1812758 B / 29608 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2`
+> / 1828774 B / 29851 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -623,3 +623,12 @@ v1.2.4 round-124 (2026-12-09): license-classification CORRECTION (CodeRabbit PR#
   - runs/round66-audit.md, runs/round67-audit.md: GPL v3, unchanged (the documents carry no licence header; the ledger tag is the only record).
   - No source licence header was changed and no verifier logic was touched. The gates' licence assertions (v11/v13 source-gate.py) read src/main/java/com/Regalia/README.license and src/main/README.license, NOT this file, so this correction cannot affect them; the Java classification itself was re-checked against every file header and shows no mismatch (v11 AGPL 7 / GPL 12, v13 AGPL 7 / GPL 13).
   - CORRECTION (same round, 2026-12-09, owner decision): runs/r62-negative-tests.sh is **AGPL v3**, not GPL v3. The script now carries the project's standard AGPL v3 header (added this round, right after the shebang); the GPL statement in the round-124 correction entry above was made while the file had no licence header and is superseded by the file's own header. The round-66/67 entries (lines 200, 171) and the round-67 classification sentence ("shell scripts ... GPL v3", lines 180-181) that led to it are historical and stay as written.
+
+v1.2.4 round-124 (2026-12-09): batches 8/9/10 + engine/analysis packages — v11/v13
+  source_archive.py pin advanced to 81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2
+  (1828774 B / 29851 LF); round114-recovery-v2 / round114-game-runtime /
+  round114-stats-tactics / rav-flatten-diff / o04 / eval-persistence assertions
+  strengthened (B8-02/B9-04/B8-09, B8-01/06/08/10/14, B9-01/03/05/10,
+  B10-01/02/03/05/06/07/08, B9); round112_o03_harness.py follows the new readyok
+  identity model and the boolean sendSetOptionAndWait. License classification
+  UNCHANGED.

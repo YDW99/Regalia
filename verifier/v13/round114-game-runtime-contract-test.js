@@ -72,6 +72,10 @@ function load(){
   vm.runInContext(productionSource(),s,{filename:rev?'round114.baseline.js':'round114.production.js'});
   run(s,`
     window.__renders=0;window.__evals=0;window.__aiMoves=0;
+    // v1.2.4 round-124: keep the production entry points reachable for the B8-08 /
+    //   B10-01 contracts below, which must exercise the REAL functions.
+    window.__realRequestEngineEval=requestEngineEval;
+    window.__realDoAIMove=doAIMove;
     render=function(){__renders++;};
     requestEngineEval=function(){__evals++;};
     doAIMove=function(){__aiMoves++;};
@@ -269,7 +273,9 @@ async function exercise(name,body){
     run(s,"__n02Setup('4k3/8/8/8/8/8/8/4KR2 w - - 0 1',{whiteKingside:true,whiteKingsideRookFile:5});sqClick(7,4);sqClick(7,5);");
     check(run(s,"moveRecords.length===1&&moveRecords[0].isCastling===true&&gameState.board[7][6]&&gameState.board[7][6].type==='king'&&gameState.board[7][5]&&gameState.board[7][5].type==='rook'"),'N02 castling with the rook already on its destination still moves the king');
     // I. accessible hint text exists in both languages
-    check(run(s,"(_lang='zh',T('castle_rook_hint').length>0)&&(_lang='en',T('castle_rook_hint').length>0)"),'N02 the castling-rook hint has Chinese and English text');
+    // v1.2.4 round-124 (B8-10): length>0 also passes when T() falls back to the other
+    //   language or to the key name — compare the expected text in BOTH languages.
+    check(run(s,"(_lang='zh',T('castle_rook_hint'))==='可点击这辆车进行易位'&&(_lang='en',T('castle_rook_hint'))==='Tap this rook to castle'"),'B8-10 the castling-rook hint has the expected Chinese and English text');
   });
 
   await exercise('US delay semantics (round-124)',async s=>{
@@ -301,6 +307,161 @@ async function exercise(name,body){
     check(run(s,'gameClocks.delayUsedSec===2&&_clockDelayAllowance()===1'),'US delay: a pause inside the same turn consumes the delay instead of re-granting it');
     run(s,'window.__snapC=_snapshotClocks();_restoreClocks(__snapC);');
     check(run(s,'gameClocks.delayUsedSec===2&&_clockDelayAllowance()===1'),'US delay: undo/redo restores the consumed delay of the same turn');
+  });
+
+  await exercise('B8-01/B8-08 a pending setup start offers no claim and dispatches no evaluation',async s=>{
+    run(s,`
+      __newGame();
+      gameState=initState();gameState.currentTurn='white';playerColor='white';
+      gameOver=null;setupMode=false;reviewMode=false;showDrawClaimPrompt=false;
+      setSetupStartPending(true);
+      gameState.halfMoveClock=99;
+      window.__preMove=_offerPreMoveDrawClaim({row:7,col:6},{row:5,col:5},null);
+      gameState.halfMoveClock=100;_cachedStatus=null;_cachedStatusKey='';
+      window.__claimStatus=gameStatus(gameState);
+      _applyGameOver(__claimStatus);
+      window.__promptWhilePending=!!showDrawClaimPrompt;
+      window.__dispatches=0;
+      AndroidBridge=new Proxy(AndroidBridge,{get:function(t,k){const v=t[k];if(typeof v==='function'&&String(k).indexOf('engineEval')===0){return function(){__dispatches++;};}return v;}});
+      requestEngineEval=__realRequestEngineEval;
+      onEngineReady();
+      window.__readyTimer=Array.from(__timers.entries()).filter(function(x){return x[1].ms===300;}).slice(-1)[0][0];
+      __timers.get(__readyTimer).fn();
+      window.__dispatchesWhilePending=__dispatches;
+    `);
+    check(run(s,'__preMove===false'),'B8-01 no pre-move draw claim is offered while the start choice is pending');
+    check(run(s,'__promptWhilePending===false'),'B8-01 no draw-claim prompt is raised while the start choice is pending');
+    check(run(s,'__dispatchesWhilePending===0'),'B8-08 the engine-ready path dispatches no evaluation while the start choice is pending');
+    run(s,'setSetupStartPending(false);_cachedStatus=null;_cachedStatusKey="";window.__st=gameStatus(gameState);_applyGameOver(__st);__realRequestEngineEval();');
+    check(run(s,'__st==="claim_50move"&&showDrawClaimPrompt===true'),'B8-01 the claim is offered again once the game has started');
+    check(run(s,'__dispatches>=1'),'B8-08 the evaluation is dispatched once the game has started');
+  });
+
+  await exercise('B8-14 a new game from a setup position clears the unreplayable marker',async s=>{
+    run(s,`
+      __newGame();
+      gameState.repetitionUnknown=true;gameState.posCount=new Map();
+      setupMode=true;
+      _exitSetupImpl();
+      window.__b814={unknown:!!gameState.repetitionUnknown,count:gameState.posCount.get(gameState.posKey)};
+    `);
+    check(run(s,'__b814.unknown===false&&__b814.count===1'),'B8-14 the setup commit starts a fresh, fully known repetition history');
+  });
+
+  await exercise('B9-01 a skipped PGN token refreshes the position key',async s=>{
+    run(s,`
+      __newGame();
+      playerColor='black';
+      importPGN('[Event "B9-01"]\\n\\n1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 5. Qa4 *');
+      window.__b9={turn:gameState.currentTurn,keyOk:gameState.posKey===_positionKey(gameState),status:gameStatus(gameState)};
+    `);
+    check(run(s,'__b9.turn==="black"&&__b9.keyOk===true'),'B9-01 the skipped token recomputes the position key for the side now to move');
+    check(run(s,'__b9.status!=="claim_repetition"'),'B9-01 no repetition claim is offered to the wrong side after a skipped token');
+  });
+
+  await exercise('B9-03 entering setup after a resignation does not charge the wait',async s=>{
+    run(s,`
+      __newGame();
+      dlgTimeControl={type:'sudden',baseSec:300,incrementSec:0,delaySec:0};
+      initGameClocks();
+      __setNow(2000);
+      gameClocks.white.lastMoveTimestamp=2000;gameClocks.black.lastMoveTimestamp=2000;
+      _resignGame();
+      __setNow(22000);
+      window.__before={w:gameClocks.white.remainingSec,b:gameClocks.black.remainingSec};
+      toggleSetup();
+      window.__after={w:gameClocks.white.remainingSec,b:gameClocks.black.remainingSec,setup:setupMode};
+    `);
+    check(run(s,'__after.setup===true&&__after.w===__before.w&&__after.b===__before.b'),'B9-03 the wait after a resignation is not charged to the old clock when entering setup');
+  });
+
+  await exercise('B9-10 the timed dispatch reads the clock at dispatch time',async s=>{
+    run(s,`
+      __newGame();
+      gameState.currentTurn='black';playerColor='white';
+      gameClocks={type:'sudden',baseSec:10,incrementSec:0,delaySec:0,delayUsedSec:0,
+        white:{remainingSec:10,displayRemainingSec:10,lastMoveTimestamp:1000},
+        black:{remainingSec:10,displayRemainingSec:10,lastMoveTimestamp:1000}};
+      window.__go=null;
+      AndroidBridge.isEngineReady=function(){return true;};
+      AndroidBridge.engineGoTimed=function(fen,level,newGame,wMs,bMs){__go={w:wMs,b:bMs};};
+      isEcoBookAllowed=function(){return false;};
+      __setNow(1150);
+      _requestStockfishMove();
+    `);
+    check(run(s,'__go&&__go.b===9850'),'B9-10 the side to move is dispatched with the time left at dispatch, not at the last tick');
+    check(run(s,'__go&&__go.w===10000'),'B9-10 the side not to move keeps its committed balance');
+  });
+
+  await exercise('B10-01 a queued AI callback whose request was replaced dispatches nothing',async s=>{
+    run(s,`
+      __newGame();
+      gameState.currentTurn='black';playerColor='white';
+      window.__ai=0;
+      AndroidBridge.isEngineReady=function(){return true;};
+      AndroidBridge.engineGoTimed=function(){__ai++;};
+      isEcoBookAllowed=function(){return false;};
+      __realDoAIMove();
+      window.__q1=Array.from(__timers.entries()).filter(function(x){return x[1].ms===0;}).slice(-1)[0][0];
+      _invalidateAiRequest('engine-ready');
+      isAIThinking=false;
+      __realDoAIMove();
+      __timers.get(__q1).fn();
+    `);
+    check(run(s,'__ai===0'),'B10-01 the stale queued callback of a replaced request dispatches no search');
+  });
+
+  await exercise('B10-02/03/05 the PGN file request slot keeps an older read alive',async s=>{
+    run(s,`
+      __newGame();
+      window.__imports=0;window.__started=[];window.__refuse=false;
+      importPGNAsync=function(){__imports++;return Promise.resolve(true);};
+      AndroidBridge.openPGNFilePicker=function(id){__started.push(id);return __refuse?false:true;};
+      importPGNFile();window.__a=__started[0];
+      importPGNFile();window.__b=__started[1];
+      onPGNFileRead('[Event "A"]\\n\\n1. e4 *',__a);
+      window.__afterA={imports:__imports};
+      onPGNImportCancelled(__b);
+      window.__afterCancelB={imports:__imports};
+      __imports=0;
+      importPGNFile();window.__a2=__started[2];
+      importPGNFile();window.__b2=__started[3];
+      __refuse=true;
+      importPGNFile();window.__c2=__started[4];
+      onPGNImportCancelled(__b2);
+      onPGNFileRead('[Event "A2"]\\n\\n1. e4 *',__a2);
+      window.__afterRefusedC={imports:__imports};
+      __imports=0;__refuse=false;
+      importPGNFile();window.__a3=__started[5];
+      importPGNFile();window.__b3=__started[6];
+      onPGNFilePickerStartFailed(__b3);
+      onPGNFileRead('[Event "A3"]\\n\\n1. e4 *',__a3);
+      window.__afterAsyncFail={imports:__imports};
+    `);
+    check(run(s,'__afterA.imports===0'),'B10-03 an older read that lands while the newer pick is unconfirmed is kept, not discarded');
+    check(run(s,'__afterCancelB.imports===1'),'B10-03 cancelling the newer pick replays the older read');
+    check(run(s,'__afterRefusedC.imports===1'),'B10-05 a refused pick restores both request fields, so the earlier read still delivers');
+    check(run(s,'__afterAsyncFail.imports===1'),'B10-02 an async start failure hands the previous request back');
+  });
+
+  await exercise('B10-06/B8-06 the setup-start controls have accessible names and show what they hold',async s=>{
+    run(s,`
+      window.__els=[];
+      document.createElement=function(){const e={style:{},classList:{add(){},remove(){},toggle(){},contains(){return false}},
+        addEventListener(){},appendChild(){},setAttribute(){},querySelector(){return null},innerHTML:'',focus(){}};__els.push(e);return e;};
+      window.__box={innerHTML:''};
+      document.getElementById=function(id){return id==='setupStartFields'?__box:null;};
+      _openModal=function(){};_closeModal=function(){};
+      _askSetupGameStart();
+      window.__dlgHtml=__els[1].innerHTML;
+      window._setupStartCfg.type='fischer';
+      _refreshSetupStartFields();
+      window.__fieldsHtml=__box.innerHTML;
+    `);
+    check(run(s,"__dlgHtml.indexOf('<label for=\"setupStartType\"')>=0&&__dlgHtml.indexOf('id=\"setupStartType\"')>=0"),'B10-06 the time-control selector has a visible label bound by id');
+    check(run(s,"__fieldsHtml.indexOf('for=\"setupStartBase\"')>=0&&__fieldsHtml.indexOf('id=\"setupStartBase\"')>=0&&__fieldsHtml.indexOf('for=\"setupStartInc\"')>=0&&__fieldsHtml.indexOf('id=\"setupStartInc\"')>=0"),'B10-06 each numeric input has an id its visible label points at');
+    check(run(s,"__fieldsHtml.indexOf('if(k!==v)this.value=k')>=0&&__fieldsHtml.indexOf('this.value=Math.round(window._setupStartCfg.baseSec/60)')>=0"),'B8-06 an out-of-range entry is clamped back into the field and a cleared field is refilled');
+    check(run(s,"(_lang='zh',T('time_control_type'))==='计时方式'&&(_lang='en',T('time_control_type'))==='Time control'"),'B10-06 the selector label has the expected Chinese and English text');
   });
 
   console.log('round114-game-runtime-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));

@@ -140,7 +140,10 @@ exercise('legacy fallback',s=>{
   `);
   check(run(s,'__legacyApplied===true'),'legacy snapshot without schema v2 fields applies');
   check(run(s,'gameState.repetitionUnknown===true&&gameState.posCount instanceof Map&&gameState.posCount.size===0&&gameStatus(gameState)!==\'claim_repetition\''),'B7 missing legacy repetition data is marked unknown, never a fabricated count of one');
-  check(run(s,'stateHistory.length===1&&stateHistory[0].state.hash===6060&&stateHistory[0].state.posCount.get(_positionKey(stateHistory[0].state))===1'),'missing history still gets a playable base-state fallback with a rebuilt count');
+  // v1.2.4 round-124 (B8-02): the fallback entry is SYNTHETIC (current position, empty
+  //   move list) — it must NOT seed a replay, or that position is counted twice and the
+  //   player can claim a threefold repetition one occurrence early.
+  check(run(s,'stateHistory.length===1&&stateHistory[0].state.hash===6060&&stateHistory[0].recoveryBase===true&&stateHistory[0].state.repetitionUnknown===true&&stateHistory[0].state.posCount.size===0'),'B8-02 missing history still gets a playable base-state fallback that seeds no repetition count');
   check(run(s,'_redoStack.length===0'),'missing redo data falls back to an empty stack');
   check(run(s,'gameClocks.white.remainingSec===99&&gameClocks.white.displayRemainingSec===99&&gameClocks.black.remainingSec===200&&gameClocks.white.lastMoveTimestamp===20000'),'R120-12 legacy clocks rebase timestamps and the side to move resumes from its live value');
   check(run(s,'dlgTimeControl.type===\'sudden\'&&dlgTimeControl.baseSec===300&&dlgTimeControl.incrementSec===0&&dlgTimeControl.delaySec===0'),'missing legacy timeControl is derived from the clock snapshot');
@@ -253,6 +256,56 @@ exercise('R120-10 undo refuses the synthetic recovery base',s=>{
   `);
   check(run(s,'__legacy2Applied===true&&__baseLen===1&&stateHistory[0].recoveryBase===true'),'R120-10 a snapshot without history gets a marked synthetic base');
   check(run(s,'__afterUndo.moves===2&&__afterUndo.history===1&&__afterUndo.redo===0&&__afterUndo.hash===4300'),'R120-10 undo refuses the synthetic base and keeps every restored move');
+});
+
+exercise('B8-02 the synthetic recovery base never seeds a repetition replay',s=>{
+  run(s,`
+    // The pieces are back on their squares but White has lost the kingside castling
+    // right — the B8-02 shape: an old snapshot that kept only the post-move position
+    // plus the four records, with no stateHistory.
+    gameState=cloneS(initState());gameState.posCount=new Map([[gameState.posKey,1]]);
+    moveRecords=[];stateHistory=[];_redoStack=[];playerColor='white';aiLevel=3;
+    gameOver=null;_gameOverStatusKey=null;lastMove=null;
+    executeMove({row:7,col:7},{row:6,col:7});
+    executeMove({row:0,col:1},{row:2,col:2});
+    executeMove({row:6,col:7},{row:7,col:7});
+    executeMove({row:2,col:2},{row:0,col:1});
+    const snap=JSON.parse(JSON.stringify(_recoveryBuildSnapshot()));
+    delete snap.stateHistory;
+    gameState=initState();moveRecords=[];stateHistory=[];_redoStack=[];gameClocks=null;
+    window.__b8Applied=_recoveryApplySnapshot(snap);
+  `);
+  check(run(s,'__b8Applied===true&&stateHistory.length===1&&stateHistory[0].recoveryBase===true'),'B8-02 a snapshot without history still gets its marked synthetic base');
+  check(run(s,'gameState.repetitionUnknown===true&&gameState.posCount.size===0'),'B8-02 the synthetic base seeds no replay — the repetition history stays unknown');
+});
+
+exercise('B9-04 skipped tokens keep the restored history unverifiable',s=>{
+  run(s,`
+    const start=cloneS(initState());
+    const cur=cloneS(initState());
+    window.__b9={schemaVersion:2,gameState:JSON.parse(JSON.stringify(cur)),moveRecords:[null,null],
+      stateHistory:[{state:JSON.parse(JSON.stringify(start)),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:null}],
+      playerColor:'white',aiLevel:3,gameOver:null};
+    window.__b9Applied=_recoveryApplySnapshot(__b9);
+  `);
+  check(run(s,'__b9Applied===true'),'B9-04 a snapshot whose records are two skipped tokens applies');
+  check(run(s,'gameState.repetitionUnknown===true&&gameState.posCount.size===0'),'B9-04 two consecutive skipped tokens keep the history unverifiable although the final key matches');
+});
+
+exercise('B8-09 a snapshot taken before the start choice restores as not started',s=>{
+  run(s,`
+    const st=cloneS(initState());st.hash=4500;
+    window.__asked=0;
+    _askSetupGameStart=function(){__asked++;};
+    window.__b89={gameState:JSON.parse(JSON.stringify(st)),moveRecords:[],stateHistory:[],redoStack:[],
+      playerColor:'white',aiLevel:3,gameOver:null,setupStartPending:true,
+      gameClocks:{type:'sudden',baseSec:300,incrementSec:0,delaySec:0,
+        white:{remainingSec:300,displayRemainingSec:300,lastMoveTimestamp:1},
+        black:{remainingSec:300,displayRemainingSec:300,lastMoveTimestamp:1}}};
+    window.__b89Applied=_recoveryApplySnapshot(__b89);
+  `);
+  check(run(s,'__b89Applied===true&&isSetupStartPending()===true'),'B8-09 the pending start state is restored');
+  check(run(s,'gameClocks===null&&__evals===0&&__asked===1'),'B8-09 no clock is built, nothing is dispatched and the start choice is asked again');
 });
 
 console.log('round114-recovery-v2-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));

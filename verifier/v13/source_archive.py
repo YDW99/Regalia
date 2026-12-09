@@ -228,9 +228,18 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   Previous round-124 (B7) pin 5da7405f1aa6a3d10c90b1ebc2edf7fc9eda82d3eb9f05edc3d0c13845bb7eff / 1797082 B / 29389 LF retained above as history.
 # v1.2.4 round-124 (P14): a setup commit fixes the position only — the game starts
 #   after an explicit time-control choice (untimed by default, no inheritance).
-#   Current SHA-256 4eda7d806e8e0ee79ed712ebc1956097404384fea8c21262a9d59bbf2b4de206 / 1812758 B / 29608 LF.
 #   Previous round-124 (N02) pin ef016ca34905778f472734c110f1f6ef0d715e9c2ff9ceb63051e700cf778d43 / 1800219 B / 29437 LF retained above as history.
-BUNDLE_SHA256 = "4eda7d806e8e0ee79ed712ebc1956097404384fea8c21262a9d59bbf2b4de206"
+# v1.2.4 round-124 (batches 8/9/10): the recovery replay never starts from the synthetic
+#   base, skipped tokens stay unverifiable, the PGN request slot keeps an older read
+#   alive and the setup-start controls got accessible names. Rebuilt chess.html.
+#   Previous round-124 (batches 8/9/10, first build) pin 35e1fa0510ec5a2d4f1b4a31cd703deb5fba37b1282e20d9dae1ff509099dcb3 / 1824525 B / 29791 LF retained above as history.
+# v1.2.4 round-124 (engine + analysis packages): per-instance readyok session/request
+#   identity, the single-writer go/stop boundary, the go start receipt after a
+#   successful write, dispatched-vs-confirmed engine options and the single-record
+#   eval persistence. Rebuilt chess.html.
+#   Current SHA-256 81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2 / 1828774 B / 29851 LF.
+#   Previous round-124 (P14) pin 4eda7d806e8e0ee79ed712ebc1956097404384fea8c21262a9d59bbf2b4de206 / 1812758 B / 29608 LF retained above as history.
+BUNDLE_SHA256 = "81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
