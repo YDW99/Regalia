@@ -6516,6 +6516,17 @@ function _resetGameUIState(){
   if(typeof window!=='undefined'&&window._pgnCacheReviewTimer){
     clearTimeout(window._pgnCacheReviewTimer);window._pgnCacheReviewTimer=0;
   }
+  // v1.2.4 round-124 (B6-03b): a pending setup start must not survive a new
+  //   game / import. The flag is cleared ONLY by _confirmSetupGameStart(), so a
+  //   dialog removed by any other path would block engine dispatch forever —
+  //   doAIMove() now checks it at its entry (B5-03).
+  if(typeof setSetupStartPending==='function')setSetupStartPending(false);
+  if(typeof window!=='undefined'&&window._setupStartOverlay){
+    const _ov=window._setupStartOverlay;
+    window._setupStartOverlay=null;window._setupStartCfg=null;
+    if(typeof _closeModal==='function')_closeModal(_ov);
+    else if(_ov.parentNode)_ov.parentNode.removeChild(_ov);
+  }
   selectedSquare=null;
   legalMvs=[];
   legalSet=new Set();

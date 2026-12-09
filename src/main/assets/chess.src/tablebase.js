@@ -2718,6 +2718,15 @@ function importPGNAsync(pgnText,token){
 //   new-game / FEN-import / PGN-import funnel) clears the active id.
 let _pgnFileRequestSeq=0;
 let _pgnFileRequestActive=null;
+// v1.2.4 round-124 (B7-06): the id that was active BEFORE the current pick, so
+//   a cancelled pick can hand it back and an earlier read that is still running
+//   is not silently discarded.
+let _pgnFileRequestPrev=null;
+function onPGNImportCancelled(requestId){
+  if(requestId==null||requestId!==_pgnFileRequestActive)return;
+  _pgnFileRequestActive=_pgnFileRequestPrev;
+  _pgnFileRequestPrev=null;
+}
 function setPgnFileRequestActive(v){_pgnFileRequestActive=v;}
 function invalidatePGNFileRequest(){_pgnFileRequestActive=null;}
 
@@ -2728,6 +2737,7 @@ function importPGNFile(){
   //   and no read will ever arrive for the new id, so the old id must stay
   //   active or its read would be discarded as "superseded".
   const _prev=_pgnFileRequestActive;
+  _pgnFileRequestPrev=_prev;
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
@@ -2763,6 +2773,7 @@ function onPGNFileRead(content,requestId){
     return;
   }
   _pgnFileRequestActive=null;
+  _pgnFileRequestPrev=null;
   if(!content||typeof content!=='string'){showToast(T('pgn_invalid'),3000);return;}
   // Sanitize: remove control characters that might remain after Java-side cleanup
   const sanitized=content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');

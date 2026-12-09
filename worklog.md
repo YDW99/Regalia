@@ -1628,3 +1628,18 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - Bundle rebuilt deterministically: 1,810,684 B / 29,573 LF / 8dec282ffdbadf905ad66079e62900cb9f1955c9e1da3941e7e05c983cc3bc72；v11/v13 pin、13 处指针、wiki 事实标记同批推进。
 - 验证（本沙箱）：`repro-b5` 28/28；javac rc=0（112 类）；24 个 v13 JS 脚本 22 通过／0 失败／2 跳过（`o04`／`o07` 缺固定基线）；`wiki-facts`／`wiki-ledger`／`wiki-links` OK；允许集核通过（33 文件／5 Java）。
 - 未做：B4＋B22（＋O-03 夹具同批改造）、B23／N01＋CR-6＋#28、B9＋F17／P11；B5-19 不采纳。
+
+## round-124 第六／七批实施（2026-12-09）
+
+- CodeRabbit `6259245106`（12 条）与 `6259660633`（16 条）逐条核验：误报 0、不采纳 0；第六批待裁定 1（B6-10 许可标签）、重复 7、新增 4；第七批已闭环 6、重复 3、新增 7。
+- 实施 12 条：B6-03b、B7-01、B7-02、B7-06、A1／B6-04、M13、B6-09、B6-11／B6-12、B7-03、B7-04、B7-05、B7-07。
+- Bundle rebuilt deterministically: 1,812,758 B / 29,608 LF / 4eda7d806e8e0ee79ed712ebc1956097404384fea8c21262a9d59bbf2b4de206；v11/v13 pin、13 处指针、wiki 事实标记同批推进。
+- 验证（本沙箱）：`repro-b5` 28/28、`repro-b7` 9/9；javac rc=0；24 个 v13 JS 脚本 22 通过／0 失败／2 跳过；`o04` 的 B7-07 新断言在基线早退之前通过；三个 wiki 门禁 OK；允许集核通过（29 文件／4 Java）。
+- 未做：B4＋B22（＋O-03 夹具）、B23／N01＋CR-6＋#28、B9＋F17／P11；B6-10 待裁定；B5-19 不采纳。
+
+## round-124 门禁修正 WORK-01（2026-12-09）
+
+- CI `verifier_gate` 失败：`round112-export-cleanup-test: source gate FAILED WORK-01: the catch block is no longer empty`。
+- 根因是我自己的改动：`MainActivity` 的 `data == null` 分支里新增了空的 `catch (Exception ignored) {}`，且新增的两个桥接调用不在该门禁的编译桩里。
+- 修法：两处 catch 补静态 `Log.w`；门禁桩补 `peekPendingPgnRequestId()`／`handlePGNFilePickerResult()`／`StockfishNative.REQUEST_CODE_IMPORT_PGN`，harness 改走 PGN 导入码，并新增两条断言（只增强）。
+- 验证：`round112-export-cleanup-test: OK`（23 checks）；`round114-run-all` 387 断言 OK；`round116-run-all` 30 断言 OK；javac rc=0。基线对照项本地仍 SKIP。

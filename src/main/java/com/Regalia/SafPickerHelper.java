@@ -706,6 +706,16 @@ public class SafPickerHelper {
     }
 
     /**
+     * v1.2.4 round-124 (B7-06): the id of the pending pick, read BEFORE it is
+     * released, so a cancel receipt can name the pick that was cancelled.
+     */
+    public String peekPendingPgnRequestId() {
+        synchronized (_pgnRequestLock) {
+            return _pendingPgnRequestId;
+        }
+    }
+
+    /**
      * v1.2.3 round-62 (dedup, guide §5.1 item 3): single OPEN_DOCUMENT launch
      * path for both import flavors (settings / PGN). The two public pickers
      * were line-for-line Sonar duplicate blocks differing only in

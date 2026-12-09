@@ -2272,7 +2272,10 @@ function openStatsPage(){
       // v1.0.2 PERF: use peek() — iterating over all moves, no need to refresh LRU.
       const c=_reviewEvalCache.peek(i+1);
       // Use !=null so mate:0 (checkmate-now) is distinct from mate:null (no mate).
-      evalData.push(c?{eval:c.eval||0,mate:c.mate!=null?c.mate:0,depth:c.depth||0,wdlW:c.wdlW!=null?c.wdlW:-1,wdlD:c.wdlD!=null?c.wdlD:-1,wdlL:c.wdlL!=null?c.wdlL:-1}:null);
+      // v1.2.4 round-124 (B7-02): a terminal entry (T06: kind:'terminal') must
+      //   stay terminal on the stats page — passing only eval/mate turned a
+      //   stalemate into an ordinary score and fabricated a cp swing.
+      evalData.push(c?{eval:c.eval||0,mate:c.mate!=null?c.mate:0,depth:c.depth||0,wdlW:c.wdlW!=null?c.wdlW:-1,wdlD:c.wdlD!=null?c.wdlD:-1,wdlL:c.wdlL!=null?c.wdlL:-1,kind:c.kind||null,result:c.result||null}:null);
     }
   }
   // v1.0.2 FIX: Also send the parsed move records (from/to/piece/captured/promotion/notation)
@@ -2300,7 +2303,12 @@ function openStatsPage(){
         piece:mr.piece?{type:mr.piece.type,color:mr.piece.color}:null,
         captured:mr.captured?{type:mr.captured.type,color:mr.captured.color}:null,
         promotion:mr.promotion||null,
-        notation:mr.notation||''
+        notation:mr.notation||'',
+        // v1.2.4 round-124 (B7-01): the castling identity must travel with the
+        //   record — N02 lets the player choose a plain Kg1 in Chess960 even
+        //   when the castling right is present, and coordinates alone cannot
+        //   tell the two apart on the stats page.
+        isCastling:!!mr.isCastling
       });
     }
   }
@@ -4836,8 +4844,13 @@ function onSettingsExported(success,fileName){
 //   (importEngineSettings → bridge.openSystemFilePicker; importPGNFile →
 //   AndroidBridge.openPGNFilePicker), so there is no state to clear here.
 //   which: 'settings' | 'pgn'.
-function onImportCancelled(which){
+function onImportCancelled(which,requestId){
   console.log('[AIBridge] import picker cancelled ('+(which||'unknown')+')');
+  // v1.2.4 round-124 (B7-06): the PGN receipt carries the id of the pick that
+  //   was cancelled, so an earlier read that is still running is not discarded.
+  if(which==='pgn'&&typeof onPGNImportCancelled==='function'){
+    try{onPGNImportCancelled(requestId);}catch(e){console.warn('[AIBridge] cancel receipt failed:',e&&e.message?e.message:e);}
+  }
 }
 function importEngineSettings(){
   _bridgeCall(function(bridge){

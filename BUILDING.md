@@ -1094,7 +1094,12 @@ tar -cf - --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | ta
 cd /tmp/gate && git init -q && chmod +x gradlew && git add -A \
   && git -c user.email=ci@local -c user.name=ci commit -qm gate \
   && git remote add origin https://github.com/YDW99/Regalia.git \
-  && git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
+  && git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe \
+  && git fetch --no-tags -q origin 5d2fdce4a12449397c58654e26110840ce1df01f
+# v1.2.4 round-124 (B7-04): the round-115 battery reads THIS fixed baseline with
+#   `git show` and exits 78 when the object is missing, which the runner counts
+#   as a failure. The candidate repo therefore needs it fetched as well —
+#   Verification.md only added it to the ORIGINAL clone (R120-05).
 
 python3 verifier/v13/source-gate.py --base /tmp/r77base          # 38 checks
 python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe  # 27 checks

@@ -1905,12 +1905,24 @@ public class MainActivity extends Activity {
             //   is nothing to clear — this just completes the notification
             //   symmetry and leaves a diagnostic trace. Fired even when
             //   stockfishEngine is null (the JS side does not depend on it).
+            // v1.2.4 round-124 (B7-06): read the pending pick id BEFORE it is
+            //   released, so the receipt can name the pick that was cancelled.
+            String cancelledPgnId = null;
+            if (stockfishEngine != null && requestCode == StockfishNative.REQUEST_CODE_IMPORT_PGN) {
+                try {
+                    cancelledPgnId = stockfishEngine.peekPendingPgnRequestId();
+                    if (cancelledPgnId != null && !cancelledPgnId.matches("[A-Za-z0-9_#-]+")) cancelledPgnId = null;
+                } catch (Exception ignored) {
+                    Log.w(TAG, "pending import slot id peek: best-effort read failed; continuing");
+                }
+            }
             if (webView != null && (requestCode == StockfishNative.REQUEST_CODE_IMPORT_SETTINGS
                     || requestCode == StockfishNative.REQUEST_CODE_IMPORT_PGN)) {
                 try {
                     webView.evaluateJavascript("try{if(typeof onImportCancelled==='function')onImportCancelled('"
                             + (requestCode == StockfishNative.REQUEST_CODE_IMPORT_SETTINGS ? "settings" : "pgn")
-                            + "');}catch(e){}", null);
+                            + "'," + (cancelledPgnId == null ? "null" : "'" + cancelledPgnId + "'")
+                            + ");}catch(e){}", null);
                 } catch (Throwable ignored) {}
             }
             // v1.2.4 round-123 (R123-21): the PGN import slot is now ARMED while a
@@ -1977,6 +1989,31 @@ public class MainActivity extends Activity {
                 try {
                     webView.evaluateJavascript("try{if(typeof onFilePickerError==='function')onFilePickerError('no_data');}catch(e){}", null);
                 } catch (Throwable ignored) {}
+            }
+            // v1.2.4 round-124 (A1 / B6-04): RESULT_OK with null data must also
+            //   release the PGN import slot — releasePendingExport() only clears
+            //   the EXPORT map, so every later import stayed "busy" until the
+            //   process restarted. v1.2.4 round-124 (B7-06): the receipt names
+            //   the cancelled pick so the page can hand the previous id back.
+            if (requestCode == StockfishNative.REQUEST_CODE_IMPORT_PGN) {
+                String cancelledPgnId = null;
+                try {
+                    cancelledPgnId = stockfishEngine.peekPendingPgnRequestId();
+                    if (cancelledPgnId != null && !cancelledPgnId.matches("[A-Za-z0-9_#-]+")) cancelledPgnId = null;
+                    stockfishEngine.handlePGNFilePickerResult(null);
+                } catch (Exception ignored) {
+                    // Best-effort like the export cleanup above: the JS receipt
+                    //   below is what closes the picker UI, so the flow must
+                    //   continue. Static message on purpose — no id, no URI and
+                    //   no export content may reach logcat from this path.
+                    Log.w(TAG, "pending import slot release: best-effort cleanup failed; continuing");
+                }
+                if (webView != null) {
+                    try {
+                        webView.evaluateJavascript("try{if(typeof onImportCancelled==='function')onImportCancelled('pgn',"
+                                + (cancelledPgnId == null ? "null" : "'" + cancelledPgnId + "'") + ");}catch(e){}", null);
+                    } catch (Throwable ignored) {}
+                }
             }
             return;
         }

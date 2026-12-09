@@ -1144,7 +1144,9 @@ function parseFromMoveRecords(records,startFEN,headers,comments){
       from:fromObj,
       to:toObj,
       piece:rec.piece,
-      promotion:rec.promotion||null
+      promotion:rec.promotion||null,
+      // v1.2.4 round-124 (B7-01): forward the castling identity (see executeMove).
+      isCastling:(typeof rec.isCastling==='boolean')?rec.isCastling:undefined
     };
     const result=executeMove(state,moveObj,rec.notation||'');
     if(result){
@@ -1316,7 +1318,7 @@ function applySANMove(state,san,origSuffix){
     // the "not currently in check" and "no crossing attacked squares" rules,
     // but those are rare in PGN replay and the post-castle check catches the
     // most common bug: accepting castle out of a check).
-    const castleResult=executeMove(state,{from:{row,col:kingCol},to:{row,col:6}},'O-O'+_sanSuffix);
+    const castleResult=executeMove(state,{from:{row,col:kingCol},to:{row,col:6},isCastling:true},'O-O'+_sanSuffix);
     if(castleResult&&_isKingSafe(castleResult.postState,state.currentTurn))return castleResult;
     return null;
   }
@@ -1326,7 +1328,7 @@ function applySANMove(state,san,origSuffix){
     let kingCol=-1;
     for(let c=0;c<8;c++){const p=state.board[row][c];if(p&&p.type==='king'&&p.color===state.currentTurn){kingCol=c;break;}}
     if(kingCol<0)return null;
-    const castleResult=executeMove(state,{from:{row,col:kingCol},to:{row,col:2}},'O-O-O'+_sanSuffix);
+    const castleResult=executeMove(state,{from:{row,col:kingCol},to:{row,col:2},isCastling:true},'O-O-O'+_sanSuffix);
     if(castleResult&&_isKingSafe(castleResult.postState,state.currentTurn))return castleResult;
     return null;
   }
@@ -1506,6 +1508,11 @@ function executeMove(state,move,notation){
     if(move.from.row===_homeRow&&(move.to.col===6||move.to.col===2)){
       const _cr=state.castlingRights||{};
       const _dist=Math.abs(move.to.col-move.from.col);
+      // v1.2.4 round-124 (B7-01): an EXPLICIT identity from the main app wins.
+      //   N02 lets the player choose a plain Kg1 in Chess960 even when the
+      //   castling right is present, so coordinates + rights alone would move
+      //   the h1 rook for an ordinary king step.
+      const _explicitCastle=(typeof move.isCastling==='boolean')?move.isCastling:null;
       // Standard chess: king always moves exactly 2 cols to castle.
       // Chess960: king may move 1-5 cols; require >=1 + castling right present.
       // For standard chess (dist===2), the castling-right check is still
@@ -1529,7 +1536,7 @@ function executeMove(state,move,notation){
       //   previous `_destEmpty` check rejected this case, causing the king
       //   to "capture" its own rook and silently lose it from the board.
       //   Now we allow the destination to contain the participating rook.
-      if(_isZeroDistKingCastle||(_dist>=_minDist&&_cr[_rightKey])){
+      if(_explicitCastle!==false&&(_isZeroDistKingCastle||(_dist>=_minDist&&_cr[_rightKey]))){
         _kingside=move.to.col===6;
         _rookTo=_kingside?5:3;
         // Find the participating rook on the ORIGINAL board (state, not newState).
@@ -1698,6 +1705,9 @@ function buildSAN(state,move,newState,captured){
     if(move.from.row===_homeRow&&(move.to.col===6||move.to.col===2)){
       const _cr=state.castlingRights||{};
       const _dist=Math.abs(move.to.col-move.from.col);
+      // v1.2.4 round-124 (B7-01): same explicit-identity rule as executeMove —
+      //   a plain Kg1 must never be notated O-O.
+      const _explicitCastle=(typeof move.isCastling==='boolean')?move.isCastling:null;
       const _is960=(typeof gameVariant!=='undefined'&&gameVariant==='chess960');
       const _minDist=_is960?1:2;
       const _rightKey=piece.color==='white'?(move.to.col===6?'whiteKingside':'whiteQueenside'):(move.to.col===6?'blackKingside':'blackQueenside');
@@ -1707,7 +1717,7 @@ function buildSAN(state,move,newState,captured){
       // king move (e.g. "Kg1") instead of "O-O" for Chess960 SP-IDs where
       // the king starts on g1.
       const _isZeroDist=_is960&&_dist===0&&_cr[_rightKey];
-      if(_isZeroDist||(_dist>=_minDist&&_cr[_rightKey])){
+      if(_explicitCastle!==false&&(_isZeroDist||(_dist>=_minDist&&_cr[_rightKey]))){
         // Find the participating rook to validate destination
         const _kingside=move.to.col===6;
         let _rookFrom=-1;
@@ -2442,8 +2452,13 @@ function _statsEvalWhiteValue(e){
   if(Math.abs(e.eval)>=90000)return e.eval>0?99999:-99999;
   return Math.trunc(e.eval);
 }
+// v1.2.4 round-124 (B7-02): a terminal entry (stalemate / draw) is not an
+//   ordinary score — the handoff now carries kind/result so the stats page can
+//   exclude it instead of inventing a cp swing the review page never shows.
+function _statsEvalIsTerminal(e){return !!(e&&e.kind==='terminal');}
 function _statsEvalOrdinaryDelta(pair){
   if(!pair||!pair.before||!pair.after||_statsEvalIsMate(pair.before)||_statsEvalIsMate(pair.after))return null;
+  if(_statsEvalIsTerminal(pair.before)||_statsEvalIsTerminal(pair.after))return null;
   const before=_statsEvalWhiteValue(pair.before),after=_statsEvalWhiteValue(pair.after);
   return before===null||after===null?null:after-before;
 }

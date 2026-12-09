@@ -9960,7 +9960,10 @@ function openStatsPage(){
       // v1.0.2 PERF: use peek() — iterating over all moves, no need to refresh LRU.
       const c=_reviewEvalCache.peek(i+1);
       // Use !=null so mate:0 (checkmate-now) is distinct from mate:null (no mate).
-      evalData.push(c?{eval:c.eval||0,mate:c.mate!=null?c.mate:0,depth:c.depth||0,wdlW:c.wdlW!=null?c.wdlW:-1,wdlD:c.wdlD!=null?c.wdlD:-1,wdlL:c.wdlL!=null?c.wdlL:-1}:null);
+      // v1.2.4 round-124 (B7-02): a terminal entry (T06: kind:'terminal') must
+      //   stay terminal on the stats page — passing only eval/mate turned a
+      //   stalemate into an ordinary score and fabricated a cp swing.
+      evalData.push(c?{eval:c.eval||0,mate:c.mate!=null?c.mate:0,depth:c.depth||0,wdlW:c.wdlW!=null?c.wdlW:-1,wdlD:c.wdlD!=null?c.wdlD:-1,wdlL:c.wdlL!=null?c.wdlL:-1,kind:c.kind||null,result:c.result||null}:null);
     }
   }
   // v1.0.2 FIX: Also send the parsed move records (from/to/piece/captured/promotion/notation)
@@ -9988,7 +9991,12 @@ function openStatsPage(){
         piece:mr.piece?{type:mr.piece.type,color:mr.piece.color}:null,
         captured:mr.captured?{type:mr.captured.type,color:mr.captured.color}:null,
         promotion:mr.promotion||null,
-        notation:mr.notation||''
+        notation:mr.notation||'',
+        // v1.2.4 round-124 (B7-01): the castling identity must travel with the
+        //   record — N02 lets the player choose a plain Kg1 in Chess960 even
+        //   when the castling right is present, and coordinates alone cannot
+        //   tell the two apart on the stats page.
+        isCastling:!!mr.isCastling
       });
     }
   }
@@ -12524,8 +12532,13 @@ function onSettingsExported(success,fileName){
 //   (importEngineSettings → bridge.openSystemFilePicker; importPGNFile →
 //   AndroidBridge.openPGNFilePicker), so there is no state to clear here.
 //   which: 'settings' | 'pgn'.
-function onImportCancelled(which){
+function onImportCancelled(which,requestId){
   console.log('[AIBridge] import picker cancelled ('+(which||'unknown')+')');
+  // v1.2.4 round-124 (B7-06): the PGN receipt carries the id of the pick that
+  //   was cancelled, so an earlier read that is still running is not discarded.
+  if(which==='pgn'&&typeof onPGNImportCancelled==='function'){
+    try{onPGNImportCancelled(requestId);}catch(e){console.warn('[AIBridge] cancel receipt failed:',e&&e.message?e.message:e);}
+  }
 }
 function importEngineSettings(){
   _bridgeCall(function(bridge){
@@ -16981,6 +16994,15 @@ function importPGNAsync(pgnText,token){
 //   new-game / FEN-import / PGN-import funnel) clears the active id.
 let _pgnFileRequestSeq=0;
 let _pgnFileRequestActive=null;
+// v1.2.4 round-124 (B7-06): the id that was active BEFORE the current pick, so
+//   a cancelled pick can hand it back and an earlier read that is still running
+//   is not silently discarded.
+let _pgnFileRequestPrev=null;
+function onPGNImportCancelled(requestId){
+  if(requestId==null||requestId!==_pgnFileRequestActive)return;
+  _pgnFileRequestActive=_pgnFileRequestPrev;
+  _pgnFileRequestPrev=null;
+}
 function setPgnFileRequestActive(v){_pgnFileRequestActive=v;}
 function invalidatePGNFileRequest(){_pgnFileRequestActive=null;}
 
@@ -16991,6 +17013,7 @@ function importPGNFile(){
   //   and no read will ever arrive for the new id, so the old id must stay
   //   active or its read would be discarded as "superseded".
   const _prev=_pgnFileRequestActive;
+  _pgnFileRequestPrev=_prev;
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
@@ -17026,6 +17049,7 @@ function onPGNFileRead(content,requestId){
     return;
   }
   _pgnFileRequestActive=null;
+  _pgnFileRequestPrev=null;
   if(!content||typeof content!=='string'){showToast(T('pgn_invalid'),3000);return;}
   // Sanitize: remove control characters that might remain after Java-side cleanup
   const sanitized=content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
@@ -27445,6 +27469,17 @@ function _resetGameUIState(){
   //   timer fired inside the NEW game and pushed it into review mode.
   if(typeof window!=='undefined'&&window._pgnCacheReviewTimer){
     clearTimeout(window._pgnCacheReviewTimer);window._pgnCacheReviewTimer=0;
+  }
+  // v1.2.4 round-124 (B6-03b): a pending setup start must not survive a new
+  //   game / import. The flag is cleared ONLY by _confirmSetupGameStart(), so a
+  //   dialog removed by any other path would block engine dispatch forever —
+  //   doAIMove() now checks it at its entry (B5-03).
+  if(typeof setSetupStartPending==='function')setSetupStartPending(false);
+  if(typeof window!=='undefined'&&window._setupStartOverlay){
+    const _ov=window._setupStartOverlay;
+    window._setupStartOverlay=null;window._setupStartCfg=null;
+    if(typeof _closeModal==='function')_closeModal(_ov);
+    else if(_ov.parentNode)_ov.parentNode.removeChild(_ov);
   }
   selectedSquare=null;
   legalMvs=[];

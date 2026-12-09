@@ -5473,7 +5473,24 @@ public class StockfishNative {
      */
     @JavascriptInterface
     public String getEngineInfo() {
-        return _engineSettingsHelper.getEngineInfo();
+        // v1.2.4 round-124 (M13): the pull must report the SAME actual engine
+        //   configuration as the push (notifyEngineInfo) — otherwise reopening
+        //   the panel shows the manual preference while the push showed what the
+        //   engine really runs. getEngineSettings() and the settings export keep
+        //   the manual preference.
+        final String raw = _engineSettingsHelper.getEngineInfo();
+        try {
+            final int appliedThreads = _engineConfigHelper.getLastAppliedThreads();
+            final int appliedHash = _engineConfigHelper.getLastAppliedHash();
+            if (appliedThreads <= 0 && appliedHash <= 0) return raw;
+            final org.json.JSONObject info = new org.json.JSONObject(raw);
+            if (appliedThreads > 0) info.put("threads", appliedThreads);
+            if (appliedHash > 0) info.put("hash", appliedHash);
+            return info.toString();
+        } catch (Throwable e) {
+            Log.w(TAG, "getEngineInfo: could not apply the last-applied values", e); // mobsf-ignore: android_logging
+            return raw;
+        }
     }
 
     // ===================== AUTO / MANUAL CONFIG =====================
@@ -7101,5 +7118,10 @@ public class StockfishNative {
     /** Handle SAF PGN import result — reads file and calls onPGNFileRead JS callback */
     public void handlePGNFilePickerResult(android.content.Intent data) {
         _safPickerHelper.handlePGNImportResult(data);
+    }
+
+    /** v1.2.4 round-124 (B7-06): the id of the pending PGN pick (for a cancel receipt). */
+    public String peekPendingPgnRequestId() {
+        return _safPickerHelper.peekPendingPgnRequestId();
     }
 }
