@@ -102,7 +102,10 @@ function forkSandbox(status) {
   const calls = { comments: 0, warnings: [], summaries: [], writes: 0 };
   const summary = {
     addHeading() { return this; },
-    addText(text) { calls.summaries.push(text); return this; },
+    // v1.2.4 round-130: @actions/core's summary exposes addRaw, NOT addText. The mock
+    //   mirrors the real API, so a workflow that calls addText fails here exactly as it
+    //   would in a real run (kimi-review.yml now uses addRaw).
+    addRaw(text) { calls.summaries.push(text); return this; },
     async write() { calls.writes += 1; },
   };
   return {
