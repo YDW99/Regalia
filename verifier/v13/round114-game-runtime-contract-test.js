@@ -400,15 +400,22 @@ async function exercise(name,body){
       window.__ai=0;
       AndroidBridge.isEngineReady=function(){return true;};
       AndroidBridge.engineGoTimed=function(){__ai++;};
+      AndroidBridge.engineGoNewGame=function(){__ai++;};
+      AndroidBridge.engineGo=function(){__ai++;};
       isEcoBookAllowed=function(){return false;};
       __realDoAIMove();
       window.__q1=Array.from(__timers.entries()).filter(function(x){return x[1].ms===0;}).slice(-1)[0][0];
       _invalidateAiRequest('engine-ready');
       isAIThinking=false;
       __realDoAIMove();
+      window.__q2=Array.from(__timers.entries()).filter(function(x){return x[1].ms===0;}).slice(-1)[0][0];
       __timers.get(__q1).fn();
     `);
     check(run(s,'__ai===0'),'B10-01 the stale queued callback of a replaced request dispatches no search');
+    // v1.2.4 round-125: control — a LIVE callback must be visible through one of the three
+    //   search entries, otherwise the assertion above could pass while the dispatch moved.
+    run(s,'__timers.get(__q2).fn();');
+    check(run(s,'__ai===1'),'B10-01 control: the current request dispatches through a recorded search entry');
   });
 
   await exercise('B10-02/03/05 the PGN file request slot keeps an older read alive',async s=>{
