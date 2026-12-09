@@ -393,6 +393,24 @@ async function exercise(name,body){
     check(run(s,'__go&&__go.w===10000'),'B9-10 the side not to move keeps its committed balance');
   });
 
+  await exercise('R127 a manual Elo profile dispatches the effective level, not the stale preset',async s=>{
+    run(s,`
+      __newGame();
+      gameState.currentTurn='black';playerColor='white';
+      window.__lv=null;
+      AndroidBridge.isEngineReady=function(){return true;};
+      AndroidBridge.engineGoNewGame=function(fen,level){__lv=level;};
+      AndroidBridge.engineGo=function(fen,level){__lv=level;};
+      isEcoBookAllowed=function(){return false;};
+      engineSettingsData={limitStrength:true,elo:3500,skillLevel:20};
+      aiLevel=4;
+      _requestStockfishMove();
+    `);
+    check(run(s,'__lv===8'),'R127 a manual Elo (3500, no preset match) dispatches level 8 so the stored pair survives');
+    run(s,`engineSettingsData={limitStrength:true,elo:2000,skillLevel:20};window.__lv=null;_requestStockfishMove();`);
+    check(run(s,'__lv===4'),'R127 a preset Elo still dispatches its own level');
+  });
+
   await exercise('B10-01 a queued AI callback whose request was replaced dispatches nothing',async s=>{
     run(s,`
       __newGame();
