@@ -1214,7 +1214,10 @@ public class MainActivity extends Activity {
                 final long myDispatchSeq = _beginStatsImportHandoff(handoffNow, importedPGN, pendingStatsPgnReq);
                 String jsonPGN;
                 try {
-                    jsonPGN = new org.json.JSONObject().put("pgn", importedPGN).toString();
+                    // v1.2.4 round-126: the request number travels with the PGN so the page can
+                    //   skip a duplicate takeover when this script runs again.
+                    jsonPGN = new org.json.JSONObject().put("pgn", importedPGN)
+                            .put("req", pendingStatsPgnReq).toString();
                 } catch (Throwable je) {
                     Log.e(TAG, "JSON encoding failed for stats import-back PGN", je);
                     jsonPGN = "{\"pgn\":\"\"}";
@@ -1222,7 +1225,7 @@ public class MainActivity extends Activity {
                 webView.evaluateJavascript(
                     "(function(){try{" +
                     "if(typeof _showStatsImportBackPrompt==='function'){var _d=" + jsonPGN +
-                    ";_showStatsImportBackPrompt(_d.pgn);return 'ok';}" +
+                    ";_showStatsImportBackPrompt(_d.pgn,_d.req);return 'ok';}" +
                     // Page not ready: hand the PGN to the JS-side retry/discard
                     // dialog so it is owned by JS rather than a static field.
                     "if(typeof _showStatsPgnHandoffPrompt==='function'){" +

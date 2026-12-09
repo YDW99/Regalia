@@ -2675,9 +2675,12 @@ public class StockfishNative {
             return;
         }
         shutdownRequested = false;
+        // v1.2.4 round-126: this reader thread reads ONLY the stream it was started with —
+        //   an old thread must never switch to a newer engine's input stream.
+        final BufferedReader readerForThisThread = engineReader;
         readerThread = new Thread(new Runnable() {
             public void run() {
-                readEngineOutput();
+                readEngineOutput(readerForThisThread);
             }
         }, "SF-Reader");
         readerThread.setDaemon(true);
@@ -3436,17 +3439,13 @@ public class StockfishNative {
      * Read engine output in a blocking loop.
      * Uses simple blocking readLine() for reliable UCI response processing.
      */
-    private void readEngineOutput() {
+    private void readEngineOutput(BufferedReader reader) {
         try {
             String line;
-            while (!shutdownRequested && engineReader != null) {
+            // v1.2.4 round-126: the stream is the one captured when THIS thread started —
+            //   re-reading the volatile field let a retired thread switch to a newer engine.
+            while (!shutdownRequested && reader != null) {
                 try {
-                    // v1.2.4 round-94 (P1-09): snapshot the volatile field
-                    //   ONCE. Cleanup paths null it between the loop's check
-                    //   and this read, so re-reading could NPE and kill the
-                    //   SF-Reader thread (caught only as IOException).
-                    final BufferedReader reader = engineReader;
-                    if (reader == null) break;
                     line = reader.readLine();
                 } catch (java.net.SocketException e) {
                     if (!shutdownRequested) {

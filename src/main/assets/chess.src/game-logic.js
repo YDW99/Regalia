@@ -553,6 +553,9 @@ const _i18n={
 
 'limit_elo_label':{zh:'限制Elo等级',en:'Limit ELO'},
 'elo_target':{zh:'Elo目标',en:'ELO Target'},
+// v1.2.4 round-128: the range follows Stockfish's own declaration
+//   `option name UCI_Elo type spin default 1320 min 1320 max 3190`.
+'elo_range_note':{zh:'取值范围 1320–3190（Stockfish 官方 UCI_Elo 范围，默认 1320；低于 1320 引擎无法更弱，高于 3190 会被引擎封顶）',en:'Range 1320–3190 (Stockfish official UCI_Elo range, default 1320; below 1320 the engine cannot play weaker, above 3190 it caps itself)'},
 'export_settings_btn':{zh:'📤 导出设置',en:'📤 Export'},
 'import_settings_btn':{zh:'📥 导入设置',en:'📥 Import'},
 'loading_title':{zh:'Regalia v1.2.4',en:'Regalia v1.2.4'},
@@ -3425,8 +3428,10 @@ for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=b[r][c];if(p){const atks=attac
 
 // ===================== CHESS AI =====================
 
-// Synced with Java ELO_MAP in StockfishNative.java
-const ELO_MATCH=[0,800,1350,1700,2000,2200,2350];
+// Synced with Java ELO_MAP in EngineConfigHelper.java.
+// v1.2.4 round-129: levels 1-6 span Stockfish's declared UCI_Elo range (1320..3190)
+//   evenly — level 1 = the minimum, level 6 = the maximum, step = (3190-1320)/5 = 374.
+const ELO_MATCH=[0,1320,1694,2068,2442,2816,3190];
 function getAI_LEVELS(){return[
 {id:1,name:T('level_1'),desc:T('level_1')},
 {id:2,name:T('level_2'),desc:T('level_2')},
@@ -3627,6 +3632,11 @@ const fen=(typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(gene
 //   execution. Captured once, before any dispatch below, so every bridge
 //   call from THIS dispatch names the same request doAIMove armed.
 const _goRequestId=_aiMoveRequestId;
+// v1.2.4 round-127: dispatch by the EFFECTIVE level — it is derived from the strength pair
+//   the engine actually holds. `aiLevel` is only the last explicitly selected preset, so
+//   a manually set Elo (3500 → ⚙️) was overwritten by the next dispatch with
+//   ELO_MAP[aiLevel] (level 4 → 2442). Level 8 keeps the stored pair (Java side).
+const _dispatchLevel=(typeof getEffectiveAILevel==='function')?getEffectiveAILevel():aiLevel;
 // v1.2.4 round-100 (T-29): arm the bounded ack watchdog for this dispatch.
 //   Java may skip the onEngineGoStarted ack (compensateRacedStop abandons
 //   a queued go) — the watchdog then treats the request as cancelled
@@ -3668,9 +3678,9 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
   try{
     if(_needNewGameForEngine){
       _needNewGameForEngine=false;
-      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
+      AndroidBridge.engineGoTimed(fen,_dispatchLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
     }else{
-      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs,_goRequestId);
+      AndroidBridge.engineGoTimed(fen,_dispatchLevel,false,wMs,bMs,wincMs,bincMs,_goRequestId);
     }
   }catch(e){
     console.error('engineGoTimed error:',e);
@@ -3681,7 +3691,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
     //   hung (isAIThinking stayed true with no retry) when even the fallback
     //   dispatch threw. Now: report, reset thinking state, retry via doAIMove
     //   (max 3), then surface ai_timeout.
-    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(error){
+    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,_dispatchLevel,_goRequestId);}catch(error){
       console.error('engineGoNewGame fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
@@ -3699,7 +3709,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
       //   branch below). Just reschedule; doAIMove's own cap decides give-up.
       setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);
     }}
-    else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(error){
+    else{try{AndroidBridge.engineGo(fen,_dispatchLevel,_goRequestId);}catch(error){
       // v1.2.3 round-46 (PR53 CR#6): mirror the engineGoNewGame branch —
       //   both fallbacks failing means the engine never received the search
       //   command; silence left the user staring at a hung AI with no toast.
@@ -3743,8 +3753,8 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
 //   retry disarms the safety timer's guard and strands the game on the AI's
 //   turn. Same retry contract as the timed branches (round-55: no catch-side
 //   increment — doAIMove() owns the counter and the ai_timeout give-up).
-if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
-else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,_dispatchLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+else{try{AndroidBridge.engineGo(fen,_dispatchLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
 }
 console.warn('_requestStockfishMove: engine not available, _engineReady=',_engineReady);
 showToast(T('engine_unavailable_hint'));
@@ -3923,6 +3933,9 @@ function onEngineGoStarted(requestId){
 //   finished game already replaced is NOT retried (the guards below).
 const _GO_WRITE_MAX_RETRIES=2;
 let _goWriteRetryCount=0;
+// v1.2.4 round-126: a NEW AI turn (or a replaced game) starts with a fresh budget; a
+//   re-dispatch of the SAME turn after a write failure keeps the count already used.
+let _goWriteRetrying=false;
 function onEngineGoFailed(requestId){
   if(requestId!==_aiMoveRequestId)return;
   _clearGoAckWatchdog();
@@ -3940,7 +3953,9 @@ function onEngineGoFailed(requestId){
   }
   _goWriteRetryCount++;
   if(typeof _engineReady!=='undefined'&&_engineReady){
+    _goWriteRetrying=true;
     try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
+    finally{_goWriteRetrying=false;}
   }
 }
 function doAIMove(){
@@ -3953,6 +3968,8 @@ if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
 //   suspended -- the AI must not move until the player accepts or declines.
 if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
 if(gameState.currentTurn===playerColor)return;
+// v1.2.4 round-126: a fresh AI turn gets a fresh go-write budget.
+if(!_goWriteRetrying)_goWriteRetryCount=0;
 // Clear any stale safety timer from a previous failed attempt
 if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
 isAIThinking=true;

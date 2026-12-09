@@ -12,7 +12,7 @@
 一个**离线优先**的 Android 独立国际象棋应用：与本地 Stockfish 19 对弈、复盘分析、探索开局。
 
 - **完全离线可用**：对局、复盘、PGN 导入导出、PGN 缓存、引擎配置全部本地完成。
-- **唯一的网络出口**：可选的 Lichess 残局库查询（`tablebase.lichess.ovh`，仅 7 子及以下局面，证书固定**仅在 Android 7.0 / API 24 及以上的 release 构建中由平台 pin-set 强制**；API 23 设备走系统信任存储，没有平台级固定；**debug 构建仍可经 `debug-overrides` 信任锚绕过固定**（`overridePins` 默认 true），不要把 release 的保证套到调试包上）。它有**两条触发路径**——显式点击查询按钮，以及 **AI 难度为 7 且局面 ≤7 子、缓存未命中时，AI 走子前的自动探测**（**没有独立的用户开关**）。所谓「离线自动禁用」是**失败计数触发的临时禁用**，不是发请求前的联网检测；判定规则见 [常见故障](Troubleshooting) 的「残局库」。
+- **唯一的网络出口**：可选的 Lichess 残局库查询（`tablebase.lichess.ovh`，仅 7 子及以下局面，证书固定**仅在 Android 7.0 / API 24 及以上的 release 构建中由平台 pin-set 强制**；API 23 设备走系统信任存储，没有平台级固定；**debug 构建仍可经 `debug-overrides` 信任锚绕过固定**（`overridePins` 默认 true），不要把 release 的保证套到调试包上）。它有**两条触发路径**——显式点击查询按钮，以及 **AI 难度为 7 且局面 ≤7 子、缓存未命中时，AI 走子前的自动探测**（**没有独立的用户开关**；判定用的是**最后一次显式选择的等级**——切到自定义配置不会关闭这条路径，要停用它必须显式选择 1–6 级）。所谓「离线自动禁用」是**失败计数触发的临时禁用**，不是发请求前的联网检测；判定规则见 [常见故障](Troubleshooting) 的「残局库」。
 - **无账号、无埋点、无广告 SDK**：不收集任何个人数据。完整口径见仓库的 [PRIVACY.md](https://github.com/YDW99/Regalia/blob/upload/PRIVACY.md)。
 - **AI 辅助开发的原创作品**：仓库描述明确写着 "all the original codes are AI-generated"。
 

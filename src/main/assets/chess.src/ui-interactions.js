@@ -1544,6 +1544,9 @@ gameState.setupCastleMarks=new Set();
 // a direct call which internally decides whether to apply game-over.
 _applyGameOver(gameStatus(gameState));
 setSfEvalReady(false);
+// v1.2.4 round-126: a pending setup start dispatches NOTHING — do not mark the eval as
+//   running while the player is still choosing the time control.
+if(typeof isSetupStartPending==='function'&&isSetupStartPending()){render();return;}
 // v1.2.4 round-100 (T-35): only PRE-SET the "evaluating" flag when the
 //   engine is actually ready. requestEngineEval() returns early while the
 //   engine is not ready (ai-bridge.js) and does NOT clear _evalLoading, so
@@ -1553,9 +1556,6 @@ setSfEvalReady(false);
 //   When the engine is not ready the flag stays false and the eventual
 //   onEngineReady -> requestEngineEval() re-arms it.
 setEvalLoading(!!_engineReady);
-// v1.2.4 round-124 (P14): a pending setup start must not dispatch an engine or
-//   AI move — the game begins only after the explicit time-control choice.
-if(typeof isSetupStartPending==='function'&&isSetupStartPending()){render();return;}
 requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
 
 // v1.2.3 round-49 (BUG-13): bilingual strings for the setup-modified confirm
@@ -2085,6 +2085,9 @@ function _savePGNYes(){
   var cb=_pendingActionAfterSave;
   _pendingActionAfterSave=null;
   try{exportPGNToFile();}catch(e){console.warn('PGN export during save prompt failed',e);}
+  // v1.2.4 round-126: remember THIS flow's dialog — by the time the 10 s cap fires the
+  //   global dismiss may already belong to a later dialog.
+  const _ownDismiss=(typeof _pgnExportDialogDismiss==='undefined')?null:_pgnExportDialogDismiss;
   if(cb){
     // Wait for the annotation dialog to be dismissed before executing cb.
     // Poll every 200ms; if dialog is not active (never opened or dismissed),
@@ -2105,7 +2108,14 @@ function _savePGNYes(){
           // v1.2.4 round-125: the export dialog is STILL open — end it explicitly before
           //   the pending action opens another overlay on top of it, or BACK would cancel
           //   an export the user can no longer see.
-          try{if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();}catch(e){console.warn('[UI]',e?.message??e);}
+          // v1.2.4 round-126: close ONLY this flow's dialog, and only while it is still the
+          //   installed and open one — a dialog that took over must not be closed.
+          try{
+            if(_ownDismiss&&typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive
+               &&typeof _pgnExportDialogDismiss!=='undefined'&&_pgnExportDialogDismiss===_ownDismiss){
+              _ownDismiss();
+            }
+          }catch(e){console.warn('[UI]',e?.message??e);}
         }
         try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
         _skipPGNSavePrompt=false;
@@ -2466,10 +2476,16 @@ function _renameHumanPlayer(){
  *
  * @param {string} pgnText — The PGN text imported on the stats page.
  */
-function _showStatsImportBackPrompt(pgnText){
+function _showStatsImportBackPrompt(pgnText,reqNo){
   if(!pgnText){
     showToast(T('stats_import_back_no_pgn'));
     return;
+  }
+  // v1.2.4 round-126: the SAME request must not be taken over twice when the handoff
+  //   script runs again — only a new request number imports.
+  if(reqNo!=null){
+    if(window._statsImportBackTakenReq===reqNo)return;
+    window._statsImportBackTakenReq=reqNo;
   }
   // v1.0.8 PHASE 19 (bug fix): Close over pgnText directly instead of stashing
   // in a module-level global. The global stash had a race: if this function was

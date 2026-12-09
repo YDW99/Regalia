@@ -560,6 +560,16 @@ if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapsho
  * persistent store). Best effort: a throwing bridge must not prevent the
  * localStorage cleanup.
  */
+// v1.2.4 round-126: delete only what is STILL the snapshot read at startup — a newer
+//   snapshot written meanwhile (or a localStorage write that failed while the Java store
+//   already holds a new one) must survive.
+function _recoveryClearSnapshotIfUnchanged(expected){
+  let _ls=null,_ab=null;
+  try{_ls=localStorage.getItem('Regalia_recovery');}catch(e){_ls=null;}
+  try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet)_ab=AndroidBridge.persistentGet('Regalia_recovery');}catch(e){_ab=null;}
+  const _same=function(v){return v===null||v===undefined||v===expected;};
+  if(_same(_ls)&&_same(_ab))_recoveryClearSnapshot();
+}
 function _recoveryClearSnapshot(){
   try{localStorage.removeItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentRemove)AndroidBridge.persistentRemove('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -950,7 +960,7 @@ function _showRecoveryPrompt(snap){
           if(!R)return;
           // The user took over before the prompt appeared (new game / PGN
           // import): the snapshot is stale and must not be offered.
-          if(R.cancelled){_recoveryClearSnapshot();return;}
+          if(R.cancelled){_recoveryClearSnapshotIfUnchanged(saved);return;}
           if(R.active)return;
           if(!_showRecoveryPrompt(data))_recoveryClearSnapshot();
         }catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -959,9 +969,10 @@ function _showRecoveryPrompt(snap){
     }
     // INVALID / corrupt / stale: discard it silently, exactly as the baseline
     // did — no dialog, no apply.
+    const _staleSaved=saved;
     setTimeout(function() {
       if (typeof _engineReady !== 'undefined' && (_engineReady || document.getElementById('board-grid'))) {
-        _recoveryClearSnapshot();
+        _recoveryClearSnapshotIfUnchanged(_staleSaved);
       }
     }, 5000);
   } catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -5937,11 +5948,16 @@ function _findCriticalMoves(){
     const ev=_reviewEvalCache.peek(i);
     const prevEv=_reviewEvalCache.peek(i-1);
     if(ev!=null&&prevEv!=null){
-      const delta=ev.eval-prevEv.eval;
       // v1.0.2 (qw3.7max audit): simplified — i%2===1 is equivalent to
       // (i+1)%2===0; since i is 1-based here (loop starts at i=1), odd i
       // means White moved (step 1 = White's first move).
       const isMoverWhite=(i%2)===1; // step is odd → White moved
+      // v1.2.4 round-126: reuse the SHARED view model — a terminal draw yields no cp
+      //   delta, so its 0 placeholder can no longer fabricate a critical move. An
+      //   ordinary change (+500 → 0) still rates normally.
+      const vm=(typeof _buildReviewEvalViewModel==='function')?_buildReviewEvalViewModel(ev,prevEv,isMoverWhite):null;
+      if(!vm||vm.classificationDeltaCp==null||!Number.isFinite(vm.classificationDeltaCp))continue;
+      const delta=vm.classificationDeltaCp;
       const moverDelta=isMoverWhite?delta:-delta;
       if(moverDelta<-300){
         const cls=_classifyMove(delta,isMoverWhite);

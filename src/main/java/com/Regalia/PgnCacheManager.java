@@ -362,7 +362,18 @@ public class PgnCacheManager {
             //   legal cache name, so touching any other entry would have
             //   rewritten that entry's access record through this key.
             final String seqKey = "regalia_pgn_access_seq_high_water";
-            final long prevMax = accessPrefs.getLong(seqKey, 0L);
+            long prevMax = accessPrefs.getLong(seqKey, 0L);
+            if (prevMax == 0L) {
+                // v1.2.4 round-126: the high-water key is missing — seed it from the existing
+                //   access records so a new stamp can never go below one already handed out.
+                try {
+                    for (String k : accessPrefs.getAll().keySet()) {
+                        if (k != null && k.startsWith(ACCESS_KEY_PREFIX)) {
+                            prevMax = Math.max(prevMax, accessPrefs.getLong(k, 0L));
+                        }
+                    }
+                } catch (Exception ignored) { /* best-effort */ }
+            }
             final long stamp = Math.max(System.currentTimeMillis(), prevMax + 1L);
             accessPrefs.edit()
                     .putLong(ACCESS_KEY_PREFIX + safeName, stamp)

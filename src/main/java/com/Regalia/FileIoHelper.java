@@ -755,10 +755,13 @@ public class FileIoHelper {
                         }
                         sb.append(chunk, 0, 1);
                         capReachedAtCr = false;
-                        truncated = n > 1;
-                    } else {
-                        truncated = true;
+                        // v1.2.4 round-126: an LF ALONE closes the last line — keep reading so
+                        //   the NEXT chunk decides; more content in THIS chunk is already a
+                        //   truncation.
+                        if (n > 1) { truncated = true; break; }
+                        continue;
                     }
+                    truncated = true;
                     break;
                 }
                 // v1.2.3 round-66 (F-8): the line-cap truncation point is computed

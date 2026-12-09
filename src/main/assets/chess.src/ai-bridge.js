@@ -4446,7 +4446,10 @@ function renderEngineConfig(){
     // Limit Elo
     h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:.8rem">'+T('limit_elo_label')+'</span><div class="toggle" onclick="toggleLimitElo()"><div class="toggle-sw'+(settings.limitStrength?' on':'')+'"></div></div></div>';
     if(settings.limitStrength){
-      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:.8rem">'+T('elo_target')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo-50)+')">-</button><span style="min-width:40px;text-align:center;font-weight:700">'+(settings.elo||2800)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo+50)+')">+</button></div></div>';
+      // v1.2.4 round-128: the value is now a real number field, so a target can be typed
+      //   directly; it is clamped to the engine's declared UCI_Elo range on commit.
+      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:.8rem">'+T('elo_target')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo-50)+')">-</button><input id="cfgEloInput" type="number" min="'+_ELO_MIN+'" max="'+_ELO_MAX+'" step="10" value="'+(settings.elo||2800)+'" aria-label="'+T('elo_target')+'" style="width:72px;min-height:28px;text-align:center;font-weight:700;font-size:.85rem;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text)" onchange="_commitEloInput(this)"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo+50)+')">+</button></div></div>'
+        +'<div style="font-size:.7rem;color:var(--muted);margin-top:4px">'+T('elo_range_note')+'</div>';
     }
     h+='</div>';
     // v1.0.8 PHASE 39: compact button row — no .btn class (min-height:40px wastes space)
@@ -4816,7 +4819,18 @@ function toggleLimitElo(){
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
   _bridgeCall(function(bridge){bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);},null,false);renderEngineConfigAndUpdate();
 }
-function setConfigElo(v){v=Math.max(500,Math.min(3500,Number.parseInt(v)||2800));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);renderEngineConfigAndUpdate();}
+// v1.2.4 round-128: Stockfish declares
+//   `option name UCI_Elo type spin default 1320 min 1320 max 3190` — below 1320 every
+//   value plays identically and above 3190 the engine caps itself, so the page offers
+//   exactly that range (see docs/wiki/Engine-Integration.md).
+const _ELO_MIN=1320,_ELO_MAX=3190;
+function _commitEloInput(el){
+  const _p=Number.parseInt(el&&el.value,10);
+  const v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));
+  if(el)el.value=v;
+  setConfigElo(v);
+}
+function setConfigElo(v){const _p=Number.parseInt(v,10);v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);renderEngineConfigAndUpdate();}
 function toggleAutoConfig(){
   const newVal=!engineSettingsData||!engineSettingsData.autoConfig;
   // v1.2.4 round-94 (P1-11): enabling autoConfig recomputes the LIVE

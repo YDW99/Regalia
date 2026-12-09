@@ -75,7 +75,8 @@ public class EngineConfigHelper {
      * Moved from StockfishNative.java in v1.2.0 Phase 81 — only used by
      * setGameDifficulty(), so co-locating reduces StockfishNative's footprint.
      * Index 0 unused (1-based level alignment placeholder); indices 1-6 map to
-     * ELO 800/1350/1700/2000/2200/2350.
+     * ELO 1320/1694/2068/2442/2816/3190 (round-129: level 1 = the engine's declared
+ * UCI_Elo minimum, level 6 = its maximum, evenly divided in between).
      *
      * v1.2.3 round-44 (C10): removed dead index 7 (2800). Level 7 semantics are
      * "full strength" — setGameDifficulty's else branch disables
@@ -83,7 +84,10 @@ public class EngineConfigHelper {
      * lookups to [1,6]). grep confirmed no index-7 references. Index 0 is kept
      * as a placeholder so level numbers align 1:1 with array indices.
      */
-    private static final int[] ELO_MAP = {0, 800, 1350, 1700, 2000, 2200, 2350};
+    // v1.2.4 round-129: levels 1-6 span Stockfish's declared UCI_Elo range
+    //   (1320..3190) evenly — step = (3190-1320)/5 = 374. Kept byte-identical to the JS
+    //   ELO_MATCH in game-logic.js.
+    private static final int[] ELO_MAP = {0, 1320, 1694, 2068, 2442, 2816, 3190};
 
     /**
      * v1.0.2 PERF (audit): cache detectBigCoreCount() result — CPU topology
@@ -516,10 +520,13 @@ public class EngineConfigHelper {
                                 //   never sent.
                                 // v1.2.4 round-124 (B4): dispatched, confirmed on readyok.
                                 _lastBatch = restored;
-                                _lastBatchThreadsIdx = (restored != null && restored.isSent(0)) ? 0 : -1;
-                                _lastBatchHashIdx = (restored != null && restored.isSent(1)) ? 1 : -1;
-                                if (_lastBatchThreadsIdx >= 0) _dispatchedThreads = restoreThreads;
-                                if (_lastBatchHashIdx >= 0) _dispatchedHash = restoreHash;
+                                // v1.2.4 round-126: keep each option's ORIGINAL index even when the
+                                //   write failed — the index is what lets optionState() report
+                                //   WRITE_FAILED; only the dispatched value depends on isSent().
+                                _lastBatchThreadsIdx = 0;
+                                _lastBatchHashIdx = 1;
+                                if (restored != null && restored.isSent(0)) _dispatchedThreads = restoreThreads;
+                                if (restored != null && restored.isSent(1)) _dispatchedHash = restoreHash;
                             }
                             // v1.2.4 round-125: at least one option reached the engine — refresh an
                             //   already-open engine-info panel. The send lock is released here.
@@ -823,6 +830,10 @@ public class EngineConfigHelper {
      * confirmed value in place and is reported as "unconfirmed".
      */
     private void resolveApplied() {
+        // v1.2.4 round-126: the receipt, the indices and the dispatched values are published
+        //   under _engineOptionSendLock, so they are read under it too — batch A's receipt can
+        //   no longer be paired with batch B's value.
+        synchronized (_engineOptionSendLock) {
         final OptionBatchResult r = _lastBatch;
         if (r == null) return;
         if (_lastBatchThreadsIdx >= 0
@@ -838,16 +849,23 @@ public class EngineConfigHelper {
             _lastAppliedHash = _dispatchedHash;
             _lastBatchHashIdx = -1;
         }
+        }
     }
 
     /** v1.2.4 round-124 (B4): "confirmed" / "unconfirmed" / "failed" / "unknown" for the page. */
     public String getThreadsState() {
-        return optionState(_lastBatch, _lastBatchThreadsIdx, _lastAppliedThreads);
+        resolveApplied();
+        synchronized (_engineOptionSendLock) {
+            return optionState(_lastBatch, _lastBatchThreadsIdx, _lastAppliedThreads);
+        }
     }
 
     /** v1.2.4 round-124 (B4): see getThreadsState(). */
     public String getHashState() {
-        return optionState(_lastBatch, _lastBatchHashIdx, _lastAppliedHash);
+        resolveApplied();
+        synchronized (_engineOptionSendLock) {
+            return optionState(_lastBatch, _lastBatchHashIdx, _lastAppliedHash);
+        }
     }
 
     private static String optionState(OptionBatchResult batch, int index, int confirmedValue) {
@@ -1051,12 +1069,15 @@ public class EngineConfigHelper {
             //   overwriting _lastBatch made resolveApplied() lose the detection values.
             if (threadsIdx >= 0 || hashIdx >= 0) {
                 _lastBatch = result;
-                _lastBatchThreadsIdx = (manualThreads > 0 && result != null && result.isSent(threadsIdx))
-                        ? threadsIdx : -1;
-                _lastBatchHashIdx = (manualHash > 0 && result != null && result.isSent(hashIdx))
-                        ? hashIdx : -1;
-                if (_lastBatchThreadsIdx >= 0) _dispatchedThreads = manualThreads;
-                if (_lastBatchHashIdx >= 0) _dispatchedHash = manualHash;
+                // v1.2.4 round-126: see the restore path — the index survives a failed write.
+                _lastBatchThreadsIdx = (manualThreads > 0) ? threadsIdx : -1;
+                _lastBatchHashIdx = (manualHash > 0) ? hashIdx : -1;
+                if (_lastBatchThreadsIdx >= 0 && result != null && result.isSent(threadsIdx)) {
+                    _dispatchedThreads = manualThreads;
+                }
+                if (_lastBatchHashIdx >= 0 && result != null && result.isSent(hashIdx)) {
+                    _dispatchedHash = manualHash;
+                }
             }
         }
         if (!callbacks.isEngineReady()) return;
@@ -1372,6 +1393,26 @@ public class EngineConfigHelper {
                 }
                 if (callbacks.engineSupportsOption("UCI_Elo")) {
                     callbacks.sendUciCommand("setoption name UCI_Elo value " + elo);
+                }
+            }
+        } else if (level == 8) {
+            // v1.2.4 round-127: a MANUAL strength profile — the page shows ⚙️ because the
+            //   stored Elo matches no preset. Re-assert the STORED pair: the 1-6 branch
+            //   overwrote a manually set Elo, and the else branch turned "Limit Elo" off.
+            final boolean storedLimit = callbacks.getEngineLimitElo();
+            final int storedElo = callbacks.getEngineElo();
+            limitEloForJs = storedLimit;
+            eloForJs = storedElo;
+            synchronized (_engineOptionSendLock) {
+                if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
+                    callbacks.sendUciCommand("setoption name UCI_LimitStrength value " + storedLimit);
+                }
+                if (storedLimit) {
+                    if (callbacks.engineSupportsOption("UCI_Elo")) {
+                        callbacks.sendUciCommand("setoption name UCI_Elo value " + storedElo);
+                    }
+                } else if (callbacks.engineSupportsOption("Skill Level")) {
+                    callbacks.sendUciCommand("setoption name Skill Level value " + callbacks.getEngineSkillLevel());
                 }
             }
         } else {

@@ -123,7 +123,7 @@ UCI ──convertible to──> Coords ──executable as──> Move
 | **WDL (Win/Draw/Loss)** | A triple of percentages expressing the engine's win/draw/loss estimate for the side to move | Three distinct meanings — engine eval WDL, Syzygy tablebase WDL, UI-displayed WDL. Always qualify the source. |
 | **UCINewGame** | The UCI command telling the engine a new game is starting; the engine should clear its hash | — |
 | **UCI Option** | A configurable engine parameter: `Hash`, `Threads`, `MultiPV`, `UCI_Elo`, `UCI_LimitStrength`, `UCI_Chess960`, `Contempt`, etc. | — |
-| **AI Level** | A 1-8 preset difficulty level, mapped to `UCI_Elo` values (0, 800, 1350, 1700, 2000, 2200, 2350). Level 7 = unrestricted strength, Level 8 = custom | — |
+| **AI Level** | A 1-8 preset difficulty level, mapped to `UCI_Elo` values (0, 1320, 1694, 2068, 2442, 2816, 3190) — level 1 = the engine's declared minimum, level 6 = its maximum, evenly divided. Level 7 = unrestricted strength, Level 8 = custom | — |
 | **Engine State Machine** | `STATE_NONE` / `STATE_GO` / `STATE_HINT` / `STATE_EVAL` / `STATE_PONDER` | — |
 | **Engine Recovery** | The Java layer's automatic engine-process restart after a crash or unresponsiveness | — |
 | **Contempt** | The engine's draw-aversion parameter; higher values make the engine less willing to accept draws | — |

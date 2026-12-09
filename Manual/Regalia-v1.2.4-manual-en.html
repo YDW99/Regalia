@@ -941,7 +941,7 @@ function onEngineReady(){
   </table>
 
   <h3>Title Bar</h3>
-  <p>The title bar contains the app identity, language toggle, and live evaluation area. When a score is available it shows player-perspective emoji and text, a White-perspective score (positive favors White; negative favors Black), and depth information. Regular scores use one decimal place. D is iterative depth; SD is selective depth and appears only when it is positive and greater than D. Node and NPS progress normally belong to the analysis-in-progress state and are not combined with an available score. Review exception: when you switch to a step that already has a cached score while another step is still being analyzed, the title bar shows that cached score together with <strong>that cached step's own D／SD (restored immediately)</strong>; the node and NPS figures still belong to the step being searched, and the next progress callback replaces the depth with the live value.</p>
+  <p>The title bar contains the app identity, language toggle, and live evaluation area. When a score is available it shows player-perspective emoji and text, a White-perspective score (positive favors White; negative favors Black), and depth information. Regular scores use one decimal place. D is iterative depth; SD is selective depth and appears only when it is positive and greater than D. Node and NPS progress normally belong to the analysis-in-progress state and are not combined with an available score. Review exception: when you switch to a step that already has a cached score while another step is still being analyzed, the title bar shows that cached score together with <strong>that cached step's own D／SD (restored immediately)</strong>; the node and NPS figures still belong to the step being searched, and the next progress callback replaces the depth with the live value — that incremental path shows only the live D, not SD, while a full page render shows the cached step's own D／SD.</p>
 
   <p class="manual-render-note">Every interface figure in this manual is rendered from a real DOM state of the current v1.2.4 <code>chess.html</code> or <code>stats.html</code>, using a 412×915 CSS-pixel viewport. The figures exclude the Android system status bar and are not physical-device or Xiaomi HyperOS 3 screenshots.</p>
 <div class="manual-shot-grid">
@@ -1252,18 +1252,18 @@ function makeMvInPlace(state, move){
   <h3>Difficulty Levels</h3>
   <p>The toolbar AI difficulty selector includes 6 preset buttons, the SL tier, and ⚙️ manual settings:</p>
   <div class="emoji-scale">
-    <div class="emoji-block"><span class="em">😊</span><span class="em-label">Lv.1 Beginner</span><span class="em-range">ELO 800</span></div>
-    <div class="emoji-block"><span class="em">🙂</span><span class="em-label">Lv.2 Novice</span><span class="em-range">ELO 1350</span></div>
-    <div class="emoji-block"><span class="em">🤔</span><span class="em-label">Lv.3 Club</span><span class="em-range">ELO 1700</span></div>
-    <div class="emoji-block"><span class="em">😎</span><span class="em-label">Lv.4 Advanced</span><span class="em-range">ELO 2000</span></div>
-    <div class="emoji-block"><span class="em">🧐</span><span class="em-label">Lv.5 Candidate Master</span><span class="em-range">ELO 2200</span></div>
-    <div class="emoji-block"><span class="em">🤖</span><span class="em-label">Lv.6 Master</span><span class="em-range">ELO 2350</span></div>
+    <div class="emoji-block"><span class="em">😊</span><span class="em-label">Lv.1 Beginner</span><span class="em-range">ELO 1320</span></div>
+    <div class="emoji-block"><span class="em">🙂</span><span class="em-label">Lv.2 Novice</span><span class="em-range">ELO 1694</span></div>
+    <div class="emoji-block"><span class="em">🤔</span><span class="em-label">Lv.3 Club</span><span class="em-range">ELO 2068</span></div>
+    <div class="emoji-block"><span class="em">😎</span><span class="em-label">Lv.4 Advanced</span><span class="em-range">ELO 2442</span></div>
+    <div class="emoji-block"><span class="em">🧐</span><span class="em-label">Lv.5 Candidate Master</span><span class="em-range">ELO 2816</span></div>
+    <div class="emoji-block"><span class="em">🤖</span><span class="em-label">Lv.6 Master</span><span class="em-range">ELO 3190</span></div>
     <div class="emoji-block"><span class="em">⚙️</span><span class="em-label">SL tier</span><span class="em-range">Skill Level</span></div>
     <div class="emoji-block"><span class="em">🔧</span><span class="em-label">⚙️ Manual</span><span class="em-range">Custom ELO</span></div>
   </div>
 
   <h3>Evaluation Display Details</h3>
-  <p>The title-bar evaluation uses a unified format: player-perspective emoji and text with a White-perspective score (positive = White advantage, negative = Black advantage). Available results and analysis progress are normally distinct states. The former shows the score and D／SD; the latter shows Analyzing plus available node／NPS progress. In review, a step with a cached score can be shown while another step is still analyzing: the score <strong>and the restored D／SD</strong> belong to the step you are viewing, while the node and NPS figures belong to the step being searched; the next progress callback replaces D／SD with the live values. Regular scores use one decimal place. The full page render does not show the WDL percentages present in the retired mock-up; the incremental update path (<code>_updateEvalDisplay()</code> → <code>_buildEvalHTML()</code>) does append them while a valid WDL is available, so a static screenshot is not a guarantee for every update path.</p>
+  <p>The title-bar evaluation uses a unified format: player-perspective emoji and text with a White-perspective score (positive = White advantage, negative = Black advantage). Available results and analysis progress are normally distinct states. The former shows the score and D／SD; the latter shows Analyzing plus available node／NPS progress. In review, a step with a cached score can be shown while another step is still analyzing: the score <strong>and the restored D／SD</strong> belong to the step you are viewing, while the node and NPS figures belong to the step being searched; the next progress callback replaces D／SD with the live values, and the incremental update path (<code>_updateEvalDisplay()</code> → <code>_buildEvalHTML()</code>) shows only the live D, not SD. Regular scores use one decimal place. The full page render does not show the WDL percentages present in the retired mock-up; the incremental update path (<code>_updateEvalDisplay()</code> → <code>_buildEvalHTML()</code>) does append them while a valid WDL is available, so a static screenshot is not a guarantee for every update path.</p>
   <table>
     <tr><th>Eval Range</th><th>Emoji</th><th>Description</th></tr>
     <tr><td>&gt;600 cp</td><td>🏆</td><td>You are winning</td></tr>

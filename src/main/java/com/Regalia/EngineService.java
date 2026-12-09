@@ -702,8 +702,13 @@ public class EngineService extends Service {
 
             // v1.0.5 Rev55: Use the shared helper (was duplicated inline here).
             Notification notification = buildNotificationWithContent(context, title, info, contentIntent);
-            nm.notify(NOTIFICATION_ID, notification);
-            return true;
+            // v1.2.4 round-126: the commit shares stop()/onDestroy()'s monitor — a service that
+            //   stopped meanwhile must neither be notified nor report success.
+            synchronized (serviceOwnerLock) {
+                if (!isRunning) return false;
+                nm.notify(NOTIFICATION_ID, notification);
+                return true;
+            }
         } catch (Throwable e) {
             Log.w(TAG, "Failed to update notification", e);
             return false;

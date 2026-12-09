@@ -1205,7 +1205,7 @@ function makeMvInPlace(state, move){
 <!-- SECTION 6: AI对手系统 -->
 <!-- ============================================================ -->
   <h3>安卓系统返回键（逐级返回）<span class="ver">v1.2.4 round-114</span></h3>
-<p>返回键严格按<strong>当前可见的最顶层逐级</strong>起作用——每按一次恰好关闭一层，不会跳级或误伤底层。对所有多选项对话框，返回键只执行<strong>消极选择</strong>：取消、放弃、留在应用、继续对局或不恢复；绝不会确认退出、恢复、认输、接受和棋、重开摆棋等积极操作。</p>
+<p>返回键严格按<strong>当前可见的最顶层逐级</strong>起作用——每按一次恰好关闭一层，不会跳级或误伤底层。对所有多选项对话框，返回键只执行<strong>消极选择</strong>：取消、放弃、留在应用、继续对局或不恢复；绝不会确认退出、恢复、认输、接受和棋、重开摆棋等积极操作。例外：摆棋提交后弹出的「开始对局」时限选择框<strong>忽略返回键</strong>——用户必须选择时限并点击「开始」才能继续。</p>
 <ol style="margin:6px 0 6px 18px;line-height:1.8">
   <li>动态浮层对话框（退出确认、导出注释、部分评估确认、摆棋退出确认及共享 R94 对话框）——返回=执行其消极操作并关闭；</li>
   <li>升变选择、和棋申领、保存 PGN 提示、PGN 缓存管理器与认输确认——返回=取消／关闭／拒绝，绝不接受；</li>
@@ -1250,12 +1250,12 @@ function makeMvInPlace(state, move){
   <h3>难度等级</h3>
   <p>工具栏 AI 难度选择器包含 6 个预设按钮、SL档和 ⚙️ 手动设置：</p>
   <div class="emoji-scale">
-    <div class="emoji-block"><span class="em">😊</span><span class="em-label">Lv.1 初学者</span><span class="em-range">ELO 800</span></div>
-    <div class="emoji-block"><span class="em">🙂</span><span class="em-label">Lv.2 新手</span><span class="em-range">ELO 1350</span></div>
-    <div class="emoji-block"><span class="em">🤔</span><span class="em-label">Lv.3 俱乐部棋手</span><span class="em-range">ELO 1700</span></div>
-    <div class="emoji-block"><span class="em">😎</span><span class="em-label">Lv.4 高级棋手</span><span class="em-range">ELO 2000</span></div>
-    <div class="emoji-block"><span class="em">🧐</span><span class="em-label">Lv.5 候选大师</span><span class="em-range">ELO 2200</span></div>
-    <div class="emoji-block"><span class="em">🤖</span><span class="em-label">Lv.6 大师</span><span class="em-range">ELO 2350</span></div>
+    <div class="emoji-block"><span class="em">😊</span><span class="em-label">Lv.1 初学者</span><span class="em-range">ELO 1320</span></div>
+    <div class="emoji-block"><span class="em">🙂</span><span class="em-label">Lv.2 新手</span><span class="em-range">ELO 1694</span></div>
+    <div class="emoji-block"><span class="em">🤔</span><span class="em-label">Lv.3 俱乐部棋手</span><span class="em-range">ELO 2068</span></div>
+    <div class="emoji-block"><span class="em">😎</span><span class="em-label">Lv.4 高级棋手</span><span class="em-range">ELO 2442</span></div>
+    <div class="emoji-block"><span class="em">🧐</span><span class="em-label">Lv.5 候选大师</span><span class="em-range">ELO 2816</span></div>
+    <div class="emoji-block"><span class="em">🤖</span><span class="em-label">Lv.6 大师</span><span class="em-range">ELO 3190</span></div>
     <div class="emoji-block"><span class="em">⚙️</span><span class="em-label">SL档</span><span class="em-range">Skill Level</span></div>
     <div class="emoji-block"><span class="em">🔧</span><span class="em-label">⚙️ 手动</span><span class="em-range">自定义ELO</span></div>
   </div>

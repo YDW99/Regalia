@@ -1860,6 +1860,9 @@ const _i18n={
 
 'limit_elo_label':{zh:'限制Elo等级',en:'Limit ELO'},
 'elo_target':{zh:'Elo目标',en:'ELO Target'},
+// v1.2.4 round-128: the range follows Stockfish's own declaration
+//   `option name UCI_Elo type spin default 1320 min 1320 max 3190`.
+'elo_range_note':{zh:'取值范围 1320–3190（Stockfish 官方 UCI_Elo 范围，默认 1320；低于 1320 引擎无法更弱，高于 3190 会被引擎封顶）',en:'Range 1320–3190 (Stockfish official UCI_Elo range, default 1320; below 1320 the engine cannot play weaker, above 3190 it caps itself)'},
 'export_settings_btn':{zh:'📤 导出设置',en:'📤 Export'},
 'import_settings_btn':{zh:'📥 导入设置',en:'📥 Import'},
 'loading_title':{zh:'Regalia v1.2.4',en:'Regalia v1.2.4'},
@@ -4732,8 +4735,10 @@ for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=b[r][c];if(p){const atks=attac
 
 // ===================== CHESS AI =====================
 
-// Synced with Java ELO_MAP in StockfishNative.java
-const ELO_MATCH=[0,800,1350,1700,2000,2200,2350];
+// Synced with Java ELO_MAP in EngineConfigHelper.java.
+// v1.2.4 round-129: levels 1-6 span Stockfish's declared UCI_Elo range (1320..3190)
+//   evenly — level 1 = the minimum, level 6 = the maximum, step = (3190-1320)/5 = 374.
+const ELO_MATCH=[0,1320,1694,2068,2442,2816,3190];
 function getAI_LEVELS(){return[
 {id:1,name:T('level_1'),desc:T('level_1')},
 {id:2,name:T('level_2'),desc:T('level_2')},
@@ -4934,6 +4939,11 @@ const fen=(typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(gene
 //   execution. Captured once, before any dispatch below, so every bridge
 //   call from THIS dispatch names the same request doAIMove armed.
 const _goRequestId=_aiMoveRequestId;
+// v1.2.4 round-127: dispatch by the EFFECTIVE level — it is derived from the strength pair
+//   the engine actually holds. `aiLevel` is only the last explicitly selected preset, so
+//   a manually set Elo (3500 → ⚙️) was overwritten by the next dispatch with
+//   ELO_MAP[aiLevel] (level 4 → 2442). Level 8 keeps the stored pair (Java side).
+const _dispatchLevel=(typeof getEffectiveAILevel==='function')?getEffectiveAILevel():aiLevel;
 // v1.2.4 round-100 (T-29): arm the bounded ack watchdog for this dispatch.
 //   Java may skip the onEngineGoStarted ack (compensateRacedStop abandons
 //   a queued go) — the watchdog then treats the request as cancelled
@@ -4975,9 +4985,9 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
   try{
     if(_needNewGameForEngine){
       _needNewGameForEngine=false;
-      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
+      AndroidBridge.engineGoTimed(fen,_dispatchLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
     }else{
-      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs,_goRequestId);
+      AndroidBridge.engineGoTimed(fen,_dispatchLevel,false,wMs,bMs,wincMs,bincMs,_goRequestId);
     }
   }catch(e){
     console.error('engineGoTimed error:',e);
@@ -4988,7 +4998,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
     //   hung (isAIThinking stayed true with no retry) when even the fallback
     //   dispatch threw. Now: report, reset thinking state, retry via doAIMove
     //   (max 3), then surface ai_timeout.
-    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(error){
+    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,_dispatchLevel,_goRequestId);}catch(error){
       console.error('engineGoNewGame fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
@@ -5006,7 +5016,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
       //   branch below). Just reschedule; doAIMove's own cap decides give-up.
       setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);
     }}
-    else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(error){
+    else{try{AndroidBridge.engineGo(fen,_dispatchLevel,_goRequestId);}catch(error){
       // v1.2.3 round-46 (PR53 CR#6): mirror the engineGoNewGame branch —
       //   both fallbacks failing means the engine never received the search
       //   command; silence left the user staring at a hung AI with no toast.
@@ -5050,8 +5060,8 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
 //   retry disarms the safety timer's guard and strands the game on the AI's
 //   turn. Same retry contract as the timed branches (round-55: no catch-side
 //   increment — doAIMove() owns the counter and the ai_timeout give-up).
-if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
-else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,_dispatchLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+else{try{AndroidBridge.engineGo(fen,_dispatchLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
 }
 console.warn('_requestStockfishMove: engine not available, _engineReady=',_engineReady);
 showToast(T('engine_unavailable_hint'));
@@ -5230,6 +5240,9 @@ function onEngineGoStarted(requestId){
 //   finished game already replaced is NOT retried (the guards below).
 const _GO_WRITE_MAX_RETRIES=2;
 let _goWriteRetryCount=0;
+// v1.2.4 round-126: a NEW AI turn (or a replaced game) starts with a fresh budget; a
+//   re-dispatch of the SAME turn after a write failure keeps the count already used.
+let _goWriteRetrying=false;
 function onEngineGoFailed(requestId){
   if(requestId!==_aiMoveRequestId)return;
   _clearGoAckWatchdog();
@@ -5247,7 +5260,9 @@ function onEngineGoFailed(requestId){
   }
   _goWriteRetryCount++;
   if(typeof _engineReady!=='undefined'&&_engineReady){
+    _goWriteRetrying=true;
     try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
+    finally{_goWriteRetrying=false;}
   }
 }
 function doAIMove(){
@@ -5260,6 +5275,8 @@ if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
 //   suspended -- the AI must not move until the player accepts or declines.
 if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
 if(gameState.currentTurn===playerColor)return;
+// v1.2.4 round-126: a fresh AI turn gets a fresh go-write budget.
+if(!_goWriteRetrying)_goWriteRetryCount=0;
 // Clear any stale safety timer from a previous failed attempt
 if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
 isAIThinking=true;
@@ -12203,7 +12220,10 @@ function renderEngineConfig(){
     // Limit Elo
     h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:.8rem">'+T('limit_elo_label')+'</span><div class="toggle" onclick="toggleLimitElo()"><div class="toggle-sw'+(settings.limitStrength?' on':'')+'"></div></div></div>';
     if(settings.limitStrength){
-      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:.8rem">'+T('elo_target')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo-50)+')">-</button><span style="min-width:40px;text-align:center;font-weight:700">'+(settings.elo||2800)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo+50)+')">+</button></div></div>';
+      // v1.2.4 round-128: the value is now a real number field, so a target can be typed
+      //   directly; it is clamped to the engine's declared UCI_Elo range on commit.
+      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:.8rem">'+T('elo_target')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo-50)+')">-</button><input id="cfgEloInput" type="number" min="'+_ELO_MIN+'" max="'+_ELO_MAX+'" step="10" value="'+(settings.elo||2800)+'" aria-label="'+T('elo_target')+'" style="width:72px;min-height:28px;text-align:center;font-weight:700;font-size:.85rem;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text)" onchange="_commitEloInput(this)"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo+50)+')">+</button></div></div>'
+        +'<div style="font-size:.7rem;color:var(--muted);margin-top:4px">'+T('elo_range_note')+'</div>';
     }
     h+='</div>';
     // v1.0.8 PHASE 39: compact button row — no .btn class (min-height:40px wastes space)
@@ -12573,7 +12593,18 @@ function toggleLimitElo(){
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
   _bridgeCall(function(bridge){bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);},null,false);renderEngineConfigAndUpdate();
 }
-function setConfigElo(v){v=Math.max(500,Math.min(3500,Number.parseInt(v)||2800));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);renderEngineConfigAndUpdate();}
+// v1.2.4 round-128: Stockfish declares
+//   `option name UCI_Elo type spin default 1320 min 1320 max 3190` — below 1320 every
+//   value plays identically and above 3190 the engine caps itself, so the page offers
+//   exactly that range (see docs/wiki/Engine-Integration.md).
+const _ELO_MIN=1320,_ELO_MAX=3190;
+function _commitEloInput(el){
+  const _p=Number.parseInt(el&&el.value,10);
+  const v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));
+  if(el)el.value=v;
+  setConfigElo(v);
+}
+function setConfigElo(v){const _p=Number.parseInt(v,10);v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);renderEngineConfigAndUpdate();}
 function toggleAutoConfig(){
   const newVal=!engineSettingsData||!engineSettingsData.autoConfig;
   // v1.2.4 round-94 (P1-11): enabling autoConfig recomputes the LIVE
@@ -14650,9 +14681,10 @@ function _pgnFirstGameSplit(text){
         _vis+=_ch;_c++;
       }
     }
-    // A line consumed entirely by a brace comment that was already open at its start
-    //   is neither a tag line, nor a blank separator, nor movetext — it changes nothing.
-    if(_startedInComment&&_vis==='')continue;
+    // v1.2.4 round-126: only a line that is blank in the ORIGINAL text may separate
+    //   games. A line consumed by a comment — inside one, or a standalone comment line —
+    //   changes nothing, so a trailing standalone comment stays inside its own game.
+    if(_vis===''&&(!/^\s*$/.test(_raw)||_startedInComment))continue;
     const _ln=_vis;
     const _isTag=_ln.charAt(0)==='[';
     // A '%' escape line is a PGN comment line: it belongs to the header
@@ -16164,6 +16196,9 @@ function importPGN(pgnText,preText){
     // stay aligned with PGN move numbers. The display layer renders null
     // entries as a dimmed "—" marker (same as the black-to-move placeholder).
     if(parsedMove?.skipped){
+      // v1.2.4 round-126: a skipped token was never a real position — every later state
+      //   inherits repetitionUnknown, so a repetition claim cannot be invented from it.
+      replayState.repetitionUnknown=true;
       stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
       moveRecords.push(null);
       // v1.2.3 round-49 (F2): the parse phase advances side-to-move (and
@@ -16192,6 +16227,7 @@ function importPGN(pgnText,preText){
     // Bug 2 fix: Null check for parsedMove.move.from/to before accessing .row
     if(!parsedMove||!parsedMove.move||!parsedMove.move.from||!parsedMove.move.to){
       console.error('importPGN: skipping move with null from/to at index',moveIdx);
+      replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
       moveIdx++;continue;
     }
     const from=parsedMove.move.from;
@@ -16199,6 +16235,7 @@ function importPGN(pgnText,preText){
     // Validate from/to have proper row/col before accessing board
     if(typeof from.row!=='number'||typeof from.col!=='number'||typeof to.row!=='number'||typeof to.col!=='number'){
       console.error('importPGN: skipping move with invalid from/to at index',moveIdx,'from=',from,'to=',to);
+      replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
       moveIdx++;continue;
     }
     const piece=replayState.board[from.row][from.col];
@@ -16211,6 +16248,7 @@ function importPGN(pgnText,preText){
     //   this move (same compensation as the F2 skip-branch fix).
     if(!piece){
       console.warn('importPGN: board diverged at index',moveIdx,'from=',from,'— pushing null placeholder');
+      replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
       stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
       moveRecords.push(null);
       if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
@@ -17203,15 +17241,15 @@ let _pgnFileRequestPrevBeforePick=null;
 // v1.2.4 round-124 (B10-03): a read that arrived while a NEWER pick is still
 //   unconfirmed. It is replayed when that pick is cancelled / fails to start, and
 //   dropped once the newer pick confirms a valid file.
-let _pgnFileReadStashed=null;
+// v1.2.4 round-126: EVERY earlier read is kept by request id — the single prev slot
+//   dropped A when it arrived after B and C had been picked.
+let _pgnFileReadStashed=new Map();
 function _replayStashedPgnRead(){
-  const _st=_pgnFileReadStashed;
-  // v1.2.4 round-125: take the body ONLY when it belongs to the request that is
-  //   active again — clearing it unconditionally dropped an earlier pick's read
-  //   that a later cancel could still have restored.
-  if(!_st||_st.requestId!==_pgnFileRequestActive)return;
-  _pgnFileReadStashed=null;
-  onPGNFileRead(_st.content,_st.requestId);
+  const _id=_pgnFileRequestActive;
+  if(_id==null||!_pgnFileReadStashed.has(_id))return;
+  const _content=_pgnFileReadStashed.get(_id);
+  _pgnFileReadStashed.delete(_id);
+  onPGNFileRead(_content,_id);
 }
 function _restorePgnRequestsAfterFailedPick(){
   _pgnFileRequestActive=_pgnFileRequestPrev;
@@ -17244,7 +17282,7 @@ function onPGNFilePickerStartFailed(requestId){
 function setPgnFileRequestActive(v){_pgnFileRequestActive=v;}
 function invalidatePGNFileRequest(){
   _pgnFileRequestActive=null;_pgnFileRequestPrev=null;
-  _pgnFileRequestPrevBeforePick=null;_pgnFileReadStashed=null;
+  _pgnFileRequestPrevBeforePick=null;_pgnFileReadStashed.clear();
 }
 
 // Import PGN from file (SAF)
@@ -17292,16 +17330,10 @@ function onPGNFileRead(content,requestId){
   //   NOTHING about the current game. A callback without an id (pre-round-120
   //   native side) keeps the old behaviour.
   if(requestId!=null&&requestId!==_pgnFileRequestActive){
-    // v1.2.4 round-124 (B10-03): the newer pick (B) is still UNCONFIRMED, so this older
-    //   read (A) must not be lost. Stash it: it is replayed when B is cancelled or fails
-    //   to start, and dropped once B confirms a valid file.
-    if(requestId===_pgnFileRequestPrev&&_pgnFileRequestActive!=null){
-      _pgnFileReadStashed={content:content,requestId:requestId};
-      return;
-    }
-    // v1.2.4 round-122 (R122-12): 被取代的回调只记诊断信息。原来的提示会顶掉当前操作的提示
-    //   （showToast 是单槽），例如刚发出的「导入成功（该 PGN 含多局，仅导入第 1 局）」。
-    console.warn('[Tablebase] discarding a superseded PGN file read:',requestId);
+    // v1.2.4 round-126: a newer pick is still UNCONFIRMED, so this earlier read must not
+    //   be lost — keep it by request id; a later cancel/failure of the newer pick replays
+    //   it, and a confirmed newer file drops the whole stash.
+    _pgnFileReadStashed.set(requestId,content);
     return;
   }
   if(!content||typeof content!=='string'){_pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;}
@@ -17324,7 +17356,7 @@ function onPGNFileRead(content,requestId){
   _pgnFileRequestActive=null;
   _pgnFileRequestPrev=null;
   _pgnFileRequestPrevBeforePick=null;
-  _pgnFileReadStashed=null;
+  _pgnFileReadStashed.clear();
   // v1.2.4 round-122 (R122-04): 新文件真正到达才取消仍在解析的旧导入
   // v1.2.4 round-123 (R123-18): 校验通过之后才取消——一个空/无效的文件不得摧毁
   //   正在解析的大棋谱（取消放在校验之前会让两份棋谱都不加载）。
@@ -17356,10 +17388,11 @@ function onPGNFileRead(content,requestId){
 //   replace the previous request. It is not the parser — it only rejects text that
 //   carries neither PGN tags, nor a result marker, nor a single SAN movetext token.
 function _pgnLooksParseable(text){
+  // v1.2.4 round-126: the pre-check must agree with the real parser, which returns
+  //   null when a PGN yields no move (tablebase.js `moves.length===0`). Tags and a
+  //   result marker alone are therefore NOT enough — at least one SAN token is.
   const body=String(text).replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
-  return /\[\s*[A-Za-z]\w*\s+/.test(text)
-    || /\b(?:1-0|0-1|1\/2-1\/2)\b/.test(body)
-    || /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8]|[a-h][1-8])\b/.test(body);
+  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8]|[a-h][1-8])\b/.test(body);
 }
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
@@ -20178,6 +20211,9 @@ gameState.setupCastleMarks=new Set();
 // a direct call which internally decides whether to apply game-over.
 _applyGameOver(gameStatus(gameState));
 setSfEvalReady(false);
+// v1.2.4 round-126: a pending setup start dispatches NOTHING — do not mark the eval as
+//   running while the player is still choosing the time control.
+if(typeof isSetupStartPending==='function'&&isSetupStartPending()){render();return;}
 // v1.2.4 round-100 (T-35): only PRE-SET the "evaluating" flag when the
 //   engine is actually ready. requestEngineEval() returns early while the
 //   engine is not ready (ai-bridge.js) and does NOT clear _evalLoading, so
@@ -20187,9 +20223,6 @@ setSfEvalReady(false);
 //   When the engine is not ready the flag stays false and the eventual
 //   onEngineReady -> requestEngineEval() re-arms it.
 setEvalLoading(!!_engineReady);
-// v1.2.4 round-124 (P14): a pending setup start must not dispatch an engine or
-//   AI move — the game begins only after the explicit time-control choice.
-if(typeof isSetupStartPending==='function'&&isSetupStartPending()){render();return;}
 requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
 
 // v1.2.3 round-49 (BUG-13): bilingual strings for the setup-modified confirm
@@ -20719,6 +20752,9 @@ function _savePGNYes(){
   var cb=_pendingActionAfterSave;
   _pendingActionAfterSave=null;
   try{exportPGNToFile();}catch(e){console.warn('PGN export during save prompt failed',e);}
+  // v1.2.4 round-126: remember THIS flow's dialog — by the time the 10 s cap fires the
+  //   global dismiss may already belong to a later dialog.
+  const _ownDismiss=(typeof _pgnExportDialogDismiss==='undefined')?null:_pgnExportDialogDismiss;
   if(cb){
     // Wait for the annotation dialog to be dismissed before executing cb.
     // Poll every 200ms; if dialog is not active (never opened or dismissed),
@@ -20739,7 +20775,14 @@ function _savePGNYes(){
           // v1.2.4 round-125: the export dialog is STILL open — end it explicitly before
           //   the pending action opens another overlay on top of it, or BACK would cancel
           //   an export the user can no longer see.
-          try{if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();}catch(e){console.warn('[UI]',e?.message??e);}
+          // v1.2.4 round-126: close ONLY this flow's dialog, and only while it is still the
+          //   installed and open one — a dialog that took over must not be closed.
+          try{
+            if(_ownDismiss&&typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive
+               &&typeof _pgnExportDialogDismiss!=='undefined'&&_pgnExportDialogDismiss===_ownDismiss){
+              _ownDismiss();
+            }
+          }catch(e){console.warn('[UI]',e?.message??e);}
         }
         try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
         _skipPGNSavePrompt=false;
@@ -21100,10 +21143,16 @@ function _renameHumanPlayer(){
  *
  * @param {string} pgnText — The PGN text imported on the stats page.
  */
-function _showStatsImportBackPrompt(pgnText){
+function _showStatsImportBackPrompt(pgnText,reqNo){
   if(!pgnText){
     showToast(T('stats_import_back_no_pgn'));
     return;
+  }
+  // v1.2.4 round-126: the SAME request must not be taken over twice when the handoff
+  //   script runs again — only a new request number imports.
+  if(reqNo!=null){
+    if(window._statsImportBackTakenReq===reqNo)return;
+    window._statsImportBackTakenReq=reqNo;
   }
   // v1.0.8 PHASE 19 (bug fix): Close over pgnText directly instead of stashing
   // in a module-level global. The global stash had a race: if this function was
@@ -21826,6 +21875,16 @@ if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapsho
  * persistent store). Best effort: a throwing bridge must not prevent the
  * localStorage cleanup.
  */
+// v1.2.4 round-126: delete only what is STILL the snapshot read at startup — a newer
+//   snapshot written meanwhile (or a localStorage write that failed while the Java store
+//   already holds a new one) must survive.
+function _recoveryClearSnapshotIfUnchanged(expected){
+  let _ls=null,_ab=null;
+  try{_ls=localStorage.getItem('Regalia_recovery');}catch(e){_ls=null;}
+  try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet)_ab=AndroidBridge.persistentGet('Regalia_recovery');}catch(e){_ab=null;}
+  const _same=function(v){return v===null||v===undefined||v===expected;};
+  if(_same(_ls)&&_same(_ab))_recoveryClearSnapshot();
+}
 function _recoveryClearSnapshot(){
   try{localStorage.removeItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentRemove)AndroidBridge.persistentRemove('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -22216,7 +22275,7 @@ function _showRecoveryPrompt(snap){
           if(!R)return;
           // The user took over before the prompt appeared (new game / PGN
           // import): the snapshot is stale and must not be offered.
-          if(R.cancelled){_recoveryClearSnapshot();return;}
+          if(R.cancelled){_recoveryClearSnapshotIfUnchanged(saved);return;}
           if(R.active)return;
           if(!_showRecoveryPrompt(data))_recoveryClearSnapshot();
         }catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -22225,9 +22284,10 @@ function _showRecoveryPrompt(snap){
     }
     // INVALID / corrupt / stale: discard it silently, exactly as the baseline
     // did — no dialog, no apply.
+    const _staleSaved=saved;
     setTimeout(function() {
       if (typeof _engineReady !== 'undefined' && (_engineReady || document.getElementById('board-grid'))) {
-        _recoveryClearSnapshot();
+        _recoveryClearSnapshotIfUnchanged(_staleSaved);
       }
     }, 5000);
   } catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -27203,11 +27263,16 @@ function _findCriticalMoves(){
     const ev=_reviewEvalCache.peek(i);
     const prevEv=_reviewEvalCache.peek(i-1);
     if(ev!=null&&prevEv!=null){
-      const delta=ev.eval-prevEv.eval;
       // v1.0.2 (qw3.7max audit): simplified — i%2===1 is equivalent to
       // (i+1)%2===0; since i is 1-based here (loop starts at i=1), odd i
       // means White moved (step 1 = White's first move).
       const isMoverWhite=(i%2)===1; // step is odd → White moved
+      // v1.2.4 round-126: reuse the SHARED view model — a terminal draw yields no cp
+      //   delta, so its 0 placeholder can no longer fabricate a critical move. An
+      //   ordinary change (+500 → 0) still rates normally.
+      const vm=(typeof _buildReviewEvalViewModel==='function')?_buildReviewEvalViewModel(ev,prevEv,isMoverWhite):null;
+      if(!vm||vm.classificationDeltaCp==null||!Number.isFinite(vm.classificationDeltaCp))continue;
+      const delta=vm.classificationDeltaCp;
       const moverDelta=isMoverWhite?delta:-delta;
       if(moverDelta<-300){
         const cls=_classifyMove(delta,isMoverWhite);

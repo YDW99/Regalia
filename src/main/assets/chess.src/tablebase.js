@@ -250,9 +250,10 @@ function _pgnFirstGameSplit(text){
         _vis+=_ch;_c++;
       }
     }
-    // A line consumed entirely by a brace comment that was already open at its start
-    //   is neither a tag line, nor a blank separator, nor movetext — it changes nothing.
-    if(_startedInComment&&_vis==='')continue;
+    // v1.2.4 round-126: only a line that is blank in the ORIGINAL text may separate
+    //   games. A line consumed by a comment — inside one, or a standalone comment line —
+    //   changes nothing, so a trailing standalone comment stays inside its own game.
+    if(_vis===''&&(!/^\s*$/.test(_raw)||_startedInComment))continue;
     const _ln=_vis;
     const _isTag=_ln.charAt(0)==='[';
     // A '%' escape line is a PGN comment line: it belongs to the header
@@ -1764,6 +1765,9 @@ function importPGN(pgnText,preText){
     // stay aligned with PGN move numbers. The display layer renders null
     // entries as a dimmed "—" marker (same as the black-to-move placeholder).
     if(parsedMove?.skipped){
+      // v1.2.4 round-126: a skipped token was never a real position — every later state
+      //   inherits repetitionUnknown, so a repetition claim cannot be invented from it.
+      replayState.repetitionUnknown=true;
       stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
       moveRecords.push(null);
       // v1.2.3 round-49 (F2): the parse phase advances side-to-move (and
@@ -1792,6 +1796,7 @@ function importPGN(pgnText,preText){
     // Bug 2 fix: Null check for parsedMove.move.from/to before accessing .row
     if(!parsedMove||!parsedMove.move||!parsedMove.move.from||!parsedMove.move.to){
       console.error('importPGN: skipping move with null from/to at index',moveIdx);
+      replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
       moveIdx++;continue;
     }
     const from=parsedMove.move.from;
@@ -1799,6 +1804,7 @@ function importPGN(pgnText,preText){
     // Validate from/to have proper row/col before accessing board
     if(typeof from.row!=='number'||typeof from.col!=='number'||typeof to.row!=='number'||typeof to.col!=='number'){
       console.error('importPGN: skipping move with invalid from/to at index',moveIdx,'from=',from,'to=',to);
+      replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
       moveIdx++;continue;
     }
     const piece=replayState.board[from.row][from.col];
@@ -1811,6 +1817,7 @@ function importPGN(pgnText,preText){
     //   this move (same compensation as the F2 skip-branch fix).
     if(!piece){
       console.warn('importPGN: board diverged at index',moveIdx,'from=',from,'— pushing null placeholder');
+      replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
       stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
       moveRecords.push(null);
       if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
@@ -2803,15 +2810,15 @@ let _pgnFileRequestPrevBeforePick=null;
 // v1.2.4 round-124 (B10-03): a read that arrived while a NEWER pick is still
 //   unconfirmed. It is replayed when that pick is cancelled / fails to start, and
 //   dropped once the newer pick confirms a valid file.
-let _pgnFileReadStashed=null;
+// v1.2.4 round-126: EVERY earlier read is kept by request id — the single prev slot
+//   dropped A when it arrived after B and C had been picked.
+let _pgnFileReadStashed=new Map();
 function _replayStashedPgnRead(){
-  const _st=_pgnFileReadStashed;
-  // v1.2.4 round-125: take the body ONLY when it belongs to the request that is
-  //   active again — clearing it unconditionally dropped an earlier pick's read
-  //   that a later cancel could still have restored.
-  if(!_st||_st.requestId!==_pgnFileRequestActive)return;
-  _pgnFileReadStashed=null;
-  onPGNFileRead(_st.content,_st.requestId);
+  const _id=_pgnFileRequestActive;
+  if(_id==null||!_pgnFileReadStashed.has(_id))return;
+  const _content=_pgnFileReadStashed.get(_id);
+  _pgnFileReadStashed.delete(_id);
+  onPGNFileRead(_content,_id);
 }
 function _restorePgnRequestsAfterFailedPick(){
   _pgnFileRequestActive=_pgnFileRequestPrev;
@@ -2844,7 +2851,7 @@ function onPGNFilePickerStartFailed(requestId){
 function setPgnFileRequestActive(v){_pgnFileRequestActive=v;}
 function invalidatePGNFileRequest(){
   _pgnFileRequestActive=null;_pgnFileRequestPrev=null;
-  _pgnFileRequestPrevBeforePick=null;_pgnFileReadStashed=null;
+  _pgnFileRequestPrevBeforePick=null;_pgnFileReadStashed.clear();
 }
 
 // Import PGN from file (SAF)
@@ -2892,16 +2899,10 @@ function onPGNFileRead(content,requestId){
   //   NOTHING about the current game. A callback without an id (pre-round-120
   //   native side) keeps the old behaviour.
   if(requestId!=null&&requestId!==_pgnFileRequestActive){
-    // v1.2.4 round-124 (B10-03): the newer pick (B) is still UNCONFIRMED, so this older
-    //   read (A) must not be lost. Stash it: it is replayed when B is cancelled or fails
-    //   to start, and dropped once B confirms a valid file.
-    if(requestId===_pgnFileRequestPrev&&_pgnFileRequestActive!=null){
-      _pgnFileReadStashed={content:content,requestId:requestId};
-      return;
-    }
-    // v1.2.4 round-122 (R122-12): 被取代的回调只记诊断信息。原来的提示会顶掉当前操作的提示
-    //   （showToast 是单槽），例如刚发出的「导入成功（该 PGN 含多局，仅导入第 1 局）」。
-    console.warn('[Tablebase] discarding a superseded PGN file read:',requestId);
+    // v1.2.4 round-126: a newer pick is still UNCONFIRMED, so this earlier read must not
+    //   be lost — keep it by request id; a later cancel/failure of the newer pick replays
+    //   it, and a confirmed newer file drops the whole stash.
+    _pgnFileReadStashed.set(requestId,content);
     return;
   }
   if(!content||typeof content!=='string'){_pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;}
@@ -2924,7 +2925,7 @@ function onPGNFileRead(content,requestId){
   _pgnFileRequestActive=null;
   _pgnFileRequestPrev=null;
   _pgnFileRequestPrevBeforePick=null;
-  _pgnFileReadStashed=null;
+  _pgnFileReadStashed.clear();
   // v1.2.4 round-122 (R122-04): 新文件真正到达才取消仍在解析的旧导入
   // v1.2.4 round-123 (R123-18): 校验通过之后才取消——一个空/无效的文件不得摧毁
   //   正在解析的大棋谱（取消放在校验之前会让两份棋谱都不加载）。
@@ -2956,10 +2957,11 @@ function onPGNFileRead(content,requestId){
 //   replace the previous request. It is not the parser — it only rejects text that
 //   carries neither PGN tags, nor a result marker, nor a single SAN movetext token.
 function _pgnLooksParseable(text){
+  // v1.2.4 round-126: the pre-check must agree with the real parser, which returns
+  //   null when a PGN yields no move (tablebase.js `moves.length===0`). Tags and a
+  //   result marker alone are therefore NOT enough — at least one SAN token is.
   const body=String(text).replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
-  return /\[\s*[A-Za-z]\w*\s+/.test(text)
-    || /\b(?:1-0|0-1|1\/2-1\/2)\b/.test(body)
-    || /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8]|[a-h][1-8])\b/.test(body);
+  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8]|[a-h][1-8])\b/.test(body);
 }
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
