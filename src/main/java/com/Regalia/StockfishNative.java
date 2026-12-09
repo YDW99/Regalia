@@ -2644,14 +2644,18 @@ public class StockfishNative {
         //   resolve this engine's readyok requests. The holder is updated on
         //   every start and never cleared — a retired reader is rejected by
         //   the identity re-check in onEngineReadyOk().
+        final CountDownLatch uciOkLatch = new CountDownLatch(1);
         synchronized (_readyOkLock) {
             ReadyOkRequest.ownerReader = readerThread;
+            // v1.2.4 round-124 (T14): install the handshake barrier under the
+            //   same lock the uciok branch uses for its identity re-check, so a
+            //   retired reader can never capture the NEW engine's latch.
+            uciOkLatchHolder = uciOkLatch;
         }
 
         // Step 4: UCI handshake (60% -> 75%)
         postJsCallback("onInitProgress(60, " + escapeJsString(isEnglishMode() ? "Performing UCI handshake..." : "\u6b63\u5728\u6267\u884cUCI\u63e1\u624b...") + ")");
-        final CountDownLatch uciOkLatch = new CountDownLatch(1);
-        uciOkLatchHolder = uciOkLatch;
+
 
         // Reset engine info before handshake
         engineName = "Stockfish";
@@ -2802,6 +2806,17 @@ public class StockfishNative {
                     postEngineError(ENGINE_ERROR_INIT, null);
                     return;
                 }
+            } else if (_lastUciWriteFailed) {
+                // v1.2.4 round-124 (T13): without UCI_Chess960 the resend loop
+                //   above never runs, so nothing else would notice that the
+                //   configuration batch failed to write — the engine would be
+                //   published as ready with options never sent.
+                Log.e(TAG, "startEngineInternal: configuration batch write failed — aborting without marking the engine ready"); // mobsf-ignore: android_logging
+                cleanupFailedEngine();
+                initStarted = false;
+                clearRestartInProgress();
+                postEngineError(ENGINE_ERROR_INIT, null);
+                return;
             }
         } finally {
             initConfigInProgress = false;
@@ -3443,14 +3458,22 @@ public class StockfishNative {
                 //   field that every start replaces, so a retired reader's
                 //   stale uciok would release the CURRENT engine's handshake
                 //   barrier. Same identity rule as the dispatch check above.
-                if (Thread.currentThread() != readerThread) {
-                    Log.w(TAG, "Retired engine reader received uciok — not releasing the handshake barrier"); // mobsf-ignore: android_logging
-                    return;
+                final CountDownLatch latch;
+                synchronized (_readyOkLock) {
+                    // v1.2.4 round-124 (T14): the identity re-check and the
+                    //   latch read must be atomic with the install in
+                    //   startEngineInternal(). A retired reader that passed the
+                    //   check before a new start installed its barrier would
+                    //   otherwise release the NEW engine's handshake.
+                    if (Thread.currentThread() != readerThread) {
+                        Log.w(TAG, "Retired engine reader received uciok — not releasing the handshake barrier"); // mobsf-ignore: android_logging
+                        return;
+                    }
+                    if (optionsBuilder != null) {
+                        optionsBuilder = null;
+                    }
+                    latch = uciOkLatchHolder;
                 }
-                if (optionsBuilder != null) {
-                    optionsBuilder = null;
-                }
-                CountDownLatch latch = uciOkLatchHolder;
                 if (latch != null) {
                     latch.countDown();
                 }

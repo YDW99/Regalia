@@ -397,6 +397,14 @@ APK members confirms that `libengine_bridge.so` (2 × `0x4000`) and
 its required byte identity and was not done. This APK must not be described as
 fully 16 KB-page compatible or as HyperOS 3 device-verified.
 
+round-124 (2026-12-09) measurement of the pinned `libstockfish.so` (SHA-256
+`ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`, 100,695,968 B,
+byte-identical to the official `sf_19` archive member): two of its `PT_LOAD`
+segments are not congruent modulo 16384 (`p_vaddr - p_offset` leaves 4096 and
+8192), so the binary cannot be mapped on a 16 KB-page device and the engine will
+not start there. Decision (round-124): keep the pinned official binary, treat
+16 KB-page devices as unsupported and do not publish on Google Play.
+
 No Toast or dialog was added: the evaluation-contract repair established no
 concrete missing-feedback case, so there is no new bilingual UI or Android BACK
 behavior to validate. No push, merge, release or PR modification was performed.
@@ -471,6 +479,11 @@ official `libstockfish.so` retains three `PT_LOAD` segments at `0x1000` and one 
 `0x4000`. It is therefore **not fully 16 KB-clean**. Re-linking it would change
 its required byte identity and was not done. This APK must not be described as
 fully 16 KB-page compatible or as HyperOS 3 device-verified.
+
+round-124 (2026-12-09): the pinned `libstockfish.so` was measured again — two
+`PT_LOAD` segments are not congruent modulo 16384, so it cannot be mapped on a
+16 KB-page device. 16 KB-page devices are unsupported and the project is not
+published on Google Play.
 
 ## v1.2.4 round-106 build notes (2026-12-04) — dialog structure fix + APK rebuild
 

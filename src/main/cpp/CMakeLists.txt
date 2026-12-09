@@ -77,3 +77,7 @@ endif()
 #   so it is left untouched. Closing that gap requires either an upstream
 #   Stockfish rebuild with -z max-page-size=16384 plus a new engine pin, or an
 #   explicit project decision to relax the pin. See BUILDING.md.
+#   v1.2.4 round-124: measured again — two PT_LOAD segments are not congruent
+#   modulo 16384, so the binary cannot be mapped on a 16 KB-page device.
+#   Decision: keep the pinned official binary; 16 KB-page devices are
+#   unsupported and the project is not published on Google Play.

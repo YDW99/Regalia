@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-123，2026-12-08）**：`chess.html` SHA-256 `a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8`
-> / 1788780 B / 29264 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c`
+> / 1790444 B / 29279 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -588,8 +588,10 @@ v1.2.4 round-114 (2026-12-06): one fail-closed runner plus twelve focused runtim
   - Every new file carries Copyright (C) 2026 Regalia, AI-GEN: AI assisted and
     the established "This code was AI-assisted ..." header style. Existing v11,
     v12 and v13 classification is unchanged; v4-v8 historical verifiers were
-    not edited. The runner requires 11 CI-mode children / 350 PASS assertions,
-    with 17 additional assertions only when Chromium is explicitly included.
+    not edited. The runner itself only requires each CI-mode child to exit 0 with at
+    least one PASS; the 11 children / 350 PASS assertions (plus 17 more when
+    Chromium is explicitly included) are the round-114 measured values, not
+    gate thresholds.
   - v11/v13 source_archive.py current pin: 1739845 B / 28518 LF / SHA-256
     12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a.
     Old Round-113 pins remain above as history. Generated run logs, pycache,

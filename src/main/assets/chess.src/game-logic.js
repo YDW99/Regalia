@@ -307,6 +307,11 @@ const _i18n={
 'about_stockfish':{zh:'引擎由 ',en:'Engine by '},
 'about_stockfish_desc':{zh:' 开源社区开发，采用',en:' community, licensed under'},
 'about_gplv3':{zh:'协议。',en:'license.'},
+// v1.2.4 round-124 (USR-01): engine provenance + rules reference on About.
+'about_stockfish_build':{zh:'本应用内置的引擎是 Stockfish 19（tag sf_19）官方发布的 arm64-v8a 预编译二进制，本项目未修改其字节；Regalia 不是 Stockfish 官方应用。',en:'The bundled engine is the official Stockfish 19 (tag sf_19) prebuilt arm64-v8a binary, used unmodified; Regalia is not an official Stockfish app.'},
+'about_rules_prefix':{zh:'规则依据：',en:'Rules reference: '},
+'about_rules_link':{zh:'FIDE Handbook《Laws of Chess》（2023-01-01 生效）',en:'FIDE Handbook "Laws of Chess" (in effect from 2023-01-01)'},
+'about_rules_url':{zh:'https://handbook.fide.com/chapter/E012023',en:'https://handbook.fide.com/chapter/E012023'},
 'about_disclaimer':{zh:'本软件按"原样"提供，不提供任何明示或暗示的保证。详见 AGPL v3 第15-16条。',en:'This software is provided "as is", without warranty. See AGPL v3 Sections 15-16.'},
 'about_ai':{zh:'本项目的部分代码由 AI 辅助生成，并已进行人工审查与 AGPL v3 / GPL v3 合规确认。',en:'Some code was AI-assisted and reviewed for AGPL v3 / GPL v3 compliance.'},
 'loading_ui':{zh:'正在加载界面...',en:'Loading UI...'},

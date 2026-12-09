@@ -79,6 +79,16 @@ function _normaliseReviewEvalEntry(v){
   }
   if(!Number.isFinite(v.eval))return null;
   out.eval=Math.trunc(v.eval);
+  // v1.2.4 round-124 (T06): a legacy mate-delivered sentinel {eval:±99999,
+  //   mate:0} without `kind` used to normalise to kind:'cp', so
+  //   _reviewEvalWhiteValue() returned 99999 instead of 90000 and the review
+  //   coloured "mate delivered" green. Convert it to the terminal entry the
+  //   current writer produces. `v.kind==null` is required: {kind:'mate',mate:0}
+  //   must stay rejected (round113-eval-contract-test.js).
+  if(v.kind==null&&!v.result&&Math.trunc(v.mate||0)===0&&Math.abs(out.eval)>=90000){
+    out.kind='terminal';out.result=out.eval>0?'1-0':'0-1';out.mate=0;
+    return out;
+  }
   if(v.kind==='mate'||(Number.isFinite(v.mate)&&Math.trunc(v.mate)!==0)){
     if(!Number.isFinite(v.mate)||Math.trunc(v.mate)===0)return null;
     out.kind='mate';out.mate=Math.trunc(v.mate);

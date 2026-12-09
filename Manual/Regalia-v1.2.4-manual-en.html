@@ -941,7 +941,7 @@ function onEngineReady(){
   </table>
 
   <h3>Title Bar</h3>
-  <p>The title bar contains the app identity, language toggle, and live evaluation area. When a score is available it shows player-perspective emoji and text, a White-perspective score (positive favors White; negative favors Black), and depth information. Regular scores use one decimal place. D is iterative depth; SD is selective depth and appears only when it is positive and greater than D. Node and NPS progress belong to the analysis-in-progress state rather than being combined with an available score.</p>
+  <p>The title bar contains the app identity, language toggle, and live evaluation area. When a score is available it shows player-perspective emoji and text, a White-perspective score (positive favors White; negative favors Black), and depth information. Regular scores use one decimal place. D is iterative depth; SD is selective depth and appears only when it is positive and greater than D. Node and NPS progress normally belong to the analysis-in-progress state and are not combined with an available score. Review exception: when you switch to a step that already has a cached score while another step is still being analyzed, the title bar shows that cached score together with the in-progress depth, node and NPS figures, which describe the step being searched.</p>
 
   <p class="manual-render-note">Every interface figure in this manual is rendered from a real DOM state of the current v1.2.4 <code>chess.html</code> or <code>stats.html</code>, using a 412×915 CSS-pixel viewport. The figures exclude the Android system status bar and are not physical-device or Xiaomi HyperOS 3 screenshots.</p>
 <div class="manual-shot-grid">
@@ -1263,7 +1263,7 @@ function makeMvInPlace(state, move){
   </div>
 
   <h3>Evaluation Display Details</h3>
-  <p>The title-bar evaluation uses a unified format: player-perspective emoji and text with a White-perspective score (positive = White advantage, negative = Black advantage). Available results and analysis progress are distinct states. The former shows the score and D／SD; the latter shows Analyzing plus available node／NPS progress. Regular scores use one decimal place, and the title bar does not show the WDL percentages present in the retired mock-up.</p>
+  <p>The title-bar evaluation uses a unified format: player-perspective emoji and text with a White-perspective score (positive = White advantage, negative = Black advantage). Available results and analysis progress are normally distinct states. The former shows the score and D／SD; the latter shows Analyzing plus available node／NPS progress. In review, a step with a cached score can be shown while another step is still analyzing: the score belongs to the step you are viewing, while D／SD, node and NPS belong to the step being searched. Regular scores use one decimal place, and the title bar does not show the WDL percentages present in the retired mock-up.</p>
   <table>
     <tr><th>Eval Range</th><th>Emoji</th><th>Description</th></tr>
     <tr><td>&gt;600 cp</td><td>🏆</td><td>You are winning</td></tr>

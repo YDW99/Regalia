@@ -2347,9 +2347,32 @@ function classifyMove(evalDelta,isMoverWhite){
 //   `parsed` is the parsed object from parsePGN() (may be the effective parsed
 //   object for a variation selection). `isBlackToMoveStart` is read from it;
 //   if absent (old callers), defaults to false (White-to-move).
-function moverIsWhite(i,parsed){
+// v1.2.4 round-124 (T09): parity alone mis-colours every move after a
+//   dropped one — parseFromMoveRecords() skips null placeholders, so moves[]
+//   is compressed while tokenIdx keeps the record/ply index. Prefer the move's
+//   own piece colour; parity stays for callers whose index is NOT a moves[]
+//   index (variation moves without `piece`, the unaligned SAN-token time
+//   fallback, and any future caller).
+function parityIsWhite(i,parsed){
   const blackStart=parsed&&parsed.isBlackToMoveStart;
   return blackStart?(i%2===1):(i%2===0);
+}
+function moverIsWhite(i,parsed){
+  const mv=parsed&&parsed.moves&&parsed.moves[i];
+  if(mv&&mv.piece&&(mv.piece.color==='white'||mv.piece.color==='black'))return mv.piece.color==='white';
+  return parityIsWhite(i,parsed);
+}
+// v1.2.4 round-124 (T09): the displayed move number must come from the ply
+//   index (tokenIdx), not the compressed moves[] index. A Black-to-move game
+//   whose record stream starts with a null placeholder has its first real move
+//   at tokenIdx 1, hence the offset.
+function _statsMoveNumber(parsed,i){
+  const moves=parsed&&parsed.moves;
+  const mv=moves&&moves[i];
+  const ply=(mv&&typeof mv.tokenIdx==='number')?mv.tokenIdx:i;
+  let off=0;
+  if(parsed&&parsed.isBlackToMoveStart&&moves&&moves[0]&&typeof moves[0].tokenIdx==='number')off=moves[0].tokenIdx;
+  return Math.floor((ply-off)/2)+1;
 }
 
 // v1.2.4 round-113 (R-06): evalData is indexed by the ORIGINAL moveRecords
@@ -2420,7 +2443,7 @@ function _statsEvalLabel(e){
 //   For Black-to-move-start: move 1 = Black (i=0 → "1..."), move 1 = White (i=1 → "1.")
 //   Returns "N." for White moves, "N..." for Black moves.
 function moveNumDisplay(i,parsed){
-  const moveNum=Math.floor(i/2)+1;
+  const moveNum=_statsMoveNumber(parsed,i);
   return moverIsWhite(i,parsed)?(moveNum+'.'):(moveNum+'...');
 }
 
@@ -2834,6 +2857,12 @@ function renderStats(parsed,evalData){
     }
     if(_aligned)times=_aligned;
     else if(times.length>effMoveCount)times=times.slice(0,effMoveCount);
+    // v1.2.4 round-124 (T09): the aligned array is indexed by moves[] order,
+    //   so colour/number may read parsed.moves[i]; the unaligned fallback is
+    //   raw SAN-token order and keeps the old parity.
+    const _timesByMove=!!_aligned;
+    const _timeIsWhite=_timesByMove?moverIsWhite:parityIsWhite;
+    const _timeMoveNum=_timesByMove?(i)=>_statsMoveNumber(parsed,i):(i)=>Math.floor(i/2)+1;
     const hasAnyTime=times.some(t=>t!=null);
     h+='<div class="section"><h2>'+T('time_management')+'</h2>';
     if(!hasAnyTime){
@@ -2872,7 +2901,7 @@ function renderStats(parsed,evalData){
         const t=times[i];
         if(t==null)continue;
         total+=t;allVals.push(t);
-        if(moverIsWhite(i,parsed)){whiteTotal+=t;whiteCount++;}
+        if(_timeIsWhite(i,parsed)){whiteTotal+=t;whiteCount++;}
         else{blackTotal+=t;blackCount++;}
         if(t>maxT){maxT=t;maxIdx=i;}
         if(t<minT){minT=t;minIdx=i;}
@@ -2913,13 +2942,13 @@ function renderStats(parsed,evalData){
       // Slowest / fastest move
       h+='<div class="stats-grid" style="margin-top:10px">';
       if(maxIdx>=0){
-        const maxMoveNum=Math.floor(maxIdx/2)+1;
-        const maxIsWhite=moverIsWhite(maxIdx,parsed);
+        const maxMoveNum=_timeMoveNum(maxIdx);
+        const maxIsWhite=_timeIsWhite(maxIdx,parsed);
         h+='<div class="stat-item"><div class="label">'+T('time_max_move')+'</div><div class="value">'+maxMoveNum+(maxIsWhite?'.':'...')+'<br><span style="font-size:.85rem">'+formatTime(maxT)+'</span></div></div>';
       }
       if(minIdx>=0){
-        const minMoveNum=Math.floor(minIdx/2)+1;
-        const minIsWhite=moverIsWhite(minIdx,parsed);
+        const minMoveNum=_timeMoveNum(minIdx);
+        const minIsWhite=_timeIsWhite(minIdx,parsed);
         h+='<div class="stat-item"><div class="label">'+T('time_min_move')+'</div><div class="value">'+minMoveNum+(minIsWhite?'.':'...')+'<br><span style="font-size:.85rem">'+formatTime(minT)+'</span></div></div>';
       }
       h+='<div class="stat-item"><div class="label">'+T('time_volatility')+'</div><div class="value">'+T('time_stddev')+': '+formatTime(stdDev)+'</div></div>';
@@ -2944,7 +2973,7 @@ function renderStats(parsed,evalData){
       h+='</div></div>';
       // Per-move time bar chart
       h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_chart_title')+'</h3>';
-      h+=renderTimeChart(times,parsed);
+      h+=renderTimeChart(times,parsed,_timesByMove);
       h+='</div>';
       // Format hint — choose the appropriate one based on which format was used
       const hint=tm.hasTimeControl?T('time_format_hint_clk'):T('time_format_hint');
@@ -2962,7 +2991,7 @@ function renderStats(parsed,evalData){
     let firstMoves='';
     for(let i=0;i<openingPlies;i++){
       const m=moves[i];
-      const moveNum=Math.floor(i/2)+1;
+      const moveNum=_statsMoveNumber(parsed,i);
       if(moverIsWhite(i,parsed))firstMoves+=moveNum+'. ';
       // v1.1.2 PHASE 71 (security): escape notation before HTML insertion
       // (defense-in-depth — notation is engine-generated, but the CSP switch
@@ -3675,7 +3704,7 @@ function renderMaterialChart(moves){
 //   Hovering a bar shows the move number and time (via <title> element).
 //   `parsed` is passed to determine White/Black via moverIsWhite (handles
 //   Black-to-move-start games where the parity is inverted).
-function renderTimeChart(times,parsed){
+function renderTimeChart(times,parsed,byMove){
   const w=600,h=120,pad=20;
   if(!times||times.length===0)return '<div class="loading">'+T('no_data')+'</div>';
   const valid=times.filter(t=>t!=null);
@@ -3694,9 +3723,9 @@ function renderTimeChart(times,parsed){
     const x=pad+i*barW;
     const barH=Math.max(1,(t/maxT)*(h-2*pad));
     const y=h-pad-barH;
-    const isWhite=moverIsWhite(i,parsed);
+    const isWhite=byMove?moverIsWhite(i,parsed):parityIsWhite(i,parsed);
     const cls=isWhite?'white':'black';
-    const moveNum=Math.floor(i/2)+1;
+    const moveNum=byMove?_statsMoveNumber(parsed,i):Math.floor(i/2)+1;
     const side=isWhite?'.':'...';
     svg+='<rect class="time-chart-bar '+cls+'" x="'+x+'" y="'+y+'" width="'+(barW*0.85)+'" height="'+barH+'" rx="1"><title>'+moveNum+side+' '+formatTime(t)+'</title></rect>';
   }
@@ -3948,9 +3977,8 @@ function _renderStatsBoard(parsed){
   let caption='';
   if(parsed.moves&&parsed.moves.length>0){
     const lastIdx=parsed.moves.length-1;
-    const moveNum=Math.floor(lastIdx/2)+1;
-    const blackStart=parsed&&parsed.isBlackToMoveStart;
-    const isWhite=blackStart?(lastIdx%2===1):(lastIdx%2===0);
+    const moveNum=_statsMoveNumber(parsed,lastIdx);
+    const isWhite=moverIsWhite(lastIdx,parsed);
     caption=_lang==='zh'
       ?('第 '+moveNum+(isWhite?'步（白方）':'步（黑方）')+' 后的局面')
       :('Position after move '+moveNum+(isWhite?' (White)':' (Black)'));
@@ -4879,7 +4907,7 @@ function render(){
     const hint=T('select_var_hint').replace('%d',varEndNum).replace('%d',varCount).replace('%d',mainReplacedNum);
     h+='<div style="background:rgba(126,184,218,.12);border:1px solid rgba(126,184,218,.4);border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:.82rem;color:var(--accent2)"><span style="font-weight:600">'+T('variation_marker')+'</span> '+_escFEN(hint)+'</div>';
   }else if(_selectedMoveIdx>=0){
-    const moveNum=Math.floor(_selectedMoveIdx/2)+1;
+    const moveNum=_statsMoveNumber(parsed,_selectedMoveIdx);
     const isWhite=moverIsWhite(_selectedMoveIdx,parsed);
     const hint=T('select_hint').replace('%d',moveNum+(isWhite?'.':'...'));
     h+='<div style="background:rgba(212,160,23,.12);border:1px solid rgba(212,160,23,.4);border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:.82rem;color:var(--accent)">'+_escFEN(hint)+'</div>';

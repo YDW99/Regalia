@@ -47,7 +47,7 @@ v1.2.3 round-21 起，发布签名密钥已更换，**证书指纹与早期版�
 
 ### 已知兼容性
 
-小米 HyperOS 3 的兼容性已做静态核验（SDK / arm64-v8a ABI / 非 debuggable release）。**16 KB 页兼容性仅静态核验且未通过**（官方 libstockfish.so 未完全 16 KB 对齐）。APK 采用 v1+v2+v3 签名。
+小米 HyperOS 3 的兼容性已做静态核验（SDK / arm64-v8a ABI / 非 debuggable release）。**不支持 16 KB 页设备**：固定的官方 `libstockfish.so`（Stockfish sf_19）有两个 PT_LOAD 段不满足 16 KB 同余，引擎在 16 KB 页设备上无法加载；本项目因此**不上架 Google Play**。上述兼容性结论**仅限 4 KB 页设备**。APK 采用 v1+v2+v3 签名。
 
 ## 功能一览
 
