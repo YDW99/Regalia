@@ -521,6 +521,11 @@ public class EngineConfigHelper {
                                 if (_lastBatchThreadsIdx >= 0) _dispatchedThreads = restoreThreads;
                                 if (_lastBatchHashIdx >= 0) _dispatchedHash = restoreHash;
                             }
+                            // v1.2.4 round-125: at least one option reached the engine — refresh an
+                            //   already-open engine-info panel. The send lock is released here.
+                            if (_lastBatchThreadsIdx >= 0 || _lastBatchHashIdx >= 0) {
+                                callbacks.notifyEngineInfo();
+                            }
                         }
                     // v1.2.4 round-104 (T-19): catch Exception, not Throwable — the
                     //   project's standing convention (ChessWebViewClient:117,
@@ -823,10 +828,15 @@ public class EngineConfigHelper {
         if (_lastBatchThreadsIdx >= 0
                 && r.stateOf(_lastBatchThreadsIdx) == OptionBatchResult.OptionState.ACKNOWLEDGED) {
             _lastAppliedThreads = _dispatchedThreads;
+            // v1.2.4 round-125: a promoted batch must not re-promote over an explicit
+            //   setting later. optionState() still reports "confirmed" for a positive
+            //   confirmed value once the index is cleared.
+            _lastBatchThreadsIdx = -1;
         }
         if (_lastBatchHashIdx >= 0
                 && r.stateOf(_lastBatchHashIdx) == OptionBatchResult.OptionState.ACKNOWLEDGED) {
             _lastAppliedHash = _dispatchedHash;
+            _lastBatchHashIdx = -1;
         }
     }
 
@@ -855,6 +865,8 @@ public class EngineConfigHelper {
      * written to the live engine, or 0 when nothing has been applied yet.
      */
     public int getLastAppliedHash() {
+        // v1.2.4 round-125: same promotion as getLastAppliedThreads().
+        resolveApplied();
         return _lastAppliedHash;
     }
 
@@ -872,8 +884,8 @@ public class EngineConfigHelper {
             return;
         }
         if (v <= 0) return;
-        if ("Threads".equals(name)) _lastAppliedThreads = v;
-        else if ("Hash".equals(name)) _lastAppliedHash = v;
+        if ("Threads".equals(name)) { _lastAppliedThreads = v; _lastBatchThreadsIdx = -1; }
+        else if ("Hash".equals(name)) { _lastAppliedHash = v; _lastBatchHashIdx = -1; }
     }
 
     /**
@@ -1034,13 +1046,18 @@ public class EngineConfigHelper {
             //   recorded options that were not in the batch at all (autoConfig on).
             // v1.2.4 round-124 (B4): a written option is only DISPATCHED — it becomes
             //   the confirmed value once the batch's readyok arrives (resolveApplied()).
-            _lastBatch = result;
-            _lastBatchThreadsIdx = (manualThreads > 0 && result != null && result.isSent(threadsIdx))
-                    ? threadsIdx : -1;
-            _lastBatchHashIdx = (manualHash > 0 && result != null && result.isSent(hashIdx))
-                    ? hashIdx : -1;
-            if (_lastBatchThreadsIdx >= 0) _dispatchedThreads = manualThreads;
-            if (_lastBatchHashIdx >= 0) _dispatchedHash = manualHash;
+            // v1.2.4 round-125: only a batch that actually CONTAINS Threads or Hash may
+            //   replace the recorded batch — with autoConfig ON neither is in it, and
+            //   overwriting _lastBatch made resolveApplied() lose the detection values.
+            if (threadsIdx >= 0 || hashIdx >= 0) {
+                _lastBatch = result;
+                _lastBatchThreadsIdx = (manualThreads > 0 && result != null && result.isSent(threadsIdx))
+                        ? threadsIdx : -1;
+                _lastBatchHashIdx = (manualHash > 0 && result != null && result.isSent(hashIdx))
+                        ? hashIdx : -1;
+                if (_lastBatchThreadsIdx >= 0) _dispatchedThreads = manualThreads;
+                if (_lastBatchHashIdx >= 0) _dispatchedHash = manualHash;
+            }
         }
         if (!callbacks.isEngineReady()) return;
         if (result != null && result.sentCount() < result.count) {
@@ -1094,6 +1111,7 @@ public class EngineConfigHelper {
                 //   report a value the engine never took.
                 if (callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(threads))) {
                     _lastAppliedThreads = threads;
+                    _lastBatchThreadsIdx = -1; // v1.2.4 round-125: an explicit write wins over a pending batch
                 }
             }
         }
@@ -1123,6 +1141,7 @@ public class EngineConfigHelper {
                 //   the record — see setEngineThreads.
                 if (callbacks.sendSetOptionAndWait("Hash", String.valueOf(hashMB))) {
                     _lastAppliedHash = hashMB;
+                    _lastBatchHashIdx = -1; // v1.2.4 round-125: an explicit write wins over a pending batch
                 }
             }
         }

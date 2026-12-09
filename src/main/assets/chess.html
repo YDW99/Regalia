@@ -1470,7 +1470,7 @@ const _i18n={
 'enter_review_hint':{zh:'点击进入复盘界面（可使用 📚 缓存管理器或 🗃️ 导入 PGN）',en:'Click to enter review mode (use 📚 Cache Manager or 🗃️ to import PGN)'},
 'stats':{zh:'统计',en:'Stats'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
-'stats_open_failed':{zh:'统计页打开失败，已将PGN复制到剪贴板',en:'Stats page failed to open — PGN copied to clipboard'},
+'stats_open_failed':{zh:'统计页打开失败',en:'Stats page failed to open'},
 'permission_granted_retry':{zh:'存储权限已授予，请重试刚才的操作',en:'Storage permission granted — please retry the action'},
 'permission_denied':{zh:'未授予存储权限',en:'Storage permission not granted'},
 'pgn_cache_renamed_without_tags':{zh:'已重命名，但标签未能迁移（新条目无标签）',en:'Renamed, but tags could not be migrated (entry has no tags)'},
@@ -3467,7 +3467,7 @@ function legalMoves(s,pos){
   if(pos===null||pos===undefined){
     throw new Error('legalMoves(s,pos): pos is required — call allLegalMoves(s) for every legal move in the position');
   }
-  const pm=pseudoMoves(s,pos),p=s.board[pos.row][pos.col];if(!p){return[];}const legal=[];for(const m of pm){const mv={from:{row:pos.row,col:pos.col},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo);if(isLegal)legal.push(m)}return legal}
+  const pm=pseudoMoves(s,pos),p=s.board[pos.row][pos.col];if(!p){return[];}const legal=[];for(const m of pm){const mv={from:{row:pos.row,col:pos.col},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv,true);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo,true);if(isLegal)legal.push(m)}return legal}
 
 /**
  * v1.2.4 round-108 (7.2): every legal move in the position, as full move objects.
@@ -3483,12 +3483,12 @@ function allLegalMoves(s){
       const pm=pseudoMoves(s,{row:r,col:c});
       for(const m of pm){
         const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};
-        const undo=makeMvInPlace(s,mv);
+        const undo=makeMvInPlace(s,mv,true);
         if(!undo)continue;
         // v1.2.3 round-36 (dedup): use _kingPosAfterMove (shared with hasLegalMoves/moveAlg).
         const kPos=_kingPosAfterMove(s, p, m);
         const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;
-        unmakeMv(s,undo);
+        unmakeMv(s,undo,true);
         if(isLegal)all.push(mv);
       }
     }
@@ -3497,7 +3497,7 @@ function allLegalMoves(s){
 }
 // Fast game-over check: returns true as soon as ONE legal move is found
 // v1.2.3 round-36 (dedup): uses _kingPosAfterMove (shared with legalMoves/moveAlg).
-function hasLegalMoves(s){for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=s.board[r][c];if(p?.color===s.currentTurn){const pm=pseudoMoves(s,{row:r,col:c});for(const m of pm){const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const legal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo);if(legal)return true}}}}return false}
+function hasLegalMoves(s){for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=s.board[r][c];if(p?.color===s.currentTurn){const pm=pseudoMoves(s,{row:r,col:c});for(const m of pm){const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv,true);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const legal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo,true);if(legal)return true}}}}return false}
 // Move execution
 /**
  * v1.0.6: Detect whether a move is a castling move.
@@ -4049,7 +4049,7 @@ return ns}
  * @param {Object} mv - Move object with from, to, piece, promotion, etc.
  * @returns {Object|null} Undo information object, or null if move is invalid
  */
-function makeMvInPlace(s,mv){
+function makeMvInPlace(s,mv,trial){
 const{from,to,piece,promotion}=mv;
 // v1.1.2 Phase 70: Apply the same P1 bounds check as makeMv (Phase 67) —
 //   validate both from/to coords via inB() before any board access.
@@ -4276,17 +4276,26 @@ if(undo.oldCastling.blackKingside&&!s.castlingRights.blackKingside)h^=zobrist.ca
 if(undo.oldCastling.blackQueenside&&!s.castlingRights.blackQueenside)h^=zobrist.castling[3];
 s.hash=(h>>>0);
 // 12. Incremental posCount
+// v1.2.4 round-125: a TRIAL move (a king-safety probe inside the move generator) never
+//   becomes a real position — skipping the key scan and the count update here, and the
+//   matching undo work in unmakeMv(), removes two full board scans per candidate.
+if(!trial){
 s.posKey=_positionKey(s);
 s.posCount.set(s.posKey,(s.posCount.get(s.posKey)||0)+1);
+}
 return undo;
 }
 
-function unmakeMv(s,undo){
+function unmakeMv(s,undo,trial){
 if(!undo)return;
 // 1. Decrement posCount for current hash
+// v1.2.4 round-125: paired with makeMvInPlace's trial mode — nothing was counted, so
+//   nothing is decremented and posKey stays the pre-move key.
+if(!trial){
 const _curKey=s.posKey||_positionKey(s);
 const curCount=s.posCount.get(_curKey)||1;
 if(curCount<=1)s.posCount.delete(_curKey);else s.posCount.set(_curKey,curCount-1);
+}
 // 2. Restore board
 const f=undo.from,t=undo.to;
 // v1.0.7 PHASE 17 FIX: Detect the "king already on target" castling case
@@ -4348,7 +4357,8 @@ s.currentTurn=undo.isBlackMove?'black':'white';
 // v1.2.4 round-124 (B7/N03): recompute LAST — every restored field (turn above
 //   all) must be back before the position identity is derived, otherwise a
 //   state that just went through a make/unmake pair keeps a stale key.
-s.posKey=_positionKey(s);
+// v1.2.4 round-125: a trial pair never touched posKey, so it is already correct.
+if(!trial)s.posKey=_positionKey(s);
 }
 
 // gameStatus: checks all game-ending conditions per FIDE Laws of Chess (2023)
@@ -4670,7 +4680,7 @@ let numSameTarget=0,numSameFile=0,numSameRow=0;
 //   syntaxes for the same logic. Centralizing eliminates the divergence
 //   risk (if s.wk/s.bk ever diverge from s['wk']/s['bk'] due to a future
 //   refactor, the two syntaxes could disagree).
-for(let r=0;r<8;r++)for(let c=0;c<8;c++){if(r===from.row&&c===from.col){continue;}const p=s.board[r][c];if(p?.type===piece.type&&p.color===piece.color){const pm=pseudoMoves(s,{row:r,col:c});if(pm.some(m=>m.row===to.row&&m.col===to.col)){const mv2={from:{row:r,col:c},to:{row:to.row,col:to.col},piece:p,promotion:undefined};const undo=makeMvInPlace(s,mv2);if(undo){const kPos=_kingPosAfterMove(s,p,to);if(kPos&&!inCheck(s.board,p.color,kPos)){numSameTarget++;if(c===from.col){numSameFile++;}if(r===from.row)numSameRow++;}unmakeMv(s,undo);}}}}
+for(let r=0;r<8;r++)for(let c=0;c<8;c++){if(r===from.row&&c===from.col){continue;}const p=s.board[r][c];if(p?.type===piece.type&&p.color===piece.color){const pm=pseudoMoves(s,{row:r,col:c});if(pm.some(m=>m.row===to.row&&m.col===to.col)){const mv2={from:{row:r,col:c},to:{row:to.row,col:to.col},piece:p,promotion:undefined};const undo=makeMvInPlace(s,mv2,true);if(undo){const kPos=_kingPosAfterMove(s,p,to);if(kPos&&!inCheck(s.board,p.color,kPos)){numSameTarget++;if(c===from.col){numSameFile++;}if(r===from.row)numSameRow++;}unmakeMv(s,undo,true);}}}}
 // PGN standard disambiguation: file first, then rank, then both
 if(numSameTarget>0){if(numSameFile===0)n+=String.fromCodePoint(97+from.col);else if(numSameRow===0)n+=(8-from.row);else n+=String.fromCodePoint(97+from.col)+(8-from.row)}
 }
@@ -5207,11 +5217,19 @@ function onEngineGoStarted(requestId){
     //   is restored. The ack is the ONLY event that resets the counter.
     _clearGoAckWatchdog();
     _goAckRetryCount=0;
+    // v1.2.4 round-125: a search that really started restores the go-write budget.
+    _goWriteRetryCount=0;
   }
 }
 // v1.2.4 round-124 (B10-11): the `go` write failed — recover ONLY the request that
 //   is still current (a superseded request is already owned by its successor) instead
 //   of leaving the page waiting for the 360 s safety timer.
+// v1.2.4 round-125: bounded recovery for the CURRENT AI turn. The write failed, not
+//   the search, so the turn is re-dispatched while the engine is up; a dead engine is
+//   picked up by onEngineReady()'s own dispatch. A turn that a new game, an undo or a
+//   finished game already replaced is NOT retried (the guards below).
+const _GO_WRITE_MAX_RETRIES=2;
+let _goWriteRetryCount=0;
 function onEngineGoFailed(requestId){
   if(requestId!==_aiMoveRequestId)return;
   _clearGoAckWatchdog();
@@ -5220,6 +5238,17 @@ function onEngineGoFailed(requestId){
   isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
   showToast(T('engine_go_write_failed'));
   render();
+  if(gameOver||reviewMode||setupMode)return;
+  if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
+  if(gameState.currentTurn===playerColor)return;
+  if(_goWriteRetryCount>=_GO_WRITE_MAX_RETRIES){
+    console.error('[AI] engine go write kept failing — giving up after '+_goWriteRetryCount+' retries');
+    return;
+  }
+  _goWriteRetryCount++;
+  if(typeof _engineReady!=='undefined'&&_engineReady){
+    try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
+  }
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
@@ -8022,6 +8051,9 @@ let _reviewEvalCache=new function(){
   // v1.2.4 round-124 (B9): the token that travelled INSIDE the loaded record (null for
   //   a pre-B9 array or when nothing was loaded). The separate token key is derived.
   this.recordToken=function(){return _loadedRecordToken;};
+  // v1.2.4 round-125: the in-memory cache must hold the token of the entries it now
+  //   owns — a cold-start token must never outrank a completed in-memory switch.
+  this.setRecordToken=function(t){_loadedRecordToken=(typeof t==='string')?t:null;};
   this._flushSync=function(){
     if(_saveTimer){clearTimeout(_saveTimer);_saveTimer=null;}
     if(_dirty&&_writeToDiskNow())_dirty=false;
@@ -8463,6 +8495,9 @@ function _reviewEvalCacheReadToken(){
 // 记录「这份缓存属于当前这一局」。importPGN() 在**成功路径**上也调用它，使随后
 //   enterReview() 看到匹配 token 而不再清空刚导入的 [%eval]（T-02）。
 function _reviewEvalCacheWriteToken(tok){
+  // v1.2.4 round-125: keep the in-memory owner in step with the persisted token, so
+  //   _reviewEvalCacheBindGame() compares against the game the entries belong to.
+  try{if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.setRecordToken==='function')_reviewEvalCache.setRecordToken(tok);}catch(e){/* best-effort */}
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
       AndroidBridge.persistentSetSync(_REVIEW_GAME_TOKEN_KEY,tok);
@@ -14588,15 +14623,43 @@ function _pgnFirstGameSplit(text){
   //   next game's tags) still splits exactly as before: the blank line in
   //   front of the next '[Event ...]' lies in the MOVETEXT region.
   let _inTags=true;
+  // v1.2.4 round-125: a `{ ... }` comment may span several lines. Inside it a
+  //   `[Tag "x"]`-looking line or a blank line must NOT start a new game, and the
+  //   comment itself never ends the tag section — so the comment state is carried
+  //   across lines and the line is classified on its comment-free remainder.
+  let _inComment=false;
   for(_i=0;_i<_ls.length;_i++){
-    const _ln=_ls[_i];
+    const _raw=_ls[_i];
+    const _isEscape=_raw.charAt(0)==='%';
+    const _startedInComment=_inComment;
+    let _vis='',_c=0;
+    if(_isEscape&&!_startedInComment){
+      // A '%' escape line IS a comment line — its text is never scanned for braces.
+      _vis=_raw;_c=_raw.length;
+    }else{
+      if(!_startedInComment){
+        // Keep the leading tag pairs verbatim: a brace inside a tag VALUE is literal.
+        const _leadEnd=_pgmLeadingTagsEnd(_raw);
+        if(_leadEnd>=0){_vis=_raw.slice(0,_leadEnd);_c=_leadEnd;}
+      }
+      while(_c<_raw.length){
+        const _ch=_raw.charAt(_c);
+        if(_inComment){if(_ch==='}')_inComment=false;_c++;continue;}
+        if(_ch==='{'){_inComment=true;_c++;continue;}
+        if(_ch===';'){break;}
+        _vis+=_ch;_c++;
+      }
+    }
+    // A line consumed entirely by a brace comment that was already open at its start
+    //   is neither a tag line, nor a blank separator, nor movetext — it changes nothing.
+    if(_startedInComment&&_vis==='')continue;
+    const _ln=_vis;
     const _isTag=_ln.charAt(0)==='[';
     // A '%' escape line is a PGN comment line: it belongs to the header
     // block (it does NOT end the tag section) and it counts as blank for
     // the blank-run tracker — that is exactly how the pre-round-100
     // scanner saw it (the caller used to blank it out before splitting),
     // so the blank-run boundaries of a multi-game PGN are unchanged.
-    const _isEscape=_ln.charAt(0)==='%';
     const _isBlank=/^\s*$/.test(_ln)||_isEscape;
     if(_isTag){
       // A tag line starts a NEW game only when the blank run in front of it
@@ -17143,9 +17206,12 @@ let _pgnFileRequestPrevBeforePick=null;
 let _pgnFileReadStashed=null;
 function _replayStashedPgnRead(){
   const _st=_pgnFileReadStashed;
-  if(!_st)return;
+  // v1.2.4 round-125: take the body ONLY when it belongs to the request that is
+  //   active again — clearing it unconditionally dropped an earlier pick's read
+  //   that a later cancel could still have restored.
+  if(!_st||_st.requestId!==_pgnFileRequestActive)return;
   _pgnFileReadStashed=null;
-  if(_st.requestId===_pgnFileRequestActive)onPGNFileRead(_st.content,_st.requestId);
+  onPGNFileRead(_st.content,_st.requestId);
 }
 function _restorePgnRequestsAfterFailedPick(){
   _pgnFileRequestActive=_pgnFileRequestPrev;
@@ -17242,6 +17308,17 @@ function onPGNFileRead(content,requestId){
   // Sanitize: remove control characters that might remain after Java-side cleanup
   const sanitized=content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
   if(!sanitized.trim()){_pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;}
+  // Always try PGN import. FEN-only files should use the FEN import button.
+  // Check if the content looks like a FEN (8 ranks separated by /) vs PGN (has move text)
+  const firstLine=sanitized.trim().split('\n')[0].trim();
+  const looksLikeFEN=firstLine.includes('/')&&firstLine.split('/').length===8&&!firstLine.includes('[')&&!firstLine.includes('(');
+  // v1.2.4 round-125: commit the replacement ONLY after the new content parses as a
+  //   FEN or carries PGN movetext / tags. A non-empty but unparseable file used to
+  //   clear the pending request, drop the stashed earlier read and cancel the
+  //   in-flight import BEFORE it was looked at — the earlier pick was then lost too.
+  if(looksLikeFEN?fenToState(sanitized.trim())===null:!_pgnLooksParseable(sanitized)){
+    _pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;
+  }
   // v1.2.4 round-124 (B10-03): this pick confirmed a valid file — the request is
   //   consumed and an older stashed read is stale now.
   _pgnFileRequestActive=null;
@@ -17252,10 +17329,6 @@ function onPGNFileRead(content,requestId){
   // v1.2.4 round-123 (R123-18): 校验通过之后才取消——一个空/无效的文件不得摧毁
   //   正在解析的大棋谱（取消放在校验之前会让两份棋谱都不加载）。
   if(typeof cancelPGNImport==='function')cancelPGNImport();
-  // Always try PGN import. FEN-only files should use the FEN import button.
-  // Check if the content looks like a FEN (8 ranks separated by /) vs PGN (has move text)
-  const firstLine=sanitized.trim().split('\n')[0].trim();
-  const looksLikeFEN=firstLine.includes('/')&&firstLine.split('/').length===8&&!firstLine.includes('[')&&!firstLine.includes('(');
   if(looksLikeFEN){
     _applyImportedFEN(sanitized.trim());
   }else{
@@ -17279,6 +17352,15 @@ function onPGNFileRead(content,requestId){
 // v1.2.4 round-123 (R123-20): the native side reports a failed / truncated file
 //   read WITH the request id, so a read that a newer action superseded cannot
 //   overwrite the current import's feedback (showToast is a single slot).
+// v1.2.4 round-125: a cheap structural check run BEFORE a picked file is allowed to
+//   replace the previous request. It is not the parser — it only rejects text that
+//   carries neither PGN tags, nor a result marker, nor a single SAN movetext token.
+function _pgnLooksParseable(text){
+  const body=String(text).replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
+  return /\[\s*[A-Za-z]\w*\s+/.test(text)
+    || /\b(?:1-0|0-1|1\/2-1\/2)\b/.test(body)
+    || /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8]|[a-h][1-8])\b/.test(body);
+}
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
   //   latest confirmed choice while a newer pick is unconfirmed — do not swallow it.
@@ -17286,6 +17368,10 @@ function onPGNFileReadFailed(requestId){
     console.warn('[Tablebase] ignoring a superseded PGN file read failure:',requestId);
     return;
   }
+  // v1.2.4 round-125: the CURRENT pick could not be read, so it never confirmed —
+  //   hand the request back to the still-pending earlier pick (its read may already
+  //   be stashed). A failure for the PREVIOUS id leaves the newer selection alone.
+  if(requestId===_pgnFileRequestActive)_pgnFileReadUnconfirmed();
   showToast(T('pgn_read_failed'),3000);
 }
 function onPGNFileReadTruncated(requestId){
@@ -20195,6 +20281,11 @@ function _showSetupModifiedDialog(snap){
   function _dismiss(choice){
     window._setupExitDialogDismiss=null;
     window._setupExitDialogOverlay=null;
+    // v1.2.4 round-125: the branches below repaint, and renderInternal() replaces the
+    //   button that opened this dialog — _closeModal() focuses the STILL-CONNECTED old
+    //   node, so the focus has to be re-applied on the NEW node after the repaint.
+    const _reopenSel=(typeof _appModalStates!=='undefined'&&_appModalStates.get(overlay))
+      ?_appModalStates.get(overlay).previousSelector:null;
     _closeModal(overlay);
     if(choice==='restart'){
       // Null the snapshot FIRST: this bypasses the modification gate now
@@ -20226,12 +20317,14 @@ function _showSetupModifiedDialog(snap){
       _restoreSetupEntrySnap(snap);
       _seedSetupMarkersFromState();
       render();
+      if(_reopenSel)_restoreFocusBySelector(_reopenSel);
       return;
     }
     // Cancel / backdrop / Back: stay in setup mode; re-arm the baseline so
     // the next toggle-exit still detects the modification.
     window._setupEntrySnap=snap;
     render();
+    if(_reopenSel)_restoreFocusBySelector(_reopenSel);
   }
   overlay._cb=_dismiss;
   window._setupExitDialogDismiss=function(){_dismiss(null);};
@@ -20643,6 +20736,10 @@ function _savePGNYes(){
       }else{
         if(_polls>=MAX_POLLS){
           console.warn('[UI] _savePGNYes: gave up waiting for PGN export dialog after 10s — proceeding with pending action.');
+          // v1.2.4 round-125: the export dialog is STILL open — end it explicitly before
+          //   the pending action opens another overlay on top of it, or BACK would cancel
+          //   an export the user can no longer see.
+          try{if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();}catch(e){console.warn('[UI]',e?.message??e);}
         }
         try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
         _skipPGNSavePrompt=false;
@@ -20923,7 +21020,7 @@ function _showExitConfirmDialog(){
       try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       // v1.2.4 round-124 (exit save): the dialog promises the game is saved — write
       //   the recovery snapshot before the Activity is finished.
-      try{if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      try{if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot(true);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       try{
         if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){
           AndroidBridge.exitApp();
@@ -21448,13 +21545,17 @@ function _recoveryJsonClone(value){return value==null?value:JSON.parse(JSON.stri
  * null when the history cannot be replayed — the caller must then mark the
  * state instead of inventing a count.
  */
-function _recoveryReplayCounts(initState,records){
+function _recoveryReplayCounts(initState,records,neededPlies){
   if(!initState||!Array.isArray(initState.board))return null;
   const work=cloneS(initState);
   work.posCount=new Map();
   work.posKey=_positionKey(work);
   work.posCount.set(work.posKey,1);
-  const byPly=[new Map(work.posCount)],keys=[work.posKey];
+  // v1.2.4 round-125: only the plies the caller reads back get a Map COPY — every
+  //   record is still replayed (the accumulated counts must stay correct), but a long
+  //   game no longer allocates one Map per ply that nobody consults.
+  const _want=function(i){return !neededPlies||neededPlies.has(i);};
+  const byPly=[_want(0)?new Map(work.posCount):null],keys=[work.posKey];
   const list=Array.isArray(records)?records:[];
   // v1.2.4 round-124 (B9-04): number of records from which the replayed prefixes are
   //   no longer verified (a skipped token was never a real position). Infinity = all
@@ -21476,7 +21577,7 @@ function _recoveryReplayCounts(initState,records){
         if(unverifiedFrom===Infinity)unverifiedFrom=i+1;
       }
       work.posKey=_positionKey(work);
-      byPly.push(new Map(work.posCount));keys.push(work.posKey);
+      byPly.push(_want(byPly.length)?new Map(work.posCount):null);keys.push(work.posKey);
       continue;
     }
     const from=typeof rec.from==='string'?algPos(rec.from):rec.from;
@@ -21489,7 +21590,7 @@ function _recoveryReplayCounts(initState,records){
     if(rec.isCastling&&rec.piece.type==='king')mv.castle=(to.col===6)?'kingside':'queenside';
     const undo=makeMvInPlace(work,mv);
     if(!undo)return null;
-    byPly.push(new Map(work.posCount));keys.push(work.posKey);
+    byPly.push(_want(byPly.length)?new Map(work.posCount):null);keys.push(work.posKey);
   }
   return {byPly:byPly,keys:keys,unverifiedFrom:unverifiedFrom};
 }
@@ -21589,12 +21690,23 @@ function _recoveryBuildSnapshot(){
  *   Nothing is written for an untouched game (no prompt noise) or while a restore is
  *   being applied (a half-applied state must never be captured).
  */
-function _recoverySaveSnapshotNow(){
+function _recoverySaveSnapshotNow(exitSave){
   try{
     const R=(typeof window!=='undefined')?window._recovery:null;
     if(R&&R.applying)return;
-    if(!setupMode&&moveRecords.length===0&&!gameOver)return;
-    const json=JSON.stringify(_recoveryBuildSnapshot());
+    // v1.2.4 round-125: only an UNTOUCHED default position is skipped. A custom start,
+    //   a started timed game and a setup position still waiting for its start choice
+    //   have no moves yet, but they are real games the player would want back.
+    const _pendingStart=(typeof isSetupStartPending==='function')&&isSetupStartPending();
+    const _customStart=(typeof _setupFEN!=='undefined'&&!!_setupFEN)
+      ||(typeof gameVariant!=='undefined'&&gameVariant==='chess960');
+    const _clockStarted=(typeof gameClocks!=='undefined'&&!!gameClocks);
+    if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted)return;
+    const snap=_recoveryBuildSnapshot();
+    // v1.2.4 round-125: a normal EXIT save is not a crash snapshot — it must outlive
+    //   the one-hour crash-snapshot expiry (see _tryRecovery).
+    if(exitSave===true)snap.exitSave=true;
+    const json=JSON.stringify(snap);
     try{localStorage.setItem('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -21772,7 +21884,11 @@ function _recoveryApplySnapshot(snap){
     const restored=_recoveryDecodeState(snap.gameState);
     R.applying=true;
     try{
-      _resetGameUIState();
+      // v1.2.4 round-125: restoring the SAME game must not throw away review evaluations
+      //   the player already paid engine time for — _reviewEvalCache.clear() also
+      //   force-writes an EMPTY cache to disk. enterReview() re-validates ownership
+      //   (and drops the entries of a different game) once the game is back.
+      _resetGameUIState(true);
       gameState=restored;
       moveRecords=Array.isArray(snap.moveRecords)?_recoveryJsonClone(snap.moveRecords):[];
       if(typeof snap.playerColor==='string')playerColor=snap.playerColor;
@@ -21815,15 +21931,29 @@ function _recoveryApplySnapshot(snap){
       const _initEntry=(_first&&!_first.recoveryBase&&(_first.moveRecords.length===0
         ||(_first.moveRecords.length===1&&_first.moveRecords[0]===null
            &&_first.state.currentTurn==='black')))?_first:null;
-      const _replay=_initEntry?_recoveryReplayCounts(_initEntry.state,moveRecords):null;
+      // v1.2.4 round-125: collect the plies this restore actually reads back — every
+      //   history entry, every redo entry and the current position.
+      const _needed=new Set([moveRecords.length]);
+      for(const _h of stateHistory)if(_h&&Array.isArray(_h.moveRecords))_needed.add(_h.moveRecords.length);
+      if(Array.isArray(snap.redoStack))for(const _h of snap.redoStack)if(_h&&Array.isArray(_h.moveRecords))_needed.add(_h.moveRecords.length);
+      const _replay=_initEntry?_recoveryReplayCounts(_initEntry.state,moveRecords,_needed):null;
+      // v1.2.4 round-125: the shared replay may only be reused when the entry's move
+      //   PREFIX is the one it was computed for — two different loops can reach the
+      //   same position at the same ply, and the counts belong to the path taken.
+      const _mvKey=function(r){return r==null?String(r):JSON.stringify([r.from,r.to,r.promotion||null]);};
+      const _samePrefix=function(list,k){
+        if(k>moveRecords.length)return false;
+        for(let i=0;i<k;i++){if(_mvKey(list[i])!==_mvKey(moveRecords[i]))return false;}
+        return true;
+      };
       const _replayApply=function(entry){
         if(!entry||!entry.state||!Array.isArray(entry.state.board))return;
         const k=Array.isArray(entry.moveRecords)?entry.moveRecords.length:0;
         let r=null;
         // v1.2.4 round-124 (B9-04): a prefix at or past a skipped token is NOT verified
         //   (see _recoveryReplayCounts) — a matching key alone is not enough.
-        if(_replay&&k<_replay.byPly.length&&k<_replay.unverifiedFrom)r={counts:_replay.byPly[k],key:_replay.keys[k]};
-        else if(_initEntry){const own=_recoveryReplayCounts(_initEntry.state,entry.moveRecords);if(own&&k<own.byPly.length&&k<own.unverifiedFrom)r={counts:own.byPly[k],key:own.keys[k]};}
+        if(_replay&&k<_replay.byPly.length&&k<_replay.unverifiedFrom&&_replay.byPly[k]&&_samePrefix(entry.moveRecords,k))r={counts:_replay.byPly[k],key:_replay.keys[k]};
+        else if(_initEntry){const own=_recoveryReplayCounts(_initEntry.state,entry.moveRecords,new Set([k]));if(own&&k<own.byPly.length&&k<own.unverifiedFrom&&own.byPly[k])r={counts:own.byPly[k],key:own.keys[k]};}
         if(r&&r.key===_positionKey(entry.state)){entry.state.posCount=new Map(r.counts);entry.state.repetitionUnknown=false;}
         else{entry.state.posCount=new Map();entry.state.repetitionUnknown=true;}
         entry.state.posKey=_positionKey(entry.state);
@@ -21943,6 +22073,9 @@ function _recoveryApplySnapshot(snap){
     //   rights and moves. setChess960Mode() records the value even when the engine
     //   is not ready yet (Java re-applies it after the handshake).
     try{if(typeof setChess960Mode==='function')setChess960Mode(gameVariant==='chess960');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    // v1.2.4 round-125: the pending-start flag must be back BEFORE the first render —
+    //   otherwise render() can raise the fifty-move claim while no clock exists yet.
+    if(snap.setupStartPending===true&&typeof setSetupStartPending==='function')setSetupStartPending(true);
     render();
     // v1.2.4 round-120 (R120-06): a restored setup session must not dispatch
     //   an evaluation or an AI move — the position is not a legal live game
@@ -21958,7 +22091,6 @@ function _recoveryApplySnapshot(snap){
       // v1.2.4 round-124 (B8-09): the snapshot was taken while the explicit start
       //   choice was still open. Restore that state: ask again, build no clock and
       //   dispatch nothing until the player confirms.
-      if(typeof setSetupStartPending==='function')setSetupStartPending(true);
       try{if(typeof _askSetupGameStart==='function')_askSetupGameStart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       return true;
     }
@@ -22070,7 +22202,9 @@ function _showRecoveryPrompt(snap){
     // v1.2.1 round-9: Parse to validate the data shape — UNCHANGED.
     let data = null;
     try { data = JSON.parse(saved); } catch(e){console.warn('[UI]',e?.message?e.message:e);}
-    if (data?.gameState && Date.now() - data.timestamp < 3600000) {
+    // v1.2.4 round-125: a normal exit save is offered regardless of age; the one-hour
+    //   limit only bounds a temporary CRASH snapshot.
+    if (data?.gameState && (data.exitSave === true || Date.now() - data.timestamp < 3600000)) {
       // VALID and fresh: ask the user before touching the live game. The
       // decision (restore / discard / timeout) owns the cleanup from here on.
       // Deferred to a macrotask: `gameState` / `moveRecords` are declared
@@ -26874,6 +27008,10 @@ function enterReview(){_cachedStatus=null;_cachedStatusKey='';
 //   void. (exitReview restores the live position and re-triggers doAIMove
 //   when it is the AI's turn, which re-synchronizes the request identity.)
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('enter-review');
+// v1.2.4 round-125: review voids the live position — the hint watchdog must not restart
+//   an engine search for it, and a late onHintMove must be dropped with the state.
+if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
+isHintLoading=false;hintText='';_hintBarInfo='';
 // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation so the overlay
 //   doesn't persist into review mode.
 _clearAnimationState();
@@ -26917,7 +27055,7 @@ _preReviewSnapshot={
   gameState:cloneS(gameState),
   moveRecords:moveRecords.map(function(r){if(r===null){return null;}const c={...r};if(r.variations){c.variations=r.variations.map(function(v){return {...v};});}return c;}),
   lastMove:lastMove?{from:{row:lastMove.from.row,col:lastMove.from.col},to:{row:lastMove.to.row,col:lastMove.to.col}}:null,
-  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver,clocks:s.clocks?_recoveryJsonClone(s.clocks):null};}),
+  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver,clocks:s.clocks?_recoveryJsonClone(s.clocks):null,recoveryBase:s.recoveryBase===true};}),
   // v1.2.4 round-124 (B9-05): history AND redo entries must carry their clocks —
   //   without them _restoreClocks() gets an empty snapshot after a review round trip
   //   and the player resumes from another position's balance / delay state.
@@ -27713,7 +27851,7 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
   }catch(e){console.warn('_invalidateCachesForUndoneMoves: reviewCritical recompute failed',e);}
 }
 
-function _resetGameUIState(){
+function _resetGameUIState(keepReviewEval){
   // v1.2.4 round-112 (O-07): cancel a pending crash-recovery prompt.
   // EVERY game-start entry point funnels through this function
   // (_startGameImpl / quickFreeOpening / _exitSetupImpl / _applyImportedFEN /
@@ -28061,7 +28199,9 @@ function _resetGameUIState(){
   if(typeof _sfWdlW!=='undefined')_sfWdlW=-1;
   if(typeof _sfWdlD!=='undefined')_sfWdlD=-1;
   if(typeof _sfWdlL!=='undefined')_sfWdlL=-1;
-  if(_reviewEvalCache !== undefined&&_reviewEvalCache&&typeof _reviewEvalCache.clear==='function'){
+  // v1.2.4 round-125: a snapshot RESTORE of the same game keeps the cache (see
+  //   _recoveryApplySnapshot); every other entry point still clears it.
+  if(!keepReviewEval&&_reviewEvalCache !== undefined&&_reviewEvalCache&&typeof _reviewEvalCache.clear==='function'){
     try{_reviewEvalCache.clear();}catch(e){console.warn('_resetGameUIState: review eval cache clear failed',e);}
   }
   if(typeof _reviewEvalRequestedStep!=='undefined')_reviewEvalRequestedStep=-1;

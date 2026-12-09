@@ -279,13 +279,17 @@ function _recoveryJsonClone(value){return value==null?value:JSON.parse(JSON.stri
  * null when the history cannot be replayed — the caller must then mark the
  * state instead of inventing a count.
  */
-function _recoveryReplayCounts(initState,records){
+function _recoveryReplayCounts(initState,records,neededPlies){
   if(!initState||!Array.isArray(initState.board))return null;
   const work=cloneS(initState);
   work.posCount=new Map();
   work.posKey=_positionKey(work);
   work.posCount.set(work.posKey,1);
-  const byPly=[new Map(work.posCount)],keys=[work.posKey];
+  // v1.2.4 round-125: only the plies the caller reads back get a Map COPY — every
+  //   record is still replayed (the accumulated counts must stay correct), but a long
+  //   game no longer allocates one Map per ply that nobody consults.
+  const _want=function(i){return !neededPlies||neededPlies.has(i);};
+  const byPly=[_want(0)?new Map(work.posCount):null],keys=[work.posKey];
   const list=Array.isArray(records)?records:[];
   // v1.2.4 round-124 (B9-04): number of records from which the replayed prefixes are
   //   no longer verified (a skipped token was never a real position). Infinity = all
@@ -307,7 +311,7 @@ function _recoveryReplayCounts(initState,records){
         if(unverifiedFrom===Infinity)unverifiedFrom=i+1;
       }
       work.posKey=_positionKey(work);
-      byPly.push(new Map(work.posCount));keys.push(work.posKey);
+      byPly.push(_want(byPly.length)?new Map(work.posCount):null);keys.push(work.posKey);
       continue;
     }
     const from=typeof rec.from==='string'?algPos(rec.from):rec.from;
@@ -320,7 +324,7 @@ function _recoveryReplayCounts(initState,records){
     if(rec.isCastling&&rec.piece.type==='king')mv.castle=(to.col===6)?'kingside':'queenside';
     const undo=makeMvInPlace(work,mv);
     if(!undo)return null;
-    byPly.push(new Map(work.posCount));keys.push(work.posKey);
+    byPly.push(_want(byPly.length)?new Map(work.posCount):null);keys.push(work.posKey);
   }
   return {byPly:byPly,keys:keys,unverifiedFrom:unverifiedFrom};
 }
@@ -420,12 +424,23 @@ function _recoveryBuildSnapshot(){
  *   Nothing is written for an untouched game (no prompt noise) or while a restore is
  *   being applied (a half-applied state must never be captured).
  */
-function _recoverySaveSnapshotNow(){
+function _recoverySaveSnapshotNow(exitSave){
   try{
     const R=(typeof window!=='undefined')?window._recovery:null;
     if(R&&R.applying)return;
-    if(!setupMode&&moveRecords.length===0&&!gameOver)return;
-    const json=JSON.stringify(_recoveryBuildSnapshot());
+    // v1.2.4 round-125: only an UNTOUCHED default position is skipped. A custom start,
+    //   a started timed game and a setup position still waiting for its start choice
+    //   have no moves yet, but they are real games the player would want back.
+    const _pendingStart=(typeof isSetupStartPending==='function')&&isSetupStartPending();
+    const _customStart=(typeof _setupFEN!=='undefined'&&!!_setupFEN)
+      ||(typeof gameVariant!=='undefined'&&gameVariant==='chess960');
+    const _clockStarted=(typeof gameClocks!=='undefined'&&!!gameClocks);
+    if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted)return;
+    const snap=_recoveryBuildSnapshot();
+    // v1.2.4 round-125: a normal EXIT save is not a crash snapshot — it must outlive
+    //   the one-hour crash-snapshot expiry (see _tryRecovery).
+    if(exitSave===true)snap.exitSave=true;
+    const json=JSON.stringify(snap);
     try{localStorage.setItem('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -603,7 +618,11 @@ function _recoveryApplySnapshot(snap){
     const restored=_recoveryDecodeState(snap.gameState);
     R.applying=true;
     try{
-      _resetGameUIState();
+      // v1.2.4 round-125: restoring the SAME game must not throw away review evaluations
+      //   the player already paid engine time for — _reviewEvalCache.clear() also
+      //   force-writes an EMPTY cache to disk. enterReview() re-validates ownership
+      //   (and drops the entries of a different game) once the game is back.
+      _resetGameUIState(true);
       gameState=restored;
       moveRecords=Array.isArray(snap.moveRecords)?_recoveryJsonClone(snap.moveRecords):[];
       if(typeof snap.playerColor==='string')playerColor=snap.playerColor;
@@ -646,15 +665,29 @@ function _recoveryApplySnapshot(snap){
       const _initEntry=(_first&&!_first.recoveryBase&&(_first.moveRecords.length===0
         ||(_first.moveRecords.length===1&&_first.moveRecords[0]===null
            &&_first.state.currentTurn==='black')))?_first:null;
-      const _replay=_initEntry?_recoveryReplayCounts(_initEntry.state,moveRecords):null;
+      // v1.2.4 round-125: collect the plies this restore actually reads back — every
+      //   history entry, every redo entry and the current position.
+      const _needed=new Set([moveRecords.length]);
+      for(const _h of stateHistory)if(_h&&Array.isArray(_h.moveRecords))_needed.add(_h.moveRecords.length);
+      if(Array.isArray(snap.redoStack))for(const _h of snap.redoStack)if(_h&&Array.isArray(_h.moveRecords))_needed.add(_h.moveRecords.length);
+      const _replay=_initEntry?_recoveryReplayCounts(_initEntry.state,moveRecords,_needed):null;
+      // v1.2.4 round-125: the shared replay may only be reused when the entry's move
+      //   PREFIX is the one it was computed for — two different loops can reach the
+      //   same position at the same ply, and the counts belong to the path taken.
+      const _mvKey=function(r){return r==null?String(r):JSON.stringify([r.from,r.to,r.promotion||null]);};
+      const _samePrefix=function(list,k){
+        if(k>moveRecords.length)return false;
+        for(let i=0;i<k;i++){if(_mvKey(list[i])!==_mvKey(moveRecords[i]))return false;}
+        return true;
+      };
       const _replayApply=function(entry){
         if(!entry||!entry.state||!Array.isArray(entry.state.board))return;
         const k=Array.isArray(entry.moveRecords)?entry.moveRecords.length:0;
         let r=null;
         // v1.2.4 round-124 (B9-04): a prefix at or past a skipped token is NOT verified
         //   (see _recoveryReplayCounts) — a matching key alone is not enough.
-        if(_replay&&k<_replay.byPly.length&&k<_replay.unverifiedFrom)r={counts:_replay.byPly[k],key:_replay.keys[k]};
-        else if(_initEntry){const own=_recoveryReplayCounts(_initEntry.state,entry.moveRecords);if(own&&k<own.byPly.length&&k<own.unverifiedFrom)r={counts:own.byPly[k],key:own.keys[k]};}
+        if(_replay&&k<_replay.byPly.length&&k<_replay.unverifiedFrom&&_replay.byPly[k]&&_samePrefix(entry.moveRecords,k))r={counts:_replay.byPly[k],key:_replay.keys[k]};
+        else if(_initEntry){const own=_recoveryReplayCounts(_initEntry.state,entry.moveRecords,new Set([k]));if(own&&k<own.byPly.length&&k<own.unverifiedFrom&&own.byPly[k])r={counts:own.byPly[k],key:own.keys[k]};}
         if(r&&r.key===_positionKey(entry.state)){entry.state.posCount=new Map(r.counts);entry.state.repetitionUnknown=false;}
         else{entry.state.posCount=new Map();entry.state.repetitionUnknown=true;}
         entry.state.posKey=_positionKey(entry.state);
@@ -774,6 +807,9 @@ function _recoveryApplySnapshot(snap){
     //   rights and moves. setChess960Mode() records the value even when the engine
     //   is not ready yet (Java re-applies it after the handshake).
     try{if(typeof setChess960Mode==='function')setChess960Mode(gameVariant==='chess960');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    // v1.2.4 round-125: the pending-start flag must be back BEFORE the first render —
+    //   otherwise render() can raise the fifty-move claim while no clock exists yet.
+    if(snap.setupStartPending===true&&typeof setSetupStartPending==='function')setSetupStartPending(true);
     render();
     // v1.2.4 round-120 (R120-06): a restored setup session must not dispatch
     //   an evaluation or an AI move — the position is not a legal live game
@@ -789,7 +825,6 @@ function _recoveryApplySnapshot(snap){
       // v1.2.4 round-124 (B8-09): the snapshot was taken while the explicit start
       //   choice was still open. Restore that state: ask again, build no clock and
       //   dispatch nothing until the player confirms.
-      if(typeof setSetupStartPending==='function')setSetupStartPending(true);
       try{if(typeof _askSetupGameStart==='function')_askSetupGameStart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       return true;
     }
@@ -901,7 +936,9 @@ function _showRecoveryPrompt(snap){
     // v1.2.1 round-9: Parse to validate the data shape — UNCHANGED.
     let data = null;
     try { data = JSON.parse(saved); } catch(e){console.warn('[UI]',e?.message?e.message:e);}
-    if (data?.gameState && Date.now() - data.timestamp < 3600000) {
+    // v1.2.4 round-125: a normal exit save is offered regardless of age; the one-hour
+    //   limit only bounds a temporary CRASH snapshot.
+    if (data?.gameState && (data.exitSave === true || Date.now() - data.timestamp < 3600000)) {
       // VALID and fresh: ask the user before touching the live game. The
       // decision (restore / discard / timeout) owns the cleanup from here on.
       // Deferred to a macrotask: `gameState` / `moveRecords` are declared
@@ -5705,6 +5742,10 @@ function enterReview(){_cachedStatus=null;_cachedStatusKey='';
 //   void. (exitReview restores the live position and re-triggers doAIMove
 //   when it is the AI's turn, which re-synchronizes the request identity.)
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('enter-review');
+// v1.2.4 round-125: review voids the live position — the hint watchdog must not restart
+//   an engine search for it, and a late onHintMove must be dropped with the state.
+if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
+isHintLoading=false;hintText='';_hintBarInfo='';
 // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation so the overlay
 //   doesn't persist into review mode.
 _clearAnimationState();
@@ -5748,7 +5789,7 @@ _preReviewSnapshot={
   gameState:cloneS(gameState),
   moveRecords:moveRecords.map(function(r){if(r===null){return null;}const c={...r};if(r.variations){c.variations=r.variations.map(function(v){return {...v};});}return c;}),
   lastMove:lastMove?{from:{row:lastMove.from.row,col:lastMove.from.col},to:{row:lastMove.to.row,col:lastMove.to.col}}:null,
-  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver,clocks:s.clocks?_recoveryJsonClone(s.clocks):null};}),
+  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver,clocks:s.clocks?_recoveryJsonClone(s.clocks):null,recoveryBase:s.recoveryBase===true};}),
   // v1.2.4 round-124 (B9-05): history AND redo entries must carry their clocks —
   //   without them _restoreClocks() gets an empty snapshot after a review round trip
   //   and the player resumes from another position's balance / delay state.
@@ -6544,7 +6585,7 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
   }catch(e){console.warn('_invalidateCachesForUndoneMoves: reviewCritical recompute failed',e);}
 }
 
-function _resetGameUIState(){
+function _resetGameUIState(keepReviewEval){
   // v1.2.4 round-112 (O-07): cancel a pending crash-recovery prompt.
   // EVERY game-start entry point funnels through this function
   // (_startGameImpl / quickFreeOpening / _exitSetupImpl / _applyImportedFEN /
@@ -6892,7 +6933,9 @@ function _resetGameUIState(){
   if(typeof _sfWdlW!=='undefined')_sfWdlW=-1;
   if(typeof _sfWdlD!=='undefined')_sfWdlD=-1;
   if(typeof _sfWdlL!=='undefined')_sfWdlL=-1;
-  if(_reviewEvalCache !== undefined&&_reviewEvalCache&&typeof _reviewEvalCache.clear==='function'){
+  // v1.2.4 round-125: a snapshot RESTORE of the same game keeps the cache (see
+  //   _recoveryApplySnapshot); every other entry point still clears it.
+  if(!keepReviewEval&&_reviewEvalCache !== undefined&&_reviewEvalCache&&typeof _reviewEvalCache.clear==='function'){
     try{_reviewEvalCache.clear();}catch(e){console.warn('_resetGameUIState: review eval cache clear failed',e);}
   }
   if(typeof _reviewEvalRequestedStep!=='undefined')_reviewEvalRequestedStep=-1;

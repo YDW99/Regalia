@@ -163,7 +163,7 @@ const _i18n={
 'enter_review_hint':{zh:'点击进入复盘界面（可使用 📚 缓存管理器或 🗃️ 导入 PGN）',en:'Click to enter review mode (use 📚 Cache Manager or 🗃️ to import PGN)'},
 'stats':{zh:'统计',en:'Stats'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
-'stats_open_failed':{zh:'统计页打开失败，已将PGN复制到剪贴板',en:'Stats page failed to open — PGN copied to clipboard'},
+'stats_open_failed':{zh:'统计页打开失败',en:'Stats page failed to open'},
 'permission_granted_retry':{zh:'存储权限已授予，请重试刚才的操作',en:'Storage permission granted — please retry the action'},
 'permission_denied':{zh:'未授予存储权限',en:'Storage permission not granted'},
 'pgn_cache_renamed_without_tags':{zh:'已重命名，但标签未能迁移（新条目无标签）',en:'Renamed, but tags could not be migrated (entry has no tags)'},
@@ -2160,7 +2160,7 @@ function legalMoves(s,pos){
   if(pos===null||pos===undefined){
     throw new Error('legalMoves(s,pos): pos is required — call allLegalMoves(s) for every legal move in the position');
   }
-  const pm=pseudoMoves(s,pos),p=s.board[pos.row][pos.col];if(!p){return[];}const legal=[];for(const m of pm){const mv={from:{row:pos.row,col:pos.col},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo);if(isLegal)legal.push(m)}return legal}
+  const pm=pseudoMoves(s,pos),p=s.board[pos.row][pos.col];if(!p){return[];}const legal=[];for(const m of pm){const mv={from:{row:pos.row,col:pos.col},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv,true);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo,true);if(isLegal)legal.push(m)}return legal}
 
 /**
  * v1.2.4 round-108 (7.2): every legal move in the position, as full move objects.
@@ -2176,12 +2176,12 @@ function allLegalMoves(s){
       const pm=pseudoMoves(s,{row:r,col:c});
       for(const m of pm){
         const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};
-        const undo=makeMvInPlace(s,mv);
+        const undo=makeMvInPlace(s,mv,true);
         if(!undo)continue;
         // v1.2.3 round-36 (dedup): use _kingPosAfterMove (shared with hasLegalMoves/moveAlg).
         const kPos=_kingPosAfterMove(s, p, m);
         const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;
-        unmakeMv(s,undo);
+        unmakeMv(s,undo,true);
         if(isLegal)all.push(mv);
       }
     }
@@ -2190,7 +2190,7 @@ function allLegalMoves(s){
 }
 // Fast game-over check: returns true as soon as ONE legal move is found
 // v1.2.3 round-36 (dedup): uses _kingPosAfterMove (shared with legalMoves/moveAlg).
-function hasLegalMoves(s){for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=s.board[r][c];if(p?.color===s.currentTurn){const pm=pseudoMoves(s,{row:r,col:c});for(const m of pm){const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const legal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo);if(legal)return true}}}}return false}
+function hasLegalMoves(s){for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=s.board[r][c];if(p?.color===s.currentTurn){const pm=pseudoMoves(s,{row:r,col:c});for(const m of pm){const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv,true);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const legal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo,true);if(legal)return true}}}}return false}
 // Move execution
 /**
  * v1.0.6: Detect whether a move is a castling move.
@@ -2742,7 +2742,7 @@ return ns}
  * @param {Object} mv - Move object with from, to, piece, promotion, etc.
  * @returns {Object|null} Undo information object, or null if move is invalid
  */
-function makeMvInPlace(s,mv){
+function makeMvInPlace(s,mv,trial){
 const{from,to,piece,promotion}=mv;
 // v1.1.2 Phase 70: Apply the same P1 bounds check as makeMv (Phase 67) —
 //   validate both from/to coords via inB() before any board access.
@@ -2969,17 +2969,26 @@ if(undo.oldCastling.blackKingside&&!s.castlingRights.blackKingside)h^=zobrist.ca
 if(undo.oldCastling.blackQueenside&&!s.castlingRights.blackQueenside)h^=zobrist.castling[3];
 s.hash=(h>>>0);
 // 12. Incremental posCount
+// v1.2.4 round-125: a TRIAL move (a king-safety probe inside the move generator) never
+//   becomes a real position — skipping the key scan and the count update here, and the
+//   matching undo work in unmakeMv(), removes two full board scans per candidate.
+if(!trial){
 s.posKey=_positionKey(s);
 s.posCount.set(s.posKey,(s.posCount.get(s.posKey)||0)+1);
+}
 return undo;
 }
 
-function unmakeMv(s,undo){
+function unmakeMv(s,undo,trial){
 if(!undo)return;
 // 1. Decrement posCount for current hash
+// v1.2.4 round-125: paired with makeMvInPlace's trial mode — nothing was counted, so
+//   nothing is decremented and posKey stays the pre-move key.
+if(!trial){
 const _curKey=s.posKey||_positionKey(s);
 const curCount=s.posCount.get(_curKey)||1;
 if(curCount<=1)s.posCount.delete(_curKey);else s.posCount.set(_curKey,curCount-1);
+}
 // 2. Restore board
 const f=undo.from,t=undo.to;
 // v1.0.7 PHASE 17 FIX: Detect the "king already on target" castling case
@@ -3041,7 +3050,8 @@ s.currentTurn=undo.isBlackMove?'black':'white';
 // v1.2.4 round-124 (B7/N03): recompute LAST — every restored field (turn above
 //   all) must be back before the position identity is derived, otherwise a
 //   state that just went through a make/unmake pair keeps a stale key.
-s.posKey=_positionKey(s);
+// v1.2.4 round-125: a trial pair never touched posKey, so it is already correct.
+if(!trial)s.posKey=_positionKey(s);
 }
 
 // gameStatus: checks all game-ending conditions per FIDE Laws of Chess (2023)
@@ -3363,7 +3373,7 @@ let numSameTarget=0,numSameFile=0,numSameRow=0;
 //   syntaxes for the same logic. Centralizing eliminates the divergence
 //   risk (if s.wk/s.bk ever diverge from s['wk']/s['bk'] due to a future
 //   refactor, the two syntaxes could disagree).
-for(let r=0;r<8;r++)for(let c=0;c<8;c++){if(r===from.row&&c===from.col){continue;}const p=s.board[r][c];if(p?.type===piece.type&&p.color===piece.color){const pm=pseudoMoves(s,{row:r,col:c});if(pm.some(m=>m.row===to.row&&m.col===to.col)){const mv2={from:{row:r,col:c},to:{row:to.row,col:to.col},piece:p,promotion:undefined};const undo=makeMvInPlace(s,mv2);if(undo){const kPos=_kingPosAfterMove(s,p,to);if(kPos&&!inCheck(s.board,p.color,kPos)){numSameTarget++;if(c===from.col){numSameFile++;}if(r===from.row)numSameRow++;}unmakeMv(s,undo);}}}}
+for(let r=0;r<8;r++)for(let c=0;c<8;c++){if(r===from.row&&c===from.col){continue;}const p=s.board[r][c];if(p?.type===piece.type&&p.color===piece.color){const pm=pseudoMoves(s,{row:r,col:c});if(pm.some(m=>m.row===to.row&&m.col===to.col)){const mv2={from:{row:r,col:c},to:{row:to.row,col:to.col},piece:p,promotion:undefined};const undo=makeMvInPlace(s,mv2,true);if(undo){const kPos=_kingPosAfterMove(s,p,to);if(kPos&&!inCheck(s.board,p.color,kPos)){numSameTarget++;if(c===from.col){numSameFile++;}if(r===from.row)numSameRow++;}unmakeMv(s,undo,true);}}}}
 // PGN standard disambiguation: file first, then rank, then both
 if(numSameTarget>0){if(numSameFile===0)n+=String.fromCodePoint(97+from.col);else if(numSameRow===0)n+=(8-from.row);else n+=String.fromCodePoint(97+from.col)+(8-from.row)}
 }
@@ -3900,11 +3910,19 @@ function onEngineGoStarted(requestId){
     //   is restored. The ack is the ONLY event that resets the counter.
     _clearGoAckWatchdog();
     _goAckRetryCount=0;
+    // v1.2.4 round-125: a search that really started restores the go-write budget.
+    _goWriteRetryCount=0;
   }
 }
 // v1.2.4 round-124 (B10-11): the `go` write failed — recover ONLY the request that
 //   is still current (a superseded request is already owned by its successor) instead
 //   of leaving the page waiting for the 360 s safety timer.
+// v1.2.4 round-125: bounded recovery for the CURRENT AI turn. The write failed, not
+//   the search, so the turn is re-dispatched while the engine is up; a dead engine is
+//   picked up by onEngineReady()'s own dispatch. A turn that a new game, an undo or a
+//   finished game already replaced is NOT retried (the guards below).
+const _GO_WRITE_MAX_RETRIES=2;
+let _goWriteRetryCount=0;
 function onEngineGoFailed(requestId){
   if(requestId!==_aiMoveRequestId)return;
   _clearGoAckWatchdog();
@@ -3913,6 +3931,17 @@ function onEngineGoFailed(requestId){
   isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
   showToast(T('engine_go_write_failed'));
   render();
+  if(gameOver||reviewMode||setupMode)return;
+  if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
+  if(gameState.currentTurn===playerColor)return;
+  if(_goWriteRetryCount>=_GO_WRITE_MAX_RETRIES){
+    console.error('[AI] engine go write kept failing — giving up after '+_goWriteRetryCount+' retries');
+    return;
+  }
+  _goWriteRetryCount++;
+  if(typeof _engineReady!=='undefined'&&_engineReady){
+    try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
+  }
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;

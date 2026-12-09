@@ -294,6 +294,9 @@ let _reviewEvalCache=new function(){
   // v1.2.4 round-124 (B9): the token that travelled INSIDE the loaded record (null for
   //   a pre-B9 array or when nothing was loaded). The separate token key is derived.
   this.recordToken=function(){return _loadedRecordToken;};
+  // v1.2.4 round-125: the in-memory cache must hold the token of the entries it now
+  //   owns — a cold-start token must never outrank a completed in-memory switch.
+  this.setRecordToken=function(t){_loadedRecordToken=(typeof t==='string')?t:null;};
   this._flushSync=function(){
     if(_saveTimer){clearTimeout(_saveTimer);_saveTimer=null;}
     if(_dirty&&_writeToDiskNow())_dirty=false;
@@ -735,6 +738,9 @@ function _reviewEvalCacheReadToken(){
 // 记录「这份缓存属于当前这一局」。importPGN() 在**成功路径**上也调用它，使随后
 //   enterReview() 看到匹配 token 而不再清空刚导入的 [%eval]（T-02）。
 function _reviewEvalCacheWriteToken(tok){
+  // v1.2.4 round-125: keep the in-memory owner in step with the persisted token, so
+  //   _reviewEvalCacheBindGame() compares against the game the entries belong to.
+  try{if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.setRecordToken==='function')_reviewEvalCache.setRecordToken(tok);}catch(e){/* best-effort */}
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
       AndroidBridge.persistentSetSync(_REVIEW_GAME_TOKEN_KEY,tok);

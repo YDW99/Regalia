@@ -681,6 +681,15 @@ public class EngineService extends Service {
             //   its dedup cache, so a later grant would never re-publish until the
             //   status text changes. areNotificationsEnabled() is API 24+.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !nm.areNotificationsEnabled()) return false;
+            // v1.2.4 round-125: areNotificationsEnabled() is APP-wide — a user who silenced
+            //   this channel alone still reports enabled, and notify() would drop silently.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                final android.app.NotificationChannel channel = nm.getNotificationChannel(CHANNEL_ID);
+                if (channel == null
+                        || channel.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) {
+                    return false;
+                }
+            }
 
             String title = "Regalia";
 

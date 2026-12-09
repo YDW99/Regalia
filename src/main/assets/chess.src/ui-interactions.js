@@ -1647,6 +1647,11 @@ function _showSetupModifiedDialog(snap){
   function _dismiss(choice){
     window._setupExitDialogDismiss=null;
     window._setupExitDialogOverlay=null;
+    // v1.2.4 round-125: the branches below repaint, and renderInternal() replaces the
+    //   button that opened this dialog — _closeModal() focuses the STILL-CONNECTED old
+    //   node, so the focus has to be re-applied on the NEW node after the repaint.
+    const _reopenSel=(typeof _appModalStates!=='undefined'&&_appModalStates.get(overlay))
+      ?_appModalStates.get(overlay).previousSelector:null;
     _closeModal(overlay);
     if(choice==='restart'){
       // Null the snapshot FIRST: this bypasses the modification gate now
@@ -1678,12 +1683,14 @@ function _showSetupModifiedDialog(snap){
       _restoreSetupEntrySnap(snap);
       _seedSetupMarkersFromState();
       render();
+      if(_reopenSel)_restoreFocusBySelector(_reopenSel);
       return;
     }
     // Cancel / backdrop / Back: stay in setup mode; re-arm the baseline so
     // the next toggle-exit still detects the modification.
     window._setupEntrySnap=snap;
     render();
+    if(_reopenSel)_restoreFocusBySelector(_reopenSel);
   }
   overlay._cb=_dismiss;
   window._setupExitDialogDismiss=function(){_dismiss(null);};
@@ -2095,6 +2102,10 @@ function _savePGNYes(){
       }else{
         if(_polls>=MAX_POLLS){
           console.warn('[UI] _savePGNYes: gave up waiting for PGN export dialog after 10s — proceeding with pending action.');
+          // v1.2.4 round-125: the export dialog is STILL open — end it explicitly before
+          //   the pending action opens another overlay on top of it, or BACK would cancel
+          //   an export the user can no longer see.
+          try{if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();}catch(e){console.warn('[UI]',e?.message??e);}
         }
         try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
         _skipPGNSavePrompt=false;
@@ -2375,7 +2386,7 @@ function _showExitConfirmDialog(){
       try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       // v1.2.4 round-124 (exit save): the dialog promises the game is saved — write
       //   the recovery snapshot before the Activity is finished.
-      try{if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      try{if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot(true);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       try{
         if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){
           AndroidBridge.exitApp();

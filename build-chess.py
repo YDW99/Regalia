@@ -167,7 +167,10 @@ def main():
         #   the build reported success. Match the keyword as a JS token at a statement
         #   boundary (line start, or after ; { }) with comments allowed between it and
         #   what follows. The `export {name}` stripping above and exit code 3 are kept.
-        _gap = r'(?:[ \t]|/\*.*?\*/|//[^\n]*)*'
+        # v1.2.4 round-125: the block-comment branch must end at the FIRST `*/` — the
+        #   lazy `.*?` could span several comment delimiters and the outer `*` then
+        #   backtracked exponentially on a module with many comments.
+        _gap = r'(?:[ \t]|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*)*'
         _boundary = r'(?:^|(?<=[;{}]))[ \t]*'
         if re.search(_boundary + r'export\b' + _gap + r'default\b', content, flags=re.MULTILINE | re.DOTALL):
             print(f"ERROR: unsupported 'export default' in module {mod}; use a named export or classic-script declaration", file=sys.stderr)

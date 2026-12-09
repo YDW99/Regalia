@@ -1637,11 +1637,18 @@ public class StockfishNative {
                 if (stopArrivedDuringSetup(enqSeq, TAG_GO_INTERNAL)) return;
                 sendPositionFen(fen);
                 int movetime = (level >= 1 && level < MOVETIME_MAP.length) ? MOVETIME_MAP[level] : 5000;
-                if (sendUciCommand("go movetime " + movetime, enqSeq)) {
-                    postJsCallback("onEngineGoStarted(" + requestId + ")");
-                } else {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
-                    postJsCallback("onEngineGoFailed(" + requestId + ")");
+                beginGoStartAck();
+                try {
+                    if (sendUciCommand("go movetime " + movetime, enqSeq)) {
+                        postJsCallback("onEngineGoStarted(" + requestId + ")");
+                        endGoStartAckAndDeliverEarly();
+                    } else {
+                        cancelGoStartAck();
+                        synchronized (stateLock) { currentState = STATE_NONE; }
+                        postJsCallback("onEngineGoFailed(" + requestId + ")");
+                    }
+                } finally {
+                    cancelGoStartAck();
                 }
             }
         }, TAG_GO_INTERNAL);
@@ -1758,12 +1765,19 @@ public class StockfishNative {
                 // UCI go command with time management. Stockfish 18 will allocate
                 // search time intelligently based on remaining clock + increment.
                 if (stopArrivedDuringSetup(enqSeq, TAG_GO_TIMED)) return;
-                if (sendUciCommand("go wtime " + _wtime + " btime " + _btime +
-                               " winc " + _winc + " binc " + _binc, enqSeq)) {
-                    postJsCallback("onEngineGoStarted(" + requestId + ")");
-                } else {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
-                    postJsCallback("onEngineGoFailed(" + requestId + ")");
+                beginGoStartAck();
+                try {
+                    if (sendUciCommand("go wtime " + _wtime + " btime " + _btime +
+                                   " winc " + _winc + " binc " + _binc, enqSeq)) {
+                        postJsCallback("onEngineGoStarted(" + requestId + ")");
+                        endGoStartAckAndDeliverEarly();
+                    } else {
+                        cancelGoStartAck();
+                        synchronized (stateLock) { currentState = STATE_NONE; }
+                        postJsCallback("onEngineGoFailed(" + requestId + ")");
+                    }
+                } finally {
+                    cancelGoStartAck();
                 }
                 if (setupElapsedMs > 100) {
                     Log.i(TAG, "engineGoTimed: setup took " + setupElapsedMs + "ms, deducted from clock; wtime=" + _wtime + " btime=" + _btime + " margin=" + safetyMarginMs);
@@ -2733,16 +2747,23 @@ public class StockfishNative {
         postJsCallback("onInitProgress(75, " + escapeJsString(isEnglishMode() ? "Waiting for engine ready..." : "\u6b63\u5728\u7b49\u5f85\u5f15\u64ce\u5c31\u7eea...") + ")");
         final ReadyOkRequest initialReadyRequest =
                 newReadyOkRequest(new CountDownLatch(1), null);
+        boolean readyWriteFailed = false;
         synchronized (_readyOkLock) {
             _pendingReadyOkRequests.add(initialReadyRequest);
             if (!sendUciCommand("isready")) {
                 _pendingReadyOkRequests.remove(initialReadyRequest);
                 initialReadyRequest.cancelForTeardown();
-                cleanupFailedEngine();
-                initStarted = false;
-                postEngineError(ENGINE_ERROR_INIT, null);
-                return;
+                readyWriteFailed = true;
             }
+        }
+        // v1.2.4 round-125: cleanupFailedEngine() takes _readyPublishLock; a shutdown thread
+        //   that holds it and waits for _readyOkLock would deadlock with the init thread
+        //   still inside the lock. Only the request bookkeeping happens under the lock.
+        if (readyWriteFailed) {
+            cleanupFailedEngine();
+            initStarted = false;
+            postEngineError(ENGINE_ERROR_INIT, null);
+            return;
         }
         if (!awaitReadyOkRequest(initialReadyRequest, 10000L, "engine initialization")) {
             cleanupFailedEngine();
@@ -4102,6 +4123,49 @@ public class StockfishNative {
     //   verifier/v13/round112-progress-snapshot-test.py, which compares the
     //   emitted bytes of every channel against the recorded baseline.
 
+    // v1.2.4 round-125: a bestmove can arrive BEFORE the go-start receipt is posted (a
+    //   short remaining time makes the engine answer at once), and JS drops a move that
+    //   arrives before onEngineGoStarted. While a start receipt is pending the move is
+    //   held and delivered right after it; a failed write never delivers it.
+    private final Object _goStartAckLock = new Object();
+    // Only the single-threaded go executor arms this, so it always belongs to the
+    //   search whose start receipt is about to be posted.
+    private boolean _goStartAckPending = false;
+    private String _heldBestMoveUci = null;
+    private String _heldBestMoveMultiPV = null;
+
+    private void beginGoStartAck() {
+        synchronized (_goStartAckLock) {
+            _goStartAckPending = true;
+            _heldBestMoveUci = null;
+            _heldBestMoveMultiPV = null;
+        }
+    }
+
+    private void cancelGoStartAck() {
+        synchronized (_goStartAckLock) {
+            _goStartAckPending = false;
+            _heldBestMoveUci = null;
+            _heldBestMoveMultiPV = null;
+        }
+    }
+
+    private void endGoStartAckAndDeliverEarly() {
+        final String uci;
+        final String pv;
+        synchronized (_goStartAckLock) {
+            _goStartAckPending = false;
+            uci = _heldBestMoveUci;
+            pv = _heldBestMoveMultiPV;
+            _heldBestMoveUci = null;
+            _heldBestMoveMultiPV = null;
+        }
+        if (uci != null) {
+            postJsCallback("onBestMove(" + escapeJsString(uci) + ")");
+            postJsCallback("onMultiPVResult(" + pv + ")");
+        }
+    }
+
     private void handleBestMove(String uciMove) {
         int state;
         synchronized (stateLock) {
@@ -4115,6 +4179,15 @@ public class StockfishNative {
 
         switch (state) {
             case STATE_GO:
+                synchronized (_goStartAckLock) {
+                    if (_goStartAckPending) {
+                        // v1.2.4 round-125: the start receipt for this search has not been
+                        //   posted yet — hold the move so JS does not drop it.
+                        _heldBestMoveUci = uciMove;
+                        _heldBestMoveMultiPV = multiPVJson;
+                        return;
+                    }
+                }
                 postJsCallback("onBestMove(" + escapeJsString(uciMove) + ")");
                 postJsCallback("onMultiPVResult(" + multiPVJson + ")");
                 break;
@@ -5611,10 +5684,13 @@ public class StockfishNative {
         try {
             final int appliedThreads = _engineConfigHelper.getLastAppliedThreads();
             final int appliedHash = _engineConfigHelper.getLastAppliedHash();
-            if (appliedThreads <= 0 && appliedHash <= 0) return raw;
             final org.json.JSONObject info = new org.json.JSONObject(raw);
             if (appliedThreads > 0) info.put("threads", appliedThreads);
             if (appliedHash > 0) info.put("hash", appliedHash);
+            // v1.2.4 round-125: the pull must carry the SAME confirmation states as the push,
+            //   or reopening the panel loses the "unconfirmed" marker.
+            info.put("threadsState", _engineConfigHelper.getThreadsState());
+            info.put("hashState", _engineConfigHelper.getHashState());
             return info.toString();
         } catch (Throwable e) {
             Log.w(TAG, "getEngineInfo: could not apply the last-applied values", e); // mobsf-ignore: android_logging

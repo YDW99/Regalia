@@ -1025,12 +1025,15 @@ function parsePGN(pgnText){
   //   The main-page twin does exactly the same at tablebase.js:632-636.
   //   The 10-pass cap stays: closed comments (including adjacent ones) are
   //   fully removed before this check, so this branch cannot fire for them.
+  // v1.2.4 round-125: strip `;` rest-of-line comments BEFORE the unclosed-brace test —
+  //   a `{` inside a semicolon comment is comment text and must not truncate the
+  //   movetext. Every closed brace comment is already gone at this point, so a `;`
+  //   that survived belongs to real movetext.
+  moveText=moveText.replace(/;[^\n]*/g,'');
   if(moveText.includes('{')){
     console.warn('parsePGN: unclosed brace comment detected — truncating movetext from first unclosed {');
     moveText=moveText.substring(0,moveText.indexOf('{'));
   }
-  // Remove semicolon comments
-  moveText=moveText.replace(/;[^\n]*/g,'');
   // Remove NAGs
   moveText=moveText.replace(/\$\d+/g,'');
   // Remove results
@@ -1059,10 +1062,15 @@ function parsePGN(pgnText){
   //   解析」，而不是静默给出一份少了着法的统计。
   //   声明放在 tokenIdx/inVariation 之后 —— 不插入既有连续声明之间。
   const rejectedSan=[];
-  for(const token of tokens){
+  for(let _ti=0;_ti<tokens.length;_ti++){
+    const token=tokens[_ti];
     if(token==='('){inVariation++;continue;}
     if(token===')'){inVariation=Math.max(0,inVariation-1);continue;}
     if(inVariation>0)continue; // Skip variation moves for now
+    // v1.2.4 round-125: PGN permits whitespace between a move number and its dots
+    //   (`2 . Nf3`). Recognise the COMPLETE number before tokenIdx advances — the split
+    //   parts each consumed a move index and every later time entry shifted.
+    if(/^\d+$/.test(token)&&/^\.+$/.test(tokens[_ti+1]||'')){_ti++;continue;}
     // Skip move numbers (e.g. "1.", "2...")
     if(/^\d+\.+$/.test(token))continue;
     // Strip move number prefix (e.g. "1.e4" → "e4")
@@ -1224,13 +1232,21 @@ function fenToState(fen){
         const p=board[row]&&board[row][file];
         return !!(p&&p.type==='rook'&&p.color===color);
       };
+      // v1.2.4 round-125: X-FEN K/Q/k/q designate the OUTERMOST rook on the king's
+      //   side of that colour, not a fixed corner file — a Chess960 castling right for a
+      //   non-corner rook was dropped and the later castling replay could not find it.
+      const _outerRook=function(color,kc,kingside){
+        if(kc<0)return -1;
+        if(kingside){for(let c=7;c>kc;c--){if(_hasRookOn(color,c))return c;}}
+        else{for(let c=0;c<kc;c++){if(_hasRookOn(color,c))return c;}}
+        return -1;
+      };
       for(const ch of crStr){
-        // X-FEN backward compatibility: K/Q/k/q map to file h/a respectively.
         let file=-1,isWhite=false;
-        if(ch==='K'){file=7;isWhite=true;}
-        else if(ch==='Q'){file=0;isWhite=true;}
-        else if(ch==='k'){file=7;}
-        else if(ch==='q'){file=0;}
+        if(ch==='K'){file=_outerRook('white',wkc,true);isWhite=true;}
+        else if(ch==='Q'){file=_outerRook('white',wkc,false);isWhite=true;}
+        else if(ch==='k'){file=_outerRook('black',bkc,true);}
+        else if(ch==='q'){file=_outerRook('black',bkc,false);}
         else if(ch>='A'&&ch<='H'){file=ch.charCodeAt(0)-65;isWhite=true;}
         else if(ch>='a'&&ch<='h'){file=ch.charCodeAt(0)-97;}
         else continue; // ignore unknown chars (e.g. '-')
@@ -1379,7 +1395,7 @@ function applySANMove(state,san,origSuffix){
         // still safe, and only accept it if so. If a disambiguated piece
         // fails the check, we continue scanning for another matching piece
         // that CAN legally make the move.
-        const candidate=executeMove(state,{from:{row:r,col:c},to:{row:destRow,col:destCol},piece:p,promotion},'');
+        const candidate=executeMove(state,{from:{row:r,col:c},to:{row:destRow,col:destCol},piece:p,promotion,isCastling:false},'');
         if(candidate&&_isKingSafe(candidate.postState,state.currentTurn)){
           return candidate;
         }
@@ -1519,13 +1535,17 @@ function executeMove(state,move,notation){
       // applied as a safety guard (a 2-col king move without castling
       // rights is illegal anyway, so this won't reject legal castles).
       const _is960=(typeof gameVariant!=='undefined'&&gameVariant==='chess960');
-      const _minDist=_is960?1:2;
+      // v1.2.4 round-125: an EXPLICIT isCastling:true with a valid castling right must
+      //   not fall back to a plain king move just because the PGN carries no
+      //   [Variant "Chess960"] tag — in those layouts the king travels 1 or 0 files.
+      const _shortOK=(_is960||_explicitCastle===true);
+      const _minDist=_shortOK?1:2;
       const _rightKey=piece.color==='white'?(move.to.col===6?'whiteKingside':'whiteQueenside'):(move.to.col===6?'blackKingside':'blackQueenside');
       // v1.1.2 PHASE 71: 0-distance king castling (king already on target).
       // Only valid in Chess960 AND when the castling right for that side is
       // present. Bypasses _destValid because the king itself is at the
       // destination (the king stays put; only the rook moves).
-      if(_is960&&_dist===0&&_cr[_rightKey]){
+      if(_shortOK&&_dist===0&&_cr[_rightKey]){
         _isZeroDistKingCastle=true;
       }
       // v1.1.0 Phase 55 FIX: Find the participating rook FIRST, then check
@@ -2471,7 +2491,9 @@ function _statsEvalIsTerminal(e){return !!(e&&e.kind==='terminal');}
 //   classify it nor print a numeric 0.00 for it.
 function _statsEvalIsDrawTerminal(e){return !!(e&&e.kind==='terminal'&&e.result==='1/2-1/2');}
 function _statsPairHasNoCpClass(pair){
-  return !!(pair&&_statsEvalIsDrawTerminal(pair.after)&&!_statsEvalIsMate(pair.before));
+  // v1.2.4 round-125: EVERY terminal draw is excluded — a mate chance that was played
+  //   into a stalemate must not be re-admitted as a mistake or a key turning point.
+  return !!(pair&&_statsEvalIsDrawTerminal(pair.after));
 }
 function _statsEvalOrdinaryDelta(pair){
   if(!pair||!pair.before||!pair.after||_statsEvalIsMate(pair.before)||_statsEvalIsMate(pair.after))return null;
@@ -2896,28 +2918,27 @@ function renderStats(parsed,evalData){
     //   [1,2,3,4] 而 usedTimes 长度 5，精确跳过被吞记号），故用它取用时。
     //   若任一 tokenIdx 越界（例如 moveRecords 路径的序号与 PGN 记号不同源），
     //   退回原 slice 行为 —— 要么更准、要么维持现状，不会给出更差的结果。
-    let _aligned=null;
+    // v1.2.4 round-120 (R120-20): usedTimes is indexed by SAN TOKEN order
+    //   (extractMoveTimes scans the PGN text) — NOT by tokenIdx, which is the
+    //   record/ply index that aligns evalData and therefore counts the
+    //   Black-to-move null placeholder. A move built from moveRecords carries
+    //   the dedicated timeIdx; the text-parsed path has no timeIdx because its
+    //   tokenIdx already IS the SAN token order.
+    // v1.2.4 round-125: a VARIATION move has no SAN-token index of its own — its time
+    //   stays EMPTY instead of falling back to the mainline slice, which showed the
+    //   time of the mainline move the variation replaced. The matched mainline prefix
+    //   keeps its own times.
+    const _aligned=new Array(effMoveCount);
     for(let i=0;i<effMoveCount;i++){
-      // v1.2.4 round-120 (R120-20): usedTimes is indexed by SAN TOKEN order
-      //   (extractMoveTimes scans the PGN text) — NOT by tokenIdx, which is the
-      //   record/ply index that aligns evalData and therefore counts the
-      //   Black-to-move null placeholder. A move built from moveRecords carries
-      //   the dedicated timeIdx; the text-parsed path has no timeIdx because its
-      //   tokenIdx already IS the SAN token order.
       const _mv=moves[i];
       const ti=(_mv&&typeof _mv.timeIdx==='number')?_mv.timeIdx:(_mv&&_mv.tokenIdx);
-      if(typeof ti!=='number'||ti<0||ti>=tm.usedTimes.length){_aligned=null;break;}
-      if(!_aligned)_aligned=new Array(effMoveCount);
-      _aligned[i]=tm.usedTimes[ti];
+      _aligned[i]=(typeof ti==='number'&&ti>=0&&ti<tm.usedTimes.length)?tm.usedTimes[ti]:null;
     }
-    if(_aligned)times=_aligned;
-    else if(times.length>effMoveCount)times=times.slice(0,effMoveCount);
+    times=_aligned;
     // v1.2.4 round-124 (T09): the aligned array is indexed by moves[] order,
-    //   so colour/number may read parsed.moves[i]; the unaligned fallback is
-    //   raw SAN-token order and keeps the old parity.
-    const _timesByMove=!!_aligned;
-    const _timeIsWhite=_timesByMove?moverIsWhite:parityIsWhite;
-    const _timeMoveNum=_timesByMove?(i)=>_statsMoveNumber(parsed,i):(i)=>Math.floor(i/2)+1;
+    //   so colour/number may read parsed.moves[i].
+    const _timeIsWhite=moverIsWhite;
+    const _timeMoveNum=(i)=>_statsMoveNumber(parsed,i);
     const hasAnyTime=times.some(t=>t!=null);
     h+='<div class="section"><h2>'+T('time_management')+'</h2>';
     if(!hasAnyTime){
@@ -3146,7 +3167,9 @@ function renderStats(parsed,evalData){
     let wChecks=0,bChecks=0,wKingMoves=0,bKingMoves=0;
     for(let i=0;i<moves.length;i++){
       const m=moves[i];
-      if(m.notation&&m.notation.includes('+')){
+      // v1.2.4 round-125: same judgement as the total-check counter — '#' is a check
+      //   too, so the per-side split must not disagree with the total.
+      if(m.notation&&(m.notation.includes('+')||m.notation.includes('#'))){
         if(moverIsWhite(i,parsed))wChecks++;else bChecks++;
       }
       if(m.piece&&m.piece.type==='king'){
@@ -4223,10 +4246,16 @@ function _pgnTokenizeBody(body){
 // Builds the variation tree. A frame is {seq,moves,prefix,prefixMoves,anchor,
 // order,start,end,subs,parent,nested} — `parent`/`nested` answer the
 // "is this frame inside another RAV?" question in O(1) (T-09).
+// v1.2.4 round-125: a nested RAV copies its parent's whole prefix, so the cost is
+//   tokens x nesting depth — a small file must not be able to blow that up. The budget
+//   bounds the copying; when it is exhausted the flattener returns the ORIGINAL text.
+var _RAV_COPY_BUDGET=500000;
 function _pgnBuildRavTree(toks){
   var root={seq:[],moves:0,prefix:[],prefixMoves:0,anchor:-1,order:0,subs:[],parent:null,nested:false};
   var stack=[root];
   var mainMoves=0,order=1;
+  var _copyBudget=_RAV_COPY_BUDGET;
+  var _overBudget=false;
   for(const tk of toks){
     if(tk.k==='open'){
       var parent=stack[stack.length-1];
@@ -4245,6 +4274,8 @@ function _pgnBuildRavTree(toks){
           newPrefix=effSeq.slice(0);
           newPrefixMoves=parent.prefixMoves+parent.moves;
         }
+        _copyBudget-=effSeq.length+newPrefix.length;
+        if(_copyBudget<0){_overBudget=true;break;}
       }
       var anchor=(parent===root)?(mainMoves-1):parent.anchor;
       var nf={seq:[],moves:0,prefix:newPrefix,prefixMoves:newPrefixMoves,
@@ -4268,7 +4299,7 @@ function _pgnBuildRavTree(toks){
       if(cur===root)mainMoves++;
     }
   }
-  return {root:root,mainMoves:mainMoves};
+  return {root:root,mainMoves:mainMoves,overBudget:_overBudget};
 }
 
 // The flattened RAV text of one frame: its replayed parent prefix + its own
@@ -4397,7 +4428,9 @@ function _flattenNestedRavToParallel(text){
       //   Black-to-move start from the first move-number token ("1..." / "N..."), and
       //   the flattener must number its RAVs the same way; otherwise the black
       //   variations were emitted as White moves (1.d5 / 1.c5). FEN keeps priority.
-      var _firstNum=body.trim().match(/^(\d+\.+)/);
+      // v1.2.4 round-125: PGN escape lines are comments — a leading `%` line must not
+      //   hide the `1...` that says the game starts with Black.
+      var _firstNum=body.replace(/^%[^\n]*\n?/gm,'').trim().match(/^(\d+\.+)/);
       if(_firstNum&&_firstNum[1].includes('...'))mainStartIsWhite=false;
     }
 
@@ -4410,6 +4443,8 @@ function _flattenNestedRavToParallel(text){
     var n=body.length;
     var toks=_pgnTokenizeBody(body);
     var tree=_pgnBuildRavTree(toks);
+    // v1.2.4 round-125: the prefix-copy budget was exhausted — keep the original text.
+    if(tree.overBudget)return text;
     // round91 (Sonar #31/#38): mainMoves was assigned and never read.
     var root=tree.root;
 

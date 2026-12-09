@@ -57,7 +57,7 @@ PY
 
 根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-<!-- fact:bundle-sha256 -->910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee<!-- /fact -->
+<!-- fact:bundle-sha256 -->429254b81ca391322bbcefbbd74020d078f7309639520cebf7c920b1c2f788af<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html
@@ -116,7 +116,7 @@ round-124 起，恢复**不再**用快照里保存的 `restored.hash` 播种 `po
 以下仅作防回归索引，具体实现以当前源码为准：
 
 - 引擎退出后被旧回调复活、握手超时阻断恢复、选项能力为空误判支持。
-- setup 窗口丢失 stop —— **仅部分覆盖**：`startPonder()` 派发前已复查停止请求，**round-123 起写完 `go ponder` 后还会按 `_lastStopSeq` 补发 stop**（R123-04），所以落在「最后一次检查」与「dispatch」之间的 stop 已被外层补偿接住；残余的只有「补偿检查之后、引擎开始搜索之前」的指令级间隙，详见 [引擎集成](Engine-Integration)；不要把它当作已完全修复而不再排查。
+- setup 窗口丢失 stop —— **仅部分覆盖**：`startPonder()` 派发前已复查停止请求，**round-123 起写完 `go ponder` 后还会按 `_lastStopSeq` 补发 stop**（R123-04），所以落在「最后一次检查」与「dispatch」之间的 stop 已被外层补偿接住；**round-124 起** `sendUciCommand()` 在写入边界内按 `_lastStopSeq` 取消被 stop 覆盖的 `go`（CR-6/B23），这条丢失 stop 的路径已闭合；其它取消交错（丢弃标记规则、`setoption`→`isready` 非原子对）仍未解决，详见 [引擎集成](Engine-Integration)，不要把取消竞态当作已全部解决。
 - 引擎未就绪时设置静默丢弃、设置导入失败误报成功、写入绕过原子发布。
 - 翻转棋盘导致引擎替玩家走棋、`Skill Level 0` 被默认值表达式覆盖。
 - round-112 的 PGN 重命名、引擎错误表面、SAF 中英反馈、缓存上限、导出清理、进度快照与选项批处理问题。

@@ -801,9 +801,15 @@ public class SafPickerHelper {
         return true;
     }
 
+    // v1.2.4 round-125: only an ACTUAL new selection advances the generation, so a
+    //   cancelled second pick never invalidates the first read.
+    private final java.util.concurrent.atomic.AtomicInteger _settingsImportGen =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+
     /** 处理 SAF 设置导入结果 */
     public void handleImportResult(final Intent data) {
         if (data == null || data.getData() == null) return;
+        final int gen = _settingsImportGen.incrementAndGet();
         // v1.2.4 round-94 (P1-23): this method is called from
         //   MainActivity.onActivityResult (UI thread). Reading a cloud-backed
         //   SAF provider can take seconds — doing it inline caused ANRs.
@@ -815,6 +821,12 @@ public class SafPickerHelper {
                     Uri uri = data.getData();
                     callbacks.postJsCallback("try{showEngineConfig=false;var d=document.querySelector('.dov[role=\"dialog\"]');if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay');if(fb)fb.remove();}catch(e){}");
                     String content = readTextFromUri(uri);
+                    // v1.2.4 round-125: a slower earlier read must not overwrite the settings
+                    //   of the file the user picked last.
+                    if (gen != _settingsImportGen.get()) {
+                        Log.i(TAG, "settings import superseded — dropping a stale read");
+                        return;
+                    }
                     // 导入设置 — JS 端 onSettingsImported 回调会显示 toast
                     callbacks.importSettings(content);
                 } catch (Throwable e) {

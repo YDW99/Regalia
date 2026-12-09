@@ -223,15 +223,43 @@ function _pgnFirstGameSplit(text){
   //   next game's tags) still splits exactly as before: the blank line in
   //   front of the next '[Event ...]' lies in the MOVETEXT region.
   let _inTags=true;
+  // v1.2.4 round-125: a `{ ... }` comment may span several lines. Inside it a
+  //   `[Tag "x"]`-looking line or a blank line must NOT start a new game, and the
+  //   comment itself never ends the tag section — so the comment state is carried
+  //   across lines and the line is classified on its comment-free remainder.
+  let _inComment=false;
   for(_i=0;_i<_ls.length;_i++){
-    const _ln=_ls[_i];
+    const _raw=_ls[_i];
+    const _isEscape=_raw.charAt(0)==='%';
+    const _startedInComment=_inComment;
+    let _vis='',_c=0;
+    if(_isEscape&&!_startedInComment){
+      // A '%' escape line IS a comment line — its text is never scanned for braces.
+      _vis=_raw;_c=_raw.length;
+    }else{
+      if(!_startedInComment){
+        // Keep the leading tag pairs verbatim: a brace inside a tag VALUE is literal.
+        const _leadEnd=_pgmLeadingTagsEnd(_raw);
+        if(_leadEnd>=0){_vis=_raw.slice(0,_leadEnd);_c=_leadEnd;}
+      }
+      while(_c<_raw.length){
+        const _ch=_raw.charAt(_c);
+        if(_inComment){if(_ch==='}')_inComment=false;_c++;continue;}
+        if(_ch==='{'){_inComment=true;_c++;continue;}
+        if(_ch===';'){break;}
+        _vis+=_ch;_c++;
+      }
+    }
+    // A line consumed entirely by a brace comment that was already open at its start
+    //   is neither a tag line, nor a blank separator, nor movetext — it changes nothing.
+    if(_startedInComment&&_vis==='')continue;
+    const _ln=_vis;
     const _isTag=_ln.charAt(0)==='[';
     // A '%' escape line is a PGN comment line: it belongs to the header
     // block (it does NOT end the tag section) and it counts as blank for
     // the blank-run tracker — that is exactly how the pre-round-100
     // scanner saw it (the caller used to blank it out before splitting),
     // so the blank-run boundaries of a multi-game PGN are unchanged.
-    const _isEscape=_ln.charAt(0)==='%';
     const _isBlank=/^\s*$/.test(_ln)||_isEscape;
     if(_isTag){
       // A tag line starts a NEW game only when the blank run in front of it
@@ -2778,9 +2806,12 @@ let _pgnFileRequestPrevBeforePick=null;
 let _pgnFileReadStashed=null;
 function _replayStashedPgnRead(){
   const _st=_pgnFileReadStashed;
-  if(!_st)return;
+  // v1.2.4 round-125: take the body ONLY when it belongs to the request that is
+  //   active again — clearing it unconditionally dropped an earlier pick's read
+  //   that a later cancel could still have restored.
+  if(!_st||_st.requestId!==_pgnFileRequestActive)return;
   _pgnFileReadStashed=null;
-  if(_st.requestId===_pgnFileRequestActive)onPGNFileRead(_st.content,_st.requestId);
+  onPGNFileRead(_st.content,_st.requestId);
 }
 function _restorePgnRequestsAfterFailedPick(){
   _pgnFileRequestActive=_pgnFileRequestPrev;
@@ -2877,6 +2908,17 @@ function onPGNFileRead(content,requestId){
   // Sanitize: remove control characters that might remain after Java-side cleanup
   const sanitized=content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
   if(!sanitized.trim()){_pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;}
+  // Always try PGN import. FEN-only files should use the FEN import button.
+  // Check if the content looks like a FEN (8 ranks separated by /) vs PGN (has move text)
+  const firstLine=sanitized.trim().split('\n')[0].trim();
+  const looksLikeFEN=firstLine.includes('/')&&firstLine.split('/').length===8&&!firstLine.includes('[')&&!firstLine.includes('(');
+  // v1.2.4 round-125: commit the replacement ONLY after the new content parses as a
+  //   FEN or carries PGN movetext / tags. A non-empty but unparseable file used to
+  //   clear the pending request, drop the stashed earlier read and cancel the
+  //   in-flight import BEFORE it was looked at — the earlier pick was then lost too.
+  if(looksLikeFEN?fenToState(sanitized.trim())===null:!_pgnLooksParseable(sanitized)){
+    _pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;
+  }
   // v1.2.4 round-124 (B10-03): this pick confirmed a valid file — the request is
   //   consumed and an older stashed read is stale now.
   _pgnFileRequestActive=null;
@@ -2887,10 +2929,6 @@ function onPGNFileRead(content,requestId){
   // v1.2.4 round-123 (R123-18): 校验通过之后才取消——一个空/无效的文件不得摧毁
   //   正在解析的大棋谱（取消放在校验之前会让两份棋谱都不加载）。
   if(typeof cancelPGNImport==='function')cancelPGNImport();
-  // Always try PGN import. FEN-only files should use the FEN import button.
-  // Check if the content looks like a FEN (8 ranks separated by /) vs PGN (has move text)
-  const firstLine=sanitized.trim().split('\n')[0].trim();
-  const looksLikeFEN=firstLine.includes('/')&&firstLine.split('/').length===8&&!firstLine.includes('[')&&!firstLine.includes('(');
   if(looksLikeFEN){
     _applyImportedFEN(sanitized.trim());
   }else{
@@ -2914,6 +2952,15 @@ function onPGNFileRead(content,requestId){
 // v1.2.4 round-123 (R123-20): the native side reports a failed / truncated file
 //   read WITH the request id, so a read that a newer action superseded cannot
 //   overwrite the current import's feedback (showToast is a single slot).
+// v1.2.4 round-125: a cheap structural check run BEFORE a picked file is allowed to
+//   replace the previous request. It is not the parser — it only rejects text that
+//   carries neither PGN tags, nor a result marker, nor a single SAN movetext token.
+function _pgnLooksParseable(text){
+  const body=String(text).replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
+  return /\[\s*[A-Za-z]\w*\s+/.test(text)
+    || /\b(?:1-0|0-1|1\/2-1\/2)\b/.test(body)
+    || /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8]|[a-h][1-8])\b/.test(body);
+}
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
   //   latest confirmed choice while a newer pick is unconfirmed — do not swallow it.
@@ -2921,6 +2968,10 @@ function onPGNFileReadFailed(requestId){
     console.warn('[Tablebase] ignoring a superseded PGN file read failure:',requestId);
     return;
   }
+  // v1.2.4 round-125: the CURRENT pick could not be read, so it never confirmed —
+  //   hand the request back to the still-pending earlier pick (its read may already
+  //   be stashed). A failure for the PREVIOUS id leaves the newer selection alone.
+  if(requestId===_pgnFileRequestActive)_pgnFileReadUnconfirmed();
   showToast(T('pgn_read_failed'),3000);
 }
 function onPGNFileReadTruncated(requestId){
