@@ -263,18 +263,23 @@ exercise('B8-02 the synthetic recovery base never seeds a repetition replay',s=>
     // The pieces are back on their squares but White has lost the kingside castling
     // right — the B8-02 shape: an old snapshot that kept only the post-move position
     // plus the four records, with no stateHistory.
-    gameState=cloneS(initState());gameState.posCount=new Map([[gameState.posKey,1]]);
+    // v1.2.4 round-126: h2 is EMPTY and White keeps the kingside castling right, so all
+    //   four moves are legal and really commit; the rook's return drops the right.
+    gameState=fenToState('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPP1/RNBQKBNR w KQkq - 0 1');
+    gameState.posCount=new Map([[gameState.posKey,1]]);
     moveRecords=[];stateHistory=[];_redoStack=[];playerColor='white';aiLevel=3;
     gameOver=null;_gameOverStatusKey=null;lastMove=null;
     executeMove({row:7,col:7},{row:6,col:7});
     executeMove({row:0,col:1},{row:2,col:2});
     executeMove({row:6,col:7},{row:7,col:7});
     executeMove({row:2,col:2},{row:0,col:1});
+    window.__b8Before={moves:moveRecords.length,castle:gameState.castlingRights.whiteKingside};
     const snap=JSON.parse(JSON.stringify(_recoveryBuildSnapshot()));
     delete snap.stateHistory;
     gameState=initState();moveRecords=[];stateHistory=[];_redoStack=[];gameClocks=null;
     window.__b8Applied=_recoveryApplySnapshot(snap);
   `);
+  check(run(s,'__b8Before.moves===4&&__b8Before.castle===false'),'B8-02 all four moves commit and the castling right is gone before the snapshot');
   check(run(s,'__b8Applied===true&&stateHistory.length===1&&stateHistory[0].recoveryBase===true'),'B8-02 a snapshot without history still gets its marked synthetic base');
   check(run(s,'gameState.repetitionUnknown===true&&gameState.posCount.size===0'),'B8-02 the synthetic base seeds no replay — the repetition history stays unknown');
 });

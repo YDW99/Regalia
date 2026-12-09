@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-125，2026-12-10）**：`chess.html` SHA-256 `429254b81ca391322bbcefbbd74020d078f7309639520cebf7c920b1c2f788af`
-> / 1840390 B / 30020 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-126，2026-12-10）**：`chess.html` SHA-256 `08fb1fb6fe50508bf07b07cdfdb7b5e320ed5f5ee664adf2ba844e6156a0a379`
+> / 1843148 B / 30061 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -274,8 +274,9 @@ in `README.license`.
 
 - `round114-run-all.py`: requires every child to exist, exit zero and emit at
   least one `PASS ` line; missing, zero-assertion, exit-78 skip, non-zero and
-  180-second-timeout children fail closed. Default: 11 scripts / 365 assertions.
-  Explicit `--include-chromium`: 12 scripts / 367 assertions.
+  180-second-timeout children fail closed. Default: 11 scripts / 425 assertions.
+  Explicit `--include-chromium`: 12 scripts — the assertion total is the runner's own
+  count for that run (the default total plus the chromium script's checks).
 - `round114-back-runtime-contract-test.js` (23): visible-layer BACK ordering,
   negative multi-choice behavior, generation acknowledgement and stale-ack
   fallback handling.
