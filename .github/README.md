@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树实施 **round-122**（2026-12-08）：审查响应轮，收口文档口径（门禁清单、隐私声明、桥接口径）并同步许可台账。版本保持 1.2.4／10204；当前状态见 `PATCH-NOTES.md` 顶部，历史记录保持 append-only。
+> **交付轮次**：本树实施 **round-124**（2026-12-09）：规则包（B7/N03、N02、P14、US delay）＋ A 批 ＋ 第四批 ＋ 第五批评审响应；版本保持 1.2.4／10204。当前状态见 `PATCH-NOTES.md` 顶部，历史记录保持 append-only。
 
 # Regalia ♔
 
