@@ -353,9 +353,20 @@ function recoveryButtons(sandbox){
 }
 function liveGameState(sandbox){return JSON.stringify(run(sandbox,'gameState'));}
 function liveMoveRecords(sandbox){return JSON.stringify(run(sandbox,'moveRecords'));}
-const SNAP_STATE_JSON=JSON.stringify(SNAP.gameState);
 const SNAP_RECORDS_JSON=JSON.stringify(SNAP.moveRecords);
-function isApplied(sandbox){return liveGameState(sandbox)===SNAP_STATE_JSON;}
+// v1.2.4 round-124 (B7/N03): a restored state is no longer byte-identical to
+//   the snapshot — the repetition counts are rebuilt by replay (or the state is
+//   marked unknown) and the canonical position key is recomputed. Compare the
+//   POSITION identity instead; the repetition contract is asserted explicitly
+//   at the confirm site.
+const SNAP_POSITION_JSON=JSON.stringify({board:SNAP.gameState.board,currentTurn:SNAP.gameState.currentTurn,
+  castlingRights:SNAP.gameState.castlingRights,enPassantTarget:SNAP.gameState.enPassantTarget,
+  halfMoveClock:SNAP.gameState.halfMoveClock,fullMoveNumber:SNAP.gameState.fullMoveNumber,
+  moveHistory:SNAP.gameState.moveHistory,wk:SNAP.gameState.wk,bk:SNAP.gameState.bk});
+function livePosition(sandbox){
+  return JSON.stringify(run(sandbox,"(function(){const s=gameState;return {board:s.board,currentTurn:s.currentTurn,castlingRights:s.castlingRights,enPassantTarget:s.enPassantTarget,halfMoveClock:s.halfMoveClock,fullMoveNumber:s.fullMoveNumber,moveHistory:s.moveHistory,wk:s.wk,bk:s.bk};})()"));
+}
+function isApplied(sandbox){return livePosition(sandbox)===SNAP_POSITION_JSON;}
 
 /* ================================================================== */
 /* 1. no snapshot                                                     */
@@ -400,7 +411,7 @@ function isApplied(sandbox){return liveGameState(sandbox)===SNAP_STATE_JSON;}
   check(sb.localStorage.getItem('Regalia_recovery')!==null,'valid snapshot: the snapshot is still stored while the prompt is open');
   if(btns&&btns['0'])btns['0'].click();   // the user CONFIRMS
   check(isApplied(sb),'confirm: the crash snapshot is applied');
-  check(liveGameState(sb)===SNAP_STATE_JSON,'confirm: the restored game state matches the snapshot');
+  check(run(sb,'gameState.repetitionUnknown===true&&gameState.posCount instanceof Map&&gameState.posCount.size===0&&typeof gameState.posKey==="string"&&gameState.posKey===_positionKey(gameState)'),'confirm: B7 an unreplayable crash snapshot is marked and its repetition counts are rebuilt, never copied');
   check(liveMoveRecords(sb)===SNAP_RECORDS_JSON,'confirm: the restored move records match the snapshot');
   check(run(sb,'playerColor')===SNAP.playerColor,'confirm: the restored player colour matches the snapshot');
   check(run(sb,'aiLevel')===SNAP.aiLevel,'confirm: the restored AI level matches the snapshot');
