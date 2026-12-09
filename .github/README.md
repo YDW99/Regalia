@@ -76,9 +76,10 @@ Download the latest APK from [GitHub Releases](https://github.com/YDW99/Regalia/
 >   (`abiFilters 'arm64-v8a'` in `build.gradle`).
 > - **Compatibility:** targets Android 15 (API 35); Xiaomi HyperOS 3
 >   compatibility verified statically (SDK / arm64-v8a ABI / non-debuggable
->   release). 16 KB-page compatibility is static-only and does NOT pass: the
->   pinned official `libstockfish.so` is not fully 16 KB-aligned. APKs are
->   v1+v2+v3 signed.
+>   release). 16 KB-page devices are NOT supported: the pinned official
+>   `libstockfish.so` (Stockfish sf_19) has two `PT_LOAD` segments that are not
+>   16 KB-congruent, so the engine cannot be mapped on a 16 KB-page device. The
+>   project is therefore not published on Google Play. APKs are v1+v2+v3 signed.
 
 ## Requirements
 
