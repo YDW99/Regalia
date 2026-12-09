@@ -615,3 +615,10 @@ additions only, bundle NOT rebuilt.
   - Version stays 1.2.4 / 10204. License classification is UNCHANGED. v4-v8
     historical verifiers were not edited. No keystore, password, APK or native
     library is added.
+
+v1.2.4 round-124 (2026-12-09): license-classification CORRECTION (CodeRabbit PR#68 B6-10; owner-approved 2026-12-09). The historical entries above stay append-only and are NOT rewritten — this entry states the authoritative classification, which is the licence each file's own header declares:
+  - v11/archive_scan.py, v13/archive_scan.py, v13/source-gate.py: **AGPL v3**. Their headers declare the GNU Affero General Public License; the round-87 entry (lines 56 and 60) tags them "GPL v3" and that tag is wrong.
+  - runs/r67-bench.js: **AGPL v3**. Its header declares the GNU Affero General Public License; the round-67 entry (line 163, "NEW, GPL v3") is wrong, the round-68 entry (line 105, "AGPL v3 harness") is right. The round-67 classification sentence (lines 180-181) lists the "bench harness" under GPL v3 — that part is superseded by this file's own AGPL v3 header.
+  - runs/r62-negative-tests.sh: **GPL v3**. The round-66/67 entries (lines 200, 171) and the round-67 classification rule ("shell scripts ... GPL v3", lines 180-181) agree; the round-68 entry (line 118, "AGPL v3 harness") is wrong. The script carries no licence header, so this ledger remains its only record.
+  - runs/round66-audit.md, runs/round67-audit.md: GPL v3, unchanged (the documents carry no licence header; the ledger tag is the only record).
+  - No source licence header was changed and no verifier logic was touched. The gates' licence assertions (v11/v13 source-gate.py) read src/main/java/com/Regalia/README.license and src/main/README.license, NOT this file, so this correction cannot affect them; the Java classification itself was re-checked against every file header and shows no mismatch (v11 AGPL 7 / GPL 12, v13 AGPL 7 / GPL 13).
