@@ -220,6 +220,13 @@ public final class @@CLASS@@ {
   int startCalls = 0;
 
   void sendUciCommand(String command) { sent.add(command); }
+  // v1.2.4 round-124 (CR-6 / B23): stopPonder() decides and writes under _writerLock
+  //   through the raw writer; the doubles keep both harness shapes compilable and
+  //   record the same command stream the assertions read.
+  final Object _writerLock = new Object();
+  int clearedMultiPv = 0;
+  void clearPendingMultiPvJs() { clearedMultiPv++; }
+  boolean writeUciLineLocked(String command) { sent.add(command); return true; }
   final List<String> posted = new ArrayList<String>();
   void postJsCallback(String js) { posted.add(js); }
   boolean isEnglishMode() { return false; }

@@ -308,5 +308,30 @@ exercise('B8-09 a snapshot taken before the start choice restores as not started
   check(run(s,'gameClocks===null&&__evals===0&&__asked===1'),'B8-09 no clock is built, nothing is dispatched and the start choice is asked again');
 });
 
+exercise('exit and lifecycle flushes write the recovery snapshot',s=>{
+  run(s,`
+    window.__persisted=[];
+    AndroidBridge.persistentSet=function(k,v){__persisted.push([k,v]);};
+    gameState=cloneS(initState());moveRecords=[];stateHistory=[];_redoStack=[];
+    setupMode=false;reviewMode=false;gameOver=null;_gameOverStatusKey=null;playerColor='white';aiLevel=3;
+    window._recovery.cancelled=false;window._recovery.applying=false;
+    localStorage.removeItem('Regalia_recovery');
+    window._saveRecoverySnapshot();
+    window.__empty=localStorage.getItem('Regalia_recovery');
+    executeMove({row:6,col:4},{row:4,col:4});
+    window._saveRecoverySnapshot();
+    window.__saved=localStorage.getItem('Regalia_recovery');
+    window.__persistedCount=__persisted.length;
+    localStorage.removeItem('Regalia_recovery');
+    window._recovery.applying=true;
+    window._saveRecoverySnapshot();
+    window.__duringApply=localStorage.getItem('Regalia_recovery');
+    window._recovery.applying=false;
+  `);
+  check(run(s,'__empty===null'),'exit save: an untouched game writes no snapshot');
+  check(run(s,'!!__saved&&JSON.parse(__saved).moveRecords.length===1&&__persistedCount===1&&__persisted[0][0]==="Regalia_recovery"'),'exit save: a game in progress is written to localStorage and the Java store');
+  check(run(s,'__duringApply===null'),'exit save: no snapshot is captured while a restore is being applied');
+});
+
 console.log('round114-recovery-v2-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
 if(failed)process.exitCode=1;

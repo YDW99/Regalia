@@ -163,6 +163,11 @@ public final class @@CLASS@@ {
   boolean isProcessAlive() { return engineProcess != null && engineProcess.isAlive(); }
   void destroyForciblySafe() { if (engineProcess != null) engineProcess.destroyForcibly(); }
   void clearEngineThreadDeadFlag() { sEngineThreadDied = false; }
+  // v1.2.4 round-124 (B22): cleanupFailedEngine() invalidates the readyok session
+  //   before anything else; the double records the call (the fixed baseline never
+  //   calls it, so declaring it keeps both harness shapes compilable).
+  int invalidatedSessions = 0;
+  void invalidateEngineSession() { invalidatedSessions++; }
 
 @@CLEANUP@@
 
@@ -312,6 +317,9 @@ def main() -> int:
     assert "currentState = STATE_NONE" in cleanup, \
         "cleanupFailedEngine no longer returns the state machine to STATE_NONE"
     print("PASS the production cleanup resets the runtime state and the state machine")
+    assert "invalidateEngineSession();" in cleanup, \
+        "cleanupFailedEngine no longer invalidates the readyok session"
+    print("PASS the production cleanup invalidates the readyok session first")
 
     try:
         baseline_source = read_source(NATIVE, BASELINE_REF)
