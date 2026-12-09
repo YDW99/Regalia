@@ -135,7 +135,7 @@ jobs:
             const bugKeywords = [
               'bug', 'fix', 'crash', 'error', 'exception', 'broken',
               'not working', 'doesn\'t work', 'failed', 'failure',
-              ' NullPointer', ' NullReference', 'force close', 'fc',
+              'NullPointer', 'NullReference', 'force close', 'fc',
               'freeze', 'hang', 'stuck', 'leak', '内存泄漏', '崩溃',
               '闪退', '卡死', 'bug', '错误', '异常'
             ];
@@ -191,7 +191,7 @@ jobs:
             const engineKeywords = [
               'stockfish', 'engine', 'uci', 'chess engine', 'nnue',
               'elo', 'strength', 'level', 'ai', 'bot', 'engine',
-              '引擎', '棋力', '等级', ' Stockfish ', 'stockfish '
+              '引擎', '棋力', '等级'
             ];
             if (engineKeywords.some(hasWord)) {
               labelsToAdd.add('chess-engine');

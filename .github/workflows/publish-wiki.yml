@@ -78,8 +78,10 @@ jobs:
             echo "::notice::docs/wiki is absent on this ref — nothing to publish"
             exit 0
           fi
-          pages=$(ls -1 docs/wiki/*.md 2>/dev/null | wc -l)
-          if [ "$pages" -eq 0 ]; then
+          shopt -s nullglob
+          pages=(docs/wiki/*.md)
+          shopt -u nullglob
+          if [ "${#pages[@]}" -eq 0 ]; then
             echo "::error::docs/wiki contains no .md page"
             exit 1
           fi

@@ -131,8 +131,7 @@ jobs:
                   'Re-running this workflow does NOT restore the review: GitHub reuses the ' +
                   'original event payload, so head.repo.full_name still points at the fork. ' +
                   'Push the branch into this repository and open a NEW pull request to get ' +
-                  'a review. ' +
-                  'A maintainer can rerun the review after pushing the branch into this repository.';
+                  'a review.';
             try {
               await github.rest.issues.createComment({
                 owner: context.repo.owner,
@@ -147,5 +146,5 @@ jobs:
               if (error.status !== 403) throw error;
               core.warning('Fork notice comment returned 403; using the job summary instead.');
               await core.summary.addHeading('Kimi Code Review fork notice', 2)
-                .addText(message).write();
+                .addRaw(message).write();
             }
