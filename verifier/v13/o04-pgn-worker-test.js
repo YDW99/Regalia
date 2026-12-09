@@ -311,6 +311,28 @@ FIXTURES.push({name:'huge multi-game PGN',pgn:BIG_PGN});
 // ---------------------------------------------------------------------------
 const sandbox=loadBundle(null,true);
 stubUi(sandbox);
+// v1.2.4 round-124 (B7-07): the A/B comparison below SKIPS posKey/posCount, so
+//   the new identity contract needs its own fixture — an empty Map, or a Map
+//   still keyed by numeric hashes, would pass the field-type check, and the sync
+//   and worker paths share the replay logic, so their agreement cannot catch it.
+//   Placed BEFORE the baseline probe so it also runs without the fixed baseline.
+{
+  const repFull=sandbox._parsePGN('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 *');
+  const repMoves=(repFull&&repFull.moves)||[];
+  const occurrences=new Map();
+  let keysOk=repMoves.length>0;
+  for(const m of repMoves){
+    const k=m&&m.state&&m.state.posKey;
+    if(typeof k!=='string'||!k.length){keysOk=false;break;}
+    occurrences.set(k,(occurrences.get(k)||0)+1);
+  }
+  let repeatedKey=null;
+  for(const [k,v] of occurrences){ if(v>=2){repeatedKey=k;break;} }
+  const lastState=repMoves.length?repMoves[repMoves.length-1].state:null;
+  const counted=!!(lastState&&lastState.posCount instanceof Map&&repeatedKey&&lastState.posCount.get(repeatedKey)>=2);
+  H.check(keysOk&&!!repeatedKey&&counted,
+    'B7-07 a repeated position is keyed by the canonical position key and counted once per occurrence');
+}
 const baselineRef=process.env.REGALIA_R112_BASELINE||'5d2fdce4a12449397c58654e26110840ce1df01f';
 const baselineSource=spawnSync('git',['show',baselineRef+':src/main/assets/chess.src/tablebase.js'],
   {cwd:H.root,encoding:'utf8'});
