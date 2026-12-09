@@ -1616,3 +1616,7 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 过程中修掉一个自己的实现缺陷：`unmakeMv` 的 `posKey` 重算原本在 `currentTurn` 恢复之前，导致每次 `allLegalMoves()` 之后状态留下按错误行棋方算出的键（五连重复不触发）；移到函数末尾后 `ep-repetition` 由 2 条失败转为 19/19。
 - 未跑／环境性失败（已在未改动权威树对照确认同样失败）：v11/v13 source-gate（需 `--base`）、source-checks / forbidden-suffix（需 git）、integration-tests（gradlew ZIP 模式）、round112/115 聚合（需固定基线对象）；APK／真机未执行。
 - Bundle rebuilt deterministically: 1,805,961 B / 29,504 LF / 57de0f9e9269574fa2e334c5b46bd47239bfddcfd3795f121268a24d5670de68; v11/v13 pins, 9 bundle pointers and wiki fact markers advanced in the same batch.
+
+- round-124 第四批（2026-12-09，不重建 bundle）：B4-03（stats 主线易位 `+#` 后缀）、B4-04（stats 回放与 buildSAN 两处按 Shredder-FEN 指定车列取车）、B4-05（T09 回归：变例 `tokenIdx:-1` 不再当 ply）、B4-09（`updateNotification` 增查 `areNotificationsEnabled`，API 24+ 守卫）、B4-11（`Engine-Integration.md` readyok 表述勘误）、B4-10（Wiki 派发限定 upload，需手动上传）。
+- 验证（本沙箱）：自检 `repro-b4` 12/12；javac rc=0；wiki-facts OK（`java-lines` 19173→19178）；打包前核：4 个改动文件均在门禁允许集内。
+- 过程中发现并修掉两处自己的疏漏：① B4-04 的「取最外侧车」缺陷在 `executeMove` 与 `buildSAN` **两处**都存在（评审只指出第一处）；② 改 `EngineService.java` 使 `java-lines` 事实变化，未同步 wiki 标记（打包前核已补上）。

@@ -27,7 +27,7 @@
 | 一 | SF-Exec（`_engineExecutor` 单线程执行器） | 在队列里执行的 **go 型命令**（`go` / `go ponder`） | 同一时刻只有一个任务在跑，go 型命令之间不会交叉 |
 | 二 | `sendUciCommand`（`private synchronized`） | **单条**命令的管道写入 | 两次写入不会互相撕裂；**不保证**多条命令作为一个整体相邻出现 |
 | 三·读+发 | `_engineOptionSendLock`（`EngineConfigHelper`） | Threads / Hash 等选项的「读 + 发」 | 持久化在锁外、读与发在锁内，选项发送串行化 |
-| 三·latch | `_readyOkLock`（`StockfishNative`） | readyok **latch** | 同时至多一个线程等待 `readyok`；它**不**保证命令在线上的顺序 |
+| 三·latch | `_readyOkLock`（`StockfishNative`） | readyok **请求队列与发送阶段** | 等待发生在**锁外**（多个线程可同时等待各自的 `readyok`），响应由 `onEngineReadyOk()` 按 **FIFO** 取出；它**不**保证命令在线上的顺序 |
 
 ⚠️ **不是所有命令都过 SF-Exec**：`engineStop()` / `ponderHit()` / `stopPonder()` 明确**绕过** `_engineExecutor`，在**调用线程**里直接向管道写 `stop` / `ponderhit`（低延迟优先；`stopPonder()` 同样是在调用线程发 stop）。因此「SF-Exec 保证 UCI 命令不交叉」这句话**不覆盖**这三类命令。
 

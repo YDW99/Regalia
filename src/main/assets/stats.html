@@ -1533,7 +1533,14 @@ function executeMove(state,move,notation){
         _kingside=move.to.col===6;
         _rookTo=_kingside?5:3;
         // Find the participating rook on the ORIGINAL board (state, not newState).
-        if(_kingside){
+        // v1.2.4 round-124 (B4-04): a Shredder-FEN designates WHICH rook castles.
+        //   Verify and take that rook first — the inward scans below pick the
+        //   outermost rook, which is the WRONG one when two rooks share the side
+        //   (4KR1R w F + 1. O-O lost a white rook from the stats board).
+        const _desig=(_cr&&typeof _cr[_rightKey+'RookFile']==='number')?_cr[_rightKey+'RookFile']:null;
+        const _desigRook=(_desig!==null&&state.board[move.from.row]&&state.board[move.from.row][_desig]&&state.board[move.from.row][_desig].type==='rook'&&state.board[move.from.row][_desig].color===piece.color)?state.board[move.from.row][_desig]:null;
+        if(_desigRook){_rookFrom=_desig;}
+        else if(_kingside){
           for(let c=7;c>move.from.col;c--){if(state.board[move.from.row][c]&&state.board[move.from.row][c].type==='rook'&&state.board[move.from.row][c].color===piece.color){_rookFrom=c;break;}}
         }else{
           for(let c=0;c<move.from.col;c++){if(state.board[move.from.row][c]&&state.board[move.from.row][c].type==='rook'&&state.board[move.from.row][c].color===piece.color){_rookFrom=c;break;}}
@@ -1704,7 +1711,14 @@ function buildSAN(state,move,newState,captured){
         // Find the participating rook to validate destination
         const _kingside=move.to.col===6;
         let _rookFrom=-1;
-        if(_kingside){
+        // v1.2.4 round-124 (B4-04): a Shredder-FEN designates WHICH rook castles.
+        //   Verify and take that rook first — the inward scans below pick the
+        //   outermost rook, which is the WRONG one when two rooks share the side
+        //   (4KR1R w F + 1. O-O lost a white rook from the stats board).
+        const _desig=(_cr&&typeof _cr[_rightKey+'RookFile']==='number')?_cr[_rightKey+'RookFile']:null;
+        const _desigRook=(_desig!==null&&state.board[move.from.row]&&state.board[move.from.row][_desig]&&state.board[move.from.row][_desig].type==='rook'&&state.board[move.from.row][_desig].color===piece.color)?state.board[move.from.row][_desig]:null;
+        if(_desigRook){_rookFrom=_desig;}
+        else if(_kingside){
           for(let c=7;c>move.from.col;c--){if(state.board[move.from.row][c]&&state.board[move.from.row][c].type==='rook'&&state.board[move.from.row][c].color===piece.color){_rookFrom=c;break;}}
         }else{
           for(let c=0;c<move.from.col;c++){if(state.board[move.from.row][c]&&state.board[move.from.row][c].type==='rook'&&state.board[move.from.row][c].color===piece.color){_rookFrom=c;break;}}
@@ -2368,11 +2382,14 @@ function moverIsWhite(i,parsed){
 //   at tokenIdx 1, hence the offset.
 function _statsMoveNumber(parsed,i){
   const moves=parsed&&parsed.moves;
-  const mv=moves&&moves[i];
-  const ply=(mv&&typeof mv.tokenIdx==='number')?mv.tokenIdx:i;
-  let off=0;
-  if(parsed&&parsed.isBlackToMoveStart&&moves&&moves[0]&&typeof moves[0].tokenIdx==='number')off=moves[0].tokenIdx;
-  return Math.floor((ply-off)/2)+1;
+  // v1.2.4 round-124 (B4-05): a variation move carries tokenIdx:-1 — never treat
+  //   it as a ply (it produced "第 0 步"). Fall back to the moves[] index, i.e.
+  //   the variation's own display order; mainline eval/time indices are untouched.
+  const _tok=function(m){return (m&&typeof m.tokenIdx==='number'&&m.tokenIdx>=0)?m.tokenIdx:null;};
+  const ply=_tok(moves&&moves[i]);
+  const first=_tok(moves&&moves[0]);
+  const off=(parsed&&parsed.isBlackToMoveStart&&first!==null)?first:0;
+  return Math.floor(((ply===null?i:ply)-off)/2)+1;
 }
 
 // v1.2.4 round-113 (R-06): evalData is indexed by the ORIGINAL moveRecords
@@ -4601,7 +4618,7 @@ function renderPGNText(parsed,evalData,comments){
   const _resTestSticky=/(1-0|0-1|1\/2-1\/2|\*)/y; // v1.2.3 round-49 (F4): dropped the trailing \b — `*` is a non-word char, so at a whitespace/EOS boundary there is no word boundary and a bare `*` (in-progress game) NEVER matched, losing its result-marker highlight. Tokens here are whitespace-delimited, so \b had no protective value; this also re-aligns the test regex with _resCapSticky below (no \b).
   const _resCapSticky=/(1-0|0-1|1\/2-1\/2|\*)/y;
   const _moveNumSticky=/(\d+\.+)/y;
-  const _sanSticky=/([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?=?[QRBN]?|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][1-8](?:=[QRBN])?[+#]?)/y;
+  const _sanSticky=/([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?=?[QRBN]?|O-O(?:-O)?[+#]?|0-0(?:-0)?[+#]?|[a-h]x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][1-8](?:=[QRBN])?[+#]?)/y; // v1.2.4 round-124 (B4-03): the castling branches now keep the +/# suffix the variation branch already kept — otherwise renderSAN() received "O-O" and the # landed outside the clickable move.
   while(i<movetext.length){
     // Comment block {...} — display as-is (原文)
     if(movetext[i]==='{'){

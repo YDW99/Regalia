@@ -676,6 +676,11 @@ public class EngineService extends Service {
             android.app.NotificationManager nm =
                     (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return false;
+            // v1.2.4 round-124 (B4-09): notify() does NOT throw when the user denied
+            //   POST_NOTIFICATIONS — returning true would make the JS side commit
+            //   its dedup cache, so a later grant would never re-publish until the
+            //   status text changes. areNotificationsEnabled() is API 24+.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !nm.areNotificationsEnabled()) return false;
 
             String title = "Regalia";
 
