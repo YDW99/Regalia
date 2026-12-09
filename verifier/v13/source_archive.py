@@ -253,8 +253,12 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   budget per turn, per-dialog export dismissal, comment-only lines never separate
 #   games, pre-check parity with the parser) plus the remaining batch-13/14/15 items.
 #   Rebuilt chess.html.
-#   Current SHA-256 08fb1fb6fe50508bf07b07cdfdb7b5e320ed5f5ee664adf2ba844e6156a0a379 / 1843148 B / 30061 LF.
-BUNDLE_SHA256 = "08fb1fb6fe50508bf07b07cdfdb7b5e320ed5f5ee664adf2ba844e6156a0a379"
+#   Previous round-126 pin 08fb1fb6fe50508bf07b07cdfdb7b5e320ed5f5ee664adf2ba844e6156a0a379 / 1843148 B / 30061 LF retained above as history.
+# v1.2.4 round-127: a manually set Elo is no longer overwritten by the next dispatch —
+#   the page dispatches the EFFECTIVE level (8 for a manual profile) and Java re-asserts
+#   the stored limitStrength/Elo pair for it. Rebuilt chess.html.
+#   Current SHA-256 3ee6ca7facd70fbf5a06b9cbc4e632828d08f603c9149b19c16299e14cd0470f / 1843637 B / 30066 LF.
+BUNDLE_SHA256 = "3ee6ca7facd70fbf5a06b9cbc4e632828d08f603c9149b19c16299e14cd0470f"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
