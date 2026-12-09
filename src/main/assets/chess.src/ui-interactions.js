@@ -182,17 +182,12 @@ if(selectedSquare&&canMove){
   const _selPiece=gameState.board[selectedSquare.row]&&gameState.board[selectedSquare.row][selectedSquare.col];
   if(_selPiece?.type==='king'&&_selPiece.color===playerColor){
     // Check if the clicked square is a castling rook for the selected king.
-    const _cr=_getCastlingRookForClick(selectedSquare,{row:r,col:c});
-    if(_cr){
-      // Trigger the castling move: king goes to col 6 (kingside) or col 2 (queenside).
-      const _kingToCol=_cr.side==='kingside'?6:2;
-      const _kingTo={row:selectedSquare.row,col:_kingToCol};
-      // Verify this is a legal move (defensive — _getCastlingRookForClick
-      // already checked legality, but double-check here).
-      if(legalSet.has(_kingTo.row*8+_kingTo.col)){
-        executeMove(selectedSquare,_kingTo);
-        return;
-      }
+    // v1.2.4 round-124 (N02): the engine already says which legal move this rook
+    //   click means — execute THAT entry, never a UI-computed destination.
+    const _crEntry=_getCastlingRookForClick(selectedSquare,{row:r,col:c});
+    if(_crEntry){
+      executeMove(selectedSquare,{row:selectedSquare.row,col:_crEntry.col},null,_crEntry);
+      return;
     }
   }
 }
@@ -215,7 +210,11 @@ if(selectedSquare&&canMove){
       const pr=mp.color==='white'?0:7;
       if(r===pr){pendingPromotion={from:selectedSquare,to:pos,piece:mp};render();return}
     }
-    executeMove(selectedSquare,pos);
+    // v1.2.4 round-124 (N02): a king can have TWO legal entries for one target
+    //   square (ordinary move + castling destination). Ask, never pick silently.
+    const _cands=(legalMvs||[]).filter(function(m){return m&&m.row===r&&m.col===c;});
+    if(mp?.type==='king'&&_cands.length>1){_askCastleDisambiguation(selectedSquare,pos,_cands);return}
+    executeMove(selectedSquare,pos,null,_cands.length===1?_cands[0]:null);
     return
   }
   // Clicked a non-legal square while a piece is selected.
@@ -257,9 +256,80 @@ selectedSquare=pos;legalMvs=[];legalSet=new Set();HapticManager.fire('BUTTON_PRE
 // renderInternal switched to calling _computeCastlingRookSetForSelection
 // directly). The .side field it returned was never used by any caller.
 /**
- * Given a clicked square, returns the castling side ('kingside'|'queenside')
- * if the clicked square is a castling rook for the selected king. Null otherwise.
+ * Given a clicked square, returns the LEGAL move entry (the engine's own
+ * object, carrying .castle) whose participating rook stands on that square, or
+ * null. v1.2.4 round-124 (N02): the caller executes exactly that entry — the UI
+ * no longer derives a king destination of its own.
  */
+/**
+ * v1.2.4 round-124 (N02): one target square, two legal meanings (an ordinary
+ * king move and the castling destination). The player chooses; when the engine
+ * offers only one meaning the move runs directly.
+ */
+function _askCastleDisambiguation(from,to,cands){
+  const castleEntry=cands.find(function(m){return m&&m.castle;})||null;
+  const plainEntry=cands.find(function(m){return !m||!m.castle;})||null;
+  if(!castleEntry||!plainEntry||typeof _r94ShowDialog!=='function'){
+    executeMove(from,to,null,cands[0]||null);
+    return;
+  }
+  _r94ShowDialog({
+    titleKey:'castle_ambiguity_title',
+    msgKey:'castle_ambiguity_msg',
+    buttons:[
+      {key:'castle_ambiguity_plain',primary:true,action:function(){executeMove(from,to,null,plainEntry);}},
+      {key:'castle_ambiguity_castle',action:function(){executeMove(from,to,null,castleEntry);}}
+    ]
+  });
+}
+
+/**
+ * v1.2.4 round-124 (P14): the setup commit fixed the position; starting a game
+ * needs an EXPLICIT time-control choice. Untimed is the default and the previous
+ * game's dlgTimeControl is never inherited.
+ */
+function _askSetupGameStart(){
+  if(typeof document==='undefined'||!document.body||typeof document.createElement!=='function')return;
+  window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};
+  const ov=document.createElement('div');ov.className='dov app-modal';
+  ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label',T('setup_start_title'));
+  const dlg=document.createElement('div');dlg.className='dlg';dlg.style.maxWidth='380px';
+  const types=[['off','time_control_off'],['sudden','time_control_sudden'],['fischer','time_control_fischer'],['bronstein','time_control_bronstein'],['usdelay','time_control_usdelay']];
+  let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'+T('setup_start_title')+'</h2>'
+    +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'+T('setup_start_msg')+'</div>'
+    +'<select id="setupStartType" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;margin-bottom:10px" onchange="window._setupStartCfg.type=this.value;_refreshSetupStartFields()">';
+  for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]==='off'?' selected':'')+'>'+T(pair[1])+'</option>';}
+  html+='</select><div id="setupStartFields"></div>'
+    +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-p" style="flex:1 1 100%;justify-content:center;margin-top:4px" onclick="_confirmSetupGameStart()">'+T('setup_start_begin')+'</button></div>';
+  dlg.innerHTML=html;ov.appendChild(dlg);document.body.appendChild(ov);
+  window._setupStartOverlay=ov;
+  _refreshSetupStartFields();
+}
+function _refreshSetupStartFields(){
+  const box=(typeof document!=='undefined')?document.getElementById('setupStartFields'):null;
+  const cfg=window._setupStartCfg;if(!box||!cfg)return;
+  if(cfg.type==='off'){box.innerHTML='';return;}
+  const num=function(label,value,min,max,handler){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="'+handler+'"></div>';};
+  let h=num(T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<1)return;window._setupStartCfg.baseSec=Math.min(600,v)*60;');
+  if(cfg.type==='fischer')h+=num(T('time_control_inc_sec'),cfg.incrementSec,0,60,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0)return;window._setupStartCfg.incrementSec=Math.min(60,v);');
+  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num(T('time_control_delay_sec'),cfg.delaySec,0,60,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0)return;window._setupStartCfg.delaySec=Math.min(60,v);');
+  box.innerHTML=h;
+}
+function _confirmSetupGameStart(){
+  const cfg=window._setupStartCfg;if(!cfg)return;
+  const ov=window._setupStartOverlay;
+  if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
+  window._setupStartOverlay=null;window._setupStartCfg=null;
+  if(typeof setDlgTimeControl==='function')setDlgTimeControl({type:cfg.type,baseSec:cfg.baseSec,incrementSec:cfg.incrementSec,delaySec:cfg.delaySec});
+  if(typeof setSetupStartPending==='function')setSetupStartPending(false);
+  if(typeof initGameClocks==='function')initGameClocks();
+  // The initial undo snapshot was taken before the choice — refresh its clocks.
+  if(Array.isArray(stateHistory)&&stateHistory.length&&typeof _snapshotClocks==='function')stateHistory[0].clocks=_snapshotClocks();
+  render();
+  if(typeof requestEngineEval==='function')requestEngineEval();
+  if(!gameOver&&gameState.currentTurn!==playerColor&&typeof doAIMove==='function'){doAIMove();}
+}
+
 function _getCastlingRookForClick(kingPos,clickedPos){
   if(!kingPos||!clickedPos||!gameState||!gameState.board)return null;
   try{
@@ -278,7 +348,7 @@ function _getCastlingRookForClick(kingPos,clickedPos){
         rookCol=m.castle==='kingside'?7:0;
       }
       if(rookCol>=0&&clickedPos.row===kingPos.row&&clickedPos.col===rookCol){
-        return {side:m.castle};
+        return m;
       }
     }
   }
@@ -286,7 +356,7 @@ function _getCastlingRookForClick(kingPos,clickedPos){
   }catch(e){return null;}
 }
 
-function executeMove(from,to,promotion){
+function executeMove(from,to,promotion,interp){
 try{
 // Terminal state is the FIRST gate at the single move funnel. A late engine
 // bestmove must not create a promotion overlay (or touch ponder state) after
@@ -378,8 +448,17 @@ if(piece.color!==gameState.currentTurn){
 }
 const _vLegal=legalMoves(gameState,{row:from.row,col:from.col});
 let _vHit=null;
+// v1.2.4 round-124 (N02): an explicit interpretation (the engine entry the UI
+//   chose) must be honoured exactly — a square that is BOTH an ordinary king
+//   move and the castling destination has two entries and the first match is
+//   not a valid answer for the other meaning.
+const _hasInterp=!!interp;
+const _wantCastle=interp?(interp.castle||null):null;
 for(const _vlm of _vLegal){
-  if(_vlm.row===to.row&&_vlm.col===to.col&&(_vlm.promotion||null)===(promotion||null)){_vHit=_vlm;break;}
+  if(_vlm.row!==to.row||_vlm.col!==to.col)continue;
+  if((_vlm.promotion||null)!==(promotion||null))continue;
+  if(_hasInterp&&(_vlm.castle||null)!==_wantCastle)continue;
+  _vHit=_vlm;break;
 }
 if(!_vHit){
   console.warn('[executeMove] rejected: move not in the legal move list for the current position');
@@ -414,6 +493,11 @@ if(piece.type==='king'){
   // `to` is a plain {row,col} object without the castle flag.
   if(to?.castle){
     mv.castle=to.castle;
+  }else if(_hasInterp){
+    // v1.2.4 round-124 (N02): the chosen interpretation is authoritative — null
+    //   means "ordinary king move"; the stale-legalMvs fallback below would
+    //   otherwise re-attach the castling flag for the same square.
+    mv.castle=_vHit.castle||null;
   }else if(_vHit?.castle){
     // v1.2.4 round-84 (BUG-02 companion): the fresh legal hit carries the
     //   authoritative castle flag for Chess960 — checked BEFORE the stale
@@ -523,7 +607,7 @@ try{
 if(gameState.hash!==_hashAtSched)return; // stale — abort
 const gsr=!setupMode&&gameStatus(gameState);
 // v1.2.4 round-87 (T-05): include the move counters — see ui.js.
-const _gsKey=gameState.hash+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.hash)||0):0);_cachedStatus=gsr;_cachedStatusKey=_gsKey;
+const _gsKey=(gameState.posKey||gameState.hash)+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.posKey)||0):0);_cachedStatus=gsr;_cachedStatusKey=_gsKey;
 if(gsr&&!gameOver){
 gameOverSoundPlayed=false;_applyGameOver(gsr);
 requestAnimationFrame(()=>{updateAfterMove();});
@@ -1445,7 +1529,11 @@ setSfEvalReady(false);
 //   (ui.js) blinded the restart watchdog for the rest of the session.
 //   When the engine is not ready the flag stays false and the eventual
 //   onEngineReady -> requestEngineEval() re-arms it.
-setEvalLoading(!!_engineReady);requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
+setEvalLoading(!!_engineReady);
+// v1.2.4 round-124 (P14): a pending setup start must not dispatch an engine or
+//   AI move — the game begins only after the explicit time-control choice.
+if(typeof isSetupStartPending==='function'&&isSetupStartPending()){render();return;}
+requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
 
 // v1.2.3 round-49 (BUG-13): bilingual strings for the setup-modified confirm
 //   dialog. The canonical _i18n T-table lives in game-logic.js, which is OUT
@@ -1764,10 +1852,10 @@ if(gameState.enPassantTarget){
 }
 // Setup commit starts a NEW repetition history: no count from the previous
 // game may survive, and the committed position itself is the first occurrence.
-gameState.posCount=new Map([[gameState.hash,1]]);
-// _resetGameUIState stopped and nulled the old clocks. Rebuild them from the
-// user's selected time control instead of silently turning a timed game off.
-initGameClocks();
+gameState.posCount=new Map([[gameState.posKey,1]]);
+// v1.2.4 round-124 (P14): _resetGameUIState() already nulled the old clocks.
+//   NONE are rebuilt here — the previous game's dlgTimeControl must never leak
+//   into a game the user has not started yet. _askSetupGameStart() asks.
 moveRecords=[];
 stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:_snapshotClocks()}];
 lastMove=null;
@@ -1822,7 +1910,11 @@ if(typeof setChess960Mode==='function'&&typeof isChess960Mode==='function'&&type
 // If the setup position has black to move, prepend null placeholder so the first
 // real move (black's) lands in the black slot, not the white slot.
 _prependBlackToMovePlaceholder();
-toggleSetup()}
+// v1.2.4 round-124 (P14): leave setup, then ask for the explicit start choice.
+if(typeof setSetupStartPending==='function')setSetupStartPending(true);
+toggleSetup();
+if(typeof _askSetupGameStart==='function')_askSetupGameStart();
+}
 
 function setupClick(r,c){
 if(!setupMode||isAIThinking)return;

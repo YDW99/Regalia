@@ -260,13 +260,48 @@ function _recoveryDecodeState(raw){
       if((typeof key==='string'||typeof key==='number')&&Number.isFinite(count)&&count>0)counts.set(key,count);
     }
   }
-  if(counts.size===0&&restored.hash!=null)counts.set(restored.hash,1);
+  // v1.2.4 round-124 (B7/N03): an absent repetition map must NOT become a
+  //   fabricated count of one — that silently turned an unverifiable history
+  //   into a "complete game". The caller rebuilds the counts by replaying;
+  //   when it cannot, the state is marked and every repetition claim off.
+  if(counts.size===0)restored.repetitionUnknown=true;
   restored.posCount=counts;
   if(Array.isArray(raw.setupCastleMarks))restored.setupCastleMarks=new Set(raw.setupCastleMarks.map(String));
   else if(raw.setupCastleMarks&&typeof raw.setupCastleMarks==='object')restored.setupCastleMarks=new Set();
   return restored;
 }
 function _recoveryJsonClone(value){return value==null?value:JSON.parse(JSON.stringify(value));}
+/**
+ * v1.2.4 round-124 (B7/N03): rebuild the repetition counts by replaying the
+ * recorded moves from the initial position. byPly[k]/keys[k] describe the
+ * position after k records. A skipped token (null record) advances the side
+ * to move exactly as the import replay does and adds no position. Returns
+ * null when the history cannot be replayed — the caller must then mark the
+ * state instead of inventing a count.
+ */
+function _recoveryReplayCounts(initState,records){
+  if(!initState||!Array.isArray(initState.board))return null;
+  const work=cloneS(initState);
+  work.posCount=new Map();
+  work.posKey=_positionKey(work);
+  work.posCount.set(work.posKey,1);
+  const byPly=[new Map(work.posCount)],keys=[work.posKey];
+  for(const rec of (Array.isArray(records)?records:[])){
+    if(rec===null||rec===undefined){
+      work.currentTurn=OPP_COLOR[work.currentTurn];
+      work.posKey=_positionKey(work);
+      byPly.push(new Map(work.posCount));keys.push(work.posKey);
+      continue;
+    }
+    const from=typeof rec.from==='string'?algPos(rec.from):rec.from;
+    const to=typeof rec.to==='string'?algPos(rec.to):rec.to;
+    if(!from||!to||!rec.piece)return null;
+    const undo=makeMvInPlace(work,{from:from,to:to,piece:rec.piece,promotion:rec.promotion||null});
+    if(!undo)return null;
+    byPly.push(new Map(work.posCount));keys.push(work.posKey);
+  }
+  return {byPly:byPly,keys:keys};
+}
 /**
  * v1.2.4 round-120 (R120-06): count the kings actually standing on a board.
  *
@@ -551,6 +586,35 @@ function _recoveryApplySnapshot(snap){
       //   prefix. recoveryBase marks the entry so undoMove() refuses to pop it
       //   (nothing to undo) while review still gets a valid stateHistory[0].
       stateHistory=history.length?history:[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:gameOver,clocks:_recoveryJsonClone(snap.gameClocks)||null,recoveryBase:true}];
+      // v1.2.4 round-124 (B7/N03): the snapshot's own repetition maps may carry
+      //   keys written by an older scheme or by a different position, so they are
+      //   never trusted. Replay from the initial position (the first history
+      //   entry that precedes every record) and rebuild every prefix.
+      const _initEntry=(stateHistory.length&&stateHistory[0]&&stateHistory[0].state&&Array.isArray(stateHistory[0].state.board)
+        &&Array.isArray(stateHistory[0].moveRecords)&&stateHistory[0].moveRecords.length===0)?stateHistory[0]:null;
+      const _replay=_initEntry?_recoveryReplayCounts(_initEntry.state,moveRecords):null;
+      const _replayApply=function(entry){
+        if(!entry||!entry.state||!Array.isArray(entry.state.board))return;
+        const k=Array.isArray(entry.moveRecords)?entry.moveRecords.length:0;
+        let r=null;
+        if(_replay&&k<_replay.byPly.length)r={counts:_replay.byPly[k],key:_replay.keys[k]};
+        else if(_initEntry){const own=_recoveryReplayCounts(_initEntry.state,entry.moveRecords);if(own&&k<own.byPly.length)r={counts:own.byPly[k],key:own.keys[k]};}
+        if(r&&r.key===_positionKey(entry.state)){entry.state.posCount=new Map(r.counts);entry.state.repetitionUnknown=false;}
+        else{entry.state.posCount=new Map();entry.state.repetitionUnknown=true;}
+        entry.state.posKey=_positionKey(entry.state);
+      };
+      for(const _e of stateHistory)_replayApply(_e);
+      if(_replay&&_replay.keys[_replay.keys.length-1]===_positionKey(gameState)){
+        gameState.posCount=new Map(_replay.byPly[_replay.byPly.length-1]);
+        gameState.repetitionUnknown=false;
+      }else{
+        gameState.posCount=new Map();
+        gameState.repetitionUnknown=true;
+      }
+      gameState.posKey=_positionKey(gameState);
+      if(gameState.repetitionUnknown&&typeof showToast==='function'){
+        try{showToast(T('recovery_repetition_unknown'));}catch(e){console.warn('[Recovery]',e&&e.message?e.message:e);}
+      }
       const redo=[];
       if(Array.isArray(snap.redoStack)){
         for(const rawEntry of snap.redoStack){
@@ -561,6 +625,9 @@ function _recoveryApplySnapshot(snap){
         }
       }
       _redoStack=redo;
+      // v1.2.4 round-124 (B7/N03): redo entries are prefixes too — rebuild them
+      //   the same way (the block above runs before _redoStack is assigned).
+      for(const _e of _redoStack)_replayApply(_e);
 
       if(snap.timeControl&&typeof snap.timeControl==='object')dlgTimeControl=_recoveryJsonClone(snap.timeControl);
       const savedClocks=snap.gameClocks;
@@ -2318,7 +2385,7 @@ let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume i
 let _drawClaimPreMove=false;
 // v1.2.4 round-122 (R122-10): 走棋前三次重复申领的「拟走着法之后」局面哈希。拒绝记录
 //   与再次弹出判断都用它：同一走棋前局面可能走出不同的结果局面，不能一并拒绝。
-let _drawClaimPreMoveHash=null;
+let _drawClaimPreMoveKey=null;
 
 // v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
 //   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
@@ -2485,6 +2552,13 @@ function setGameVariant(v){gameVariant=v;}
 //   gameClockTimerId    — interval ID for the per-second clock display refresh
 //   gameClockExpired    — 'white' | 'black' | null  (which side flagged out)
 let dlgTimeControl={type:'off',baseSec:300,incrementSec:3,delaySec:3};
+// v1.2.4 round-124 (P14): a setup commit only fixes the position. While this
+//   flag is set no clock may be created and no engine/AI move dispatched — the
+//   game starts only after the explicit choice in _askSetupGameStart().
+let _setupStartPending=false;
+function setSetupStartPending(v){_setupStartPending=!!v;}
+function isSetupStartPending(){return _setupStartPending;}
+function setDlgTimeControl(v){dlgTimeControl=v;}
 let gameClocks=null;
 
 // v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
@@ -3096,8 +3170,10 @@ function _preClaimRepetitionCount(from,to,piece,promotion){
     const ns=makeMv(gameState,{from:from,to:to,piece:piece,promotion:promotion||null});
     if(!ns)return 0;
     if(typeof syncHash==='function')syncHash(ns);
-    _drawClaimPreMoveHash=ns.hash; // v1.2.4 round-122 (R122-10): 供拒绝记录使用
-    const base=(gameState.posCount instanceof Map&&gameState.posCount.get(ns.hash))||0;
+    _drawClaimPreMoveKey=ns.posKey; // v1.2.4 round-122 (R122-10): 供拒绝记录使用
+    // v1.2.4 round-124 (B7/N03): an unreplayable history offers no repetition claim.
+    if(gameState.repetitionUnknown)return 0;
+    const base=(gameState.posCount instanceof Map&&gameState.posCount.get(ns.posKey))||0;
     return base+1;
   }catch(e){console.warn('[UI]',e?.message?e.message:e);return 0;}
 }
@@ -3156,12 +3232,12 @@ function _offerPreMoveDrawClaim(from,to,promotion){
     &&!_isDrawClaimDeclined(gameState.hash,'claim_50move_premove');
   // FIDE 9.2.2 — THIS move must create the third occurrence of a position.
   // v1.2.4 round-122 (R122-10): 拒绝记录与再次弹出判断都按「拟走着法的结果局面」走
-  //   （_preClaimRepetitionCount 顺带写入 _drawClaimPreMoveHash），否则同一走棋前局面下
+  //   （_preClaimRepetitionCount 顺带写入 _drawClaimPreMoveKey），否则同一走棋前局面下
   //   另一个结果局面的合法申领会被一并吞掉。
-  _drawClaimPreMoveHash=null;
+  _drawClaimPreMoveKey=null;
   const _repCount=_preClaimRepetitionCount(from,to,piece,promotion);
-  const _reachesThreefold=_repCount>=3&&_drawClaimPreMoveHash!=null
-    &&!_isDrawClaimDeclined(_drawClaimPreMoveHash,'claim_repetition_premove');
+  const _reachesThreefold=_repCount>=3&&_drawClaimPreMoveKey!=null
+    &&!_isDrawClaimDeclined(_drawClaimPreMoveKey,'claim_repetition_premove');
   if(!_reachesFifty&&!_reachesThreefold)return false;
   // v1.2.4 round-122 (R122-06): 先结实行棋方棋钟；已归零就走正常超时路径，不显示申领
   if(_settleClockBeforeClaimPrompt())return true;
@@ -3185,10 +3261,10 @@ function _declineDrawClaim(){
   //   reason, so BOTH pre-move claims (fifty-move / threefold) are remembered
   //   under their own reason without suppressing a post-move claim.
   // v1.2.4 round-122 (R122-10): 走棋前的三次重复按结果局面记录，其余情况仍按当前局面
-  const _declinedHash=(_drawClaimPreMove&&_drawClaimStatusKey==='claim_repetition'&&_drawClaimPreMoveHash!=null)
-    ?_drawClaimPreMoveHash:gameState.hash;
-  _setDrawClaimDeclinedHash(_declinedHash+'|'+(_drawClaimPreMove?(_drawClaimStatusKey+'_premove'):_drawClaimStatusKey));
-  _drawClaimPreMoveHash=null;
+  const _declinedHash=(_drawClaimPreMove&&_drawClaimStatusKey==='claim_repetition'&&_drawClaimPreMoveKey!=null)
+    ?_drawClaimPreMoveKey:gameState.hash;
+  _setDrawClaimDeclinedKey(_declinedHash+'|'+(_drawClaimPreMove?(_drawClaimStatusKey+'_premove'):_drawClaimStatusKey));
+  _drawClaimPreMoveKey=null;
   _drawClaimPreMove=false;
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
@@ -4108,7 +4184,7 @@ if(isLegal&&p&&!isCastlingRook)h+=`<div class="ring"></div>`;
 // v1.0.6: Castling rook marker — a golden dashed ring (distinct from the
 // solid green capture ring) that signals "click me to castle". Style
 // matches the existing ring/dot design language (CSS in index.html.tpl).
-if(isCastlingRook)h+=`<div class="castle-ring"></div>`;
+if(isCastlingRook)h+=`<div class="castle-ring" role="img" aria-label="${T('castle_rook_hint')}"></div>`;
 // v1.0.8 PHASE 3: 🔁 castle-rights marker and ⚡ en-passant marker.
 // Both render as a small badge anchored to the bottom-right corner of the
 // square, so they don't obstruct the piece glyph (centered) or the legal-
@@ -4299,7 +4375,7 @@ if(!gameOver&&!setupMode&&!isAIThinking&&!reviewMode){// v1.2.4 round-87 (T-05):
 //   repetition count — so the cached status survived a 50-move or
 //   threefold-repetition transition and the draw-claim prompt was
 //   never raised (or was raised one move late).
-const _gsKey=gameState.hash+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.hash)||0):0);if(_cachedStatusKey!==_gsKey){_cachedStatus=gameStatus(gameState);_cachedStatusKey=_gsKey;}_applyGameOver(_cachedStatus);}
+const _gsKey=(gameState.posKey||gameState.hash)+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.posKey)||0):0);if(_cachedStatusKey!==_gsKey){_cachedStatus=gameStatus(gameState);_cachedStatusKey=_gsKey;}_applyGameOver(_cachedStatus);}
 // v1.2.3 round-18 (perf): skip the main-board control map entirely in review
 //   mode — the main board isn't rendered then, and the review board maintains
 //   its own cache key below. Previously both paths shared cachedCtrlKey/
@@ -5071,7 +5147,7 @@ function _updateSingleSq(el,p,rr,cc,cm,isL,lastMove,_checkKingPos){
   if(isLegal&&!p&&!isCastlingRook)inner+=`<div class="dot"></div>`;
   if(isLegal&&p&&!isCastlingRook)inner+=`<div class="ring"></div>`;
   // v1.0.8: castle-ring marker, identical to renderInternal / _updateChangedSquares.
-  if(isCastlingRook)inner+=`<div class="castle-ring"></div>`;
+  if(isCastlingRook)inner+=`<div class="castle-ring" role="img" aria-label="${T('castle_rook_hint')}"></div>`;
   // v1.0.8 PHASE 3: visible 🔁/⚡ markers (all modes)
   if(hasCM)inner+=`<span class="setup-castle-mark" aria-hidden="true">🔁</span>`;
   if(hasEM)inner+=`<span class="setup-ep-mark" aria-hidden="true">⚡</span>`;
@@ -5141,7 +5217,7 @@ function updateAfterMove(){requestEngineEval();
       //   a castling rook square must not also get the plain legal-move marker.
       if(isLegal&&!p&&!isCastlingRook)bh+=`<div class="dot"></div>`;
       if(isLegal&&p&&!isCastlingRook)bh+=`<div class="ring"></div>`;
-      if(isCastlingRook)bh+=`<div class="castle-ring"></div>`;
+      if(isCastlingRook)bh+=`<div class="castle-ring" role="img" aria-label="${T('castle_rook_hint')}"></div>`;
       if(_hasCM)bh+=`<span class="setup-castle-mark" aria-hidden="true">🔁</span>`;
       if(_hasEM)bh+=`<span class="setup-ep-mark" aria-hidden="true">⚡</span>`;
       bh+=`</div>`}}
@@ -5421,7 +5497,7 @@ function _updateChangedSquares(oldInfoSq,newInfoSq,oldLegalSet,newLegalSet){
     // v1.0.6 FIX: Add castle-ring marker when this square is a castling rook.
     // This matches renderInternal's logic. The marker is a golden dashed ring
     // that signals "click me to castle".
-    if(isCastlingRook)inner+=`<div class="castle-ring"></div>`;
+    if(isCastlingRook)inner+=`<div class="castle-ring" role="img" aria-label="${T('castle_rook_hint')}"></div>`;
     // v1.0.8 PHASE 3: visible 🔁/⚡ markers (all modes)
     if(_hasCM)inner+=`<span class="setup-castle-mark" aria-hidden="true">🔁</span>`;
     if(_hasEM)inner+=`<span class="setup-ep-mark" aria-hidden="true">⚡</span>`;
@@ -6459,7 +6535,7 @@ function _resetGameUIState(){
   //   rest of the draw-claim state, so a prompt closed by the reset cannot
   //   push the new game's turn start by a stale interval.
   if(typeof window!=='undefined')window._claimPromptOpenedAt=0;
-  if(typeof _setDrawClaimDeclinedHash==='function')_setDrawClaimDeclinedHash('');
+  if(typeof _setDrawClaimDeclinedKey==='function')_setDrawClaimDeclinedKey('');
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too
   if(typeof _timeoutWinnerColor!=='undefined'){_timeoutWinnerColor=null;}

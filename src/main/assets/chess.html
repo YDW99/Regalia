@@ -1371,7 +1371,7 @@ function _isDrawClaimDeclined(hash,reason){
 //   New Code Reliability Rating down to C (Quality Gate failed). Route ALL
 //   writes through this setter -- the single lexical binding is unchanged,
 //   and per-file analysis now sees only a function call.
-function _setDrawClaimDeclinedHash(v){
+function _setDrawClaimDeclinedKey(v){
   const key=String(v);
   if(!key){_drawClaimDeclinedHash='';return;}
   if(!_isDrawClaimDeclined(key.split('|')[0],key.split('|').slice(1).join('|'))){
@@ -1562,6 +1562,21 @@ const _i18n={
 'pgn_import_picker_busy':{zh:'已有文件选择器未完成，请先完成当前选择',en:'A file picker is already open; finish the current selection first'},
 'pgn_read_failed':{zh:'PGN 文件读取失败',en:'Failed to read PGN file'},
 'recovery_restored_setup':{zh:'已恢复未完成的摆棋局面，请检查后点「完成」',en:'Restored an unfinished setup position — review it, then tap Done.'},
+// v1.2.4 round-124 (B7/N03): explicit marker when the repetition history of a
+//   restored game could not be rebuilt — claims are disabled, never invented.
+'recovery_repetition_unknown':{zh:'无法重建重复局面历史：本次恢复的对局已禁用三次重复申领与五次重复自动判和。',en:'Repetition history could not be rebuilt: threefold claims and the automatic fivefold draw are disabled for this restored game.'},
+// v1.2.4 round-124 (N02): one target square can mean an ordinary king move
+//   AND the castling destination — the player chooses, nothing is picked silently.
+'castle_ambiguity_title':{zh:'这一步有两种走法',en:'This move has two meanings'},
+'castle_ambiguity_msg':{zh:'目标格既是合法的普通王步，也是易位的落点。请选择要走哪一种。',en:'The target square is both a legal ordinary king move and the castling destination. Choose which one to play.'},
+'castle_ambiguity_plain':{zh:'普通王步',en:'Ordinary king move'},
+'castle_ambiguity_castle':{zh:'易位',en:'Castle'},
+'castle_rook_hint':{zh:'可点击这辆车进行易位',en:'Tap this rook to castle'},
+// v1.2.4 round-124 (P14): a setup commit fixes the position only — the game
+//   starts after an explicit time-control choice (untimed by default).
+'setup_start_title':{zh:'开始对局',en:'Start the game'},
+'setup_start_msg':{zh:'摆棋已完成。请确认这一局的计时方式：默认不限时，不会沿用上一局的设置。',en:'The position is set. Choose this game time control: untimed by default — the previous setting is never inherited.'},
+'setup_start_begin':{zh:'开始对局',en:'Start'},
 // v1.2.4 round-87 (T-11): SafPickerHelper.java asks for this key, but it was
 //   in NO i18n table -- the toast fell back to a raw English literal even in
 //   the Chinese UI.
@@ -3054,7 +3069,7 @@ function initBoard(){const b=Array.from({length:8},()=>Array(8).fill(null));cons
 function attacked(board,pos){const b=board,p=b[pos.row][pos.col];if(!p){return[];}const r=pos.row,c=pos.col,co=p.color,mv=[];if(p.type==='pawn'){const d=co==='white'?-1:1;for(const dc of[-1,1])if(inB(r+d,c+dc))mv.push({row:r+d,col:c+dc})}else {if(p.type==='knight'){for(const[dr,dc]of KNIGHT_OFFSETS)if(inB(r+dr,c+dc))mv.push({row:r+dr,col:c+dc})}else if(p.type==='king'){for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++)if((dr||dc)&&inB(r+dr,c+dc))mv.push({row:r+dr,col:c+dc})}else{const dirs=p.type==='rook'?DIR_ROOK:p.type==='bishop'?DIR_BISHOP:DIR_QUEEN;for(const[dr,dc]of dirs){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){mv.push({row:nr,col:nc});if(b[nr][nc]){break;}nr+=dr;nc+=dc}}}}return mv}
 function initState(){const s={board:initBoard(),currentTurn:'white',castlingRights:{whiteKingside:true,whiteQueenside:true,blackKingside:true,blackQueenside:true,
 // v1.2.3 round-20 (A-1): standard chess designates the corner rooks (h/a files)
-whiteKingsideRookFile:7,whiteQueensideRookFile:0,blackKingsideRookFile:7,blackQueensideRookFile:0},enPassantTarget:null,halfMoveClock:0,fullMoveNumber:1,moveHistory:[],posCount:new Map(),wk:{row:7,col:4},bk:{row:0,col:4},hash:0};syncHash(s);s.posCount.set(s.hash,1);return s}
+whiteKingsideRookFile:7,whiteQueensideRookFile:0,blackKingsideRookFile:7,blackQueensideRookFile:0},enPassantTarget:null,halfMoveClock:0,fullMoveNumber:1,moveHistory:[],posCount:new Map(),wk:{row:7,col:4},bk:{row:0,col:4},hash:0};syncHash(s);s.posCount.set(s.posKey,1);return s}
 // v1.0.7: validateSetupPosition now also validates the manual 🔁 castle markers
 // and the ⚡ en-passant marker carried on s.setupCastleMarks (a Set of "r*8+c"
 // keys) and s.setupEpMark ({row,col}|null). Both validations follow the
@@ -3360,7 +3375,7 @@ function cloneB(b){return b.map(r=>r.slice())}
 //   round-trip verification all silently degraded after the first move.
 function cloneS(s){return{board:cloneB(s.board),currentTurn:s.currentTurn,castlingRights:{...s.castlingRights},enPassantTarget:s.enPassantTarget?{...s.enPassantTarget}:null,halfMoveClock:s.halfMoveClock,fullMoveNumber:s.fullMoveNumber,// moveHistory: array shallow-copied (move objects are never mutated in place,
 // only pushed/popped), so sharing by reference would corrupt the parent's array
-moveHistory:s.moveHistory?s.moveHistory.slice():[],posCount:new Map(s.posCount),wk:s.wk?{...s.wk}:null,bk:s.bk?{...s.bk}:null,hash:s.hash||0,
+moveHistory:s.moveHistory?s.moveHistory.slice():[],posCount:new Map(s.posCount),posKey:s.posKey,wk:s.wk?{...s.wk}:null,bk:s.bk?{...s.bk}:null,hash:s.hash||0,
 // Chess960 identity fields — only present on Chess960 states (chess960.js).
 // Using conditional spread avoids adding undefined keys to standard-chess states.
 ...(s.chess960?{chess960:true}:{}),
@@ -3501,6 +3516,10 @@ function _castleSide(mv,s){
   //   were silently dropped from the move list. Fix: check both mv.castle
   //   (top-level, set by executeMove) and mv.to.castle (set by pseudoMoves).
   if(mv.castle)return mv.castle;
+  // v1.2.4 round-124 (N02): an EXPLICIT null means "the player chose the ordinary
+  //   king move" — the geometric fallback below must never turn it back into
+  //   castling (Chess960: f1→g1 is both a king move and the castling target).
+  if(mv.castle===null||(mv.to&&mv.to.castle===null))return null;
   if(mv.to&&mv.to.castle)return mv.to.castle;
   // Fallback: detect by piece type + destination column.
   // In BOTH standard chess and Chess960, the king always ends on col 6
@@ -4004,7 +4023,8 @@ if(s.castlingRights.whiteQueenside&&!ns.castlingRights.whiteQueenside)h^=zobrist
 if(s.castlingRights.blackKingside&&!ns.castlingRights.blackKingside)h^=zobrist.castling[2];
 if(s.castlingRights.blackQueenside&&!ns.castlingRights.blackQueenside)h^=zobrist.castling[3];
 ns.hash=(h>>>0);
-ns.posCount.set(ns.hash,(ns.posCount.get(ns.hash)||0)+1);
+ns.posKey=_positionKey(ns);
+ns.posCount.set(ns.posKey,(ns.posCount.get(ns.posKey)||0)+1);
 return ns}
 // ===================== MAKE/UNMAKE (INCREMENTAL) =====================
 // Make/Unmake replaces cloneS for search nodes (eliminates posCount Map clone)
@@ -4244,15 +4264,17 @@ if(undo.oldCastling.blackKingside&&!s.castlingRights.blackKingside)h^=zobrist.ca
 if(undo.oldCastling.blackQueenside&&!s.castlingRights.blackQueenside)h^=zobrist.castling[3];
 s.hash=(h>>>0);
 // 12. Incremental posCount
-s.posCount.set(s.hash,(s.posCount.get(s.hash)||0)+1);
+s.posKey=_positionKey(s);
+s.posCount.set(s.posKey,(s.posCount.get(s.posKey)||0)+1);
 return undo;
 }
 
 function unmakeMv(s,undo){
 if(!undo)return;
 // 1. Decrement posCount for current hash
-const curCount=s.posCount.get(s.hash)||1;
-if(curCount<=1)s.posCount.delete(s.hash);else s.posCount.set(s.hash,curCount-1);
+const _curKey=s.posKey||_positionKey(s);
+const curCount=s.posCount.get(_curKey)||1;
+if(curCount<=1)s.posCount.delete(_curKey);else s.posCount.set(_curKey,curCount-1);
 // 2. Restore board
 const f=undo.from,t=undo.to;
 // v1.0.7 PHASE 17 FIX: Detect the "king already on target" castling case
@@ -4311,6 +4333,10 @@ s.fullMoveNumber=undo.oldFullMove;
 s.hash=undo.oldHash;
 if(s.moveHistory&&undo.oldMoveHistoryLength!==undefined)s.moveHistory.length=undo.oldMoveHistoryLength;
 s.currentTurn=undo.isBlackMove?'black':'white';
+// v1.2.4 round-124 (B7/N03): recompute LAST — every restored field (turn above
+//   all) must be back before the position identity is derived, otherwise a
+//   state that just went through a make/unmake pair keeps a stale key.
+s.posKey=_positionKey(s);
 }
 
 // gameStatus: checks all game-ending conditions per FIDE Laws of Chess (2023)
@@ -4337,7 +4363,11 @@ if(isDeadPosition(s))return'draw_insufficient';
 // FIDE 9.6.2: 75-move rule — mandatory auto-draw
 if(s.halfMoveClock>=150)return'draw_75move';
 // FIDE 9.6.1: Fivefold repetition — mandatory auto-draw
-const repCount=(s.posCount.get(s.hash)||0);
+// v1.2.4 round-124 (B7/N03): a restored snapshot whose history could not be
+//   replayed carries repetitionUnknown — no repetition claim and no automatic
+//   fivefold draw may be invented from an unverified count.
+const _pk=s.posKey||_positionKey(s);
+const repCount=s.repetitionUnknown?0:(s.posCount.get(_pk)||0);
 if(repCount>=5)return'draw_5fold';
 // v1.2.4 round-86 (P0-39): FIDE 9.2 / 9.3 are CLAIMABLE, not automatic.
 //   The game must not end on its own; the player is asked and may accept the
@@ -4345,8 +4375,8 @@ if(repCount>=5)return'draw_5fold';
 //   raises the claim prompt instead of terminating the game.
 //   _drawClaimDeclinedHash records the position the player already declined, so
 //   the prompt is not raised again for the same position.
-if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(s.hash,'claim_50move'))return'claim_50move';
-if(repCount>=3&&!_isDrawClaimDeclined(s.hash,'claim_repetition'))return'claim_repetition';
+if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(_pk,'claim_50move'))return'claim_50move';
+if(repCount>=3&&!_isDrawClaimDeclined(_pk,'claim_repetition'))return'claim_repetition';
 // Position has legal moves and no draw condition: check or ongoing
 const k=s.currentTurn==='white'?s.wk:s.bk;return inCheck(s.board,s.currentTurn,k)?'check':'ongoing'}
 
@@ -4747,6 +4777,33 @@ function pieceZobristIdx(p){
   if(typeIdx===undefined) return 0;
   return typeIdx*2+(p.color==='white'?0:1);
 }
+// v1.2.4 round-124 (B7/N03): FIDE 9.2.2 / Appendix C "same position" identity.
+//   The 32-bit Zobrist hash stays for incremental updates and UI caches, but the
+//   repetition counter must not rest on an unchecked hash: a collision would
+//   merge two different positions and invent a draw. This key is the canonical
+//   position — pieces, side to move, castling rights BOUND TO THE SPECIFIC ROOK
+//   (Chess960) and the en-passant square ONLY when the capture is legal
+//   (_repetitionEpKey stays the single source of truth). Fixed width and no
+//   separator: the declined-claim memory splits its records on '|'.
+const _KEY_PIECE={pawn:'p',knight:'n',bishop:'b',rook:'r',queen:'q',king:'k'};
+function _positionKey(s){
+  let k=s.currentTurn==='black'?'b':'w';
+  for(let r=0;r<8;r++){
+    const row=(s.board&&s.board[r])||null;
+    for(let c=0;c<8;c++){
+      const p=row&&row[c];
+      k+=p?((_KEY_PIECE[p.type]||'?')+(p.color==='white'?'W':'B')):'..';
+    }
+  }
+  const cr=s.castlingRights||{};
+  const slot=function(on,letter,file){return on?letter+(typeof file==='number'?String(file):'-'):'--';};
+  k+=slot(cr.whiteKingside,'K',cr.whiteKingsideRookFile);
+  k+=slot(cr.whiteQueenside,'Q',cr.whiteQueensideRookFile);
+  k+=slot(cr.blackKingside,'k',cr.blackKingsideRookFile);
+  k+=slot(cr.blackQueenside,'q',cr.blackQueensideRookFile);
+  k+=_repetitionEpKey(s)===null?'--':(String(s.enPassantTarget.row)+String(s.enPassantTarget.col));
+  return k;
+}
 function computeHash(s){
   let h=0;
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){const p=s.board[r][c];if(p)h^=zobrist.pieceTable[r*8+c][pieceZobristIdx(p)];}
@@ -4763,7 +4820,7 @@ function computeHash(s){
 }
 // Hash synchronization: recomputes Zobrist hash from scratch
 // Used as fallback when incremental updates may be unreliable
-function syncHash(s){s.hash=computeHash(s)}
+function syncHash(s){s.hash=computeHash(s);s.posKey=_positionKey(s)}
 
 // v1.0.7: recomputeCastlingRights REMOVED — castling rights now owned by 🔁
 // marker validation (_validateSetupCastleMarks). initState/initChess960State
@@ -6395,7 +6452,7 @@ function initChess960State(spid){
     spid:spid
   };
   syncHash(s);
-  s.posCount.set(s.hash,1);
+  s.posCount.set(s.posKey,1);
   return s;
 }
 
@@ -17117,7 +17174,7 @@ let halfMoveClock=0,fullMoveNumber=1;
 if(parts[4]){if(!/^\d+$/.test(parts[4])){return null;}halfMoveClock=Number.parseInt(parts[4],10);}
 if(parts[5]){if(!/^\d+$/.test(parts[5])){return null;}fullMoveNumber=Number.parseInt(parts[5],10);if(fullMoveNumber<1){return null;}}
 const s={board,currentTurn:turn,castlingRights,enPassantTarget,halfMoveClock,fullMoveNumber,moveHistory:[],posCount:new Map(),wk,bk,hash:0};
-syncHash(s);s.posCount.set(s.hash,1);
+syncHash(s);s.posCount.set(s.posKey,1);
 // Validate: the side NOT to move must not be in check (illegal position)
 const nonMover=OPP_COLOR[turn];
 const nonMoverKing=nonMover==='white'?s.wk:s.bk;
@@ -18435,17 +18492,12 @@ if(selectedSquare&&canMove){
   const _selPiece=gameState.board[selectedSquare.row]&&gameState.board[selectedSquare.row][selectedSquare.col];
   if(_selPiece?.type==='king'&&_selPiece.color===playerColor){
     // Check if the clicked square is a castling rook for the selected king.
-    const _cr=_getCastlingRookForClick(selectedSquare,{row:r,col:c});
-    if(_cr){
-      // Trigger the castling move: king goes to col 6 (kingside) or col 2 (queenside).
-      const _kingToCol=_cr.side==='kingside'?6:2;
-      const _kingTo={row:selectedSquare.row,col:_kingToCol};
-      // Verify this is a legal move (defensive — _getCastlingRookForClick
-      // already checked legality, but double-check here).
-      if(legalSet.has(_kingTo.row*8+_kingTo.col)){
-        executeMove(selectedSquare,_kingTo);
-        return;
-      }
+    // v1.2.4 round-124 (N02): the engine already says which legal move this rook
+    //   click means — execute THAT entry, never a UI-computed destination.
+    const _crEntry=_getCastlingRookForClick(selectedSquare,{row:r,col:c});
+    if(_crEntry){
+      executeMove(selectedSquare,{row:selectedSquare.row,col:_crEntry.col},null,_crEntry);
+      return;
     }
   }
 }
@@ -18468,7 +18520,11 @@ if(selectedSquare&&canMove){
       const pr=mp.color==='white'?0:7;
       if(r===pr){pendingPromotion={from:selectedSquare,to:pos,piece:mp};render();return}
     }
-    executeMove(selectedSquare,pos);
+    // v1.2.4 round-124 (N02): a king can have TWO legal entries for one target
+    //   square (ordinary move + castling destination). Ask, never pick silently.
+    const _cands=(legalMvs||[]).filter(function(m){return m&&m.row===r&&m.col===c;});
+    if(mp?.type==='king'&&_cands.length>1){_askCastleDisambiguation(selectedSquare,pos,_cands);return}
+    executeMove(selectedSquare,pos,null,_cands.length===1?_cands[0]:null);
     return
   }
   // Clicked a non-legal square while a piece is selected.
@@ -18510,9 +18566,80 @@ selectedSquare=pos;legalMvs=[];legalSet=new Set();HapticManager.fire('BUTTON_PRE
 // renderInternal switched to calling _computeCastlingRookSetForSelection
 // directly). The .side field it returned was never used by any caller.
 /**
- * Given a clicked square, returns the castling side ('kingside'|'queenside')
- * if the clicked square is a castling rook for the selected king. Null otherwise.
+ * Given a clicked square, returns the LEGAL move entry (the engine's own
+ * object, carrying .castle) whose participating rook stands on that square, or
+ * null. v1.2.4 round-124 (N02): the caller executes exactly that entry — the UI
+ * no longer derives a king destination of its own.
  */
+/**
+ * v1.2.4 round-124 (N02): one target square, two legal meanings (an ordinary
+ * king move and the castling destination). The player chooses; when the engine
+ * offers only one meaning the move runs directly.
+ */
+function _askCastleDisambiguation(from,to,cands){
+  const castleEntry=cands.find(function(m){return m&&m.castle;})||null;
+  const plainEntry=cands.find(function(m){return !m||!m.castle;})||null;
+  if(!castleEntry||!plainEntry||typeof _r94ShowDialog!=='function'){
+    executeMove(from,to,null,cands[0]||null);
+    return;
+  }
+  _r94ShowDialog({
+    titleKey:'castle_ambiguity_title',
+    msgKey:'castle_ambiguity_msg',
+    buttons:[
+      {key:'castle_ambiguity_plain',primary:true,action:function(){executeMove(from,to,null,plainEntry);}},
+      {key:'castle_ambiguity_castle',action:function(){executeMove(from,to,null,castleEntry);}}
+    ]
+  });
+}
+
+/**
+ * v1.2.4 round-124 (P14): the setup commit fixed the position; starting a game
+ * needs an EXPLICIT time-control choice. Untimed is the default and the previous
+ * game's dlgTimeControl is never inherited.
+ */
+function _askSetupGameStart(){
+  if(typeof document==='undefined'||!document.body||typeof document.createElement!=='function')return;
+  window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};
+  const ov=document.createElement('div');ov.className='dov app-modal';
+  ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label',T('setup_start_title'));
+  const dlg=document.createElement('div');dlg.className='dlg';dlg.style.maxWidth='380px';
+  const types=[['off','time_control_off'],['sudden','time_control_sudden'],['fischer','time_control_fischer'],['bronstein','time_control_bronstein'],['usdelay','time_control_usdelay']];
+  let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'+T('setup_start_title')+'</h2>'
+    +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'+T('setup_start_msg')+'</div>'
+    +'<select id="setupStartType" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;margin-bottom:10px" onchange="window._setupStartCfg.type=this.value;_refreshSetupStartFields()">';
+  for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]==='off'?' selected':'')+'>'+T(pair[1])+'</option>';}
+  html+='</select><div id="setupStartFields"></div>'
+    +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-p" style="flex:1 1 100%;justify-content:center;margin-top:4px" onclick="_confirmSetupGameStart()">'+T('setup_start_begin')+'</button></div>';
+  dlg.innerHTML=html;ov.appendChild(dlg);document.body.appendChild(ov);
+  window._setupStartOverlay=ov;
+  _refreshSetupStartFields();
+}
+function _refreshSetupStartFields(){
+  const box=(typeof document!=='undefined')?document.getElementById('setupStartFields'):null;
+  const cfg=window._setupStartCfg;if(!box||!cfg)return;
+  if(cfg.type==='off'){box.innerHTML='';return;}
+  const num=function(label,value,min,max,handler){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="'+handler+'"></div>';};
+  let h=num(T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<1)return;window._setupStartCfg.baseSec=Math.min(600,v)*60;');
+  if(cfg.type==='fischer')h+=num(T('time_control_inc_sec'),cfg.incrementSec,0,60,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0)return;window._setupStartCfg.incrementSec=Math.min(60,v);');
+  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num(T('time_control_delay_sec'),cfg.delaySec,0,60,'const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0)return;window._setupStartCfg.delaySec=Math.min(60,v);');
+  box.innerHTML=h;
+}
+function _confirmSetupGameStart(){
+  const cfg=window._setupStartCfg;if(!cfg)return;
+  const ov=window._setupStartOverlay;
+  if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
+  window._setupStartOverlay=null;window._setupStartCfg=null;
+  if(typeof setDlgTimeControl==='function')setDlgTimeControl({type:cfg.type,baseSec:cfg.baseSec,incrementSec:cfg.incrementSec,delaySec:cfg.delaySec});
+  if(typeof setSetupStartPending==='function')setSetupStartPending(false);
+  if(typeof initGameClocks==='function')initGameClocks();
+  // The initial undo snapshot was taken before the choice — refresh its clocks.
+  if(Array.isArray(stateHistory)&&stateHistory.length&&typeof _snapshotClocks==='function')stateHistory[0].clocks=_snapshotClocks();
+  render();
+  if(typeof requestEngineEval==='function')requestEngineEval();
+  if(!gameOver&&gameState.currentTurn!==playerColor&&typeof doAIMove==='function'){doAIMove();}
+}
+
 function _getCastlingRookForClick(kingPos,clickedPos){
   if(!kingPos||!clickedPos||!gameState||!gameState.board)return null;
   try{
@@ -18531,7 +18658,7 @@ function _getCastlingRookForClick(kingPos,clickedPos){
         rookCol=m.castle==='kingside'?7:0;
       }
       if(rookCol>=0&&clickedPos.row===kingPos.row&&clickedPos.col===rookCol){
-        return {side:m.castle};
+        return m;
       }
     }
   }
@@ -18539,7 +18666,7 @@ function _getCastlingRookForClick(kingPos,clickedPos){
   }catch(e){return null;}
 }
 
-function executeMove(from,to,promotion){
+function executeMove(from,to,promotion,interp){
 try{
 // Terminal state is the FIRST gate at the single move funnel. A late engine
 // bestmove must not create a promotion overlay (or touch ponder state) after
@@ -18631,8 +18758,17 @@ if(piece.color!==gameState.currentTurn){
 }
 const _vLegal=legalMoves(gameState,{row:from.row,col:from.col});
 let _vHit=null;
+// v1.2.4 round-124 (N02): an explicit interpretation (the engine entry the UI
+//   chose) must be honoured exactly — a square that is BOTH an ordinary king
+//   move and the castling destination has two entries and the first match is
+//   not a valid answer for the other meaning.
+const _hasInterp=!!interp;
+const _wantCastle=interp?(interp.castle||null):null;
 for(const _vlm of _vLegal){
-  if(_vlm.row===to.row&&_vlm.col===to.col&&(_vlm.promotion||null)===(promotion||null)){_vHit=_vlm;break;}
+  if(_vlm.row!==to.row||_vlm.col!==to.col)continue;
+  if((_vlm.promotion||null)!==(promotion||null))continue;
+  if(_hasInterp&&(_vlm.castle||null)!==_wantCastle)continue;
+  _vHit=_vlm;break;
 }
 if(!_vHit){
   console.warn('[executeMove] rejected: move not in the legal move list for the current position');
@@ -18667,6 +18803,11 @@ if(piece.type==='king'){
   // `to` is a plain {row,col} object without the castle flag.
   if(to?.castle){
     mv.castle=to.castle;
+  }else if(_hasInterp){
+    // v1.2.4 round-124 (N02): the chosen interpretation is authoritative — null
+    //   means "ordinary king move"; the stale-legalMvs fallback below would
+    //   otherwise re-attach the castling flag for the same square.
+    mv.castle=_vHit.castle||null;
   }else if(_vHit?.castle){
     // v1.2.4 round-84 (BUG-02 companion): the fresh legal hit carries the
     //   authoritative castle flag for Chess960 — checked BEFORE the stale
@@ -18776,7 +18917,7 @@ try{
 if(gameState.hash!==_hashAtSched)return; // stale — abort
 const gsr=!setupMode&&gameStatus(gameState);
 // v1.2.4 round-87 (T-05): include the move counters — see ui.js.
-const _gsKey=gameState.hash+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.hash)||0):0);_cachedStatus=gsr;_cachedStatusKey=_gsKey;
+const _gsKey=(gameState.posKey||gameState.hash)+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.posKey)||0):0);_cachedStatus=gsr;_cachedStatusKey=_gsKey;
 if(gsr&&!gameOver){
 gameOverSoundPlayed=false;_applyGameOver(gsr);
 requestAnimationFrame(()=>{updateAfterMove();});
@@ -19698,7 +19839,11 @@ setSfEvalReady(false);
 //   (ui.js) blinded the restart watchdog for the rest of the session.
 //   When the engine is not ready the flag stays false and the eventual
 //   onEngineReady -> requestEngineEval() re-arms it.
-setEvalLoading(!!_engineReady);requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
+setEvalLoading(!!_engineReady);
+// v1.2.4 round-124 (P14): a pending setup start must not dispatch an engine or
+//   AI move — the game begins only after the explicit time-control choice.
+if(typeof isSetupStartPending==='function'&&isSetupStartPending()){render();return;}
+requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
 
 // v1.2.3 round-49 (BUG-13): bilingual strings for the setup-modified confirm
 //   dialog. The canonical _i18n T-table lives in game-logic.js, which is OUT
@@ -20017,10 +20162,10 @@ if(gameState.enPassantTarget){
 }
 // Setup commit starts a NEW repetition history: no count from the previous
 // game may survive, and the committed position itself is the first occurrence.
-gameState.posCount=new Map([[gameState.hash,1]]);
-// _resetGameUIState stopped and nulled the old clocks. Rebuild them from the
-// user's selected time control instead of silently turning a timed game off.
-initGameClocks();
+gameState.posCount=new Map([[gameState.posKey,1]]);
+// v1.2.4 round-124 (P14): _resetGameUIState() already nulled the old clocks.
+//   NONE are rebuilt here — the previous game's dlgTimeControl must never leak
+//   into a game the user has not started yet. _askSetupGameStart() asks.
 moveRecords=[];
 stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:_snapshotClocks()}];
 lastMove=null;
@@ -20075,7 +20220,11 @@ if(typeof setChess960Mode==='function'&&typeof isChess960Mode==='function'&&type
 // If the setup position has black to move, prepend null placeholder so the first
 // real move (black's) lands in the black slot, not the white slot.
 _prependBlackToMovePlaceholder();
-toggleSetup()}
+// v1.2.4 round-124 (P14): leave setup, then ask for the explicit start choice.
+if(typeof setSetupStartPending==='function')setSetupStartPending(true);
+toggleSetup();
+if(typeof _askSetupGameStart==='function')_askSetupGameStart();
+}
 
 function setupClick(r,c){
 if(!setupMode||isAIThinking)return;
@@ -21004,13 +21153,48 @@ function _recoveryDecodeState(raw){
       if((typeof key==='string'||typeof key==='number')&&Number.isFinite(count)&&count>0)counts.set(key,count);
     }
   }
-  if(counts.size===0&&restored.hash!=null)counts.set(restored.hash,1);
+  // v1.2.4 round-124 (B7/N03): an absent repetition map must NOT become a
+  //   fabricated count of one — that silently turned an unverifiable history
+  //   into a "complete game". The caller rebuilds the counts by replaying;
+  //   when it cannot, the state is marked and every repetition claim off.
+  if(counts.size===0)restored.repetitionUnknown=true;
   restored.posCount=counts;
   if(Array.isArray(raw.setupCastleMarks))restored.setupCastleMarks=new Set(raw.setupCastleMarks.map(String));
   else if(raw.setupCastleMarks&&typeof raw.setupCastleMarks==='object')restored.setupCastleMarks=new Set();
   return restored;
 }
 function _recoveryJsonClone(value){return value==null?value:JSON.parse(JSON.stringify(value));}
+/**
+ * v1.2.4 round-124 (B7/N03): rebuild the repetition counts by replaying the
+ * recorded moves from the initial position. byPly[k]/keys[k] describe the
+ * position after k records. A skipped token (null record) advances the side
+ * to move exactly as the import replay does and adds no position. Returns
+ * null when the history cannot be replayed — the caller must then mark the
+ * state instead of inventing a count.
+ */
+function _recoveryReplayCounts(initState,records){
+  if(!initState||!Array.isArray(initState.board))return null;
+  const work=cloneS(initState);
+  work.posCount=new Map();
+  work.posKey=_positionKey(work);
+  work.posCount.set(work.posKey,1);
+  const byPly=[new Map(work.posCount)],keys=[work.posKey];
+  for(const rec of (Array.isArray(records)?records:[])){
+    if(rec===null||rec===undefined){
+      work.currentTurn=OPP_COLOR[work.currentTurn];
+      work.posKey=_positionKey(work);
+      byPly.push(new Map(work.posCount));keys.push(work.posKey);
+      continue;
+    }
+    const from=typeof rec.from==='string'?algPos(rec.from):rec.from;
+    const to=typeof rec.to==='string'?algPos(rec.to):rec.to;
+    if(!from||!to||!rec.piece)return null;
+    const undo=makeMvInPlace(work,{from:from,to:to,piece:rec.piece,promotion:rec.promotion||null});
+    if(!undo)return null;
+    byPly.push(new Map(work.posCount));keys.push(work.posKey);
+  }
+  return {byPly:byPly,keys:keys};
+}
 /**
  * v1.2.4 round-120 (R120-06): count the kings actually standing on a board.
  *
@@ -21295,6 +21479,35 @@ function _recoveryApplySnapshot(snap){
       //   prefix. recoveryBase marks the entry so undoMove() refuses to pop it
       //   (nothing to undo) while review still gets a valid stateHistory[0].
       stateHistory=history.length?history:[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:gameOver,clocks:_recoveryJsonClone(snap.gameClocks)||null,recoveryBase:true}];
+      // v1.2.4 round-124 (B7/N03): the snapshot's own repetition maps may carry
+      //   keys written by an older scheme or by a different position, so they are
+      //   never trusted. Replay from the initial position (the first history
+      //   entry that precedes every record) and rebuild every prefix.
+      const _initEntry=(stateHistory.length&&stateHistory[0]&&stateHistory[0].state&&Array.isArray(stateHistory[0].state.board)
+        &&Array.isArray(stateHistory[0].moveRecords)&&stateHistory[0].moveRecords.length===0)?stateHistory[0]:null;
+      const _replay=_initEntry?_recoveryReplayCounts(_initEntry.state,moveRecords):null;
+      const _replayApply=function(entry){
+        if(!entry||!entry.state||!Array.isArray(entry.state.board))return;
+        const k=Array.isArray(entry.moveRecords)?entry.moveRecords.length:0;
+        let r=null;
+        if(_replay&&k<_replay.byPly.length)r={counts:_replay.byPly[k],key:_replay.keys[k]};
+        else if(_initEntry){const own=_recoveryReplayCounts(_initEntry.state,entry.moveRecords);if(own&&k<own.byPly.length)r={counts:own.byPly[k],key:own.keys[k]};}
+        if(r&&r.key===_positionKey(entry.state)){entry.state.posCount=new Map(r.counts);entry.state.repetitionUnknown=false;}
+        else{entry.state.posCount=new Map();entry.state.repetitionUnknown=true;}
+        entry.state.posKey=_positionKey(entry.state);
+      };
+      for(const _e of stateHistory)_replayApply(_e);
+      if(_replay&&_replay.keys[_replay.keys.length-1]===_positionKey(gameState)){
+        gameState.posCount=new Map(_replay.byPly[_replay.byPly.length-1]);
+        gameState.repetitionUnknown=false;
+      }else{
+        gameState.posCount=new Map();
+        gameState.repetitionUnknown=true;
+      }
+      gameState.posKey=_positionKey(gameState);
+      if(gameState.repetitionUnknown&&typeof showToast==='function'){
+        try{showToast(T('recovery_repetition_unknown'));}catch(e){console.warn('[Recovery]',e&&e.message?e.message:e);}
+      }
       const redo=[];
       if(Array.isArray(snap.redoStack)){
         for(const rawEntry of snap.redoStack){
@@ -21305,6 +21518,9 @@ function _recoveryApplySnapshot(snap){
         }
       }
       _redoStack=redo;
+      // v1.2.4 round-124 (B7/N03): redo entries are prefixes too — rebuild them
+      //   the same way (the block above runs before _redoStack is assigned).
+      for(const _e of _redoStack)_replayApply(_e);
 
       if(snap.timeControl&&typeof snap.timeControl==='object')dlgTimeControl=_recoveryJsonClone(snap.timeControl);
       const savedClocks=snap.gameClocks;
@@ -23062,7 +23278,7 @@ let _drawClaimPausedClock=false; // did WE freeze the clock (so we must resume i
 let _drawClaimPreMove=false;
 // v1.2.4 round-122 (R122-10): 走棋前三次重复申领的「拟走着法之后」局面哈希。拒绝记录
 //   与再次弹出判断都用它：同一走棋前局面可能走出不同的结果局面，不能一并拒绝。
-let _drawClaimPreMoveHash=null;
+let _drawClaimPreMoveKey=null;
 
 // v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
 //   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
@@ -23229,6 +23445,13 @@ function setGameVariant(v){gameVariant=v;}
 //   gameClockTimerId    — interval ID for the per-second clock display refresh
 //   gameClockExpired    — 'white' | 'black' | null  (which side flagged out)
 let dlgTimeControl={type:'off',baseSec:300,incrementSec:3,delaySec:3};
+// v1.2.4 round-124 (P14): a setup commit only fixes the position. While this
+//   flag is set no clock may be created and no engine/AI move dispatched — the
+//   game starts only after the explicit choice in _askSetupGameStart().
+let _setupStartPending=false;
+function setSetupStartPending(v){_setupStartPending=!!v;}
+function isSetupStartPending(){return _setupStartPending;}
+function setDlgTimeControl(v){dlgTimeControl=v;}
 let gameClocks=null;
 
 // v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
@@ -23840,8 +24063,10 @@ function _preClaimRepetitionCount(from,to,piece,promotion){
     const ns=makeMv(gameState,{from:from,to:to,piece:piece,promotion:promotion||null});
     if(!ns)return 0;
     if(typeof syncHash==='function')syncHash(ns);
-    _drawClaimPreMoveHash=ns.hash; // v1.2.4 round-122 (R122-10): 供拒绝记录使用
-    const base=(gameState.posCount instanceof Map&&gameState.posCount.get(ns.hash))||0;
+    _drawClaimPreMoveKey=ns.posKey; // v1.2.4 round-122 (R122-10): 供拒绝记录使用
+    // v1.2.4 round-124 (B7/N03): an unreplayable history offers no repetition claim.
+    if(gameState.repetitionUnknown)return 0;
+    const base=(gameState.posCount instanceof Map&&gameState.posCount.get(ns.posKey))||0;
     return base+1;
   }catch(e){console.warn('[UI]',e?.message?e.message:e);return 0;}
 }
@@ -23900,12 +24125,12 @@ function _offerPreMoveDrawClaim(from,to,promotion){
     &&!_isDrawClaimDeclined(gameState.hash,'claim_50move_premove');
   // FIDE 9.2.2 — THIS move must create the third occurrence of a position.
   // v1.2.4 round-122 (R122-10): 拒绝记录与再次弹出判断都按「拟走着法的结果局面」走
-  //   （_preClaimRepetitionCount 顺带写入 _drawClaimPreMoveHash），否则同一走棋前局面下
+  //   （_preClaimRepetitionCount 顺带写入 _drawClaimPreMoveKey），否则同一走棋前局面下
   //   另一个结果局面的合法申领会被一并吞掉。
-  _drawClaimPreMoveHash=null;
+  _drawClaimPreMoveKey=null;
   const _repCount=_preClaimRepetitionCount(from,to,piece,promotion);
-  const _reachesThreefold=_repCount>=3&&_drawClaimPreMoveHash!=null
-    &&!_isDrawClaimDeclined(_drawClaimPreMoveHash,'claim_repetition_premove');
+  const _reachesThreefold=_repCount>=3&&_drawClaimPreMoveKey!=null
+    &&!_isDrawClaimDeclined(_drawClaimPreMoveKey,'claim_repetition_premove');
   if(!_reachesFifty&&!_reachesThreefold)return false;
   // v1.2.4 round-122 (R122-06): 先结实行棋方棋钟；已归零就走正常超时路径，不显示申领
   if(_settleClockBeforeClaimPrompt())return true;
@@ -23929,10 +24154,10 @@ function _declineDrawClaim(){
   //   reason, so BOTH pre-move claims (fifty-move / threefold) are remembered
   //   under their own reason without suppressing a post-move claim.
   // v1.2.4 round-122 (R122-10): 走棋前的三次重复按结果局面记录，其余情况仍按当前局面
-  const _declinedHash=(_drawClaimPreMove&&_drawClaimStatusKey==='claim_repetition'&&_drawClaimPreMoveHash!=null)
-    ?_drawClaimPreMoveHash:gameState.hash;
-  _setDrawClaimDeclinedHash(_declinedHash+'|'+(_drawClaimPreMove?(_drawClaimStatusKey+'_premove'):_drawClaimStatusKey));
-  _drawClaimPreMoveHash=null;
+  const _declinedHash=(_drawClaimPreMove&&_drawClaimStatusKey==='claim_repetition'&&_drawClaimPreMoveKey!=null)
+    ?_drawClaimPreMoveKey:gameState.hash;
+  _setDrawClaimDeclinedKey(_declinedHash+'|'+(_drawClaimPreMove?(_drawClaimStatusKey+'_premove'):_drawClaimStatusKey));
+  _drawClaimPreMoveKey=null;
   _drawClaimPreMove=false;
   _cachedStatus=null;_cachedStatusKey='';
   if(_drawClaimPausedClock&&typeof _resumeGameClock==='function'){_resumeGameClock();_drawClaimPausedClock=false;}
@@ -24852,7 +25077,7 @@ if(isLegal&&p&&!isCastlingRook)h+=`<div class="ring"></div>`;
 // v1.0.6: Castling rook marker — a golden dashed ring (distinct from the
 // solid green capture ring) that signals "click me to castle". Style
 // matches the existing ring/dot design language (CSS in index.html.tpl).
-if(isCastlingRook)h+=`<div class="castle-ring"></div>`;
+if(isCastlingRook)h+=`<div class="castle-ring" role="img" aria-label="${T('castle_rook_hint')}"></div>`;
 // v1.0.8 PHASE 3: 🔁 castle-rights marker and ⚡ en-passant marker.
 // Both render as a small badge anchored to the bottom-right corner of the
 // square, so they don't obstruct the piece glyph (centered) or the legal-
@@ -25043,7 +25268,7 @@ if(!gameOver&&!setupMode&&!isAIThinking&&!reviewMode){// v1.2.4 round-87 (T-05):
 //   repetition count — so the cached status survived a 50-move or
 //   threefold-repetition transition and the draw-claim prompt was
 //   never raised (or was raised one move late).
-const _gsKey=gameState.hash+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.hash)||0):0);if(_cachedStatusKey!==_gsKey){_cachedStatus=gameStatus(gameState);_cachedStatusKey=_gsKey;}_applyGameOver(_cachedStatus);}
+const _gsKey=(gameState.posKey||gameState.hash)+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.posKey)||0):0);if(_cachedStatusKey!==_gsKey){_cachedStatus=gameStatus(gameState);_cachedStatusKey=_gsKey;}_applyGameOver(_cachedStatus);}
 // v1.2.3 round-18 (perf): skip the main-board control map entirely in review
 //   mode — the main board isn't rendered then, and the review board maintains
 //   its own cache key below. Previously both paths shared cachedCtrlKey/
@@ -25815,7 +26040,7 @@ function _updateSingleSq(el,p,rr,cc,cm,isL,lastMove,_checkKingPos){
   if(isLegal&&!p&&!isCastlingRook)inner+=`<div class="dot"></div>`;
   if(isLegal&&p&&!isCastlingRook)inner+=`<div class="ring"></div>`;
   // v1.0.8: castle-ring marker, identical to renderInternal / _updateChangedSquares.
-  if(isCastlingRook)inner+=`<div class="castle-ring"></div>`;
+  if(isCastlingRook)inner+=`<div class="castle-ring" role="img" aria-label="${T('castle_rook_hint')}"></div>`;
   // v1.0.8 PHASE 3: visible 🔁/⚡ markers (all modes)
   if(hasCM)inner+=`<span class="setup-castle-mark" aria-hidden="true">🔁</span>`;
   if(hasEM)inner+=`<span class="setup-ep-mark" aria-hidden="true">⚡</span>`;
@@ -25885,7 +26110,7 @@ function updateAfterMove(){requestEngineEval();
       //   a castling rook square must not also get the plain legal-move marker.
       if(isLegal&&!p&&!isCastlingRook)bh+=`<div class="dot"></div>`;
       if(isLegal&&p&&!isCastlingRook)bh+=`<div class="ring"></div>`;
-      if(isCastlingRook)bh+=`<div class="castle-ring"></div>`;
+      if(isCastlingRook)bh+=`<div class="castle-ring" role="img" aria-label="${T('castle_rook_hint')}"></div>`;
       if(_hasCM)bh+=`<span class="setup-castle-mark" aria-hidden="true">🔁</span>`;
       if(_hasEM)bh+=`<span class="setup-ep-mark" aria-hidden="true">⚡</span>`;
       bh+=`</div>`}}
@@ -26165,7 +26390,7 @@ function _updateChangedSquares(oldInfoSq,newInfoSq,oldLegalSet,newLegalSet){
     // v1.0.6 FIX: Add castle-ring marker when this square is a castling rook.
     // This matches renderInternal's logic. The marker is a golden dashed ring
     // that signals "click me to castle".
-    if(isCastlingRook)inner+=`<div class="castle-ring"></div>`;
+    if(isCastlingRook)inner+=`<div class="castle-ring" role="img" aria-label="${T('castle_rook_hint')}"></div>`;
     // v1.0.8 PHASE 3: visible 🔁/⚡ markers (all modes)
     if(_hasCM)inner+=`<span class="setup-castle-mark" aria-hidden="true">🔁</span>`;
     if(_hasEM)inner+=`<span class="setup-ep-mark" aria-hidden="true">⚡</span>`;
@@ -27203,7 +27428,7 @@ function _resetGameUIState(){
   //   rest of the draw-claim state, so a prompt closed by the reset cannot
   //   push the new game's turn start by a stale interval.
   if(typeof window!=='undefined')window._claimPromptOpenedAt=0;
-  if(typeof _setDrawClaimDeclinedHash==='function')_setDrawClaimDeclinedHash('');
+  if(typeof _setDrawClaimDeclinedKey==='function')_setDrawClaimDeclinedKey('');
   if(typeof _resignWinnerColor!=='undefined'){_resignWinnerColor=null;}
   // v1.0.4 Rev47: Reset timeout winner color too
   if(typeof _timeoutWinnerColor!=='undefined'){_timeoutWinnerColor=null;}

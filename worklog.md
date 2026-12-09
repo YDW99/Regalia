@@ -1610,3 +1610,9 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 验证（本沙箱，JDK 17 + android-35 + BuildConfig/R 桩）：javac rc=0（112 类）；21 个 v13 JS 合约脚本全绿（合计 532 条 PASS）；round114-run-all 11/11（366）；round116-run-all 3/3（30）；syntax-checks OK；wiki-facts / wiki-links / wiki-ledger OK；atomic-file-store 12/12；archive-scan-lzma 7/7；build-concurrency OK；自检 repro-r124 18/18。
 - 未跑／环境性失败（已在未改动权威树对照确认同样失败）：v11/v13 source-gate（需 `--base`）、source-checks / forbidden-suffix（需 git）、integration-tests（gradlew ZIP 模式）、round112/115 聚合（需固定基线对象）；APK／真机未执行。
 - Bundle rebuilt deterministically: 1,790,444 B / 29,279 LF / 567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c; v11/v13 pins, 9 bundle pointers and wiki fact markers (java-lines 19,150→19,173) advanced in the same batch.
+
+- round-124 规则包（2026-12-09）：B7／N03（规范化局面键＋恢复逐 ply 重放＋不再静默重置为 1）、N02（点车执行引擎条目＋同格双解释显式消歧＋`_castleSide` 显式 null＋金环无障碍文本）、P14（摆棋提交不建钟＋显式选择计时后才开局）、US delay（语义测试补齐）。
+- 验证（本沙箱）：22 个 v13 JS 合约脚本全绿；round114-run-all 11/11（game-runtime 47 / recovery-v2 54 / ep-repetition 19 / perft 23 …）；round116-run-all 3/3（30）；syntax-checks / wiki-facts / wiki-links / wiki-ledger OK。
+- 过程中修掉一个自己的实现缺陷：`unmakeMv` 的 `posKey` 重算原本在 `currentTurn` 恢复之前，导致每次 `allLegalMoves()` 之后状态留下按错误行棋方算出的键（五连重复不触发）；移到函数末尾后 `ep-repetition` 由 2 条失败转为 19/19。
+- 未跑／环境性失败（已在未改动权威树对照确认同样失败）：v11/v13 source-gate（需 `--base`）、source-checks / forbidden-suffix（需 git）、integration-tests（gradlew ZIP 模式）、round112/115 聚合（需固定基线对象）；APK／真机未执行。
+- Bundle rebuilt deterministically: 1,805,961 B / 29,504 LF / 57de0f9e9269574fa2e334c5b46bd47239bfddcfd3795f121268a24d5670de68; v11/v13 pins, 9 bundle pointers and wiki fact markers advanced in the same batch.

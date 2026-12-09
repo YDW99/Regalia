@@ -719,7 +719,7 @@ function initChess960State(spid){
     spid:spid
   };
   syncHash(s);
-  s.posCount.set(s.hash,1);
+  s.posCount.set(s.posKey,1);
   return s;
 }
 

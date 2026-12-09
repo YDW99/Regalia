@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c`
-> / 1790444 B / 29279 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-124，2026-12-09）**：`chess.html` SHA-256 `57de0f9e9269574fa2e334c5b46bd47239bfddcfd3795f121268a24d5670de68`
+> / 1805961 B / 29504 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 > round-97: `chess.html` rebuilt; SHA-256 `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0` / 1584899 B / 25775 LF (was round-96 `7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2`). The round-89 line below is retained as history. See `PATCH-NOTES.md` top.

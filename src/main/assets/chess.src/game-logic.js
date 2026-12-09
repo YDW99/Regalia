@@ -64,7 +64,7 @@ function _isDrawClaimDeclined(hash,reason){
 //   New Code Reliability Rating down to C (Quality Gate failed). Route ALL
 //   writes through this setter -- the single lexical binding is unchanged,
 //   and per-file analysis now sees only a function call.
-function _setDrawClaimDeclinedHash(v){
+function _setDrawClaimDeclinedKey(v){
   const key=String(v);
   if(!key){_drawClaimDeclinedHash='';return;}
   if(!_isDrawClaimDeclined(key.split('|')[0],key.split('|').slice(1).join('|'))){
@@ -255,6 +255,21 @@ const _i18n={
 'pgn_import_picker_busy':{zh:'已有文件选择器未完成，请先完成当前选择',en:'A file picker is already open; finish the current selection first'},
 'pgn_read_failed':{zh:'PGN 文件读取失败',en:'Failed to read PGN file'},
 'recovery_restored_setup':{zh:'已恢复未完成的摆棋局面，请检查后点「完成」',en:'Restored an unfinished setup position — review it, then tap Done.'},
+// v1.2.4 round-124 (B7/N03): explicit marker when the repetition history of a
+//   restored game could not be rebuilt — claims are disabled, never invented.
+'recovery_repetition_unknown':{zh:'无法重建重复局面历史：本次恢复的对局已禁用三次重复申领与五次重复自动判和。',en:'Repetition history could not be rebuilt: threefold claims and the automatic fivefold draw are disabled for this restored game.'},
+// v1.2.4 round-124 (N02): one target square can mean an ordinary king move
+//   AND the castling destination — the player chooses, nothing is picked silently.
+'castle_ambiguity_title':{zh:'这一步有两种走法',en:'This move has two meanings'},
+'castle_ambiguity_msg':{zh:'目标格既是合法的普通王步，也是易位的落点。请选择要走哪一种。',en:'The target square is both a legal ordinary king move and the castling destination. Choose which one to play.'},
+'castle_ambiguity_plain':{zh:'普通王步',en:'Ordinary king move'},
+'castle_ambiguity_castle':{zh:'易位',en:'Castle'},
+'castle_rook_hint':{zh:'可点击这辆车进行易位',en:'Tap this rook to castle'},
+// v1.2.4 round-124 (P14): a setup commit fixes the position only — the game
+//   starts after an explicit time-control choice (untimed by default).
+'setup_start_title':{zh:'开始对局',en:'Start the game'},
+'setup_start_msg':{zh:'摆棋已完成。请确认这一局的计时方式：默认不限时，不会沿用上一局的设置。',en:'The position is set. Choose this game time control: untimed by default — the previous setting is never inherited.'},
+'setup_start_begin':{zh:'开始对局',en:'Start'},
 // v1.2.4 round-87 (T-11): SafPickerHelper.java asks for this key, but it was
 //   in NO i18n table -- the toast fell back to a raw English literal even in
 //   the Chinese UI.
@@ -1747,7 +1762,7 @@ function initBoard(){const b=Array.from({length:8},()=>Array(8).fill(null));cons
 function attacked(board,pos){const b=board,p=b[pos.row][pos.col];if(!p){return[];}const r=pos.row,c=pos.col,co=p.color,mv=[];if(p.type==='pawn'){const d=co==='white'?-1:1;for(const dc of[-1,1])if(inB(r+d,c+dc))mv.push({row:r+d,col:c+dc})}else {if(p.type==='knight'){for(const[dr,dc]of KNIGHT_OFFSETS)if(inB(r+dr,c+dc))mv.push({row:r+dr,col:c+dc})}else if(p.type==='king'){for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++)if((dr||dc)&&inB(r+dr,c+dc))mv.push({row:r+dr,col:c+dc})}else{const dirs=p.type==='rook'?DIR_ROOK:p.type==='bishop'?DIR_BISHOP:DIR_QUEEN;for(const[dr,dc]of dirs){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){mv.push({row:nr,col:nc});if(b[nr][nc]){break;}nr+=dr;nc+=dc}}}}return mv}
 function initState(){const s={board:initBoard(),currentTurn:'white',castlingRights:{whiteKingside:true,whiteQueenside:true,blackKingside:true,blackQueenside:true,
 // v1.2.3 round-20 (A-1): standard chess designates the corner rooks (h/a files)
-whiteKingsideRookFile:7,whiteQueensideRookFile:0,blackKingsideRookFile:7,blackQueensideRookFile:0},enPassantTarget:null,halfMoveClock:0,fullMoveNumber:1,moveHistory:[],posCount:new Map(),wk:{row:7,col:4},bk:{row:0,col:4},hash:0};syncHash(s);s.posCount.set(s.hash,1);return s}
+whiteKingsideRookFile:7,whiteQueensideRookFile:0,blackKingsideRookFile:7,blackQueensideRookFile:0},enPassantTarget:null,halfMoveClock:0,fullMoveNumber:1,moveHistory:[],posCount:new Map(),wk:{row:7,col:4},bk:{row:0,col:4},hash:0};syncHash(s);s.posCount.set(s.posKey,1);return s}
 // v1.0.7: validateSetupPosition now also validates the manual 🔁 castle markers
 // and the ⚡ en-passant marker carried on s.setupCastleMarks (a Set of "r*8+c"
 // keys) and s.setupEpMark ({row,col}|null). Both validations follow the
@@ -2053,7 +2068,7 @@ function cloneB(b){return b.map(r=>r.slice())}
 //   round-trip verification all silently degraded after the first move.
 function cloneS(s){return{board:cloneB(s.board),currentTurn:s.currentTurn,castlingRights:{...s.castlingRights},enPassantTarget:s.enPassantTarget?{...s.enPassantTarget}:null,halfMoveClock:s.halfMoveClock,fullMoveNumber:s.fullMoveNumber,// moveHistory: array shallow-copied (move objects are never mutated in place,
 // only pushed/popped), so sharing by reference would corrupt the parent's array
-moveHistory:s.moveHistory?s.moveHistory.slice():[],posCount:new Map(s.posCount),wk:s.wk?{...s.wk}:null,bk:s.bk?{...s.bk}:null,hash:s.hash||0,
+moveHistory:s.moveHistory?s.moveHistory.slice():[],posCount:new Map(s.posCount),posKey:s.posKey,wk:s.wk?{...s.wk}:null,bk:s.bk?{...s.bk}:null,hash:s.hash||0,
 // Chess960 identity fields — only present on Chess960 states (chess960.js).
 // Using conditional spread avoids adding undefined keys to standard-chess states.
 ...(s.chess960?{chess960:true}:{}),
@@ -2194,6 +2209,10 @@ function _castleSide(mv,s){
   //   were silently dropped from the move list. Fix: check both mv.castle
   //   (top-level, set by executeMove) and mv.to.castle (set by pseudoMoves).
   if(mv.castle)return mv.castle;
+  // v1.2.4 round-124 (N02): an EXPLICIT null means "the player chose the ordinary
+  //   king move" — the geometric fallback below must never turn it back into
+  //   castling (Chess960: f1→g1 is both a king move and the castling target).
+  if(mv.castle===null||(mv.to&&mv.to.castle===null))return null;
   if(mv.to&&mv.to.castle)return mv.to.castle;
   // Fallback: detect by piece type + destination column.
   // In BOTH standard chess and Chess960, the king always ends on col 6
@@ -2697,7 +2716,8 @@ if(s.castlingRights.whiteQueenside&&!ns.castlingRights.whiteQueenside)h^=zobrist
 if(s.castlingRights.blackKingside&&!ns.castlingRights.blackKingside)h^=zobrist.castling[2];
 if(s.castlingRights.blackQueenside&&!ns.castlingRights.blackQueenside)h^=zobrist.castling[3];
 ns.hash=(h>>>0);
-ns.posCount.set(ns.hash,(ns.posCount.get(ns.hash)||0)+1);
+ns.posKey=_positionKey(ns);
+ns.posCount.set(ns.posKey,(ns.posCount.get(ns.posKey)||0)+1);
 return ns}
 // ===================== MAKE/UNMAKE (INCREMENTAL) =====================
 // Make/Unmake replaces cloneS for search nodes (eliminates posCount Map clone)
@@ -2937,15 +2957,17 @@ if(undo.oldCastling.blackKingside&&!s.castlingRights.blackKingside)h^=zobrist.ca
 if(undo.oldCastling.blackQueenside&&!s.castlingRights.blackQueenside)h^=zobrist.castling[3];
 s.hash=(h>>>0);
 // 12. Incremental posCount
-s.posCount.set(s.hash,(s.posCount.get(s.hash)||0)+1);
+s.posKey=_positionKey(s);
+s.posCount.set(s.posKey,(s.posCount.get(s.posKey)||0)+1);
 return undo;
 }
 
 function unmakeMv(s,undo){
 if(!undo)return;
 // 1. Decrement posCount for current hash
-const curCount=s.posCount.get(s.hash)||1;
-if(curCount<=1)s.posCount.delete(s.hash);else s.posCount.set(s.hash,curCount-1);
+const _curKey=s.posKey||_positionKey(s);
+const curCount=s.posCount.get(_curKey)||1;
+if(curCount<=1)s.posCount.delete(_curKey);else s.posCount.set(_curKey,curCount-1);
 // 2. Restore board
 const f=undo.from,t=undo.to;
 // v1.0.7 PHASE 17 FIX: Detect the "king already on target" castling case
@@ -3004,6 +3026,10 @@ s.fullMoveNumber=undo.oldFullMove;
 s.hash=undo.oldHash;
 if(s.moveHistory&&undo.oldMoveHistoryLength!==undefined)s.moveHistory.length=undo.oldMoveHistoryLength;
 s.currentTurn=undo.isBlackMove?'black':'white';
+// v1.2.4 round-124 (B7/N03): recompute LAST — every restored field (turn above
+//   all) must be back before the position identity is derived, otherwise a
+//   state that just went through a make/unmake pair keeps a stale key.
+s.posKey=_positionKey(s);
 }
 
 // gameStatus: checks all game-ending conditions per FIDE Laws of Chess (2023)
@@ -3030,7 +3056,11 @@ if(isDeadPosition(s))return'draw_insufficient';
 // FIDE 9.6.2: 75-move rule — mandatory auto-draw
 if(s.halfMoveClock>=150)return'draw_75move';
 // FIDE 9.6.1: Fivefold repetition — mandatory auto-draw
-const repCount=(s.posCount.get(s.hash)||0);
+// v1.2.4 round-124 (B7/N03): a restored snapshot whose history could not be
+//   replayed carries repetitionUnknown — no repetition claim and no automatic
+//   fivefold draw may be invented from an unverified count.
+const _pk=s.posKey||_positionKey(s);
+const repCount=s.repetitionUnknown?0:(s.posCount.get(_pk)||0);
 if(repCount>=5)return'draw_5fold';
 // v1.2.4 round-86 (P0-39): FIDE 9.2 / 9.3 are CLAIMABLE, not automatic.
 //   The game must not end on its own; the player is asked and may accept the
@@ -3038,8 +3068,8 @@ if(repCount>=5)return'draw_5fold';
 //   raises the claim prompt instead of terminating the game.
 //   _drawClaimDeclinedHash records the position the player already declined, so
 //   the prompt is not raised again for the same position.
-if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(s.hash,'claim_50move'))return'claim_50move';
-if(repCount>=3&&!_isDrawClaimDeclined(s.hash,'claim_repetition'))return'claim_repetition';
+if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(_pk,'claim_50move'))return'claim_50move';
+if(repCount>=3&&!_isDrawClaimDeclined(_pk,'claim_repetition'))return'claim_repetition';
 // Position has legal moves and no draw condition: check or ongoing
 const k=s.currentTurn==='white'?s.wk:s.bk;return inCheck(s.board,s.currentTurn,k)?'check':'ongoing'}
 
@@ -3440,6 +3470,33 @@ function pieceZobristIdx(p){
   if(typeIdx===undefined) return 0;
   return typeIdx*2+(p.color==='white'?0:1);
 }
+// v1.2.4 round-124 (B7/N03): FIDE 9.2.2 / Appendix C "same position" identity.
+//   The 32-bit Zobrist hash stays for incremental updates and UI caches, but the
+//   repetition counter must not rest on an unchecked hash: a collision would
+//   merge two different positions and invent a draw. This key is the canonical
+//   position — pieces, side to move, castling rights BOUND TO THE SPECIFIC ROOK
+//   (Chess960) and the en-passant square ONLY when the capture is legal
+//   (_repetitionEpKey stays the single source of truth). Fixed width and no
+//   separator: the declined-claim memory splits its records on '|'.
+const _KEY_PIECE={pawn:'p',knight:'n',bishop:'b',rook:'r',queen:'q',king:'k'};
+function _positionKey(s){
+  let k=s.currentTurn==='black'?'b':'w';
+  for(let r=0;r<8;r++){
+    const row=(s.board&&s.board[r])||null;
+    for(let c=0;c<8;c++){
+      const p=row&&row[c];
+      k+=p?((_KEY_PIECE[p.type]||'?')+(p.color==='white'?'W':'B')):'..';
+    }
+  }
+  const cr=s.castlingRights||{};
+  const slot=function(on,letter,file){return on?letter+(typeof file==='number'?String(file):'-'):'--';};
+  k+=slot(cr.whiteKingside,'K',cr.whiteKingsideRookFile);
+  k+=slot(cr.whiteQueenside,'Q',cr.whiteQueensideRookFile);
+  k+=slot(cr.blackKingside,'k',cr.blackKingsideRookFile);
+  k+=slot(cr.blackQueenside,'q',cr.blackQueensideRookFile);
+  k+=_repetitionEpKey(s)===null?'--':(String(s.enPassantTarget.row)+String(s.enPassantTarget.col));
+  return k;
+}
 function computeHash(s){
   let h=0;
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){const p=s.board[r][c];if(p)h^=zobrist.pieceTable[r*8+c][pieceZobristIdx(p)];}
@@ -3456,7 +3513,7 @@ function computeHash(s){
 }
 // Hash synchronization: recomputes Zobrist hash from scratch
 // Used as fallback when incremental updates may be unreliable
-function syncHash(s){s.hash=computeHash(s)}
+function syncHash(s){s.hash=computeHash(s);s.posKey=_positionKey(s)}
 
 // v1.0.7: recomputeCastlingRights REMOVED — castling rights now owned by 🔁
 // marker validation (_validateSetupCastleMarks). initState/initChess960State
