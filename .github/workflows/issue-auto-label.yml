@@ -56,6 +56,10 @@ jobs:
             const title = (issue.title || '').toLowerCase();
             const body = (issue.body || '').toLowerCase();
             const combined = title + ' ' + body;
+            // v1.2.4 round-124 (B9-11): the RAW text is kept for the exception
+            //   class-name matcher below — a CamelCase class name cannot be
+            //   recognised in the lowercased copy.
+            const rawCombined = (issue.title || '') + ' ' + (issue.body || '');
             // v1.2.4 round-91 (P0-17): the old combined.includes(k) matched
             //   2-letter keywords INSIDE words -- 'ai' in email/available/
             //   maintain, 'ui' in build/guide -- so issues were mislabelled
@@ -135,7 +139,13 @@ jobs:
               'freeze', 'hang', 'stuck', 'leak', '内存泄漏', '崩溃',
               '闪退', '卡死', 'bug', '错误', '异常'
             ];
-            if (bugKeywords.some(hasWord)) {
+            // v1.2.4 round-124 (B9-11): an exception CLASS name inside a dotted package
+            //   path (java.lang.NullPointerException) has no word boundary around the
+            //   keyword, so neither 'exception' nor ' NullPointer' matched and a
+            //   title-only crash report stayed unlabelled. Match the class name
+            //   explicitly; the ai/ui whole-word rule and every keyword are untouched.
+            const hasExceptionClassName = /(?:^|[^A-Za-z0-9_$])[A-Za-z_$][\w$]*(?:Exception|Error)(?![A-Za-z0-9_$])/.test(rawCombined);
+            if (bugKeywords.some(hasWord) || hasExceptionClassName) {
               labelsToAdd.add('bug');
             }
 
