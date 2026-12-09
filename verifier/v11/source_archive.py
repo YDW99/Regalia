@@ -230,9 +230,9 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   Previous round-124 (B7) pin 5da7405f1aa6a3d10c90b1ebc2edf7fc9eda82d3eb9f05edc3d0c13845bb7eff / 1797082 B / 29389 LF retained above as history.
 # v1.2.4 round-124 (P14): a setup commit fixes the position only — the game starts
 #   after an explicit time-control choice (untimed by default, no inheritance).
-#   Current SHA-256 57de0f9e9269574fa2e334c5b46bd47239bfddcfd3795f121268a24d5670de68 / 1805961 B / 29504 LF.
+#   Current SHA-256 8dec282ffdbadf905ad66079e62900cb9f1955c9e1da3941e7e05c983cc3bc72 / 1810684 B / 29573 LF.
 #   Previous round-124 (N02) pin ef016ca34905778f472734c110f1f6ef0d715e9c2ff9ceb63051e700cf778d43 / 1800219 B / 29437 LF retained above as history.
-BUNDLE_SHA256 = "57de0f9e9269574fa2e334c5b46bd47239bfddcfd3795f121268a24d5670de68"
+BUNDLE_SHA256 = "8dec282ffdbadf905ad66079e62900cb9f1955c9e1da3941e7e05c983cc3bc72"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
