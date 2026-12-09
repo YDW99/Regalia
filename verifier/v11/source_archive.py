@@ -216,7 +216,11 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   items) rebuilt chess.html.
 #   Current SHA-256 a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8 / 1788780 B / 29264 LF.
 #   Previous round-122 pin b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b / 1776277 B / 29074 LF retained above as history.
-BUNDLE_SHA256 = "a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8"
+# v1.2.4 round-124: T06 (legacy mate-delivered sentinel migration) + USR-01 (About page:
+#   Stockfish provenance + FIDE Laws of Chess link) rebuilt chess.html.
+#   Current SHA-256 567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c / 1790444 B / 29279 LF.
+#   Previous round-123 pin a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8 / 1788780 B / 29264 LF retained above as history.
+BUNDLE_SHA256 = "567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
