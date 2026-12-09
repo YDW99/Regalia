@@ -208,8 +208,12 @@ function stubUi(sandbox){
   return toasts;
 }
 
-/** A stable, order-sensitive rendering of any value (Map/Set/Array/Object). */
-function canon(v){
+/** A stable, order-sensitive rendering of any value (Map/Set/Array/Object).
+ *  v1.2.4 round-124 (B7/N03): the optional `skip` set omits object keys that
+ *  carry the repetition identity (posKey / posCount) so an A/B comparison
+ *  against the frozen pre-round-112 baseline can stay byte-exact everywhere
+ *  else. */
+function canon(v,skip){
   const seen=new Set();
   const walk=(x)=>{
     if(x===null)return 'null';
@@ -231,7 +235,7 @@ function canon(v){
     }else if(tag==='[object Set]'){
       out='{Set:['+Array.from(x.values()).map(walk).join(',')+']}';
     }else{
-      const keys=Object.keys(x).sort();
+      const keys=Object.keys(x).sort().filter(function(k){return !(skip&&skip.has(k));});
       out='{'+keys.map(k=>JSON.stringify(k)+':'+walk(x[k])).join(',')+'}';
     }
     seen.delete(x);
@@ -379,7 +383,14 @@ function compareTextStage(syncText,workerText,label){
     if(HAVE_BASELINE){
       const baseFull=B._parsePGN(fx.pgn);
       const curFull=S._parsePGN(fx.pgn);
-      H.check(canon(baseFull)===canon(curFull),label+' [A/B vs fixed pre-round-112 object]: the parse result is byte-identical to the baseline');
+      // v1.2.4 round-124 (B7/N03): the parse result now carries the canonical
+      //   position key and keys posCount by it, so it is no longer byte-identical
+      //   to the baseline. Compare every other field byte-exactly and assert the
+      //   new identity separately.
+      const REPETITION_IDENTITY=new Set(['posKey','posCount']);
+      H.check(canon(baseFull,REPETITION_IDENTITY)===canon(curFull,REPETITION_IDENTITY),label+' [A/B vs fixed pre-round-112 object]: the parse result is byte-identical to the baseline outside the repetition identity');
+      const _st=curFull&&curFull.moves&&curFull.moves.length?curFull.moves[0].state:null;
+      H.check(!!_st&&typeof _st.posKey==='string'&&_st.posKey.length>0&&_st.posCount instanceof Map,'B7 the current parse carries the canonical position key and a key-keyed repetition map');
     }
   }
 
