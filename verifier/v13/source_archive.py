@@ -237,9 +237,13 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   identity, the single-writer go/stop boundary, the go start receipt after a
 #   successful write, dispatched-vs-confirmed engine options and the single-record
 #   eval persistence. Rebuilt chess.html.
-#   Current SHA-256 81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2 / 1828774 B / 29851 LF.
+#   Previous round-124 (engine + analysis, first build) pin 81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2 / 1828774 B / 29851 LF retained above as history.
+# v1.2.4 round-124 (CI fix): the PGN worker's source list now carries the splitter's
+#   tag helpers — without them every worker parse failed with "is not defined"
+#   (caught by o04 in CI). Rebuilt chess.html.
+#   Current SHA-256 852a2d5b8cd24f9aa74d7b922039e6d7ac7c37ffc0523d5491739dcd334e6bae / 1829103 B / 29856 LF.
 #   Previous round-124 (P14) pin 4eda7d806e8e0ee79ed712ebc1956097404384fea8c21262a9d59bbf2b4de206 / 1812758 B / 29608 LF retained above as history.
-BUNDLE_SHA256 = "81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2"
+BUNDLE_SHA256 = "852a2d5b8cd24f9aa74d7b922039e6d7ac7c37ffc0523d5491739dcd334e6bae"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
