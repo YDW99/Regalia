@@ -246,9 +246,12 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   Previous round-124 (worker-source CI fix) pin 852a2d5b8cd24f9aa74d7b922039e6d7ac7c37ffc0523d5491739dcd334e6bae / 1829103 B / 29856 LF retained above as history.
 # v1.2.4 round-124 (exit save): the game snapshot is written at the exit confirm and at
 #   every lifecycle flush, so the exit dialog's promise is true. Rebuilt chess.html.
-#   Current SHA-256 910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee / 1830859 B / 29880 LF.
-#   Previous round-124 (P14) pin 4eda7d806e8e0ee79ed712ebc1956097404384fea8c21262a9d59bbf2b4de206 / 1812758 B / 29608 LF retained above as history.
-BUNDLE_SHA256 = "910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee"
+#   Previous round-124 (exit save) pin 910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee / 1830859 B / 29880 LF retained above as history.
+# v1.2.4 round-125: CodeRabbit batches 11 + 12 — the first-game split carries brace
+#   comments across lines, the exit save outlives the crash-snapshot expiry, and the go
+#   start receipt now precedes the bestmove of the same search. Rebuilt chess.html.
+#   Current SHA-256 e820465d162d08e034f9400222631093697f07bd2476fdf50ec507c09919ddaf / 1839868 B / 30013 LF.
+BUNDLE_SHA256 = "e820465d162d08e034f9400222631093697f07bd2476fdf50ec507c09919ddaf"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
