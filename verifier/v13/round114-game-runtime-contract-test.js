@@ -410,7 +410,9 @@ async function exercise(name,body){
       setConfigElo(500);  window.__a=engineSettingsData.elo;
       setConfigElo(3500); window.__b=engineSettingsData.elo;
       setConfigElo(2000); window.__c=engineSettingsData.elo;
-      window.__d={value:'900'};_commitEloInput(__d);
+      // v1.2.4 round-131: the commit reads valueAsNumber, exactly like a real
+      //   <input type="number"> (parseInt('2e3',10) would give 2).
+      window.__d={value:'900',valueAsNumber:900};_commitEloInput(__d);
     `);
     check(run(s,'__a===1320'),'R128 a value below the minimum becomes the minimum (1320)');
     check(run(s,'__b===3190'),'R128 a value above the maximum becomes the maximum (3190)');
