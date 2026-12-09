@@ -78,6 +78,9 @@ import java.util.Map;
 public class SharedPreferences {
   private final Map<String,Long> longs = new HashMap<String,Long>();
   public Long getLong(String key,long def){Long v=longs.get(key);return v==null?Long.valueOf(def):v;}
+  // v1.2.4 round-130: the real SharedPreferences exposes getAll(); PgnCacheManager
+  //   uses it to seed the access high-water mark. The stub mirrors the real API.
+  public Map<String,?> getAll(){return new HashMap<String,Object>(longs);}
   public Editor edit(){return new Editor(this);}
   public static class Editor {
     private final SharedPreferences owner;
