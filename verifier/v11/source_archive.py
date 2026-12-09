@@ -220,7 +220,19 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   Stockfish provenance + FIDE Laws of Chess link) rebuilt chess.html.
 #   Current SHA-256 567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c / 1790444 B / 29279 LF.
 #   Previous round-123 pin a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8 / 1788780 B / 29264 LF retained above as history.
-BUNDLE_SHA256 = "567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c"
+# v1.2.4 round-124 (B7/N03): canonical FIDE position key for repetition counting +
+#   replay-rebuilt recovery counts rebuilt chess.html.
+#   Current SHA-256 5da7405f1aa6a3d10c90b1ebc2edf7fc9eda82d3eb9f05edc3d0c13845bb7eff / 1797082 B / 29389 LF.
+#   Previous round-124 A-batch pin 567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c / 1790444 B / 29279 LF retained above as history.
+# v1.2.4 round-124 (N02): Chess960 castling — the engine entry is executed verbatim and an
+#   ambiguous target square asks instead of picking silently. Rebuilt chess.html.
+#   Current SHA-256 ef016ca34905778f472734c110f1f6ef0d715e9c2ff9ceb63051e700cf778d43 / 1800219 B / 29437 LF.
+#   Previous round-124 (B7) pin 5da7405f1aa6a3d10c90b1ebc2edf7fc9eda82d3eb9f05edc3d0c13845bb7eff / 1797082 B / 29389 LF retained above as history.
+# v1.2.4 round-124 (P14): a setup commit fixes the position only — the game starts
+#   after an explicit time-control choice (untimed by default, no inheritance).
+#   Current SHA-256 57de0f9e9269574fa2e334c5b46bd47239bfddcfd3795f121268a24d5670de68 / 1805961 B / 29504 LF.
+#   Previous round-124 (N02) pin ef016ca34905778f472734c110f1f6ef0d715e9c2ff9ceb63051e700cf778d43 / 1800219 B / 29437 LF retained above as history.
+BUNDLE_SHA256 = "57de0f9e9269574fa2e334c5b46bd47239bfddcfd3795f121268a24d5670de68"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

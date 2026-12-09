@@ -133,25 +133,42 @@ async function exercise(name,body){
     check(run(s,'__largeSettled===1&&__largeResult===false&&moveRecords.length===0'),'R-03 cancelled worker import settles false without touching the new game',run(s,'({settled:__largeSettled,result:__largeResult,moves:moveRecords.length})'));
   });
 
-  await exercise('R-10/R-27 setup commit',async s=>{
+  await exercise('R-10/R-27/P14 setup commit',async s=>{
     run(s,`
-      gameState=initState();setupMode=true;
-      gameState.posCount=new Map([[424242,9],[gameState.hash,4]]);
-      moveRecords=[{notation:'old'}];stateHistory=[];_redoStack=[];
-      dlgTimeControl={type:'bronstein',baseSec:180,incrementSec:2,delaySec:3};
-      gameClocks={type:'sudden',baseSec:1,white:{remainingSec:1,displayRemainingSec:1,lastMoveTimestamp:1},black:{remainingSec:1,displayRemainingSec:1,lastMoveTimestamp:1}};
-      gameClockTimerId=setInterval(_tickGameClock,200);
-      toggleSetup=function(){setupMode=false;};
-      _exitSetupImpl();
+      window.__p14Commit=function(){
+        gameState=initState();setupMode=true;
+        gameState.posCount=new Map([['stale-position-key',9],[gameState.posKey,4]]);
+        moveRecords=[{notation:'old'}];stateHistory=[];_redoStack=[];
+        // A STALE value left over from the previous game — it must never leak.
+        dlgTimeControl={type:'bronstein',baseSec:180,incrementSec:2,delaySec:3};
+        gameClocks={type:'sudden',baseSec:1,white:{remainingSec:1,displayRemainingSec:1,lastMoveTimestamp:1},black:{remainingSec:1,displayRemainingSec:1,lastMoveTimestamp:1}};
+        gameClockTimerId=setInterval(_tickGameClock,200);
+        toggleSetup=function(){setupMode=false;};
+        window.__p14Evals=0;requestEngineEval=function(){__p14Evals++;};
+        doAIMove=function(){};
+        _exitSetupImpl();
+        window.__setupTimeControl=_buildTimeControlTag();
+      };
+      __p14Commit();
+    `);
+    check(run(s,'gameState.posCount instanceof Map&&gameState.posCount.size===1&&gameState.posCount.get(gameState.posKey)===1'),'R-10 setup commit retains only the new position with repetition count one',run(s,'Array.from(gameState.posCount.entries())'));
+    check(run(s,'stateHistory.length===1&&stateHistory[0].state.posCount.get(gameState.posKey)===1'),'R-10 initial setup history shares the corrected repetition semantics');
+    check(run(s,"gameClocks===null&&gameClockTimerId===null&&__setupTimeControl===null"),'P14 a setup commit creates no clock and never inherits the previous time control',run(s,'({clocks:gameClocks,tag:__setupTimeControl})'));
+    check(run(s,'isSetupStartPending()===true&&__p14Evals===0'),'P14 the game has not started until the time control is chosen',run(s,'({pending:isSetupStartPending(),evals:__p14Evals})'));
+    // explicit untimed choice
+    run(s,"window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};_confirmSetupGameStart();");
+    check(run(s,"gameClocks===null&&isSetupStartPending()===false&&__p14Evals===1&&_buildTimeControlTag()===null"),'P14 choosing untimed starts the game without clocks',run(s,'({clocks:gameClocks,evals:__p14Evals})'));
+    // explicit timed choice — the CHOSEN config, never the stale bronstein 180d3
+    run(s,`
+      __p14Commit();
+      window._setupStartCfg={type:'sudden',baseSec:600,incrementSec:0,delaySec:0};
+      _confirmSetupGameStart();
       window.__setupTimeControl=_buildTimeControlTag();
     `);
-    check(run(s,'gameState.posCount instanceof Map&&gameState.posCount.size===1&&gameState.posCount.get(gameState.hash)===1'),'R-10 setup commit retains only the new position with repetition count one',run(s,'Array.from(gameState.posCount.entries())'));
-    check(run(s,'stateHistory.length===1&&stateHistory[0].state.posCount.get(gameState.hash)===1'),'R-10 initial setup history shares the corrected repetition semantics');
-    check(run(s,'gameClocks&&gameClocks.type===\'bronstein\'&&gameClocks.baseSec===180&&gameClocks.incrementSec===2&&gameClocks.delaySec===3'),'R-27 setup commit rebuilds the selected clock configuration');
-    check(run(s,'gameClocks&&gameClocks.white.remainingSec===180&&gameClocks.black.remainingSec===180'),'R-27 both sides restart from the configured base time');
-    check(run(s,'gameClockTimerId&&Array.from(__timers.values()).filter(function(x){return x.fn===_tickGameClock&&x.interval;}).length===1'),'R-27 setup commit owns exactly one active clock timer');
-    check(run(s,'stateHistory[0].clocks&&stateHistory[0].clocks.baseSec===180&&stateHistory[0].clocks.delaySec===3'),'R-27 initial undo snapshot includes the rebuilt clocks');
-    check(run(s,'__setupTimeControl===\'[TimeControl "180d3"]\''),'R-27 PGN export preserves the configured TimeControl tag',run(s,'__setupTimeControl'));
+    check(run(s,"gameClocks&&gameClocks.type==='sudden'&&gameClocks.baseSec===600&&gameClocks.white.remainingSec===600&&gameClocks.black.remainingSec===600"),'P14 an explicit choice builds both sides from the chosen configuration',run(s,'gameClocks'));
+    check(run(s,'gameClockTimerId&&Array.from(__timers.values()).filter(function(x){return x.fn===_tickGameClock&&x.interval;}).length===1'),'P14 the chosen configuration owns exactly one active clock timer');
+    check(run(s,'stateHistory[0].clocks&&stateHistory[0].clocks.baseSec===600&&stateHistory[0].clocks.type===\'sudden\''),'P14 the initial undo snapshot carries the chosen clocks',run(s,'stateHistory[0]&&stateHistory[0].clocks'));
+    check(run(s,"__setupTimeControl==='[TimeControl \"600\"]'"),'P14 the PGN TimeControl tag follows the chosen configuration, not the stale one',run(s,'__setupTimeControl'));
   });
 
   await exercise('R-11 terminal promotion gate',async s=>{
@@ -207,6 +224,83 @@ async function exercise(name,body){
       sqClick(6,4);window.__resumed={selected:selectedSquare,legal:legalMvs.length,set:legalSet.size};
     `);
     check(run(s,'__resumed.selected&&__resumed.selected.row===6&&__resumed.selected.col===4&&__resumed.legal>0&&__resumed.set===__resumed.legal'),'R-26 first legal click after play resumes selects normally',run(s,'__resumed'));
+  });
+
+  await exercise('N02 Chess960 castling disambiguation',async s=>{
+    run(s,`
+      window.__n02Setup=function(fen,rights){
+        gameState=fenToState(fen);
+        if(rights)Object.assign(gameState.castlingRights,rights);
+        syncHash(gameState);gameState.posCount=new Map([[gameState.posKey,1]]);
+        gameVariant='chess960';playerColor='white';setupMode=false;reviewMode=false;
+        isAIThinking=false;pendingPromotion=null;gameOver=null;_gameOverStatusKey=null;
+        moveRecords=[];stateHistory=[];_redoStack=[];
+        selectedSquare=null;legalMvs=[];legalSet=new Set();
+        window.__dlg=null;
+        _r94ShowDialog=function(opts){window.__dlg=opts;return null;};
+      };
+    `);
+    // A. one square, two legal meanings -> explicit choice, never a silent pick
+    run(s,"__n02Setup('4k3/8/8/8/8/8/8/5K1R w - - 0 1',{whiteKingside:true,whiteKingsideRookFile:7});sqClick(7,5);");
+    check(run(s,"(legalMvs||[]).filter(function(m){return m.row===7&&m.col===6;}).length===2"),'N02 the engine offers BOTH meanings for g1 (ordinary king move + castling)');
+    run(s,'sqClick(7,6);');
+    check(run(s,'!!window.__dlg&&window.__dlg.buttons.length===2'),'N02 an ambiguous target raises an explicit choice instead of picking silently');
+    run(s,'window.__dlg.buttons[0].action();');
+    check(run(s,"gameState.board[7][6]&&gameState.board[7][6].type==='king'&&gameState.board[7][7]&&gameState.board[7][7].type==='rook'&&moveRecords[0].isCastling===false&&moveRecords[0].notation==='Kg1'"),'N02 choosing the ordinary move plays Kg1 and leaves the rook alone',run(s,'moveRecords[0]&&moveRecords[0].notation'));
+    // B. the castling meaning
+    run(s,"__n02Setup('4k3/8/8/8/8/8/8/5K1R w - - 0 1',{whiteKingside:true,whiteKingsideRookFile:7});sqClick(7,5);sqClick(7,6);window.__dlg.buttons[1].action();");
+    check(run(s,"gameState.board[7][6]&&gameState.board[7][6].type==='king'&&gameState.board[7][5]&&gameState.board[7][5].type==='rook'&&moveRecords[0].isCastling===true&&moveRecords[0].notation==='O-O'"),'N02 choosing castling moves the rook to f1 and still notates O-O',run(s,'moveRecords[0]&&moveRecords[0].notation'));
+    // C. tapping the participating rook castles through the engine entry
+    run(s,"__n02Setup('4k3/8/8/8/8/8/8/5K1R w - - 0 1',{whiteKingside:true,whiteKingsideRookFile:7});sqClick(7,5);sqClick(7,7);");
+    check(run(s,"!window.__dlg&&moveRecords.length===1&&moveRecords[0].isCastling===true&&gameState.board[7][5]&&gameState.board[7][5].type==='rook'&&gameState.board[7][6]&&gameState.board[7][6].type==='king'"),'N02 tapping the participating rook castles through the engine entry (no dialog)');
+    // D. castling right gone -> the same square is only an ordinary move
+    run(s,"__n02Setup('4k3/8/8/8/8/8/8/5K1R w - - 0 1',null);sqClick(7,5);sqClick(7,6);");
+    check(run(s,"!window.__dlg&&moveRecords.length===1&&moveRecords[0].isCastling===false&&moveRecords[0].notation==='Kg1'"),'N02 with the castling right gone the square runs directly as an ordinary king move');
+    // E. attacked king path -> no castling entry
+    run(s,"__n02Setup('4k3/8/8/8/8/8/8/5K1R w - - 0 1',{whiteKingside:true,whiteKingsideRookFile:7});gameState.board[0][6]={type:'rook',color:'black'};syncHash(gameState);gameState.posCount=new Map([[gameState.posKey,1]]);sqClick(7,5);");
+    check(run(s,"(legalMvs||[]).filter(function(m){return m&&m.castle;}).length===0"),'N02 a rook attacking the king path removes the castling entry');
+    // F. zero-distance king: only the rook moves
+    run(s,"__n02Setup('4k3/8/8/8/8/8/8/6KR w - - 0 1',{whiteKingside:true,whiteKingsideRookFile:7});sqClick(7,6);sqClick(7,7);");
+    check(run(s,"moveRecords.length===1&&moveRecords[0].isCastling===true&&gameState.board[7][6]&&gameState.board[7][6].type==='king'&&gameState.board[7][5]&&gameState.board[7][5].type==='rook'"),'N02 zero-distance castling (king already on g1) moves only the rook');
+    // G. king and rook swap squares
+    run(s,"__n02Setup('4k3/8/8/8/8/8/8/5KR1 w - - 0 1',{whiteKingside:true,whiteKingsideRookFile:6});sqClick(7,5);sqClick(7,6);");
+    check(run(s,"moveRecords.length===1&&moveRecords[0].isCastling===true&&gameState.board[7][6]&&gameState.board[7][6].type==='king'&&gameState.board[7][5]&&gameState.board[7][5].type==='rook'"),'N02 king-and-rook swap castling still executes as castling');
+    // H. rook already on its destination: only the king moves
+    run(s,"__n02Setup('4k3/8/8/8/8/8/8/4KR2 w - - 0 1',{whiteKingside:true,whiteKingsideRookFile:5});sqClick(7,4);sqClick(7,5);");
+    check(run(s,"moveRecords.length===1&&moveRecords[0].isCastling===true&&gameState.board[7][6]&&gameState.board[7][6].type==='king'&&gameState.board[7][5]&&gameState.board[7][5].type==='rook'"),'N02 castling with the rook already on its destination still moves the king');
+    // I. accessible hint text exists in both languages
+    check(run(s,"(_lang='zh',T('castle_rook_hint').length>0)&&(_lang='en',T('castle_rook_hint').length>0)"),'N02 the castling-rook hint has Chinese and English text');
+  });
+
+  await exercise('US delay semantics (round-124)',async s=>{
+    run(s,`
+      _updateClockDisplay=function(){};
+      window.__usDelaySetup=function(type,extra){
+        gameClocks=Object.assign({type:type,baseSec:300,incrementSec:0,delaySec:3,delayUsedSec:0,
+          white:{remainingSec:300,displayRemainingSec:300,lastMoveTimestamp:_monoNow()},
+          black:{remainingSec:300,displayRemainingSec:300,lastMoveTimestamp:_monoNow()}},extra||{});
+        gameClockExpired=null;gameOver=null;setupMode=false;reviewMode=false;
+        if(typeof window!=='undefined')window._clockPauseStart=null;
+        gameState=initState();gameState.currentTurn='white';
+      };
+      window.__usDelayElapsed=function(sec){gameClocks[gameState.currentTurn].lastMoveTimestamp=_monoNow()-sec*1000;};
+    `);
+    run(s,'__usDelaySetup("usdelay");__usDelayElapsed(2);_tickGameClock();');
+    check(run(s,'gameClocks.white.displayRemainingSec===300'),'US delay: the main clock does not move while the delay is still running');
+    run(s,'recordMoveEnd("white");');
+    check(run(s,'gameClocks.white.remainingSec===300&&gameClocks.delayUsedSec===0'),'US delay: a move inside the delay costs nothing and the turn ends with a fresh full delay');
+    run(s,'__usDelaySetup("usdelay");__usDelayElapsed(5);_tickGameClock();');
+    check(run(s,'gameClocks.white.displayRemainingSec===298'),'US delay: only the time beyond the delay is deducted');
+    run(s,'recordMoveEnd("white");');
+    check(run(s,'gameClocks.white.remainingSec===298&&gameClocks.delayUsedSec===0&&_clockDelayAllowance()===3'),'US delay: the unused delay is neither carried over nor accumulated — the next turn gets the full delay again');
+    run(s,'__usDelaySetup("usdelay",{incrementSec:5});__usDelayElapsed(5);recordMoveEnd("white");');
+    check(run(s,'gameClocks.white.remainingSec===298'),'US delay: an increment field never adds time to a delay game');
+    run(s,'__usDelaySetup("fischer",{incrementSec:5});__usDelayElapsed(2);recordMoveEnd("white");');
+    check(run(s,'gameClocks.white.remainingSec===303'),'Fischer: the increment is still credited after the move (delay and increment stay separate)');
+    run(s,'__usDelaySetup("usdelay");__usDelayElapsed(2);_pauseGameClock();');
+    check(run(s,'gameClocks.delayUsedSec===2&&_clockDelayAllowance()===1'),'US delay: a pause inside the same turn consumes the delay instead of re-granting it');
+    run(s,'window.__snapC=_snapshotClocks();_restoreClocks(__snapC);');
+    check(run(s,'gameClocks.delayUsedSec===2&&_clockDelayAllowance()===1'),'US delay: undo/redo restores the consumed delay of the same turn');
   });
 
   console.log('round114-game-runtime-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));

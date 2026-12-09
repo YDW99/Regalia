@@ -112,12 +112,12 @@ exercise('schema v2 round trip',s=>{
     gameClocks=null;__setNow(12345);window.__applied=_recoveryApplySnapshot(__snap);
   `);
   check(run(s,'__applied===true'),'valid schema v2 snapshot applies successfully');
-  check(run(s,'gameState.hash===9001&&gameState.currentTurn===\'black\'&&gameState.posCount instanceof Map&&gameState.posCount.get(9001)===2&&gameState.posCount.get(9002)===1'),'live state and repetition counts are restored');
+  check(run(s,'gameState.hash===9001&&gameState.currentTurn===\'black\'&&gameState.repetitionUnknown===true&&gameState.posCount instanceof Map&&gameState.posCount.size===0&&gameStatus(gameState)!==\'claim_repetition\''),'B7 an unreplayable snapshot is marked unknown instead of trusting its repetition map');
   check(run(s,"gameState.setupCastleMarks instanceof Set&&gameState.setupCastleMarks.has('a1')&&gameState.setupCastleMarks.has('h8')"),'live castling markers are restored as a Set');
   check(run(s,'moveRecords.length===1&&moveRecords[0].notation===\'e4\'&&playerColor===\'black\'&&aiLevel===7&&lastMove.to.col===4&&gameOver===null'),'move records, side, difficulty, last move and game-over state are restored');
-  check(run(s,'stateHistory.length===2&&stateHistory[0].state.posCount.get(8000)===1&&stateHistory[1].state.posCount.get(8001)===3'),'full stateHistory and per-entry repetition Maps are restored');
+  check(run(s,'stateHistory.length===2&&stateHistory[0].state.posCount.get(_positionKey(stateHistory[0].state))===1&&stateHistory[1].state.repetitionUnknown===true&&stateHistory[1].state.posCount.size===0'),'B7 history prefixes are rebuilt by replay; an unreplayable prefix is marked unknown');
   check(run(s,"stateHistory[1].state.setupCastleMarks instanceof Set&&stateHistory[1].state.setupCastleMarks.has('e1')&&stateHistory[1].selectedSquare.row===6"),'history-only Sets and interaction metadata are restored');
-  check(run(s,'_redoStack.length===1&&_redoStack[0].state.posCount.get(7000)===4'),'redo stack and its repetition Map are restored');
+  check(run(s,'_redoStack.length===1&&_redoStack[0].state.posCount.get(_positionKey(_redoStack[0].state))===1&&_redoStack[0].state.repetitionUnknown===false'),'B7 redo stack repetition map is rebuilt by replay');
   check(run(s,'gameClocks.type===\'bronstein\'&&gameClocks.baseSec===600&&gameClocks.incrementSec===5&&gameClocks.delaySec===3'),'clock mode and timing parameters are restored');
   check(run(s,'gameClocks.white.remainingSec===321.25&&gameClocks.white.displayRemainingSec===320.5&&gameClocks.black.remainingSec===221.5&&gameClocks.black.displayRemainingSec===221.5'),'R120-12 the side to move resumes from its live value and the other side keeps its committed value');
   check(run(s,'gameClocks.white.lastMoveTimestamp===12345&&gameClocks.black.lastMoveTimestamp===12345'),'both clock timestamps are rebased to monotonic restore time');
@@ -127,7 +127,7 @@ exercise('schema v2 round trip',s=>{
   check(run(s,"playerWhite==='Alice'&&playerBlack==='Bob'"),'imported player names survive the reset-then-restore sequence');
   check(run(s,'reviewBaseState.state===undefined&&reviewBaseState.hash===8000'),'the true pre-move review base is restored');
   check(run(s,'__renders===1&&__evals===1'),'recovery renders and schedules evaluation exactly once');
-  check(run(s,'__snap.gameState.posCount[0][1]=99;gameState.posCount.get(9001)===2'),'restored Maps do not alias the serialized snapshot');
+  check(run(s,'__snap.stateHistory[0].state.posCount[0][1]=99;stateHistory[0].state.posCount.get(_positionKey(stateHistory[0].state))===1'),'B7 rebuilt Maps do not alias the serialized snapshot');
 });
 
 exercise('legacy fallback',s=>{
@@ -139,8 +139,8 @@ exercise('legacy fallback',s=>{
     __setNow(20000);window.__legacyApplied=_recoveryApplySnapshot(__legacy);
   `);
   check(run(s,'__legacyApplied===true'),'legacy snapshot without schema v2 fields applies');
-  check(run(s,'gameState.posCount instanceof Map&&gameState.posCount.size===1&&gameState.posCount.get(6060)===1'),'missing legacy repetition data gets a safe current-position count');
-  check(run(s,'stateHistory.length===1&&stateHistory[0].state.hash===6060&&stateHistory[0].state.posCount.get(6060)===1'),'missing history gets a playable base-state fallback');
+  check(run(s,'gameState.repetitionUnknown===true&&gameState.posCount instanceof Map&&gameState.posCount.size===0&&gameStatus(gameState)!==\'claim_repetition\''),'B7 missing legacy repetition data is marked unknown, never a fabricated count of one');
+  check(run(s,'stateHistory.length===1&&stateHistory[0].state.hash===6060&&stateHistory[0].state.posCount.get(_positionKey(stateHistory[0].state))===1'),'missing history still gets a playable base-state fallback with a rebuilt count');
   check(run(s,'_redoStack.length===0'),'missing redo data falls back to an empty stack');
   check(run(s,'gameClocks.white.remainingSec===99&&gameClocks.white.displayRemainingSec===99&&gameClocks.black.remainingSec===200&&gameClocks.white.lastMoveTimestamp===20000'),'R120-12 legacy clocks rebase timestamps and the side to move resumes from its live value');
   check(run(s,'dlgTimeControl.type===\'sudden\'&&dlgTimeControl.baseSec===300&&dlgTimeControl.incrementSec===0&&dlgTimeControl.delaySec===0'),'missing legacy timeControl is derived from the clock snapshot');
@@ -166,8 +166,8 @@ exercise('terminal and corrupt-entry handling',s=>{
 exercise('R-04 export, undo/redo and repetition after recovery',s=>{
   run(s,`
     const startFEN='4k2r/8/8/8/8/8/8/4K2R w - - 0 7';
-    gameState=fenToState(startFEN);gameState.posCount=new Map([[gameState.hash,1]]);
-    window.__initialHash=gameState.hash;
+    gameState=fenToState(startFEN);gameState.posCount=new Map([[gameState.posKey,1]]);
+    window.__initialHash=gameState.hash;window.__initialKey=gameState.posKey;
     moveRecords=[];_redoStack=[];playerColor='white';aiLevel=5;
     gameOver=null;_gameOverStatusKey=null;lastMove=null;
     gameVariant=null;gameSPID=null;_setSetupFEN(startFEN);_importedStartMoveNum=7;
@@ -180,7 +180,7 @@ exercise('R-04 export, undo/redo and repetition after recovery',s=>{
     window.__afterTwoHash=gameState.hash;
     executeMove({row:7,col:5},{row:7,col:7});
     executeMove({row:0,col:5},{row:0,col:7});
-    window.__beforeRecovery={moves:moveRecords.length,history:stateHistory.length,repetition:gameState.posCount.get(__initialHash)};
+    window.__beforeRecovery={moves:moveRecords.length,history:stateHistory.length,repetition:gameState.posCount.get(__initialKey)};
     window.__integratedSnap=JSON.parse(JSON.stringify(_recoveryBuildSnapshot()));
     // Simulate a fresh process: only the serialized snapshot may supply state.
     gameState=initState();moveRecords=[];stateHistory=[];_redoStack=[];
@@ -190,10 +190,10 @@ exercise('R-04 export, undo/redo and repetition after recovery',s=>{
     window.__integratedPGN=_buildPGNString(false,false);
     window.__integratedMoveText=__integratedPGN.replace(/\{[^}]*\}/g,'').replace(/\\s+/g,' ');
     window.__afterRestore={moves:moveRecords.length,history:stateHistory.length,
-      repetition:gameState.posCount instanceof Map?gameState.posCount.get(__initialHash):null};
+      repetition:gameState.posCount instanceof Map?gameState.posCount.get(__initialKey):null};
     undoMove();window.__afterUndo={moves:moveRecords.length,history:stateHistory.length,hash:gameState.hash,redo:_redoStack.length};
     redoMove();redoMove();
-    window.__afterRedo={moves:moveRecords.length,hash:gameState.hash,repetition:gameState.posCount instanceof Map?gameState.posCount.get(__initialHash):null};
+    window.__afterRedo={moves:moveRecords.length,hash:gameState.hash,repetition:gameState.posCount instanceof Map?gameState.posCount.get(__initialKey):null};
     window.__cycleError='';window.__claimStatus='';
     try{
       executeMove({row:7,col:7},{row:7,col:5});executeMove({row:0,col:7},{row:0,col:5});
@@ -208,7 +208,7 @@ exercise('R-04 export, undo/redo and repetition after recovery',s=>{
   check(run(s,'__integratedPGN.includes(\'[TimeControl "300+2"]\')&&__integratedMoveText.includes(\'7. Rf1 Rf8 8. Rh1 Rh8 *\')'),'R-04 recovered export retains timing and FEN move numbering',run(s,'__integratedPGN'));
   check(run(s,'__afterUndo.moves===2&&__afterUndo.history===3&&__afterUndo.hash===__afterTwoHash&&__afterUndo.redo===2'),'R-04 undo after recovery rewinds one full turn and preserves redo');
   check(run(s,'__afterRedo.moves===4&&__afterRedo.hash===__initialHash&&__afterRedo.repetition===2'),'R-04 redo after recovery restores the exact position and repetition state');
-  check(run(s,'__cycleError===\'\'&&gameState.hash===__initialHash&&gameState.posCount.get(__initialHash)===3&&__claimStatus===\'claim_repetition\''),'R-04 the next repeated cycle produces the third occurrence and a claimable repetition',run(s,'({error:__cycleError,status:__claimStatus})'));
+  check(run(s,'__cycleError===\'\'&&gameState.hash===__initialHash&&gameState.posCount.get(__initialKey)===3&&__claimStatus===\'claim_repetition\''),'R-04 the next repeated cycle produces the third occurrence and a claimable repetition',run(s,'({error:__cycleError,status:__claimStatus})'));
 });
 
 exercise('R120-06 an unfinished setup snapshot is restored into setup mode',s=>{
