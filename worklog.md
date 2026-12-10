@@ -1667,3 +1667,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 修法（用户选 A）：新增 \`_recoverySaveSnapshotNow()\`（导出为 \`window._saveRecoverySnapshot\`），接到退出弹窗确认处、\`pagehide\`／\`visibilitychange\`／\`beforeunload\` 与 \`MainActivity.flushAllState\` 的 JS 调用；未开局不写（避免空恢复提示）、恢复应用期间不写（不捕获半应用状态）。
 - 夹具：round114-recovery-v2 新增 3 条断言（未开局不写／进行中写入 localStorage 与 Java 存储／恢复应用期间不写），63/63。
 - Bundle rebuilt deterministically: 1,830,859 B / 29,880 LF / 910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee；java-lines 19,630→19,631。
+
+## round-136 统计页与文档（2026-12-11）：bundle-free
+
+- 统计页（`stats.html`，不进 bundle）：计时图调用改传 `byMove=true`（未定义的 `_timesByMove` 会让带用时棋谱的 `render()` 抛 ReferenceError、整页不更新）；非零位移显式易位的车路径／落点校验（与 round-134 零位移分支一致，写 `_rookTo` 不再覆盖第三枚棋子）；展平器嵌套深度预算；黑先判定前剥离前置注释（解析器／用时提取／展平器三处）；`_statsMoveNumber` 改用 `tokenIdxBase`（被拒记号仍占 ply，`1. zzz zzz 2. e4` 不再显示 1.）；和棋终局在评估图上留空而非画 0 cp；展平器与着法面板扫描前统一换行（仅含 CR 的行也能结束 `;` 注释）；面板回合编号接受 `1 ...`。
+- 文档：manual-zh／manual-en 的「不显示 WDL」限定为普通对局标题栏；manual-en 缓存深度保证限定为导航后的首次重绘；manual-en 按钮名 Begin→Start；PRIVACY.md 披露评估缓存的对局指纹 token；Installation.md 限定 Lv.7「全强度」条件；network_security_config.xml 注释限定 release pin 仅在 API 24+ 且 pin 未过期时成立。
+- 勘误（append-only）：round-124「退出保存」条目的弹窗承诺措辞按当时状态成立，round-131 已把退出弹窗文案改为「尽力自动保存」；round-123「未做：B9＋F17／P11」现为部分修复（见 PATCH-NOTES.md 同轮勘误）。
+- 夹具（只改强）：`round114-stats-tactics-contract-test.js` 新增 R136 断言；`round113-eval-contract-test.js` 新增终局和棋留空断言。
+- 未做：`ui.js:3317`／`:447`／`:969`／`:5777` 归 R137（bundle 轮）；`stats.html:1547-1548` 的「短距离易位前王不被将军」需不把被钉子算作攻击者的精确判定（现有 `_isKingSafe` 是保守判定，直接复用会吞掉合法易位），归 R144；`worklog.md` 的 build.gradle 门禁表述等 R139 基线定稿。
+- bundle 未重建（`chess.html` 仍为 `015b16cb…` / 1,853,600 B / 30,194 LF）；`fact:java-lines` 19,889 不变。

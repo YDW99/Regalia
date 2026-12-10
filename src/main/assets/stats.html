@@ -968,7 +968,9 @@ function parsePGN(pgnText){
       isBlackToMoveStart=true;
     }
     const result=parseFromMoveRecords(_payload.moveRecords,startFEN,headers,comments);
-    if(result){result.isBlackToMoveStart=isBlackToMoveStart;result.multiGame=_multiGame;} // round-48 (BUG-14): surface multi-game truncation
+    // v1.2.4 round-136: tokenIdx is the record index, so only a LEADING NULL PLACEHOLDER must not
+    //   count as a ply — a FEN that starts with Black adds no placeholder.
+    if(result){result.isBlackToMoveStart=isBlackToMoveStart;result.multiGame=_multiGame;result.tokenIdxBase=(_payload.moveRecords.length>0&&!_payload.moveRecords[0])?1:0;} // round-48 (BUG-14): surface multi-game truncation
     return result;
   }
 
@@ -982,7 +984,7 @@ function parsePGN(pgnText){
     // ENTIRE line to be `[...]`, which never matched single-line PGN.
     let mtCheck=text.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'').trim(); // v1.2.3 round-46 (PR53 CR#11): broadened tag regex (same as tablebase.js:211 round-40) — also strips UNQUOTED tag values such as [WhiteElo 2400], which the quoted-only round-29 regex left in the movetext (breaking Black-to-move detection and tokenization). Backtracking-safe: quoted branch unchanged, unquoted branch starts with a non-space char.
     // v1.2.4 round-126: PGN permits whitespace between the number and its dots (`1 ...`).
-    const firstNumMatch=mtCheck.match(/^(\d+[ \t]*\.+)/);
+    const firstNumMatch=_statsStripLeadingComments(mtCheck).match(/^(\d+[ \t]*\.+)/);
     if(firstNumMatch&&firstNumMatch[1].includes('...')){
       isBlackToMoveStart=true;
     }
@@ -1106,7 +1108,8 @@ function parsePGN(pgnText){
     }
     tokenIdx++;
   }
-  return {headers,moves,startFEN,comments,isBlackToMoveStart,multiGame:_multiGame,rejectedSan:rejectedSan}; // round-48 (BUG-14): multiGame flag for the truncation notice; round-108 (R-11): rejectedSan
+  // v1.2.4 round-136: the text path has no placeholder token — a rejected SAN still occupies its ply.
+  return {headers,moves,startFEN,comments,isBlackToMoveStart,multiGame:_multiGame,rejectedSan:rejectedSan,tokenIdxBase:0}; // round-48 (BUG-14): multiGame flag for the truncation notice; round-108 (R-11): rejectedSan
 }
 
 // v1.0.2 FIX: Build parsed moves from authoritative move records sent by the
@@ -1604,6 +1607,16 @@ function executeMove(state,move,notation){
           const _destPiece=state.board[move.to.row][move.to.col];
           const _destValid=!_destPiece||(_rookFrom===move.to.col&&_destPiece.type==='rook'&&_destPiece.color===piece.color);
           if(_destValid){
+            // v1.2.4 round-136: same guard as the zero-distance branch — the rook's path and
+            //   _rookTo must be free of unrelated pieces, or writing _rookTo overwrote one
+            //   (e.g. a bishop still on f1) and the page accepted the corrupted position.
+            let _rookBlocked=false;
+            for(let _c=Math.min(_rookFrom,_rookTo);_c<=Math.max(_rookFrom,_rookTo);_c++){
+              if(_c===_rookFrom)continue;
+              const _p=state.board[move.from.row][_c];
+              if(_p&&!(_p.type==='king'&&_p.color===piece.color))_rookBlocked=true;
+            }
+            if(_rookBlocked)return null;
             _isCastling=true;
             // Save the rook from the NEW board (which is a clone of state, not yet mutated).
             _savedRook=newState.board[move.from.row][_rookFrom];
@@ -2174,7 +2187,7 @@ function extractMoveTimes(pgnText){
     //   headers survived and broke this Black-to-move detection.
     let mtCheck=text.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'').trim(); // v1.2.3 round-46 (PR53 CR#11): broadened tag regex (same as tablebase.js:211 round-40) — also strips UNQUOTED tag values such as [WhiteElo 2400], which the quoted-only round-29 regex left in the movetext (breaking Black-to-move detection and tokenization). Backtracking-safe: quoted branch unchanged, unquoted branch starts with a non-space char.
     // v1.2.4 round-126: same rule as parsePGN — `1 ...` counts as Black to move.
-    const firstNumMatch=mtCheck.match(/^(\d+[ \t]*\.+)/);
+    const firstNumMatch=_statsStripLeadingComments(mtCheck).match(/^(\d+[ \t]*\.+)/);
     if(firstNumMatch&&firstNumMatch[1].includes('...'))isBlackToMoveStart=true;
   }
   // --- Parse [TimeControl "BASE+INC"] header (or "BASE" with no increment) ---
@@ -2437,14 +2450,17 @@ function _statsMoveNumber(parsed,i){
   //   the variation's own display order; mainline eval/time indices are untouched.
   const _tok=function(m){return (m&&typeof m.tokenIdx==='number'&&m.tokenIdx>=0)?m.tokenIdx:null;};
   const ply=_tok(moves&&moves[i]);
-  const first=_tok(moves&&moves[0]);
   // v1.2.4 round-124 (B9-07 / B10-07): first convert to the ply RELATIVE to the first
   //   move — the main-app record stream starts with a black-first placeholder (tokenIdx
   //   1), the standalone PGN does not (tokenIdx 0) — then add the black-first offset
   //   and the FEN start move. A variation move has no tokenIdx: its moves[] index
   //   already IS that relative ply, so the mainline placeholder offset must not be
   //   subtracted from it either ("23... e5 24. e4" must show 23... / 24. on both paths).
-  const rel=(ply===null)?i:(first===null?ply:ply-first);
+  // v1.2.4 round-136: the offset is the PLACEHOLDER count (tokenIdxBase), not the first
+  //   successful move's tokenIdx — a rejected SAN token still occupies its ply, so
+  //   "1. zzz zzz 2. e4" showed "1." instead of "2.".
+  const _base=(parsed&&typeof parsed.tokenIdxBase==='number')?parsed.tokenIdxBase:(_tok(moves&&moves[0])||0);
+  const rel=(ply===null)?i:ply-_base;
   let startMove=1;
   const fen=parsed&&parsed.startFEN;
   if(fen){const _p=String(fen).trim().split(/\s+/);const _n=Number.parseInt(_p[5],10);if(!Number.isNaN(_n)&&_n>0)startMove=_n;}
@@ -3072,7 +3088,10 @@ function renderStats(parsed,evalData){
       h+='</div></div>';
       // Per-move time bar chart
       h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_chart_title')+'</h3>';
-      h+=renderTimeChart(times,parsed,_timesByMove);
+      // v1.2.4 round-136: `times` is aligned to moves[] order (the _aligned array above), so
+      //   colour/number must come from parsed.moves. Passing the undefined _timesByMove threw a
+      //   ReferenceError that aborted render() before the page updated.
+      h+=renderTimeChart(times,parsed,true);
       h+='</div>';
       // Format hint — choose the appropriate one based on which format was used
       const hint=tm.hasTimeControl?T('time_format_hint_clk'):T('time_format_hint');
@@ -3725,6 +3744,9 @@ function renderEvalChart(evalData){
   // Filtering before drawing silently shifted every later point to the left.
   const values=evalData.map(e=>{
     if(!e||!Number.isFinite(e.eval))return null;
+    // v1.2.4 round-136: a terminal draw carries eval:0 with no cp score — the quality and
+    //   turning-point stats already exclude it; plotting it drew a false drop to 0 cp.
+    if(_statsEvalIsDrawTerminal(e))return null;
     if(e.mate)return e.mate>0?1000:-1000;
     return Math.abs(e.eval)>=90000?(e.eval>0?1000:-1000):e.eval;
   });
@@ -4266,6 +4288,19 @@ function _pgnTokenizeBody(body){
   return toks;
 }
 
+// v1.2.4 round-136: a leading comment (`;` line, `%` escape line or `{...}`) must not hide the
+//   first move-number token — the Black-to-move detection matched at the comment's first char.
+//   Declared HERE (inside the slice verifier/v13/rav-flatten-diff.js extracts); a function
+//   declaration hoists, so parsePGN() and extractMoveTimes() above can call it.
+function _statsStripLeadingComments(s){
+  let t=String(s||''),_prev=null;
+  while(t!==_prev){
+    _prev=t;
+    t=t.replace(/^\s+/,'').replace(/^%[^\n]*\n?/,'').replace(/^;[^\n]*\n?/,'').replace(/^\{[^}]*\}/,'');
+  }
+  return t;
+}
+
 // Builds the variation tree. A frame is {seq,moves,prefix,prefixMoves,anchor,
 // order,start,end,subs,parent,nested} — `parent`/`nested` answer the
 // "is this frame inside another RAV?" question in O(1) (T-09).
@@ -4276,6 +4311,10 @@ var _RAV_COPY_BUDGET=500000;
 // v1.2.4 round-131: an independent CHARACTER budget for the copied nested prefixes —
 //   the element budget alone does not bound the emitted text.
 var _RAV_CHAR_BUDGET=2000000;
+// v1.2.4 round-136: the frame walk below is recursive and the copy budgets do not bound the
+//   NESTING depth (an empty prefix reaches any depth for free) — cap it like the other budgets
+//   so a pathological input returns the original text instead of overflowing the stack.
+var _RAV_DEPTH_BUDGET=1000;
 function _pgnBuildRavTree(toks){
   var root={seq:[],moves:0,prefix:[],prefixMoves:0,anchor:-1,order:0,subs:[],parent:null,nested:false};
   var stack=[root];
@@ -4313,6 +4352,7 @@ function _pgnBuildRavTree(toks){
               nested:(parent!==root)};
       parent.subs.push(nf);
       stack.push(nf);
+      if(stack.length>_RAV_DEPTH_BUDGET){_overBudget=true;break;}
       continue;
     }
     if(tk.k==='close'){
@@ -4360,7 +4400,11 @@ function _pgnRavTextOf(fr,moveNumOf,sideOf){
 
 function _flattenNestedRavToParallel(text){
   if(!text||!text.includes('('))return text;
+  // v1.2.4 round-136: a `;` comment and a first-column `%` line end at the next LF — normalise
+  //   CR-only / CRLF text for the scan; the catch-all fallback still hands back the original.
+  const _origText=text;
   try{
+    text=String(text).replace(/\r\n?/g,'\n');
     // --- split the header block from the movetext -------------------------
     // round91 (Sonar #25): LINEAR left-to-right scan. The old single regex
     //   /^(\s*(?:\[[^\]\n]*\]\s*)*)([\s\S]*)$/ nests a quantifier and a
@@ -4461,7 +4505,7 @@ function _flattenNestedRavToParallel(text){
       // v1.2.4 round-125: PGN escape lines are comments — a leading `%` line must not
       //   hide the `1...` that says the game starts with Black.
       // v1.2.4 round-126: same rule as parsePGN / extractMoveTimes — `1 ...` counts too.
-      var _firstNum=body.replace(/^%[^\n]*\n?/gm,'').trim().match(/^(\d+[ \t]*\.+)/);
+      var _firstNum=_statsStripLeadingComments(body).match(/^(\d+[ \t]*\.+)/);
       if(_firstNum&&_firstNum[1].includes('...'))mainStartIsWhite=false;
     }
 
@@ -4575,7 +4619,7 @@ function _flattenNestedRavToParallel(text){
     if(typeof console!=='undefined'&&console&&console.warn){
       console.warn('[stats] _flattenNestedRavToParallel failed, keeping the original text: '+(e&&e.message?e.message:e));
     }
-    return text;
+    return _origText;
   }
 }
 
@@ -4644,7 +4688,9 @@ function renderPGNText(parsed,evalData,comments){
     h+='<div style="height:8px"></div>'; // blank line separator
   }
   // Remove header tags [...] (already shown in metadata section + FEN above)
-  let movetext=rawPGN.replace(/\[[^\]]*\]\s*/g,'').trim();
+  // v1.2.4 round-136: same line-ending normalisation as the flattener — a `;` comment must end
+  //   at a CR-only line break too (rawPGN itself is left untouched for the export paths).
+  let movetext=rawPGN.replace(/\r\n?/g,'\n').replace(/\[[^\]]*\]\s*/g,'').trim();
   // Piece symbol mapping: uppercase = White, lowercase = Black
   const pieceSym={K:'♔\uFE0E',Q:'♕\uFE0E',R:'♖\uFE0E',B:'♗\uFE0E',N:'♘\uFE0E'};
   // Track whose turn it is to determine pawn symbol color
@@ -4731,7 +4777,7 @@ function renderPGNText(parsed,evalData,comments){
   //   intentionally left as-is — minimal diff.)
   const _resTestSticky=/(1-0|0-1|1\/2-1\/2|\*)/y; // v1.2.3 round-49 (F4): dropped the trailing \b — `*` is a non-word char, so at a whitespace/EOS boundary there is no word boundary and a bare `*` (in-progress game) NEVER matched, losing its result-marker highlight. Tokens here are whitespace-delimited, so \b had no protective value; this also re-aligns the test regex with _resCapSticky below (no \b).
   const _resCapSticky=/(1-0|0-1|1\/2-1\/2|\*)/y;
-  const _moveNumSticky=/(\d+\.+)/y;
+  const _moveNumSticky=/(\d+[ \t]*\.+)/y; // v1.2.4 round-136: the parser accepts "1 ..." — number it the same way
   const _sanSticky=/([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?=?[QRBN]?|O-O(?:-O)?[+#]?|0-0(?:-0)?[+#]?|[a-h]x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][1-8](?:=[QRBN])?[+#]?)/y; // v1.2.4 round-124 (B4-03): the castling branches now keep the +/# suffix the variation branch already kept — otherwise renderSAN() received "O-O" and the # landed outside the clickable move.
   while(i<movetext.length){
     // Comment block {...} — display as-is (原文)
@@ -4841,7 +4887,7 @@ function renderPGNText(parsed,evalData,comments){
           vi=_j;
           continue;
         }
-        let vNumMatch=variationText.substring(vi).match(/^(\d+\.+)/);
+        let vNumMatch=variationText.substring(vi).match(/^(\d+[ \t]*\.+)/);
         if(vNumMatch){
           varRendered+='<span class="move-num">'+vNumMatch[0]+'</span> ';
           // If it ends with "...", next side is Black; otherwise White

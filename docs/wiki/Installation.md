@@ -53,7 +53,7 @@ v1.2.3 round-21 起，发布签名密钥已更换，**证书指纹与早期版�
 
 | 分类 | 能力 |
 |---|---|
-| 对局 | 与 Stockfish 19 对弈：6 个 Elo 预设（1320–3190，即 Stockfish 声明的 UCI_Elo 范围，1 级取最小值、6 级取最大值、中间等分）、全强度模式（Lv.7，关闭限制 Elo）与自定义配置（⚙️，含 Skill Level）——后两者都不是 Elo 预设；Ponder 预判（对手思考时同时思考） |
+| 对局 | 与 Stockfish 19 对弈：6 个 Elo 预设（1320–3190，即 Stockfish 声明的 UCI_Elo 范围，1 级取最小值、6 级取最大值、中间等分）、全强度模式（Lv.7，关闭限制 Elo、沿用已保存的 Skill Level——仅当 Skill Level 为 20 时才是全强度）与自定义配置（⚙️，含 Skill Level）——后两者都不是 Elo 预设；Ponder 预判（对手思考时同时思考） |
 | 变体 | **Chess960 /  Fischer 随机棋**：960 种起始位置、正确的王车易位规则、SP-ID 选择器、Shredder-FEN |
 | 计时 | 5 种模式：Sudden Death / Fischer Increment / Bronstein Delay / US Delay；低时间警告；按 FIDE 6.9 处理读秒 |
 | 分析 | 复盘模式、评估趋势图、逐手评估、走法分类（精彩/好/ blunder）、MultiPV 1–8 线 |
