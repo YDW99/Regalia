@@ -307,10 +307,13 @@ __BATCH_FIELDS__
 
     boolean isProcessAlive() { return engineAlive; }
 
-    // v1.2.4 round-134: the extracted onEngineReadyOk() now posts an async config refresh
-    //   for a batch that turned confirmed.
-    int notifyEngineInfoCalls = 0;
-    void notifyEngineInfo() { notifyEngineInfoCalls++; }
+    // v1.2.4 round-134: the extracted onEngineReadyOk() refreshes the config panel for a batch
+    //   that turned confirmed.
+    // v1.2.4 round-135: that refresh must be BUILT off the main thread and off the reader, so
+    //   the extracted body only hands it to the dedicated thread. The stub records the request
+    //   synchronously (no real thread) to keep the scenarios deterministic.
+    int engineInfoRefreshRequests = 0;
+    void postEngineInfoSnapshotAsync() { engineInfoRefreshRequests++; }
 
     /**
      * Mirror of the production sendUciCommand write path: it records the
@@ -615,13 +618,15 @@ def build_transport(stockfish_src, has_batch):
         waitForQueue(2);
         transport.respondReadyOk();
         System.out.println("FIFO_BATCH_TO_BLOCKING_FIRST batchConfirmed=" + lastResult.isConfirmed()
-                + " pending=" + transport.pendingReadyCount() + " waiterAlive=" + batchFirstWaiter.isAlive());
+                + " pending=" + transport.pendingReadyCount() + " waiterAlive=" + batchFirstWaiter.isAlive()
+                + " refresh=" + transport.engineInfoRefreshRequests);
         transport.respondReadyOk();
         batchFirstWaiter.join(1000L);
         System.out.println("FIFO_BATCH_TO_BLOCKING_SECOND result=" + batchFirstResult[0]
                 + " pending=" + transport.pendingReadyCount() + " waiterAlive=" + batchFirstWaiter.isAlive());
         transport.respondReadyOk(); // duplicate with no owner: must be harmless
-        System.out.println("FIFO_DUPLICATE_IDLE pending=" + transport.pendingReadyCount());
+        System.out.println("FIFO_DUPLICATE_IDLE pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
 
         // R-02 B: blocking -> batch. The first response releases ONLY the waiter.
         reset(-1, false);
@@ -633,10 +638,12 @@ def build_transport(stockfish_src, has_batch):
         transport.respondReadyOk();
         blockingFirstWaiter.join(1000L);
         System.out.println("FIFO_BLOCKING_TO_BATCH_FIRST result=" + blockingFirstResult[0]
-                + " batchConfirmed=" + lastResult.isConfirmed() + " pending=" + transport.pendingReadyCount());
+                + " batchConfirmed=" + lastResult.isConfirmed() + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
         transport.respondReadyOk();
         System.out.println("FIFO_BLOCKING_TO_BATCH_SECOND batchConfirmed=" + lastResult.isConfirmed()
-                + " pending=" + transport.pendingReadyCount());
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
 
         // R-02 C: timeout leaves a tombstone; its late response cannot confirm B.
         reset(-1, false);
@@ -662,13 +669,15 @@ def build_transport(stockfish_src, has_batch):
         helper.applySettings();
         android.os.Handler.runDelayed();
         System.out.println("FIFO_WATCHDOG batchConfirmed=" + lastResult.isConfirmed()
-                + " pending=" + transport.pendingReadyCount());
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
         boolean[] afterWatchdogResult = new boolean[]{false};
         Thread afterWatchdogWaiter = startBlockingWaiter(afterWatchdogResult);
         waitForQueue(2);
         transport.respondReadyOk();
         System.out.println("FIFO_AFTER_WATCHDOG_FIRST pending=" + transport.pendingReadyCount()
-                + " waiterAlive=" + afterWatchdogWaiter.isAlive());
+                + " waiterAlive=" + afterWatchdogWaiter.isAlive()
+                + " refresh=" + transport.engineInfoRefreshRequests);
         transport.respondReadyOk();
         afterWatchdogWaiter.join(1000L);
         System.out.println("FIFO_AFTER_WATCHDOG_SECOND result=" + afterWatchdogResult[0]
@@ -725,6 +734,7 @@ def build_transport(stockfish_src, has_batch):
                                  '    static EngineConfigHelper.OptionBatchResult lastResult = null;')
         harness = harness.replace('__BATCH_RESET__',
                                  '        transport._pendingReadyOkRequests.clear();\n'
+                                 '        transport.engineInfoRefreshRequests = 0;\n'
                                  '        lastResult = null;')
         harness = harness.replace('__BATCH_RESULT_PRINT__',
                                  '        if (lastResult == null) {\n'

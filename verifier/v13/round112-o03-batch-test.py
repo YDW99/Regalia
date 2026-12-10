@@ -117,6 +117,13 @@ check('_pendingReadyOkRequests' in readyok_resolver
       and 'pollFirst()' in readyok_resolver and '_pendingOptionBatches' not in readyok_resolver,
       'R-02: one readyok polls exactly one owner from the unified FIFO')
 
+# v1.2.4 round-135: the batch-confirmed config refresh must NOT be built on the main thread —
+#   the config reads take _engineOptionSendLock, whose holder can wait for two 3s readyok
+#   receipts (round-134 posted notifyEngineInfo() to the main handler and froze the UI).
+check('mainHandler' not in readyok_resolver and 'notifyEngineInfo' not in readyok_resolver
+      and 'postEngineInfoSnapshotAsync' in readyok_resolver,
+      'R-135: the batch-confirmed refresh is handed to a dedicated thread, not to the main handler')
+
 # The failure has to name the option.
 check("Failed to set option '" in batch_method and 'markWriteFailed' in batch_method,
       'O-03: a failed option is named, not swallowed')
@@ -300,26 +307,26 @@ for name in ('healthy', 'write-failure', 'busy-engine'):
 # abandoned tombstone and must never acknowledge the next request.
 raw = report['raw']
 fifo_expectations = {
-    'FIFO_BATCH_TO_BLOCKING_FIRST batchConfirmed=true pending=1 waiterAlive=true':
-        'batch to blocking: first readyok confirms only the batch',
+    'FIFO_BATCH_TO_BLOCKING_FIRST batchConfirmed=true pending=1 waiterAlive=true refresh=1':
+        'batch to blocking: first readyok confirms only the batch and refreshes once',
     'FIFO_BATCH_TO_BLOCKING_SECOND result=true pending=0 waiterAlive=false':
         'batch to blocking: second readyok releases the blocking waiter',
-    'FIFO_DUPLICATE_IDLE pending=0':
-        'duplicate readyok with no owner is harmless',
-    'FIFO_BLOCKING_TO_BATCH_FIRST result=true batchConfirmed=false pending=1':
+    'FIFO_DUPLICATE_IDLE pending=0 refresh=1':
+        'duplicate readyok with no owner is harmless and refreshes nothing',
+    'FIFO_BLOCKING_TO_BATCH_FIRST result=true batchConfirmed=false pending=1 refresh=0':
         'blocking to batch: first readyok releases only the blocking waiter',
-    'FIFO_BLOCKING_TO_BATCH_SECOND batchConfirmed=true pending=0':
-        'blocking to batch: second readyok confirms the batch',
+    'FIFO_BLOCKING_TO_BATCH_SECOND batchConfirmed=true pending=0 refresh=1':
+        'blocking to batch: second readyok confirms the batch and refreshes once',
     'FIFO_TIMEOUT result=false pending=1 waiterAlive=false':
         'timeout returns false and retains an abandoned tombstone',
     'FIFO_LATE_AFTER_TIMEOUT pending=1 waiterAlive=true result=false':
         'late readyok consumes its own timeout tombstone, not the next waiter',
     'FIFO_SECOND_AFTER_TIMEOUT result=true pending=0':
         'the next waiter completes only on its own readyok',
-    'FIFO_WATCHDOG batchConfirmed=false pending=1':
+    'FIFO_WATCHDOG batchConfirmed=false pending=1 refresh=0':
         'batch watchdog abandons without dequeuing or false confirmation',
-    'FIFO_AFTER_WATCHDOG_FIRST pending=1 waiterAlive=true':
-        'post-watchdog late readyok cannot release the next waiter',
+    'FIFO_AFTER_WATCHDOG_FIRST pending=1 waiterAlive=true refresh=0':
+        'post-watchdog late readyok cannot release the next waiter or refresh',
     'FIFO_AFTER_WATCHDOG_SECOND result=true pending=0':
         'post-watchdog waiter requires its own response',
     'FIFO_TEARDOWN result=false batchConfirmed=false pending=0':
