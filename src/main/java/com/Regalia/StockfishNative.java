@@ -1645,7 +1645,13 @@ public class StockfishNative {
                     } else {
                         cancelGoStartAck();
                         synchronized (stateLock) { currentState = STATE_NONE; }
-                        postJsCallback("onEngineGoFailed(" + requestId + ")");
+                        // v1.2.4 round-134: a go CANCELLED by a stop never reached the engine —
+                        //   reporting it as a write failure shows a bogus toast (e.g. on resign).
+                        //   Both cancel paths inside sendUciCommand() need a stop that landed after
+                        //   this task was enqueued, which is exactly what _lastStopSeq records.
+                        if (!(_lastStopSeq >= enqSeq)) {
+                            postJsCallback("onEngineGoFailed(" + requestId + ")");
+                        }
                     }
                 } finally {
                     cancelGoStartAck();
@@ -1774,7 +1780,11 @@ public class StockfishNative {
                     } else {
                         cancelGoStartAck();
                         synchronized (stateLock) { currentState = STATE_NONE; }
-                        postJsCallback("onEngineGoFailed(" + requestId + ")");
+                        // v1.2.4 round-134: see engineGoInternal — a stop-cancelled go is not a
+                        //   write failure.
+                        if (!(_lastStopSeq >= enqSeq)) {
+                            postJsCallback("onEngineGoFailed(" + requestId + ")");
+                        }
                     }
                 } finally {
                     cancelGoStartAck();
@@ -4484,6 +4494,9 @@ public class StockfishNative {
             return true;
         } catch (IOException e) {
             Log.w(TAG, "writeUciLineLocked failed", e); // mobsf-ignore: android_logging
+            // v1.2.4 round-134: mirror sendUciCommand()'s failure state — a stop that never
+            //   reached the engine must not leave the bridge reporting a ready engine.
+            engineReady = false;
             return false;
         }
     }
@@ -4695,6 +4708,16 @@ public class StockfishNative {
             _pendingReadyOkRequests.pollFirst();
         }
         request.confirm();
+        // v1.2.4 round-134: an option BATCH that just turned confirmed must refresh an open
+        //   config panel — the auto-config push ran BEFORE the readyok and left it showing
+        //   "unconfirmed". Posted, never run here: notifyEngineInfo() takes the option send lock
+        //   and this is the reader thread. Only a real pending->confirmed transition pushes
+        //   (confirm() leaves confirmed=false for an abandoned request).
+        if (request.batch != null && request.confirmed) {
+            mainHandler.post(new Runnable() {
+                @Override public void run() { notifyEngineInfo(); }
+            });
+        }
     }
 
     /** Mark an unanswered batch abandoned without dequeuing its tombstone. */
@@ -6412,6 +6435,8 @@ public class StockfishNative {
      *   after it (best-effort), so the durability this comment always promised
      *   ("complete write, fsync and rename succeed") actually holds instead of
      *   contradicting the implementation.
+     *   v1.2.4 round-134: true means the file DATA is synced and the replace completed; it does
+     *   NOT guarantee the parent directory entry survives a crash (that fsync stays best-effort).
      *
      * v1.2.3 round-79 (ROB-03): 写入上限 —— 写前检查 UTF-8 字节数，超限拒绝
      *   （旧正式缓存保持原样）。JS 侧 2000-entry 上限之外的纵深防御。

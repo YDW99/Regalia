@@ -1585,6 +1585,16 @@ function executeMove(state,move,notation){
         if(_isZeroDistKingCastle){
           // 0-distance: king stays put, only the rook moves. The destination
           // holds the king itself, which is valid for this case.
+          // v1.2.4 round-134: the ROOK's path and destination must still be free of unrelated
+          //   pieces — writing _rookTo used to overwrite whatever stood there (e.g. a bishop on
+          //   f1) and the page accepted the resulting position.
+          let _rookBlocked=false;
+          for(let _c=Math.min(_rookFrom,_rookTo);_c<=Math.max(_rookFrom,_rookTo);_c++){
+            if(_c===_rookFrom)continue;
+            const _p=state.board[move.from.row][_c];
+            if(_p&&!(_p.type==='king'&&_p.color===piece.color))_rookBlocked=true;
+          }
+          if(_rookBlocked)return null;
           _isCastling=true;
           _savedRook=newState.board[move.from.row][_rookFrom];
         }else{

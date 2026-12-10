@@ -5131,7 +5131,7 @@ let _currentAiRequestId=0;
 //   posts onEngineGoStarted(<id>) after the drain) and JS re-syncs ONLY
 //   when the ack's id is STILL the current request — a superseded task's
 //   ack is ignored and its late bestmove fails the guard.
-function _invalidateAiRequest(reason){
+function _invalidateAiRequest(reason,keepBudget){
 _aiMoveRequestId++;
 // v1.2.4 round-100 (T-29): the request is void — the ack watchdog for it
 //   must not fire any more.
@@ -5144,7 +5144,10 @@ _clearGoAckWatchdog();
 //   The watchdog's OWN retry path is unaffected: it re-dispatches through
 //   doAIMove(), which bumps _aiMoveRequestId directly and never calls this
 //   function, so a single chain still stops after _GO_ACK_MAX_RETRIES.
-_goAckRetryCount=0;
+// v1.2.4 round-134: a go-WRITE failure re-dispatches the SAME turn, so it must keep the
+//   budget — zeroing it here made the two-retry cap read 0 on every failure (unbounded
+//   re-dispatch). Every other caller starts a new chain and still resets.
+if(!keepBudget)_goAckRetryCount=0;
 console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
 }
 // ============================================================================
@@ -5252,7 +5255,9 @@ let _goAckRetrying=false;
 function onEngineGoFailed(requestId){
   if(requestId!==_aiMoveRequestId)return;
   _clearGoAckWatchdog();
-  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('go-write-failed');
+  // v1.2.4 round-134: this is a SAME-TURN retry — the shared budget must survive the
+  //   invalidation (round-132/133 merged the ack-timeout and write-failure budgets).
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('go-write-failed',true);
   if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
   render();
@@ -5266,13 +5271,17 @@ function onEngineGoFailed(requestId){
     if(!_turnReplaced)console.error('[AI] engine go write kept failing — giving up after '+_goAckRetryCount+' retries');
     return;
   }
+  // v1.2.4 round-134: announce a retry and spend one ONLY when this turn really re-dispatches.
+  //   A turn that can only wait for onEngineReady() must not claim it is retrying, and must not
+  //   burn the budget.
+  const _willDispatch=(typeof _engineReady==='undefined'||_engineReady)
+    &&(typeof AndroidBridge==='undefined'||typeof AndroidBridge.isEngineReady!=='function'||AndroidBridge.isEngineReady());
+  if(!_willDispatch){showToast(T('engine_not_ready'));return;}
   showToast(T('engine_go_write_retrying'));
   _goAckRetryCount++;
-  if(typeof _engineReady!=='undefined'&&_engineReady){
-    _goWriteRetrying=true;
-    try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
-    finally{_goWriteRetrying=false;}
-  }
+  _goWriteRetrying=true;
+  try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
+  finally{_goWriteRetrying=false;}
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
@@ -14621,7 +14630,9 @@ function _pgmLeadingTagsEnd(line){
   while(i<n){
     while(i<n&&(line.charAt(i)===' '||line.charAt(i)==='\t'))i++;
     if(line.charAt(i)!=='[')break;
-    const m=/^\[[A-Za-z0-9_]+\s+"((?:[^"\\]|\\.)*)"\s*\]/.exec(line.slice(i));
+    // v1.2.4 round-134: accept the SAME unquoted form the movetext cleaner strips (round-40),
+    //   so a file carrying [Event A] still ends its tag section and the next game is split.
+    const m=/^\[[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/.exec(line.slice(i));
     if(!m)break;
     i+=m[0].length;end=i;
   }
@@ -17287,10 +17298,9 @@ function _pgnFileReadUnconfirmed(){
 }
 function onPGNImportCancelled(requestId){
   if(requestId==null||requestId!==_pgnFileRequestActive)return;
-  _pgnFileRequestActive=_pgnFileRequestPrev;
-  _pgnFileRequestPrev=null;
-  _pgnFileRequestPrevBeforePick=null;
-  _replayStashedPgnRead();
+  // v1.2.4 round-134: restore the WHOLE chain like the failed-pick path — clearing
+  //   _pgnFileRequestPrev stranded an earlier stashed read that only that id can replay.
+  _restorePgnRequestsAfterFailedPick();
 }
 // v1.2.4 round-124 (B10-02): the native side reports an ASYNC start failure WITH the
 //   request id. Only the still-active pick gives the previous request back — a newer
@@ -17423,9 +17433,14 @@ function _pgnLooksParseable(text){
   //   not a move) and the promotion shorthands the parser supports (a8Q / a8=Q, with an
   //   optional check/mate suffix) count as moves. A file with no move is still rejected.
   const body=String(text)
+    // v1.2.4 round-134: a PGN escape line ('%' in column 0) is a COMMENT — the real parser drops
+    //   it, so its text must not count as a move here either.
+    .replace(/^%[^\n]*$/gm,' ')
     .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'')
     .replace(/\{[^}]*\}/g,' ');
-  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
+  // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
+  //   must not reject a file whose only move is written in lower case.
+  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?|0-0(?:-0)?|o-o(?:-o)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
 }
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
@@ -19043,11 +19058,17 @@ function _confirmSetupGameStart(){
     const _n=(typeof _el.valueAsNumber==='number')?_el.valueAsNumber:Number.parseFloat(_el.value);
     return (Number.isFinite(_n)&&Number.isInteger(_n))?_n:null;
   };
+  // v1.2.4 round-134: the range belongs to the SAME parsed value the clock is built from.
+  //   The oninput clamp reads parseInt, which turns "1e3" into 1 and leaves the raw text in the
+  //   field, so the confirm step used to see 1000 and start a 1000-minute game. Only a value that
+  //   came from a real field is range-checked; a field-less type (off) keeps the stored config.
+  const _hasField=function(id){return typeof document!=='undefined'&&!!document.getElementById(id);};
   const _baseMin=_fieldNum('setupStartBase',Math.round(cfg.baseSec/60));
   const _incSec=_fieldNum('setupStartInc',cfg.incrementSec);
   const _delaySec=_fieldNum('setupStartDelay',cfg.delaySec);
-  for(const _pair of [[_baseMin,'setupStartBase'],[_incSec,'setupStartInc'],[_delaySec,'setupStartDelay']]){
-    if(_pair[0]===null){
+  for(const _pair of [[_baseMin,'setupStartBase',1,600],[_incSec,'setupStartInc',0,60],[_delaySec,'setupStartDelay',0,60]]){
+    const _outOfRange=_pair[0]!==null&&_hasField(_pair[1])&&(_pair[0]<_pair[2]||_pair[0]>_pair[3]);
+    if(_pair[0]===null||_outOfRange){
       try{showToast(T('time_control_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       try{if(typeof document!=='undefined')document.getElementById(_pair[1]).focus();}catch(e){}
       return;
@@ -25412,7 +25433,9 @@ const _re=formatEval();
 let _rDelta='';
 // v1.2.4 round-113 (R-23): formatEval() has already bound score and delta to
 // the SAME reviewStep. In particular, never substitute the batch-global _sfEval.
-if(_sfEvalReady&&!_evalLoading&&reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
+// v1.2.4 round-134: formatEval() binds score AND delta to the SAME reviewStep and returns the
+//   cached pair even while another step is still analysing — the delta must not wait for it.
+if(_sfEvalReady&&reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
 // v1.0.4 Rev33: review eval bar now shows real-time depth (D), seldepth (SD),
 // nodes, and nps — matching the main eval bar's display style. During active
 // analysis (_evalLoading), the depth/seldepth/nodes/nps update in real-time

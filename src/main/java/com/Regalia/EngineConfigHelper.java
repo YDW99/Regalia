@@ -906,8 +906,13 @@ public class EngineConfigHelper {
             return;
         }
         if (v <= 0) return;
-        if ("Threads".equals(name)) { _lastAppliedThreads = v; _lastBatchThreadsIdx = -1; }
-        else if ("Hash".equals(name)) { _lastAppliedHash = v; _lastBatchHashIdx = -1; }
+        // v1.2.4 round-134: record under the SAME lock resolveApplied() reads with and
+        //   clearLastApplied() writes under, so a concurrent receipt cannot pair this value with
+        //   another observation's state.
+        synchronized (_engineOptionSendLock) {
+            if ("Threads".equals(name)) { _lastAppliedThreads = v; _lastBatchThreadsIdx = -1; }
+            else if ("Hash".equals(name)) { _lastAppliedHash = v; _lastBatchHashIdx = -1; }
+        }
     }
 
     /**

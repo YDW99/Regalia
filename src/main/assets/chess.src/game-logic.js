@@ -3824,7 +3824,7 @@ let _currentAiRequestId=0;
 //   posts onEngineGoStarted(<id>) after the drain) and JS re-syncs ONLY
 //   when the ack's id is STILL the current request — a superseded task's
 //   ack is ignored and its late bestmove fails the guard.
-function _invalidateAiRequest(reason){
+function _invalidateAiRequest(reason,keepBudget){
 _aiMoveRequestId++;
 // v1.2.4 round-100 (T-29): the request is void — the ack watchdog for it
 //   must not fire any more.
@@ -3837,7 +3837,10 @@ _clearGoAckWatchdog();
 //   The watchdog's OWN retry path is unaffected: it re-dispatches through
 //   doAIMove(), which bumps _aiMoveRequestId directly and never calls this
 //   function, so a single chain still stops after _GO_ACK_MAX_RETRIES.
-_goAckRetryCount=0;
+// v1.2.4 round-134: a go-WRITE failure re-dispatches the SAME turn, so it must keep the
+//   budget — zeroing it here made the two-retry cap read 0 on every failure (unbounded
+//   re-dispatch). Every other caller starts a new chain and still resets.
+if(!keepBudget)_goAckRetryCount=0;
 console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
 }
 // ============================================================================
@@ -3945,7 +3948,9 @@ let _goAckRetrying=false;
 function onEngineGoFailed(requestId){
   if(requestId!==_aiMoveRequestId)return;
   _clearGoAckWatchdog();
-  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('go-write-failed');
+  // v1.2.4 round-134: this is a SAME-TURN retry — the shared budget must survive the
+  //   invalidation (round-132/133 merged the ack-timeout and write-failure budgets).
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('go-write-failed',true);
   if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
   render();
@@ -3959,13 +3964,17 @@ function onEngineGoFailed(requestId){
     if(!_turnReplaced)console.error('[AI] engine go write kept failing — giving up after '+_goAckRetryCount+' retries');
     return;
   }
+  // v1.2.4 round-134: announce a retry and spend one ONLY when this turn really re-dispatches.
+  //   A turn that can only wait for onEngineReady() must not claim it is retrying, and must not
+  //   burn the budget.
+  const _willDispatch=(typeof _engineReady==='undefined'||_engineReady)
+    &&(typeof AndroidBridge==='undefined'||typeof AndroidBridge.isEngineReady!=='function'||AndroidBridge.isEngineReady());
+  if(!_willDispatch){showToast(T('engine_not_ready'));return;}
   showToast(T('engine_go_write_retrying'));
   _goAckRetryCount++;
-  if(typeof _engineReady!=='undefined'&&_engineReady){
-    _goWriteRetrying=true;
-    try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
-    finally{_goWriteRetrying=false;}
-  }
+  _goWriteRetrying=true;
+  try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
+  finally{_goWriteRetrying=false;}
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;

@@ -343,11 +343,17 @@ function _confirmSetupGameStart(){
     const _n=(typeof _el.valueAsNumber==='number')?_el.valueAsNumber:Number.parseFloat(_el.value);
     return (Number.isFinite(_n)&&Number.isInteger(_n))?_n:null;
   };
+  // v1.2.4 round-134: the range belongs to the SAME parsed value the clock is built from.
+  //   The oninput clamp reads parseInt, which turns "1e3" into 1 and leaves the raw text in the
+  //   field, so the confirm step used to see 1000 and start a 1000-minute game. Only a value that
+  //   came from a real field is range-checked; a field-less type (off) keeps the stored config.
+  const _hasField=function(id){return typeof document!=='undefined'&&!!document.getElementById(id);};
   const _baseMin=_fieldNum('setupStartBase',Math.round(cfg.baseSec/60));
   const _incSec=_fieldNum('setupStartInc',cfg.incrementSec);
   const _delaySec=_fieldNum('setupStartDelay',cfg.delaySec);
-  for(const _pair of [[_baseMin,'setupStartBase'],[_incSec,'setupStartInc'],[_delaySec,'setupStartDelay']]){
-    if(_pair[0]===null){
+  for(const _pair of [[_baseMin,'setupStartBase',1,600],[_incSec,'setupStartInc',0,60],[_delaySec,'setupStartDelay',0,60]]){
+    const _outOfRange=_pair[0]!==null&&_hasField(_pair[1])&&(_pair[0]<_pair[2]||_pair[0]>_pair[3]);
+    if(_pair[0]===null||_outOfRange){
       try{showToast(T('time_control_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       try{if(typeof document!=='undefined')document.getElementById(_pair[1]).focus();}catch(e){}
       return;

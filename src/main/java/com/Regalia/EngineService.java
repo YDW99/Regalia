@@ -279,7 +279,12 @@ public class EngineService extends Service {
         super.onDestroy();
         // round-47 (S2696 kept): 同上 —— 进程级 Service 状态复位，有意写入 static 字段。
         // round-99 (S2696): single synchronized write, same helper as onCreate().
-        publishServiceRunning(false);
+        // v1.2.4 round-134: publishServiceRunning() only takes the CLASS monitor, so it could land
+        //   between updateNotification()'s state check and its lastStatusInfo write — a stopped
+        //   service then still reported a delivered notification. Same lock as that block.
+        synchronized (serviceOwnerLock) {
+            publishServiceRunning(false);
+        }
 
         // Release wake lock (round-53 (S2696): static synchronized helper).
         releaseEngineWakeLock();

@@ -4029,7 +4029,9 @@ const _re=formatEval();
 let _rDelta='';
 // v1.2.4 round-113 (R-23): formatEval() has already bound score and delta to
 // the SAME reviewStep. In particular, never substitute the batch-global _sfEval.
-if(_sfEvalReady&&!_evalLoading&&reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
+// v1.2.4 round-134: formatEval() binds score AND delta to the SAME reviewStep and returns the
+//   cached pair even while another step is still analysing — the delta must not wait for it.
+if(_sfEvalReady&&reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
 // v1.0.4 Rev33: review eval bar now shows real-time depth (D), seldepth (SD),
 // nodes, and nps — matching the main eval bar's display style. During active
 // analysis (_evalLoading), the depth/seldepth/nodes/nps update in real-time

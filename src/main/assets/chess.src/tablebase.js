@@ -170,7 +170,9 @@ function _pgmLeadingTagsEnd(line){
   while(i<n){
     while(i<n&&(line.charAt(i)===' '||line.charAt(i)==='\t'))i++;
     if(line.charAt(i)!=='[')break;
-    const m=/^\[[A-Za-z0-9_]+\s+"((?:[^"\\]|\\.)*)"\s*\]/.exec(line.slice(i));
+    // v1.2.4 round-134: accept the SAME unquoted form the movetext cleaner strips (round-40),
+    //   so a file carrying [Event A] still ends its tag section and the next game is split.
+    const m=/^\[[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/.exec(line.slice(i));
     if(!m)break;
     i+=m[0].length;end=i;
   }
@@ -2836,10 +2838,9 @@ function _pgnFileReadUnconfirmed(){
 }
 function onPGNImportCancelled(requestId){
   if(requestId==null||requestId!==_pgnFileRequestActive)return;
-  _pgnFileRequestActive=_pgnFileRequestPrev;
-  _pgnFileRequestPrev=null;
-  _pgnFileRequestPrevBeforePick=null;
-  _replayStashedPgnRead();
+  // v1.2.4 round-134: restore the WHOLE chain like the failed-pick path — clearing
+  //   _pgnFileRequestPrev stranded an earlier stashed read that only that id can replay.
+  _restorePgnRequestsAfterFailedPick();
 }
 // v1.2.4 round-124 (B10-02): the native side reports an ASYNC start failure WITH the
 //   request id. Only the still-active pick gives the previous request back — a newer
@@ -2972,9 +2973,14 @@ function _pgnLooksParseable(text){
   //   not a move) and the promotion shorthands the parser supports (a8Q / a8=Q, with an
   //   optional check/mate suffix) count as moves. A file with no move is still rejected.
   const body=String(text)
+    // v1.2.4 round-134: a PGN escape line ('%' in column 0) is a COMMENT — the real parser drops
+    //   it, so its text must not count as a move here either.
+    .replace(/^%[^\n]*$/gm,' ')
     .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'')
     .replace(/\{[^}]*\}/g,' ');
-  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
+  // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
+  //   must not reject a file whose only move is written in lower case.
+  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?|0-0(?:-0)?|o-o(?:-o)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
 }
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
