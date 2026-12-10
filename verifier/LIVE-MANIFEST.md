@@ -104,7 +104,7 @@ _(none)_
 | `verifier/v13/round116-perf-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round116-run-all.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round116-verifier-manifest-test.py` | live | invoked by a workflow, a live runner, or imported by one |
-| `verifier/v13/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v13/run-and-log.sh` | archived | not referenced by any workflow, so it takes no part in the current gate execution; still a required file of the source archive |
 | `verifier/v13/source-checks.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/source-gate.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/source_archive.py` | live | invoked by a workflow, a live runner, or imported by one |
