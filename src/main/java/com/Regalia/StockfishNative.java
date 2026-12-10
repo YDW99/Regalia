@@ -4710,14 +4710,29 @@ public class StockfishNative {
         request.confirm();
         // v1.2.4 round-134: an option BATCH that just turned confirmed must refresh an open
         //   config panel — the auto-config push ran BEFORE the readyok and left it showing
-        //   "unconfirmed". Posted, never run here: notifyEngineInfo() takes the option send lock
-        //   and this is the reader thread. Only a real pending->confirmed transition pushes
-        //   (confirm() leaves confirmed=false for an abandoned request).
+        //   "unconfirmed". Only a real pending->confirmed transition pushes (confirm() leaves
+        //   confirmed=false for an abandoned request).
+        // v1.2.4 round-135: the refresh is BUILT on its own thread. notifyEngineInfo() reads the
+        //   config under _engineOptionSendLock, whose holder can wait for two 3s readyok
+        //   receipts (EngineConfigHelper.setEngineLimitElo) — on the main thread that froze the
+        //   UI, and the single-thread _engineExecutor can be the holder itself.
         if (request.batch != null && request.confirmed) {
-            mainHandler.post(new Runnable() {
-                @Override public void run() { notifyEngineInfo(); }
-            });
+            postEngineInfoSnapshotAsync();
         }
+    }
+
+    /**
+     * v1.2.4 round-135: build the onEngineInfo payload on a dedicated thread — neither the main
+     *   thread nor the UCI reader — and hand only the finished string to the main thread
+     *   (postJsCallback posts it itself). Never the single-thread _engineExecutor: it can be the
+     *   task holding the option send lock this snapshot waits for.
+     */
+    private void postEngineInfoSnapshotAsync() {
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() { notifyEngineInfo(); }
+        }, "SF-Info");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Mark an unanswered batch abandoned without dequeuing its tombstone. */
