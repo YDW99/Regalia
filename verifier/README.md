@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-134，2026-12-10）**：`chess.html` SHA-256 `015b16cb334622c511c91fbfd8b261c35a6bf309a34012a7da843d5fdef0222b`
-> / 1853600 B / 30194 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-137，2026-12-11）**：`chess.html` SHA-256 `d7b58da60bd355b23cb298dd5eef1025e54dfeda6a651f7337eb354983e408ed`
+> / 1860139 B / 30282 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
