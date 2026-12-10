@@ -1380,7 +1380,7 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const ref = '${{ github.ref_name }}';
+            const ref = process.env.GITHUB_REF_NAME; // a branch name containing ' would end the JS string
             await github.rest.actions.createWorkflowDispatch({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -1418,7 +1418,7 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const ref = '${{ github.ref_name }}';
+            const ref = process.env.GITHUB_REF_NAME; // a branch name containing ' would end the JS string
             await github.rest.actions.createWorkflowDispatch({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -1451,7 +1451,7 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const ref = '${{ github.ref_name }}';
+            const ref = process.env.GITHUB_REF_NAME; // a branch name containing ' would end the JS string
             await github.rest.actions.createWorkflowDispatch({
               owner: context.repo.owner,
               repo: context.repo.repo,
