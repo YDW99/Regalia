@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-131，2026-12-10）**：`chess.html` SHA-256 `bd89607a4392524c89b3d14eb3f9c17db4a32bdd22110099b345ff3149621828`
-> / 1849042 B / 30139 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-132，2026-12-10）**：`chess.html` SHA-256 `fca07df247a5637c1000c4462b631916b0788ebb593f9bf385db7cc65484b323`
+> / 1850184 B / 30156 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -319,7 +319,8 @@ bundle advanced to `19cbbce2…` (1,743,856 B / 28,594 LF) and both
   still works.
 - `round116-verifier-manifest-test.py` (6): every workflow-invoked verifier
   script must be `live` in `verifier/LIVE-MANIFEST.md`, every live/manual
-  entry must exist, and v4-v8 must stay `archived`.
+  entry must exist, and v4-v8 must stay `archived`. It enumerates only the
+  `.py` / `.js` files DIRECTLY under `verifier/v11` and `verifier/v13`.
 
 ## v13 round-115 (2026-12-07)
 

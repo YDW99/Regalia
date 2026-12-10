@@ -72,7 +72,9 @@ def main() -> int:
                 failed.append(label)
                 continue
             elapsed = time.time() - started
-            passes = proc.stdout.count("PASS ")
+            # v1.2.4 round-132: count RESULT lines by prefix, not substrings — a source
+            #   line that merely contains "PASS " must not inflate the assertion total.
+            passes = sum(1 for line in proc.stdout.splitlines() if line.startswith("PASS "))
             if proc.returncode == 0 and passes > 0:
                 total_assertions += passes
                 summary = next((line for line in reversed(proc.stdout.splitlines())
