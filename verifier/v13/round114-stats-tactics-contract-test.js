@@ -77,5 +77,31 @@ check(drawHtml.includes('<span class="classification blunder">Blunder: 0</span>'
 //   initial position the MAINLINE parse used (initState with black to move).
 run("_payload={pgn:'1... e5 (1... d5) 2. e4 *',moveRecords:null,evals:null,visualAnnotations:null,gameVariant:null};_variations=[{mainIdxBefore:0,moves:['d5'],sideAtStart:'black'}];render=function(){};selectVariationMove(0,0);");
 check(run("_variationMoves&&_variationMoves.length===1&&_variationMoves[0].notation==='d5'"),'B9-06 a variation of a Black-to-move game is replayed from the mainline initial position');
+// v1.2.4 round-136: a PGN with clock comments must render the per-move time chart — render()
+//   used to pass an undefined _timesByMove and threw before the page updated.
+run('_variationMoves=null;_variations=[];');
+const timed=render('1. e4 {3s} e5 {2s} *','en');
+check(/time-chart-bar/.test(timed),'R136 a PGN with clock comments renders the per-move time chart');
+// v1.2.4 round-136: a castling move whose rook path/destination is blocked is rejected, never
+//   applied with the rook overwriting an unrelated piece (the bishop still on f1).
+run("window.__c1=parsePGN('1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. O-O *');");
+check(run('__c1.moves.length')===6&&run('__c1.rejectedSan.length')===1&&run("__c1.moves[5].state.board[7][5]&&__c1.moves[5].state.board[7][5].type")==='bishop','R136 a blocked castling is rejected and the piece on the rook square survives');
+// v1.2.4 round-136: a leading comment must not hide the Black-to-move marker.
+run("window.__c2=parsePGN('; start\\n1 ... e5 2. e4 *');");
+check(run('__c2.isBlackToMoveStart')===true&&run("__c2.moves[0].piece.color")==='black','R136 a leading comment does not hide a Black-to-move start');
+// v1.2.4 round-136: a rejected SAN token still occupies its ply, so the next move keeps its number.
+run("window.__c3=parsePGN('1. zzz zzz 2. e4 *');");
+check(run('moveNumDisplay(0,__c3)')==='2.','R136 rejected leading tokens do not shift the displayed move number');
+// v1.2.4 round-136: the move panel numbers a spaced "1 ..." token like the parser does.
+run("_payload={pgn:'1 ... e5 2. e4 *',moveRecords:null,evals:null,visualAnnotations:null,gameVariant:null};window.__c4=renderPGNText(parsePGN(_payload.pgn),null,null);");
+check(run("__c4.includes('<span class=\"move-num\">1 ...</span>')"),'R136 the move panel numbers a spaced "1 ..." token');
+// v1.2.4 round-136: a 2000-deep RAV nesting returns the original text (depth budget) instead of
+//   recursing without a bound in the frame walk.
+run("window.__c5='1. e4 '+'(1. d5 '.repeat(2000)+')'.repeat(2000)+' *';window.__c6=_flattenNestedRavToParallel(__c5);");
+check(run('__c6===__c5'),'R136 a 2000-deep RAV nesting returns the original text');
+// v1.2.4 round-136: a FEN that starts with Black adds NO placeholder token — the ply offset
+//   stays 0 even though isBlackToMoveStart is true.
+run("_payload={pgn:'[FEN \"4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23\"]\\n\\n23... e5 24. e4 *',moveRecords:[{from:'e7',to:'e5',piece:{type:'pawn',color:'black'},notation:'e5'},{from:'e2',to:'e4',piece:{type:'pawn',color:'white'},notation:'e4'}],evals:null,visualAnnotations:null,gameVariant:null};window.__c7=parsePGN(_payload.pgn);");
+check(run('__c7.tokenIdxBase')===0&&run('moveNumDisplay(0,__c7)')==='23...'&&run('moveNumDisplay(1,__c7)')==='24.','R136 a FEN Black start without a placeholder keeps the ply offset at 0');
 if(failed){console.error(`round114-stats-tactics-contract: passed=${passed} failed=${failed}`);process.exitCode=1;}
 else console.log(`round114-stats-tactics-contract: OK passed=${passed}`);

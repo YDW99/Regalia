@@ -180,6 +180,9 @@ if(sr("typeof _statsMoveEvalPair")==='function'){
 const chart=sr("renderEvalChart([{eval:100,mate:0},null,{eval:-100,mate:0}])");
 check((chart.match(/<polyline/g)||[]).length===2,'eval chart preserves holes as separate segments instead of compressing move positions');
 check(chart.includes('20,52')&&chart.includes('580,68'),'eval chart keeps first/last original x positions and White-positive above zero');
+// v1.2.4 round-136: a terminal draw carries no cp score — it must stay a hole, not a 0 cp point.
+const drawChart=sr("renderEvalChart([{eval:500,mate:0},{eval:0,kind:'terminal',result:'1/2-1/2'}])");
+check((drawChart.match(/<polyline/g)||[]).length===1&&!drawChart.includes('580,'),'R136 a terminal draw is a hole in the eval chart, not a 0 cp point');
 
 // Exercise actual selection rendering: the second real move is White and must
 // retain evalData[tokenIdx] even though it is moves[1] after placeholder removal.
