@@ -307,6 +307,11 @@ __BATCH_FIELDS__
 
     boolean isProcessAlive() { return engineAlive; }
 
+    // v1.2.4 round-134: the extracted onEngineReadyOk() now posts an async config refresh
+    //   for a batch that turned confirmed.
+    int notifyEngineInfoCalls = 0;
+    void notifyEngineInfo() { notifyEngineInfoCalls++; }
+
     /**
      * Mirror of the production sendUciCommand write path: it records the
      * command, fails where the fixture says so, and simulates the engine's

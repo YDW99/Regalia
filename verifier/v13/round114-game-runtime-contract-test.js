@@ -516,6 +516,67 @@ async function exercise(name,body){
     check(run(s,"(_lang='zh',T('time_control_type'))==='计时方式'&&(_lang='en',T('time_control_type'))==='Time control'"),'B10-06 the selector label has the expected Chinese and English text');
   });
 
+  await exercise('R134 the setup-start range belongs to the confirmed value',async s=>{
+    run(s,`
+      window.__toasts=[];showToast=function(t){__toasts.push(t);};
+      setSetupStartPending(true);
+      window.__fields={setupStartBase:{value:'1e3',valueAsNumber:1000,focus(){}}};
+      document.getElementById=function(id){return __fields[id]||null;};
+      window._setupStartCfg={type:'sudden',baseSec:600,incrementSec:0,delaySec:0};
+      _confirmSetupGameStart();
+      window.__rejected={cfg:window._setupStartCfg,toasts:__toasts.slice(),pending:isSetupStartPending()};
+      window.__fields={setupStartBase:{value:'600',valueAsNumber:600,focus(){}}};
+      window._setupStartCfg={type:'sudden',baseSec:36000,incrementSec:0,delaySec:0};
+      window.__acceptThrew=null;
+      try{_confirmSetupGameStart();}catch(e){__acceptThrew=String(e&&e.message||e);}
+      window.__accepted={cfg:window._setupStartCfg,toasts:__toasts.slice(),threw:__acceptThrew};
+    `);
+    check(run(s,'__rejected.cfg!==null&&__rejected.toasts.length===1&&__rejected.pending===true'),'R134 an out-of-range field keeps the dialog open and starts nothing',run(s,'__rejected'));
+    check(run(s,'__accepted.cfg===null&&__accepted.toasts.length===1'),'R134 the boundary value 600 minutes passes the range gate',run(s,'__accepted'));
+  });
+
+  await exercise('R134 a go-write failure keeps the shared retry budget',async s=>{
+    run(s,`
+      __newGame();
+      gameState.currentTurn='black';playerColor='white';
+      AndroidBridge.isEngineReady=function(){return true;};
+      _engineReady=true;
+      window.__toasts=[];showToast=function(t){__toasts.push(t);};
+      window.__dispatches=0;doAIMove=function(){__dispatches++;};
+      _goAckRetryCount=0;
+      onEngineGoFailed(_aiMoveRequestId);
+      window.__after1={dispatches:__dispatches,budget:_goAckRetryCount};
+      onEngineGoFailed(_aiMoveRequestId);
+      window.__after2={dispatches:__dispatches,budget:_goAckRetryCount};
+      onEngineGoFailed(_aiMoveRequestId);
+      window.__after3={dispatches:__dispatches,budget:_goAckRetryCount,toasts:__toasts.slice()};
+      _goAckRetryCount=0;__dispatches=0;__toasts=[];
+      AndroidBridge.isEngineReady=function(){return false;};
+      onEngineGoFailed(_aiMoveRequestId);
+      window.__afterWait={dispatches:__dispatches,budget:_goAckRetryCount,toasts:__toasts.slice()};
+    `);
+    check(run(s,'__after1.dispatches===1&&__after1.budget===1'),'R134 the first write failure re-dispatches once and spends one retry',run(s,'__after1'));
+    check(run(s,'__after2.dispatches===2&&__after2.budget===2'),'R134 the second failure re-dispatches again',run(s,'__after2'));
+    check(run(s,'__after3.dispatches===2'),'R134 the third failure gives up — the invalidation no longer resets the budget',run(s,'__after3'));
+    check(run(s,'__afterWait.dispatches===0&&__afterWait.budget===0&&__afterWait.toasts.length===1'),'R134 a turn that cannot re-dispatch shows no retry and spends nothing',run(s,'__afterWait'));
+  });
+
+  await exercise('R134 cancelling the third pick keeps the request chain',async s=>{
+    run(s,`
+      __newGame();
+      window.__imports=0;window.__started=[];
+      importPGNAsync=function(){__imports++;return Promise.resolve(true);};
+      AndroidBridge.openPGNFilePicker=function(id){__started.push(id);return true;};
+      importPGNFile();window.__a=__started[0];
+      importPGNFile();window.__b=__started[1];
+      importPGNFile();window.__c=__started[2];
+      onPGNFileRead('[Event "A"]\\n\\n1. e4 *',__a);
+      onPGNImportCancelled(__c);
+      onPGNFileReadFailed(__b);
+      window.__after={imports:__imports};
+    `);
+    check(run(s,'__after.imports===1'),'R134 cancelling the newest pick keeps the chain, so the earliest stashed read still delivers',run(s,'__after'));
+  });
   console.log('round114-game-runtime-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
   if(failed)process.exitCode=1;
 })().catch(e=>{console.error(e&&e.stack||e);process.exitCode=1;});
