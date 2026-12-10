@@ -4177,6 +4177,10 @@ public class StockfishNative {
         //   the stashed and the direct-delivery path, so a later buildMultiPVJson() cannot carry
         //   an index from this search into the next result.
         clearPendingMultiPvJs();
+        // v1.2.4 round-133: this search is over — drop its accumulated MultiPV data as well, so
+        //   BOTH the stashed and the direct-delivery path share the cleanup and a later
+        //   buildMultiPVJson() cannot carry an index from this search into the next result.
+        _multiPVData.clear();
 
         _isPondering = false;
 

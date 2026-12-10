@@ -13,7 +13,11 @@ that only changes `src/` or `verifier/` runs NEITHER the publisher NOR the three
 gates: `unzip-folder-optimized.yml` accepts only pushes touching `upload.zip` or
 the workflow itself, plus PR and manual entries. The three gates therefore run
 when a later `upload.zip` is delivered, on a PR, or on a manual dispatch — they
-are not a per-push delivery gate for source-only pushes. The wiki is therefore a generated artefact of this repository — edit
+are not a per-push delivery gate for source-only pushes. The workflow invokes all
+three gates, but each one only actually executes when the trusted verifier
+snapshot already contains it — see the 「门禁电池」 section of
+[Verification](Verification). A green PR check therefore does NOT mean the wiki
+pages were verified. The wiki is therefore a generated artefact of this repository — edit
 here, never in the wiki web UI.
 
   - Home.md                  entry page / reading routes / quick facts

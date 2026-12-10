@@ -3904,7 +3904,10 @@ return;
     isAIThinking=false;_aiBarInfo='';
     _aiRetryCount=0;   // the ack watchdog owns the retry budget from here
     showToast(T('engine_go_ack_retry'));
-    doAIMove();
+    // v1.2.4 round-133: a same-turn re-dispatch must NOT reset the shared retry budget.
+    _goAckRetrying=true;
+    try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
+    finally{_goAckRetrying=false;}
   },_GO_ACK_TIMEOUT_MS);
 }
 // v1.2.4 round-85 (PR #64 Major) + round-85 review-2 (PR #64 Major): ack
@@ -3937,6 +3940,8 @@ function onEngineGoStarted(requestId){
 //   budget (_goAckRetryCount / _GO_ACK_MAX_RETRIES) — two independent budgets let a broken
 //   engine consume 2 + 2 dispatches in a single turn.
 let _goWriteRetrying=false;
+// v1.2.4 round-133: the ack-timeout re-dispatch is a same-turn retry too.
+let _goAckRetrying=false;
 function onEngineGoFailed(requestId){
   if(requestId!==_aiMoveRequestId)return;
   _clearGoAckWatchdog();
@@ -3973,7 +3978,8 @@ if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
 if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
 if(gameState.currentTurn===playerColor)return;
 // v1.2.4 round-126: a fresh AI turn gets a fresh budget (shared with the ack watchdog).
-if(!_goWriteRetrying)_goAckRetryCount=0;
+// v1.2.4 round-133: neither a go-write re-dispatch nor an ack-timeout re-dispatch may reset it.
+if(!_goWriteRetrying&&!_goAckRetrying)_goAckRetryCount=0;
 // Clear any stale safety timer from a previous failed attempt
 if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
 isAIThinking=true;

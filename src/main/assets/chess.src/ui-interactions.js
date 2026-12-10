@@ -334,23 +334,30 @@ function _confirmSetupGameStart(){
   const cfg=window._setupStartCfg;if(!cfg)return;
   // v1.2.4 round-132: the field's oninput handler uses parseInt, which silently truncates
   //   a decimal entry — validate the REAL value here and refuse to start until it is whole.
-  if(typeof document!=='undefined'){
-    for(const _id of ['setupStartBase','setupStartInc','setupStartDelay']){
-      const _el=document.getElementById(_id);
-      if(!_el)continue;
-      const _n=(typeof _el.valueAsNumber==='number')?_el.valueAsNumber:Number.parseFloat(_el.value);
-      if(!Number.isFinite(_n)||!Number.isInteger(_n)){
-        try{showToast(T('time_control_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-        try{_el.focus();}catch(e){}
-        return;
-      }
+  // v1.2.4 round-133: the clock config is built from the VALIDATED field values, not from
+  //   the parseInt-derived cfg the oninput handler left behind.
+  const _fieldNum=function(id,fallback){
+    if(typeof document==='undefined')return fallback;
+    const _el=document.getElementById(id);
+    if(!_el)return fallback;
+    const _n=(typeof _el.valueAsNumber==='number')?_el.valueAsNumber:Number.parseFloat(_el.value);
+    return (Number.isFinite(_n)&&Number.isInteger(_n))?_n:null;
+  };
+  const _baseMin=_fieldNum('setupStartBase',Math.round(cfg.baseSec/60));
+  const _incSec=_fieldNum('setupStartInc',cfg.incrementSec);
+  const _delaySec=_fieldNum('setupStartDelay',cfg.delaySec);
+  for(const _pair of [[_baseMin,'setupStartBase'],[_incSec,'setupStartInc'],[_delaySec,'setupStartDelay']]){
+    if(_pair[0]===null){
+      try{showToast(T('time_control_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      try{if(typeof document!=='undefined')document.getElementById(_pair[1]).focus();}catch(e){}
+      return;
     }
   }
   const ov=window._setupStartOverlay;
   if(ov&&typeof _closeModal==='function')_closeModal(ov);
   else if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
   window._setupStartOverlay=null;window._setupStartCfg=null;
-  if(typeof setDlgTimeControl==='function')setDlgTimeControl({type:cfg.type,baseSec:cfg.baseSec,incrementSec:cfg.incrementSec,delaySec:cfg.delaySec});
+  if(typeof setDlgTimeControl==='function')setDlgTimeControl({type:cfg.type,baseSec:_baseMin*60,incrementSec:_incSec,delaySec:_delaySec});
   if(typeof setSetupStartPending==='function')setSetupStartPending(false);
   if(typeof initGameClocks==='function')initGameClocks();
   // v1.2.4 round-124 (B5-12): the first move's elapsed time starts HERE — the

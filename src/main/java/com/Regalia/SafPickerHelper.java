@@ -831,6 +831,9 @@ public class SafPickerHelper {
                     callbacks.importSettings(content);
                 } catch (Throwable e) {
                     Log.e(TAG, "handleImportResult failed", e);
+                    // v1.2.4 round-133: a superseded read must not overwrite the CURRENT import's
+                    //   feedback — only a failure of the current generation is announced.
+                    if (gen != _settingsImportGen.get()) return;
                     callbacks.postJsCallback("if(typeof showToast==='function')showToast(" +
                             callbacks.escapeJsString(
                                     isEnglishMode() ? "Failed to read settings file" : "\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u53d6\u5931\u8d25") + ")");

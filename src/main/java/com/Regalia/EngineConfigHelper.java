@@ -916,13 +916,17 @@ public class EngineConfigHelper {
      * previous process's Threads/Hash. 0 means "unknown" for the page.
      */
     public void clearLastApplied() {
-        _lastAppliedThreads = 0;
-        _lastAppliedHash = 0;
-        _dispatchedThreads = 0;
-        _dispatchedHash = 0;
-        _lastBatch = null;
-        _lastBatchThreadsIdx = -1;
-        _lastBatchHashIdx = -1;
+        // v1.2.4 round-133: clear under the SAME lock resolveApplied() reads with, so a
+        //   concurrent receipt cannot write an old value back after the reset.
+        synchronized (_engineOptionSendLock) {
+            _lastAppliedThreads = 0;
+            _lastAppliedHash = 0;
+            _dispatchedThreads = 0;
+            _dispatchedHash = 0;
+            _lastBatch = null;
+            _lastBatchThreadsIdx = -1;
+            _lastBatchHashIdx = -1;
+        }
     }
 
     // ===================== APPLY ALL SETTINGS =====================

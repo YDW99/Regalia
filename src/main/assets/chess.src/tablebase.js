@@ -2904,7 +2904,9 @@ function onPGNFileRead(content,requestId){
     //   it, and a confirmed newer file drops the whole stash.
     // v1.2.4 round-131: keep the body ONLY while that request can still be restored — a
     //   read that lands after a new game invalidated every id must be dropped.
-    if(_pgnFileRequestActive!=null||_pgnFileRequestPrev!=null||_pgnFileRequestPrevBeforePick!=null){
+    // v1.2.4 round-133: recoverability is decided by THIS request id — a read whose id is
+    //   neither the pending predecessor nor the one before it can never be replayed.
+    if(requestId===_pgnFileRequestPrev||requestId===_pgnFileRequestPrevBeforePick){
       _pgnFileReadStashed.set(requestId,content);
     }else{
       console.warn('[Tablebase] discarding a superseded PGN file read:',requestId);
