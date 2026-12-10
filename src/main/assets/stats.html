@@ -1600,6 +1600,9 @@ function executeMove(state,move,notation){
           }
         }
       }
+      // v1.2.4 round-132: an EXPLICIT castling request that failed validation must NOT fall
+      //   through to a plain king move — that would mutate the board with the wrong move.
+      if(_explicitCastle===true&&!_isCastling)return null;
     }
   }
   let captured=_isCastling?null:newState.board[move.to.row][move.to.col];

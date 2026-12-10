@@ -200,6 +200,8 @@ const _i18n={
 'time_control_label':{zh:'计时赛设置',en:'Time Control'},
 // v1.2.4 round-124 (B10-06): visible label for the setup-start time-control selector.
 'time_control_type':{zh:'计时方式',en:'Time control'},
+  // v1.2.4 round-132: a decimal entry must be corrected, not silently truncated.
+  'time_control_invalid':{zh:'计时数值必须是整数，请修正后再开始',en:'Time values must be whole numbers — fix them before starting'},
 'time_control_off':{zh:'不计时（日常对局）',en:'Untimed (casual)'},
 'time_control_sudden':{zh:'突然死亡制',en:'Sudden Death'},
 'time_control_fischer':{zh:'菲舍尔加秒制',en:'Fischer Increment'},
@@ -3922,8 +3924,6 @@ function onEngineGoStarted(requestId){
     //   is restored. The ack is the ONLY event that resets the counter.
     _clearGoAckWatchdog();
     _goAckRetryCount=0;
-    // v1.2.4 round-125: a search that really started restores the go-write budget.
-    _goWriteRetryCount=0;
   }
 }
 // v1.2.4 round-124 (B10-11): the `go` write failed — recover ONLY the request that
@@ -3933,10 +3933,9 @@ function onEngineGoStarted(requestId){
 //   the search, so the turn is re-dispatched while the engine is up; a dead engine is
 //   picked up by onEngineReady()'s own dispatch. A turn that a new game, an undo or a
 //   finished game already replaced is NOT retried (the guards below).
-const _GO_WRITE_MAX_RETRIES=2;
-let _goWriteRetryCount=0;
-// v1.2.4 round-126: a NEW AI turn (or a replaced game) starts with a fresh budget; a
-//   re-dispatch of the SAME turn after a write failure keeps the count already used.
+// v1.2.4 round-132: the ack-timeout and the go-write-failure paths now share ONE per-turn
+//   budget (_goAckRetryCount / _GO_ACK_MAX_RETRIES) — two independent budgets let a broken
+//   engine consume 2 + 2 dispatches in a single turn.
 let _goWriteRetrying=false;
 function onEngineGoFailed(requestId){
   if(requestId!==_aiMoveRequestId)return;
@@ -3950,13 +3949,13 @@ function onEngineGoFailed(requestId){
   const _turnReplaced=gameOver||reviewMode||setupMode
     ||(typeof isSetupStartPending==='function'&&isSetupStartPending())
     ||gameState.currentTurn===playerColor;
-  if(_turnReplaced||_goWriteRetryCount>=_GO_WRITE_MAX_RETRIES){
+  if(_turnReplaced||_goAckRetryCount>=_GO_ACK_MAX_RETRIES){
     showToast(T('engine_go_write_failed'));
-    if(!_turnReplaced)console.error('[AI] engine go write kept failing — giving up after '+_goWriteRetryCount+' retries');
+    if(!_turnReplaced)console.error('[AI] engine go write kept failing — giving up after '+_goAckRetryCount+' retries');
     return;
   }
   showToast(T('engine_go_write_retrying'));
-  _goWriteRetryCount++;
+  _goAckRetryCount++;
   if(typeof _engineReady!=='undefined'&&_engineReady){
     _goWriteRetrying=true;
     try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
@@ -3973,8 +3972,8 @@ if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
 //   suspended -- the AI must not move until the player accepts or declines.
 if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
 if(gameState.currentTurn===playerColor)return;
-// v1.2.4 round-126: a fresh AI turn gets a fresh go-write budget.
-if(!_goWriteRetrying)_goWriteRetryCount=0;
+// v1.2.4 round-126: a fresh AI turn gets a fresh budget (shared with the ack watchdog).
+if(!_goWriteRetrying)_goAckRetryCount=0;
 // Clear any stale safety timer from a previous failed attempt
 if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
 isAIThinking=true;

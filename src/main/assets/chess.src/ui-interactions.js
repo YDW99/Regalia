@@ -332,6 +332,20 @@ function _refreshSetupStartFields(){
 }
 function _confirmSetupGameStart(){
   const cfg=window._setupStartCfg;if(!cfg)return;
+  // v1.2.4 round-132: the field's oninput handler uses parseInt, which silently truncates
+  //   a decimal entry — validate the REAL value here and refuse to start until it is whole.
+  if(typeof document!=='undefined'){
+    for(const _id of ['setupStartBase','setupStartInc','setupStartDelay']){
+      const _el=document.getElementById(_id);
+      if(!_el)continue;
+      const _n=(typeof _el.valueAsNumber==='number')?_el.valueAsNumber:Number.parseFloat(_el.value);
+      if(!Number.isFinite(_n)||!Number.isInteger(_n)){
+        try{showToast(T('time_control_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+        try{_el.focus();}catch(e){}
+        return;
+      }
+    }
+  }
   const ov=window._setupStartOverlay;
   if(ov&&typeof _closeModal==='function')_closeModal(ov);
   else if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
@@ -1177,6 +1191,10 @@ function _applyFlipSwitchSide(){
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   isAIThinking=false;
+  // v1.2.4 round-132: a pending HINT request of the old side is void too — its watchdog
+  //   must not restart an engine search and a late onHintMove must be dropped.
+  if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
+  isHintLoading=false;hintText='';_hintBarInfo='';
   selectedSquare=null;legalMvs=[];legalSet=new Set();
   _cachedBwrap=null;
   render();
