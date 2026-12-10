@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-09）**：本树已实施 **round-124** —— A 批、阶段 1 规则包（B7/N03、N02、P14、US delay）、第四批 6 条，以及第五批评审的 14 条新增与 B3／M05／M11／B14 并入项。round-124 的逐条记录按 append-only 台账保留在**本文件末尾的 round-120 段落内**；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-11）**：本树已实施 **round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1472,3 +1472,9 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 
 - round-123 条目「未做：… B9＋F17／P11」按当时状态成立；round-124「分析包」已实施 F17／P11（构造期同步加载不触碰模块后段绑定，token 仅在写入时惰性读取），现状态为**部分修复**——剩余部分 R120-22（构造期裁剪需移出构造函数，并同批改强 `round116-perf-contract` 的 P2-33 契约断言）仍未闭环。
 - 本轮不改任何历史行。
+
+## v1.2.4 round-137（2026-12-11）— chess.src 窄修与 bundle 重建
+
+- 统计页与文档（bundle-free，随本轮 zip）：PRIVACY.md 缓存失效说明改为按分歧后缀删除；`stats.html` 选中前缀保留 `tokenIdxBase`、黑先检测接受换行；manual-zh 补「增量路径只显示实时 D」；PATCH-NOTES 顶部当前状态指针更新。
+- `chess.src` 窄修 37 处（tablebase / ui-interactions / game-logic / ai-bridge / ui / ui-gameflow），详见 worklog.md 同轮条目。
+- **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,860,410 B / 30,285 LF / fb7c140a15223f10326a890a151b106b1470cae1c6ef3c01186c20392b0c6108**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进。

@@ -2102,6 +2102,7 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
 function _showPGNExportAnnotationDialog(callback){
   // v1.1.1 Phase 65: Track the active dialog so handleBackPress can dismiss it.
   _pgnExportDialogActive=true;
+  if(typeof window!=='undefined')window._pgnExportDialogResult=undefined;
   const overlay=document.createElement('div');
   overlay.className='dov';
   overlay.setAttribute('role','dialog');
@@ -2122,6 +2123,7 @@ function _showPGNExportAnnotationDialog(callback){
   overlay.appendChild(dlg);
   function _dismiss(result){
     _pgnExportDialogActive=false;
+    if(typeof window!=='undefined')window._pgnExportDialogResult=result;
     overlay.remove();
     callback(result);
   }
@@ -4833,9 +4835,12 @@ function _commitEloInput(el){
     ?Math.max(_ELO_MIN,Math.min(_ELO_MAX,Math.trunc(_n)))
     :((engineSettingsData&&engineSettingsData.elo)||2800);
   if(el)el.value=v;
-  setConfigElo(v);
+  // v1.2.4 round-136: NO re-render here — a blur caused by the close button's mousedown must not
+  //   replace the button under the pointer (the click would be lost and the panel would not close).
+  _applyConfigElo(v);
 }
-function setConfigElo(v){const _p=Number.parseInt(v,10);v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);renderEngineConfigAndUpdate();}
+function _applyConfigElo(v){const _p=Number.parseInt(v,10);v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);}
+function setConfigElo(v){_applyConfigElo(v);renderEngineConfigAndUpdate();}
 function toggleAutoConfig(){
   const newVal=!engineSettingsData||!engineSettingsData.autoConfig;
   // v1.2.4 round-94 (P1-11): enabling autoConfig recomputes the LIVE
@@ -4852,7 +4857,9 @@ function _applyToggleAutoConfig(newVal){
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
   _bridgeCall(function(bridge){bridge.setAutoConfig(newVal);},null,false);
   renderEngineConfigAndUpdate();
-  if(newVal){try{showToast(T('autoconfig_recomputed'));}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+  // v1.2.4 round-136: the detection runs on a background thread — announce the recomputation when
+  //   its result arrives (onEngineInfo), not before it was even requested.
+  if(newVal&&typeof window!=='undefined')window._autoConfigToastPending=true;
 }
 function exportEngineSettings(){
   _bridgeCall(function(bridge){
@@ -4936,6 +4943,7 @@ function importEngineSettings(){
 // JS callbacks from Java
 function onEngineInfo(info){
   try{engineConfigData=(typeof info==='string')?JSON.parse(info):info;
+    if(typeof window!=='undefined'&&window._autoConfigToastPending){window._autoConfigToastPending=false;try{showToast(T('autoconfig_recomputed'));}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
     // v1.0.3 FIX: Only update the config dialog if showEngineConfig is still true.
     // After settings import, onSettingsImported sets showEngineConfig=false and
     // removes the dialog overlay. But onEngineInfo may fire BEFORE onSettingsImported
@@ -6424,7 +6432,9 @@ function _updateReviewEvalUI(){
   // and its immediate predecessor. The batch-global _sfEval may belong to a
   // different step and is deliberately absent from this calculation.
   let deltaStr='';
-  if(_sfEvalReady&&!_evalLoading&&reviewStep>0&&e.delta)deltaStr=' '+e.delta;
+  // v1.2.4 round-136: e.delta comes from the CACHED pair of this step and its predecessor, so
+  //   neither the batch-global _sfEvalReady nor another step's _evalLoading may hide it.
+  if(reviewStep>0&&e.delta)deltaStr=' '+e.delta;
   // P4 SIMPLIFY: Use shared helper for consistent eval display formatting
   // v1.2.3 round-57: while an analyze-all batch search is in flight, ask
   //   _buildEvalHTML for the live nodes/nps ticker (batch never sets

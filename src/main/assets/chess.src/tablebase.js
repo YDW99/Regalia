@@ -172,7 +172,8 @@ function _pgmLeadingTagsEnd(line){
     if(line.charAt(i)!=='[')break;
     // v1.2.4 round-134: accept the SAME unquoted form the movetext cleaner strips (round-40),
     //   so a file carrying [Event A] still ends its tag section and the next game is split.
-    const m=/^\[[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/.exec(line.slice(i));
+    // v1.2.4 round-136: the body parser accepts whitespace after '[' (\[\s*); the splitter must too.
+  const m=/^\[\s*[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/.exec(line.slice(i));
     if(!m)break;
     i+=m[0].length;end=i;
   }
@@ -255,7 +256,9 @@ function _pgnFirstGameSplit(text){
     // v1.2.4 round-126: only a line that is blank in the ORIGINAL text may separate
     //   games. A line consumed by a comment — inside one, or a standalone comment line —
     //   changes nothing, so a trailing standalone comment stays inside its own game.
-    if(_vis.trim()===''&&(!/^\s*$/.test(_raw)||_startedInComment))continue;
+    // v1.2.4 round-136: a comment-consumed line ends the blank run — the cut must start AFTER
+    //   the comment, or a note that follows a blank line is dropped from the first game.
+    if(_vis.trim()===''&&(!/^\s*$/.test(_raw)||_startedInComment)){_run=_i+1;continue;}
     const _ln=_vis;
     const _isTag=_ln.charAt(0)==='[';
     // A '%' escape line is a PGN comment line: it belongs to the header
@@ -1767,10 +1770,12 @@ function importPGN(pgnText,preText){
     // stay aligned with PGN move numbers. The display layer renders null
     // entries as a dimmed "—" marker (same as the black-to-move placeholder).
     if(parsedMove?.skipped){
+      // v1.2.4 round-136: the undo snapshot is the state BEFORE the skipped token — take it
+      //   before repetitionUnknown is set and before the null placeholder is pushed.
+      stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
       // v1.2.4 round-126: a skipped token was never a real position — every later state
       //   inherits repetitionUnknown, so a repetition claim cannot be invented from it.
       replayState.repetitionUnknown=true;
-      stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
       moveRecords.push(null);
       // v1.2.3 round-49 (F2): the parse phase advances side-to-move (and
       //   fullMoveNumber when black was to move) on a skipped token — see
@@ -2815,6 +2820,13 @@ let _pgnFileRequestPrevBeforePick=null;
 // v1.2.4 round-126: EVERY earlier read is kept by request id — the single prev slot
 //   dropped A when it arrived after B and C had been picked.
 let _pgnFileReadStashed=new Map();
+// v1.2.4 round-136: the stash is keyed by request id — a body whose id can no longer be reached
+//   by the chain (active / prev / prevBeforePick) can never be replayed and must not stay alive.
+function _pruneStashedPgnReads(){
+  for(const _k of Array.from(_pgnFileReadStashed.keys())){
+    if(_k!==_pgnFileRequestActive&&_k!==_pgnFileRequestPrev&&_k!==_pgnFileRequestPrevBeforePick)_pgnFileReadStashed.delete(_k);
+  }
+}
 function _replayStashedPgnRead(){
   const _id=_pgnFileRequestActive;
   if(_id==null||!_pgnFileReadStashed.has(_id))return;
@@ -2827,6 +2839,7 @@ function _restorePgnRequestsAfterFailedPick(){
   _pgnFileRequestPrev=_pgnFileRequestPrevBeforePick;
   _pgnFileRequestPrevBeforePick=null;
   _replayStashedPgnRead();
+  _pruneStashedPgnReads();
 }
 // v1.2.4 round-124 (B10-03): the newest pick did NOT confirm a valid file, so the
 //   previous request stays active — its read may still arrive and must not be lost.
@@ -2835,6 +2848,7 @@ function _pgnFileReadUnconfirmed(){
   _pgnFileRequestPrev=null;
   _pgnFileRequestPrevBeforePick=null;
   _replayStashedPgnRead();
+  _pruneStashedPgnReads();
 }
 function onPGNImportCancelled(requestId){
   if(requestId==null||requestId!==_pgnFileRequestActive)return;
@@ -2865,6 +2879,7 @@ function importPGNFile(){
   const _prevPrev=_pgnFileRequestPrev;
   _pgnFileRequestPrev=_prev;
   _pgnFileRequestPrevBeforePick=_prevPrev;
+  _pruneStashedPgnReads();
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
@@ -2972,15 +2987,29 @@ function _pgnLooksParseable(text){
   // v1.2.4 round-131: brace comments are stripped FIRST (a `{e4}` inside a comment is
   //   not a move) and the promotion shorthands the parser supports (a8Q / a8=Q, with an
   //   optional check/mate suffix) count as moves. A file with no move is still rejected.
-  const body=String(text)
+  const _pre=String(text)
     // v1.2.4 round-134: a PGN escape line ('%' in column 0) is a COMMENT — the real parser drops
     //   it, so its text must not count as a move here either.
     .replace(/^%[^\n]*$/gm,' ')
-    .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'')
-    .replace(/\{[^}]*\}/g,' ');
+    .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
+  // v1.2.4 round-136: ONE pass over the brace comments — the regex rescanned the rest of the
+  //   text from every unclosed '{' (O(n^2) on the main thread, before the Worker starts). An
+  //   unclosed '{' truncates, exactly like the real parser.
+  let body='',_i=0;
+  for(;;){
+    const _b=_pre.indexOf('{',_i);
+    if(_b<0){body+=_pre.slice(_i);break;}
+    const _e=_pre.indexOf('}',_b+1);
+    if(_e<0)break;
+    body+=_pre.slice(_i,_b)+' ';
+    _i=_e+1;
+  }
+  // v1.2.4 round-136: a ';' rest-of-line comment is a comment to the parser too.
+  body=body.replace(/;[^\n]*/g,' ');
   // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
   //   must not reject a file whose only move is written in lower case.
-  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?|0-0(?:-0)?|o-o(?:-o)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
+  // v1.2.4 round-136: ... nor one written in mixed case (O-o), which upper-cases to O-O.
+  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|[Oo]-[Oo](?:-[Oo])?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
 }
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's

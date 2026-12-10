@@ -53,6 +53,12 @@ function _flipBoardFlipped(){boardFlipped=!boardFlipped;}
 // R-25: declined claims are keyed by position AND claim reason. A decline of
 // the 50-move claim must not suppress a distinct threefold-repetition claim.
 let _drawClaimDeclinedHash='';
+// v1.2.4 round-136: a claim the player ACCEPTED is terminal for that position — the review
+//   replay re-derives gameStatus() and must not report it as still claimable.
+let _acceptedDrawClaim=null;
+function _setAcceptedDrawClaim(key,status){
+  _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status)};
+}
 function _isDrawClaimDeclined(hash,reason){
   const key=String(hash)+'|'+reason;
   return _drawClaimDeclinedHash.split(';').includes(key);
@@ -80,7 +86,7 @@ function _setDrawClaimDeclinedKey(v){
 //   in a later turn, while the prompt stays suppressed for the position that
 //   was just declined.
 //   Callers: ui-interactions.js executeMove / undoMove / redoMove.
-function clearDrawClaimDeclined(){_drawClaimDeclinedHash='';}
+function clearDrawClaimDeclined(){_drawClaimDeclinedHash='';_acceptedDrawClaim=null;}
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -766,6 +772,8 @@ const _i18n={
 //   registration becomes a no-op.
 'recovery_prompt_title':{zh:'上次异常退出',en:'Previous session ended unexpectedly'},
 'recovery_prompt_msg':{zh:'检测到上次异常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from the previous unexpected exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
+'recovery_prompt_title_exit':{zh:'上次退出时保存的对局',en:'Game saved at your last exit'},
+'recovery_prompt_msg_exit':{zh:'检测到上次正常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from your previous normal exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
 'recovery_btn_restore':{zh:'恢复对局',en:'Restore game'},
 'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
@@ -3097,6 +3105,9 @@ if(repCount>=5)return'draw_5fold';
 //   raises the claim prompt instead of terminating the game.
 //   _drawClaimDeclinedHash records the position the player already declined, so
 //   the prompt is not raised again for the same position.
+// v1.2.4 round-136: an accepted claim ended the game on this position — report the terminal
+//   status, not the claimable one (the review's last step was analysed as an ordinary position).
+if(_acceptedDrawClaim&&_acceptedDrawClaim.key===String(_pk))return _acceptedDrawClaim.status;
 if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(_pk,'claim_50move'))return'claim_50move';
 if(repCount>=3&&!_isDrawClaimDeclined(_pk,'claim_repetition'))return'claim_repetition';
 // Position has legal moves and no draw condition: check or ongoing
@@ -4053,7 +4064,9 @@ if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAITh
 //   typeof guard degrades gracefully: if tablebase isn't available, we skip
 //   the tablebase probe and fall through to Stockfish (which is always
 //   available once the engine is ready).
-if(aiLevel===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
+// v1.2.4 round-136: the probe must follow the EFFECTIVE level, exactly like the dispatch in
+//   _requestStockfishMove() — a custom Elo (⚙️ / level 8) is not level 7.
+if((typeof getEffectiveAILevel==='function'?getEffectiveAILevel():aiLevel)===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
 // v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): bare cross-module
 //   assignment routed through tablebase.js's accessor.
 setTbLoading(true);

@@ -1360,6 +1360,12 @@ function _flipBoardFlipped(){boardFlipped=!boardFlipped;}
 // R-25: declined claims are keyed by position AND claim reason. A decline of
 // the 50-move claim must not suppress a distinct threefold-repetition claim.
 let _drawClaimDeclinedHash='';
+// v1.2.4 round-136: a claim the player ACCEPTED is terminal for that position — the review
+//   replay re-derives gameStatus() and must not report it as still claimable.
+let _acceptedDrawClaim=null;
+function _setAcceptedDrawClaim(key,status){
+  _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status)};
+}
 function _isDrawClaimDeclined(hash,reason){
   const key=String(hash)+'|'+reason;
   return _drawClaimDeclinedHash.split(';').includes(key);
@@ -1387,7 +1393,7 @@ function _setDrawClaimDeclinedKey(v){
 //   in a later turn, while the prompt stays suppressed for the position that
 //   was just declined.
 //   Callers: ui-interactions.js executeMove / undoMove / redoMove.
-function clearDrawClaimDeclined(){_drawClaimDeclinedHash='';}
+function clearDrawClaimDeclined(){_drawClaimDeclinedHash='';_acceptedDrawClaim=null;}
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -2073,6 +2079,8 @@ const _i18n={
 //   registration becomes a no-op.
 'recovery_prompt_title':{zh:'上次异常退出',en:'Previous session ended unexpectedly'},
 'recovery_prompt_msg':{zh:'检测到上次异常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from the previous unexpected exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
+'recovery_prompt_title_exit':{zh:'上次退出时保存的对局',en:'Game saved at your last exit'},
+'recovery_prompt_msg_exit':{zh:'检测到上次正常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from your previous normal exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
 'recovery_btn_restore':{zh:'恢复对局',en:'Restore game'},
 'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
@@ -4404,6 +4412,9 @@ if(repCount>=5)return'draw_5fold';
 //   raises the claim prompt instead of terminating the game.
 //   _drawClaimDeclinedHash records the position the player already declined, so
 //   the prompt is not raised again for the same position.
+// v1.2.4 round-136: an accepted claim ended the game on this position — report the terminal
+//   status, not the claimable one (the review's last step was analysed as an ordinary position).
+if(_acceptedDrawClaim&&_acceptedDrawClaim.key===String(_pk))return _acceptedDrawClaim.status;
 if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(_pk,'claim_50move'))return'claim_50move';
 if(repCount>=3&&!_isDrawClaimDeclined(_pk,'claim_repetition'))return'claim_repetition';
 // Position has legal moves and no draw condition: check or ongoing
@@ -5360,7 +5371,9 @@ if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAITh
 //   typeof guard degrades gracefully: if tablebase isn't available, we skip
 //   the tablebase probe and fall through to Stockfish (which is always
 //   available once the engine is ready).
-if(aiLevel===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
+// v1.2.4 round-136: the probe must follow the EFFECTIVE level, exactly like the dispatch in
+//   _requestStockfishMove() — a custom Elo (⚙️ / level 8) is not level 7.
+if((typeof getEffectiveAILevel==='function'?getEffectiveAILevel():aiLevel)===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
 // v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): bare cross-module
 //   assignment routed through tablebase.js's accessor.
 setTbLoading(true);
@@ -9895,6 +9908,7 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
 function _showPGNExportAnnotationDialog(callback){
   // v1.1.1 Phase 65: Track the active dialog so handleBackPress can dismiss it.
   _pgnExportDialogActive=true;
+  if(typeof window!=='undefined')window._pgnExportDialogResult=undefined;
   const overlay=document.createElement('div');
   overlay.className='dov';
   overlay.setAttribute('role','dialog');
@@ -9915,6 +9929,7 @@ function _showPGNExportAnnotationDialog(callback){
   overlay.appendChild(dlg);
   function _dismiss(result){
     _pgnExportDialogActive=false;
+    if(typeof window!=='undefined')window._pgnExportDialogResult=result;
     overlay.remove();
     callback(result);
   }
@@ -12626,9 +12641,12 @@ function _commitEloInput(el){
     ?Math.max(_ELO_MIN,Math.min(_ELO_MAX,Math.trunc(_n)))
     :((engineSettingsData&&engineSettingsData.elo)||2800);
   if(el)el.value=v;
-  setConfigElo(v);
+  // v1.2.4 round-136: NO re-render here — a blur caused by the close button's mousedown must not
+  //   replace the button under the pointer (the click would be lost and the panel would not close).
+  _applyConfigElo(v);
 }
-function setConfigElo(v){const _p=Number.parseInt(v,10);v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);renderEngineConfigAndUpdate();}
+function _applyConfigElo(v){const _p=Number.parseInt(v,10);v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);}
+function setConfigElo(v){_applyConfigElo(v);renderEngineConfigAndUpdate();}
 function toggleAutoConfig(){
   const newVal=!engineSettingsData||!engineSettingsData.autoConfig;
   // v1.2.4 round-94 (P1-11): enabling autoConfig recomputes the LIVE
@@ -12645,7 +12663,9 @@ function _applyToggleAutoConfig(newVal){
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
   _bridgeCall(function(bridge){bridge.setAutoConfig(newVal);},null,false);
   renderEngineConfigAndUpdate();
-  if(newVal){try{showToast(T('autoconfig_recomputed'));}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+  // v1.2.4 round-136: the detection runs on a background thread — announce the recomputation when
+  //   its result arrives (onEngineInfo), not before it was even requested.
+  if(newVal&&typeof window!=='undefined')window._autoConfigToastPending=true;
 }
 function exportEngineSettings(){
   _bridgeCall(function(bridge){
@@ -12729,6 +12749,7 @@ function importEngineSettings(){
 // JS callbacks from Java
 function onEngineInfo(info){
   try{engineConfigData=(typeof info==='string')?JSON.parse(info):info;
+    if(typeof window!=='undefined'&&window._autoConfigToastPending){window._autoConfigToastPending=false;try{showToast(T('autoconfig_recomputed'));}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
     // v1.0.3 FIX: Only update the config dialog if showEngineConfig is still true.
     // After settings import, onSettingsImported sets showEngineConfig=false and
     // removes the dialog overlay. But onEngineInfo may fire BEFORE onSettingsImported
@@ -14217,7 +14238,9 @@ function _updateReviewEvalUI(){
   // and its immediate predecessor. The batch-global _sfEval may belong to a
   // different step and is deliberately absent from this calculation.
   let deltaStr='';
-  if(_sfEvalReady&&!_evalLoading&&reviewStep>0&&e.delta)deltaStr=' '+e.delta;
+  // v1.2.4 round-136: e.delta comes from the CACHED pair of this step and its predecessor, so
+  //   neither the batch-global _sfEvalReady nor another step's _evalLoading may hide it.
+  if(reviewStep>0&&e.delta)deltaStr=' '+e.delta;
   // P4 SIMPLIFY: Use shared helper for consistent eval display formatting
   // v1.2.3 round-57: while an analyze-all batch search is in flight, ask
   //   _buildEvalHTML for the live nodes/nps ticker (batch never sets
@@ -14632,7 +14655,8 @@ function _pgmLeadingTagsEnd(line){
     if(line.charAt(i)!=='[')break;
     // v1.2.4 round-134: accept the SAME unquoted form the movetext cleaner strips (round-40),
     //   so a file carrying [Event A] still ends its tag section and the next game is split.
-    const m=/^\[[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/.exec(line.slice(i));
+    // v1.2.4 round-136: the body parser accepts whitespace after '[' (\[\s*); the splitter must too.
+  const m=/^\[\s*[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/.exec(line.slice(i));
     if(!m)break;
     i+=m[0].length;end=i;
   }
@@ -14715,7 +14739,9 @@ function _pgnFirstGameSplit(text){
     // v1.2.4 round-126: only a line that is blank in the ORIGINAL text may separate
     //   games. A line consumed by a comment — inside one, or a standalone comment line —
     //   changes nothing, so a trailing standalone comment stays inside its own game.
-    if(_vis.trim()===''&&(!/^\s*$/.test(_raw)||_startedInComment))continue;
+    // v1.2.4 round-136: a comment-consumed line ends the blank run — the cut must start AFTER
+    //   the comment, or a note that follows a blank line is dropped from the first game.
+    if(_vis.trim()===''&&(!/^\s*$/.test(_raw)||_startedInComment)){_run=_i+1;continue;}
     const _ln=_vis;
     const _isTag=_ln.charAt(0)==='[';
     // A '%' escape line is a PGN comment line: it belongs to the header
@@ -16227,10 +16253,12 @@ function importPGN(pgnText,preText){
     // stay aligned with PGN move numbers. The display layer renders null
     // entries as a dimmed "—" marker (same as the black-to-move placeholder).
     if(parsedMove?.skipped){
+      // v1.2.4 round-136: the undo snapshot is the state BEFORE the skipped token — take it
+      //   before repetitionUnknown is set and before the null placeholder is pushed.
+      stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
       // v1.2.4 round-126: a skipped token was never a real position — every later state
       //   inherits repetitionUnknown, so a repetition claim cannot be invented from it.
       replayState.repetitionUnknown=true;
-      stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
       moveRecords.push(null);
       // v1.2.3 round-49 (F2): the parse phase advances side-to-move (and
       //   fullMoveNumber when black was to move) on a skipped token — see
@@ -17275,6 +17303,13 @@ let _pgnFileRequestPrevBeforePick=null;
 // v1.2.4 round-126: EVERY earlier read is kept by request id — the single prev slot
 //   dropped A when it arrived after B and C had been picked.
 let _pgnFileReadStashed=new Map();
+// v1.2.4 round-136: the stash is keyed by request id — a body whose id can no longer be reached
+//   by the chain (active / prev / prevBeforePick) can never be replayed and must not stay alive.
+function _pruneStashedPgnReads(){
+  for(const _k of Array.from(_pgnFileReadStashed.keys())){
+    if(_k!==_pgnFileRequestActive&&_k!==_pgnFileRequestPrev&&_k!==_pgnFileRequestPrevBeforePick)_pgnFileReadStashed.delete(_k);
+  }
+}
 function _replayStashedPgnRead(){
   const _id=_pgnFileRequestActive;
   if(_id==null||!_pgnFileReadStashed.has(_id))return;
@@ -17287,6 +17322,7 @@ function _restorePgnRequestsAfterFailedPick(){
   _pgnFileRequestPrev=_pgnFileRequestPrevBeforePick;
   _pgnFileRequestPrevBeforePick=null;
   _replayStashedPgnRead();
+  _pruneStashedPgnReads();
 }
 // v1.2.4 round-124 (B10-03): the newest pick did NOT confirm a valid file, so the
 //   previous request stays active — its read may still arrive and must not be lost.
@@ -17295,6 +17331,7 @@ function _pgnFileReadUnconfirmed(){
   _pgnFileRequestPrev=null;
   _pgnFileRequestPrevBeforePick=null;
   _replayStashedPgnRead();
+  _pruneStashedPgnReads();
 }
 function onPGNImportCancelled(requestId){
   if(requestId==null||requestId!==_pgnFileRequestActive)return;
@@ -17325,6 +17362,7 @@ function importPGNFile(){
   const _prevPrev=_pgnFileRequestPrev;
   _pgnFileRequestPrev=_prev;
   _pgnFileRequestPrevBeforePick=_prevPrev;
+  _pruneStashedPgnReads();
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.openPGNFilePicker==='function'){
       const _req='pgnfile-'+(++_pgnFileRequestSeq);
@@ -17432,15 +17470,29 @@ function _pgnLooksParseable(text){
   // v1.2.4 round-131: brace comments are stripped FIRST (a `{e4}` inside a comment is
   //   not a move) and the promotion shorthands the parser supports (a8Q / a8=Q, with an
   //   optional check/mate suffix) count as moves. A file with no move is still rejected.
-  const body=String(text)
+  const _pre=String(text)
     // v1.2.4 round-134: a PGN escape line ('%' in column 0) is a COMMENT — the real parser drops
     //   it, so its text must not count as a move here either.
     .replace(/^%[^\n]*$/gm,' ')
-    .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'')
-    .replace(/\{[^}]*\}/g,' ');
+    .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
+  // v1.2.4 round-136: ONE pass over the brace comments — the regex rescanned the rest of the
+  //   text from every unclosed '{' (O(n^2) on the main thread, before the Worker starts). An
+  //   unclosed '{' truncates, exactly like the real parser.
+  let body='',_i=0;
+  for(;;){
+    const _b=_pre.indexOf('{',_i);
+    if(_b<0){body+=_pre.slice(_i);break;}
+    const _e=_pre.indexOf('}',_b+1);
+    if(_e<0)break;
+    body+=_pre.slice(_i,_b)+' ';
+    _i=_e+1;
+  }
+  // v1.2.4 round-136: a ';' rest-of-line comment is a comment to the parser too.
+  body=body.replace(/;[^\n]*/g,' ');
   // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
   //   must not reject a file whose only move is written in lower case.
-  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?|0-0(?:-0)?|o-o(?:-o)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
+  // v1.2.4 round-136: ... nor one written in mixed case (O-o), which upper-cases to O-O.
+  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|[Oo]-[Oo](?:-[Oo])?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
 }
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
@@ -18533,6 +18585,9 @@ function _resumeGameClock(){
 // Called when a side's clock runs out
 function _onGameClockExpired(color){
   if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
+  // v1.2.4 round-136: a modal castling choice would hide the result and block the game-over
+  //   prompt (the shared dialog is a singleton).
+  if(typeof _closeCastleDisambigDialog==='function')_closeCastleDisambigDialog();
   // v1.2.3 round-42 (42-2, P3-14): zero the flagged side's COMMITTED clock.
   //   The tick path only writes displayRemainingSec (:268) — remainingSec is
   //   committed per-move in recordMoveEnd — so after a tick-detected flag fall
@@ -18562,6 +18617,9 @@ function _onGameClockExpired(color){
     isAIThinking=false;
     if(typeof _aiBarInfo!=='undefined')_aiBarInfo='';
     if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+    // v1.2.4 round-136: the go-ack watchdog must not re-dispatch a search for a game that just
+    //   ended on time.
+    if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();
   }catch(e){console.warn('engineStop on clock expiry failed:',e);}
   // Game over: the OTHER side wins by time — UNLESS the OTHER side has
   //   insufficient material to checkmate (FIDE 6.9). In that case the game
@@ -18832,6 +18890,9 @@ function _restoreClocks(snap){
     // Clocks were torn down (e.g. between games); don't reinitialize.
     return;
   }
+  // v1.2.4 round-136: a restored live clock must not inherit the pause marker a timeout judged
+  //   before a claim left behind — the next _pauseGameClock() would skip the settlement.
+  if(typeof window!=='undefined')window._clockPauseStart=null;
   const now=_monoNow();
   gameClocks.type=snap.type;
   if(snap.baseSec!==undefined)gameClocks.baseSec=snap.baseSec;
@@ -18993,7 +19054,7 @@ function _askCastleDisambiguation(from,to,cands){
     executeMove(from,to,null,cands[0]||null);
     return;
   }
-  _r94ShowDialog({
+  window._castleDisambigNode=_r94ShowDialog({
     titleKey:'castle_ambiguity_title',
     msgKey:'castle_ambiguity_msg',
     buttons:[
@@ -19001,6 +19062,14 @@ function _askCastleDisambiguation(from,to,cands){
       {key:'castle_ambiguity_castle',action:function(){executeMove(from,to,null,castleEntry);}}
     ]
   });
+}
+// v1.2.4 round-136: a clock timeout must not leave the modal castling choice covering the result —
+//   _r94ShowDialog is a singleton, so a later dialog (the game-over prompt) could not open either.
+function _closeCastleDisambigDialog(){
+  const _n=(typeof window!=='undefined')?window._castleDisambigNode:null;
+  if(!_n)return;
+  window._castleDisambigNode=null;
+  if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog(_n);
 }
 
 /**
@@ -19039,7 +19108,7 @@ function _refreshSetupStartFields(){
   //   at (a screen reader can name the two numbers), and the control always SHOWS what
   //   the config holds — an out-of-range entry is clamped back into the field and a
   //   cleared field is refilled from the config instead of silently keeping a stale one.
-  const num=function(id,label,value,min,max,key,scale,refill){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<'+min+'){this.value='+refill+';return;}const k=Math.min('+max+',v);window._setupStartCfg.'+key+'='+(scale?('k*'+scale):'k')+';if(k!==v)this.value=k;"></div>';};
+  const num=function(id,label,value,min,max,key,scale,refill){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=this.valueAsNumber;if(Number.isNaN(v)||v<'+min+'){this.value='+refill+';return;}if(!Number.isInteger(v)||v>'+max+'){return;}window._setupStartCfg.'+key+'='+(scale?('k*'+scale):'v')+';"></div>';};
   let h=num('setupStartBase',T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'baseSec',60,'Math.round(window._setupStartCfg.baseSec/60)');
   if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),cfg.incrementSec,0,60,'incrementSec',0,'window._setupStartCfg.incrementSec');
   if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),cfg.delaySec,0,60,'delaySec',0,'window._setupStartCfg.delaySec');
@@ -19919,6 +19988,9 @@ function _applyFlipSwitchSide(){
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   isAIThinking=false;
+  // v1.2.4 round-136: an invalidated request is not a timeout — the next search must start with
+  //   a fresh retry budget, or the third dispatch reports a timeout without dispatching at all.
+  _aiRetryCount=0;
   // v1.2.4 round-132: a pending HINT request of the old side is void too — its watchdog
   //   must not restart an engine search and a late onHintMove must be dropped.
   if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
@@ -20065,7 +20137,8 @@ function getHint(){
   _clearMultiPVDisplayCache();
   _updateAIThinkDisplay();
   render();
-  setTimeout(()=>{
+  window._hintDispatchTimer=setTimeout(()=>{
+    window._hintDispatchTimer=0;
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
       try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);_clearHintSafetyTimer();setHintLoading(false);setHintBarInfo('');setHintText(T('hint_request_failed'));render();}
       return;
@@ -20841,9 +20914,7 @@ function _savePGNYes(){
   var cb=_pendingActionAfterSave;
   _pendingActionAfterSave=null;
   try{exportPGNToFile();}catch(e){console.warn('PGN export during save prompt failed',e);}
-  // v1.2.4 round-126: remember THIS flow's dialog — by the time the 10 s cap fires the
-  //   global dismiss may already belong to a later dialog.
-  const _ownDismiss=(typeof _pgnExportDialogDismiss==='undefined')?null:_pgnExportDialogDismiss;
+  if(typeof window!=='undefined')window._pgnExportDialogResult=undefined;
   if(cb){
     // Wait for the annotation dialog to be dismissed before executing cb.
     // Poll every 200ms; if dialog is not active (never opened or dismissed),
@@ -20855,27 +20926,22 @@ function _savePGNYes(){
     let _polls=0;
     const MAX_POLLS=50;
     function _waitForDialog(){
-      if(typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive&&_polls<MAX_POLLS){
+      const _active=typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive;
+      if(_active&&_polls<MAX_POLLS){
         _polls++;
         setTimeout(_waitForDialog,200);
-      }else{
-        if(_polls>=MAX_POLLS){
-          console.warn('[UI] _savePGNYes: gave up waiting for PGN export dialog after 10s — proceeding with pending action.');
-          // v1.2.4 round-125: the export dialog is STILL open — end it explicitly before
-          //   the pending action opens another overlay on top of it, or BACK would cancel
-          //   an export the user can no longer see.
-          // v1.2.4 round-126: close ONLY this flow's dialog, and only while it is still the
-          //   installed and open one — a dialog that took over must not be closed.
-          try{
-            if(_ownDismiss&&typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive
-               &&typeof _pgnExportDialogDismiss!=='undefined'&&_pgnExportDialogDismiss===_ownDismiss){
-              _ownDismiss();
-            }
-          }catch(e){console.warn('[UI]',e?.message??e);}
-        }
-        try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
-        _skipPGNSavePrompt=false;
+        return;
       }
+      // v1.2.4 round-136: the pending action may only run when this flow's export dialog was
+      //   answered. Still open after 10 s, or explicitly cancelled → ABANDON the action (the
+      //   PGN was not confirmed saved); waiting for a matching success receipt is R142.
+      if(_active||(typeof window!=='undefined'&&window._pgnExportDialogResult===null)){
+        console.warn('[UI] _savePGNYes: the PGN export was not confirmed — the pending action is abandoned.');
+        _skipPGNSavePrompt=false;
+        return;
+      }
+      try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
+      _skipPGNSavePrompt=false;
     }
     setTimeout(_waitForDialog,200);
   }else{
@@ -21848,7 +21914,10 @@ function _recoverySaveSnapshotNow(exitSave){
     const _customStart=(typeof _setupFEN!=='undefined'&&!!_setupFEN)
       ||(typeof gameVariant!=='undefined'&&gameVariant==='chess960');
     const _clockStarted=(typeof gameClocks!=='undefined'&&!!gameClocks);
-    if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted)return;
+    // v1.2.4 round-136: a game undone back to its start still has a redo stack — it is not an
+    //   untouched default position, so the snapshot must be written.
+    if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted
+       &&(typeof redoStack==='undefined'||!redoStack||redoStack.length===0))return;
     const _src=(typeof reviewMode!=='undefined'&&reviewMode&&typeof _preReviewSnapshot!=='undefined'&&_preReviewSnapshot)?_preReviewSnapshot:null;
     const snap=_recoveryBuildSnapshot(_src);
     // v1.2.4 round-125: a normal EXIT save is not a crash snapshot — it must outlive
@@ -22318,9 +22387,11 @@ function _recoveryDecision(kind){
 function _showRecoveryPrompt(snap){
   const R=(typeof window!=='undefined')?window._recovery:null;
   if(!R||typeof _r94ShowDialog!=='function')return false;
+  // v1.2.4 round-136: a normal EXIT save is not a crash — say so.
+  const _exitSave=!!(snap&&snap.exitSave===true);
   const ownedDialog=_r94ShowDialog({
-    titleKey:'recovery_prompt_title',
-    msgKey:'recovery_prompt_msg',
+    titleKey:_exitSave?'recovery_prompt_title_exit':'recovery_prompt_title',
+    msgKey:_exitSave?'recovery_prompt_msg_exit':'recovery_prompt_msg',
     negative:function(){_recoveryDecision('discard');},
     buttons:[
       {key:'recovery_btn_restore',primary:true,action:function(){_recoveryDecision('restore');}},
@@ -24747,6 +24818,11 @@ function _settleClockBeforeClaimPrompt(){
       gameClockExpired=_turn;
       if(typeof _onGameClockExpired==='function')_onGameClockExpired(_turn);
     }
+    // v1.2.4 round-136: no prompt opens on this path, so the pause taken above must be released
+    //   here — a leftover marker makes the NEXT claim skip the clock settlement (an expired
+    //   clock could then be claimed as a draw after an undo).
+    if(typeof _resumeGameClock==='function')_resumeGameClock();
+    _drawClaimPausedClock=false;
     return true;
   }
   // v1.2.4 round-123 (R123-13): the prompt is about to open -- stamp it so the
@@ -24757,6 +24833,9 @@ function _settleClockBeforeClaimPrompt(){
 
 function _offerPreMoveDrawClaim(from,to,promotion){
   if(gameOver||setupMode||reviewMode)return false;
+  // v1.2.4 round-136: one move, one prompt — a second offer for the same move must not replace
+  //   the open prompt's state.
+  if(showDrawClaimPrompt)return true;
   // v1.2.4 round-124 (B8-01): see _applyGameOver — nothing is claimable before the
   //   explicit start choice.
   if(typeof isSetupStartPending==='function'&&isSetupStartPending())return false;
@@ -24853,6 +24932,7 @@ function _acceptDrawClaim(){
   const _acceptStatus=_drawClaimStatusKey==='claim_50move'?'draw_50move'
     :(_drawClaimStatusKey==='claim_repetition'?'draw_repetition':'draw_agreement');
   _drawClaimPreMove=false;
+  if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(gameState.posKey||_positionKey(gameState),_acceptStatus);
   _applyGameOver(_acceptStatus);
   render();
 }
@@ -25435,7 +25515,9 @@ let _rDelta='';
 // the SAME reviewStep. In particular, never substitute the batch-global _sfEval.
 // v1.2.4 round-134: formatEval() binds score AND delta to the SAME reviewStep and returns the
 //   cached pair even while another step is still analysing — the delta must not wait for it.
-if(_sfEvalReady&&reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
+// v1.2.4 round-136: the delta is bound to the CACHED pair of this step — an engine error that
+//   cleared _sfEvalReady must not hide it.
+if(reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
 // v1.0.4 Rev33: review eval bar now shows real-time depth (D), seldepth (SD),
 // nodes, and nps — matching the main eval bar's display style. During active
 // analysis (_evalLoading), the depth/seldepth/nodes/nps update in real-time
@@ -27180,6 +27262,9 @@ if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('enter-review')
 // v1.2.4 round-125: review voids the live position — the hint watchdog must not restart
 //   an engine search for it, and a late onHintMove must be dropped with the state.
 if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
+// v1.2.4 round-136: a hint whose 10 ms dispatch timer is still pending must not reach the
+//   engine after the board switched to the review position.
+if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
 isHintLoading=false;hintText='';_hintBarInfo='';
 // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation so the overlay
 //   doesn't persist into review mode.
@@ -28026,6 +28111,9 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
 }
 
 function _resetGameUIState(keepReviewEval){
+  // v1.2.4 round-137: an accepted draw claim belongs to the game it ended — a fresh game must not
+  //   inherit it (the same position recurring would be judged a terminal draw at once).
+  if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(null,null);
   // v1.2.4 round-112 (O-07): cancel a pending crash-recovery prompt.
   // EVERY game-start entry point funnels through this function
   // (_startGameImpl / quickFreeOpening / _exitSetupImpl / _applyImportedFEN /
@@ -29666,7 +29754,10 @@ function _pgnCacheImport(name){
               // v1.2.4 round-124 (B4-07): the user may have entered review by hand
           //   inside this 100 ms window — entering again would overwrite
           //   _preReviewSnapshot.gameState with the older position.
-          window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{if(typeof reviewMode==='undefined'||!reviewMode)enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
+          // v1.2.4 round-136: a NEWER import accepted inside this 100 ms window supersedes this one —
+  //   entering review now would show the older game.
+  const _genAtImport=(typeof _pgnImportGeneration==='undefined')?0:_pgnImportGeneration;
+  window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{if(typeof _pgnImportGeneration!=='undefined'&&_pgnImportGeneration!==_genAtImport)return;if(typeof reviewMode==='undefined'||!reviewMode)enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
             }
           }catch(e){console.warn('[UI]',e?.message?e.message:e);}
         }

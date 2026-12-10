@@ -117,6 +117,9 @@ function _restoreClocks(snap){
     // Clocks were torn down (e.g. between games); don't reinitialize.
     return;
   }
+  // v1.2.4 round-136: a restored live clock must not inherit the pause marker a timeout judged
+  //   before a claim left behind — the next _pauseGameClock() would skip the settlement.
+  if(typeof window!=='undefined')window._clockPauseStart=null;
   const now=_monoNow();
   gameClocks.type=snap.type;
   if(snap.baseSec!==undefined)gameClocks.baseSec=snap.baseSec;
@@ -278,7 +281,7 @@ function _askCastleDisambiguation(from,to,cands){
     executeMove(from,to,null,cands[0]||null);
     return;
   }
-  _r94ShowDialog({
+  window._castleDisambigNode=_r94ShowDialog({
     titleKey:'castle_ambiguity_title',
     msgKey:'castle_ambiguity_msg',
     buttons:[
@@ -286,6 +289,14 @@ function _askCastleDisambiguation(from,to,cands){
       {key:'castle_ambiguity_castle',action:function(){executeMove(from,to,null,castleEntry);}}
     ]
   });
+}
+// v1.2.4 round-136: a clock timeout must not leave the modal castling choice covering the result —
+//   _r94ShowDialog is a singleton, so a later dialog (the game-over prompt) could not open either.
+function _closeCastleDisambigDialog(){
+  const _n=(typeof window!=='undefined')?window._castleDisambigNode:null;
+  if(!_n)return;
+  window._castleDisambigNode=null;
+  if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog(_n);
 }
 
 /**
@@ -324,7 +335,7 @@ function _refreshSetupStartFields(){
   //   at (a screen reader can name the two numbers), and the control always SHOWS what
   //   the config holds — an out-of-range entry is clamped back into the field and a
   //   cleared field is refilled from the config instead of silently keeping a stale one.
-  const num=function(id,label,value,min,max,key,scale,refill){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<'+min+'){this.value='+refill+';return;}const k=Math.min('+max+',v);window._setupStartCfg.'+key+'='+(scale?('k*'+scale):'k')+';if(k!==v)this.value=k;"></div>';};
+  const num=function(id,label,value,min,max,key,scale,refill){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=this.valueAsNumber;if(Number.isNaN(v)||v<'+min+'){this.value='+refill+';return;}if(!Number.isInteger(v)||v>'+max+'){return;}window._setupStartCfg.'+key+'='+(scale?('k*'+scale):'v')+';"></div>';};
   let h=num('setupStartBase',T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'baseSec',60,'Math.round(window._setupStartCfg.baseSec/60)');
   if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),cfg.incrementSec,0,60,'incrementSec',0,'window._setupStartCfg.incrementSec');
   if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),cfg.delaySec,0,60,'delaySec',0,'window._setupStartCfg.delaySec');
@@ -1204,6 +1215,9 @@ function _applyFlipSwitchSide(){
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   isAIThinking=false;
+  // v1.2.4 round-136: an invalidated request is not a timeout — the next search must start with
+  //   a fresh retry budget, or the third dispatch reports a timeout without dispatching at all.
+  _aiRetryCount=0;
   // v1.2.4 round-132: a pending HINT request of the old side is void too — its watchdog
   //   must not restart an engine search and a late onHintMove must be dropped.
   if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
@@ -1350,7 +1364,8 @@ function getHint(){
   _clearMultiPVDisplayCache();
   _updateAIThinkDisplay();
   render();
-  setTimeout(()=>{
+  window._hintDispatchTimer=setTimeout(()=>{
+    window._hintDispatchTimer=0;
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
       try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);_clearHintSafetyTimer();setHintLoading(false);setHintBarInfo('');setHintText(T('hint_request_failed'));render();}
       return;
@@ -2126,9 +2141,7 @@ function _savePGNYes(){
   var cb=_pendingActionAfterSave;
   _pendingActionAfterSave=null;
   try{exportPGNToFile();}catch(e){console.warn('PGN export during save prompt failed',e);}
-  // v1.2.4 round-126: remember THIS flow's dialog — by the time the 10 s cap fires the
-  //   global dismiss may already belong to a later dialog.
-  const _ownDismiss=(typeof _pgnExportDialogDismiss==='undefined')?null:_pgnExportDialogDismiss;
+  if(typeof window!=='undefined')window._pgnExportDialogResult=undefined;
   if(cb){
     // Wait for the annotation dialog to be dismissed before executing cb.
     // Poll every 200ms; if dialog is not active (never opened or dismissed),
@@ -2140,27 +2153,22 @@ function _savePGNYes(){
     let _polls=0;
     const MAX_POLLS=50;
     function _waitForDialog(){
-      if(typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive&&_polls<MAX_POLLS){
+      const _active=typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive;
+      if(_active&&_polls<MAX_POLLS){
         _polls++;
         setTimeout(_waitForDialog,200);
-      }else{
-        if(_polls>=MAX_POLLS){
-          console.warn('[UI] _savePGNYes: gave up waiting for PGN export dialog after 10s — proceeding with pending action.');
-          // v1.2.4 round-125: the export dialog is STILL open — end it explicitly before
-          //   the pending action opens another overlay on top of it, or BACK would cancel
-          //   an export the user can no longer see.
-          // v1.2.4 round-126: close ONLY this flow's dialog, and only while it is still the
-          //   installed and open one — a dialog that took over must not be closed.
-          try{
-            if(_ownDismiss&&typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive
-               &&typeof _pgnExportDialogDismiss!=='undefined'&&_pgnExportDialogDismiss===_ownDismiss){
-              _ownDismiss();
-            }
-          }catch(e){console.warn('[UI]',e?.message??e);}
-        }
-        try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
-        _skipPGNSavePrompt=false;
+        return;
       }
+      // v1.2.4 round-136: the pending action may only run when this flow's export dialog was
+      //   answered. Still open after 10 s, or explicitly cancelled → ABANDON the action (the
+      //   PGN was not confirmed saved); waiting for a matching success receipt is R142.
+      if(_active||(typeof window!=='undefined'&&window._pgnExportDialogResult===null)){
+        console.warn('[UI] _savePGNYes: the PGN export was not confirmed — the pending action is abandoned.');
+        _skipPGNSavePrompt=false;
+        return;
+      }
+      try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
+      _skipPGNSavePrompt=false;
     }
     setTimeout(_waitForDialog,200);
   }else{

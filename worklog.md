@@ -1676,3 +1676,16 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强）：`round114-stats-tactics-contract-test.js` 新增 R136 断言；`round113-eval-contract-test.js` 新增终局和棋留空断言。
 - 未做：`ui.js:3317`／`:447`／`:969`／`:5777` 归 R137（bundle 轮）；`stats.html:1547-1548` 的「短距离易位前王不被将军」需不把被钉子算作攻击者的精确判定（现有 `_isKingSafe` 是保守判定，直接复用会吞掉合法易位），归 R144；`worklog.md` 的 build.gradle 门禁表述等 R139 基线定稿。
 - bundle 未重建（`chess.html` 仍为 `015b16cb…` / 1,853,600 B / 30,194 LF）；`fact:java-lines` 19,889 不变。
+
+## round-137 chess.src 窄修（2026-12-11）：bundle 重建
+
+- `tablebase.js`：首局切分接受 `[` 后空白；注释消耗的行结束空白游程（首局尾注不再被切走）；跳步前先存撤销快照；不可达暂存正文即清（Map 只增不减）；文件预检改单次花括号扫描、剥离 `;` 行注释、接受混合大小写易位。
+- `ui-interactions.js`：棋钟超时关闭易位选择框；开局时限输入与确认用同一解析（`valueAsNumber`，不再改写超范围原值）；换边清 `_aiRetryCount`；导出弹窗超时／取消时放弃挂起操作；撤销恢复活局时清暂停标记；提示派发定时器可被进入复盘取消。
+- `game-logic.js`：残局库门槛改用有效等级；棋钟超时清 go-ack 看门狗（`ui-gameflow.js`）；已接受的和棋申领按终局状态返回（复盘末步不再当普通局面分析）。
+- `ai-bridge.js`：Elo 提交不再重绘面板（关闭按钮首次点击不再丢失）；自动配置完成提示改在检测结果到达后；复盘差值不再受 `_sfEvalReady`／`_evalLoading` 限制。
+- `ui.js`：复盘差值同上；复盘跳转定时器让位更新的导入；撤销回初始局面仍保存重做栈；恢复提示区分正常退出与异常退出；申领提示幂等；申领前判超时的路径释放暂停标记。
+- 文档／统计页（随本轮 zip，不进 bundle）：PRIVACY.md 缓存失效说明；`stats.html` 选中前缀保留 `tokenIdxBase`、黑先检测接受换行；manual-zh 补「增量路径只显示实时 D」；PATCH-NOTES 顶部当前状态指针。
+- 勘误（append-only）：round-124 条目里「build.gradle 受门禁固定基线逐字比对约束」的表述不准确——门禁比较的是**有效形式**（去注释、保留字符串字面量、空白归一）并只允许 O-06 诊断块，不是逐字比对。
+- 夹具（只改强）：`round114-game-runtime-contract-test.js` 的 B8-06 改为钉住新输入语义，新增 R136 三条（`2e2`＝200、`601.5` 拒绝、`1e3` 拒绝）。
+- Bundle rebuilt deterministically: 1,860,410 B / 30,285 LF / fb7c140a15223f10326a890a151b106b1470cae1c6ef3c01186c20392b0c6108；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,889 不变。
+- 未做：`ui.js:413-414`／`415`（快照 schema，需与恢复夹具同批）→ R140；请求链整簇（含 `tablebase.js:2982-2990`）→ R142。

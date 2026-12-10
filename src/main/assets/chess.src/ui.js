@@ -444,7 +444,10 @@ function _recoverySaveSnapshotNow(exitSave){
     const _customStart=(typeof _setupFEN!=='undefined'&&!!_setupFEN)
       ||(typeof gameVariant!=='undefined'&&gameVariant==='chess960');
     const _clockStarted=(typeof gameClocks!=='undefined'&&!!gameClocks);
-    if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted)return;
+    // v1.2.4 round-136: a game undone back to its start still has a redo stack — it is not an
+    //   untouched default position, so the snapshot must be written.
+    if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted
+       &&(typeof redoStack==='undefined'||!redoStack||redoStack.length===0))return;
     const _src=(typeof reviewMode!=='undefined'&&reviewMode&&typeof _preReviewSnapshot!=='undefined'&&_preReviewSnapshot)?_preReviewSnapshot:null;
     const snap=_recoveryBuildSnapshot(_src);
     // v1.2.4 round-125: a normal EXIT save is not a crash snapshot — it must outlive
@@ -914,9 +917,11 @@ function _recoveryDecision(kind){
 function _showRecoveryPrompt(snap){
   const R=(typeof window!=='undefined')?window._recovery:null;
   if(!R||typeof _r94ShowDialog!=='function')return false;
+  // v1.2.4 round-136: a normal EXIT save is not a crash — say so.
+  const _exitSave=!!(snap&&snap.exitSave===true);
   const ownedDialog=_r94ShowDialog({
-    titleKey:'recovery_prompt_title',
-    msgKey:'recovery_prompt_msg',
+    titleKey:_exitSave?'recovery_prompt_title_exit':'recovery_prompt_title',
+    msgKey:_exitSave?'recovery_prompt_msg_exit':'recovery_prompt_msg',
     negative:function(){_recoveryDecision('discard');},
     buttons:[
       {key:'recovery_btn_restore',primary:true,action:function(){_recoveryDecision('restore');}},
@@ -3343,6 +3348,11 @@ function _settleClockBeforeClaimPrompt(){
       gameClockExpired=_turn;
       if(typeof _onGameClockExpired==='function')_onGameClockExpired(_turn);
     }
+    // v1.2.4 round-136: no prompt opens on this path, so the pause taken above must be released
+    //   here — a leftover marker makes the NEXT claim skip the clock settlement (an expired
+    //   clock could then be claimed as a draw after an undo).
+    if(typeof _resumeGameClock==='function')_resumeGameClock();
+    _drawClaimPausedClock=false;
     return true;
   }
   // v1.2.4 round-123 (R123-13): the prompt is about to open -- stamp it so the
@@ -3353,6 +3363,9 @@ function _settleClockBeforeClaimPrompt(){
 
 function _offerPreMoveDrawClaim(from,to,promotion){
   if(gameOver||setupMode||reviewMode)return false;
+  // v1.2.4 round-136: one move, one prompt — a second offer for the same move must not replace
+  //   the open prompt's state.
+  if(showDrawClaimPrompt)return true;
   // v1.2.4 round-124 (B8-01): see _applyGameOver — nothing is claimable before the
   //   explicit start choice.
   if(typeof isSetupStartPending==='function'&&isSetupStartPending())return false;
@@ -3449,6 +3462,7 @@ function _acceptDrawClaim(){
   const _acceptStatus=_drawClaimStatusKey==='claim_50move'?'draw_50move'
     :(_drawClaimStatusKey==='claim_repetition'?'draw_repetition':'draw_agreement');
   _drawClaimPreMove=false;
+  if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(gameState.posKey||_positionKey(gameState),_acceptStatus);
   _applyGameOver(_acceptStatus);
   render();
 }
@@ -4031,7 +4045,9 @@ let _rDelta='';
 // the SAME reviewStep. In particular, never substitute the batch-global _sfEval.
 // v1.2.4 round-134: formatEval() binds score AND delta to the SAME reviewStep and returns the
 //   cached pair even while another step is still analysing — the delta must not wait for it.
-if(_sfEvalReady&&reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
+// v1.2.4 round-136: the delta is bound to the CACHED pair of this step — an engine error that
+//   cleared _sfEvalReady must not hide it.
+if(reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
 // v1.0.4 Rev33: review eval bar now shows real-time depth (D), seldepth (SD),
 // nodes, and nps — matching the main eval bar's display style. During active
 // analysis (_evalLoading), the depth/seldepth/nodes/nps update in real-time
@@ -5776,6 +5792,9 @@ if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('enter-review')
 // v1.2.4 round-125: review voids the live position — the hint watchdog must not restart
 //   an engine search for it, and a late onHintMove must be dropped with the state.
 if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
+// v1.2.4 round-136: a hint whose 10 ms dispatch timer is still pending must not reach the
+//   engine after the board switched to the review position.
+if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
 isHintLoading=false;hintText='';_hintBarInfo='';
 // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation so the overlay
 //   doesn't persist into review mode.
@@ -6622,6 +6641,9 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
 }
 
 function _resetGameUIState(keepReviewEval){
+  // v1.2.4 round-137: an accepted draw claim belongs to the game it ended — a fresh game must not
+  //   inherit it (the same position recurring would be judged a terminal draw at once).
+  if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(null,null);
   // v1.2.4 round-112 (O-07): cancel a pending crash-recovery prompt.
   // EVERY game-start entry point funnels through this function
   // (_startGameImpl / quickFreeOpening / _exitSetupImpl / _applyImportedFEN /
@@ -8262,7 +8284,10 @@ function _pgnCacheImport(name){
               // v1.2.4 round-124 (B4-07): the user may have entered review by hand
           //   inside this 100 ms window — entering again would overwrite
           //   _preReviewSnapshot.gameState with the older position.
-          window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{if(typeof reviewMode==='undefined'||!reviewMode)enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
+          // v1.2.4 round-136: a NEWER import accepted inside this 100 ms window supersedes this one —
+  //   entering review now would show the older game.
+  const _genAtImport=(typeof _pgnImportGeneration==='undefined')?0:_pgnImportGeneration;
+  window._pgnCacheReviewTimer=setTimeout(()=>{window._pgnCacheReviewTimer=0;try{if(typeof _pgnImportGeneration!=='undefined'&&_pgnImportGeneration!==_genAtImport)return;if(typeof reviewMode==='undefined'||!reviewMode)enterReview();}catch(e){console.warn('[UI]',e?.message?e.message:e);}},100);
             }
           }catch(e){console.warn('[UI]',e?.message?e.message:e);}
         }

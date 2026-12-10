@@ -984,7 +984,7 @@ function parsePGN(pgnText){
     // ENTIRE line to be `[...]`, which never matched single-line PGN.
     let mtCheck=text.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'').trim(); // v1.2.3 round-46 (PR53 CR#11): broadened tag regex (same as tablebase.js:211 round-40) — also strips UNQUOTED tag values such as [WhiteElo 2400], which the quoted-only round-29 regex left in the movetext (breaking Black-to-move detection and tokenization). Backtracking-safe: quoted branch unchanged, unquoted branch starts with a non-space char.
     // v1.2.4 round-126: PGN permits whitespace between the number and its dots (`1 ...`).
-    const firstNumMatch=_statsStripLeadingComments(mtCheck).match(/^(\d+[ \t]*\.+)/);
+    const firstNumMatch=_statsStripLeadingComments(mtCheck).match(/^(\d+\s*\.+)/);
     if(firstNumMatch&&firstNumMatch[1].includes('...')){
       isBlackToMoveStart=true;
     }
@@ -2187,7 +2187,7 @@ function extractMoveTimes(pgnText){
     //   headers survived and broke this Black-to-move detection.
     let mtCheck=text.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'').trim(); // v1.2.3 round-46 (PR53 CR#11): broadened tag regex (same as tablebase.js:211 round-40) — also strips UNQUOTED tag values such as [WhiteElo 2400], which the quoted-only round-29 regex left in the movetext (breaking Black-to-move detection and tokenization). Backtracking-safe: quoted branch unchanged, unquoted branch starts with a non-space char.
     // v1.2.4 round-126: same rule as parsePGN — `1 ...` counts as Black to move.
-    const firstNumMatch=_statsStripLeadingComments(mtCheck).match(/^(\d+[ \t]*\.+)/);
+    const firstNumMatch=_statsStripLeadingComments(mtCheck).match(/^(\d+\s*\.+)/);
     if(firstNumMatch&&firstNumMatch[1].includes('...'))isBlackToMoveStart=true;
   }
   // --- Parse [TimeControl "BASE+INC"] header (or "BASE" with no increment) ---
@@ -4505,7 +4505,7 @@ function _flattenNestedRavToParallel(text){
       // v1.2.4 round-125: PGN escape lines are comments — a leading `%` line must not
       //   hide the `1...` that says the game starts with Black.
       // v1.2.4 round-126: same rule as parsePGN / extractMoveTimes — `1 ...` counts too.
-      var _firstNum=_statsStripLeadingComments(body).match(/^(\d+[ \t]*\.+)/);
+      var _firstNum=_statsStripLeadingComments(body).match(/^(\d+\s*\.+)/);
       if(_firstNum&&_firstNum[1].includes('...'))mainStartIsWhite=false;
     }
 
@@ -4887,7 +4887,7 @@ function renderPGNText(parsed,evalData,comments){
           vi=_j;
           continue;
         }
-        let vNumMatch=variationText.substring(vi).match(/^(\d+[ \t]*\.+)/);
+        let vNumMatch=variationText.substring(vi).match(/^(\d+\s*\.+)/);
         if(vNumMatch){
           varRendered+='<span class="move-num">'+vNumMatch[0]+'</span> ';
           // If it ends with "...", next side is Black; otherwise White
@@ -5078,7 +5078,7 @@ function render(){
     // synthetic sequence (the variation move the user clicked).
     effectiveSelectedIdx=_variationMoves.length-1;
   }else if(_selectedMoveIdx>=0&&_selectedMoveIdx<parsed.moves.length){
-    effectiveParsed={headers:parsed.headers,moves:parsed.moves.slice(0,_selectedMoveIdx+1),startFEN:parsed.startFEN,comments:parsed.comments,isBlackToMoveStart:blackStart,rejectedSan:_rejectedUpTo(parsed.moves[_selectedMoveIdx])};
+    effectiveParsed={headers:parsed.headers,moves:parsed.moves.slice(0,_selectedMoveIdx+1),startFEN:parsed.startFEN,comments:parsed.comments,isBlackToMoveStart:blackStart,tokenIdxBase:parsed.tokenIdxBase,rejectedSan:_rejectedUpTo(parsed.moves[_selectedMoveIdx])};
     effectiveEvalData=_statsEvalPrefixForMoves(effectiveParsed.moves,_payload.evals);
   }
   let h='';

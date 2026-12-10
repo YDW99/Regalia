@@ -445,6 +445,9 @@ function _resumeGameClock(){
 // Called when a side's clock runs out
 function _onGameClockExpired(color){
   if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
+  // v1.2.4 round-136: a modal castling choice would hide the result and block the game-over
+  //   prompt (the shared dialog is a singleton).
+  if(typeof _closeCastleDisambigDialog==='function')_closeCastleDisambigDialog();
   // v1.2.3 round-42 (42-2, P3-14): zero the flagged side's COMMITTED clock.
   //   The tick path only writes displayRemainingSec (:268) — remainingSec is
   //   committed per-move in recordMoveEnd — so after a tick-detected flag fall
@@ -474,6 +477,9 @@ function _onGameClockExpired(color){
     isAIThinking=false;
     if(typeof _aiBarInfo!=='undefined')_aiBarInfo='';
     if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+    // v1.2.4 round-136: the go-ack watchdog must not re-dispatch a search for a game that just
+    //   ended on time.
+    if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();
   }catch(e){console.warn('engineStop on clock expiry failed:',e);}
   // Game over: the OTHER side wins by time — UNLESS the OTHER side has
   //   insufficient material to checkmate (FIDE 6.9). In that case the game
