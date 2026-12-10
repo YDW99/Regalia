@@ -268,8 +268,13 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   invalidation, Elo valueAsNumber, MultiPV receipt trimming, PGN scanner/pre-check,
 #   recovery snapshot source, stats move-number/nested-RAV handling and the Java option
 #   bookkeeping. Rebuilt chess.html.
-#   Current SHA-256 bd89607a4392524c89b3d14eb3f9c17db4a32bdd22110099b345ff3149621828 / 1849042 B / 30139 LF.
-BUNDLE_SHA256 = "bd89607a4392524c89b3d14eb3f9c17db4a32bdd22110099b345ff3149621828"
+#   Previous round-131 pin bd89607a4392524c89b3d14eb3f9c17db4a32bdd22110099b345ff3149621828 / 1849042 B / 30139 LF retained above as history.
+# v1.2.4 round-132: CodeRabbit batches 19-20 — one shared per-turn retry budget for the
+#   ack watchdog and the go-write failure, explicit-castling validation, hint invalidation
+#   on a side switch, decimal time-control rejection, PASS-line counting by prefix and the
+#   ELO range in the root docs. Rebuilt chess.html.
+#   Current SHA-256 fca07df247a5637c1000c4462b631916b0788ebb593f9bf385db7cc65484b323 / 1850184 B / 30156 LF.
+BUNDLE_SHA256 = "fca07df247a5637c1000c4462b631916b0788ebb593f9bf385db7cc65484b323"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
