@@ -280,8 +280,8 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   shared retry budget, clearLastApplied() takes the option-send lock, the SAF failure toast
 #   respects the import generation, the PGN stash is decided per request id, the setup clock
 #   config is built from the validated fields and the docs were corrected. Rebuilt chess.html.
-#   Current SHA-256 746f67a0af98ed5d4a4b187e13315f3a0d89581a2d87e3b060821cc8c139e665 / 1851287 B / 30171 LF.
-BUNDLE_SHA256 = "746f67a0af98ed5d4a4b187e13315f3a0d89581a2d87e3b060821cc8c139e665"
+#   Current SHA-256 015b16cb334622c511c91fbfd8b261c35a6bf309a34012a7da843d5fdef0222b / 1853600 B / 30194 LF.
+BUNDLE_SHA256 = "015b16cb334622c511c91fbfd8b261c35a6bf309a34012a7da843d5fdef0222b"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
