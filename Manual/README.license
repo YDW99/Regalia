@@ -1,7 +1,7 @@
-> **当前 bundle 摘要（round-129，2026-12-10）**：`chess.html` SHA-256 `4ccc14d4ddf32a6f8bbf495dcfa8c6cd75e9ca609c3bb0e8299789075254c92e`
-> / 1845351 B / 30085 LF。下方变更台账**不是单一顺序**，分三段：
-> **当前交付手册摘要（round-129 复算）**：`Regalia-v1.2.4-manual-en.html` 3549639 B /
-> SHA-256 `aede279eb67ba7f3f5e43c6e624e114d54b5b482751d5157ba5bc06dda79472a`；
+> **当前 bundle 摘要（round-131，2026-12-10）**：`chess.html` SHA-256 `bd89607a4392524c89b3d14eb3f9c17db4a32bdd22110099b345ff3149621828`
+> / 1849042 B / 30139 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前交付手册摘要（round-131 复算）**：`Regalia-v1.2.4-manual-en.html` 3549918 B /
+> SHA-256 `db696772f219aed360c10815b2afa71a5b925da105ba4dea22f081ac5aee8ff8`；
 > `Regalia-v1.2.4-manual-zh.html` 3410861 B / SHA-256
 > `bf9e08af07bfe7ae1b8c33ed597bfd5202e5988515faf343a2771f13acf0bed7`。
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，

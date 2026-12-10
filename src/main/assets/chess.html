@@ -1679,7 +1679,7 @@ const _i18n={
 //   handleBackPress shows the dialog when nothing is open (the final
 //   level-by-level back level); 退出 calls AndroidBridge.exitApp().
 'exit_confirm_title':{zh:'退出 Regalia？',en:'Exit Regalia?'},
-'exit_confirm_msg':{zh:'当前对局与复盘进度已自动保存。确定要退出应用吗？',en:'Your game and review progress are saved automatically. Exit the app?'},
+'exit_confirm_msg':{zh:'当前对局与复盘进度会尽力自动保存（保存失败时最新对局可能无法恢复）。确定要退出应用吗？',en:'Your game and review progress are saved automatically on a best-effort basis (if the save fails, the latest game may not be recoverable). Exit the app?'},
 'exit_confirm_yes':{zh:'退出',en:'Exit'},
 // v1.2.1 round-16: Clarify that 📊 in review mode opens the stats page
 //   automatically once the background batch analysis completes. Without this
@@ -2029,6 +2029,8 @@ const _i18n={
 'engine_go_ack_cancelled':{zh:'引擎未响应，本次请求已取消',en:'Engine did not respond; the request was cancelled'},
 // v1.2.4 round-124 (B10-11): the `go` write failed, so no search was started.
 'engine_go_write_failed':{zh:'引擎写入失败，本次请求已取消',en:'Engine write failed; the request was cancelled'},
+  // v1.2.4 round-131: the retry path tells the user the turn is being retried.
+  'engine_go_write_retrying':{zh:'引擎写入失败，正在重试',en:'Engine write failed; retrying'},
 // v1.2.4 round-124 (B4): the reported Threads/Hash is not (yet) confirmed by the engine.
 'engine_opt_unconfirmed':{zh:'已下发未确认',en:'sent, not confirmed'},
 'engine_opt_failed':{zh:'写入失败，显示上次确认值',en:'write failed — last confirmed value'},
@@ -5249,15 +5251,18 @@ function onEngineGoFailed(requestId){
   if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('go-write-failed');
   if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
-  showToast(T('engine_go_write_failed'));
   render();
-  if(gameOver||reviewMode||setupMode)return;
-  if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
-  if(gameState.currentTurn===playerColor)return;
-  if(_goWriteRetryCount>=_GO_WRITE_MAX_RETRIES){
-    console.error('[AI] engine go write kept failing — giving up after '+_goWriteRetryCount+' retries');
+  // v1.2.4 round-131: the toast must say what actually happens next — "retrying" only when
+  //   this turn WILL be re-dispatched, "cancelled" when it is given up for good.
+  const _turnReplaced=gameOver||reviewMode||setupMode
+    ||(typeof isSetupStartPending==='function'&&isSetupStartPending())
+    ||gameState.currentTurn===playerColor;
+  if(_turnReplaced||_goWriteRetryCount>=_GO_WRITE_MAX_RETRIES){
+    showToast(T('engine_go_write_failed'));
+    if(!_turnReplaced)console.error('[AI] engine go write kept failing — giving up after '+_goWriteRetryCount+' retries');
     return;
   }
+  showToast(T('engine_go_write_retrying'));
   _goWriteRetryCount++;
   if(typeof _engineReady!=='undefined'&&_engineReady){
     _goWriteRetrying=true;
@@ -12599,8 +12604,13 @@ function toggleLimitElo(){
 //   exactly that range (see docs/wiki/Engine-Integration.md).
 const _ELO_MIN=1320,_ELO_MAX=3190;
 function _commitEloInput(el){
-  const _p=Number.parseInt(el&&el.value,10);
-  const v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));
+  // v1.2.4 round-131: read the field's NUMERIC value — parseInt('2e3',10) is 2 while
+  //   valueAsNumber is 2000 — then require an integer inside the declared range. An empty
+  //   field is NaN and takes the explicit fallback to the current value.
+  const _n=(el&&typeof el.valueAsNumber==='number')?el.valueAsNumber:Number.NaN;
+  const v=Number.isFinite(_n)
+    ?Math.max(_ELO_MIN,Math.min(_ELO_MAX,Math.trunc(_n)))
+    :((engineSettingsData&&engineSettingsData.elo)||2800);
   if(el)el.value=v;
   setConfigElo(v);
 }
@@ -12885,7 +12895,12 @@ function onMultiPVProgress(pvInfo){
 // MultiPV result callback — receives final PV data when bestmove arrives
 function onMultiPVResult(result){
   try{
-    const data=typeof result==='string'?JSON.parse(result):result;
+    let data=typeof result==='string'?JSON.parse(result):result;
+    // v1.2.4 round-131: a receipt assembled BEFORE the cap was lowered must not carry more
+    //   lines than the cap — but only once the cap is actually synced.
+    if(_multiPVCapSynced&&Array.isArray(data)&&_cachedMultiPV>0&&data.length>_cachedMultiPV){
+      data=data.slice(0,_cachedMultiPV);
+    }
     _multiPVResult=data;
     // Store the primary PV as the move's variation
     if(data?.length>0){
@@ -14684,7 +14699,7 @@ function _pgnFirstGameSplit(text){
     // v1.2.4 round-126: only a line that is blank in the ORIGINAL text may separate
     //   games. A line consumed by a comment — inside one, or a standalone comment line —
     //   changes nothing, so a trailing standalone comment stays inside its own game.
-    if(_vis===''&&(!/^\s*$/.test(_raw)||_startedInComment))continue;
+    if(_vis.trim()===''&&(!/^\s*$/.test(_raw)||_startedInComment))continue;
     const _ln=_vis;
     const _isTag=_ln.charAt(0)==='[';
     // A '%' escape line is a PGN comment line: it belongs to the header
@@ -17333,7 +17348,13 @@ function onPGNFileRead(content,requestId){
     // v1.2.4 round-126: a newer pick is still UNCONFIRMED, so this earlier read must not
     //   be lost — keep it by request id; a later cancel/failure of the newer pick replays
     //   it, and a confirmed newer file drops the whole stash.
-    _pgnFileReadStashed.set(requestId,content);
+    // v1.2.4 round-131: keep the body ONLY while that request can still be restored — a
+    //   read that lands after a new game invalidated every id must be dropped.
+    if(_pgnFileRequestActive!=null||_pgnFileRequestPrev!=null||_pgnFileRequestPrevBeforePick!=null){
+      _pgnFileReadStashed.set(requestId,content);
+    }else{
+      console.warn('[Tablebase] discarding a superseded PGN file read:',requestId);
+    }
     return;
   }
   if(!content||typeof content!=='string'){_pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;}
@@ -17391,8 +17412,13 @@ function _pgnLooksParseable(text){
   // v1.2.4 round-126: the pre-check must agree with the real parser, which returns
   //   null when a PGN yields no move (tablebase.js `moves.length===0`). Tags and a
   //   result marker alone are therefore NOT enough — at least one SAN token is.
-  const body=String(text).replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
-  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8]|[a-h][1-8])\b/.test(body);
+  // v1.2.4 round-131: brace comments are stripped FIRST (a `{e4}` inside a comment is
+  //   not a move) and the promotion shorthands the parser supports (a8Q / a8=Q, with an
+  //   optional check/mate suffix) count as moves. A file with no move is still rejected.
+  const body=String(text)
+    .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'')
+    .replace(/\{[^}]*\}/g,' ');
+  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
 }
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
@@ -19834,6 +19860,16 @@ function _applyFlipViewOnly(){
 function _applyFlipSwitchSide(){
   _clearAnimationState();
   playerColor=OPP_COLOR[playerColor];
+  // v1.2.4 round-131: the side really changed, so an in-flight AI request belongs to the
+  //   OLD side — invalidate it, stop the engine and drop the safety timer before the new
+  //   side dispatches. _applyFlipViewOnly() stays camera-only.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('flip-switch-side');
+  try{
+    if(typeof _engineStopHard==='function')_engineStopHard();
+    else if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.engineStop==='function')AndroidBridge.engineStop();
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+  isAIThinking=false;
   selectedSquare=null;legalMvs=[];legalSet=new Set();
   _cachedBwrap=null;
   render();
@@ -21675,26 +21711,35 @@ function _recoveryKingCounts(board){
   }
   return counts;
 }
-function _recoveryBuildSnapshot(){
+function _recoveryBuildSnapshot(src){
+  // v1.2.4 round-131: in review mode gameState is the REVIEW position (reviewGoTo()
+  //   rewrites it) — a save must persist the LIVE game, which _preReviewSnapshot holds.
+  const _live=(src&&typeof src==='object')?src:null;
+  const _gs=_live?_live.gameState:gameState;
+  const _mr=_live?_live.moveRecords:moveRecords;
+  const _sh=_live?_live.stateHistory:stateHistory;
+  const _rs=_live?_live._redoStack:((typeof _redoStack!=='undefined')?_redoStack:[]);
+  const _lm=_live?_live.lastMove:lastMove;
+  const _go=_live?_live.gameOver:gameOver;
   return {
     schemaVersion:2,
-    gameState:_recoveryEncodeState(gameState),
-    moveRecords:_recoveryJsonClone(moveRecords),
-    stateHistory:(Array.isArray(stateHistory)?stateHistory:[]).map(function(entry){
+    gameState:_recoveryEncodeState(_gs),
+    moveRecords:_recoveryJsonClone(_mr),
+    stateHistory:(Array.isArray(_sh)?_sh:[]).map(function(entry){
       const copy=_recoveryJsonClone(entry)||{};
       copy.state=_recoveryEncodeState(entry&&entry.state);
       return copy;
     }),
-    redoStack:(typeof _redoStack!=='undefined'&&Array.isArray(_redoStack)?_redoStack:[]).map(function(entry){
+    redoStack:(Array.isArray(_rs)?_rs:[]).map(function(entry){
       const copy=_recoveryJsonClone(entry)||{};
       copy.state=_recoveryEncodeState(entry&&entry.state);
       return copy;
     }),
     playerColor:playerColor,
     aiLevel:aiLevel,
-    gameOver:gameOver,
+    gameOver:_go,
     gameOverStatusKey:_gameOverStatusKey,
-    lastMove:_recoveryJsonClone(lastMove),
+    lastMove:_recoveryJsonClone(_lm),
     setupFEN:(typeof _setupFEN!=='undefined')?_setupFEN:null,
     // v1.2.4 round-123 (R123-15): an unfinished setup session must carry the
     //   PRE-SETUP baseline (window._setupEntrySnap: state + FEN). Without it a
@@ -21751,10 +21796,19 @@ function _recoverySaveSnapshotNow(exitSave){
       ||(typeof gameVariant!=='undefined'&&gameVariant==='chess960');
     const _clockStarted=(typeof gameClocks!=='undefined'&&!!gameClocks);
     if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted)return;
-    const snap=_recoveryBuildSnapshot();
+    const _src=(typeof reviewMode!=='undefined'&&reviewMode&&typeof _preReviewSnapshot!=='undefined'&&_preReviewSnapshot)?_preReviewSnapshot:null;
+    const snap=_recoveryBuildSnapshot(_src);
     // v1.2.4 round-125: a normal EXIT save is not a crash snapshot — it must outlive
     //   the one-hour crash-snapshot expiry (see _tryRecovery).
     if(exitSave===true)snap.exitSave=true;
+    else{
+      // v1.2.4 round-131: a later no-argument save (onPause / pagehide) must NOT revoke the
+      //   exit-save eligibility of the SAME game; only a restore / discard / new game does.
+      try{
+        const prev=JSON.parse(localStorage.getItem('Regalia_recovery')||'null');
+        if(prev&&prev.exitSave===true)snap.exitSave=true;
+      }catch(e){}
+    }
     const json=JSON.stringify(snap);
     try{localStorage.setItem('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}

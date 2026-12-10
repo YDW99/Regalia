@@ -4173,6 +4173,10 @@ public class StockfishNative {
 
         String multiPVJson = buildMultiPVJson(uciMove);
         _lastMultiPVJson = multiPVJson;
+        // v1.2.4 round-131: this search is over — clear ITS throttled MultiPV payloads on BOTH
+        //   the stashed and the direct-delivery path, so a later buildMultiPVJson() cannot carry
+        //   an index from this search into the next result.
+        clearPendingMultiPvJs();
 
         _isPondering = false;
 

@@ -4825,8 +4825,13 @@ function toggleLimitElo(){
 //   exactly that range (see docs/wiki/Engine-Integration.md).
 const _ELO_MIN=1320,_ELO_MAX=3190;
 function _commitEloInput(el){
-  const _p=Number.parseInt(el&&el.value,10);
-  const v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));
+  // v1.2.4 round-131: read the field's NUMERIC value — parseInt('2e3',10) is 2 while
+  //   valueAsNumber is 2000 — then require an integer inside the declared range. An empty
+  //   field is NaN and takes the explicit fallback to the current value.
+  const _n=(el&&typeof el.valueAsNumber==='number')?el.valueAsNumber:Number.NaN;
+  const v=Number.isFinite(_n)
+    ?Math.max(_ELO_MIN,Math.min(_ELO_MAX,Math.trunc(_n)))
+    :((engineSettingsData&&engineSettingsData.elo)||2800);
   if(el)el.value=v;
   setConfigElo(v);
 }
@@ -5111,7 +5116,12 @@ function onMultiPVProgress(pvInfo){
 // MultiPV result callback — receives final PV data when bestmove arrives
 function onMultiPVResult(result){
   try{
-    const data=typeof result==='string'?JSON.parse(result):result;
+    let data=typeof result==='string'?JSON.parse(result):result;
+    // v1.2.4 round-131: a receipt assembled BEFORE the cap was lowered must not carry more
+    //   lines than the cap — but only once the cap is actually synced.
+    if(_multiPVCapSynced&&Array.isArray(data)&&_cachedMultiPV>0&&data.length>_cachedMultiPV){
+      data=data.slice(0,_cachedMultiPV);
+    }
     _multiPVResult=data;
     // Store the primary PV as the move's variation
     if(data?.length>0){

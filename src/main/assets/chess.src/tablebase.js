@@ -253,7 +253,7 @@ function _pgnFirstGameSplit(text){
     // v1.2.4 round-126: only a line that is blank in the ORIGINAL text may separate
     //   games. A line consumed by a comment — inside one, or a standalone comment line —
     //   changes nothing, so a trailing standalone comment stays inside its own game.
-    if(_vis===''&&(!/^\s*$/.test(_raw)||_startedInComment))continue;
+    if(_vis.trim()===''&&(!/^\s*$/.test(_raw)||_startedInComment))continue;
     const _ln=_vis;
     const _isTag=_ln.charAt(0)==='[';
     // A '%' escape line is a PGN comment line: it belongs to the header
@@ -2902,7 +2902,13 @@ function onPGNFileRead(content,requestId){
     // v1.2.4 round-126: a newer pick is still UNCONFIRMED, so this earlier read must not
     //   be lost — keep it by request id; a later cancel/failure of the newer pick replays
     //   it, and a confirmed newer file drops the whole stash.
-    _pgnFileReadStashed.set(requestId,content);
+    // v1.2.4 round-131: keep the body ONLY while that request can still be restored — a
+    //   read that lands after a new game invalidated every id must be dropped.
+    if(_pgnFileRequestActive!=null||_pgnFileRequestPrev!=null||_pgnFileRequestPrevBeforePick!=null){
+      _pgnFileReadStashed.set(requestId,content);
+    }else{
+      console.warn('[Tablebase] discarding a superseded PGN file read:',requestId);
+    }
     return;
   }
   if(!content||typeof content!=='string'){_pgnFileReadUnconfirmed();showToast(T('pgn_invalid'),3000);return;}
@@ -2960,8 +2966,13 @@ function _pgnLooksParseable(text){
   // v1.2.4 round-126: the pre-check must agree with the real parser, which returns
   //   null when a PGN yields no move (tablebase.js `moves.length===0`). Tags and a
   //   result marker alone are therefore NOT enough — at least one SAN token is.
-  const body=String(text).replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
-  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8]|[a-h][1-8])\b/.test(body);
+  // v1.2.4 round-131: brace comments are stripped FIRST (a `{e4}` inside a comment is
+  //   not a move) and the promotion shorthands the parser supports (a8Q / a8=Q, with an
+  //   optional check/mate suffix) count as moves. A file with no move is still rejected.
+  const body=String(text)
+    .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'')
+    .replace(/\{[^}]*\}/g,' ');
+  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
 }
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's

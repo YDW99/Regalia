@@ -215,6 +215,10 @@ public class FileIoHelper {
         if (fallbackPath != null) {
             try {
                 if (writeToFileInternal(fallbackPath, content, "fallback (app-specific)")) {
+                    // v1.2.4 round-131: success is judged by WHERE the content actually landed —
+                    //   only the requested path counts as delivered; a different location must
+                    //   still report failure so the caller uses its clipboard fallback.
+                    if (fallbackPath.equals(path)) return true;
                     Log.w(TAG, "writeTextFile: primary path failed, content written to app-private "
                             + "fallback instead — reporting failure so the caller can use its own "
                             + "clipboard fallback rather than announce the wrong path"); // mobsf-ignore: android_logging

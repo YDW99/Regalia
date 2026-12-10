@@ -372,7 +372,7 @@ const _i18n={
 //   handleBackPress shows the dialog when nothing is open (the final
 //   level-by-level back level); 退出 calls AndroidBridge.exitApp().
 'exit_confirm_title':{zh:'退出 Regalia？',en:'Exit Regalia?'},
-'exit_confirm_msg':{zh:'当前对局与复盘进度已自动保存。确定要退出应用吗？',en:'Your game and review progress are saved automatically. Exit the app?'},
+'exit_confirm_msg':{zh:'当前对局与复盘进度会尽力自动保存（保存失败时最新对局可能无法恢复）。确定要退出应用吗？',en:'Your game and review progress are saved automatically on a best-effort basis (if the save fails, the latest game may not be recoverable). Exit the app?'},
 'exit_confirm_yes':{zh:'退出',en:'Exit'},
 // v1.2.1 round-16: Clarify that 📊 in review mode opens the stats page
 //   automatically once the background batch analysis completes. Without this
@@ -722,6 +722,8 @@ const _i18n={
 'engine_go_ack_cancelled':{zh:'引擎未响应，本次请求已取消',en:'Engine did not respond; the request was cancelled'},
 // v1.2.4 round-124 (B10-11): the `go` write failed, so no search was started.
 'engine_go_write_failed':{zh:'引擎写入失败，本次请求已取消',en:'Engine write failed; the request was cancelled'},
+  // v1.2.4 round-131: the retry path tells the user the turn is being retried.
+  'engine_go_write_retrying':{zh:'引擎写入失败，正在重试',en:'Engine write failed; retrying'},
 // v1.2.4 round-124 (B4): the reported Threads/Hash is not (yet) confirmed by the engine.
 'engine_opt_unconfirmed':{zh:'已下发未确认',en:'sent, not confirmed'},
 'engine_opt_failed':{zh:'写入失败，显示上次确认值',en:'write failed — last confirmed value'},
@@ -3942,15 +3944,18 @@ function onEngineGoFailed(requestId){
   if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('go-write-failed');
   if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
-  showToast(T('engine_go_write_failed'));
   render();
-  if(gameOver||reviewMode||setupMode)return;
-  if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
-  if(gameState.currentTurn===playerColor)return;
-  if(_goWriteRetryCount>=_GO_WRITE_MAX_RETRIES){
-    console.error('[AI] engine go write kept failing — giving up after '+_goWriteRetryCount+' retries');
+  // v1.2.4 round-131: the toast must say what actually happens next — "retrying" only when
+  //   this turn WILL be re-dispatched, "cancelled" when it is given up for good.
+  const _turnReplaced=gameOver||reviewMode||setupMode
+    ||(typeof isSetupStartPending==='function'&&isSetupStartPending())
+    ||gameState.currentTurn===playerColor;
+  if(_turnReplaced||_goWriteRetryCount>=_GO_WRITE_MAX_RETRIES){
+    showToast(T('engine_go_write_failed'));
+    if(!_turnReplaced)console.error('[AI] engine go write kept failing — giving up after '+_goWriteRetryCount+' retries');
     return;
   }
+  showToast(T('engine_go_write_retrying'));
   _goWriteRetryCount++;
   if(typeof _engineReady!=='undefined'&&_engineReady){
     _goWriteRetrying=true;

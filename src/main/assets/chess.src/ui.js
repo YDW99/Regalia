@@ -360,26 +360,35 @@ function _recoveryKingCounts(board){
   }
   return counts;
 }
-function _recoveryBuildSnapshot(){
+function _recoveryBuildSnapshot(src){
+  // v1.2.4 round-131: in review mode gameState is the REVIEW position (reviewGoTo()
+  //   rewrites it) — a save must persist the LIVE game, which _preReviewSnapshot holds.
+  const _live=(src&&typeof src==='object')?src:null;
+  const _gs=_live?_live.gameState:gameState;
+  const _mr=_live?_live.moveRecords:moveRecords;
+  const _sh=_live?_live.stateHistory:stateHistory;
+  const _rs=_live?_live._redoStack:((typeof _redoStack!=='undefined')?_redoStack:[]);
+  const _lm=_live?_live.lastMove:lastMove;
+  const _go=_live?_live.gameOver:gameOver;
   return {
     schemaVersion:2,
-    gameState:_recoveryEncodeState(gameState),
-    moveRecords:_recoveryJsonClone(moveRecords),
-    stateHistory:(Array.isArray(stateHistory)?stateHistory:[]).map(function(entry){
+    gameState:_recoveryEncodeState(_gs),
+    moveRecords:_recoveryJsonClone(_mr),
+    stateHistory:(Array.isArray(_sh)?_sh:[]).map(function(entry){
       const copy=_recoveryJsonClone(entry)||{};
       copy.state=_recoveryEncodeState(entry&&entry.state);
       return copy;
     }),
-    redoStack:(typeof _redoStack!=='undefined'&&Array.isArray(_redoStack)?_redoStack:[]).map(function(entry){
+    redoStack:(Array.isArray(_rs)?_rs:[]).map(function(entry){
       const copy=_recoveryJsonClone(entry)||{};
       copy.state=_recoveryEncodeState(entry&&entry.state);
       return copy;
     }),
     playerColor:playerColor,
     aiLevel:aiLevel,
-    gameOver:gameOver,
+    gameOver:_go,
     gameOverStatusKey:_gameOverStatusKey,
-    lastMove:_recoveryJsonClone(lastMove),
+    lastMove:_recoveryJsonClone(_lm),
     setupFEN:(typeof _setupFEN!=='undefined')?_setupFEN:null,
     // v1.2.4 round-123 (R123-15): an unfinished setup session must carry the
     //   PRE-SETUP baseline (window._setupEntrySnap: state + FEN). Without it a
@@ -436,10 +445,19 @@ function _recoverySaveSnapshotNow(exitSave){
       ||(typeof gameVariant!=='undefined'&&gameVariant==='chess960');
     const _clockStarted=(typeof gameClocks!=='undefined'&&!!gameClocks);
     if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted)return;
-    const snap=_recoveryBuildSnapshot();
+    const _src=(typeof reviewMode!=='undefined'&&reviewMode&&typeof _preReviewSnapshot!=='undefined'&&_preReviewSnapshot)?_preReviewSnapshot:null;
+    const snap=_recoveryBuildSnapshot(_src);
     // v1.2.4 round-125: a normal EXIT save is not a crash snapshot — it must outlive
     //   the one-hour crash-snapshot expiry (see _tryRecovery).
     if(exitSave===true)snap.exitSave=true;
+    else{
+      // v1.2.4 round-131: a later no-argument save (onPause / pagehide) must NOT revoke the
+      //   exit-save eligibility of the SAME game; only a restore / discard / new game does.
+      try{
+        const prev=JSON.parse(localStorage.getItem('Regalia_recovery')||'null');
+        if(prev&&prev.exitSave===true)snap.exitSave=true;
+      }catch(e){}
+    }
     const json=JSON.stringify(snap);
     try{localStorage.setItem('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}

@@ -1167,6 +1167,16 @@ function _applyFlipViewOnly(){
 function _applyFlipSwitchSide(){
   _clearAnimationState();
   playerColor=OPP_COLOR[playerColor];
+  // v1.2.4 round-131: the side really changed, so an in-flight AI request belongs to the
+  //   OLD side — invalidate it, stop the engine and drop the safety timer before the new
+  //   side dispatches. _applyFlipViewOnly() stays camera-only.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('flip-switch-side');
+  try{
+    if(typeof _engineStopHard==='function')_engineStopHard();
+    else if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.engineStop==='function')AndroidBridge.engineStop();
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+  isAIThinking=false;
   selectedSquare=null;legalMvs=[];legalSet=new Set();
   _cachedBwrap=null;
   render();

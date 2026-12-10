@@ -667,7 +667,6 @@ public class EngineService extends Service {
     public static boolean updateNotification(Context context, String info) {
         // v1.2.4 round-122 (R122-08): 返回是否真的投递成功（服务未运行 / 通知管理器缺失 / 抛异常均为 false）
         if (!isRunning || info == null) return false;
-        lastStatusInfo = info;
         try {
             // v1.2.3 round-13 (P3): corrected misleading comment — NotificationManager.notify
             //   works with any Context; the channel is looked up by CHANNEL_ID string,
@@ -705,8 +704,12 @@ public class EngineService extends Service {
             // v1.2.4 round-126: the commit shares stop()/onDestroy()'s monitor — a service that
             //   stopped meanwhile must neither be notified nor report success.
             synchronized (serviceOwnerLock) {
-                if (!isRunning) return false;
+                // v1.2.4 round-131: a stop() that already asked for the teardown must not be
+                //   followed by a confirmed delivery, and lastStatusInfo only moves once the
+                //   notification really went out.
+                if (!isRunning || serviceStopping) return false;
                 nm.notify(NOTIFICATION_ID, notification);
+                lastStatusInfo = info;
                 return true;
             }
         } catch (Throwable e) {

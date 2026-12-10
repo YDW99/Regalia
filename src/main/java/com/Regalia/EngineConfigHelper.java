@@ -690,11 +690,15 @@ public class EngineConfigHelper {
                         //   restore task above for why the all-or-nothing test
                         //   both lost a sent value and recorded an unsent one.
                         // v1.2.4 round-124 (B4): dispatched, confirmed on readyok.
+                        // v1.2.4 round-131: promote what the PREVIOUS batch already confirmed
+                        //   before it is replaced, and keep each option's ORIGINAL index even when
+                        //   its write failed so optionState() can report WRITE_FAILED.
+                        resolveApplied();
                         _lastBatch = published;
-                        _lastBatchThreadsIdx = (published != null && published.isSent(0)) ? 0 : -1;
-                        _lastBatchHashIdx = (published != null && published.isSent(1)) ? 1 : -1;
-                        if (_lastBatchThreadsIdx >= 0) _dispatchedThreads = optimalThreads;
-                        if (_lastBatchHashIdx >= 0) _dispatchedHash = (int) optimalHashMB;
+                        _lastBatchThreadsIdx = 0;
+                        _lastBatchHashIdx = 1;
+                        if (published != null && published.isSent(0)) _dispatchedThreads = optimalThreads;
+                        if (published != null && published.isSent(1)) _dispatchedHash = (int) optimalHashMB;
                     }
                     // v1.2.4 round-94 (P1-11): NEVER persist detected values
                     //   into the MANUAL preference fields. Auto-detected
@@ -1399,11 +1403,13 @@ public class EngineConfigHelper {
             // v1.2.4 round-127: a MANUAL strength profile — the page shows ⚙️ because the
             //   stored Elo matches no preset. Re-assert the STORED pair: the 1-6 branch
             //   overwrote a manually set Elo, and the else branch turned "Limit Elo" off.
-            final boolean storedLimit = callbacks.getEngineLimitElo();
-            final int storedElo = callbacks.getEngineElo();
-            limitEloForJs = storedLimit;
-            eloForJs = storedElo;
+            // v1.2.4 round-131: the stored pair is read INSIDE the send lock, so the values
+            //   this branch sends are the ones it also reports to JS.
+            final boolean storedLimit;
+            final int storedElo;
             synchronized (_engineOptionSendLock) {
+                storedLimit = callbacks.getEngineLimitElo();
+                storedElo = callbacks.getEngineElo();
                 if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                     callbacks.sendUciCommand("setoption name UCI_LimitStrength value " + storedLimit);
                 }
@@ -1415,6 +1421,8 @@ public class EngineConfigHelper {
                     callbacks.sendUciCommand("setoption name Skill Level value " + callbacks.getEngineSkillLevel());
                 }
             }
+            limitEloForJs = storedLimit;
+            eloForJs = storedElo;
         } else {
             limitEloForJs = false;
             eloForJs = snapshotElo; // field preserved for UI display

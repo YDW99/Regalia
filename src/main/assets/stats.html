@@ -1064,16 +1064,21 @@ function parsePGN(pgnText){
   //   声明放在 tokenIdx/inVariation 之后 —— 不插入既有连续声明之间。
   const rejectedSan=[];
   for(let _ti=0;_ti<tokens.length;_ti++){
-    const token=tokens[_ti];
+    let token=tokens[_ti];
     if(token==='('){inVariation++;continue;}
     if(token===')'){inVariation=Math.max(0,inVariation-1);continue;}
     if(inVariation>0)continue; // Skip variation moves for now
-    // v1.2.4 round-125: PGN permits whitespace between a move number and its dots
-    //   (`2 . Nf3`). Recognise the COMPLETE number before tokenIdx advances — the split
-    //   parts each consumed a move index and every later time entry shifted.
-    if(/^\d+$/.test(token)&&/^\.+$/.test(tokens[_ti+1]||'')){_ti++;continue;}
-    // Skip move numbers (e.g. "1.", "2...")
-    if(/^\d+\.+$/.test(token))continue;
+    // v1.2.4 round-131: a move number may be split from its dots by whitespace
+    //   (`1 ... Nf6`, `1 .e4`). The number NEVER consumes a SAN index; the dots are
+    //   stripped from the next token and whatever SAN follows them is parsed normally.
+    if(/^\d+$/.test(token)){
+      const _nx=tokens[_ti+1];
+      if(_nx===undefined||!/^\.+/.test(_nx))continue;
+      _ti++;
+      const _rest=_nx.replace(/^\.+/,'');
+      if(!_rest)continue;
+      token=_rest;
+    }else if(/^\d+\.+$/.test(token)){continue;} // Skip move numbers (e.g. "1.", "2...")
     // Strip move number prefix (e.g. "1.e4" → "e4")
     const clean=token.replace(/^\d+\.+\s*/,'').replace(/[!?]+$/,'').replace(/[+#]+$/,'');
     if(!clean)continue;
@@ -4255,11 +4260,15 @@ function _pgnTokenizeBody(body){
 //   tokens x nesting depth — a small file must not be able to blow that up. The budget
 //   bounds the copying; when it is exhausted the flattener returns the ORIGINAL text.
 var _RAV_COPY_BUDGET=500000;
+// v1.2.4 round-131: an independent CHARACTER budget for the copied nested prefixes —
+//   the element budget alone does not bound the emitted text.
+var _RAV_CHAR_BUDGET=2000000;
 function _pgnBuildRavTree(toks){
   var root={seq:[],moves:0,prefix:[],prefixMoves:0,anchor:-1,order:0,subs:[],parent:null,nested:false};
   var stack=[root];
   var mainMoves=0,order=1;
   var _copyBudget=_RAV_COPY_BUDGET;
+  var _charBudget=_RAV_CHAR_BUDGET;
   var _overBudget=false;
   for(const tk of toks){
     if(tk.k==='open'){
@@ -4280,7 +4289,10 @@ function _pgnBuildRavTree(toks){
           newPrefixMoves=parent.prefixMoves+parent.moves;
         }
         _copyBudget-=effSeq.length+newPrefix.length;
-        if(_copyBudget<0){_overBudget=true;break;}
+        for(let _q=0;_q<newPrefix.length;_q++){
+          _charBudget-=(newPrefix[_q]&&newPrefix[_q].t)?newPrefix[_q].t.length:0;
+        }
+        if(_copyBudget<0||_charBudget<0){_overBudget=true;break;}
       }
       var anchor=(parent===root)?(mainMoves-1):parent.anchor;
       var nf={seq:[],moves:0,prefix:newPrefix,prefixMoves:newPrefixMoves,
@@ -4797,6 +4809,24 @@ function renderPGNText(parsed,evalData,comments){
         if(variationText[vi]===';'||(variationText[vi]==='%'&&(vi===0||variationText[vi-1]==='\n'))){
           let vLineEnd=variationText.indexOf('\n',vi);
           vi=(vLineEnd<0?variationText.length:vLineEnd);continue;
+        }
+        // v1.2.4 round-131: a NESTED variation is emitted as plain text — its moves are not
+        //   registered as clickable items. Comments and first-column `%` lines are skipped
+        //   while scanning, so a bracket inside them cannot end the nested block early.
+        if(variationText[vi]==='('){
+          let _d=1,_j=vi+1;
+          while(_j<variationText.length&&_d>0){
+            const _ch=variationText[_j];
+            if(_ch==='{'){const _e=variationText.indexOf('}',_j);_j=(_e<0?variationText.length:_e+1);continue;}
+            if(_ch===';'||(_ch==='%'&&(_j===0||variationText[_j-1]==='\n'))){
+              const _l=variationText.indexOf('\n',_j);_j=(_l<0?variationText.length:_l);continue;
+            }
+            if(_ch==='(')_d++;else if(_ch===')')_d--;
+            _j++;
+          }
+          varRendered+=_escFEN(variationText.substring(vi,_j));
+          vi=_j;
+          continue;
         }
         let vNumMatch=variationText.substring(vi).match(/^(\d+\.+)/);
         if(vNumMatch){
