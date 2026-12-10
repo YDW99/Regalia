@@ -81,7 +81,10 @@ jobs:
           shopt -s nullglob
           pages=(docs/wiki/*.md)
           shopt -u nullglob
-          if [ "${#pages[@]}" -eq 0 ]; then
+          # v1.2.4 round-132: capture the element count ONCE, right after the array exists —
+          #   ${pages} alone is ${pages[0]} and would report the first file as the count.
+          page_count=${#pages[@]}
+          if [ "$page_count" -eq 0 ]; then
             echo "::error::docs/wiki contains no .md page"
             exit 1
           fi
@@ -106,9 +109,9 @@ jobs:
             echo "wiki already matches docs/wiki — nothing to publish"
             exit 0
           fi
-          git commit -m "docs(wiki): publish ${pages} pages from ${GITHUB_SHA}"
+          git commit -m "docs(wiki): publish ${page_count} pages from ${GITHUB_SHA}"
           if ! git push origin HEAD; then
             echo "::error::wiki push refused. Add a repository secret named REGALIA_WIKI_TOKEN (fine-grained PAT with Contents: Read and write on this repository), then re-run this job."
             exit 1
           fi
-          echo "published ${pages} pages to https://github.com/${GITHUB_REPOSITORY}/wiki"
+          echo "published ${page_count} pages to https://github.com/${GITHUB_REPOSITORY}/wiki"
