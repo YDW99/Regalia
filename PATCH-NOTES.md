@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-11）**：本树已实施 **round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-11）**：本树已实施 **round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1487,4 +1487,14 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 勘误（append-only）：round-136 追加的勘误把「未做：B9＋F17／P11」所在轮次写成 round-123，实际位于 round-124。
 - 夹具（只改强）：`round114-game-runtime-contract-test.js` 两条、`draw-claim-scope-test.js` 两条、`round114-recovery-v2-contract-test.js` 两条。
 - **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,861,800 B / 30,303 LF / 16ac69ce5839084f2d66b4bfa72800ac8588b05194661b3913e3e360cda5b656**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-137c（2026-12-11）— 回归热修与 bundle 重建
+
+- `tablebase.js`：预检遇到未闭合 `{` 时保留其前缀（与正式解析器一致），不再把 `1. e4 {unfinished` 判为无效。
+- `ui.js`＋`game-logic.js`：已接受的和棋申领随快照保存并在恢复时重装；接受走前申领时为终局步写入终局评估条目。
+- `ui-interactions.js`：时限输入编辑期间允许为空且不回填（原先会与旧值拼接成 `512` 分钟），空值／越界值由确认时拒绝。
+- 文档：两份手册更正 16 KB 页对齐口径（只有 `engine_bridge` 通过，固定版本 `libstockfish.so` 未通过，不支持 16 KB 页设备）；`README.md` 更正 PATCH-NOTES 目录说明。
+- 夹具（只改强）：`round114-game-runtime-contract-test.js` 两条、`round114-recovery-v2-contract-test.js` 三条。
+- **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,863,357 B / 30,323 LF / 24ee52a5cfe5afa31cdb2920288df18fd1cc1e1db9adb6f47d311aa77ecd64ba**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进。
 - 本轮不改任何历史行。

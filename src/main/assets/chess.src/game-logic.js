@@ -61,6 +61,7 @@ let _acceptedDrawClaim=null;
 function _setAcceptedDrawClaim(key,status,count){
   _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status),count:(Number.isInteger(count)?count:null)};
 }
+function _getAcceptedDrawClaim(){return _acceptedDrawClaim;}
 function _isDrawClaimDeclined(hash,reason){
   const key=String(hash)+'|'+reason;
   return _drawClaimDeclinedHash.split(';').includes(key);

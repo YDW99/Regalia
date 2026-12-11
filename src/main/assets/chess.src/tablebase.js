@@ -2993,14 +2993,15 @@ function _pgnLooksParseable(text){
     .replace(/^%[^\n]*$/gm,' ')
     .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
   // v1.2.4 round-136: ONE pass over the brace comments — the regex rescanned the rest of the
-  //   text from every unclosed '{' (O(n^2) on the main thread, before the Worker starts). An
-  //   unclosed '{' truncates, exactly like the real parser.
+  //   text from every unclosed '{' (O(n^2) on the main thread, before the Worker starts).
+  // v1.2.4 round-137c: an unclosed '{' truncates FROM it, exactly like the real parser
+  //   (tablebase.js:788-795 keeps the movetext before the brace) — the prefix must be kept here too.
   let body='',_i=0;
   for(;;){
     const _b=_pre.indexOf('{',_i);
     if(_b<0){body+=_pre.slice(_i);break;}
     const _e=_pre.indexOf('}',_b+1);
-    if(_e<0)break;
+    if(_e<0){body+=_pre.slice(_i,_b);break;}
     body+=_pre.slice(_i,_b)+' ';
     _i=_e+1;
   }

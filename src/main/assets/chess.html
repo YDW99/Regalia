@@ -1368,6 +1368,7 @@ let _acceptedDrawClaim=null;
 function _setAcceptedDrawClaim(key,status,count){
   _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status),count:(Number.isInteger(count)?count:null)};
 }
+function _getAcceptedDrawClaim(){return _acceptedDrawClaim;}
 function _isDrawClaimDeclined(hash,reason){
   const key=String(hash)+'|'+reason;
   return _drawClaimDeclinedHash.split(';').includes(key);
@@ -17491,14 +17492,15 @@ function _pgnLooksParseable(text){
     .replace(/^%[^\n]*$/gm,' ')
     .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
   // v1.2.4 round-136: ONE pass over the brace comments — the regex rescanned the rest of the
-  //   text from every unclosed '{' (O(n^2) on the main thread, before the Worker starts). An
-  //   unclosed '{' truncates, exactly like the real parser.
+  //   text from every unclosed '{' (O(n^2) on the main thread, before the Worker starts).
+  // v1.2.4 round-137c: an unclosed '{' truncates FROM it, exactly like the real parser
+  //   (tablebase.js:788-795 keeps the movetext before the brace) — the prefix must be kept here too.
   let body='',_i=0;
   for(;;){
     const _b=_pre.indexOf('{',_i);
     if(_b<0){body+=_pre.slice(_i);break;}
     const _e=_pre.indexOf('}',_b+1);
-    if(_e<0)break;
+    if(_e<0){body+=_pre.slice(_i,_b);break;}
     body+=_pre.slice(_i,_b)+' ';
     _i=_e+1;
   }
@@ -19120,15 +19122,16 @@ function _refreshSetupStartFields(){
   const cfg=window._setupStartCfg;if(!box||!cfg)return;
   if(cfg.type==='off'){box.innerHTML='';return;}
   // v1.2.4 round-124 (B8-06 / B10-06): every input has an id its visible label points
-  //   at (a screen reader can name the two numbers), and the control always SHOWS what
-  //   the config holds — an out-of-range entry is clamped back into the field and a
-  //   cleared field is refilled from the config instead of silently keeping a stale one.
+  //   at (a screen reader can name the two numbers).
   // v1.2.4 round-137b: the scaled branch must use the DECLARED value — round-137 dropped the clamp
   //   helper but still emitted `k*scale`, so editing the base-time field threw a ReferenceError.
-  const num=function(id,label,value,min,max,key,scale,refill){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=this.valueAsNumber;if(Number.isNaN(v)||v<'+min+'){this.value='+refill+';return;}if(!Number.isInteger(v)||v>'+max+'){return;}window._setupStartCfg.'+key+'='+(scale?('v*'+scale):'v')+';"></div>';};
-  let h=num('setupStartBase',T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'baseSec',60,'Math.round(window._setupStartCfg.baseSec/60)');
-  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),cfg.incrementSec,0,60,'incrementSec',0,'window._setupStartCfg.incrementSec');
-  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),cfg.delaySec,0,60,'delaySec',0,'window._setupStartCfg.delaySec');
+  // v1.2.4 round-137c: editing must be able to CLEAR a field. Refilling it on input glued the next
+  //   keystrokes onto the old value (5 → backspace → type 12 = 512 minutes). An empty or out-of-range
+  //   field is refused at confirm time instead (time_control_invalid).
+  const num=function(id,label,value,min,max,key,scale){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=this.valueAsNumber;if(Number.isNaN(v)||v<'+min+'||!Number.isInteger(v)||v>'+max+'){return;}window._setupStartCfg.'+key+'='+(scale?('v*'+scale):'v')+';"></div>';};
+  let h=num('setupStartBase',T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'baseSec',60);
+  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),cfg.incrementSec,0,60,'incrementSec',0);
+  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),cfg.delaySec,0,60,'delaySec',0);
   box.innerHTML=h;
 }
 function _confirmSetupGameStart(){
@@ -21857,6 +21860,10 @@ function _recoveryBuildSnapshot(src){
   const _rs=_live?_live._redoStack:((typeof _redoStack!=='undefined')?_redoStack:[]);
   const _lm=_live?_live.lastMove:lastMove;
   const _go=_live?_live.gameOver:gameOver;
+  // v1.2.4 round-137c: an accepted draw claim belongs to the game it ended — it must survive a
+  //   snapshot restore, or the review re-derives an ordinary status for the terminal step.
+  const _ac=(typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;
+  const _accClaim=_ac?{key:_ac.key,status:_ac.status,count:_ac.count}:null;
   return {
     schemaVersion:2,
     gameState:_recoveryEncodeState(_gs),
@@ -21910,6 +21917,7 @@ function _recoveryBuildSnapshot(src){
     //   and the PGN [Result] fell back to a draw).
     resignWinnerColor:(typeof _resignWinnerColor!=='undefined')?_resignWinnerColor:null,
     timeoutWinnerColor:(typeof _timeoutWinnerColor!=='undefined')?_timeoutWinnerColor:null,
+    acceptedDrawClaim:_accClaim,
     timestamp:Date.now()
   };
 }
@@ -22219,6 +22227,11 @@ function _recoveryApplySnapshot(snap){
         gameState.repetitionUnknown=true;
       }
       gameState.posKey=_positionKey(gameState);
+      // v1.2.4 round-137c: _resetGameUIState() above cleared the in-memory claim — re-install the
+      //   one the snapshot carried, now that posCount is rebuilt and the count check can match.
+      if(typeof _setAcceptedDrawClaim==='function'&&snap.acceptedDrawClaim&&snap.acceptedDrawClaim.key!=null&&snap.acceptedDrawClaim.status!=null){
+        _setAcceptedDrawClaim(snap.acceptedDrawClaim.key,snap.acceptedDrawClaim.status,snap.acceptedDrawClaim.count);
+      }
       if(gameState.repetitionUnknown&&typeof showToast==='function'){
         try{showToast(T('recovery_repetition_unknown'));}catch(e){console.warn('[Recovery]',e&&e.message?e.message:e);}
       }
@@ -24949,6 +24962,13 @@ function _acceptDrawClaim(){
   const _acceptStatus=_drawClaimStatusKey==='claim_50move'?'draw_50move'
     :(_drawClaimStatusKey==='claim_repetition'?'draw_repetition':'draw_agreement');
   _drawClaimPreMove=false;
+  // v1.2.4 round-137c: the terminal step must not keep an ordinary cached eval — re-selecting it in
+  //   review would hit the cache (reviewGoTo) and never take the draw branch.
+  if((_acceptStatus==='draw_50move'||_acceptStatus==='draw_repetition')
+     &&typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.set==='function'
+     &&typeof _terminalReviewEvalEntry==='function'){
+    try{_reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
   const _accPk=gameState.posKey||_positionKey(gameState);
   if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(_accPk,_acceptStatus,(gameState.posCount&&typeof gameState.posCount.get==='function')?(gameState.posCount.get(_accPk)||0):null);
   _applyGameOver(_acceptStatus);

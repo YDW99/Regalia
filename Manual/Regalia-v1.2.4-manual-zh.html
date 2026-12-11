@@ -2701,7 +2701,7 @@ function moveRookForCastling(state, kingFrom, kingTo) {
       <p><strong>六、引擎</strong>：中断「分析全部」时会恢复对局选项（Contempt 24 / 用户 MultiPV / 关闭 AnalyseMode），使<strong>剩余批次步骤带对局偏好</strong>，恰是该批次设计要避免的失真；现与 bestmove 路径对称加守卫。</p>
       <p><strong>七、工程门禁</strong>：① 59 处以 <code>assert</code> 实现的门禁全部改为显式 <code>raise SystemExit</code> —— Python 的 <code>-O</code> 会剥离 <code>assert</code>，实测此前伪造 NDK 包在 <code>-O</code> 下打印「full CRC, identity… OK」并以退出码 0 通过。② <strong>验证器首次接入 CI</strong>：<code>unzip-folder-optimized.yml</code> 内新增 <code>verifier_gate</code> 作业（同 workflow 内 <code>needs:</code> 才生效），按完整 SHA 取回固定基线并用 <code>git archive</code> 导出干净目录（v13 门禁要目录、v11 门禁要提交 SHA，两者语义不同，不可共用一个参数）。③ Release Notes 改为<strong>仅在正文为空或仍为自动生成标记时写入</strong>，不再覆盖人工撰写的正文；提交关键词分类改为<strong>词边界且忽略大小写</strong>（此前 <code>'prefix'.includes('fix')</code> 为真，"prefix"/"fixture" 会被误分到 Bug Fixes）。④ <code>.github/</code> <strong>仍保留在 zip 通道保护名单</strong>，仅放行 4 个经复核的确切路径。⑤ <code>gradlew</code> 的 git index 模式恢复 100755（v11/v13 门禁要求）。</p>
       <p><strong>构建与交付</strong>：<code>chess.html</code> 确定性重建（25,087 LF 行 / 1,543,727 字节，两次构建逐字节一致，SHA-256 <code>83f4b3f7…dbb28b67</code>），v11/v13 的 <code>BUNDLE_SHA256</code> 引脚同步推进；Release APK 以原发布证书重签（证书 SHA-256 45bc6d36…05a8d8bc 不变，支持自 v1.2.3 覆盖升级），v1+v2+v3 签名齐全；另交付无引擎文件的源码 ZIP 备份。</p>
-      <p><strong>兼容性</strong>：minSdk 23 / targetSdk 35 / 仅 arm64-v8a；小米澎湃 OS 3 为静态兼容性核验（SDK / ABI / 16KB 页对齐 native 库 / Release 非 debuggable），未做物理设备测试。新增弹窗与提示条均为中英双语。</p>
+      <p><strong>兼容性</strong>：minSdk 23 / targetSdk 35 / 仅 arm64-v8a；小米澎湃 OS 3 为静态兼容性核验（SDK / ABI / Release 非 debuggable），未做物理设备测试。<strong>16KB 页：只有 <code>engine_bridge</code> 以 <code>-z max-page-size=16384</code> 链接，固定版本的官方 <code>libstockfish.so</code> 未通过 16KB 段对齐，因此不支持 16KB 页设备。</strong>新增弹窗与提示条均为中英双语。</p>
     </div>
 
     <h3 style="color:#d4a017">v1.2.4（版本号升级 + 文档同步完善，2026.11.29）</h3>
@@ -2710,7 +2710,7 @@ function moveRookForCastling(state, kingFrom, kingTo) {
       <p><strong>应用侧（仅版本字符串）</strong>：加载页标题、页面 <code>&lt;title&gt;</code>、标题栏版本徽章、关于对话框、渲染错误页的版本号更新为 v1.2.4；Java 侧 <code>VERSION</code>/<code>ENGINE_VERSION</code> 由 <code>BuildConfig.VERSION_NAME</code> 自动派生，<code>app_name</code> 由 build.gradle resValue 注入，均随单一真源 version.properties 自动同步。引擎（Stockfish 19 universal）、八项权限、网络行为与全部对弈逻辑零改动。</p>
       <p><strong>文档侧</strong>：中英文说明书更名为 <code>Regalia-v1.2.4-manual-{zh,en}.html</code> 并新增本条目；补齐 round-69～82 逐轮记录；更新日志排序修正（v1.0.9 移至 v1.0.8 之前；round-85/PR #64 再把 v1.2.3 基础发布卡片与 round-17 记录移至第 82～18 轮记录组之后，全日志自上而下真正由新到旧）；缓存管理器示意图补上「有标签 / 无标签」快筛胶囊（v1.0.8 PHASE 39 起的实际 UI）；统计卡引擎版本 18→19 更正；加载页示意图标题补版本号；页脚「Web Worker Pool」更正为页内联 Web Worker（worker-pool.js 已于 round-56 删除）。README.md 目录树补齐（AtomicFileStore.java、config/、verifier v4–v13、根目录新增文件）并更新版本引用；NOTICE 显式列出 AtomicFileStore.java（GPL v3）；LICENSES/README.md 补 config 台账；.github/README.license 补 dependabot.yml 覆盖；BUILDING.md / PRIVACY.md 同步更新。</p>
       <p><strong>构建侧</strong>：<code>gradlew</code> 可执行位恢复（Git index 100644→100755，v11/v13 门禁要求）；<code>chess.html</code> 确定性重建（1,500,928 字节 / 24,402 LF 行，两次构建逐字节一致）；Release APK 重建并以原发布证书重签（证书 SHA-256 45bc6d36…05a8d8bc 不变，支持自 v1.2.3 覆盖升级），v1+v2+v3 签名齐全。</p>
-      <p><strong>兼容性</strong>：minSdk 23 / targetSdk 35 / 仅 arm64-v8a；小米澎湃 OS 3 为静态兼容性核验（SDK / ABI / 16KB 页对齐 native 库 / Release 非 debuggable），未做物理设备测试。</p>
+      <p><strong>兼容性</strong>：minSdk 23 / targetSdk 35 / 仅 arm64-v8a；小米澎湃 OS 3 为静态兼容性核验（SDK / ABI / Release 非 debuggable），未做物理设备测试。<strong>16KB 页：只有 <code>engine_bridge</code> 通过 16KB 对齐，固定版本的 <code>libstockfish.so</code> 未通过，因此不支持 16KB 页设备。</strong></p>
     </div>
 
 

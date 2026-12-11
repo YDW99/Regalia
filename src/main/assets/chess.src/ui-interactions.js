@@ -332,15 +332,16 @@ function _refreshSetupStartFields(){
   const cfg=window._setupStartCfg;if(!box||!cfg)return;
   if(cfg.type==='off'){box.innerHTML='';return;}
   // v1.2.4 round-124 (B8-06 / B10-06): every input has an id its visible label points
-  //   at (a screen reader can name the two numbers), and the control always SHOWS what
-  //   the config holds — an out-of-range entry is clamped back into the field and a
-  //   cleared field is refilled from the config instead of silently keeping a stale one.
+  //   at (a screen reader can name the two numbers).
   // v1.2.4 round-137b: the scaled branch must use the DECLARED value — round-137 dropped the clamp
   //   helper but still emitted `k*scale`, so editing the base-time field threw a ReferenceError.
-  const num=function(id,label,value,min,max,key,scale,refill){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=this.valueAsNumber;if(Number.isNaN(v)||v<'+min+'){this.value='+refill+';return;}if(!Number.isInteger(v)||v>'+max+'){return;}window._setupStartCfg.'+key+'='+(scale?('v*'+scale):'v')+';"></div>';};
-  let h=num('setupStartBase',T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'baseSec',60,'Math.round(window._setupStartCfg.baseSec/60)');
-  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),cfg.incrementSec,0,60,'incrementSec',0,'window._setupStartCfg.incrementSec');
-  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),cfg.delaySec,0,60,'delaySec',0,'window._setupStartCfg.delaySec');
+  // v1.2.4 round-137c: editing must be able to CLEAR a field. Refilling it on input glued the next
+  //   keystrokes onto the old value (5 → backspace → type 12 = 512 minutes). An empty or out-of-range
+  //   field is refused at confirm time instead (time_control_invalid).
+  const num=function(id,label,value,min,max,key,scale){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=this.valueAsNumber;if(Number.isNaN(v)||v<'+min+'||!Number.isInteger(v)||v>'+max+'){return;}window._setupStartCfg.'+key+'='+(scale?('v*'+scale):'v')+';"></div>';};
+  let h=num('setupStartBase',T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'baseSec',60);
+  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),cfg.incrementSec,0,60,'incrementSec',0);
+  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),cfg.delaySec,0,60,'delaySec',0);
   box.innerHTML=h;
 }
 function _confirmSetupGameStart(){

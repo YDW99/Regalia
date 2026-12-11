@@ -1703,3 +1703,14 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增「缩放分支用已声明值」与「2e2 建出的棋钟为 12000 秒」两条；`draw-claim-scope-test.js` 新增「接受申领只绑定终局那一次出现」两条；`round114-recovery-v2-contract-test.js` 新增「仅剩重做记录也写快照」两条。
 - Bundle rebuilt deterministically: 1,861,800 B / 30,303 LF / 16ac69ce5839084f2d66b4bfa72800ac8588b05194661b3913e3e360cda5b656；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,889 不变。
 - 未做：第 30 批 #1（设置导入回执误删退出确认框，`ai-bridge.js:4998`＋`SafPickerHelper.java:822`）；#63（导出 PGN 的评估缓存归属）→ R140；`tablebase.js:2983`／`2994` → R142；展平成功路径的原文坐标映射（保留区间外 CRLF）→ R144。
+
+## round-137c 回归热修（2026-12-11）：bundle 重建
+
+- 起因：R137b 落库后的评审 `6293366675`（27 条）逐条核实后，3 项是本项目 R137／R137b 引入或遗留的，另有 1 项由暂缓翻案；本轮只修这 4 项 ＋ 两处文档，不扩范围（完整分诊见 `triage-b32.md`）。
+- `tablebase.js`：预检的花括号单次扫描在遇到未闭合 `{` 时改为**保留其前缀**再退出（正式解析器 `tablebase.js:788-795` 就是这么做的）；R137 的注释把语义写反了，一并更正。
+- `ui.js`＋`game-logic.js`：已接受的和棋申领随快照保存并在恢复时重装（`_getAcceptedDrawClaim` 访问器 ＋ `acceptedDrawClaim` 快照字段 ＋ 恢复路径在 posCount 重建后重装）；接受走前申领时为该终局步写入终局评估条目，避免复盘命中旧缓存。
+- `ui-interactions.js`：时限输入编辑期间允许为空且不再回填（清空后键入会与旧值拼接：`5`→退格→键入 `12`＝512 分钟）；空值与越界值改由确认时拒绝（`time_control_invalid`）。
+- 文档：两份手册的「16 KB 页对齐」改为只对 `engine_bridge` 成立、固定版本 `libstockfish.so` 未通过、不支持 16 KB 页设备；`README.md` 的 PATCH-NOTES 目录说明改为「顶部是当前状态索引、最新详细记录在末尾」。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 的 R136 回填断言改为钉住新语义并新增「空字段确认时拒绝」；`round114-recovery-v2-contract-test.js` 新增「申领随快照往返」两条与「终局步写入终局评估」一条。
+- Bundle rebuilt deterministically: 1,863,357 B / 30,323 LF / 24ee52a5cfe5afa31cdb2920288df18fd1cc1e1db9adb6f47d311aa77ecd64ba；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,889 不变。
+- 未做：`chess960.js` X-FEN 统一 → R142；残局库绕过 Skill Level、终局评估类型跨 PGN 往返、自动配置提示绑定、提示计时器句柄 → R140；`PgnCacheManager.java:152-153`、手动 Elo 思考预算 → R138；第 30 批 #1（导入回执误删退出确认框）仍未做。

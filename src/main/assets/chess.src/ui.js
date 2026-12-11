@@ -370,6 +370,10 @@ function _recoveryBuildSnapshot(src){
   const _rs=_live?_live._redoStack:((typeof _redoStack!=='undefined')?_redoStack:[]);
   const _lm=_live?_live.lastMove:lastMove;
   const _go=_live?_live.gameOver:gameOver;
+  // v1.2.4 round-137c: an accepted draw claim belongs to the game it ended — it must survive a
+  //   snapshot restore, or the review re-derives an ordinary status for the terminal step.
+  const _ac=(typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;
+  const _accClaim=_ac?{key:_ac.key,status:_ac.status,count:_ac.count}:null;
   return {
     schemaVersion:2,
     gameState:_recoveryEncodeState(_gs),
@@ -423,6 +427,7 @@ function _recoveryBuildSnapshot(src){
     //   and the PGN [Result] fell back to a draw).
     resignWinnerColor:(typeof _resignWinnerColor!=='undefined')?_resignWinnerColor:null,
     timeoutWinnerColor:(typeof _timeoutWinnerColor!=='undefined')?_timeoutWinnerColor:null,
+    acceptedDrawClaim:_accClaim,
     timestamp:Date.now()
   };
 }
@@ -732,6 +737,11 @@ function _recoveryApplySnapshot(snap){
         gameState.repetitionUnknown=true;
       }
       gameState.posKey=_positionKey(gameState);
+      // v1.2.4 round-137c: _resetGameUIState() above cleared the in-memory claim — re-install the
+      //   one the snapshot carried, now that posCount is rebuilt and the count check can match.
+      if(typeof _setAcceptedDrawClaim==='function'&&snap.acceptedDrawClaim&&snap.acceptedDrawClaim.key!=null&&snap.acceptedDrawClaim.status!=null){
+        _setAcceptedDrawClaim(snap.acceptedDrawClaim.key,snap.acceptedDrawClaim.status,snap.acceptedDrawClaim.count);
+      }
       if(gameState.repetitionUnknown&&typeof showToast==='function'){
         try{showToast(T('recovery_repetition_unknown'));}catch(e){console.warn('[Recovery]',e&&e.message?e.message:e);}
       }
@@ -3462,6 +3472,13 @@ function _acceptDrawClaim(){
   const _acceptStatus=_drawClaimStatusKey==='claim_50move'?'draw_50move'
     :(_drawClaimStatusKey==='claim_repetition'?'draw_repetition':'draw_agreement');
   _drawClaimPreMove=false;
+  // v1.2.4 round-137c: the terminal step must not keep an ordinary cached eval — re-selecting it in
+  //   review would hit the cache (reviewGoTo) and never take the draw branch.
+  if((_acceptStatus==='draw_50move'||_acceptStatus==='draw_repetition')
+     &&typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.set==='function'
+     &&typeof _terminalReviewEvalEntry==='function'){
+    try{_reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
   const _accPk=gameState.posKey||_positionKey(gameState);
   if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(_accPk,_acceptStatus,(gameState.posCount&&typeof gameState.posCount.get==='function')?(gameState.posCount.get(_accPk)||0):null);
   _applyGameOver(_acceptStatus);

@@ -290,7 +290,7 @@ Regalia/
 ├── LICENSE&NOTICE.zip          # Combined license/notice archive (maintainer-updated; never auto-reverted)
 ├── PRIVACY.md                  # Privacy policy
 ├── BUILDING.md                 # Build instructions
-├── PATCH-NOTES.md              # Delivery/patch notes (append-only; latest entries at the top)
+├── PATCH-NOTES.md              # Delivery/patch notes (append-only; current-status index at the top, latest detailed entries at the end)
 ├── UBIQUITOUS_LANGUAGE.md      # Domain terminology glossary (English) — 80+ chess/engine/PGN/UI terms
 ├── Regalia-bug-hunting-methodology.md # Hidden-bug discovery & repair methodology
 ├── About_v18.x.x_.md           # Historical v18.x.x versioning note
