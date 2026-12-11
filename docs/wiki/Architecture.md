@@ -44,7 +44,7 @@ Regalia 是**四个执行域共享同一份状态**的架构：WebView(JS) ⇄ J
 | Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->19996<!-- /fact --> 行** |
 | 其中 `StockfishNative.java` | 引擎门面；逐文件行数易变，不在本页另钉一个未复算数字 |
 | JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | <!-- fact:js-module-count -->10<!-- /fact --> 模块 + 模板；模块清单以 `build-chess.py` 为准 |
-| 生成物 `chess.html` | **<!-- fact:bundle-lines -->30330<!-- /fact --> 行 / <!-- fact:bundle-bytes -->1864106<!-- /fact --> 字节** |
+| 生成物 `chess.html` | **<!-- fact:bundle-lines -->30342<!-- /fact --> 行 / <!-- fact:bundle-bytes -->1864589<!-- /fact --> 字节** |
 
 ## 桥接面是安全面
 
@@ -78,7 +78,7 @@ game-logic → chess960 → pgn-standard → state-store → ai-bridge
 python3 build-chess.py     # 两次运行必须逐字节一致
 ```
 
-当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → <!-- fact:bundle-sha256 -->c173ef8800097413b8d894f046d29643d8494e707f3f62f8e2670b9e99fa7cb7<!-- /fact -->。
+当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → <!-- fact:bundle-sha256 -->2a8aa223df5c7e74cbbef7d1351823a9f36f8696f3700a3f0e51e49816554b17<!-- /fact -->。
 
 > 历史文档里写过多个互相矛盾的"当前" bundle 指纹。round-110 已把 `BUILDING.md` 的措辞改为「round-N bundle」并注明**不代表下一轮已验证**。唯一可信的仍是 `verifier/v13/source_archive.py` 里钉住的值，因为它由构建流程校验。**永远以复算结果为准**。
 

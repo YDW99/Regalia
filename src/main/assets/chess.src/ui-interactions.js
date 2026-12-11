@@ -1216,15 +1216,15 @@ function _applyFlipSwitchSide(){
     if(typeof _engineStopHard==='function')_engineStopHard();
     else if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.engineStop==='function')AndroidBridge.engineStop();
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+  if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);setAiSafetyTimerId(null);}
   isAIThinking=false;
   // v1.2.4 round-136: an invalidated request is not a timeout — the next search must start with
   //   a fresh retry budget, or the third dispatch reports a timeout without dispatching at all.
-  _aiRetryCount=0;
+  setAiRetryCount(0);
   // v1.2.4 round-132: a pending HINT request of the old side is void too — its watchdog
   //   must not restart an engine search and a late onHintMove must be dropped.
   if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
-  isHintLoading=false;hintText='';_hintBarInfo='';
+  setHintLoading(false);setHintText('');setHintBarInfo('');
   selectedSquare=null;legalMvs=[];legalSet=new Set();
   _cachedBwrap=null;
   render();
@@ -1952,7 +1952,7 @@ gameState.posCount=new Map([[gameState.posKey,1]]);
 //   NONE are rebuilt here — the previous game's dlgTimeControl must never leak
 //   into a game the user has not started yet. _askSetupGameStart() asks.
 moveRecords=[];
-stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:_snapshotClocks()}];
+setStateHistory([{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:_snapshotClocks()}]);
 lastMove=null;
 _redoStack=[];
 gameOver=null;_gameOverStatusKey=null;

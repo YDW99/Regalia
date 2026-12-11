@@ -4690,7 +4690,22 @@ function renderPGNText(parsed,evalData,comments){
   // Remove header tags [...] (already shown in metadata section + FEN above)
   // v1.2.4 round-136: same line-ending normalisation as the flattener — a `;` comment must end
   //   at a CR-only line break too (rawPGN itself is left untouched for the export paths).
-  let movetext=rawPGN.replace(/\r\n?/g,'\n').replace(/\[[^\]]*\]\s*/g,'').trim();
+  // v1.2.4 round-139: ONE pass over the header tags — the regex rescanned the rest of the text
+  //   from every unclosed '[' (super-linear on a large rawPGN).
+  function _stripHeaderTagsOnce(s){
+    let _out='',_i=0;
+    for(;;){
+      const _b=s.indexOf('[',_i);
+      if(_b<0){_out+=s.slice(_i);break;}
+      const _e=s.indexOf(']',_b+1);
+      if(_e<0){_out+=s.slice(_i);break;}
+      _out+=s.slice(_i,_b);
+      _i=_e+1;
+      while(_i<s.length&&/\s/.test(s.charAt(_i)))_i++;
+    }
+    return _out;
+  }
+  let movetext=_stripHeaderTagsOnce(rawPGN.replace(/\r\n?/g,'\n')).trim();
   // Piece symbol mapping: uppercase = White, lowercase = Black
   const pieceSym={K:'♔\uFE0E',Q:'♕\uFE0E',R:'♖\uFE0E',B:'♗\uFE0E',N:'♘\uFE0E'};
   // Track whose turn it is to determine pawn symbol color

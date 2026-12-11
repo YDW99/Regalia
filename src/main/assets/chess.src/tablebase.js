@@ -182,7 +182,18 @@ function _pgmLeadingTagsEnd(line){
 // v1.2.4 round-124 (B8-07 / B9-02): drop the `{...}` and `;`-to-end-of-line comments
 //   that follow the tag pairs — only real movetext ends the tag section.
 function _pgmStripTrailingComments(rest){
-  return rest.replace(/\{[^}]*\}/g,' ').replace(/;.*$/,' ');
+  // v1.2.4 round-139: ONE pass — `/\{[^}]*\}/g` rescanned the rest of the text from every
+  //   unclosed '{' (super-linear on a long header line).
+  let _out='',_i=0;
+  for(;;){
+    const _b=rest.indexOf('{',_i);
+    if(_b<0){_out+=rest.slice(_i);break;}
+    const _e=rest.indexOf('}',_b+1);
+    if(_e<0){_out+=rest.slice(_i);break;}
+    _out+=rest.slice(_i,_b)+' ';
+    _i=_e+1;
+  }
+  return _out.replace(/;.*$/,' ');
 }
 function _pgnFirstGameSplit(text){
   const _ls=text.split('\n');

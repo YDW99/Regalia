@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-11）**：本树已实施 **round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-11）**：本树已实施 **round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1519,4 +1519,12 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 勘误（append-only）：round-136 的「不把被钉子算作攻击者」要求与 FIDE 3.1.3 相反，作废。
 - 夹具（只改强）：`round112_o03_harness.py` ＋ `round112-o03-batch-test.py` 的 `FIFO_AFTER_WATCHDOG_FIRST` 增加 `batchConfirmed=true`。
 - **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,864,106 B / 30,330 LF / c173ef8800097413b8d894f046d29643d8494e707f3f62f8e2670b9e99fa7cb7**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,990→19,996。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139（2026-12-12）— Sonar 清理小轮与 bundle 重建
+
+- SonarCloud 质量门确认 **OK**（此前各轮按「未确认」处理）。
+- `S2703` 隐式全局 11 条：跨模块裸写改走既有 accessor setter，`game-logic.js` 新增 `setAiSafetyTimerId`；`ui.js` 恢复路径的裸写兜底分支删除。
+- `S8786` 正则超线性 7 条中修 2 条：`tablebase.js:185` 与 `stats.html:4693` 改单次扫描（其余 5 条输入为单个记号，无实际风险）。
+- **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,864,589 B / 30,342 LF / 2a8aa223df5c7e74cbbef7d1351823a9f36f8696f3700a3f0e51e49816554b17**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进。
 - 本轮不改任何历史行。

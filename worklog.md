@@ -1739,3 +1739,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强，直推）：`round112_o03_harness.py` 的 `FIFO_AFTER_WATCHDOG_FIRST` 增加 `batchConfirmed` 输出，`round112-o03-batch-test.py` 要求其为 `true`（原先只查队列／waiter／`refresh`，「刷新了但没确认」仍会通过）。
 - Bundle rebuilt deterministically: 1,864,106 B / 30,330 LF / c173ef8800097413b8d894f046d29643d8494e707f3f62f8e2670b9e99fa7cb7；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,990 → 19,996。
 - 未做：手动 Elo 决定无时钟思考预算 → R140；`chess960.js` X-FEN 统一 → R142；b34 其余条目按分配表。
+
+## round-139 Sonar 清理小轮（2026-12-12）：bundle 重建
+
+- 起因：SonarCloud 公开 API 显示 PR #68 质量门 **OK**（new reliability／security／maintainability rating 均 1=A、重复行 0.7%、安全热点 100% 已复核），但有 268 条 open/confirmed 问题且全是 CODE_SMELL（BUG=0、VULNERABILITY=0）。本轮只修「值得修」的两类，其余不动。
+- `S2703`（隐式全局，11 条 BLOCKER 级 maintainability）：跨模块裸写改走既有 accessor setter——`ui-interactions.js`（`_aiSafetyTimerId`／`_aiRetryCount`／`isHintLoading`／`hintText`／`_hintBarInfo`／`stateHistory`）、`ui.js`（`_importedStartMoveNum`／`_hintBarInfo`；`playerWhite`／`playerBlack` 的裸写兜底分支删除——bundle 里 accessor 必然存在，按文件分析会把兜底读成隐式全局）、`ui-gameflow.js`（`pendingPromotion`）；`game-logic.js` 新增 `setAiSafetyTimerId`。
+- `S8786`（正则超线性，7 条中修 2 条跑在大输入上的）：`tablebase.js:185` `_pgmStripTrailingComments` 的 `/\{[^}]*\}/g` 改单次扫描；`stats.html:4693` 的 `/\[[^\]]*\]\s*/g` 改单次扫描（`_stripHeaderTagsOnce`）。
+- 未修：`stats.html:1092`／`1327`／`4726` 的 S8786 输入是单个着法记号（长度有界），无实际超线性风险；`tablebase.js:185` 的 `;.*$` 同理。
+- Bundle rebuilt deterministically: 1,864,589 B / 30,342 LF / 2a8aa223df5c7e74cbbef7d1351823a9f36f8696f3700a3f0e51e49816554b17；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,996 不变。
+- 未做：b34 其余条目按分配表；原 R139 的 `unzip-folder-optimized.yml:1416`（人工轨）与 `round114-stats-tactics-contract-test.js:84` 仍待。

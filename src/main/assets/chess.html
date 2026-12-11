@@ -5113,6 +5113,7 @@ let _aiRetryCount=0;
 //   it. NO duplicate let is introduced: the declaration stays in this module
 //   and only the write is re-routed.
 function setAiRetryCount(v){_aiRetryCount=v;}
+function setAiSafetyTimerId(v){_aiSafetyTimerId=v;}
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
 // v1.2.4 round-84 (R77 BUG-01/P0) + round-85 (PR #64 Major): request-identity
@@ -14681,7 +14682,18 @@ function _pgmLeadingTagsEnd(line){
 // v1.2.4 round-124 (B8-07 / B9-02): drop the `{...}` and `;`-to-end-of-line comments
 //   that follow the tag pairs — only real movetext ends the tag section.
 function _pgmStripTrailingComments(rest){
-  return rest.replace(/\{[^}]*\}/g,' ').replace(/;.*$/,' ');
+  // v1.2.4 round-139: ONE pass — `/\{[^}]*\}/g` rescanned the rest of the text from every
+  //   unclosed '{' (super-linear on a long header line).
+  let _out='',_i=0;
+  for(;;){
+    const _b=rest.indexOf('{',_i);
+    if(_b<0){_out+=rest.slice(_i);break;}
+    const _e=rest.indexOf('}',_b+1);
+    if(_e<0){_out+=rest.slice(_i);break;}
+    _out+=rest.slice(_i,_b)+' ';
+    _i=_e+1;
+  }
+  return _out.replace(/;.*$/,' ');
 }
 function _pgnFirstGameSplit(text){
   const _ls=text.split('\n');
@@ -18683,7 +18695,7 @@ function _onGameClockExpired(color){
   // v1.2.4 round-108 (B-01): drop the promotion selector on timeout too — it
   //   otherwise stays clickable above .gover (z-index 110 vs 20) and its buttons
   //   call doPromotion() -> executeMove() on a finished game.
-  pendingPromotion=null;
+  setPendingPromotion(null);
   if(_isDrawByInsufficientMaterial){
     if(typeof _timeoutWinnerColor!=='undefined')_timeoutWinnerColor=null;
     _gameOverStatusKey='timeout';
@@ -20009,15 +20021,15 @@ function _applyFlipSwitchSide(){
     if(typeof _engineStopHard==='function')_engineStopHard();
     else if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.engineStop==='function')AndroidBridge.engineStop();
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+  if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);setAiSafetyTimerId(null);}
   isAIThinking=false;
   // v1.2.4 round-136: an invalidated request is not a timeout — the next search must start with
   //   a fresh retry budget, or the third dispatch reports a timeout without dispatching at all.
-  _aiRetryCount=0;
+  setAiRetryCount(0);
   // v1.2.4 round-132: a pending HINT request of the old side is void too — its watchdog
   //   must not restart an engine search and a late onHintMove must be dropped.
   if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
-  isHintLoading=false;hintText='';_hintBarInfo='';
+  setHintLoading(false);setHintText('');setHintBarInfo('');
   selectedSquare=null;legalMvs=[];legalSet=new Set();
   _cachedBwrap=null;
   render();
@@ -20745,7 +20757,7 @@ gameState.posCount=new Map([[gameState.posKey,1]]);
 //   NONE are rebuilt here — the previous game's dlgTimeControl must never leak
 //   into a game the user has not started yet. _askSetupGameStart() asks.
 moveRecords=[];
-stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:_snapshotClocks()}];
+setStateHistory([{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:_snapshotClocks()}]);
 lastMove=null;
 _redoStack=[];
 gameOver=null;_gameOverStatusKey=null;
@@ -22284,14 +22296,14 @@ function _recoveryApplySnapshot(snap){
       }else gameClocks=null;
 
       if(typeof _setSetupFEN==='function')_setSetupFEN(typeof snap.setupFEN==='string'?snap.setupFEN:null);
-      if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=Number.isSafeInteger(snap.importedStartMoveNum)&&snap.importedStartMoveNum>0?snap.importedStartMoveNum:1;
+      if(typeof setImportedStartMoveNum==='function')setImportedStartMoveNum(Number.isSafeInteger(snap.importedStartMoveNum)&&snap.importedStartMoveNum>0?snap.importedStartMoveNum:1);
       // _resetGameUIState() deliberately clears imported names. Restore through
       // the owner's setters afterwards; testing typeof playerWhite HERE would
       // always skip the restore because the reset has just made it undefined.
+      // v1.2.4 round-139: the bare-write fallbacks are gone — the accessors always exist in the
+      //   bundle, and a per-file analyser reads those fallbacks as implicit globals (S2703).
       if(typeof setPlayerWhite==='function')setPlayerWhite(snap.playerWhite);
-      else if(typeof playerWhite!=='undefined')playerWhite=snap.playerWhite;
       if(typeof setPlayerBlack==='function')setPlayerBlack(snap.playerBlack);
-      else if(typeof playerBlack!=='undefined')playerBlack=snap.playerBlack;
       // v1.2.4 round-120 (R120-25): restore the winner of a timeout /
       //   resignation result. _resetGameUIState() clears both, so this must run
       //   AFTER it (it does) and only for a snapshot that actually carries them.
@@ -27310,7 +27322,7 @@ if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
 // v1.2.4 round-136: a hint whose 10 ms dispatch timer is still pending must not reach the
 //   engine after the board switched to the review position.
 if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
-isHintLoading=false;hintText='';_hintBarInfo='';
+isHintLoading=false;hintText='';setHintBarInfo('');
 // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation so the overlay
 //   doesn't persist into review mode.
 _clearAnimationState();

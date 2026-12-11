@@ -3806,6 +3806,7 @@ let _aiRetryCount=0;
 //   it. NO duplicate let is introduced: the declaration stays in this module
 //   and only the write is re-routed.
 function setAiRetryCount(v){_aiRetryCount=v;}
+function setAiSafetyTimerId(v){_aiSafetyTimerId=v;}
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
 // v1.2.4 round-84 (R77 BUG-01/P0) + round-85 (PR #64 Major): request-identity

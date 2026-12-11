@@ -791,14 +791,14 @@ function _recoveryApplySnapshot(snap){
       }else gameClocks=null;
 
       if(typeof _setSetupFEN==='function')_setSetupFEN(typeof snap.setupFEN==='string'?snap.setupFEN:null);
-      if(typeof _importedStartMoveNum!=='undefined')_importedStartMoveNum=Number.isSafeInteger(snap.importedStartMoveNum)&&snap.importedStartMoveNum>0?snap.importedStartMoveNum:1;
+      if(typeof setImportedStartMoveNum==='function')setImportedStartMoveNum(Number.isSafeInteger(snap.importedStartMoveNum)&&snap.importedStartMoveNum>0?snap.importedStartMoveNum:1);
       // _resetGameUIState() deliberately clears imported names. Restore through
       // the owner's setters afterwards; testing typeof playerWhite HERE would
       // always skip the restore because the reset has just made it undefined.
+      // v1.2.4 round-139: the bare-write fallbacks are gone — the accessors always exist in the
+      //   bundle, and a per-file analyser reads those fallbacks as implicit globals (S2703).
       if(typeof setPlayerWhite==='function')setPlayerWhite(snap.playerWhite);
-      else if(typeof playerWhite!=='undefined')playerWhite=snap.playerWhite;
       if(typeof setPlayerBlack==='function')setPlayerBlack(snap.playerBlack);
-      else if(typeof playerBlack!=='undefined')playerBlack=snap.playerBlack;
       // v1.2.4 round-120 (R120-25): restore the winner of a timeout /
       //   resignation result. _resetGameUIState() clears both, so this must run
       //   AFTER it (it does) and only for a snapshot that actually carries them.
@@ -5817,7 +5817,7 @@ if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
 // v1.2.4 round-136: a hint whose 10 ms dispatch timer is still pending must not reach the
 //   engine after the board switched to the review position.
 if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
-isHintLoading=false;hintText='';_hintBarInfo='';
+isHintLoading=false;hintText='';setHintBarInfo('');
 // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation so the overlay
 //   doesn't persist into review mode.
 _clearAnimationState();

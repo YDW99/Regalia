@@ -523,7 +523,7 @@ function _onGameClockExpired(color){
   // v1.2.4 round-108 (B-01): drop the promotion selector on timeout too — it
   //   otherwise stays clickable above .gover (z-index 110 vs 20) and its buttons
   //   call doPromotion() -> executeMove() on a finished game.
-  pendingPromotion=null;
+  setPendingPromotion(null);
   if(_isDrawByInsufficientMaterial){
     if(typeof _timeoutWinnerColor!=='undefined')_timeoutWinnerColor=null;
     _gameOverStatusKey='timeout';
