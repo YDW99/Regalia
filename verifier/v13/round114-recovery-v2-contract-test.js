@@ -355,5 +355,35 @@ exercise('R137b a game undone back to its start still saves its redo stack',s=>{
   check(run(s,'!!__redoOnly&&JSON.parse(__redoOnly).redoStack.length===1'),'R137b a game whose only content is a redo stack is saved');
 });
 
+exercise('R137c an accepted draw claim survives a snapshot restore',s=>{
+  run(s,`
+    gameState=cloneS(initState());moveRecords=[];stateHistory=[];_redoStack=[];
+    setupMode=false;reviewMode=false;gameOver=null;_gameOverStatusKey=null;playerColor='white';aiLevel=3;
+    _setAcceptedDrawClaim('FIXTURE-KEY','draw_repetition',3);
+    const snap=_recoveryBuildSnapshot();
+    window.__snapClaim=snap.acceptedDrawClaim||null;
+    _setAcceptedDrawClaim(null,null);
+    window.__applied=_recoveryApplySnapshot(snap);
+    window.__claim=(typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;
+  `);
+  check(run(s,'!!__snapClaim&&__snapClaim.key==="FIXTURE-KEY"&&__snapClaim.status==="draw_repetition"&&__snapClaim.count===3'),'R137c the accepted claim is written into the snapshot');
+  check(run(s,'__applied===true&&!!__claim&&__claim.key==="FIXTURE-KEY"&&__claim.count===3'),'R137c the restore re-installs it after _resetGameUIState cleared it',run(s,'__claim'));
+});
+
+exercise('R137c accepting a draw claim marks the terminal step in the eval cache',s=>{
+  run(s,`
+    gameState=cloneS(initState());moveRecords=[{notation:'e4',san:'e4',from:{row:6,col:4},to:{row:4,col:4}}];stateHistory=[];_redoStack=[];
+    setupMode=false;reviewMode=false;gameOver=null;_gameOverStatusKey=null;playerColor='white';
+    window.__cache=new Map();
+    _reviewEvalCache={set(k,v){__cache.set(k,v);},get(k){return __cache.get(k);},peek(k){return __cache.get(k);},has(k){return __cache.has(k);},size:0};
+    _drawClaimStatusKey='claim_repetition';showDrawClaimPrompt=true;_drawClaimPreMove=true;
+    _applyGameOver=function(st){window.__over=st;};
+    _acceptDrawClaim();
+    window.__n=moveRecords.length;
+    window.__entry=__cache.get(moveRecords.length)||null;
+  `);
+  check(run(s,'__n===1&&__over==="draw_repetition"&&!!__entry&&__entry.kind==="terminal"&&__entry.result==="1/2-1/2"'),'R137c the terminal step carries a terminal eval entry',run(s,'__entry'));
+});
+
 console.log('round114-recovery-v2-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
 if(failed)process.exitCode=1;

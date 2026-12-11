@@ -512,7 +512,7 @@ async function exercise(name,body){
     `);
     check(run(s,"__dlgHtml.indexOf('<label for=\"setupStartType\"')>=0&&__dlgHtml.indexOf('id=\"setupStartType\"')>=0"),'B10-06 the time-control selector has a visible label bound by id');
     check(run(s,"__fieldsHtml.indexOf('for=\"setupStartBase\"')>=0&&__fieldsHtml.indexOf('id=\"setupStartBase\"')>=0&&__fieldsHtml.indexOf('for=\"setupStartInc\"')>=0&&__fieldsHtml.indexOf('id=\"setupStartInc\"')>=0"),'B10-06 each numeric input has an id its visible label points at');
-    check(run(s,"__fieldsHtml.indexOf('const v=this.valueAsNumber')>=0&&__fieldsHtml.indexOf('this.value=k')<0&&__fieldsHtml.indexOf('this.value=Math.round(window._setupStartCfg.baseSec/60)')>=0"),'R136 the input parses like the confirm, never rewrites a raw value, and still refills a cleared field');
+    check(run(s,"__fieldsHtml.indexOf('const v=this.valueAsNumber')>=0&&__fieldsHtml.indexOf('this.value=')<0"),'R137c the input parses like the confirm and never rewrites the field — a cleared field stays empty while editing');
     check(run(s,"__fieldsHtml.indexOf('baseSec=v*60')>=0&&__fieldsHtml.indexOf('k*')<0"),'R137b the scaled branch uses the declared value — an undeclared k threw ReferenceError on every base-time edit');
     check(run(s,"(_lang='zh',T('time_control_type'))==='计时方式'&&(_lang='en',T('time_control_type'))==='Time control'"),'B10-06 the selector label has the expected Chinese and English text');
   });
@@ -561,6 +561,24 @@ async function exercise(name,body){
     check(run(s,'!!__exp.clocks&&__exp.clocks.baseSec===12000&&__exp.clocks.white===12000&&__exp.clocks.black===12000'),'R137b the created clock carries the parsed 200 minutes, not the stale cfg.baseSec',run(s,'__exp'));
     check(run(s,'__frac.cfg!==null&&__frac.pending===true&&__frac.toasts.length===1'),'R136 601.5 is refused, not truncated to 600',run(s,'__frac'));
     check(run(s,'__big.cfg!==null&&__big.pending===true&&__big.toasts.length===2'),'R136 1e3 is refused, not clamped into range',run(s,'__big'));
+  });
+
+  await exercise('R137c a cleared time field stays empty while editing and is refused at confirm',async s=>{
+    run(s,`
+      window.__toasts=[];showToast=function(t){__toasts.push(t);};
+      document.getElementById=function(id){return __fields[id]||null;};
+      window.__fields={setupStartBase:{value:'',valueAsNumber:NaN,focus(){}}};
+      window._setupStartCfg={type:'sudden',baseSec:300,incrementSec:0,delaySec:0};
+      setSetupStartPending(true);
+      _confirmSetupGameStart();
+      window.__empty={cfg:window._setupStartCfg,pending:isSetupStartPending(),toasts:__toasts.slice(),field:__fields.setupStartBase.value};
+    `);
+    check(run(s,'__empty.cfg!==null&&__empty.pending===true&&__empty.toasts.length===1&&__empty.field===""'),'R137c an empty field is refused at confirm and is not refilled',run(s,'__empty'));
+  });
+
+  await exercise('R137c the file pre-check keeps the moves before an unclosed brace comment',async s=>{
+    check(run(s,"_pgnLooksParseable('1. e4 {unfinished')===true"),'R137c the moves before an unclosed { are kept, like the real parser');
+    check(run(s,"_pgnLooksParseable('1. e4 *')===true&&_pgnLooksParseable('{unfinished')===false"),'R137c a normal file still passes and a file with no move is still rejected');
   });
 
   await exercise('R134 a go-write failure keeps the shared retry budget',async s=>{
