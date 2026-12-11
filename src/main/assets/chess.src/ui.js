@@ -447,7 +447,7 @@ function _recoverySaveSnapshotNow(exitSave){
     // v1.2.4 round-136: a game undone back to its start still has a redo stack — it is not an
     //   untouched default position, so the snapshot must be written.
     if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted
-       &&(typeof redoStack==='undefined'||!redoStack||redoStack.length===0))return;
+       &&(typeof _redoStack==='undefined'||!_redoStack||_redoStack.length===0))return;
     const _src=(typeof reviewMode!=='undefined'&&reviewMode&&typeof _preReviewSnapshot!=='undefined'&&_preReviewSnapshot)?_preReviewSnapshot:null;
     const snap=_recoveryBuildSnapshot(_src);
     // v1.2.4 round-125: a normal EXIT save is not a crash snapshot — it must outlive
@@ -3462,7 +3462,8 @@ function _acceptDrawClaim(){
   const _acceptStatus=_drawClaimStatusKey==='claim_50move'?'draw_50move'
     :(_drawClaimStatusKey==='claim_repetition'?'draw_repetition':'draw_agreement');
   _drawClaimPreMove=false;
-  if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(gameState.posKey||_positionKey(gameState),_acceptStatus);
+  const _accPk=gameState.posKey||_positionKey(gameState);
+  if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(_accPk,_acceptStatus,(gameState.posCount&&typeof gameState.posCount.get==='function')?(gameState.posCount.get(_accPk)||0):null);
   _applyGameOver(_acceptStatus);
   render();
 }

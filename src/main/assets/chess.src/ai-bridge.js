@@ -4450,7 +4450,7 @@ function renderEngineConfig(){
     if(settings.limitStrength){
       // v1.2.4 round-128: the value is now a real number field, so a target can be typed
       //   directly; it is clamped to the engine's declared UCI_Elo range on commit.
-      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:.8rem">'+T('elo_target')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo-50)+')">-</button><input id="cfgEloInput" type="number" min="'+_ELO_MIN+'" max="'+_ELO_MAX+'" step="10" value="'+(settings.elo||2800)+'" aria-label="'+T('elo_target')+'" style="width:72px;min-height:28px;text-align:center;font-weight:700;font-size:.85rem;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text)" onchange="_commitEloInput(this)"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo+50)+')">+</button></div></div>'
+      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:.8rem">'+T('elo_target')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="_stepConfigElo(-50)">-</button><input id="cfgEloInput" type="number" min="'+_ELO_MIN+'" max="'+_ELO_MAX+'" step="10" value="'+(settings.elo||2800)+'" aria-label="'+T('elo_target')+'" style="width:72px;min-height:28px;text-align:center;font-weight:700;font-size:.85rem;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text)" onchange="_commitEloInput(this)"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="_stepConfigElo(50)">+</button></div></div>'
         +'<div style="font-size:.7rem;color:var(--muted);margin-top:4px">'+T('elo_range_note')+'</div>';
     }
     h+='</div>';
@@ -4841,6 +4841,12 @@ function _commitEloInput(el){
 }
 function _applyConfigElo(v){const _p=Number.parseInt(v,10);v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);}
 function setConfigElo(v){_applyConfigElo(v);renderEngineConfigAndUpdate();}
+// v1.2.4 round-137b: the +/- buttons must read the value that was JUST committed — the input no
+//   longer re-renders the panel on blur (round-136), so a render-time literal wrote the stale value.
+function _stepConfigElo(delta){
+  const _cur=(engineSettingsData&&Number.isFinite(Number(engineSettingsData.elo)))?Number(engineSettingsData.elo):2800;
+  setConfigElo(_cur+delta);
+}
 function toggleAutoConfig(){
   const newVal=!engineSettingsData||!engineSettingsData.autoConfig;
   // v1.2.4 round-94 (P1-11): enabling autoConfig recomputes the LIVE

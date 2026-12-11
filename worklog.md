@@ -1689,3 +1689,17 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强）：`round114-game-runtime-contract-test.js` 的 B8-06 改为钉住新输入语义，新增 R136 三条（`2e2`＝200、`601.5` 拒绝、`1e3` 拒绝）。
 - Bundle rebuilt deterministically: 1,860,410 B / 30,285 LF / fb7c140a15223f10326a890a151b106b1470cae1c6ef3c01186c20392b0c6108；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,889 不变。
 - 未做：`ui.js:413-414`／`415`（快照 schema，需与恢复夹具同批）→ R140；请求链整簇（含 `tablebase.js:2982-2990`）→ R142。
+
+## round-137b 回归热修（2026-12-11）：bundle 重建
+
+- 起因：round-137 落库前后的两份评审（`6289106279`／`6290041875`）逐条核实后，17 个新主题里有 6 项是本项目自己 R136／R137 引入的缺陷；本轮只修这些回归，不扩范围（完整分诊见 `triage-b30-b31.md`）。
+- `ui-interactions.js`：开局时限输入的缩放分支改用已声明的 `v`（R137 删掉 `const k=Math.min(max,v)` 却仍生成 `k*scale`，改基础时间即抛 `ReferenceError`、草稿不更新）。
+- `game-logic.js`＋`ui.js`：已接受的和棋申领同时记录接受时的局面计数，`gameStatus()` 仅在该计数匹配时返回终局状态——三次重复申领后，同一局面的早期出现（复盘第 0 步）不再被判成和棋终局。
+- `ai-bridge.js`：Elo `+/-` 按钮改为点击时按当前设置计算目标值（`_stepConfigElo`）；R136 起输入失焦不再重绘面板，渲染时字面量会把旧值写回。
+- `ui.js`：退出保存的跳过条件改读 `_redoStack`（R137 写的 `redoStack` 未声明，`typeof` 守卫使该修复成为空操作）。
+- `stats.html`：展平器三条早退路径（超预算／无嵌套／无替换区间）改回 `_origText`，不展平即原样返回。
+- 文档：wiki `Home.md`／`Installation.md`／`Security-Posture.md`／`Troubleshooting.md` 与 `PRIVACY.md` 的自动探测条件改为「有效等级」口径（R137 已改用 `getEffectiveAILevel()`，原「最后一次显式选择的等级／手动配置不会关闭」不再成立）。
+- 勘误（append-only）：round-136 追加的勘误把「未做：B9＋F17／P11」所在轮次写成 round-123，实际位于 round-124（本文件 round-124 第五批与第六／七批、`PATCH-NOTES.md` 同两批）。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增「缩放分支用已声明值」与「2e2 建出的棋钟为 12000 秒」两条；`draw-claim-scope-test.js` 新增「接受申领只绑定终局那一次出现」两条；`round114-recovery-v2-contract-test.js` 新增「仅剩重做记录也写快照」两条。
+- Bundle rebuilt deterministically: 1,861,800 B / 30,303 LF / 16ac69ce5839084f2d66b4bfa72800ac8588b05194661b3913e3e360cda5b656；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,889 不变。
+- 未做：第 30 批 #1（设置导入回执误删退出确认框，`ai-bridge.js:4998`＋`SafPickerHelper.java:822`）；#63（导出 PGN 的评估缓存归属）→ R140；`tablebase.js:2983`／`2994` → R142；展平成功路径的原文坐标映射（保留区间外 CRLF）→ R144。

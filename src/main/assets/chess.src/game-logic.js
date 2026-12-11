@@ -56,8 +56,10 @@ let _drawClaimDeclinedHash='';
 // v1.2.4 round-136: a claim the player ACCEPTED is terminal for that position — the review
 //   replay re-derives gameStatus() and must not report it as still claimable.
 let _acceptedDrawClaim=null;
-function _setAcceptedDrawClaim(key,status){
-  _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status)};
+// v1.2.4 round-137b: `count` is the repetition count of that position when the claim was accepted —
+//   the claim belongs to the occurrence that ENDED the game, not to every occurrence of it.
+function _setAcceptedDrawClaim(key,status,count){
+  _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status),count:(Number.isInteger(count)?count:null)};
 }
 function _isDrawClaimDeclined(hash,reason){
   const key=String(hash)+'|'+reason;
@@ -3107,7 +3109,14 @@ if(repCount>=5)return'draw_5fold';
 //   the prompt is not raised again for the same position.
 // v1.2.4 round-136: an accepted claim ended the game on this position — report the terminal
 //   status, not the claimable one (the review's last step was analysed as an ordinary position).
-if(_acceptedDrawClaim&&_acceptedDrawClaim.key===String(_pk))return _acceptedDrawClaim.status;
+if(_acceptedDrawClaim&&_acceptedDrawClaim.key===String(_pk)){
+  // v1.2.4 round-137b: an EARLIER occurrence of the same position (different count) must stay
+  //   analysable — only the occurrence that ended the game reports the accepted result. An
+  //   unknown count on either side falls back to the position key alone.
+  const _acCount=_acceptedDrawClaim.count;
+  const _sCount=(s.posCount&&typeof s.posCount.get==='function')?(s.posCount.get(_pk)||0):null;
+  if(_acCount===null||_sCount===null||_acCount===_sCount)return _acceptedDrawClaim.status;
+}
 if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(_pk,'claim_50move'))return'claim_50move';
 if(repCount>=3&&!_isDrawClaimDeclined(_pk,'claim_repetition'))return'claim_repetition';
 // Position has legal moves and no draw condition: check or ongoing

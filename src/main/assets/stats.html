@@ -4519,7 +4519,7 @@ function _flattenNestedRavToParallel(text){
     var toks=_pgnTokenizeBody(body);
     var tree=_pgnBuildRavTree(toks);
     // v1.2.4 round-125: the prefix-copy budget was exhausted — keep the original text.
-    if(tree.overBudget)return text;
+    if(tree.overBudget)return _origText;
     // round91 (Sonar #31/#38): mainMoves was assigned and never read.
     var root=tree.root;
 
@@ -4545,7 +4545,7 @@ function _flattenNestedRavToParallel(text){
     for(const _hnFrame of frames){
       if(_hnFrame.nested){hasNested=true;break;}
     }
-    if(!hasNested)return text;
+    if(!hasNested)return _origText;
 
     function moveNumOf(idx){
       var off=mainStartIsWhite?0:1;
@@ -4584,7 +4584,7 @@ function _flattenNestedRavToParallel(text){
       spans.push({s:f2.start,e:f2.end,t:list.join(' ')});
     }
     spans.sort(function(x,y){return x.s-y.s;});
-    if(!spans.length)return text;
+    if(!spans.length)return _origText;
 
     // --- rebuild the body in ONE pass ------------------------------------
     // The original top-level RAV blocks are REPLACED, span for span, by the

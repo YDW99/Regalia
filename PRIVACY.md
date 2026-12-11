@@ -84,8 +84,10 @@ no-storage change.
   action (cancel/discard/later/do-not-restore).
 - **The existing `INTERNET` permission remains.** The Lichess tablebase probe
   still has exactly two trigger paths: an explicit user query, and the automatic
-  pre-AI-move probe only at AI level 7 with seven or fewer pieces on a cache
-  miss. Its request still contains only the position FEN, including side to move,
+  pre-AI-move probe only when the EFFECTIVE AI level is 7 (the Elo limit is
+  switched off — independent of the last explicitly selected level, so a later
+  configuration change can re-enable the probe) with seven or fewer pieces on a
+  cache miss. Its request still contains only the position FEN, including side to move,
   castling rights, en-passant square and both move counters. External HTTP(S)
   links remain user-initiated and are handed to the system browser.
 - **Manual figures are static documentation, not telemetry.** Each current
@@ -865,7 +867,7 @@ Regalia's core features — playing, analysing, the statistics page, PGN import/
 
 Regalia's core features work entirely offline. The only network-dependent feature is:
 
-- **Syzygy Endgame Tablebase**: Queries the public Lichess Tablebase API (`tablebase.lichess.ovh`) for positions with 7 or fewer pieces. This is optional and automatically disabled when offline. Two trigger paths (v1.2.4 round-85, PR #64 review): (a) the explicit tablebase query button — sent only on user request; (b) the automatic endgame probe that runs before an AI move when the AI difficulty level is 7, the position has 7 or fewer pieces and the position is not already in the local tablebase cache — this path sends the current position's FEN without a separate user action (a cache hit makes no network request; entering the endgame with level 7 effectively opts into it). No personal data is sent in these queries — only chess position data (FEN
+- **Syzygy Endgame Tablebase**: Queries the public Lichess Tablebase API (`tablebase.lichess.ovh`) for positions with 7 or fewer pieces. This is optional and automatically disabled when offline. Two trigger paths (v1.2.4 round-85, PR #64 review): (a) the explicit tablebase query button — sent only on user request; (b) the automatic endgame probe that runs before an AI move when the EFFECTIVE AI difficulty level is 7 (the Elo limit is switched off — independent of the last explicitly selected level, so a later configuration change can re-enable it), the position has 7 or fewer pieces and the position is not already in the local tablebase cache — this path sends the current position's FEN without a separate user action (a cache hit makes no network request; entering the endgame with an effective level of 7 effectively opts into it). No personal data is sent in these queries — only chess position data (FEN
   strings). All network traffic is forced over HTTPS by
   `network_security_config.xml` (cleartext traffic blocked entirely; the
   tablebase host is additionally certificate-pinned by the platform pin-set,
