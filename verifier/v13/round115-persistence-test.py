@@ -265,8 +265,13 @@ def main() -> int:
     #   message)`; match it and fail when the method disappears.
     assert "void showFallbackUI(String message)" in main_source, \
         "showFallbackUI disappeared from MainActivity"
-    assert "stockfishEngine.persistentFlush();" in method(main_source, "void showFallbackUI(String message)"), \
+    fallback = method(main_source, "void showFallbackUI(String message)")
+    assert "stockfishEngine.persistentFlush()" in fallback, \
         "showFallbackUI no longer flushes the remembered engine instance"
+    # v1.2.4 round-138: persistentFlush() returns the commit result — a false is a SILENT failure
+    #   on the terminal fallback screen, so the result must be checked and logged.
+    assert "fallback persistentFlush reported a failed commit" in fallback, \
+        "showFallbackUI no longer reports a failed commit"
     print("PASS the lifecycle flush falls back to the flush-only engine reference")
 
     rename = method(pgn_source, "public String renameWithStatus(String oldName, String newName)")
@@ -276,13 +281,16 @@ def main() -> int:
     assert "AtomicFileStore.fsyncDirectoryBestEffort" in tags, \
         "the tags rename no longer fsyncs the cache directory"
     constructor = method(pgn_source, "public PgnCacheManager(Context context)")
-    assert "AtomicFileStore.sweepStaleTemps" in constructor, \
-        "the PGN cache no longer sweeps crash residue at startup"
-    print("PASS the PGN cache fsyncs its renames and sweeps crash residue at startup")
+    # v1.2.4 round-138: the sweep is PROCESS-level (AtomicFileStore.sweepStartupResidue, called by
+    #   the engine constructor). A per-instance sweep here could delete a temp file an older
+    #   instance in the same process is still writing.
+    assert "sweepStaleTemps" not in constructor, \
+        "the PGN cache must not sweep per instance — a second engine instance could delete a live temp"
+    print("PASS the PGN cache fsyncs its renames and leaves the residue sweep to the process-level entry")
 
     assert "static int sweepStaleTemps" in atomic_source, "the residue sweep disappeared"
     native_source = read_source("src/main/java/com/Regalia/StockfishNative.java", None)
-    assert "AtomicFileStore.sweepStaleTemps" in native_source, \
+    assert "AtomicFileStore.sweepStartupResidue" in native_source, \
         "the eval-cache path no longer sweeps crash residue"
     print("PASS AtomicFileStore exposes the residue sweep and the eval cache uses it")
 
