@@ -332,6 +332,10 @@ fifo_expectations = {
         'post-watchdog late readyok confirms the current batch and refreshes once, without releasing the next waiter',
     'FIFO_AFTER_WATCHDOG_SECOND result=true pending=0':
         'post-watchdog waiter requires its own response',
+    # v1.2.4 round-139b: the round-138b !isReplaced() guard — a replaced batch stays unconfirmed
+    #   and must not refresh the panel when its late readyok arrives.
+    'FIFO_REPLACED_LATE aConfirmed=false bConfirmed=false pending=1 refresh=0':
+        'a replaced batch is neither confirmed nor refreshed by its late readyok',
     'FIFO_TEARDOWN result=false batchConfirmed=false pending=0':
         'teardown releases waiters as cancelled and clears every request',
     'FIFO_TEARDOWN_LATE pending=0':

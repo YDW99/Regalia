@@ -684,6 +684,20 @@ def build_transport(stockfish_src, has_batch):
         System.out.println("FIFO_AFTER_WATCHDOG_SECOND result=" + afterWatchdogResult[0]
                 + " pending=" + transport.pendingReadyCount());
 
+        // v1.2.4 round-139b: a batch that has been REPLACED must not be confirmed by its late
+        //   readyok, and must not refresh the panel (the round-138b !isReplaced() guard).
+        reset(-1, false);
+        helper.applySettings();
+        android.os.Handler.runDelayed();
+        EngineConfigHelper.OptionBatchResult replacedBatch = lastResult;
+        helper.applySettings();
+        EngineConfigHelper.OptionBatchResult currentBatch = lastResult;
+        transport.respondReadyOk();
+        System.out.println("FIFO_REPLACED_LATE aConfirmed=" + replacedBatch.isConfirmed()
+                + " bConfirmed=" + currentBatch.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
+
         // R-02 E: teardown releases waiters as cancelled, never as confirmed.
         reset(-1, false);
         boolean[] teardownResult = new boolean[]{true};
