@@ -252,4 +252,24 @@ final class AtomicFileStore {
         }
         return removed;
     }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean _startupSweepDone =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * v1.2.4 round-138: the ONE process-level crash-residue sweep. A second engine instance in the
+     *   same process (MainActivity recreates StockfishNative) must NOT sweep again — an older
+     *   instance's save may still be writing its temp file. Covers filesDir, files/export (the
+     *   settings-export fallback) and the PGN cache dir.
+     *
+     * @return the number of files removed (0 once this process already swept)
+     */
+    static int sweepStartupResidue(File... dirs) {
+        if (!_startupSweepDone.compareAndSet(false, true)) return 0;
+        int removed = 0;
+        for (File dir : dirs) {
+            removed += sweepStaleTemps(dir, STALE_TEMP_AGE_MS, MAX_STALE_TEMP_BYTES);
+        }
+        return removed;
+    }
 }

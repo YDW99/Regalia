@@ -136,6 +136,19 @@ public class EngineConfigHelper {
     //   task (all sendSetOptionAndWait calls), which is exactly the blocking the
     //   background restore was introduced to avoid.
     private final Object _engineOptionSendLock = new Object();
+    // v1.2.4 round-138: the LimitStrength/Elo PAIR — a reader must never see the new switch with
+    //   the old Elo. Lock order: _engineOptionSendLock -> _limitEloPairLock.
+    private final Object _limitEloPairLock = new Object();
+
+    /**
+     * v1.2.4 round-138: a replaced batch must stop accepting late confirmations — a readyok that
+     *   arrives after a newer batch took over may only confirm the CURRENT one.
+     */
+    private void replaceLastBatch(OptionBatchResult next) {
+        final OptionBatchResult prev = _lastBatch;
+        _lastBatch = next;
+        if (prev != null) prev.markReplaced();
+    }
 
     // v1.2.4 round-123 (R123-09): the Threads/Hash values that were LAST
     //   actually written to the live engine. The manual preference fields
@@ -321,6 +334,7 @@ public class EngineConfigHelper {
         private final String[] names;
         private final String[] values;
         private volatile boolean confirmed = false;
+        private volatile boolean replaced = false;
 
         OptionBatchResult(java.util.List<OptionRequest> options) {
             this.count = options.size();
@@ -399,6 +413,15 @@ public class EngineConfigHelper {
             this.confirmed = value;
         }
 
+        /** v1.2.4 round-138: a newer batch took over — a late readyok must not confirm this one. */
+        void markReplaced() {
+            this.replaced = true;
+        }
+
+        public boolean isReplaced() {
+            return replaced;
+        }
+
         /** Name of the last option of the batch (the failure boundary). */
         public String lastName() {
             return count == 0 ? null : names[count - 1];
@@ -450,6 +473,17 @@ public class EngineConfigHelper {
      * Enable or disable auto-config. When enabled and engine is ready, triggers
      * hardware detection to set optimal Threads/Hash values.
      */
+    /**
+     * v1.2.4 round-138: the settings import must flip the switch under the SAME boundary as
+     *   setAutoConfig() — a detection that already read ON must not publish after the import
+     *   turned it OFF. Only the switch is written here; the import applies its own batch.
+     */
+    public void setAutoConfigFromImport(boolean enabled) {
+        synchronized (_autoConfigLock) {
+            persistField(callbacks.setAutoConfigField(enabled), "autoConfig");
+        }
+    }
+
     public void setAutoConfig(boolean enabled) {
         // v1.2.4 round-95 (C5 / CodeRabbit Minor): the switch change and
         //   the manual-value restore happen under ONE lock that the detection
@@ -519,7 +553,7 @@ public class EngineConfigHelper {
                                 //   and the reverse case recorded a Hash that was
                                 //   never sent.
                                 // v1.2.4 round-124 (B4): dispatched, confirmed on readyok.
-                                _lastBatch = restored;
+                                replaceLastBatch(restored);
                                 // v1.2.4 round-126: keep each option's ORIGINAL index even when the
                                 //   write failed — the index is what lets optionState() report
                                 //   WRITE_FAILED; only the dispatched value depends on isSent().
@@ -694,7 +728,7 @@ public class EngineConfigHelper {
                         //   before it is replaced, and keep each option's ORIGINAL index even when
                         //   its write failed so optionState() can report WRITE_FAILED.
                         resolveApplied();
-                        _lastBatch = published;
+                        replaceLastBatch(published);
                         _lastBatchThreadsIdx = 0;
                         _lastBatchHashIdx = 1;
                         if (published != null && published.isSent(0)) _dispatchedThreads = optimalThreads;
@@ -928,7 +962,7 @@ public class EngineConfigHelper {
             _lastAppliedHash = 0;
             _dispatchedThreads = 0;
             _dispatchedHash = 0;
-            _lastBatch = null;
+            replaceLastBatch(null);
             _lastBatchThreadsIdx = -1;
             _lastBatchHashIdx = -1;
         }
@@ -1064,10 +1098,15 @@ public class EngineConfigHelper {
                 //   gate — so a setter landing between the two reads could leave the
                 //   engine with UCI_LimitStrength=false and UCI_Elo still sent (or
                 //   vice versa). One read inside the lock now feeds both.
-                final boolean limitElo = callbacks.getEngineLimitElo();
+                final boolean limitElo;
+                final int limitEloValue;
+                synchronized (_limitEloPairLock) {
+                    limitElo = callbacks.getEngineLimitElo();
+                    limitEloValue = callbacks.getEngineElo();
+                }
                 batch.add(new OptionRequest("UCI_LimitStrength", String.valueOf(limitElo)));
                 if (limitElo && callbacks.engineSupportsOption("UCI_Elo")) {
-                    batch.add(new OptionRequest("UCI_Elo", String.valueOf(callbacks.getEngineElo())));
+                    batch.add(new OptionRequest("UCI_Elo", String.valueOf(limitEloValue)));
                 }
             }
             result = callbacks.sendSetOptionBatch(batch);
@@ -1081,7 +1120,7 @@ public class EngineConfigHelper {
             //   replace the recorded batch — with autoConfig ON neither is in it, and
             //   overwriting _lastBatch made resolveApplied() lose the detection values.
             if (threadsIdx >= 0 || hashIdx >= 0) {
-                _lastBatch = result;
+                replaceLastBatch(result);
                 // v1.2.4 round-126: see the restore path — the index survives a failed write.
                 _lastBatchThreadsIdx = (manualThreads > 0) ? threadsIdx : -1;
                 _lastBatchHashIdx = (manualHash > 0) ? hashIdx : -1;
@@ -1106,7 +1145,7 @@ public class EngineConfigHelper {
             Log.w(TAG, "Engine option batch failed at " + where + ": " + result.describe()); // mobsf-ignore: android_logging
         }
 
-        Log.i(TAG, "Engine settings applied successfully");
+        Log.i(TAG, "Engine settings dispatched (awaiting readyok confirmation)");
     }
 
     // ===================== UCI OPTION SETTERS =====================
@@ -1301,8 +1340,12 @@ public class EngineConfigHelper {
     public void setEngineLimitElo(boolean enabled, int elo) {
         if (elo < 500) elo = 500;
         if (elo > 3500) elo = 3500;
-        persistField(callbacks.setLimitEloField(enabled), PREF_LIMIT_ELO);
-        persistField(callbacks.setEloField(elo), "elo");
+        // v1.2.4 round-138: the PAIR is written under one boundary — a level-8 read must never
+        //   see the new switch with the old Elo.
+        synchronized (_limitEloPairLock) {
+            persistField(callbacks.setLimitEloField(enabled), PREF_LIMIT_ELO);
+            persistField(callbacks.setEloField(elo), "elo");
+        }
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): UCI_LimitStrength and UCI_Elo go out under ONE
             //   lock hold. Splitting them would let applySettings() interleave
@@ -1417,8 +1460,10 @@ public class EngineConfigHelper {
             final boolean storedLimit;
             final int storedElo;
             synchronized (_engineOptionSendLock) {
-                storedLimit = callbacks.getEngineLimitElo();
-                storedElo = callbacks.getEngineElo();
+                synchronized (_limitEloPairLock) {
+                    storedLimit = callbacks.getEngineLimitElo();
+                    storedElo = callbacks.getEngineElo();
+                }
                 if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                     callbacks.sendUciCommand("setoption name UCI_LimitStrength value " + storedLimit);
                 }

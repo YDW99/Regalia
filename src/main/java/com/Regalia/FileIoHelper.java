@@ -755,7 +755,11 @@ public class FileIoHelper {
                     //   may set the truncation flag.
                     if (capReachedAtCr && n > 0 && chunk[0] == '\n') {
                         if (sb.length() + 1 > maxChars) {
-                            throw new IOException(tooLargeLabel + " too large (>" + maxChars + " chars)");
+                            // v1.2.4 round-138: no budget left for the paired LF — keep the prefix
+                            //   up to the CR and report truncation instead of rejecting a file the
+                            //   line cap would have truncated legally.
+                            truncated = true;
+                            break;
                         }
                         sb.append(chunk, 0, 1);
                         capReachedAtCr = false;
@@ -795,7 +799,10 @@ public class FileIoHelper {
                             //   before deciding whether anything is left over (a file with exactly
                             //   maxLines lines ending in CRLF was reported as truncated).
                             if (chunk[i] == '\r') {
-                                if (appendLen < n && chunk[appendLen] == '\n') {
+                                // v1.2.4 round-138: the paired LF is only consumed while it still
+                                //   fits the char cap; otherwise stop at the CR and truncate.
+                                if (appendLen < n && chunk[appendLen] == '\n'
+                                        && sb.length() + appendLen + 1 <= maxChars) {
                                     appendLen++;
                                     prevWasCr = false;
                                 } else {

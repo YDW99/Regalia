@@ -1714,3 +1714,16 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 的 R136 回填断言改为钉住新语义并新增「空字段确认时拒绝」；`round114-recovery-v2-contract-test.js` 新增「申领随快照往返」两条与「终局步写入终局评估」一条。
 - Bundle rebuilt deterministically: 1,863,357 B / 30,323 LF / 24ee52a5cfe5afa31cdb2920288df18fd1cc1e1db9adb6f47d311aa77ecd64ba；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,889 不变。
 - 未做：`chess960.js` X-FEN 统一 → R142；残局库绕过 Skill Level、终局评估类型跨 PGN 往返、自动配置提示绑定、提示计时器句柄 → R140；`PgnCacheManager.java:152-153`、手动 Elo 思考预算 → R138；第 30 批 #1（导入回执误删退出确认框）仍未做。
+
+## round-138 Java 批（2026-12-11）：bundle-free
+
+- 起因：第 32／33 批评审分诊后落到 R138 的 Java 条目；本轮只改 Java、文档与 verifier 台账，不动 `chess.src`（bundle 不重建）。
+- `AtomicFileStore`＋`PgnCacheManager`＋`StockfishNative`：崩溃残留清理改为**进程级一次**（`sweepStartupResidue`），覆盖 `files`、`files/export`（设置导出回退）与 PGN 缓存三个目录；`PgnCacheManager` 不再逐实例清理（同进程旧实例可能仍在写临时文件）。
+- `StockfishNative`：深度评估批次步骤只有 `sendUciCommand` 成功时才续期唤醒锁；`ReadyOkRequest` 的 `confirm`／`abandon`／`cancelForTeardown` 同步化并新增 `abandonIfUnsettled()`，看门狗的「检查＋放弃」成为原子步骤；迟到的 `readyok` 仍会把**当前**批次标记为已确认（被取代的批次不变），面板刷新改看批次标志。
+- `EngineConfigHelper`：`OptionBatchResult` 增加 `replaced` 标记（`_lastBatch` 被替换时置位）；LimitStrength/Elo **成对**读写共用 `_limitEloPairLock`（设置面板入口、applySettings、档位 8 分支）；设置导入的自动配置开关改走 `setAutoConfigFromImport`（与 `setAutoConfig` 同一 `_autoConfigLock`）；「applied successfully」日志改为「dispatched (awaiting readyok confirmation)」。
+- `MainActivity`：两处 `persistentFlush()` 检查返回值并在提交失败时记录（降级界面是终态，不会再重试）。
+- `FileIoHelper`：CRLF 在字符上限处不再抛 `too large`——预算不足时不消费配对的 LF，保留到 CR 的前缀并标记截断（同一缓冲与跨缓冲两个分支都改）。
+- 文档：`.github/README.md` 的 ELO 范围、CI 调试密钥说明与 PATCH-NOTES 位置说明（受保护路径，需手动上传）；`docs/wiki/Verification.md` 页首区分「当前源码树核对」与「历史审查基线」；`verifier/README.license` 的 round-116 条目移到末尾追加段、`verifier/README.md` 的 round-115/116 顺序对调。
+- 夹具（只改强，直推）：`round115-persistence-test.py` 三条断言改为钉住新语义（fallback 必须检查 `persistentFlush` 返回值、PGN 缓存不得逐实例清理、引擎构造器走 `sweepStartupResidue`）。
+- `fact:java-lines` 19,889 → 19,990（`docs/wiki/Architecture.md`＋`Code-Map.md`）；bundle 未重建（`chess.html` 仍为 `24ee52a5…` / 1,863,357 B / 30,323 LF）。
+- 未做：手动 Elo 决定无时钟思考预算（需改桥接签名＋重建 bundle）→ R140；`chess960.js` X-FEN 统一 → R142；其余按分配表。

@@ -941,15 +941,17 @@ public class StockfishNative {
         // v1.2.0 Phase 73: Initialize manager class instances (God Module split)
         // v1.2.1: EngineConfigManager / UciProtocolHandler / MessageBus instantiations removed (round-4 cleanup).
         this._pgnCacheManager = new PgnCacheManager(this.context);
-        // v1.2.4 round-115 (P2-39): crash-residue sweep for this app's files dir —
-        //   the eval cache writes its `.regalia-*.tmp` files there. It runs once per
-        //   engine instance, before this process writes anything, so it can never
-        //   delete a live writer's temp file. PgnCacheManager sweeps its own dir.
+        // v1.2.4 round-115 (P2-39): crash-residue sweep for this app's files dir (the eval cache
+        //   writes its `.regalia-*.tmp` files there), the settings-export dir and the PGN cache.
+        // v1.2.4 round-138: it is PROCESS-level — a second engine instance must not sweep again,
+        //   an older instance's save may still be writing its temp file.
         try {
-            AtomicFileStore.sweepStaleTemps(this.context.getFilesDir(),
-                    AtomicFileStore.STALE_TEMP_AGE_MS, AtomicFileStore.MAX_STALE_TEMP_BYTES);
+            final File filesDir = this.context.getFilesDir();
+            AtomicFileStore.sweepStartupResidue(filesDir,
+                    new File(filesDir, "export"),
+                    new File(filesDir, PgnCacheManager.PGN_CACHE_DIR));
         } catch (Throwable sweepFailure) {
-            Log.w(TAG, "files-dir stale temp sweep failed", sweepFailure); // mobsf-ignore: android_logging
+            Log.w(TAG, "startup stale temp sweep failed", sweepFailure); // mobsf-ignore: android_logging
         }
         this._jsBridgeGateway = new JsBridgeGateway(this.context);
         this._engineProcessManager = new EngineProcessManager(new EngineProcessManager.ChmodProvider() {
@@ -1019,7 +1021,7 @@ public class StockfishNative {
             @Override public void setEngineSkillLevel(int v) { engineSkillLevel = v; saveIntSetting("engineSkillLevel", v); }
             @Override public void setEngineLimitElo(boolean v) { engineLimitElo = v; saveBoolSetting("engineLimitElo", v); }
             @Override public void setEngineElo(int v) { engineElo = v; saveIntSetting("engineElo", v); }
-            @Override public void setAutoConfigEnabled(boolean v) { autoConfigEnabled = v; saveBoolSetting("autoConfig", v); }
+            @Override public void setAutoConfigEnabled(boolean v) { _engineConfigHelper.setAutoConfigFromImport(v); }
             @Override public void stopAndWaitForBestmove(String callerTag) { StockfishNative.this.stopAndWaitForBestmove(callerTag); }
             @Override public void applySettings() { StockfishNative.this.applySettings(); }
             @Override public void notifyEngineInfo() { StockfishNative.this.notifyEngineInfo(); }
@@ -1926,13 +1928,16 @@ public class StockfishNative {
                     return;
                 }
                 sendPositionFen(fen);
-                sendUciCommand("go depth 22", enqSeq);
-                // v1.2.3 round-51 (BG-2): re-arm the EngineService partial wake lock
-                //   on every batch step dispatch. Steps arrive 5-15s apart, so the
-                //   30-minute lock can never lapse while a background analyze-all
-                //   batch is actually progressing (a 100+ step batch can exceed
-                //   30 min total). No-op when the service/wake lock doesn't exist.
-                EngineService.refreshWakeLock();
+                // v1.2.4 round-138: a stop that landed at the write boundary makes sendUciCommand
+                //   return false — no search started, so the wake lock must NOT be re-armed.
+                if (sendUciCommand("go depth 22", enqSeq)) {
+                    // v1.2.3 round-51 (BG-2): re-arm the EngineService partial wake lock
+                    //   on every batch step dispatch. Steps arrive 5-15s apart, so the
+                    //   30-minute lock can never lapse while a background analyze-all
+                    //   batch is actually progressing (a 100+ step batch can exceed
+                    //   30 min total). No-op when the service/wake lock doesn't exist.
+                    EngineService.refreshWakeLock();
+                }
             }
         }, TAG_EVAL_DEEP);
     }
@@ -3108,20 +3113,39 @@ public class StockfishNative {
             this.requestId = requestId;
         }
 
-        void confirm() {
+        synchronized void confirm() {
             // A caller may already have timed out, but the protocol response is
             // still consumed here exactly once. Only a live waiter is confirmed.
-            if (abandoned) return;
+            if (abandoned) {
+                // v1.2.4 round-138: the engine DID apply the batch — a late readyok still marks the
+                //   CURRENT batch confirmed so the panel stops showing "unconfirmed"; the timed-out
+                //   waiter stays released and a replaced batch is left alone.
+                if (batch != null && !batch.isReplaced()) batch.setConfirmed(true);
+                return;
+            }
             confirmed = true;
             if (batch != null) batch.setConfirmed(true);
             if (latch != null) latch.countDown();
         }
 
-        void abandon() {
+        synchronized void abandon() {
             abandoned = true;
         }
 
-        void cancelForTeardown() {
+        /**
+         * v1.2.4 round-138: check-and-abandon in ONE step on this request's monitor — a confirm()
+         *   landing between the watchdog's check and its abandon() would otherwise leave the batch
+         *   both confirmed and logged as unconfirmed.
+         *
+         * @return true when THIS call abandoned the request
+         */
+        synchronized boolean abandonIfUnsettled() {
+            if (confirmed || abandoned) return false;
+            abandoned = true;
+            return true;
+        }
+
+        synchronized void cancelForTeardown() {
             abandoned = true;
             if (latch != null) latch.countDown();
         }
@@ -4716,7 +4740,9 @@ public class StockfishNative {
         //   config under _engineOptionSendLock, whose holder can wait for two 3s readyok
         //   receipts (EngineConfigHelper.setEngineLimitElo) — on the main thread that froze the
         //   UI, and the single-thread _engineExecutor can be the holder itself.
-        if (request.batch != null && request.confirmed) {
+        // v1.2.4 round-138: the batch flag is the source of truth — a LATE readyok for an abandoned
+        //   request still confirms the current batch, and a replaced batch never does.
+        if (request.batch != null && request.batch.isConfirmed()) {
             postEngineInfoSnapshotAsync();
         }
     }
@@ -4741,8 +4767,9 @@ public class StockfishNative {
         mainHandler.postDelayed(new Runnable() {
             @Override
             public void run() {
-                if (request.confirmed || request.abandoned) return;
-                request.abandon();
+                // v1.2.4 round-138: the check and the abandon are ONE atomic step — a confirm()
+                //   between them would log a batch that is in fact confirmed.
+                if (!request.abandonIfUnsettled()) return;
                 Log.w(TAG, "Engine option batch not confirmed after " + OPTION_BATCH_CONFIRM_TIMEOUT_MS
                         + " ms (no readyok): " + batch.describe()
                         + " — the engine was busy or stalled; the last option written was '"

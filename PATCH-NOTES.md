@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-11）**：本树已实施 **round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-11）**：本树已实施 **round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1497,4 +1497,15 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 文档：两份手册更正 16 KB 页对齐口径（只有 `engine_bridge` 通过，固定版本 `libstockfish.so` 未通过，不支持 16 KB 页设备）；`README.md` 更正 PATCH-NOTES 目录说明。
 - 夹具（只改强）：`round114-game-runtime-contract-test.js` 两条、`round114-recovery-v2-contract-test.js` 三条。
 - **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,863,357 B / 30,323 LF / 24ee52a5cfe5afa31cdb2920288df18fd1cc1e1db9adb6f47d311aa77ecd64ba**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-138（2026-12-11）— Java 批与文档台账（bundle-free）
+
+- 崩溃残留清理改为进程级一次（`AtomicFileStore.sweepStartupResidue`），覆盖 `files`、`files/export` 与 PGN 缓存；`PgnCacheManager` 不再逐实例清理。
+- `StockfishNative`：唤醒锁只在写入成功时续期；`ReadyOkRequest` 同步化＋`abandonIfUnsettled()`；迟到的 `readyok` 仍确认当前批次（被取代的批次不变）。
+- `EngineConfigHelper`：LimitStrength/Elo 成对读写共用锁；设置导入的自动配置开关走同一 `_autoConfigLock`；批次 `replaced` 标记；日志措辞改为「已下发待确认」。
+- `MainActivity`：两处 `persistentFlush()` 检查返回值；`FileIoHelper`：CRLF 在字符上限处截断而非抛异常。
+- 文档与台账：`.github/README.md` 三处（受保护路径，需手动上传）、`docs/wiki/Verification.md` 页首、`verifier/README.license` 与 `verifier/README.md` 的条目顺序。
+- 夹具（只改强）：`round115-persistence-test.py` 三条。
+- `fact:java-lines` 19,889→19,990；bundle 未重建。
 - 本轮不改任何历史行。

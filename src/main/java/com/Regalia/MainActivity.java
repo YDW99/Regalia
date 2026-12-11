@@ -851,7 +851,14 @@ public class MainActivity extends Activity {
                 // v1.2.4 round-115 (P1-14): commit whatever is still queued BEFORE the
                 //   reference is dropped below — the fallback screen is terminal, so a
                 //   later onPause/onStop/onDestroy flush would have nothing to flush with.
-                try { stockfishEngine.persistentFlush(); }
+                // v1.2.4 round-138: persistentFlush() returns the commit result — a false is a
+                //   SILENT failure (no exception) and the fallback screen is terminal, so nothing
+                //   retries after it. Log it.
+                try {
+                    if (!stockfishEngine.persistentFlush()) {
+                        Log.w(TAG, "fallback persistentFlush reported a failed commit"); // mobsf-ignore: android_logging
+                    }
+                }
                 catch (Exception e) { Log.w(TAG, "fallback persistentFlush failed", e); }
                 shutdownEngineOffMainThread(stockfishEngine, "regalia-fallback-engine-stop");
                 // v1.2.4 round-87 (T-14, IN-12): the fallback screen is
@@ -1505,7 +1512,9 @@ public class MainActivity extends Activity {
                 ? stockfishEngine : StockfishNative.flushInstance();
         if (flushEngine != null) {
             try {
-                flushEngine.persistentFlush();
+                if (!flushEngine.persistentFlush()) {
+                    Log.w(TAG, "persistentFlush reported a failed commit (" + reason + ")"); // mobsf-ignore: android_logging
+                }
             } catch (Exception e) {
                 Log.w(TAG, "persistentFlush failed (" + reason + ")", e); // mobsf-ignore: android_logging
             }

@@ -70,7 +70,7 @@ import java.util.Map;
 public class PgnCacheManager {
     private static final String TAG = "PgnCacheManager";
 
-    private static final String PGN_CACHE_DIR = "pgn_cache";
+    static final String PGN_CACHE_DIR = "pgn_cache";
 
     // v1.2.3 round-44 (E9): LRU 淘汰上限。PGN 缓存此前无界增长（用户长期
     //   使用后 pgn_cache/ 可占数百 MB）。超过上限时按 lastModified 升序
@@ -144,16 +144,9 @@ public class PgnCacheManager {
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
             Log.w(TAG, "PgnCacheManager: mkdirs failed for " + cacheDir.getAbsolutePath()); // mobsf-ignore: android_logging
         }
-        // v1.2.4 round-115 (P2-39): crash-residue sweep. A process killed mid-write
-        //   leaves a `.regalia-*.tmp` behind (writeUtf8 cleans up only on its own
-        //   failure paths) and nothing ever reclaimed it. This runs once per
-        //   instance, before any write of this process, so it cannot race a live
-        //   writer; only temps older than an hour and beyond the residue budget go.
-        int swept = AtomicFileStore.sweepStaleTemps(cacheDir,
-                AtomicFileStore.STALE_TEMP_AGE_MS, AtomicFileStore.MAX_STALE_TEMP_BYTES);
-        if (swept > 0) {
-            Log.i(TAG, "PgnCacheManager: swept " + swept + " stale temporary file(s)"); // mobsf-ignore: android_logging
-        }
+        // v1.2.4 round-138: the crash-residue sweep is PROCESS-level and owned by the engine
+        //   constructor (AtomicFileStore.sweepStartupResidue). A per-instance sweep here could
+        //   delete a temp file an older instance in the same process is still writing.
     }
 
     /** 获取 PGN 缓存目录（构造时已创建；v1.2.3 round-44 (E10) 返回缓存字段） */
