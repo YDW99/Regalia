@@ -325,8 +325,11 @@ fifo_expectations = {
         'the next waiter completes only on its own readyok',
     'FIFO_WATCHDOG batchConfirmed=false pending=1 refresh=0':
         'batch watchdog abandons without dequeuing or false confirmation',
-    'FIFO_AFTER_WATCHDOG_FIRST pending=1 waiterAlive=true refresh=0':
-        'post-watchdog late readyok cannot release the next waiter or refresh',
+    # v1.2.4 round-138: confirm() now marks the CURRENT batch confirmed on a late readyok (a
+    #   replaced batch is left alone), so the panel refresh runs once — the next waiter still
+    #   needs its own response.
+    'FIFO_AFTER_WATCHDOG_FIRST pending=1 waiterAlive=true refresh=1':
+        'post-watchdog late readyok confirms the current batch and refreshes once, without releasing the next waiter',
     'FIFO_AFTER_WATCHDOG_SECOND result=true pending=0':
         'post-watchdog waiter requires its own response',
     'FIFO_TEARDOWN result=false batchConfirmed=false pending=0':
