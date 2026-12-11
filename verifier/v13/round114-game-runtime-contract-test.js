@@ -513,6 +513,7 @@ async function exercise(name,body){
     check(run(s,"__dlgHtml.indexOf('<label for=\"setupStartType\"')>=0&&__dlgHtml.indexOf('id=\"setupStartType\"')>=0"),'B10-06 the time-control selector has a visible label bound by id');
     check(run(s,"__fieldsHtml.indexOf('for=\"setupStartBase\"')>=0&&__fieldsHtml.indexOf('id=\"setupStartBase\"')>=0&&__fieldsHtml.indexOf('for=\"setupStartInc\"')>=0&&__fieldsHtml.indexOf('id=\"setupStartInc\"')>=0"),'B10-06 each numeric input has an id its visible label points at');
     check(run(s,"__fieldsHtml.indexOf('const v=this.valueAsNumber')>=0&&__fieldsHtml.indexOf('this.value=k')<0&&__fieldsHtml.indexOf('this.value=Math.round(window._setupStartCfg.baseSec/60)')>=0"),'R136 the input parses like the confirm, never rewrites a raw value, and still refills a cleared field');
+    check(run(s,"__fieldsHtml.indexOf('baseSec=v*60')>=0&&__fieldsHtml.indexOf('k*')<0"),'R137b the scaled branch uses the declared value — an undeclared k threw ReferenceError on every base-time edit');
     check(run(s,"(_lang='zh',T('time_control_type'))==='计时方式'&&(_lang='en',T('time_control_type'))==='Time control'"),'B10-06 the selector label has the expected Chinese and English text');
   });
 
@@ -543,7 +544,8 @@ async function exercise(name,body){
       window._setupStartCfg={type:'sudden',baseSec:300,incrementSec:0,delaySec:0};
       setSetupStartPending(true);
       _confirmSetupGameStart();
-      window.__exp={cfg:window._setupStartCfg,pending:isSetupStartPending()};
+      window.__exp={cfg:window._setupStartCfg,pending:isSetupStartPending(),
+        clocks:gameClocks?{baseSec:gameClocks.baseSec,white:gameClocks.white&&gameClocks.white.remainingSec,black:gameClocks.black&&gameClocks.black.remainingSec}:null};
       window.__fields={setupStartBase:{value:'601.5',valueAsNumber:601.5,focus(){}}};
       window._setupStartCfg={type:'sudden',baseSec:300,incrementSec:0,delaySec:0};
       setSetupStartPending(true);
@@ -556,6 +558,7 @@ async function exercise(name,body){
       window.__big={cfg:window._setupStartCfg,pending:isSetupStartPending(),toasts:__toasts.slice()};
     `);
     check(run(s,'__exp.cfg===null&&__exp.pending===false'),'R136 2e2 starts a 200-minute game, exactly like 200',run(s,'__exp'));
+    check(run(s,'!!__exp.clocks&&__exp.clocks.baseSec===12000&&__exp.clocks.white===12000&&__exp.clocks.black===12000'),'R137b the created clock carries the parsed 200 minutes, not the stale cfg.baseSec',run(s,'__exp'));
     check(run(s,'__frac.cfg!==null&&__frac.pending===true&&__frac.toasts.length===1'),'R136 601.5 is refused, not truncated to 600',run(s,'__frac'));
     check(run(s,'__big.cfg!==null&&__big.pending===true&&__big.toasts.length===2'),'R136 1e3 is refused, not clamped into range',run(s,'__big'));
   });

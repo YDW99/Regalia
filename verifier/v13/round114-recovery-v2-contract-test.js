@@ -338,5 +338,22 @@ exercise('exit and lifecycle flushes write the recovery snapshot',s=>{
   check(run(s,'__duringApply===null'),'exit save: no snapshot is captured while a restore is being applied');
 });
 
+exercise('R137b a game undone back to its start still saves its redo stack',s=>{
+  run(s,`
+    gameState=cloneS(initState());moveRecords=[];stateHistory=[];_redoStack=[];
+    setupMode=false;reviewMode=false;gameOver=null;_gameOverStatusKey=null;playerColor='white';aiLevel=3;
+    window._recovery.cancelled=false;window._recovery.applying=false;
+    localStorage.removeItem('Regalia_recovery');
+    window._saveRecoverySnapshot();
+    window.__untouched=localStorage.getItem('Regalia_recovery');
+    _redoStack=[{state:cloneS(initState()),moveRecords:[],lastMove:null,clocks:null}];
+    window._saveRecoverySnapshot();
+    window.__redoOnly=localStorage.getItem('Regalia_recovery');
+    _redoStack=[];
+  `);
+  check(run(s,'__untouched===null'),'R137b an untouched game still writes no snapshot');
+  check(run(s,'!!__redoOnly&&JSON.parse(__redoOnly).redoStack.length===1'),'R137b a game whose only content is a redo stack is saved');
+});
+
 console.log('round114-recovery-v2-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
 if(failed)process.exitCode=1;
