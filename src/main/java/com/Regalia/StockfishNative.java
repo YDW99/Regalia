@@ -4742,7 +4742,9 @@ public class StockfishNative {
         //   UI, and the single-thread _engineExecutor can be the holder itself.
         // v1.2.4 round-138: the batch flag is the source of truth — a LATE readyok for an abandoned
         //   request still confirms the current batch, and a replaced batch never does.
-        if (request.batch != null && request.batch.isConfirmed()) {
+        // v1.2.4 round-138b: a batch that has been REPLACED must not refresh the panel either —
+        //   its own readyok is consumed from the FIFO, but only a still-current batch may push.
+        if (request.batch != null && request.batch.isConfirmed() && !request.batch.isReplaced()) {
             postEngineInfoSnapshotAsync();
         }
     }

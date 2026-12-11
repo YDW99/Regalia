@@ -15844,6 +15844,9 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['lastMove',null,function(){return lastMove;},function(v){if(typeof setLastMove==='function')setLastMove(v);}],
 ['gameOver',null,function(){return gameOver;},function(v){if(typeof setGameOver==='function')setGameOver(v);}],
 ['_gameOverStatusKey',null,function(){return _gameOverStatusKey;},function(v){if(typeof setGameOverStatusKey==='function')setGameOverStatusKey(v);}],
+// v1.2.4 round-138b: the import's own reset clears the accepted draw claim; a rollback must put
+//   the pre-import claim back, or the restored game re-offers a claim the player already accepted.
+['acceptedDrawClaim',null,function(){return (typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;},function(v){if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(v?v.key:null,v?v.status:null,(v&&v.count!=null)?v.count:null);}],
 ['gameOverSoundPlayed',false,function(){return gameOverSoundPlayed;},function(v){if(typeof setGameOverSoundPlayed==='function')setGameOverSoundPlayed(v);}],
 ['gameClocks',null,function(){return gameClocks;},function(v){if(typeof setGameClocks==='function')setGameClocks(v);}],
 ['gameClockExpired',null,function(){return gameClockExpired;},function(v){if(typeof setGameClockExpired==='function')setGameClockExpired(v);}],
@@ -22230,7 +22233,11 @@ function _recoveryApplySnapshot(snap){
       // v1.2.4 round-137c: _resetGameUIState() above cleared the in-memory claim — re-install the
       //   one the snapshot carried, now that posCount is rebuilt and the count check can match.
       if(typeof _setAcceptedDrawClaim==='function'&&snap.acceptedDrawClaim&&snap.acceptedDrawClaim.key!=null&&snap.acceptedDrawClaim.status!=null){
-        _setAcceptedDrawClaim(snap.acceptedDrawClaim.key,snap.acceptedDrawClaim.status,snap.acceptedDrawClaim.count);
+        // v1.2.4 round-138b: an unverifiable history clears the counts, so the count check could
+        //   never match — fall back to the position key alone, like gameStatus() does for an
+        //   unknown count.
+        const _acCount=gameState.repetitionUnknown?null:snap.acceptedDrawClaim.count;
+        _setAcceptedDrawClaim(snap.acceptedDrawClaim.key,snap.acceptedDrawClaim.status,_acCount);
       }
       if(gameState.repetitionUnknown&&typeof showToast==='function'){
         try{showToast(T('recovery_repetition_unknown'));}catch(e){console.warn('[Recovery]',e&&e.message?e.message:e);}

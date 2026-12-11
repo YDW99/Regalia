@@ -1345,6 +1345,9 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['lastMove',null,function(){return lastMove;},function(v){if(typeof setLastMove==='function')setLastMove(v);}],
 ['gameOver',null,function(){return gameOver;},function(v){if(typeof setGameOver==='function')setGameOver(v);}],
 ['_gameOverStatusKey',null,function(){return _gameOverStatusKey;},function(v){if(typeof setGameOverStatusKey==='function')setGameOverStatusKey(v);}],
+// v1.2.4 round-138b: the import's own reset clears the accepted draw claim; a rollback must put
+//   the pre-import claim back, or the restored game re-offers a claim the player already accepted.
+['acceptedDrawClaim',null,function(){return (typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;},function(v){if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(v?v.key:null,v?v.status:null,(v&&v.count!=null)?v.count:null);}],
 ['gameOverSoundPlayed',false,function(){return gameOverSoundPlayed;},function(v){if(typeof setGameOverSoundPlayed==='function')setGameOverSoundPlayed(v);}],
 ['gameClocks',null,function(){return gameClocks;},function(v){if(typeof setGameClocks==='function')setGameClocks(v);}],
 ['gameClockExpired',null,function(){return gameClockExpired;},function(v){if(typeof setGameClockExpired==='function')setGameClockExpired(v);}],

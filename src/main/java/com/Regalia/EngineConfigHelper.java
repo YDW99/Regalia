@@ -1441,8 +1441,12 @@ public class EngineConfigHelper {
             int elo = ELO_MAP[level];
             limitEloForJs = true;
             eloForJs = elo;
-            persistField(callbacks.setLimitEloField(true), PREF_LIMIT_ELO);
-            persistField(callbacks.setEloField(elo), "elo");
+            // v1.2.4 round-138b: the preset pair is written under the SAME boundary as the
+            //   settings-panel entry — a level-8 read must never see `true` with the old Elo.
+            synchronized (_limitEloPairLock) {
+                persistField(callbacks.setLimitEloField(true), PREF_LIMIT_ELO);
+                persistField(callbacks.setEloField(elo), "elo");
+            }
             synchronized (_engineOptionSendLock) {
                 if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                     callbacks.sendUciCommand("setoption name UCI_LimitStrength value true");

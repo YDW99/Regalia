@@ -1727,3 +1727,15 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强，直推）：`round115-persistence-test.py` 三条断言改为钉住新语义（fallback 必须检查 `persistentFlush` 返回值、PGN 缓存不得逐实例清理、引擎构造器走 `sweepStartupResidue`）。
 - `fact:java-lines` 19,889 → 19,990（`docs/wiki/Architecture.md`＋`Code-Map.md`）；bundle 未重建（`chess.html` 仍为 `24ee52a5…` / 1,863,357 B / 30,323 LF）。
 - 未做：手动 Elo 决定无时钟思考预算（需改桥接签名＋重建 bundle）→ R140；`chess960.js` X-FEN 统一 → R142；其余按分配表。
+
+## round-138b 回归热修（2026-12-11）：bundle 重建
+
+- 起因：第 34 批评审（`6300376105`／`6301395920`）分诊后，4 项是本项目 R137b／R137c／R138 自己留下的缺口；本轮只修这 4 项 ＋ 1 条夹具改强 ＋ 1 条台账更正。
+- `EngineConfigHelper.java`：预设档（1–6）分支的 `setLimitEloField`／`setEloField` 两次写入也进 `_limitEloPairLock`（R138 只覆盖了设置面板入口与两处读取，档位 8 仍可能读到 `true`＋旧 Elo）。
+- `StockfishNative.java`：面板刷新条件加 `!request.batch.isReplaced()`——已替换批次的 readyok 仍消费 FIFO 位置，但不再启动刷新线程。
+- `ui.js`：恢复快照时若 `gameState.repetitionUnknown`（重复历史不可验证、计数被清零），已接受的和棋申领改传 `count=null`，回退为按局面键匹配（与 `gameStatus()` 对未知计数的既有回退一致）。
+- `tablebase.js`：导入回滚清单新增 `acceptedDrawClaim` 字段——导入自身的 reset 会清掉已接受的申领，回滚必须把它装回去。
+- 勘误（append-only）：round-136 条目里「短距离易位前王不被将军需不把被钉子算作攻击者的精确判定」与 FIDE 3.1.3 相反——被绝对牵制的棋子仍攻击其攻击格，易位也不能经过这些格子；该要求作废。
+- 夹具（只改强，直推）：`round112_o03_harness.py` 的 `FIFO_AFTER_WATCHDOG_FIRST` 增加 `batchConfirmed` 输出，`round112-o03-batch-test.py` 要求其为 `true`（原先只查队列／waiter／`refresh`，「刷新了但没确认」仍会通过）。
+- Bundle rebuilt deterministically: 1,864,106 B / 30,330 LF / c173ef8800097413b8d894f046d29643d8494e707f3f62f8e2670b9e99fa7cb7；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,990 → 19,996。
+- 未做：手动 Elo 决定无时钟思考预算 → R140；`chess960.js` X-FEN 统一 → R142；b34 其余条目按分配表。

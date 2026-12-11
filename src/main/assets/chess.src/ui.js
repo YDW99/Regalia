@@ -740,7 +740,11 @@ function _recoveryApplySnapshot(snap){
       // v1.2.4 round-137c: _resetGameUIState() above cleared the in-memory claim — re-install the
       //   one the snapshot carried, now that posCount is rebuilt and the count check can match.
       if(typeof _setAcceptedDrawClaim==='function'&&snap.acceptedDrawClaim&&snap.acceptedDrawClaim.key!=null&&snap.acceptedDrawClaim.status!=null){
-        _setAcceptedDrawClaim(snap.acceptedDrawClaim.key,snap.acceptedDrawClaim.status,snap.acceptedDrawClaim.count);
+        // v1.2.4 round-138b: an unverifiable history clears the counts, so the count check could
+        //   never match — fall back to the position key alone, like gameStatus() does for an
+        //   unknown count.
+        const _acCount=gameState.repetitionUnknown?null:snap.acceptedDrawClaim.count;
+        _setAcceptedDrawClaim(snap.acceptedDrawClaim.key,snap.acceptedDrawClaim.status,_acCount);
       }
       if(gameState.repetitionUnknown&&typeof showToast==='function'){
         try{showToast(T('recovery_repetition_unknown'));}catch(e){console.warn('[Recovery]',e&&e.message?e.message:e);}
