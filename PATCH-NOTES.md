@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-11）**：本树已实施 **round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-12）**：本树已实施 **round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1537,4 +1537,13 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `PRIVACY.md` 临时文件清理说明改为三目录／合计目标约 24 MiB。
 - 夹具（只改强）：`round112_o03_harness.py` ＋ `round112-o03-batch-test.py` 新增 `FIFO_REPLACED_LATE` 场景。
 - **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,866,322 B / 30,361 LF / 64ed9d55191aa5fc5a0a6eab436f2bb69ced23fb301c5dfa2c9d2a3c99ac7834**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,996→20,035。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139c（2026-12-12）— Sonar 小轮（bundle-free）
+
+- 起因：SonarCloud 公开 API 显示 R139b 落库后 PR #68 新增 6 条 issue（creationDate 18:50:58＝解包提交），全部在 R139b 自己改的两个 Java 文件里；本轮只修「值得修」的 2 条。
+- `EngineConfigHelper.java`：`java:S8491` 悬空 Javadoc——round-138 的那段本属 `setAutoConfigFromImport`，被 R139b 的新方法插到上面而悬空；移回原位，文档一字未改。
+- `EngineSettingsHelper.java`：`java:S1659`——`_importLimitSet`／`_importLimit` 的同行声明拆成两行。
+- 未修：`java:S116` 4 条（`_importLimitSet`／`_importLimit`／`_importEloSet`／`_importElo` 的下划线前缀）——与本项目既有 `_camelCase` 字段风格一致，PR 内已有 52 条同类，改新字段只会制造风格分裂。
+- **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,035→20,036。
 - 本轮不改任何历史行。

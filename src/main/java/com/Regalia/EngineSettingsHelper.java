@@ -609,7 +609,8 @@ public class EngineSettingsHelper {
     //   order, so writing them as they arrive lets a level-8 read see the new switch with the old
     //   Elo. They are collected here and written once after the loop. importSettings() runs on the
     //   single-thread executor, so these instance fields are never shared by two imports.
-    private boolean _importLimitSet, _importLimit;
+    private boolean _importLimitSet;
+    private boolean _importLimit;
     private boolean _importEloSet;
     private int _importElo;
 

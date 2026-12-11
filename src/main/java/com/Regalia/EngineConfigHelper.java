@@ -474,11 +474,6 @@ public class EngineConfigHelper {
      * hardware detection to set optimal Threads/Hash values.
      */
     /**
-     * v1.2.4 round-138: the settings import must flip the switch under the SAME boundary as
-     *   setAutoConfig() — a detection that already read ON must not publish after the import
-     *   turned it OFF. Only the switch is written here; the import applies its own batch.
-     */
-    /**
      * v1.2.4 round-139b: the settings import writes the PAIR once, under the same boundary as the
      *   panel entry. A null side keeps the current value, read INSIDE the lock. Only the persisted
      *   values change here — the engine parameters are sent by the applySettings() that follows.
@@ -494,6 +489,11 @@ public class EngineConfigHelper {
         }
     }
 
+    /**
+     * v1.2.4 round-138: the settings import must flip the switch under the SAME boundary as
+     *   setAutoConfig() — a detection that already read ON must not publish after the import
+     *   turned it OFF. Only the switch is written here; the import applies its own batch.
+     */
     public void setAutoConfigFromImport(boolean enabled) {
         synchronized (_autoConfigLock) {
             persistField(callbacks.setAutoConfigField(enabled), "autoConfig");

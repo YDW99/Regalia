@@ -1759,3 +1759,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强，直推）：`round112_o03_harness.py` 新增 `FIFO_REPLACED_LATE` 场景（A 被看门狗放弃 → B 替换 A → A 的迟到 readyok），`round112-o03-batch-test.py` 要求 `aConfirmed=false bConfirmed=false pending=1 refresh=0`——R138b 的 `!isReplaced()` 守卫此前没有回归保护。
 - Bundle rebuilt deterministically: 1,866,322 B / 30,361 LF / 64ed9d55191aa5fc5a0a6eab436f2bb69ced23fb301c5dfa2c9d2a3c99ac7834；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,996 → 20,035。
 - 未做：b35／b36 其余条目按分配表。
+
+## round-139c Sonar 小轮（2026-12-12）：bundle-free
+
+- 起因：SonarCloud 公开 API（projectKey `YDW99_Regalia`，匿名可读）显示 PR #68 在 R139b 落库后新增 6 条 issue，creationDate 18:50:58＝解包提交，全部落在 R139b 自己改的两个 Java 文件里。本轮只修「值得修」的 2 条。
+- `EngineConfigHelper.java`：`java:S8491`（悬空 Javadoc）——round-138 的 Javadoc 本属 `setAutoConfigFromImport`，被 R139b 的新方法插到上面而悬空；移回原位，文档一字未改。
+- `EngineSettingsHelper.java`：`java:S1659`——`_importLimitSet`／`_importLimit` 同行声明拆成两行。
+- 未修：`java:S116` 4 条新字段下划线前缀（与既有 `_camelCase` 风格一致，PR 内已有 52 条同类）。
+- bundle 未重建：`chess.src` 未改，bundle 指针与 v11/v13 pin 不变；`fact:java-lines` 20,035 → 20,036。
+- 未做：b35／b36 其余条目按分配表。

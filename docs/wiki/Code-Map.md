@@ -13,7 +13,7 @@
 
 ## Java 层（`src/main/java/com/Regalia/`）
 
-**<!-- fact:java-lines -->20035<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。逐文件行数会随修复变化，下表只列稳定职责；需要行数时运行 `wc -l src/main/java/com/Regalia/*.java`。
+**<!-- fact:java-lines -->20036<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。逐文件行数会随修复变化，下表只列稳定职责；需要行数时运行 `wc -l src/main/java/com/Regalia/*.java`。
 
 | 文件 | 职责 |
 |---|---|
