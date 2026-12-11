@@ -367,7 +367,24 @@ exercise('R137c an accepted draw claim survives a snapshot restore',s=>{
     window.__claim=(typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;
   `);
   check(run(s,'!!__snapClaim&&__snapClaim.key==="FIXTURE-KEY"&&__snapClaim.status==="draw_repetition"&&__snapClaim.count===3'),'R137c the accepted claim is written into the snapshot');
-  check(run(s,'__applied===true&&!!__claim&&__claim.key==="FIXTURE-KEY"&&__claim.count===3'),'R137c the restore re-installs it after _resetGameUIState cleared it',run(s,'__claim'));
+  // v1.2.4 round-138b: this snapshot has no replayable history, so the counts cannot be verified —
+  //   the claim is re-installed for the POSITION KEY alone (gameStatus() falls back the same way).
+  check(run(s,'__applied===true&&!!__claim&&__claim.key==="FIXTURE-KEY"&&__claim.status==="draw_repetition"&&__claim.count===null'),'R138b an unverifiable history re-installs the claim by position key alone',run(s,'__claim'));
+});
+
+exercise('R138b a verifiable history keeps the accepted claim count',s=>{
+  run(s,`
+    gameState=cloneS(initState());moveRecords=[];
+    stateHistory=[{state:cloneS(initState()),moveRecords:[],clocks:null}];_redoStack=[];
+    setupMode=false;reviewMode=false;gameOver=null;_gameOverStatusKey=null;playerColor='white';aiLevel=3;
+    _setAcceptedDrawClaim('FIXTURE-KEY','draw_repetition',3);
+    const snap=_recoveryBuildSnapshot();
+    _setAcceptedDrawClaim(null,null);
+    window.__applied2=_recoveryApplySnapshot(snap);
+    window.__claim2=(typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;
+    window.__unknown2=(typeof gameState!=='undefined'&&gameState)?gameState.repetitionUnknown:null;
+  `);
+  check(run(s,'__applied2===true&&__unknown2===false&&!!__claim2&&__claim2.key==="FIXTURE-KEY"&&__claim2.count===3'),'R138b a verifiable history keeps the count',run(s,'({claim:__claim2,unknown:__unknown2})'));
 });
 
 exercise('R137c accepting a draw claim marks the terminal step in the eval cache',s=>{

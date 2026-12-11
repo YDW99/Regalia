@@ -675,7 +675,8 @@ def build_transport(stockfish_src, has_batch):
         Thread afterWatchdogWaiter = startBlockingWaiter(afterWatchdogResult);
         waitForQueue(2);
         transport.respondReadyOk();
-        System.out.println("FIFO_AFTER_WATCHDOG_FIRST pending=" + transport.pendingReadyCount()
+        System.out.println("FIFO_AFTER_WATCHDOG_FIRST batchConfirmed=" + lastResult.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
                 + " waiterAlive=" + afterWatchdogWaiter.isAlive()
                 + " refresh=" + transport.engineInfoRefreshRequests);
         transport.respondReadyOk();
