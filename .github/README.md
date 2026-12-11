@@ -38,7 +38,7 @@ Portrait mode — evaluation bar, move history, AI opponent display with ponder 
 - **NAG &amp; Visual Annotations** (v1.0.4 NEW) — NAG ($1-$19) support; automatic selection &amp; caching of `[%csl ...]` (square highlights) and `[%cal ...]` (arrows) per move: Square highlights — Blue=player net-control strong squares, Red=AI net-control strong squares, Yellow=high total-control squares, Green=neutral center squares; Arrows — Blue=multi-threat (one piece threatens 2+ enemy pieces), Red=check path, Yellow=queen-threat path, Green=escape squares
 - **Time-Control Chess** (v1.0.4 NEW) — Sudden Death / Fischer Increment / Bronstein Delay / US Delay modes; live clock display with low-time warning; auto-emits `[TimeControl "..."]` header and `[%clk HH:MM:SS]` per-move annotations; for untimed games, emits `[%emt HH:MM:SS]` (elapsed move time); flag-fall follows FIDE 6.9 — if the winner lacks mating material (incl. K+B+B same-color, KNN since round-40) the game is drawn
 - **Stats-page background heatmap** — the statistics page (stats.html) computes the full-game control heatmap in a page-inline Web Worker (Blob-URL, taskId-dispatched Promise API, sync fallback when Worker is unavailable); PGN import uses the "toast + paint-yield + synchronous import" path since v1.0.8 PHASE 49 (the standalone `worker-pool.js` module introduced in v1.0.4 was removed as zero-caller dead code in round-56)
-- **8 Difficulty Levels** — from beginner (800 ELO) to maximum strength (2800+ ELO), plus Skill Level mode
+- **8 Difficulty Levels** — presets 1–6 map to UCI_Elo 1320/1694/2068/2442/2816/3190, level 7 is unlimited strength (stored Skill Level, 20 = full strength) and level 8 is a manual Elo profile, plus Skill Level mode
 - **PGN Import** — paste PGN from clipboard, or select a PGN file from your device
 - **Review Mode** — full game replay with evaluation trend chart, move-by-move analysis, move classification (brilliant/good/blunder), and engine evaluation cache. Scores, ordinary per-move deltas and the trend chart are White-POV (positive = White, negative = Black); emoji/text advantage reports remain player-POV; mate labels use `#+` / `#-`
 - **MultiPV Analysis** — 1–8 lines of analysis simultaneously
@@ -103,7 +103,7 @@ Bilingual, self-contained HTML manuals (open in any browser):
 - Gradle 8.11.1 (wrapper included)
 - Stockfish 19 engine binary for arm64-v8a (universal build)
 
-> **Debug builds**: no development keystore is required. round-113 (B-03) removed the explicit debug signingConfig, so AGP generates and uses its standard `~/.android/debug.keystore` on a clean clone or CI host; `.gitignore` still ignores `*.keystore`. CI runs `assembleDebug` and verifies the produced APK (including the debug keystore it actually used), so a signing problem is visible there too. Do NOT add a development keystore to the repository.
+> **Debug builds**: no development keystore is required. round-113 (B-03) removed the explicit debug signingConfig, so AGP generates and uses its standard `~/.android/debug.keystore` on a clean clone or CI host; `.gitignore` still ignores `*.keystore`. CI runs `assembleDebug` and verifies the produced APK's signature (it does not compare the keystore certificate with the APK signing certificate), so a signing problem is visible there too. Do NOT add a development keystore to the repository.
 
 ### Build Steps
 
@@ -297,7 +297,7 @@ Regalia/
 ├── LICENSE&NOTICE.zip          # Combined license/notice archive (maintainer-updated; never auto-reverted)
 ├── PRIVACY.md                  # Privacy policy
 ├── BUILDING.md                 # Build instructions
-├── PATCH-NOTES.md              # Delivery/patch notes (append-only; latest entries at the top)
+├── PATCH-NOTES.md              # Delivery/patch notes (append-only; current-status index at the top, latest detailed entries at the end)
 ├── UBIQUITOUS_LANGUAGE.md      # Domain terminology glossary (English) — 80+ chess/engine/PGN/UI terms
 ├── Regalia-bug-hunting-methodology.md # Hidden-bug discovery & repair methodology
 ├── About_v18.x.x_.md           # Historical v18.x.x versioning note
