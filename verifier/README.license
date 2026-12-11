@@ -6,21 +6,6 @@
 > 历史段**不重排**；新增条目一律**追加到文件末尾**。
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
-v1.2.4 round-116 (2026-12-07): performance contracts + verifier governance.
-  - New AGPL v3 files: round116-run-all.py, round116-perf-contract-test.js,
-    round116-java-stream-test.py and round116-verifier-manifest-test.py. Each
-    carries Copyright (C) 2026 Regalia, AI-GEN: AI assisted and the established
-    AGPL v3 header. The runner requires each of the 3 children to exit 0 with
-    at least one PASS line; 28 is that round's measured assertion count and is
-    used for the summary only.
-  - New documentation file verifier/LIVE-MANIFEST.md classifies every verifier
-    script as live / manual / archived / intentionally-failing; the round-116
-    manifest gate fails closed when a workflow-invoked script is not live.
-  - v11/v13 source_archive.py current pin: 1743856 B / 28594 LF / SHA-256
-    19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d.
-  - Version stays 1.2.4 / 10204. License classification is UNCHANGED. v4-v8
-    historical verifiers were not edited.
-
 v1.2.4 round-97 (2026-12-03): compliance correction + source-gate range
   registration + rebuilt bundle. NO license classification changes.
   - Kimi Code Review: option A. `kimi-review.yml` drops the `the forged official-client UA`
@@ -632,3 +617,18 @@ v1.2.4 round-124 (2026-12-09): batches 8/9/10 + engine/analysis packages — v11
   B10-01/02/03/05/06/07/08, B9); round112_o03_harness.py follows the new readyok
   identity model and the boolean sendSetOptionAndWait. License classification
   UNCHANGED.
+
+v1.2.4 round-116 (2026-12-07): performance contracts + verifier governance.
+  - New AGPL v3 files: round116-run-all.py, round116-perf-contract-test.js,
+    round116-java-stream-test.py and round116-verifier-manifest-test.py. Each
+    carries Copyright (C) 2026 Regalia, AI-GEN: AI assisted and the established
+    AGPL v3 header. The runner requires each of the 3 children to exit 0 with
+    at least one PASS line; 28 is that round's measured assertion count and is
+    used for the summary only.
+  - New documentation file verifier/LIVE-MANIFEST.md classifies every verifier
+    script as live / manual / archived / intentionally-failing; the round-116
+    manifest gate fails closed when a workflow-invoked script is not live.
+  - v11/v13 source_archive.py current pin: 1743856 B / 28594 LF / SHA-256
+    19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d.
+  - Version stays 1.2.4 / 10204. License classification is UNCHANGED. v4-v8
+    historical verifiers were not edited.

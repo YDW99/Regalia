@@ -302,26 +302,6 @@ in `README.license`.
   and engine receipts without native exception/URI/token disclosure.
 
 
-## v13 round-116 (2026-12-07)
-
-Round-116 closes performance candidates and adds verifier governance. The
-bundle advanced to `19cbbce2…` (1,743,856 B / 28,594 LF) and both
-`BUNDLE_SHA256` pins moved in the same batch.
-
-- `round116-run-all.py`: same fail-closed contract as the Round-114/115
-  runners. Currently 3 scripts / 30 assertions.
-- `round116-perf-contract-test.js` (15): P2-27 dirty-checked DOM writes, P2-28
-  memoised analyzed count, P2-33 trim-at-load, P2-34 refcounted audio-node
-  release and P2-36 PV→SAN cache reuse — each with a measured counter.
-- `round116-java-stream-test.py` (9): P2-32 chunked UTF-8 write round-trips
-  byte-identically, never splits a surrogate pair, refuses an over-cap payload
-  with the target untouched and no temp residue, and the two-argument overload
-  still works.
-- `round116-verifier-manifest-test.py` (6): every workflow-invoked verifier
-  script must be `live` in `verifier/LIVE-MANIFEST.md`, every live/manual
-  entry must exist, and v4-v8 must stay `archived`. It enumerates only the
-  `.py` / `.js` files DIRECTLY under `verifier/v11` and `verifier/v13`.
-
 ## v13 round-115 (2026-12-07)
 
 Round-115 closes Java conditional risks without touching `chess.src/`, so the
@@ -400,3 +380,23 @@ remain distinct from Android WebView, emulator, device and GitHub Actions runs.
 - Four verifiers carry a `// codeql[js/bad-html-filtering-regexp]` suppression:
   they extract the project's own inline script from `stats.html` into a Node vm
   context, which is not an HTML filtering sink.
+
+## v13 round-116 (2026-12-07)
+
+Round-116 closes performance candidates and adds verifier governance. The
+bundle advanced to `19cbbce2…` (1,743,856 B / 28,594 LF) and both
+`BUNDLE_SHA256` pins moved in the same batch.
+
+- `round116-run-all.py`: same fail-closed contract as the Round-114/115
+  runners. Currently 3 scripts / 30 assertions.
+- `round116-perf-contract-test.js` (15): P2-27 dirty-checked DOM writes, P2-28
+  memoised analyzed count, P2-33 trim-at-load, P2-34 refcounted audio-node
+  release and P2-36 PV→SAN cache reuse — each with a measured counter.
+- `round116-java-stream-test.py` (9): P2-32 chunked UTF-8 write round-trips
+  byte-identically, never splits a surrogate pair, refuses an over-cap payload
+  with the target untouched and no temp residue, and the two-argument overload
+  still works.
+- `round116-verifier-manifest-test.py` (6): every workflow-invoked verifier
+  script must be `live` in `verifier/LIVE-MANIFEST.md`, every live/manual
+  entry must exist, and v4-v8 must stay `archived`. It enumerates only the
+  `.py` / `.js` files DIRECTLY under `verifier/v11` and `verifier/v13`.
