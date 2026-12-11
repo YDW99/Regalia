@@ -39,9 +39,10 @@ added or changed.
   rename can still roll back after a crash; no new storage location is used.
 - **Temporary-file cleanup is best-effort.** An over-cap write tries to delete its
   temporary file but only logs a failed delete, and the startup sweep deliberately
-  keeps up to 8 MiB of stale temporaries **per directory** (the PGN cache directory
-  and the files directory each have their own budget, so up to roughly 16 MiB can
-  remain in total), so some cached bytes can remain on the device.
+  keeps up to 8 MiB of stale temporaries **per directory** (the PGN cache directory,
+  the files directory and the settings-export directory each have their own budget,
+  so the target is roughly 24 MiB in total — not a hard cap: a failed delete keeps the
+  file, so more can remain), so some cached bytes can remain on the device.
 - **Flushing is best-effort, not a durability guarantee.** `flushAllState()` waits
   for a JavaScript callback or a 300 ms timeout before committing preferences, and
   `persistentFlush()` may return failure while its caller does not check the

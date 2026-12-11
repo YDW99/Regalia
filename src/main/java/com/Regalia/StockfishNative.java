@@ -1021,6 +1021,7 @@ public class StockfishNative {
             @Override public void setEngineSkillLevel(int v) { engineSkillLevel = v; saveIntSetting("engineSkillLevel", v); }
             @Override public void setEngineLimitElo(boolean v) { engineLimitElo = v; saveBoolSetting("engineLimitElo", v); }
             @Override public void setEngineElo(int v) { engineElo = v; saveIntSetting("engineElo", v); }
+            @Override public void setEngineLimitEloPair(Boolean enabled, Integer elo) { _engineConfigHelper.setLimitEloPairFromImport(enabled, elo); }
             @Override public void setAutoConfigEnabled(boolean v) { _engineConfigHelper.setAutoConfigFromImport(v); }
             @Override public void stopAndWaitForBestmove(String callerTag) { StockfishNative.this.stopAndWaitForBestmove(callerTag); }
             @Override public void applySettings() { StockfishNative.this.applySettings(); }

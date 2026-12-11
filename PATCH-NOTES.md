@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-11）**：本树已实施 **round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-11）**：本树已实施 **round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1527,4 +1527,14 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `S2703` 隐式全局 11 条：跨模块裸写改走既有 accessor setter，`game-logic.js` 新增 `setAiSafetyTimerId`；`ui.js` 恢复路径的裸写兜底分支删除。
 - `S8786` 正则超线性 7 条中修 2 条：`tablebase.js:185` 与 `stats.html:4693` 改单次扫描（其余 5 条输入为单个记号，无实际风险）。
 - **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,864,589 B / 30,342 LF / 2a8aa223df5c7e74cbbef7d1351823a9f36f8696f3700a3f0e51e49816554b17**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139b（2026-12-12）— 回归热修与 bundle 重建
+
+- 导入器的 LimitStrength/Elo 延后成对写一次（`_limitEloPairLock` 内，缺的一侧同锁读取），新增只写持久化值的 `setLimitEloPairFromImport`。
+- 导入回滚清单补 `_drawClaimPreMove`／`_drawClaimPreMoveKey`／`_drawClaimPausedClock`。
+- 基础时间字段保留独立编辑草稿，切换计时方式不再静默替换未确认的输入。
+- `PRIVACY.md` 临时文件清理说明改为三目录／合计目标约 24 MiB。
+- 夹具（只改强）：`round112_o03_harness.py` ＋ `round112-o03-batch-test.py` 新增 `FIFO_REPLACED_LATE` 场景。
+- **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,866,322 B / 30,361 LF / 64ed9d55191aa5fc5a0a6eab436f2bb69ced23fb301c5dfa2c9d2a3c99ac7834**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,996→20,035。
 - 本轮不改任何历史行。

@@ -15894,6 +15894,11 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['showResignConfirm',false,function(){return showResignConfirm;},function(v){if(typeof setShowResignConfirm==='function')setShowResignConfirm(v);}],
 ['showDrawClaimPrompt',false,function(){return showDrawClaimPrompt;},function(v){if(typeof setShowDrawClaimPrompt==='function')setShowDrawClaimPrompt(v);}],
 ['_drawClaimStatusKey','',function(){return _drawClaimStatusKey;},function(v){if(typeof setDrawClaimStatusKey==='function')setDrawClaimStatusKey(v);}],
+// v1.2.4 round-139b: the import's own reset clears these three too — without them a restored
+//   pre-move claim records the wrong decline key and never resumes the clock.
+['_drawClaimPreMove',false,function(){return _drawClaimPreMove;},function(v){if(typeof setDrawClaimPreMove==='function')setDrawClaimPreMove(v);}],
+['_drawClaimPreMoveKey',null,function(){return _drawClaimPreMoveKey;},function(v){if(typeof setDrawClaimPreMoveKey==='function')setDrawClaimPreMoveKey(v);}],
+['_drawClaimPausedClock',false,function(){return _drawClaimPausedClock;},function(v){if(typeof setDrawClaimPausedClock==='function')setDrawClaimPausedClock(v);}],
 ['_resignWinnerColor',null,function(){return _resignWinnerColor;},function(v){if(typeof setResignWinnerColor==='function')setResignWinnerColor(v);}],
 ['_timeoutWinnerColor',null,function(){return _timeoutWinnerColor;},function(v){if(typeof setTimeoutWinnerColor==='function')setTimeoutWinnerColor(v);}],
 // --- board interaction --------------------------------------------------
@@ -19112,6 +19117,8 @@ function _closeCastleDisambigDialog(){
 function _askSetupGameStart(){
   if(typeof document==='undefined'||!document.body||typeof document.createElement!=='function')return;
   window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};
+  // v1.2.4 round-139b: the base field keeps its OWN edit draft (see _refreshSetupStartFields).
+  window._setupStartBaseDraft=null;
   const ov=document.createElement('div');ov.className='dov app-modal';
   ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label',T('setup_start_title'));
   const dlg=document.createElement('div');dlg.className='dlg';dlg.style.maxWidth='380px';
@@ -19144,10 +19151,18 @@ function _refreshSetupStartFields(){
   //   keystrokes onto the old value (5 → backspace → type 12 = 512 minutes). An empty or out-of-range
   //   field is refused at confirm time instead (time_control_invalid).
   const num=function(id,label,value,min,max,key,scale){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=this.valueAsNumber;if(Number.isNaN(v)||v<'+min+'||!Number.isInteger(v)||v>'+max+'){return;}window._setupStartCfg.'+key+'='+(scale?('v*'+scale):'v')+';"></div>';};
-  let h=num('setupStartBase',T('time_control_base_min'),Math.round(cfg.baseSec/60),1,600,'baseSec',60);
+  // v1.2.4 round-139b: rebuilding from the config alone would silently replace an UNCONFIRMED
+  //   entry (empty / out-of-range) with the previous value when the time-control type changes.
+  //   The raw text stays in its own draft and is re-displayed; confirm still validates the field.
+  const _baseDraft=(typeof window!=='undefined'&&window._setupStartBaseDraft!=null)?window._setupStartBaseDraft:null;
+  let h=num('setupStartBase',T('time_control_base_min'),_baseDraft!=null?_baseDraft:Math.round(cfg.baseSec/60),1,600,'baseSec',60);
   if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),cfg.incrementSec,0,60,'incrementSec',0);
   if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),cfg.delaySec,0,60,'delaySec',0);
   box.innerHTML=h;
+  const _be=(box&&typeof box.querySelector==='function')?box.querySelector('#setupStartBase'):null;
+  if(_be&&typeof _be.addEventListener==='function'){
+    _be.addEventListener('input',function(){if(typeof window!=='undefined')window._setupStartBaseDraft=this.value;});
+  }
 }
 function _confirmSetupGameStart(){
   const cfg=window._setupStartCfg;if(!cfg)return;
@@ -19182,6 +19197,7 @@ function _confirmSetupGameStart(){
   if(ov&&typeof _closeModal==='function')_closeModal(ov);
   else if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
   window._setupStartOverlay=null;window._setupStartCfg=null;
+  if(typeof window!=='undefined')window._setupStartBaseDraft=null;
   if(typeof setDlgTimeControl==='function')setDlgTimeControl({type:cfg.type,baseSec:_baseMin*60,incrementSec:_incSec,delaySec:_delaySec});
   if(typeof setSetupStartPending==='function')setSetupStartPending(false);
   if(typeof initGameClocks==='function')initGameClocks();
@@ -24060,6 +24076,9 @@ let _drawClaimPreMoveKey=null;
 //   them made the mutation throw and the guardrail went RED (8/9).
 function setShowDrawClaimPrompt(v){showDrawClaimPrompt=v;}
 function setDrawClaimStatusKey(v){_drawClaimStatusKey=v;}
+function setDrawClaimPausedClock(v){_drawClaimPausedClock=!!v;}
+function setDrawClaimPreMove(v){_drawClaimPreMove=!!v;}
+function setDrawClaimPreMoveKey(v){_drawClaimPreMoveKey=v;}
 // v1.2.4 round-91 (Sonar #21 / PR#68 failure): REVIEWED, NOT CHANGED.
 //   The binding is already declared at module scope in game-logic.js:46
 //   and build-chess.py inlines that module BEFORE ui.js, so the combined

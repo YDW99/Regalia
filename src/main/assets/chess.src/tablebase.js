@@ -1394,6 +1394,11 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['showResignConfirm',false,function(){return showResignConfirm;},function(v){if(typeof setShowResignConfirm==='function')setShowResignConfirm(v);}],
 ['showDrawClaimPrompt',false,function(){return showDrawClaimPrompt;},function(v){if(typeof setShowDrawClaimPrompt==='function')setShowDrawClaimPrompt(v);}],
 ['_drawClaimStatusKey','',function(){return _drawClaimStatusKey;},function(v){if(typeof setDrawClaimStatusKey==='function')setDrawClaimStatusKey(v);}],
+// v1.2.4 round-139b: the import's own reset clears these three too — without them a restored
+//   pre-move claim records the wrong decline key and never resumes the clock.
+['_drawClaimPreMove',false,function(){return _drawClaimPreMove;},function(v){if(typeof setDrawClaimPreMove==='function')setDrawClaimPreMove(v);}],
+['_drawClaimPreMoveKey',null,function(){return _drawClaimPreMoveKey;},function(v){if(typeof setDrawClaimPreMoveKey==='function')setDrawClaimPreMoveKey(v);}],
+['_drawClaimPausedClock',false,function(){return _drawClaimPausedClock;},function(v){if(typeof setDrawClaimPausedClock==='function')setDrawClaimPausedClock(v);}],
 ['_resignWinnerColor',null,function(){return _resignWinnerColor;},function(v){if(typeof setResignWinnerColor==='function')setResignWinnerColor(v);}],
 ['_timeoutWinnerColor',null,function(){return _timeoutWinnerColor;},function(v){if(typeof setTimeoutWinnerColor==='function')setTimeoutWinnerColor(v);}],
 // --- board interaction --------------------------------------------------

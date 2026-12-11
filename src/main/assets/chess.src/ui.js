@@ -2555,6 +2555,9 @@ let _drawClaimPreMoveKey=null;
 //   them made the mutation throw and the guardrail went RED (8/9).
 function setShowDrawClaimPrompt(v){showDrawClaimPrompt=v;}
 function setDrawClaimStatusKey(v){_drawClaimStatusKey=v;}
+function setDrawClaimPausedClock(v){_drawClaimPausedClock=!!v;}
+function setDrawClaimPreMove(v){_drawClaimPreMove=!!v;}
+function setDrawClaimPreMoveKey(v){_drawClaimPreMoveKey=v;}
 // v1.2.4 round-91 (Sonar #21 / PR#68 failure): REVIEWED, NOT CHANGED.
 //   The binding is already declared at module scope in game-logic.js:46
 //   and build-chess.py inlines that module BEFORE ui.js, so the combined

@@ -1748,3 +1748,14 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 未修：`stats.html:1092`／`1327`／`4726` 的 S8786 输入是单个着法记号（长度有界），无实际超线性风险；`tablebase.js:185` 的 `;.*$` 同理。
 - Bundle rebuilt deterministically: 1,864,589 B / 30,342 LF / 2a8aa223df5c7e74cbbef7d1351823a9f36f8696f3700a3f0e51e49816554b17；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,996 不变。
 - 未做：b34 其余条目按分配表；原 R139 的 `unzip-folder-optimized.yml:1416`（人工轨）与 `round114-stats-tactics-contract-test.js:84` 仍待。
+
+## round-139b 回归热修（2026-12-12）：bundle 重建
+
+- 起因：第 35／36 批评审分诊后，5 项是本项目 R137c／R138／R138b 自己留下的缺口；本轮只修这 5 项。
+- `EngineSettingsHelper`＋`EngineConfigHelper`＋`StockfishNative`：导入器的 LimitStrength/Elo 改为**延后成对写一次**——`applySetting` 只记录两个键，循环结束后在 `_limitEloPairLock` 内一次写完（文件只含一个字段时，另一个的当前值在同一把锁内读取）；新增只写持久化值、不发 UCI 的 `setLimitEloPairFromImport`，引擎参数仍由导入后的 `applySettings()` 下发。
+- `tablebase.js`＋`ui.js`：导入回滚清单补 `_drawClaimPreMove`／`_drawClaimPreMoveKey`／`_drawClaimPausedClock`（导入自身的 reset 会清掉它们；缺了会导致拒绝走前申领记错键、接受/拒绝后棋钟不恢复），`ui.js` 补三个 accessor setter。
+- `ui-interactions.js`：基础时间字段保留**独立的编辑草稿**——切换计时方式时继续显示未确认的输入，不再用旧草稿静默替换；确认时仍按字段实际值校验。
+- `PRIVACY.md`：临时文件清理说明改为三个目录（PGN 缓存、files、设置导出）各 8 MiB、合计目标约 24 MiB（非硬上限）。
+- 夹具（只改强，直推）：`round112_o03_harness.py` 新增 `FIFO_REPLACED_LATE` 场景（A 被看门狗放弃 → B 替换 A → A 的迟到 readyok），`round112-o03-batch-test.py` 要求 `aConfirmed=false bConfirmed=false pending=1 refresh=0`——R138b 的 `!isReplaced()` 守卫此前没有回归保护。
+- Bundle rebuilt deterministically: 1,866,322 B / 30,361 LF / 64ed9d55191aa5fc5a0a6eab436f2bb69ced23fb301c5dfa2c9d2a3c99ac7834；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 19,996 → 20,035。
+- 未做：b35／b36 其余条目按分配表。

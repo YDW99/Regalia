@@ -57,7 +57,7 @@ PY
 
 根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-<!-- fact:bundle-sha256 -->2a8aa223df5c7e74cbbef7d1351823a9f36f8696f3700a3f0e51e49816554b17<!-- /fact -->
+<!-- fact:bundle-sha256 -->64ed9d55191aa5fc5a0a6eab436f2bb69ced23fb301c5dfa2c9d2a3c99ac7834<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html

@@ -120,6 +120,9 @@ public class EngineSettingsHelper {
         void setEngineSkillLevel(int v);
         void setEngineLimitElo(boolean v);
         void setEngineElo(int v);
+        /** v1.2.4 round-139b: the LimitStrength/Elo PAIR is written once, under the config
+         *  helper's pair lock — a null side keeps the current value, read inside that lock. */
+        void setEngineLimitEloPair(Boolean enabled, Integer elo);
         void setAutoConfigEnabled(boolean v);
 
         // 引擎操作
@@ -268,6 +271,8 @@ public class EngineSettingsHelper {
                         int clampedCount = 0;
                         Set<String> explicitlySet = new HashSet<>();
                         org.json.JSONArray perKey = new org.json.JSONArray();
+                        _importLimitSet = false;
+                        _importEloSet = false;
                         for (PendingSetting setting : pending) {
                             applySetting(setting, explicitlySet);
                             appliedCount++;
@@ -277,6 +282,13 @@ public class EngineSettingsHelper {
                             // v1.2.4 round-85 (SonarCloud S1141): the per-key JSON
                             //   build lives in its own method (was a nested try).
                             appendPerKeyResult(perKey, setting);
+                        }
+
+                        // v1.2.4 round-139b: write the PAIR once, under the config helper's pair
+                        //   lock — a side the file did not carry is read inside that lock.
+                        if (_importLimitSet || _importEloSet) {
+                            callbacks.setEngineLimitEloPair(_importLimitSet ? Boolean.valueOf(_importLimit) : null,
+                                    _importEloSet ? Integer.valueOf(_importElo) : null);
                         }
 
                         // 若显式导入 threads/hash 且 autoConfig 开启，禁用 autoConfig
@@ -593,6 +605,14 @@ public class EngineSettingsHelper {
                 LINE_PREFIX + lineNumber + ": setting '" + key + "' value '" + value + "'" + MSG_NOT_A_BOOLEAN);
     }
 
+    // v1.2.4 round-139b: the pair is DEFERRED — the importer applies keys one by one in file
+    //   order, so writing them as they arrive lets a level-8 read see the new switch with the old
+    //   Elo. They are collected here and written once after the loop. importSettings() runs on the
+    //   single-thread executor, so these instance fields are never shared by two imports.
+    private boolean _importLimitSet, _importLimit;
+    private boolean _importEloSet;
+    private int _importElo;
+
     /** 应用阶段：将校验产物写入引擎设置（带持久化）并记录显式键。 */
     private void applySetting(PendingSetting setting, Set<String> explicitlySet) {
         switch (setting.key) {
@@ -615,7 +635,8 @@ public class EngineSettingsHelper {
                 callbacks.setEngineSkillLevel(setting.intValue);
                 break;
             case KEY_ELO:
-                callbacks.setEngineElo(setting.intValue);
+                _importElo = setting.intValue;
+                _importEloSet = true;
                 break;
             case KEY_PONDER:
                 callbacks.setEnginePonder(setting.boolValue);
@@ -624,7 +645,8 @@ public class EngineSettingsHelper {
                 callbacks.setEngineShowWDL(setting.boolValue);
                 break;
             case KEY_LIMIT_STRENGTH:
-                callbacks.setEngineLimitElo(setting.boolValue);
+                _importLimit = setting.boolValue;
+                _importLimitSet = true;
                 break;
             case KEY_AUTO_CONFIG:
                 callbacks.setAutoConfigEnabled(setting.boolValue);
