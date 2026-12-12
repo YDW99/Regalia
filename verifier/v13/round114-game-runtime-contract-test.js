@@ -656,6 +656,8 @@ async function exercise(name,body){
     check(run(s,'!!__declF&&__declSnap==="h1|claim_50move"&&__declCleared===""&&_isDrawClaimDeclined("h1","claim_50move")'),'R139f the declined-claim records round-trip through the rollback manifest');
     const redoGuardAt=src.indexOf('_redoStack.length===0'),redoInvAt=src.indexOf("_invalidateAiRequest('redo')");
     check(redoGuardAt>0&&redoInvAt>redoGuardAt,'R139f a no-op redo leaves the in-flight hint alone');
+    check(/getElementById\('_engineConfigOverlay'\)/.test(src)&&/id="_engineConfigOverlay"/.test(src),'R139g the import receipt closes only the engine-settings dialog');
+    check(/function _showStatsPgnHandoffPrompt\(pgnText,reqNo\)/.test(src)&&/_statsImportBackTakenReq=reqNo/.test(src),'R139g the fallback handoff prompt records its request number');
     const guardAt=src.indexOf('_undoTail.recoveryBase===true'),invAt=src.indexOf("_invalidateAiRequest('undo')");
     check(guardAt>0&&invAt>guardAt,'R139d a no-op undo leaves the in-flight hint alone');
   });
