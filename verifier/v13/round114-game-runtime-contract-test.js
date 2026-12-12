@@ -657,7 +657,13 @@ async function exercise(name,body){
     const redoGuardAt=src.indexOf('_redoStack.length===0'),redoInvAt=src.indexOf("_invalidateAiRequest('redo')");
     check(redoGuardAt>0&&redoInvAt>redoGuardAt,'R139f a no-op redo leaves the in-flight hint alone');
     check(/getElementById\('_engineConfigOverlay'\)/.test(src)&&/id="_engineConfigOverlay"/.test(src),'R139g the import receipt closes only the engine-settings dialog');
-    check(/function _showStatsPgnHandoffPrompt\(pgnText,reqNo\)/.test(src)&&/_statsImportBackTakenReq=reqNo/.test(src),'R139g the fallback handoff prompt records its request number');
+    // v1.2.4 round-139h: the assignment must be found INSIDE the fallback function — the plain
+    //   regex also matched the direct handoff function, so deleting the fallback's record
+    //   went unnoticed.
+    const handoffAt=src.indexOf('function _showStatsPgnHandoffPrompt(pgnText,reqNo)');
+    const handoffEnd=handoffAt>0?src.indexOf('\nfunction ',handoffAt+10):-1;
+    const handoffBody=handoffAt>0?src.slice(handoffAt,handoffEnd>0?handoffEnd:src.length):'';
+    check(handoffAt>0&&/_statsImportBackTakenReq=reqNo/.test(handoffBody),'R139g the fallback handoff prompt records its request number');
     const guardAt=src.indexOf('_undoTail.recoveryBase===true'),invAt=src.indexOf("_invalidateAiRequest('undo')");
     check(guardAt>0&&invAt>guardAt,'R139d a no-op undo leaves the in-flight hint alone');
   });
