@@ -541,7 +541,10 @@ jobs:
               seen_targets = set()
               for info in infos:
                   name = info.filename
-                  if any(ch in name for ch in "\n\r\t\x00"):
+                  # v1.2.4 round-139g: the gate parses the stage manifest with str.splitlines(),
+                  #   which ALSO splits on \x0b \x0c \x1c-\x1e \x85 U+2028 U+2029 — a member name
+                  #   carrying one of those would break the manifest parse, so reject them here.
+                  if any(ch in name for ch in "\n\r\t\x00\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"):
                       fail(f"member name contains control characters: {name!r}")
                   if name.startswith("/") or "\\" in name:
                       fail(f"absolute or backslash member path: {name!r}")
