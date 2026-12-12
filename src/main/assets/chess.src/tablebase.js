@@ -1399,6 +1399,10 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['_drawClaimPreMove',false,function(){return _drawClaimPreMove;},function(v){if(typeof setDrawClaimPreMove==='function')setDrawClaimPreMove(v);}],
 ['_drawClaimPreMoveKey',null,function(){return _drawClaimPreMoveKey;},function(v){if(typeof setDrawClaimPreMoveKey==='function')setDrawClaimPreMoveKey(v);}],
 ['_drawClaimPausedClock',false,function(){return _drawClaimPausedClock;},function(v){if(typeof setDrawClaimPausedClock==='function')setDrawClaimPausedClock(v);}],
+// v1.2.4 round-139d: the import's own reset clears both stamps too — without them a restored
+//   claim prompt charges its wait to %emt, and a timed game loses the pause marker it set.
+['window._claimPromptOpenedAt',0,function(){return (typeof window!=='undefined'&&typeof window._claimPromptOpenedAt==='number')?window._claimPromptOpenedAt:0;},function(v){if(typeof window!=='undefined')window._claimPromptOpenedAt=(typeof v==='number')?v:0;}],
+['window._clockPauseStart',null,function(){return (typeof window!=='undefined'&&window._clockPauseStart!=null)?window._clockPauseStart:null;},function(v){if(typeof window!=='undefined')window._clockPauseStart=(v==null?null:v);}],
 ['_resignWinnerColor',null,function(){return _resignWinnerColor;},function(v){if(typeof setResignWinnerColor==='function')setResignWinnerColor(v);}],
 ['_timeoutWinnerColor',null,function(){return _timeoutWinnerColor;},function(v){if(typeof setTimeoutWinnerColor==='function')setTimeoutWinnerColor(v);}],
 // --- board interaction --------------------------------------------------

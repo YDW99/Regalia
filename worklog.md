@@ -1768,3 +1768,14 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 未修：`java:S116` 4 条新字段下划线前缀（与既有 `_camelCase` 风格一致，PR 内已有 52 条同类）。
 - bundle 未重建：`chess.src` 未改，bundle 指针与 v11/v13 pin 不变；`fact:java-lines` 20,035 → 20,036。
 - 未做：b35／b36 其余条目按分配表。
+
+## round-139d 评审缺口热修（2026-12-12）：bundle 重建
+
+- 起因：b37／b38（review `6305002499`／`6305334655`／`6306337231`）分诊后，4 项是本项目 R139b 自己留下的缺口，另加 Sonar `S8491` 仍亮的悬空 Javadoc；本轮只修这 5 项。
+- `tablebase.js`：回滚清单补 `window._claimPromptOpenedAt`／`window._clockPauseStart`（导入自身的 reset 会清掉它们；缺了会导致回滚后 `%emt` 计入申领等待、计时局拒绝申领时棋钟扣掉整段等待）。
+- `EngineConfigHelper.java`：`setLimitEloPairFromImport` 只写文件提供的字段——R139b 在 `_limitEloPairLock` 内读缺的一侧再写回，而面板 `setElo()`（1390）不持该锁，会被覆盖。
+- `ui-interactions.js`：增量/延迟字段保留独立编辑草稿（R139b 只做了基础时间）；空撤销不再作废在途提示（失效两行移到 `recoveryBase` 守卫之后）。
+- `EngineConfigHelper.java`：`Enable or disable auto-config…` Javadoc 移回 `setAutoConfig` 之上（`S8491`）。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 R139d 段（4 条断言）。
+- Bundle rebuilt deterministically: 1,867,751 B / 30,372 LF / c8abbf0e3c700ff9fedc59a88c96c3b3c42ae640b1479fc538d7cb5cea11de37；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,036 → 20,041。
+- 未做：b37／b38 其余条目按分配表 §16。

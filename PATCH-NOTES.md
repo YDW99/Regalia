@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-12）**：本树已实施 **round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-12）**：本树已实施 **round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1546,4 +1546,15 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `EngineSettingsHelper.java`：`java:S1659`——`_importLimitSet`／`_importLimit` 的同行声明拆成两行。
 - 未修：`java:S116` 4 条（`_importLimitSet`／`_importLimit`／`_importEloSet`／`_importElo` 的下划线前缀）——与本项目既有 `_camelCase` 字段风格一致，PR 内已有 52 条同类，改新字段只会制造风格分裂。
 - **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,035→20,036。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139d（2026-12-12）— 评审缺口热修与 bundle 重建
+
+- 起因：b37／b38 分诊（`/workspace/output/r139d-triage/triage-b37-b38.md`）中 4 项是 R139b 自己留下的缺口，另加 Sonar `S8491` 仍亮的悬空 Javadoc；本轮只修这 5 项。
+- `tablebase.js`：导入回滚清单补 `window._claimPromptOpenedAt` 与 `window._clockPauseStart`——失败导入回滚后 `%emt` 不再把申领等待算进去，计时局拒绝申领时棋钟也不再扣掉整段等待。
+- `EngineConfigHelper.java`：`setLimitEloPairFromImport` 改为**只写文件实际提供的字段**（R139b 在锁内读缺的一侧再写回，会覆盖不持该锁的面板 `setElo()`）。
+- `ui-interactions.js`：增量/延迟字段与基础时间一样保留独立编辑草稿；空撤销（无历史或合成 `recoveryBase`）不再作废在途提示。
+- `EngineConfigHelper.java`：`Enable or disable auto-config…` 的 Javadoc 移回 `setAutoConfig` 之上（Sonar `S8491`）。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 R139d 段——两个时间戳经回滚清单的读写往返、增量/延迟草稿、空撤销顺序。
+- **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,867,751 B / 30,372 LF / c8abbf0e3c700ff9fedc59a88c96c3b3c42ae640b1479fc538d7cb5cea11de37**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,036→20,041。
 - 本轮不改任何历史行。

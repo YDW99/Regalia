@@ -309,6 +309,7 @@ function _askSetupGameStart(){
   window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};
   // v1.2.4 round-139b: the base field keeps its OWN edit draft (see _refreshSetupStartFields).
   window._setupStartBaseDraft=null;
+  window._setupStartIncDraft=null;window._setupStartDelayDraft=null;
   const ov=document.createElement('div');ov.className='dov app-modal';
   ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label',T('setup_start_title'));
   const dlg=document.createElement('div');dlg.className='dlg';dlg.style.maxWidth='380px';
@@ -345,13 +346,17 @@ function _refreshSetupStartFields(){
   //   entry (empty / out-of-range) with the previous value when the time-control type changes.
   //   The raw text stays in its own draft and is re-displayed; confirm still validates the field.
   const _baseDraft=(typeof window!=='undefined'&&window._setupStartBaseDraft!=null)?window._setupStartBaseDraft:null;
+  const _incDraft=(typeof window!=='undefined'&&window._setupStartIncDraft!=null)?window._setupStartIncDraft:null;
+  const _delayDraft=(typeof window!=='undefined'&&window._setupStartDelayDraft!=null)?window._setupStartDelayDraft:null;
   let h=num('setupStartBase',T('time_control_base_min'),_baseDraft!=null?_baseDraft:Math.round(cfg.baseSec/60),1,600,'baseSec',60);
-  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),cfg.incrementSec,0,60,'incrementSec',0);
-  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),cfg.delaySec,0,60,'delaySec',0);
+  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),_incDraft!=null?_incDraft:cfg.incrementSec,0,60,'incrementSec',0);
+  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),_delayDraft!=null?_delayDraft:cfg.delaySec,0,60,'delaySec',0);
   box.innerHTML=h;
-  const _be=(box&&typeof box.querySelector==='function')?box.querySelector('#setupStartBase'):null;
-  if(_be&&typeof _be.addEventListener==='function'){
-    _be.addEventListener('input',function(){if(typeof window!=='undefined')window._setupStartBaseDraft=this.value;});
+  for(const _d of [['#setupStartBase','_setupStartBaseDraft'],['#setupStartInc','_setupStartIncDraft'],['#setupStartDelay','_setupStartDelayDraft']]){
+    const _el=(box&&typeof box.querySelector==='function')?box.querySelector(_d[0]):null;
+    if(_el&&typeof _el.addEventListener==='function'){
+      _el.addEventListener('input',function(){if(typeof window!=='undefined')window[_d[1]]=this.value;});
+    }
   }
 }
 function _confirmSetupGameStart(){
@@ -387,7 +392,7 @@ function _confirmSetupGameStart(){
   if(ov&&typeof _closeModal==='function')_closeModal(ov);
   else if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
   window._setupStartOverlay=null;window._setupStartCfg=null;
-  if(typeof window!=='undefined')window._setupStartBaseDraft=null;
+  if(typeof window!=='undefined'){window._setupStartBaseDraft=null;window._setupStartIncDraft=null;window._setupStartDelayDraft=null;}
   if(typeof setDlgTimeControl==='function')setDlgTimeControl({type:cfg.type,baseSec:_baseMin*60,incrementSec:_incSec,delaySec:_delaySec});
   if(typeof setSetupStartPending==='function')setSetupStartPending(false);
   if(typeof initGameClocks==='function')initGameClocks();
@@ -719,14 +724,6 @@ function _clearAnimationState(){
 
 function undoMove(){
 if(isAIThinking&&!setupMode)return;
-// v1.2.4 round-84 (R77 BUG-01): undo rewinds the position, so any in-flight
-//   engine request for the pre-undo position is void — invalidate the epoch
-//   (a bestmove can sit in the Java postJsCallback queue even though the AI
-//   is no longer thinking), and retire a pending hint: its result was
-//   computed for the pre-undo position and onHintMove's isHintLoading guard
-//   would otherwise still accept it as current.
-if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
-if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
 // feedback instead of the normal undo (PIECE_SELECT) feedback.
 // v1.2.4 round-120 (R120-10): a crash-recovered snapshot without a real
@@ -742,6 +739,16 @@ if(stateHistory.length===0||(_undoTail&&_undoTail.recoveryBase===true)){
   try{if(typeof playSound==='function')playSound('error');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   return;
 }
+// v1.2.4 round-139d: only a REAL undo voids the in-flight request and the pending hint — a
+//   no-op undo (empty history or the synthetic recoveryBase) must leave the hint usable.
+// v1.2.4 round-84 (R77 BUG-01): undo rewinds the position, so any in-flight
+//   engine request for the pre-undo position is void — invalidate the epoch
+//   (a bestmove can sit in the Java postJsCallback queue even though the AI
+//   is no longer thinking), and retire a pending hint: its result was
+//   computed for the pre-undo position and onHintMove's isHintLoading guard
+//   would otherwise still accept it as current.
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
+if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.8 PHASE 22 supplement: undo sound (逆向回旋音)
 try{if(typeof playSound==='function')playSound('undo');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 _cachedStatus=null;_cachedStatusKey='';_updateEvalDisplay(); // _resetEvalState now inside requestEngineEval()

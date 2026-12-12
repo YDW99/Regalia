@@ -470,22 +470,23 @@ public class EngineConfigHelper {
     }
 
     /**
-     * Enable or disable auto-config. When enabled and engine is ready, triggers
-     * hardware detection to set optimal Threads/Hash values.
-     */
-    /**
      * v1.2.4 round-139b: the settings import writes the PAIR once, under the same boundary as the
-     *   panel entry. A null side keeps the current value, read INSIDE the lock. Only the persisted
-     *   values change here — the engine parameters are sent by the applySettings() that follows.
+     *   panel entry. A null side is the field the file did not carry and is left untouched.
+     *   Only the persisted values change here — the engine parameters are sent by the
+     *   applySettings() that follows.
      */
     public void setLimitEloPairFromImport(Boolean enabled, Integer elo) {
         synchronized (_limitEloPairLock) {
-            final boolean limit = (enabled != null) ? enabled.booleanValue() : callbacks.getEngineLimitElo();
-            int value = (elo != null) ? elo.intValue() : callbacks.getEngineElo();
-            if (value < 500) value = 500;
-            if (value > 3500) value = 3500;
-            persistField(callbacks.setLimitEloField(limit), PREF_LIMIT_ELO);
-            persistField(callbacks.setEloField(value), "elo");
+            // v1.2.4 round-139d: write ONLY the sides the file carried — reading the missing
+            //   side here and writing it back clobbered a concurrent panel setElo(), which
+            //   does not take this lock.
+            if (enabled != null) persistField(callbacks.setLimitEloField(enabled.booleanValue()), PREF_LIMIT_ELO);
+            if (elo != null) {
+                int value = elo.intValue();
+                if (value < 500) value = 500;
+                if (value > 3500) value = 3500;
+                persistField(callbacks.setEloField(value), "elo");
+            }
         }
     }
 
@@ -500,6 +501,10 @@ public class EngineConfigHelper {
         }
     }
 
+    /**
+     * Enable or disable auto-config. When enabled and engine is ready, triggers
+     * hardware detection to set optimal Threads/Hash values.
+     */
     public void setAutoConfig(boolean enabled) {
         // v1.2.4 round-95 (C5 / CodeRabbit Minor): the switch change and
         //   the manual-value restore happen under ONE lock that the detection
