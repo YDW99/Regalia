@@ -281,7 +281,7 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   respects the import generation, the PGN stash is decided per request id, the setup clock
 #   config is built from the validated fields and the docs were corrected. Rebuilt chess.html.
 #   Current SHA-256 015b16cb334622c511c91fbfd8b261c35a6bf309a34012a7da843d5fdef0222b / 1853600 B / 30194 LF.
-BUNDLE_SHA256 = "3917cb7287d8940b2cb3006cc95dae885c94fef719bb457f7bbbf8fa7cd9effb"
+BUNDLE_SHA256 = "f5a01fa4ceafa20e38971229f488ba733f77ea5adec0e42f4a9c362965ad2f9f"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
