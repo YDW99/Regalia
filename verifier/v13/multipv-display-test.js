@@ -103,6 +103,11 @@ check(!(G.getLines()||[]).some(p=>p.index===8),'a late index above the current c
 G.onMultiPVProgress({index:2,scoreCp:77,pv:'d2d4'});
 const line2=(G.getLines()||[]).find(p=>p.index===2);
 check(!!line2&&line2.scoreCp===77&&line2.pv==='d2d4','an in-range index is stored AND replaces the previous value');
+// v1.2.4 round-139j: an index exactly AT the cap must still refresh — with only index 2 covered,
+//   a callback that wrote `index >= cap` instead of `index > cap` would pass.
+G.onMultiPVProgress({index:4,scoreCp:66,pv:'g1f3'});
+const line4=(G.getLines()||[]).find(p=>p.index===4);
+check(!!line4&&line4.scoreCp===66&&line4.pv==='g1f3','R139j an index exactly at the cap is stored AND replaces the previous value');
 G.onMultiPVProgress({scoreCp:5,pv:'e2e4'});
 check((G.getLines()||[]).some(p=>p.index==null),'an entry without an index still survives');
 

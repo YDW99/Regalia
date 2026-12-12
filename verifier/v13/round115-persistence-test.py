@@ -272,6 +272,14 @@ def main() -> int:
     #   on the terminal fallback screen, so the result must be checked and logged.
     assert "fallback persistentFlush reported a failed commit" in fallback, \
         "showFallbackUI no longer reports a failed commit"
+    # v1.2.4 round-139j: the failure log must sit INSIDE the !persistentFlush() branch — an
+    #   unconditional log would satisfy the string assertions above while reporting a failure
+    #   for a SUCCESSFUL commit too.
+    guard = "if (!stockfishEngine.persistentFlush()) {"
+    assert guard in fallback, \
+        "showFallbackUI no longer guards the failure log on the commit result"
+    assert fallback.index(guard) < fallback.index("fallback persistentFlush reported a failed commit"), \
+        "the failure log is not inside the !persistentFlush() branch"
     print("PASS the lifecycle flush falls back to the flush-only engine reference")
 
     rename = method(pgn_source, "public String renameWithStatus(String oldName, String newName)")

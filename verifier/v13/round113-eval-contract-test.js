@@ -183,6 +183,11 @@ check(chart.includes('20,52')&&chart.includes('580,68'),'eval chart keeps first/
 // v1.2.4 round-136: a terminal draw carries no cp score — it must stay a hole, not a 0 cp point.
 const drawChart=sr("renderEvalChart([{eval:500,mate:0},{eval:0,kind:'terminal',result:'1/2-1/2'}])");
 check((drawChart.match(/<polyline/g)||[]).length===1&&!drawChart.includes('580,'),'R136 a terminal draw is a hole in the eval chart, not a 0 cp point');
+// v1.2.4 round-139j: the case above catches a draw drawn as 0 cp, but not an implementation that
+//   simply DROPS the trailing draw sample — put a real eval after it.
+const drawMidChart=sr("renderEvalChart([{eval:100,mate:0},{eval:0,kind:'terminal',result:'1/2-1/2'},{eval:-100,mate:0}])");
+check((drawMidChart.match(/<polyline/g)||[]).length===2,'R139j a terminal draw between two evals keeps two segments');
+check(drawMidChart.includes('20,')&&drawMidChart.includes('580,'),'R139j the two segments still end at the first and third move positions');
 
 // Exercise actual selection rendering: the second real move is White and must
 // retain evalData[tokenIdx] even though it is moves[1] after placeholder removal.

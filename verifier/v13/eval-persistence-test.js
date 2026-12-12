@@ -39,6 +39,7 @@ function make(opts={}){
   if(opts.legacy!==undefined){bridge.persistentSetSync=(k,json)=>{calls.legacy++;calls.legacyJson=json;if(opts.legacy==='throw')throw new Error('legacy');return opts.legacy;};}
   if(opts.load!==undefined){bridge.loadEvalCacheSync=()=>opts.load;}
   const ctx=vm.createContext({console:{warn:()=>{}},localStorage,_batchWriteMode:false,_reviewEvalRequestedStep:-1,
+    _reviewGameToken:()=>(opts.token===undefined?'':opts.token),
     setTimeout:fn=>{const id=nextTimer++;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id)});
   if(opts.bridge!==false)ctx.AndroidBridge=bridge;
   vm.runInContext(closure,ctx,{filename:'ai-bridge-cache.closure.js'});
@@ -64,6 +65,17 @@ function make(opts={}){
     const z=make({file:true,legacy:true,load:good});
     check(z.cache.peek(1)!==undefined&&z.cache.recordToken()===rec.token,'B9 a valid record loads with its entries and token');
   }
+}
+{
+  // v1.2.4 round-139j: a non-empty injected token must survive the persistence boundary —
+  //   comparing rec.token with itself passes even when the writer drops it or the reader
+  //   always returns ''.
+  const w=make({file:true,legacy:true,token:'tok-r139j'});
+  w.cache.set(1,{eval:12,mate:0,depth:1,seldepth:1});
+  w.cache._flushSync();
+  const rec=JSON.parse(w.calls.fileJson);
+  const z=make({file:true,legacy:true,load:w.calls.fileJson,token:'tok-r139j'});
+  check(rec.token==='tok-r139j'&&z.cache.recordToken()==='tok-r139j','R139j a non-empty game token survives the write and the reload');
 }
 {
   const x=make({file:false,legacy:true});x.cache.clear();check(!x.cache._isDirty()&&x.calls.legacy===1,'synchronous legacy success clears after file failure');
