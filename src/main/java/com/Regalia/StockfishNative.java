@@ -1022,7 +1022,7 @@ public class StockfishNative {
             @Override public void setEngineLimitElo(boolean v) { engineLimitElo = v; saveBoolSetting("engineLimitElo", v); }
             @Override public void setEngineElo(int v) { engineElo = v; saveIntSetting("engineElo", v); }
             @Override public boolean[] setEngineLimitEloPair(Boolean enabled, Integer elo) { return _engineConfigHelper.setLimitEloPairFromImport(enabled, elo); }
-            @Override public void setAutoConfigEnabled(boolean v) { _engineConfigHelper.setAutoConfigFromImport(v); }
+            @Override public boolean setAutoConfigEnabled(boolean v) { return _engineConfigHelper.setAutoConfigFromImport(v); }
             @Override public void stopAndWaitForBestmove(String callerTag) { StockfishNative.this.stopAndWaitForBestmove(callerTag); }
             @Override public void applySettings() { StockfishNative.this.applySettings(); }
             @Override public void notifyEngineInfo() { StockfishNative.this.notifyEngineInfo(); }
@@ -1046,9 +1046,11 @@ public class StockfishNative {
                 //   shutdown() + a new engine start; clearLastApplied() already ran for the
                 //   new session, so recording here would publish the old session's value as
                 //   the new one's applied value.
-                final long sessionAtStart = _engineSessionId;
+                //   the new one's applied value. The generation check now lives INSIDE the record
+                //   write, under the same lock clearLastApplied() takes (round-139h).
+                final long recordGenAtStart = _engineConfigHelper.getAppliedRecordGeneration();
                 if (StockfishNative.this.sendSetOptionAndWait(name, value)) {
-                    if (_engineSessionId == sessionAtStart) _engineConfigHelper.recordExplicitlyApplied(name, value);
+                    _engineConfigHelper.recordExplicitlyApplied(recordGenAtStart, name, value);
                 }
             }
         });

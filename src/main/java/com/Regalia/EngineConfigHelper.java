@@ -501,9 +501,9 @@ public class EngineConfigHelper {
      *   setAutoConfig() — a detection that already read ON must not publish after the import
      *   turned it OFF. Only the switch is written here; the import applies its own batch.
      */
-    public void setAutoConfigFromImport(boolean enabled) {
+    public boolean setAutoConfigFromImport(boolean enabled) {
         synchronized (_autoConfigLock) {
-            persistField(callbacks.setAutoConfigField(enabled), "autoConfig");
+            return persistField(callbacks.setAutoConfigField(enabled), "autoConfig");
         }
     }
 
@@ -953,13 +953,17 @@ public class EngineConfigHelper {
         return _lastAppliedHash;
     }
 
+    /** v1.2.4 round-139h: bumped by every clearLastApplied(); a receipt carries the value it saw
+     *  before its write so a clear that lands in between retires it. */
+    public long getAppliedRecordGeneration() { return _appliedRecordGeneration; }
+
     /**
      * v1.2.4 round-124 (B8-05): an explicit re-assert (settings import) sends the UCI
      * option directly, bypassing this helper — record it here so the "last actually
      * applied" mirror stays truthful. Unknown names and non-positive / non-integer
      * values are ignored (a valid Threads/Hash value is &gt;= 1).
      */
-    public void recordExplicitlyApplied(String name, String value) {
+    public void recordExplicitlyApplied(long generationAtConfirm, String name, String value) {
         final int v;
         try {
             v = Integer.parseInt(value);
@@ -970,7 +974,10 @@ public class EngineConfigHelper {
         // v1.2.4 round-134: record under the SAME lock resolveApplied() reads with and
         //   clearLastApplied() writes under, so a concurrent receipt cannot pair this value with
         //   another observation's state.
+        // v1.2.4 round-139h: the generation check sits INSIDE that lock — a receipt confirmed
+        //   before clearLastApplied() (new engine process) must not write into the new record.
         synchronized (_engineOptionSendLock) {
+            if (generationAtConfirm != _appliedRecordGeneration) return;
             if ("Threads".equals(name)) { _lastAppliedThreads = v; _lastBatchThreadsIdx = -1; }
             else if ("Hash".equals(name)) { _lastAppliedHash = v; _lastBatchHashIdx = -1; }
         }
@@ -984,7 +991,10 @@ public class EngineConfigHelper {
     public void clearLastApplied() {
         // v1.2.4 round-133: clear under the SAME lock resolveApplied() reads with, so a
         //   concurrent receipt cannot write an old value back after the reset.
+        // v1.2.4 round-139h: bumping the generation retires every receipt that was confirmed
+        //   before this clear.
         synchronized (_engineOptionSendLock) {
+            _appliedRecordGeneration++;
             _lastAppliedThreads = 0;
             _lastAppliedHash = 0;
             _dispatchedThreads = 0;
@@ -994,6 +1004,8 @@ public class EngineConfigHelper {
             _lastBatchHashIdx = -1;
         }
     }
+
+    private volatile long _appliedRecordGeneration = 0L;
 
     // ===================== APPLY ALL SETTINGS =====================
 

@@ -1807,3 +1807,15 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 2 条断言（100 passed）。
 - Bundle rebuilt deterministically: 1,869,150 B / 30,394 LF / f5a01fa4ceafa20e38971229f488ba733f77ea5adec0e42f4a9c362965ad2f9f；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,042 → 20,098。
 - 未做：b42 其余条目按分配表 §18。
+
+## round-139h b43 缺口与 Sonar 回归修复（2026-12-13）：bundle 重建
+
+- 起因：b43（review `6315532208`）里 7 条是我 R139g／R139f 的缺口（自动配置保存结果没进回执、部分失败不刷新面板、汇总把被拒键计为成功、close 异常丢前缀、会话校验与记录写入不同步、重做未取消提示计时器、夹具断言太宽），另加自查发现的延迟清理仍抓「第一个对话框」，以及 R139g 引入的 4 条 Sonar issue。
+- 回执：`setAutoConfigEnabled` 返回保存结果；`applySetting` 返回 saved，循环统计 `notSavedCount`，逐键 `applied` 由此写入，汇总只计已保存的键。
+- 会话：`recordExplicitlyApplied(generationAtConfirm, …)` 把代次校验放进 `clearLastApplied()` 同一把 `_engineOptionSendLock`，`clearLastApplied()` 每次自增代次；StockfishNative 侧写前取代次、写后带代次记录。
+- `FileIoHelper`：返回前显式 `close()`，失败只记日志。
+- JS：回执缓存刷新与重绘移到两分支之外；延迟清理按 id 查；撤销/重做取消 `_hintDispatchTimer`，回调核对 `isHintLoading` 与局面 FEN。
+- 夹具（只改强，直推）：备用提示断言限定到函数体（100 passed）。
+- 未做：`java:S135`（保留现状，见 PATCH-NOTES）。
+- Bundle rebuilt deterministically: 1,870,282 B / 30,405 LF / 71c119c9239fd8fcdc10e24db0101ca85a081184fd06a34e3d78d0f7fe3a9ae1；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,098 → 20,130。
+- 未做：b43 其余条目按分配表 §19。

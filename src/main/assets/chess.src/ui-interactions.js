@@ -755,6 +755,9 @@ if(stateHistory.length===0||(_undoTail&&_undoTail.recoveryBase===true)){
 //   would otherwise still accept it as current.
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
 if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
+// v1.2.4 round-139h: a hint whose 10 ms dispatch timer is still pending must be cancelled too,
+//   or its callback asks the engine about the post-undo position nobody asked about.
+if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
 // v1.0.8 PHASE 22 supplement: undo sound (逆向回旋音)
 try{if(typeof playSound==='function')playSound('undo');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 _cachedStatus=null;_cachedStatusKey='';_updateEvalDisplay(); // _resetEvalState now inside requestEngineEval()
@@ -888,6 +891,9 @@ if(_redoStack.length===0){
 //   requests computed for the pre-redo position, retire a pending hint).
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
 if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
+// v1.2.4 round-139h: a hint whose 10 ms dispatch timer is still pending must be cancelled too,
+//   or its callback asks the engine about the post-redo position nobody asked about.
+if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
 // v1.0.8 PHASE 22 supplement: redo sound (正向回旋音)
 try{if(typeof playSound==='function')playSound('redo');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 _cachedStatus=null;_cachedStatusKey='';_updateEvalDisplay();
@@ -1401,8 +1407,14 @@ function getHint(){
   _clearMultiPVDisplayCache();
   _updateAIThinkDisplay();
   render();
+  const _hintFenAtDispatch=(typeof generateFEN==='function')?generateFEN(gameState):'';
   window._hintDispatchTimer=setTimeout(()=>{
     window._hintDispatchTimer=0;
+    // v1.2.4 round-139h: only send while the request still belongs to this position — an
+    //   undo/redo retires it (and cancels this timer); anything else that moved the board
+    //   must not get a hint nobody is waiting for.
+    if(!isHintLoading)return;
+    if(_hintFenAtDispatch&&typeof generateFEN==='function'&&generateFEN(gameState)!==_hintFenAtDispatch)return;
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
       try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);_clearHintSafetyTimer();setHintLoading(false);setHintBarInfo('');setHintText(T('hint_request_failed'));render();}
       return;

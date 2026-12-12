@@ -12826,21 +12826,6 @@ function onSettingsImported(result){
       // Also remove any file-browser overlay that might still be open
       const fb=document.getElementById('_fileBrowserOverlay');
       if(fb){fb.remove();}
-      // Refresh cached data
-      if(typeof AndroidBridge!=='undefined'){
-        try{const info=AndroidBridge.getEngineInfo();if(info)engineConfigData=JSON.parse(info);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
-        try{const s=AndroidBridge.getEngineSettings();if(s)engineSettingsData=JSON.parse(s);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
-      }
-      if(engineSettingsData){
-        _cachedMultiPV=engineSettingsData.multiPV||1;
-   _multiPVCapSynced=true;
-      }
-      // Call renderInternal directly to bypass any throttle
-      if(typeof renderInternal==='function'){
-        renderInternal();
-      }else{
-        render();
-      }
       // v1.0.3: Safety net — force close again after 100ms AND 300ms to handle
       //   late-arriving onEngineInfo callbacks that might re-render the dialog.
       // v1.2.3 round-30 (robustness): use a generation token so a NEW
@@ -12854,14 +12839,13 @@ function onSettingsImported(result){
       //   in this codebase — but Math.trunc has no 32-bit truncation risk and
       //   is the SonarCloud-recommended idiom.
       const myGen=_bumpSettingsImportGen();
-      // v1.2.4 round-95 (C3): capture the node owned by THIS import. The old
-      //   safety nets removed the FIRST .dov[role=dialog] in document order,
-      //   so a dialog opened by the user within the 100–300 ms window was
-      //   deleted while _r94DialogVisible stayed true — every later shared
-      //   dialog was then rejected by the re-entrancy guard.
-      const myDialog=document.querySelector('.dov[role="dialog"]');
+      // v1.2.4 round-95 (C3) used to capture the node owned by THIS import; round-139h looks the
+      //   engine overlay up AT FIRE TIME by id instead — capturing the first
+      //   .dov[role="dialog"] here (after the immediate removal) grabbed whatever dialog the
+      //   player had opened during the import and deleted it 100/300 ms later.
       const _dropOwn=function(){
-        if(myDialog)myDialog.remove();
+        const d=document.getElementById('_engineConfigOverlay');
+        if(d)d.remove();
       };
       setTimeout(function(){
         if(myGen!==_settingsImportGen)return;
@@ -12882,6 +12866,21 @@ function onSettingsImported(result){
       if(typeof _showImportFailureDetail==='function'){
         try{_showImportFailureDetail(msg);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
       }
+    }
+    // v1.2.4 round-139h: refresh the cached engine info/settings and repaint in BOTH branches —
+    //   a partial import still changed the preferences and the panel renders from that cache.
+    if(typeof AndroidBridge!=='undefined'){
+      try{const info=AndroidBridge.getEngineInfo();if(info)engineConfigData=JSON.parse(info);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      try{const s=AndroidBridge.getEngineSettings();if(s)engineSettingsData=JSON.parse(s);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    }
+    if(engineSettingsData){
+      _cachedMultiPV=engineSettingsData.multiPV||1;
+      _multiPVCapSynced=true;
+    }
+    if(typeof renderInternal==='function'){
+      renderInternal();
+    }else{
+      render();
     }
   }catch(e){
     console.error('onSettingsImported payload error:',e);
@@ -19575,6 +19574,9 @@ if(stateHistory.length===0||(_undoTail&&_undoTail.recoveryBase===true)){
 //   would otherwise still accept it as current.
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
 if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
+// v1.2.4 round-139h: a hint whose 10 ms dispatch timer is still pending must be cancelled too,
+//   or its callback asks the engine about the post-undo position nobody asked about.
+if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
 // v1.0.8 PHASE 22 supplement: undo sound (逆向回旋音)
 try{if(typeof playSound==='function')playSound('undo');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 _cachedStatus=null;_cachedStatusKey='';_updateEvalDisplay(); // _resetEvalState now inside requestEngineEval()
@@ -19708,6 +19710,9 @@ if(_redoStack.length===0){
 //   requests computed for the pre-redo position, retire a pending hint).
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
 if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
+// v1.2.4 round-139h: a hint whose 10 ms dispatch timer is still pending must be cancelled too,
+//   or its callback asks the engine about the post-redo position nobody asked about.
+if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
 // v1.0.8 PHASE 22 supplement: redo sound (正向回旋音)
 try{if(typeof playSound==='function')playSound('redo');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 _cachedStatus=null;_cachedStatusKey='';_updateEvalDisplay();
@@ -20221,8 +20226,14 @@ function getHint(){
   _clearMultiPVDisplayCache();
   _updateAIThinkDisplay();
   render();
+  const _hintFenAtDispatch=(typeof generateFEN==='function')?generateFEN(gameState):'';
   window._hintDispatchTimer=setTimeout(()=>{
     window._hintDispatchTimer=0;
+    // v1.2.4 round-139h: only send while the request still belongs to this position — an
+    //   undo/redo retires it (and cancels this timer); anything else that moved the board
+    //   must not get a hint nobody is waiting for.
+    if(!isHintLoading)return;
+    if(_hintFenAtDispatch&&typeof generateFEN==='function'&&generateFEN(gameState)!==_hintFenAtDispatch)return;
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
       try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);_clearHintSafetyTimer();setHintLoading(false);setHintBarInfo('');setHintText(T('hint_request_failed'));render();}
       return;

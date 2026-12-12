@@ -830,6 +830,11 @@ public class FileIoHelper {
                 sb.append(chunk, 0, appendLen);
                 if (appendLen < n) { truncated = true; break; }
             }
+            // v1.2.4 round-139h: close BEFORE returning — try-with-resources would let a close()
+            //   failure replace a prefix the line cap already decided.
+            try { reader.close(); } catch (IOException closeFailure) {
+                Log.w(TAG, "readCappedText: close failed after the result was decided", closeFailure);
+            }
             if (truncatedOut != null && truncatedOut.length > 0) truncatedOut[0] = truncated;
             return sb.toString();
         }

@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-13）**：本树已实施 **round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-13）**：本树已实施 **round-139h**（b43 缺口 + Sonar 回归修复 + bundle 重建）、**round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1589,4 +1589,18 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `.github/workflows/unzip-folder-optimized.yml`：ZIP 预检的拒绝字符集与门禁侧 `str.splitlines()` 对齐（补 `\x0b \x0c \x1c-\x1e \x85 U+2028 U+2029`）——**人工轨：连接器令牌无 `workflow` 权限（直推 403），本轮未推送，待手动应用**。
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 2 条（对话框清理范围、备用提示登记请求编号）。
 - **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,869,150 B / 30,394 LF / f5a01fa4ceafa20e38971229f488ba733f77ea5adec0e42f4a9c362965ad2f9f**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,042→20,098。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139h（2026-12-13）— b43 缺口与 Sonar 回归修复、bundle 重建
+
+- 起因：b43 分诊（`/workspace/output/r139h-triage/triage-b43.md`）中 7 条是我 R139g／R139f 自己的缺口，另加 1 条自查发现的 R139g 残留缺口，以及 R139g 引入的 4 条 Sonar issue。
+- `EngineSettingsHelper.java`：① `setAutoConfigEnabled` 改为返回保存结果，自动配置被拒时逐键标 `applied=false`；② 汇总只计已保存的键，部分失败时报告 `partial: N setting(s) not saved`；③ `markPairSaveResult` 挪到 `appendPerKeyResult` 之后（`java:S8491`），`"applied"` 提常量（`java:S1192`）；④ `handleAutoConfigOverride` 只在写入被接受时报告已关闭。
+- `EngineConfigHelper.java`：`setAutoConfigFromImport` 返回保存结果；`recordExplicitlyApplied` 增加代次参数并把校验放进 `clearLastApplied()` 同一把锁（`java:S1066` 一并消除）。
+- `StockfishNative.java`：`reassertEngineOption` 改为「写前取代次、写后带代次记录」。
+- `FileIoHelper.java`：返回前先关闭流——`close()` 失败不再丢掉行上限已决定的前缀。
+- `ai-bridge.js`：导入回执的缓存刷新与重绘移到成功/失败两个分支都会执行；延迟清理改为触发时按 `_engineConfigOverlay` 查（不再抓「第一个对话框」）。
+- `ui-interactions.js`：真实撤销/重做同时取消待派发的提示计时器；提示回调在调桥接前核对请求仍在且局面未变。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 的备用提示断言限定到 `_showStatsPgnHandoffPrompt` 函数体。
+- **未做**：`java:S135`（`FileIoHelper` 循环 break/continue 过多）——该循环本身需要多处出口，重构 80 行的风险大于一条 MINOR，保留现状。
+- **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,870,282 B / 30,405 LF / 71c119c9239fd8fcdc10e24db0101ca85a081184fd06a34e3d78d0f7fe3a9ae1**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,098→20,130。
 - 本轮不改任何历史行。

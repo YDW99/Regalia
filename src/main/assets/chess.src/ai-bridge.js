@@ -5009,21 +5009,6 @@ function onSettingsImported(result){
       // Also remove any file-browser overlay that might still be open
       const fb=document.getElementById('_fileBrowserOverlay');
       if(fb){fb.remove();}
-      // Refresh cached data
-      if(typeof AndroidBridge!=='undefined'){
-        try{const info=AndroidBridge.getEngineInfo();if(info)engineConfigData=JSON.parse(info);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
-        try{const s=AndroidBridge.getEngineSettings();if(s)engineSettingsData=JSON.parse(s);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
-      }
-      if(engineSettingsData){
-        _cachedMultiPV=engineSettingsData.multiPV||1;
-   _multiPVCapSynced=true;
-      }
-      // Call renderInternal directly to bypass any throttle
-      if(typeof renderInternal==='function'){
-        renderInternal();
-      }else{
-        render();
-      }
       // v1.0.3: Safety net — force close again after 100ms AND 300ms to handle
       //   late-arriving onEngineInfo callbacks that might re-render the dialog.
       // v1.2.3 round-30 (robustness): use a generation token so a NEW
@@ -5037,14 +5022,13 @@ function onSettingsImported(result){
       //   in this codebase — but Math.trunc has no 32-bit truncation risk and
       //   is the SonarCloud-recommended idiom.
       const myGen=_bumpSettingsImportGen();
-      // v1.2.4 round-95 (C3): capture the node owned by THIS import. The old
-      //   safety nets removed the FIRST .dov[role=dialog] in document order,
-      //   so a dialog opened by the user within the 100–300 ms window was
-      //   deleted while _r94DialogVisible stayed true — every later shared
-      //   dialog was then rejected by the re-entrancy guard.
-      const myDialog=document.querySelector('.dov[role="dialog"]');
+      // v1.2.4 round-95 (C3) used to capture the node owned by THIS import; round-139h looks the
+      //   engine overlay up AT FIRE TIME by id instead — capturing the first
+      //   .dov[role="dialog"] here (after the immediate removal) grabbed whatever dialog the
+      //   player had opened during the import and deleted it 100/300 ms later.
       const _dropOwn=function(){
-        if(myDialog)myDialog.remove();
+        const d=document.getElementById('_engineConfigOverlay');
+        if(d)d.remove();
       };
       setTimeout(function(){
         if(myGen!==_settingsImportGen)return;
@@ -5065,6 +5049,21 @@ function onSettingsImported(result){
       if(typeof _showImportFailureDetail==='function'){
         try{_showImportFailureDetail(msg);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
       }
+    }
+    // v1.2.4 round-139h: refresh the cached engine info/settings and repaint in BOTH branches —
+    //   a partial import still changed the preferences and the panel renders from that cache.
+    if(typeof AndroidBridge!=='undefined'){
+      try{const info=AndroidBridge.getEngineInfo();if(info)engineConfigData=JSON.parse(info);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      try{const s=AndroidBridge.getEngineSettings();if(s)engineSettingsData=JSON.parse(s);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    }
+    if(engineSettingsData){
+      _cachedMultiPV=engineSettingsData.multiPV||1;
+      _multiPVCapSynced=true;
+    }
+    if(typeof renderInternal==='function'){
+      renderInternal();
+    }else{
+      render();
     }
   }catch(e){
     console.error('onSettingsImported payload error:',e);

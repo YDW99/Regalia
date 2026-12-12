@@ -125,7 +125,8 @@ public class EngineSettingsHelper {
          *  v1.2.4 round-139g: returns {limitSaved, eloSaved} so the receipt can report a
          *  refused preference write instead of claiming it was applied. */
         boolean[] setEngineLimitEloPair(Boolean enabled, Integer elo);
-        void setAutoConfigEnabled(boolean v);
+        /** v1.2.4 round-139h: returns whether the preference write was accepted. */
+        boolean setAutoConfigEnabled(boolean v);
 
         // 引擎操作
         void stopAndWaitForBestmove(String callerTag);
@@ -271,18 +272,20 @@ public class EngineSettingsHelper {
                         // ② 应用阶段：全部值已在校验时解析与钳制
                         int appliedCount = 0;
                         int clampedCount = 0;
+                        int notSavedCount = 0;
                         Set<String> explicitlySet = new HashSet<>();
                         org.json.JSONArray perKey = new org.json.JSONArray();
                         PairStaging staging = new PairStaging();
                         for (PendingSetting setting : pending) {
-                            applySetting(setting, explicitlySet, staging);
+                            boolean saved = applySetting(setting, explicitlySet, staging);
                             appliedCount++;
+                            if (!saved) notSavedCount++;
                             if (setting.clamped) {
                                 clampedCount++;
                             }
                             // v1.2.4 round-85 (SonarCloud S1141): the per-key JSON
                             //   build lives in its own method (was a nested try).
-                            appendPerKeyResult(perKey, setting);
+                            appendPerKeyResult(perKey, setting, saved);
                         }
 
                         // v1.2.4 round-139b: write the PAIR once, under the config helper's pair
@@ -293,10 +296,11 @@ public class EngineSettingsHelper {
                                     staging.eloSet ? Integer.valueOf(staging.elo) : null);
                         }
                         // v1.2.4 round-139g: a refused write must not be reported as applied.
-                        boolean pairRefused = pairSaved != null
-                                && ((staging.limitSet && pairSaved.length > 0 && !pairSaved[0])
-                                 || (staging.eloSet && pairSaved.length > 1 && !pairSaved[1]));
-                        if (pairRefused) markPairSaveResult(perKey, staging, pairSaved);
+                        if (pairSaved != null) {
+                            if (staging.limitSet && pairSaved.length > 0 && !pairSaved[0]) notSavedCount++;
+                            if (staging.eloSet && pairSaved.length > 1 && !pairSaved[1]) notSavedCount++;
+                            if (notSavedCount > 0) markPairSaveResult(perKey, staging, pairSaved);
+                        }
 
                         // 若显式导入 threads/hash 且 autoConfig 开启，禁用 autoConfig
                         int skippedAutoConfigCount = handleAutoConfigOverride(explicitlySet);
@@ -364,10 +368,11 @@ public class EngineSettingsHelper {
                             Log.i(TAG, "Engine not ready — settings saved, will apply on next engineReady");
                         }
 
-                        // v1.2.4 round-139g: full success only when every provided pair side was saved.
-                        success = !pairRefused;
-                        message = buildImportMessage(appliedCount, skippedAutoConfigCount, clampedCount, deferredToAutoConfig)
-                                + (pairRefused ? " (partial: limitStrength/elo not saved)" : "");
+                        // v1.2.4 round-139h: full success only when every setting the file asked for was
+                        //   actually saved, and the summary counts the saved ones only.
+                        success = notSavedCount == 0;
+                        message = buildImportMessage(appliedCount - notSavedCount, skippedAutoConfigCount, clampedCount, deferredToAutoConfig)
+                                + (notSavedCount > 0 ? " (partial: " + notSavedCount + " setting(s) not saved)" : "");
                         perKeyResults = perKey;
                         Log.i(TAG, message); // mobsf-ignore: android_logging
                     }
@@ -391,34 +396,34 @@ public class EngineSettingsHelper {
      *   JSON detail is best-effort — a failure drops just that entry; the
      *   summary message and counters remain authoritative.
      */
+    private void appendPerKeyResult(org.json.JSONArray perKey, PendingSetting setting, boolean applied) {
+        try {
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put(JSON_KEY, setting.key);
+            entry.put(JSON_APPLIED, applied);
+            entry.put("clamped", setting.clamped);
+            perKey.put(entry);
+        } catch (Throwable ignored) {
+            // Per-key detail is best-effort; the summary message and
+            // counters remain authoritative.
+        }
+    }
+
     /** v1.2.4 round-139g: flip the limitStrength/elo per-key entries to applied=false when the
      *  preference editor refused that side's write. */
     private void markPairSaveResult(org.json.JSONArray perKey, PairStaging staging, boolean[] saved) {
         try {
             for (int i = 0; i < perKey.length(); i++) {
                 org.json.JSONObject entry = perKey.getJSONObject(i);
-                String key = entry.optString("key", "");
+                String key = entry.optString(JSON_KEY, "");
                 if (KEY_LIMIT_STRENGTH.equals(key) && staging.limitSet && saved.length > 0 && !saved[0]) {
-                    entry.put("applied", false);
+                    entry.put(JSON_APPLIED, false);
                 } else if (KEY_ELO.equals(key) && staging.eloSet && saved.length > 1 && !saved[1]) {
-                    entry.put("applied", false);
+                    entry.put(JSON_APPLIED, false);
                 }
             }
         } catch (Throwable ignored) {
             // Per-key detail is best-effort, same as appendPerKeyResult.
-        }
-    }
-
-    private void appendPerKeyResult(org.json.JSONArray perKey, PendingSetting setting) {
-        try {
-            org.json.JSONObject entry = new org.json.JSONObject();
-            entry.put("key", setting.key);
-            entry.put("applied", true);
-            entry.put("clamped", setting.clamped);
-            perKey.put(entry);
-        } catch (Throwable ignored) {
-            // Per-key detail is best-effort; the summary message and
-            // counters remain authoritative.
         }
     }
 
@@ -642,6 +647,9 @@ public class EngineSettingsHelper {
     // v1.2.4 round-139f: the staging is per import, not instance state — _engineExecutor is
     //   recreated on shutdown/restart, so an import still running on the old executor can
     //   overlap one on the new one and would otherwise clear the other's staged pair.
+    private static final String JSON_KEY = "key";
+    private static final String JSON_APPLIED = "applied";
+
     private static final class PairStaging {
         boolean limitSet;
         boolean limit;
@@ -650,7 +658,8 @@ public class EngineSettingsHelper {
     }
 
     /** 应用阶段：将校验产物写入引擎设置（带持久化）并记录显式键。 */
-    private void applySetting(PendingSetting setting, Set<String> explicitlySet, PairStaging staging) {
+    private boolean applySetting(PendingSetting setting, Set<String> explicitlySet, PairStaging staging) {
+        boolean saved = true;
         switch (setting.key) {
             case KEY_THREADS:
                 callbacks.setEngineThreads(setting.intValue);
@@ -685,7 +694,7 @@ public class EngineSettingsHelper {
                 staging.limitSet = true;
                 break;
             case KEY_AUTO_CONFIG:
-                callbacks.setAutoConfigEnabled(setting.boolValue);
+                saved = callbacks.setAutoConfigEnabled(setting.boolValue);
                 // v1.2.3 round-46 (PR53 CR#13): record the explicit key —
                 //   without this, handleAutoConfigOverride's
                 //   explicitlySet.contains(KEY_AUTO_CONFIG) was always
@@ -697,8 +706,8 @@ public class EngineSettingsHelper {
             default:
                 // validateSetting 的 default 分支已拒绝一切未知键；此处不可达。
                 Log.w(TAG, "applySetting: unexpected key " + setting.key); // mobsf-ignore: android_logging
-                break;
         }
+        return saved;
     }
 
     /** 若显式导入 threads/hash 且 autoConfig 开启，禁用 autoConfig。返回 1 表示已禁用 */
@@ -713,7 +722,11 @@ public class EngineSettingsHelper {
         }
         if (!explicitlySet.contains(KEY_THREADS) && !explicitlySet.contains(KEY_HASH)) return 0;
         Log.i(TAG, "User explicitly imported threads/hash — disabling autoConfig for this apply cycle");
-        callbacks.setAutoConfigEnabled(false);
+        // v1.2.4 round-139h: report the override only when the preference write was accepted.
+        if (!callbacks.setAutoConfigEnabled(false)) {
+            Log.w(TAG, "autoConfig override refused by the preference editor — not reporting it as disabled");
+            return 0;
+        }
         return 1;
     }
 
