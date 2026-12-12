@@ -581,10 +581,13 @@ public class StockfishNative {
     }
 
     /** v1.2.4 round-94 (P1-10): the single sanitizing choke point for FEN. */
-    private void sendPositionFen(String fen) {
+    private boolean sendPositionFen(String fen) {
         // round-95 (C9): entering setup clears the "go issued" marker.
         _goIssuedForCurrentState = false;
-        sendUciCommand("position fen " + stripNewlines(fen == null ? "" : fen.trim()));
+        // v1.2.4 round-139i: report the write result — a failed `position fen` must not be
+        //   followed by `go`, or the engine answers from the PREVIOUS position under this
+        //   request id and the start receipt claims a search that never saw the new one.
+        return sendUciCommand("position fen " + stripNewlines(fen == null ? "" : fen.trim()));
     }
 
     // v18.4.1: Extended bestmove pattern to capture optional ponder move
@@ -1645,7 +1648,15 @@ public class StockfishNative {
                 //   (consistency with engineGoTimed — cleaner UCI ordering).
                 setGameDifficulty(level);
                 if (stopArrivedDuringSetup(enqSeq, TAG_GO_INTERNAL)) return;
-                sendPositionFen(fen);
+                // v1.2.4 round-139i: a failed position write ends the request here — the engine
+                //   would otherwise search the previous position under this request id.
+                if (!sendPositionFen(fen)) {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    if (!(_lastStopSeq >= enqSeq)) {
+                        postJsCallback("onEngineGoFailed(" + requestId + ")");
+                    }
+                    return;
+                }
                 int movetime = (level >= 1 && level < MOVETIME_MAP.length) ? MOVETIME_MAP[level] : 5000;
                 beginGoStartAck();
                 try {
@@ -1756,7 +1767,14 @@ public class StockfishNative {
                 //   position/go). This also ensures the engine applies the
                 //   difficulty settings to the search from the very start.
                 setGameDifficulty(level);
-                sendPositionFen(fen);
+                // v1.2.4 round-139i: same guard as engineGoInternal.
+                if (!sendPositionFen(fen)) {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    if (!(_lastStopSeq >= enqSeq)) {
+                        postJsCallback("onEngineGoFailed(" + requestId + ")");
+                    }
+                    return;
+                }
 
                 // v1.0.4 Rev35: Re-compute the clock values to send, deducting
                 // the setup overhead (time elapsed since JS called us). This

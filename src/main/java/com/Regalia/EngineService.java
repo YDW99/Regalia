@@ -684,7 +684,25 @@ public class EngineService extends Service {
             //   POST_NOTIFICATIONS — returning true would make the JS side commit
             //   its dedup cache, so a later grant would never re-publish until the
             //   status text changes. areNotificationsEnabled() is API 24+.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !nm.areNotificationsEnabled()) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                if (!nm.areNotificationsEnabled()) return false;
+            } else {
+                // v1.2.4 round-139i: minSdk 23 has no areNotificationsEnabled(); AOSP drops
+                //   the notification silently when the app-wide toggle is off, so this method
+                //   would still return true and the JS side would commit its dedup cache — a
+                //   later grant would never re-publish. AppOpsManager reports that toggle on 23.
+                final android.app.AppOpsManager appOps =
+                        (android.app.AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
+                if (appOps != null) {
+                    try {
+                        final int mode = appOps.checkOpNoThrow(android.app.AppOpsManager.OP_POST_NOTIFICATION,
+                                android.os.Process.myUid(), context.getPackageName());
+                        if (mode != android.app.AppOpsManager.MODE_ALLOWED) return false;
+                    } catch (SecurityException ignored) {
+                        // op unavailable on this ROM — keep the previous behaviour
+                    }
+                }
+            }
             // v1.2.4 round-125: areNotificationsEnabled() is APP-wide — a user who silenced
             //   this channel alone still reports enabled, and notify() would drop silently.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

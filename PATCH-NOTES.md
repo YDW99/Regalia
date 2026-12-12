@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-13）**：本树已实施 **round-139h**（b43 缺口 + Sonar 回归修复 + bundle 重建）、**round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-13）**：本树已实施 **round-139i**（R138 续，bundle-free）、**round-139h**（b43 缺口 + Sonar 回归修复 + bundle 重建）、**round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1603,4 +1603,13 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 的备用提示断言限定到 `_showStatsPgnHandoffPrompt` 函数体。
 - **未做**：`java:S135`（`FileIoHelper` 循环 break/continue 过多）——该循环本身需要多处出口，重构 80 行的风险大于一条 MINOR，保留现状。
 - **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,870,282 B / 30,405 LF / 71c119c9239fd8fcdc10e24db0101ca85a081184fd06a34e3d78d0f7fe3a9ae1**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,098→20,130。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139i（2026-12-13）— R138 续（bundle-free）
+
+- 起因：分配表「R138 续」剩下的 3 条重提（`EngineService.java:687` 已是第 8 次提出）。本轮只做这 3 条。
+- `EngineService.java`：API 23（= minSdk）没有 `areNotificationsEnabled()`，AOSP 会静默丢弃通知而方法仍返回 true，JS 侧随即提交去重缓存，之后用户重新开启通知也不会再推送。改为在该分支用 `AppOpsManager.checkOpNoThrow(OP_POST_NOTIFICATION, …)` 判定；ROM 不提供该 op 时保持原行为。
+- `StockfishNative.java`：`sendPositionFen` 返回写入结果；`engineGoInternal`／`engineGoTimed` 在 position 写失败时不再发 `go`，改为走既有失败路径（`onEngineGoFailed`，stop 取消的除外）——否则引擎会按**上一个局面**应答并挂在本请求号下。
+- `FileIoHelper.java`：新建目录（`writeToFileInternal` 的 `mkdirs` 与 `getExportPath` 的 `files/export`）成功后 fsync **其父目录**——`AtomicFileStore.writeUtf8` 只 fsync 文件自己的父目录，掉电可能丢掉整个目录而写入仍报成功。
+- **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,130→20,177。
 - 本轮不改任何历史行。

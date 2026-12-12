@@ -1819,3 +1819,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 未做：`java:S135`（保留现状，见 PATCH-NOTES）。
 - Bundle rebuilt deterministically: 1,870,282 B / 30,405 LF / 71c119c9239fd8fcdc10e24db0101ca85a081184fd06a34e3d78d0f7fe3a9ae1；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,098 → 20,130。
 - 未做：b43 其余条目按分配表 §19。
+
+## round-139i R138 续（2026-12-13）：bundle-free
+
+- 起因：分配表「R138 续」剩下的 3 条重提；本轮只做这 3 条。
+- `EngineService.java`：API 23 分支补 `AppOpsManager.checkOpNoThrow(OP_POST_NOTIFICATION, …)`（minSdk 23，无 `areNotificationsEnabled()`）。
+- `StockfishNative.java`：`sendPositionFen` 返回写入结果，`engineGoInternal`／`engineGoTimed` 在写失败时不再发 `go`，改走 `onEngineGoFailed`（stop 取消的除外）。其余 6 个调用点忽略返回值。
+- `FileIoHelper.java`：`mkdirs` 成功后 fsync 新目录的父目录（`writeToFileInternal` 与 `getExportPath` 两处）。
+- bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变；`fact:java-lines` 20,130 → 20,177。
+- 未做：分配表 §16–§19 的其余轮次（R140／R141／R142／R143／R144／夹具／人工轨）。

@@ -121,6 +121,11 @@ public class FileIoHelper {
         if (!dir.exists()) {
             if (!dir.mkdirs()) {
                 Log.w(TAG, "getExportPath: mkdirs failed for " + dir.getAbsolutePath()); // mobsf-ignore: android_logging
+            } else {
+                // v1.2.4 round-139i: same parent-entry fsync as writeToFileInternal — this is
+                //   the directory the exported settings file lands in.
+                final File parent = dir.getParentFile();
+                if (parent != null) AtomicFileStore.fsyncDirectoryBestEffort(parent);
             }
         } // mobsf-ignore: android_logging
         return dir.getAbsolutePath();
@@ -248,6 +253,12 @@ public class FileIoHelper {
             if (parentDir != null && !parentDir.exists()) {
                 if (!parentDir.mkdirs()) {
                     Log.w(TAG, "writeToFileInternal: mkdirs failed for " + parentDir.getAbsolutePath()); // mobsf-ignore: android_logging
+                } else {
+                    // v1.2.4 round-139i: the new directory's ENTRY lives in ITS parent — writeUtf8
+                    //   only fsyncs the file's own parent, so without this a power loss can lose the
+                    //   whole directory although the write reported success.
+                    final File grandParent = parentDir.getParentFile();
+                    if (grandParent != null) AtomicFileStore.fsyncDirectoryBestEffort(grandParent);
                 }
             } // mobsf-ignore: android_logging
             // v1.2.4 round-94 (P1-24 / I4): writeTextFile() is the fallback
