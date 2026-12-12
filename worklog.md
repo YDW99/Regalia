@@ -1828,3 +1828,10 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - `FileIoHelper.java`：`mkdirs` 成功后 fsync 新目录的父目录（`writeToFileInternal` 与 `getExportPath` 两处）。
 - bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变；`fact:java-lines` 20,130 → 20,177。
 - 未做：分配表 §16–§19 的其余轮次（R140／R141／R142／R143／R144／夹具／人工轨）。
+
+## round-139k R139i 编译修复（2026-12-13）：bundle-free
+
+- 起因：R139i 解包提交 `2eb4082f` 上 Android CI 失败（lint／编译／APK 三个 job）；CI 日志定位到 `EngineService.java:698: error: cannot find symbol / symbol: variable OP_POST_NOTIFICATION`。该常量在公开 SDK stub 中被隐藏，只有完整框架 jar 里是 public（`javap -constants` 确认值 11）。
+- 修法：改用字面量 11 并注明来源与「op 编号只追加」的前提；其余 API（`MODE_ALLOWED`、`checkOpNoThrow(int,int,String)`、`Process.myUid()`、`APP_OPS_SERVICE`）均公开且在 minSdk 23 可用。
+- 本地 `javac`（android-all.jar）复核：只剩既有的 `BuildConfig`／`R` 报错，无新增。
+- bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变；`fact:java-lines` 20,177 → 20,180。

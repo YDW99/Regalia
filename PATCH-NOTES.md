@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-13）**：本树已实施 **round-139i**（R138 续，bundle-free）、**round-139h**（b43 缺口 + Sonar 回归修复 + bundle 重建）、**round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-13）**：本树已实施 **round-139k**（R139i 编译修复，bundle-free）、**round-139i**（R138 续，bundle-free）、**round-139h**（b43 缺口 + Sonar 回归修复 + bundle 重建）、**round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1612,4 +1612,11 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `StockfishNative.java`：`sendPositionFen` 返回写入结果；`engineGoInternal`／`engineGoTimed` 在 position 写失败时不再发 `go`，改为走既有失败路径（`onEngineGoFailed`，stop 取消的除外）——否则引擎会按**上一个局面**应答并挂在本请求号下。
 - `FileIoHelper.java`：新建目录（`writeToFileInternal` 的 `mkdirs` 与 `getExportPath` 的 `files/export`）成功后 fsync **其父目录**——`AtomicFileStore.writeUtf8` 只 fsync 文件自己的父目录，掉电可能丢掉整个目录而写入仍报成功。
 - **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,130→20,177。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139k（2026-12-13）— R139i 编译修复（bundle-free）
+
+- 起因：R139i 落库后解包提交 `2eb4082f` 上 Android CI 失败（Android Lint / Java 编译 / APK 三个 job），根因是 `EngineService.java:698` 的 `AppOpsManager.OP_POST_NOTIFICATION`——该常量在公开 SDK stub 里不存在（隐藏），只在完整框架里公开。
+- `EngineService.java`：改用字面量 `11`（框架 jar 的权威值 `OP_POST_NOTIFICATION = 11`，op 编号只追加不重排），并注明原因；`MODE_ALLOWED` 与 `checkOpNoThrow(int,int,String)` 都是公开 API，无需改动。
+- **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,177→20,180。
 - 本轮不改任何历史行。

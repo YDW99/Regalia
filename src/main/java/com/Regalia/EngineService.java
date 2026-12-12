@@ -695,7 +695,10 @@ public class EngineService extends Service {
                         (android.app.AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
                 if (appOps != null) {
                     try {
-                        final int mode = appOps.checkOpNoThrow(android.app.AppOpsManager.OP_POST_NOTIFICATION,
+                        // v1.2.4 round-139k: AppOpsManager.OP_POST_NOTIFICATION is NOT in the public SDK
+                        //   stubs (R139i failed to compile on it); the framework value is 11 and the op
+                        //   numbering is append-only, so it is used literally here.
+                        final int mode = appOps.checkOpNoThrow(11,
                                 android.os.Process.myUid(), context.getPackageName());
                         if (mode != android.app.AppOpsManager.MODE_ALLOWED) return false;
                     } catch (SecurityException ignored) {
