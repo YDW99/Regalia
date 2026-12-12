@@ -271,10 +271,9 @@ public class EngineSettingsHelper {
                         int clampedCount = 0;
                         Set<String> explicitlySet = new HashSet<>();
                         org.json.JSONArray perKey = new org.json.JSONArray();
-                        _importLimitSet = false;
-                        _importEloSet = false;
+                        PairStaging staging = new PairStaging();
                         for (PendingSetting setting : pending) {
-                            applySetting(setting, explicitlySet);
+                            applySetting(setting, explicitlySet, staging);
                             appliedCount++;
                             if (setting.clamped) {
                                 clampedCount++;
@@ -285,10 +284,10 @@ public class EngineSettingsHelper {
                         }
 
                         // v1.2.4 round-139b: write the PAIR once, under the config helper's pair
-                        //   lock — a side the file did not carry is read inside that lock.
-                        if (_importLimitSet || _importEloSet) {
-                            callbacks.setEngineLimitEloPair(_importLimitSet ? Boolean.valueOf(_importLimit) : null,
-                                    _importEloSet ? Integer.valueOf(_importElo) : null);
+                        //   lock; a side the file did not carry is left untouched (round-139d).
+                        if (staging.limitSet || staging.eloSet) {
+                            callbacks.setEngineLimitEloPair(staging.limitSet ? Boolean.valueOf(staging.limit) : null,
+                                    staging.eloSet ? Integer.valueOf(staging.elo) : null);
                         }
 
                         // 若显式导入 threads/hash 且 autoConfig 开启，禁用 autoConfig
@@ -607,15 +606,17 @@ public class EngineSettingsHelper {
 
     // v1.2.4 round-139b: the pair is DEFERRED — the importer applies keys one by one in file
     //   order, so writing them as they arrive lets a level-8 read see the new switch with the old
-    //   Elo. They are collected here and written once after the loop. importSettings() runs on the
-    //   single-thread executor, so these instance fields are never shared by two imports.
-    private boolean _importLimitSet;
-    private boolean _importLimit;
-    private boolean _importEloSet;
-    private int _importElo;
+    //   Elo. They are collected in a PER-IMPORT staging object and written once after the loop.
+    // v1.2.4 round-139f: the staging is per import, not instance state — _engineExecutor is
+    //   recreated on shutdown/restart, so an import still running on the old executor can
+    //   overlap one on the new one and would otherwise clear the other's staged pair.
+    private static final class PairStaging {
+        boolean limitSet, limit, eloSet;
+        int elo;
+    }
 
     /** 应用阶段：将校验产物写入引擎设置（带持久化）并记录显式键。 */
-    private void applySetting(PendingSetting setting, Set<String> explicitlySet) {
+    private void applySetting(PendingSetting setting, Set<String> explicitlySet, PairStaging staging) {
         switch (setting.key) {
             case KEY_THREADS:
                 callbacks.setEngineThreads(setting.intValue);
@@ -636,8 +637,8 @@ public class EngineSettingsHelper {
                 callbacks.setEngineSkillLevel(setting.intValue);
                 break;
             case KEY_ELO:
-                _importElo = setting.intValue;
-                _importEloSet = true;
+                staging.elo = setting.intValue;
+                staging.eloSet = true;
                 break;
             case KEY_PONDER:
                 callbacks.setEnginePonder(setting.boolValue);
@@ -646,8 +647,8 @@ public class EngineSettingsHelper {
                 callbacks.setEngineShowWDL(setting.boolValue);
                 break;
             case KEY_LIMIT_STRENGTH:
-                _importLimit = setting.boolValue;
-                _importLimitSet = true;
+                staging.limit = setting.boolValue;
+                staging.limitSet = true;
                 break;
             case KEY_AUTO_CONFIG:
                 callbacks.setAutoConfigEnabled(setting.boolValue);

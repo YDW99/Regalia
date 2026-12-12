@@ -1403,6 +1403,9 @@ const _IMPORT_ROLLBACK_FIELDS=[
 //   claim prompt charges its wait to %emt, and a timed game loses the pause marker it set.
 ['window._claimPromptOpenedAt',0,function(){return (typeof window!=='undefined'&&typeof window._claimPromptOpenedAt==='number')?window._claimPromptOpenedAt:0;},function(v){if(typeof window!=='undefined')window._claimPromptOpenedAt=(typeof v==='number')?v:0;}],
 ['window._clockPauseStart',null,function(){return (typeof window!=='undefined'&&window._clockPauseStart!=null)?window._clockPauseStart:null;},function(v){if(typeof window!=='undefined')window._clockPauseStart=(v==null?null:v);}],
+// v1.2.4 round-139f: the import's reset clears the declined-claim records too — without them a
+//   restored claim prompt re-asks for a claim the player already declined.
+['_drawClaimDeclinedHash','',function(){return _drawClaimDeclinedHash;},function(v){if(typeof _setDrawClaimDeclinedKey==='function')_setDrawClaimDeclinedKey(v);}],
 ['_resignWinnerColor',null,function(){return _resignWinnerColor;},function(v){if(typeof setResignWinnerColor==='function')setResignWinnerColor(v);}],
 ['_timeoutWinnerColor',null,function(){return _timeoutWinnerColor;},function(v){if(typeof setTimeoutWinnerColor==='function')setTimeoutWinnerColor(v);}],
 // --- board interaction --------------------------------------------------

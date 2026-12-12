@@ -1787,3 +1787,13 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 草稿断言改行为断言 + 新增接线结构断言。
 - Bundle rebuilt deterministically: 1,867,830 B / 30,378 LF / 818af24343193fed09fe7522bc27919eee7e9f0451b370618683b3ef78c0e832；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,041 不变。
 - 未做：b37／b38 其余条目按分配表 §16。
+
+## round-139f 评审缺口热修（2026-12-13）：bundle 重建
+
+- 起因：b39／b40／b41（review `6311678099`／`6314197400`／`6314779252`）分诊后，3 项是本项目 R139b／R139d 自己留下的缺口；本轮只修这 3 项。
+- `EngineSettingsHelper.java`：暂存改 `PairStaging` 局部对象（`applySetting` 多一个参数，唯一调用点是导入循环）——`_engineExecutor` 在 1241／3360／3399／3446／5447 重建，旧执行器上的导入可与新执行器的导入并发。
+- `tablebase.js`：回滚清单补 `_drawClaimDeclinedHash`（setter `_setDrawClaimDeclinedKey` 追加语义，按 `;` 拆分后与 `_isDrawClaimDeclined` 的查表一致）。
+- `ui-interactions.js`：`redoMove()` 的失效两行移到空重做守卫之后。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 2 条断言（98 passed）。
+- Bundle rebuilt deterministically: 1,868,325 B / 30,383 LF / 3917cb7287d8940b2cb3006cc95dae885c94fef719bb457f7bbbf8fa7cd9effb；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,041 → 20,042。
+- 未做：b39／b40／b41 其余条目按分配表 §17。

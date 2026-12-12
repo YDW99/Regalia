@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-13）**：本树已实施 **round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-13）**：本树已实施 **round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1565,4 +1565,14 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `ui-interactions.js`：草稿取值抽成 `_setupStartDraft(key,fallback)`，监听接线抽成 `_wireSetupStartDrafts(box)`；行为不变（未确认的增量/延迟输入在切换计时方式后仍原样回显，确认时照旧校验）。
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 的草稿断言由源码正则改为**行为断言**（已设草稿优先、未设草稿回退），并新增「字段刷新会接线草稿监听」的结构断言。
 - **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,867,830 B / 30,378 LF / 818af24343193fed09fe7522bc27919eee7e9f0451b370618683b3ef78c0e832**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 不变（20,041）。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139f（2026-12-13）— 评审缺口热修与 bundle 重建
+
+- 起因：b39／b40／b41 分诊（`/workspace/output/r139f-triage/triage-b39-b41.md`）中 3 项是 R139b／R139d 自己留下的缺口；本轮只修这 3 项。
+- `EngineSettingsHelper.java`：强度导入的暂存由实例字段改为**每次导入的 `PairStaging` 局部对象**——`_engineExecutor` 会在关闭/重启时重建，旧执行器上仍在跑的导入 A 可与新执行器的导入 B 并发，实例字段会让 B 清掉 A 的暂存标志（R139b 注释里「单线程执行器不会共享」的前提不成立）。
+- `tablebase.js`：导入回滚清单补 `_drawClaimDeclinedHash`——重置会清空已拒绝申领记录，缺了它回滚恢复提示后会把玩家已拒绝过的申领再弹一次。
+- `ui-interactions.js`：空重做（重做栈为空）不再作废在途提示，与 R139d 修的空撤销同构。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 2 条——已拒绝申领记录经回滚清单的读写往返、空重做顺序。
+- **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,868,325 B / 30,383 LF / 3917cb7287d8940b2cb3006cc95dae885c94fef719bb457f7bbbf8fa7cd9effb**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,041→20,042。
 - 本轮不改任何历史行。

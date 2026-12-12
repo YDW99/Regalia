@@ -873,11 +873,6 @@ render();requestEngineEval();if(!gameOver&&!setupMode&&gameState.currentTurn!==p
 
 function redoMove(){
 if(isAIThinking)return;
-// v1.2.4 round-84 (R77 BUG-01): redo advances the position from the redo
-//   stack — same invalidation contract as undoMove (void in-flight engine
-//   requests computed for the pre-redo position, retire a pending hint).
-if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
-if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.2 FIX: When redo is at the end (empty redo stack), give BUTTON_PRESS
 // feedback instead of the normal redo feedback — consistent with undo behavior.
 if(_redoStack.length===0){
@@ -886,6 +881,13 @@ if(_redoStack.length===0){
   try{if(typeof playSound==='function')playSound('error');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   return;
 }
+// v1.2.4 round-139f: only a REAL redo voids the in-flight request and the pending hint — a
+//   no-op redo (empty redo stack) must leave the hint usable.
+// v1.2.4 round-84 (R77 BUG-01): redo advances the position from the redo
+//   stack — same invalidation contract as undoMove (void in-flight engine
+//   requests computed for the pre-redo position, retire a pending hint).
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
+if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
 // v1.0.8 PHASE 22 supplement: redo sound (正向回旋音)
 try{if(typeof playSound==='function')playSound('redo');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 _cachedStatus=null;_cachedStatusKey='';_updateEvalDisplay();
