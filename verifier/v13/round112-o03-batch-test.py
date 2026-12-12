@@ -336,6 +336,10 @@ fifo_expectations = {
     #   and must not refresh the panel when its late readyok arrives.
     'FIFO_REPLACED_LATE aConfirmed=false bConfirmed=false pending=1 refresh=0':
         'a replaced batch is neither confirmed nor refreshed by its late readyok',
+    # v1.2.4 round-139j: after the replaced batch's late readyok was ignored, the replacement
+    #   batch's OWN readyok must still confirm it and refresh the panel once.
+    'FIFO_REPLACED_LATE_B bConfirmed=true aConfirmed=false pending=0 refresh=1':
+        'the replacement batch is still confirmed by its own readyok',
     'FIFO_TEARDOWN result=false batchConfirmed=false pending=0':
         'teardown releases waiters as cancelled and clears every request',
     'FIFO_TEARDOWN_LATE pending=0':

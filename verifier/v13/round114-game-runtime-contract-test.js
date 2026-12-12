@@ -307,6 +307,7 @@ async function exercise(name,body){
     check(run(s,'gameClocks.delayUsedSec===2&&_clockDelayAllowance()===1'),'US delay: a pause inside the same turn consumes the delay instead of re-granting it');
     run(s,'window.__snapC=_snapshotClocks();_restoreClocks(__snapC);');
     check(run(s,'gameClocks.delayUsedSec===2&&_clockDelayAllowance()===1'),'US delay: undo/redo restores the consumed delay of the same turn');
+    check(run(s,'!!__snapC&&__snapC.delayUsedSec===2'),'R139j the clock snapshot itself carries the consumed delay, not only the restored value');
   });
 
   await exercise('B8-01/B8-08 a pending setup start offers no claim and dispatches no evaluation',async s=>{
@@ -466,8 +467,8 @@ async function exercise(name,body){
   await exercise('B10-02/03/05 the PGN file request slot keeps an older read alive',async s=>{
     run(s,`
       __newGame();
-      window.__imports=0;window.__started=[];window.__refuse=false;
-      importPGNAsync=function(){__imports++;return Promise.resolve(true);};
+      window.__imports=0;window.__started=[];window.__refuse=false;window.__texts=[];
+      importPGNAsync=function(t){__imports++;__texts.push(t);return Promise.resolve(true);};
       AndroidBridge.openPGNFilePicker=function(id){__started.push(id);return __refuse?false:true;};
       importPGNFile();window.__a=__started[0];
       importPGNFile();window.__b=__started[1];
@@ -483,7 +484,7 @@ async function exercise(name,body){
       onPGNImportCancelled(__b2);
       onPGNFileRead('[Event "A2"]\\n\\n1. e4 *',__a2);
       window.__afterRefusedC={imports:__imports};
-      __imports=0;__refuse=false;
+      __imports=0;__refuse=false;__texts=[];
       importPGNFile();window.__a3=__started[5];
       importPGNFile();window.__b3=__started[6];
       onPGNFilePickerStartFailed(__b3);
@@ -494,6 +495,7 @@ async function exercise(name,body){
     check(run(s,'__afterCancelB.imports===1'),'B10-03 cancelling the newer pick replays the older read');
     check(run(s,'__afterRefusedC.imports===1'),'B10-05 a refused pick restores both request fields, so the earlier read still delivers');
     check(run(s,'__afterAsyncFail.imports===1'),'B10-02 an async start failure hands the previous request back');
+    check(run(s,'__texts.length===1')&&String(run(s,'__texts[0]')).indexOf('[Event "A3"]')===0,'R139j the recovered read delivers the PGN text it actually read');
   });
 
   await exercise('B10-06/B8-06 the setup-start controls have accessible names and show what they hold',async s=>{
@@ -610,8 +612,8 @@ async function exercise(name,body){
   await exercise('R134 cancelling the third pick keeps the request chain',async s=>{
     run(s,`
       __newGame();
-      window.__imports=0;window.__started=[];
-      importPGNAsync=function(){__imports++;return Promise.resolve(true);};
+      window.__imports=0;window.__started=[];window.__texts=[];
+      importPGNAsync=function(t){__imports++;__texts.push(t);return Promise.resolve(true);};
       AndroidBridge.openPGNFilePicker=function(id){__started.push(id);return true;};
       importPGNFile();window.__a=__started[0];
       importPGNFile();window.__b=__started[1];
@@ -622,6 +624,7 @@ async function exercise(name,body){
       window.__after={imports:__imports};
     `);
     check(run(s,'__after.imports===1'),'R134 cancelling the newest pick keeps the chain, so the earliest stashed read still delivers',run(s,'__after'));
+    check(run(s,'__texts.length===1')&&String(run(s,'__texts[0]')).indexOf('[Event "A"]')===0,'R139j the replayed earliest read delivers its own PGN text');
   });
   await exercise('R139d rollback stamps, drafts and no-op undo',async s=>{
     run(s,`

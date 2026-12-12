@@ -697,6 +697,14 @@ def build_transport(stockfish_src, has_batch):
                 + " bConfirmed=" + currentBatch.isConfirmed()
                 + " pending=" + transport.pendingReadyCount()
                 + " refresh=" + transport.engineInfoRefreshRequests);
+        // v1.2.4 round-139j: B's OWN confirmation path must still work after A's late readyok —
+        //   the scenario above stops before it, so an implementation that keeps B but never
+        //   confirms it (or confirms it on the wrong response) would pass.
+        transport.respondReadyOk();
+        System.out.println("FIFO_REPLACED_LATE_B bConfirmed=" + currentBatch.isConfirmed()
+                + " aConfirmed=" + replacedBatch.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
 
         // R-02 E: teardown releases waiters as cancelled, never as confirmed.
         reset(-1, false);
