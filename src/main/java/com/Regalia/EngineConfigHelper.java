@@ -475,18 +475,24 @@ public class EngineConfigHelper {
      *   Only the persisted values change here — the engine parameters are sent by the
      *   applySettings() that follows.
      */
-    public void setLimitEloPairFromImport(Boolean enabled, Integer elo) {
+    public boolean[] setLimitEloPairFromImport(Boolean enabled, Integer elo) {
         synchronized (_limitEloPairLock) {
             // v1.2.4 round-139d: write ONLY the sides the file carried — reading the missing
             //   side here and writing it back clobbered a concurrent panel setElo(), which
             //   does not take this lock.
-            if (enabled != null) persistField(callbacks.setLimitEloField(enabled.booleanValue()), PREF_LIMIT_ELO);
+            // v1.2.4 round-139g: return each side's save result so the import receipt can stop
+            //   reporting a refused preference write as applied. A side the file did not
+            //   carry reports true (nothing was written).
+            boolean limitSaved = true;
+            boolean eloSaved = true;
+            if (enabled != null) limitSaved = persistField(callbacks.setLimitEloField(enabled.booleanValue()), PREF_LIMIT_ELO);
             if (elo != null) {
                 int value = elo.intValue();
                 if (value < 500) value = 500;
                 if (value > 3500) value = 3500;
-                persistField(callbacks.setEloField(value), "elo");
+                eloSaved = persistField(callbacks.setEloField(value), "elo");
             }
+            return new boolean[] { limitSaved, eloSaved };
         }
     }
 

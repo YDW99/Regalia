@@ -1021,7 +1021,7 @@ public class StockfishNative {
             @Override public void setEngineSkillLevel(int v) { engineSkillLevel = v; saveIntSetting("engineSkillLevel", v); }
             @Override public void setEngineLimitElo(boolean v) { engineLimitElo = v; saveBoolSetting("engineLimitElo", v); }
             @Override public void setEngineElo(int v) { engineElo = v; saveIntSetting("engineElo", v); }
-            @Override public void setEngineLimitEloPair(Boolean enabled, Integer elo) { _engineConfigHelper.setLimitEloPairFromImport(enabled, elo); }
+            @Override public boolean[] setEngineLimitEloPair(Boolean enabled, Integer elo) { return _engineConfigHelper.setLimitEloPairFromImport(enabled, elo); }
             @Override public void setAutoConfigEnabled(boolean v) { _engineConfigHelper.setAutoConfigFromImport(v); }
             @Override public void stopAndWaitForBestmove(String callerTag) { StockfishNative.this.stopAndWaitForBestmove(callerTag); }
             @Override public void applySettings() { StockfishNative.this.applySettings(); }
@@ -1042,8 +1042,13 @@ public class StockfishNative {
                 //   EngineConfigHelper, so the "last actually applied" record stayed at
                 //   the previous values and notifyEngineInfo() kept pushing them. Update
                 //   the same record when the write is confirmed.
+                // v1.2.4 round-139g: an import still running on the OLD executor can resume after
+                //   shutdown() + a new engine start; clearLastApplied() already ran for the
+                //   new session, so recording here would publish the old session's value as
+                //   the new one's applied value.
+                final long sessionAtStart = _engineSessionId;
                 if (StockfishNative.this.sendSetOptionAndWait(name, value)) {
-                    _engineConfigHelper.recordExplicitlyApplied(name, value);
+                    if (_engineSessionId == sessionAtStart) _engineConfigHelper.recordExplicitlyApplied(name, value);
                 }
             }
         });

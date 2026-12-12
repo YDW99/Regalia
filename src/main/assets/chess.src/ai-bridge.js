@@ -4388,7 +4388,7 @@ function renderEngineConfig(){
   if(!showEngineConfig)return '';
   const info=engineConfigData||{};
   const settings=engineSettingsData||{};
-  let h='<div class="dov" role="dialog" aria-modal="true" aria-label="'+T('engine_config')+'" onclick="if(event.target===this){closeEngineConfig()}"><div class="dlg" style="max-width:520px"><h2>⚙️ '+T('engine_config')+'</h2>';
+  let h='<div id="_engineConfigOverlay" class="dov" role="dialog" aria-modal="true" aria-label="'+T('engine_config')+'" onclick="if(event.target===this){closeEngineConfig()}"><div class="dlg" style="max-width:520px"><h2>⚙️ '+T('engine_config')+'</h2>';
   // Tabs
   h+='<div style="display:flex;gap:2px;margin-bottom:14px;border-bottom:1px solid var(--border);padding-bottom:8px">';
   h+='<button class="btn btn-compact'+(engineConfigTab==='engine'?' btn-a':'')+'" onclick="HapticManager.fire(\'TAB_SWITCH\');engineConfigTab=\'engine\';renderEngineConfigAndUpdate()" style="padding:8px 14px">'+(_lang==='zh'?T('import_settings_engine'):'Engine')+'</button>';
@@ -5000,8 +5000,11 @@ function onSettingsImported(result){
       // v1.0.3: Close the config dialog aggressively and immediately.
       // Set state, remove dialog from DOM directly, then render.
       showEngineConfig=false;
-      // Force-remove any open dialog overlay from the DOM
-      const dov=document.querySelector('.dov[role="dialog"]');
+      // v1.2.4 round-139g: remove ONLY the engine-settings overlay. The old
+      //   querySelector('.dov[role="dialog"]') took the FIRST dialog on the page, so a
+      //   setup-start confirm box opened during the import was closed while its pending
+      //   flag stayed set — the player could neither confirm nor leave.
+      const dov=document.getElementById('_engineConfigOverlay');
       if(dov){dov.remove();}
       // Also remove any file-browser overlay that might still be open
       const fb=document.getElementById('_fileBrowserOverlay');

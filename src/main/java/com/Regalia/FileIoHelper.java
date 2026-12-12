@@ -739,7 +739,18 @@ public class FileIoHelper {
             boolean capReachedAtCr = false;
             boolean truncated = false;
             int n;
-            while ((n = reader.read(chunk, 0, chunk.length)) != -1) {
+            while (true) {
+                try {
+                    n = reader.read(chunk, 0, chunk.length);
+                } catch (IOException probeFailure) {
+                    // v1.2.4 round-139g: once the line cap is reached the next read only
+                    //   tells EOF from remaining content; a provider that fails HERE must
+                    //   not discard a prefix that is already complete enough to import.
+                    if (maxLines <= 0 || lineCount < maxLines) throw probeFailure;
+                    truncated = true;
+                    break;
+                }
+                if (n == -1) break;
                 // v1.2.4 round-87 (T-20): a cancelled read stops PROMPTLY.
                 //   The statistics page cancels the previous import's read when
                 //   a new import starts; without this check the superseded

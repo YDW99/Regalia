@@ -1797,3 +1797,13 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 2 条断言（98 passed）。
 - Bundle rebuilt deterministically: 1,868,325 B / 30,383 LF / 3917cb7287d8940b2cb3006cc95dae885c94fef719bb457f7bbbf8fa7cd9effb；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,041 → 20,042。
 - 未做：b39／b40／b41 其余条目按分配表 §17。
+
+## round-139g b42 全量与导入回执（2026-12-13）：bundle 重建
+
+- 起因：b42（review `6315142102`）的 6 项值得修 + Sonar `java:S1659`（我 R139f 的 `PairStaging` 同行声明）+ 连续三次出现的导入回执条目。
+- 回执：`setEngineLimitEloPair` 改为返回 `boolean[]`，`EngineConfigHelper` 返回两侧 `persistField` 结果，导入侧据此把被拒的一侧标 `applied=false` 并把汇总降为部分成功。
+- 覆盖：`ai-bridge.js` 导入成功只删 `_engineConfigOverlay`（b30-b31 #1 早已识别未实施）；`EngineSettingsHelper` 手动模式不再重申导入旧值；`StockfishNative.reassertEngineOption` 加 `_engineSessionId` 校验（与 R139f 同根因的剩余路径）；`FileIoHelper` 行上限后的探测读取失败返回前缀；`MainActivity`＋`ui-interactions` 备用提示带请求编号。
+- 人工轨：工作流预检拒绝字符集对齐 `splitlines()` 已改在本地工作副本，但连接器令牌无 `workflow` 权限（直推 403），**未推送**；远端 `.github/workflows/unzip-folder-optimized.yml` 仍是旧版。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 2 条断言（100 passed）。
+- Bundle rebuilt deterministically: 1,869,150 B / 30,394 LF / f5a01fa4ceafa20e38971229f488ba733f77ea5adec0e42f4a9c362965ad2f9f；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,042 → 20,098。
+- 未做：b42 其余条目按分配表 §18。

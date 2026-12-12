@@ -121,8 +121,10 @@ public class EngineSettingsHelper {
         void setEngineLimitElo(boolean v);
         void setEngineElo(int v);
         /** v1.2.4 round-139b: the LimitStrength/Elo PAIR is written once, under the config
-         *  helper's pair lock — a null side keeps the current value, read inside that lock. */
-        void setEngineLimitEloPair(Boolean enabled, Integer elo);
+         *  helper's pair lock; a null side is the field the file did not carry.
+         *  v1.2.4 round-139g: returns {limitSaved, eloSaved} so the receipt can report a
+         *  refused preference write instead of claiming it was applied. */
+        boolean[] setEngineLimitEloPair(Boolean enabled, Integer elo);
         void setAutoConfigEnabled(boolean v);
 
         // 引擎操作
@@ -285,10 +287,16 @@ public class EngineSettingsHelper {
 
                         // v1.2.4 round-139b: write the PAIR once, under the config helper's pair
                         //   lock; a side the file did not carry is left untouched (round-139d).
+                        boolean[] pairSaved = null;
                         if (staging.limitSet || staging.eloSet) {
-                            callbacks.setEngineLimitEloPair(staging.limitSet ? Boolean.valueOf(staging.limit) : null,
+                            pairSaved = callbacks.setEngineLimitEloPair(staging.limitSet ? Boolean.valueOf(staging.limit) : null,
                                     staging.eloSet ? Integer.valueOf(staging.elo) : null);
                         }
+                        // v1.2.4 round-139g: a refused write must not be reported as applied.
+                        boolean pairRefused = pairSaved != null
+                                && ((staging.limitSet && pairSaved.length > 0 && !pairSaved[0])
+                                 || (staging.eloSet && pairSaved.length > 1 && !pairSaved[1]));
+                        if (pairRefused) markPairSaveResult(perKey, staging, pairSaved);
 
                         // 若显式导入 threads/hash 且 autoConfig 开启，禁用 autoConfig
                         int skippedAutoConfigCount = handleAutoConfigOverride(explicitlySet);
@@ -327,7 +335,11 @@ public class EngineSettingsHelper {
                                 Log.w(TAG, "stopAndWaitForBestmove during import failed", t);
                             }
                             callbacks.applySettings();
-                            if (!deferredToAutoConfig) {
+                            // v1.2.4 round-139g: re-assert ONLY when the AUTO branch ran and
+                            //   overwrote the live Threads/Hash. In manual mode applySettings()
+                            //   already sent the CURRENT values, so replaying the imported
+                            //   ones would undo a change the player made during the import.
+                            if (!deferredToAutoConfig && callbacks.isAutoConfigEnabled()) {
                                 // v1.2.4 round-94 (P1-12): applySettings() with
                                 //   autoConfig=true calls detectHardwareAndConfigure(),
                                 //   which overwrites the LIVE Threads/Hash with
@@ -352,8 +364,10 @@ public class EngineSettingsHelper {
                             Log.i(TAG, "Engine not ready — settings saved, will apply on next engineReady");
                         }
 
-                        success = true;
-                        message = buildImportMessage(appliedCount, skippedAutoConfigCount, clampedCount, deferredToAutoConfig);
+                        // v1.2.4 round-139g: full success only when every provided pair side was saved.
+                        success = !pairRefused;
+                        message = buildImportMessage(appliedCount, skippedAutoConfigCount, clampedCount, deferredToAutoConfig)
+                                + (pairRefused ? " (partial: limitStrength/elo not saved)" : "");
                         perKeyResults = perKey;
                         Log.i(TAG, message); // mobsf-ignore: android_logging
                     }
@@ -377,6 +391,24 @@ public class EngineSettingsHelper {
      *   JSON detail is best-effort — a failure drops just that entry; the
      *   summary message and counters remain authoritative.
      */
+    /** v1.2.4 round-139g: flip the limitStrength/elo per-key entries to applied=false when the
+     *  preference editor refused that side's write. */
+    private void markPairSaveResult(org.json.JSONArray perKey, PairStaging staging, boolean[] saved) {
+        try {
+            for (int i = 0; i < perKey.length(); i++) {
+                org.json.JSONObject entry = perKey.getJSONObject(i);
+                String key = entry.optString("key", "");
+                if (KEY_LIMIT_STRENGTH.equals(key) && staging.limitSet && saved.length > 0 && !saved[0]) {
+                    entry.put("applied", false);
+                } else if (KEY_ELO.equals(key) && staging.eloSet && saved.length > 1 && !saved[1]) {
+                    entry.put("applied", false);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Per-key detail is best-effort, same as appendPerKeyResult.
+        }
+    }
+
     private void appendPerKeyResult(org.json.JSONArray perKey, PendingSetting setting) {
         try {
             org.json.JSONObject entry = new org.json.JSONObject();
@@ -611,7 +643,9 @@ public class EngineSettingsHelper {
     //   recreated on shutdown/restart, so an import still running on the old executor can
     //   overlap one on the new one and would otherwise clear the other's staged pair.
     private static final class PairStaging {
-        boolean limitSet, limit, eloSet;
+        boolean limitSet;
+        boolean limit;
+        boolean eloSet;
         int elo;
     }
 

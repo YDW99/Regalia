@@ -1135,14 +1135,22 @@ function _r94ShowDialog(opts){
 }
 
 /** P1-17: stats-page PGN did not reach the main page. BACK = Discard. */
-function _showStatsPgnHandoffPrompt(pgnText){
+function _showStatsPgnHandoffPrompt(pgnText,reqNo){
+  // v1.2.4 round-139g: the fallback owns this request too — without recording it, a delayed
+  //   receipt lets onResume() dispatch the same request again through the direct path, which
+  //   would import it twice or show a second prompt.
+  if(typeof window!=='undefined'&&reqNo!=null)window._statsImportBackTakenReq=reqNo;
   _r94ShowDialog({
     titleKey:'stats_pgn_handoff_title',
     msgKey:'stats_pgn_handoff_msg',
     negative:null,
     buttons:[
       {key:'btn_retry',primary:true,action:function(){
-        if(typeof _showStatsImportBackPrompt==='function')_showStatsImportBackPrompt(pgnText);
+        if(typeof _showStatsImportBackPrompt==='function'){
+          // An explicit retry must re-take the request the handoff already recorded.
+          if(typeof window!=='undefined')window._statsImportBackTakenReq=null;
+          _showStatsImportBackPrompt(pgnText,reqNo);
+        }
       }},
       {key:'btn_discard',primary:false,action:function(){/* 放弃导入内容 */}}
     ]

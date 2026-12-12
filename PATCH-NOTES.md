@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-13）**：本树已实施 **round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-13）**：本树已实施 **round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1575,4 +1575,18 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `ui-interactions.js`：空重做（重做栈为空）不再作废在途提示，与 R139d 修的空撤销同构。
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 2 条——已拒绝申领记录经回滚清单的读写往返、空重做顺序。
 - **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,868,325 B / 30,383 LF / 3917cb7287d8940b2cb3006cc95dae885c94fef719bb457f7bbbf8fa7cd9effb**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,041→20,042。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139g（2026-12-13）— b42 全量与导入回执、bundle 重建
+
+- 起因：b42 分诊（`/workspace/output/r139g-triage/triage-b42.md`）的 6 项值得修，加上 Sonar 上 R139f 引入的 `java:S1659`，以及连续三次出现的导入回执条目；本轮一并处理。
+- `ai-bridge.js`：引擎设置对话框带 `id="_engineConfigOverlay"`，导入成功的清理只删它——旧代码删页面第一个 `.dov[role="dialog"]`，会把导入期间打开的摆棋开局确认框一起删掉且待开始标志仍在。
+- `EngineSettingsHelper.java`：① 配对回调返回 `{limitSaved, eloSaved}`，被拒的一侧在逐键回执里标 `applied=false`，汇总改为部分成功；② Threads/Hash 的导入后重申只在自动配置分支真的跑过时才做，手动模式下不再用导入旧值覆盖玩家刚改的值；③ `PairStaging` 字段拆行（`java:S1659`）。
+- `EngineConfigHelper.java`：`setLimitEloPairFromImport` 返回两侧保存结果。
+- `StockfishNative.java`：`reassertEngineOption` 记录前校验 `_engineSessionId`——旧执行器上的导入在 shutdown＋新会话启动后恢复时，不再把旧值写进新会话的已应用记录。
+- `FileIoHelper.java`：达到行上限后的探测读取若抛 `IOException`，返回已读前缀并标记截断，不再让整个导入失败。
+- `MainActivity.java`＋`ui-interactions.js`：备用导入提示带上请求编号并登记，接管过的请求不会被 `onResume()` 再次派发；重试按钮显式重新接管。
+- `.github/workflows/unzip-folder-optimized.yml`：ZIP 预检的拒绝字符集与门禁侧 `str.splitlines()` 对齐（补 `\x0b \x0c \x1c-\x1e \x85 U+2028 U+2029`）——**人工轨：连接器令牌无 `workflow` 权限（直推 403），本轮未推送，待手动应用**。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 2 条（对话框清理范围、备用提示登记请求编号）。
+- **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,869,150 B / 30,394 LF / f5a01fa4ceafa20e38971229f488ba733f77ea5adec0e42f4a9c362965ad2f9f**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,042→20,098。
 - 本轮不改任何历史行。

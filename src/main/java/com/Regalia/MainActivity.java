@@ -1236,7 +1236,7 @@ public class MainActivity extends Activity {
                     // Page not ready: hand the PGN to the JS-side retry/discard
                     // dialog so it is owned by JS rather than a static field.
                     "if(typeof _showStatsPgnHandoffPrompt==='function'){" +
-                    "_showStatsPgnHandoffPrompt(" + org.json.JSONObject.quote(importedPGN) +
+                    "_showStatsPgnHandoffPrompt(" + org.json.JSONObject.quote(importedPGN) + "," + pendingStatsPgnReq +
                     ");return 'deferred';}" +
                     "return 'unavailable';}catch(e){return 'error';}})()",
                     new android.webkit.ValueCallback<String>() {
