@@ -623,6 +623,27 @@ async function exercise(name,body){
     `);
     check(run(s,'__after.imports===1'),'R134 cancelling the newest pick keeps the chain, so the earliest stashed read still delivers',run(s,'__after'));
   });
+  await exercise('R139d rollback stamps, drafts and no-op undo',async s=>{
+    run(s,`
+      window.__stampF=_IMPORT_ROLLBACK_FIELDS.find(function(f){return f[0]==='window._claimPromptOpenedAt';});
+      window.__pauseF=_IMPORT_ROLLBACK_FIELDS.find(function(f){return f[0]==='window._clockPauseStart';});
+      window._claimPromptOpenedAt=42;window.__stampV=__stampF?__stampF[2]():null;
+      if(__stampF)__stampF[3](0);
+      window.__stampCleared=window._claimPromptOpenedAt;
+      if(__stampF)__stampF[3](__stampV);
+      window._clockPauseStart=123;window.__pauseV=__pauseF?__pauseF[2]():null;
+      if(__pauseF)__pauseF[3](null);
+      window.__pauseCleared=window._clockPauseStart;
+      if(__pauseF)__pauseF[3](__pauseV);
+    `);
+    check(run(s,'!!__stampF&&__stampV===42&&__stampCleared===0&&window._claimPromptOpenedAt===42'),'R139d the claim-prompt open stamp round-trips through the rollback manifest');
+    check(run(s,'!!__pauseF&&__pauseV===123&&__pauseCleared===null&&window._clockPauseStart===123'),'R139d the clock pause marker round-trips through the rollback manifest');
+    const src=productionSource();
+    check(/_setupStartIncDraft!=null\)\?window\._setupStartIncDraft/.test(src)&&/_setupStartDelayDraft!=null\)\?window\._setupStartDelayDraft/.test(src),'R139d increment and delay keep their own edit drafts');
+    const guardAt=src.indexOf('_undoTail.recoveryBase===true'),invAt=src.indexOf("_invalidateAiRequest('undo')");
+    check(guardAt>0&&invAt>guardAt,'R139d a no-op undo leaves the in-flight hint alone');
+  });
+
   console.log('round114-game-runtime-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
   if(failed)process.exitCode=1;
 })().catch(e=>{console.error(e&&e.stack||e);process.exitCode=1;});
