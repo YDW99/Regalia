@@ -639,7 +639,12 @@ async function exercise(name,body){
     check(run(s,'!!__stampF&&__stampV===42&&__stampCleared===0&&window._claimPromptOpenedAt===42'),'R139d the claim-prompt open stamp round-trips through the rollback manifest');
     check(run(s,'!!__pauseF&&__pauseV===123&&__pauseCleared===null&&window._clockPauseStart===123'),'R139d the clock pause marker round-trips through the rollback manifest');
     const src=productionSource();
-    check(/_setupStartIncDraft!=null\)\?window\._setupStartIncDraft/.test(src)&&/_setupStartDelayDraft!=null\)\?window\._setupStartDelayDraft/.test(src),'R139d increment and delay keep their own edit drafts');
+    run(s,`
+      window._setupStartIncDraft='7';window.__incDraft=_setupStartDraft('_setupStartIncDraft',0);
+      window._setupStartDelayDraft=null;window.__delayDraft=_setupStartDraft('_setupStartDelayDraft',30);
+    `);
+    check(run(s,'__incDraft==="7"&&__delayDraft===30'),'R139e an unconfirmed increment/delay draft wins over the stored config, an unset draft falls back');
+    check(/_wireSetupStartDrafts\(box\)/.test(src),'R139e the field refresh wires the draft listeners');
     const guardAt=src.indexOf('_undoTail.recoveryBase===true'),invAt=src.indexOf("_invalidateAiRequest('undo')");
     check(guardAt>0&&invAt>guardAt,'R139d a no-op undo leaves the in-flight hint alone');
   });
