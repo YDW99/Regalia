@@ -645,6 +645,17 @@ async function exercise(name,body){
     `);
     check(run(s,'__incDraft==="7"&&__delayDraft===30'),'R139e an unconfirmed increment/delay draft wins over the stored config, an unset draft falls back');
     check(/_wireSetupStartDrafts\(box\)/.test(src),'R139e the field refresh wires the draft listeners');
+    run(s,`
+      window.__declF=_IMPORT_ROLLBACK_FIELDS.find(function(f){return f[0]==='_drawClaimDeclinedHash';});
+      if(__declF)__declF[3]('h1|claim_50move');
+      window.__declSnap=__declF?__declF[2]():null;
+      if(__declF)__declF[3]('');
+      window.__declCleared=_drawClaimDeclinedHash;
+      if(__declF)__declF[3](__declSnap);
+    `);
+    check(run(s,'!!__declF&&__declSnap==="h1|claim_50move"&&__declCleared===""&&_isDrawClaimDeclined("h1","claim_50move")'),'R139f the declined-claim records round-trip through the rollback manifest');
+    const redoGuardAt=src.indexOf('_redoStack.length===0'),redoInvAt=src.indexOf("_invalidateAiRequest('redo')");
+    check(redoGuardAt>0&&redoInvAt>redoGuardAt,'R139f a no-op redo leaves the in-flight hint alone');
     const guardAt=src.indexOf('_undoTail.recoveryBase===true'),invAt=src.indexOf("_invalidateAiRequest('undo')");
     check(guardAt>0&&invAt>guardAt,'R139d a no-op undo leaves the in-flight hint alone');
   });
