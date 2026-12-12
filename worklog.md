@@ -1835,3 +1835,10 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 修法：改用字面量 11 并注明来源与「op 编号只追加」的前提；其余 API（`MODE_ALLOWED`、`checkOpNoThrow(int,int,String)`、`Process.myUid()`、`APP_OPS_SERVICE`）均公开且在 minSdk 23 可用。
 - 本地 `javac`（android-all.jar）复核：只剩既有的 `BuildConfig`／`R` 报错，无新增。
 - bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变；`fact:java-lines` 20,177 → 20,180。
+
+## round-139l 撤回 API 23 通知检查（2026-12-13）：bundle-free
+
+- 起因：R139k 上传后解包提交 `04202f00` 上 Android CI 仍红；新错误为 `EngineService.java:701: incompatible types: int cannot be converted to String`——`checkOpNoThrow(int,int,String)` 同样不在公开 SDK stub 里（只有 API 28+ 的 String 重载公开）。
+- 决定：撤回 R139i／R139k 在 `EngineService.java` 的全部改动，回到 R139h 形式；该条目重新回到待办（反射方案无法在本地验证编译）。
+- 本地 `javac`（完整框架 jar）复核：只剩既有的 `BuildConfig`／`R` 报错。
+- bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变；`fact:java-lines` 20,180 → 20,159。

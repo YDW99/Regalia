@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-13）**：本树已实施 **round-139k**（R139i 编译修复，bundle-free）、**round-139i**（R138 续，bundle-free）、**round-139h**（b43 缺口 + Sonar 回归修复 + bundle 重建）、**round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-13）**：本树已实施 **round-139l**（撤回 API 23 通知检查，bundle-free）、**round-139k**（R139i 编译修复，bundle-free）、**round-139i**（R138 续，bundle-free）、**round-139h**（b43 缺口 + Sonar 回归修复 + bundle 重建）、**round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1619,4 +1619,13 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 起因：R139i 落库后解包提交 `2eb4082f` 上 Android CI 失败（Android Lint / Java 编译 / APK 三个 job），根因是 `EngineService.java:698` 的 `AppOpsManager.OP_POST_NOTIFICATION`——该常量在公开 SDK stub 里不存在（隐藏），只在完整框架里公开。
 - `EngineService.java`：改用字面量 `11`（框架 jar 的权威值 `OP_POST_NOTIFICATION = 11`，op 编号只追加不重排），并注明原因；`MODE_ALLOWED` 与 `checkOpNoThrow(int,int,String)` 都是公开 API，无需改动。
 - **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,177→20,180。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139l（2026-12-13）— 撤回 API 23 通知检查（bundle-free）
+
+- **勘误（append-only）**：round-139i 引入、round-139k 试图修复的 `EngineService.java` API 23 通知开关检查**作废并撤回**。
+- 撤回原因：CI 连续两次编译失败——`AppOpsManager.OP_POST_NOTIFICATION`（R139i）与 `checkOpNoThrow(int,int,String)`（R139k）在**公开 SDK stub 里都不存在**；API 23 上没有可用的公开 API 判定应用级通知开关（`checkOpNoThrow(String,…)` 是 API 28+）。反射可达，但本地没有公开 stub jar，无法在上传前验证编译，因此本轮直接撤回，优先恢复构建。
+- `EngineService.java` 回到 round-139h 的形式（仅 `SDK_INT >= N` 时查 `areNotificationsEnabled()`）。
+- 该条目（`EngineService.java:687`，第 8 次提出）**重新回到待办**：要么接受反射方案并承担无法本地验证的风险，要么并入后续轮次在有公开 stub 的环境里验证。
+- **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,180→20,159。
 - 本轮不改任何历史行。
