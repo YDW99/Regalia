@@ -330,6 +330,20 @@ function _askSetupGameStart(){
   window._setupStartOverlay=ov;
   _refreshSetupStartFields();
 }
+// v1.2.4 round-139e: the draft read and the listener wiring moved out of
+//   _refreshSetupStartFields — the round-139b/139d drafts pushed it past the cognitive
+//   complexity budget (Sonar S3776).
+function _setupStartDraft(key,fallback){
+  return (typeof window!=='undefined'&&window[key]!=null)?window[key]:fallback;
+}
+function _wireSetupStartDrafts(box){
+  for(const _d of [['#setupStartBase','_setupStartBaseDraft'],['#setupStartInc','_setupStartIncDraft'],['#setupStartDelay','_setupStartDelayDraft']]){
+    const _el=(box&&typeof box.querySelector==='function')?box.querySelector(_d[0]):null;
+    if(_el&&typeof _el.addEventListener==='function'){
+      _el.addEventListener('input',function(){if(typeof window!=='undefined')window[_d[1]]=this.value;});
+    }
+  }
+}
 function _refreshSetupStartFields(){
   const box=(typeof document!=='undefined')?document.getElementById('setupStartFields'):null;
   const cfg=window._setupStartCfg;if(!box||!cfg)return;
@@ -345,19 +359,11 @@ function _refreshSetupStartFields(){
   // v1.2.4 round-139b: rebuilding from the config alone would silently replace an UNCONFIRMED
   //   entry (empty / out-of-range) with the previous value when the time-control type changes.
   //   The raw text stays in its own draft and is re-displayed; confirm still validates the field.
-  const _baseDraft=(typeof window!=='undefined'&&window._setupStartBaseDraft!=null)?window._setupStartBaseDraft:null;
-  const _incDraft=(typeof window!=='undefined'&&window._setupStartIncDraft!=null)?window._setupStartIncDraft:null;
-  const _delayDraft=(typeof window!=='undefined'&&window._setupStartDelayDraft!=null)?window._setupStartDelayDraft:null;
-  let h=num('setupStartBase',T('time_control_base_min'),_baseDraft!=null?_baseDraft:Math.round(cfg.baseSec/60),1,600,'baseSec',60);
-  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),_incDraft!=null?_incDraft:cfg.incrementSec,0,60,'incrementSec',0);
-  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),_delayDraft!=null?_delayDraft:cfg.delaySec,0,60,'delaySec',0);
+  let h=num('setupStartBase',T('time_control_base_min'),_setupStartDraft('_setupStartBaseDraft',Math.round(cfg.baseSec/60)),1,600,'baseSec',60);
+  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),_setupStartDraft('_setupStartIncDraft',cfg.incrementSec),0,60,'incrementSec',0);
+  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),_setupStartDraft('_setupStartDelayDraft',cfg.delaySec),0,60,'delaySec',0);
   box.innerHTML=h;
-  for(const _d of [['#setupStartBase','_setupStartBaseDraft'],['#setupStartInc','_setupStartIncDraft'],['#setupStartDelay','_setupStartDelayDraft']]){
-    const _el=(box&&typeof box.querySelector==='function')?box.querySelector(_d[0]):null;
-    if(_el&&typeof _el.addEventListener==='function'){
-      _el.addEventListener('input',function(){if(typeof window!=='undefined')window[_d[1]]=this.value;});
-    }
-  }
+  _wireSetupStartDrafts(box);
 }
 function _confirmSetupGameStart(){
   const cfg=window._setupStartCfg;if(!cfg)return;

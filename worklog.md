@@ -1779,3 +1779,11 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 R139d 段（4 条断言）。
 - Bundle rebuilt deterministically: 1,867,751 B / 30,372 LF / c8abbf0e3c700ff9fedc59a88c96c3b3c42ae640b1479fc538d7cb5cea11de37；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,036 → 20,041。
 - 未做：b37／b38 其余条目按分配表 §16。
+
+## round-139e 复杂度回归修复（2026-12-13）：bundle 重建
+
+- 起因：R139d 落库后 Sonar 报 `javascript:S3776`（CRITICAL，`ui-interactions.js:333` 认知复杂度 23 > 15），creationDate 16:30:49 即 R139d 解包提交——是我 R139b/R139d 的草稿与监听循环把 `_refreshSetupStartFields` 推过了阈值；S8491／S1659 同时清零，总数因 `-1 MAJOR`／`+1 CRITICAL` 抵消而持平 233。本轮只修这一条。
+- `ui-interactions.js`：`_setupStartDraft(key,fallback)` 与 `_wireSetupStartDrafts(box)` 两个顶层小函数，`_refreshSetupStartFields` 只保留字段拼装与两次类型分支；行为不变。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 草稿断言改行为断言 + 新增接线结构断言。
+- Bundle rebuilt deterministically: 1,867,830 B / 30,378 LF / 818af24343193fed09fe7522bc27919eee7e9f0451b370618683b3ef78c0e832；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,041 不变。
+- 未做：b37／b38 其余条目按分配表 §16。

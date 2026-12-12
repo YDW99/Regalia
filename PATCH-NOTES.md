@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-12）**：本树已实施 **round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-13）**：本树已实施 **round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1557,4 +1557,12 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `EngineConfigHelper.java`：`Enable or disable auto-config…` 的 Javadoc 移回 `setAutoConfig` 之上（Sonar `S8491`）。
 - 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 新增 R139d 段——两个时间戳经回滚清单的读写往返、增量/延迟草稿、空撤销顺序。
 - **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,867,751 B / 30,372 LF / c8abbf0e3c700ff9fedc59a88c96c3b3c42ae640b1479fc538d7cb5cea11de37**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 20,036→20,041。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139e（2026-12-13）— 复杂度回归修复与 bundle 重建
+
+- 起因：R139d 落库后 Sonar 新增 1 条 `javascript:S3776`（CRITICAL）——`ui-interactions.js` 的 `_refreshSetupStartFields` 认知复杂度被 R139b/R139d 的三份草稿与监听循环推到 23（上限 15）。本轮只修这一条。
+- `ui-interactions.js`：草稿取值抽成 `_setupStartDraft(key,fallback)`，监听接线抽成 `_wireSetupStartDrafts(box)`；行为不变（未确认的增量/延迟输入在切换计时方式后仍原样回显，确认时照旧校验）。
+- 夹具（只改强，直推）：`round114-game-runtime-contract-test.js` 的草稿断言由源码正则改为**行为断言**（已设草稿优先、未设草稿回退），并新增「字段刷新会接线草稿监听」的结构断言。
+- **bundle**：由 `build-chess.py` 重建两次且逐字节一致，**1,867,830 B / 30,378 LF / 818af24343193fed09fe7522bc27919eee7e9f0451b370618683b3ef78c0e832**；v11/v13 pin、9 处 bundle 指针与 wiki 事实标记同批推进；`fact:java-lines` 不变（20,041）。
 - 本轮不改任何历史行。
