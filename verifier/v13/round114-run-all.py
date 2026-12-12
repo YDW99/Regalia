@@ -31,6 +31,7 @@ Browser evidence remains Chromium evidence, never Android WebView/device proof.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import subprocess
@@ -55,6 +56,31 @@ CHECKS = [
 CHROMIUM = ("Chromium Chess960 SP-ID input matrix", "round114-chromium-spid-test.py", "python")
 
 
+def _run_check(check, env):
+    """Run ONE contract script and return its raw outcome (no verdict logic here)."""
+    label, script, runtime = check
+    path = HERE / script
+    if not path.is_file():
+        return {"label": label, "script": script, "state": "missing",
+                "stdout": "", "stderr": "", "elapsed": 0.0, "rc": None}
+    command = ["node" if runtime == "node" else sys.executable, str(path)]
+    started = time.time()
+    try:
+        proc = subprocess.run(
+            command, cwd=HERE.parents[1], env=env, text=True,
+            # v1.2.4 round-139m: 300s (was 180s) — with the pool a legitimate slow script
+            #   must not be killed just because the runner is busier.
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300,
+        )
+    except subprocess.TimeoutExpired as exc:
+        return {"label": label, "script": script, "state": "timeout",
+                "stdout": str(exc.stdout or ""), "stderr": str(exc.stderr or ""),
+                "elapsed": time.time() - started, "rc": None}
+    return {"label": label, "script": script, "state": "done",
+            "stdout": proc.stdout, "stderr": proc.stderr,
+            "elapsed": time.time() - started, "rc": proc.returncode}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--include-chromium", action="store_true")
@@ -66,44 +92,46 @@ def main() -> int:
         env = os.environ.copy()
         env["PYTHONPYCACHEPREFIX"] = str(Path(temporary) / "pycache")
         env["PYTHONDONTWRITEBYTECODE"] = "1"
-        for label, script, runtime in checks:
-            path = HERE / script
-            if not path.is_file():
+        # v1.2.4 round-139m: run the independent contract scripts concurrently (bounded pool).
+        #   None of them writes a file or asserts on wall-clock time, so contention can only make
+        #   them slower, never change a verdict. Results are still reported in the ORIGINAL order
+        #   and every failure mode (missing / timeout / skipped / zero assertions / exit code) is
+        #   unchanged.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda c: _run_check(c, env), checks))
+        for result in results:
+            label, script = result["label"], result["script"]
+            if result["state"] == "missing":
                 print(f"FAIL {label} ({script} is missing)")
                 failed.append(label)
                 continue
-            command = [runtime == "node" and "node" or sys.executable, str(path)]
-            started = time.time()
-            try:
-                proc = subprocess.run(
-                    command, cwd=HERE.parents[1], env=env, text=True,
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180,
-                )
-            except subprocess.TimeoutExpired as exc:
-                print(f"FAIL {label} ({script}: timeout after 180s)")
-                if exc.stdout:
-                    sys.stdout.write(str(exc.stdout)[-3000:])
-                if exc.stderr:
-                    sys.stderr.write(str(exc.stderr)[-3000:])
+            if result["state"] == "timeout":
+                print(f"FAIL {label} ({script}: timeout after 300s)")
+                if result["stdout"]:
+                    sys.stdout.write(result["stdout"][-3000:])
+                if result["stderr"]:
+                    sys.stderr.write(result["stderr"][-3000:])
                 failed.append(label)
                 continue
-            elapsed = time.time() - started
+            proc_stdout, proc_stderr = result["stdout"], result["stderr"]
+            returncode = result["rc"]
+            elapsed = result["elapsed"]
             # v1.2.4 round-117 (R117-11): count RESULT lines only. The old
             #   substring count also matched "NOTE: no PASS assertions ran", so a
             #   script that ran zero assertions was recorded as one passing check.
-            passes = sum(1 for line in proc.stdout.splitlines()
+            passes = sum(1 for line in proc_stdout.splitlines()
                          if line.startswith("PASS "))
-            if proc.returncode == 0 and passes > 0:
+            if returncode == 0 and passes > 0:
                 total_assertions += passes
-                summary = next((line for line in reversed(proc.stdout.splitlines())
+                summary = next((line for line in reversed(proc_stdout.splitlines())
                                 if line.startswith("round114-") and ("passed=" in line or ": OK" in line)), "")
                 print(f"PASS {label:47s} ({passes:3d} checks, {elapsed:5.1f}s) {summary}")
             else:
-                reason = ("required check skipped" if proc.returncode == 78 else
-                          "zero assertions" if proc.returncode == 0 else f"exit code {proc.returncode}")
+                reason = ("required check skipped" if returncode == 78 else
+                          "zero assertions" if returncode == 0 else f"exit code {returncode}")
                 print(f"FAIL {label} ({script}: {reason}, {elapsed:.1f}s)")
-                sys.stdout.write(proc.stdout[-6000:])
-                sys.stderr.write(proc.stderr[-6000:])
+                sys.stdout.write(proc_stdout[-6000:])
+                sys.stderr.write(proc_stderr[-6000:])
                 failed.append(label)
     if failed:
         print("round114-run-all: FAILED -> " + ", ".join(failed))
