@@ -1866,3 +1866,13 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - javac（完整框架 jar）复核：只剩既有 `BuildConfig`/`R` 报错，改动区间零报错。
 - 本地 `round112-run-all`/`round115-run-all` 报 FAILED —— 已用 R139n 的 `StockfishNative.java` 对照，失败集合完全相同，属本地环境限制，非本轮引入。
 - bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变；`fact:java-lines` 20,160 → 20,171。
+
+## round-144 统计页 PGN 解析三处边界（2026-12-13）：bundle-free
+
+- 起因：CodeRabbit b43 #6/#7/#8。
+- `parsePGN` 注释边界改单次左到右扫描（`;` 到行尾、`{` 到配对 `}`；未闭合 `{` 仍截断，闭合花括号仍替换为空格）。
+- `executeMove` 易位分支在移动任何棋子前检查王起始格是否受攻击（走后校验抓不到原地易位：移动的车可能挡住将军线）。
+- `_stripHeaderTagsOnce` 在进入走法正文时停止扫描（原先会删掉正文 `;` 注释里的方括号及其后换行）。
+- 自证脚本对照远端旧版：改前 4 FAIL / 改后 6 PASS；`rav-flatten-diff` 13/13、`round113-eval-contract` 48/48、`round114-run-all` 477 断言全绿。
+- 主页面 `tablebase.js:793-794` 有同一条 #6 缺陷的另一份拷贝（`chess.src` → 需重建 bundle），留待下一轮与 R140/R142 同批处理。
+- bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变。

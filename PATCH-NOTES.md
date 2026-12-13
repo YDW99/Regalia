@@ -1655,3 +1655,13 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `beginGoStartAck` / `cancelGoStartAck` / `endGoStartAckAndDeliverEarly` 改为携带归属者 `enqSeq`（进程内单调唯一，`_cmdSeq` 从 0 起，`0L` 作「无归属」哨兵）：`cancel`/`end` 仅在归属匹配时生效，`begin` 在已有更新归属者时让位；8 个调用点同步。
 - **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,160→20,171。
 - 本轮不改任何历史行。
+
+## v1.2.4 round-144（2026-12-13）— 统计页 PGN 解析三处边界（bundle-free）
+
+- 起因：CodeRabbit b43 #6/#7/#8（`stats.html` 三条）。
+- `parsePGN`：注释边界改为**单次左到右扫描**，按遇到的首个分隔符决定 —— `;` 到行尾，`{` 到配对的 `}`；正文里未闭合的 `{` 仍截断（round-96 BUG-02），闭合花括号仍替换为空格（PHASE 52）。原实现先扫花括号，会把分号注释里的 `{` 与后一个分号注释里的 `}` 配成一对，连中间的棋步一起删掉（`1. e4 ; {` / `1... e5 ; }` 丢 e5，随后 Nf3 因行棋方错误被拒）。
+- `executeMove` 易位分支：移动任何棋子**之前**先检查王的起始格是否受攻击（FIDE 禁止被将军时易位）。走后校验抓不到原地易位 —— 移动的车可能正好挡住将军线，结果局面看起来合法（`r5KR w H` + `1. O-O` 会被接受）。没有 a1 黑车时同样的原地易位仍然成功。
+- `_stripHeaderTagsOnce`：标签扫描在进入走法正文时停止。原实现扫全文，会把正文 `;` 注释里的 `[note]` 连同其后的换行一起删掉，渲染器随后把下一着当成注释文本。
+- 自证（本地脚本，用夹具同款 vm 沙箱加载 `stats.html` 内联脚本）：对远端改前版本 4 项 FAIL、对本轮 6 项全 PASS；`rav-flatten-diff` 13/13、`round113-eval-contract` 48/48、`round114-run-all` 11 脚本 477 断言全绿。
+- **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 不变。
+- 本轮不改任何历史行。

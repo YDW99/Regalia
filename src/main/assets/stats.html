@@ -1018,25 +1018,32 @@ function parsePGN(pgnText){
   //   parsing and triggered the cascade-failure path. Replacing with a space
   //   preserves token boundaries; the whitespace normalization below collapses
   //   the resulting double spaces.
-  for(let _braceIter=0;_braceIter<10&&moveText.includes('{');_braceIter++){
-    moveText=moveText.replace(/\{[^{}]*\}/g,' ');
+  // v1.2.4 round-144: ONE left-to-right scan decides the boundary by the FIRST delimiter
+  //   met -- ';' runs to the end of the line, '{' runs to its matching '}'. The old
+  //   brace-first pass matched a '{' inside a ';' comment with a '}' inside a LATER ';'
+  //   comment and deleted the moves in between ("1. e4 ; {" / "1... e5 ; }" lost e5).
+  //   An unclosed '{' in the body still truncates the movetext (round-96 BUG-02), and a
+  //   closed brace comment still becomes a SPACE (PHASE 52) to keep token boundaries.
+  let _scan='';
+  for(let _i=0;_i<moveText.length;){
+    const _ch=moveText.charAt(_i);
+    if(_ch===';'){
+      const _nl=moveText.indexOf('\n',_i);
+      _i=_nl<0?moveText.length:_nl;
+    }else if(_ch==='{'){
+      const _close=moveText.indexOf('}',_i+1);
+      if(_close<0){
+        console.warn('parsePGN: unclosed brace comment detected — truncating movetext from first unclosed {');
+        break;
+      }
+      _scan+=' ';
+      _i=_close+1;
+    }else{
+      _scan+=_ch;
+      _i++;
+    }
   }
-  // v1.2.4 round-96 (BUG-02 / Kimi K3.1 Pro report): an UNCLOSED brace
-  //   comment consumes the rest of the movetext per PGN tolerant-parsing
-  //   rules. Without this, tokens inside the comment ("e5", "Nf3", ...) are
-  //   upgraded to real moves and pollute stats, caches and later exports.
-  //   The main-page twin does exactly the same at tablebase.js:632-636.
-  //   The 10-pass cap stays: closed comments (including adjacent ones) are
-  //   fully removed before this check, so this branch cannot fire for them.
-  // v1.2.4 round-125: strip `;` rest-of-line comments BEFORE the unclosed-brace test —
-  //   a `{` inside a semicolon comment is comment text and must not truncate the
-  //   movetext. Every closed brace comment is already gone at this point, so a `;`
-  //   that survived belongs to real movetext.
-  moveText=moveText.replace(/;[^\n]*/g,'');
-  if(moveText.includes('{')){
-    console.warn('parsePGN: unclosed brace comment detected — truncating movetext from first unclosed {');
-    moveText=moveText.substring(0,moveText.indexOf('{'));
-  }
+  moveText=_scan;
   // Remove NAGs
   moveText=moveText.replace(/\$\d+/g,'');
   // Remove results
@@ -1566,6 +1573,16 @@ function executeMove(state,move,notation){
       //   to "capture" its own rook and silently lose it from the board.
       //   Now we allow the destination to contain the participating rook.
       if(_explicitCastle!==false&&(_isZeroDistKingCastle||(_dist>=_minDist&&_cr[_rightKey]))){
+        // v1.2.4 round-144: FIDE forbids castling while the king is in check. The
+        //   post-move check cannot catch the in-place case -- the rook that moves can
+        //   block the checking line, so the RESULT looks legal (r5KR w H + 1. O-O was
+        //   accepted). Scan the king's start square on the PRE-move board, before any
+        //   piece is moved; without the a1 rook the same castle still succeeds.
+        const _atkColor=OPP_COLOR[piece.color];
+        for(let _ar=0;_ar<8;_ar++)for(let _ac=0;_ac<8;_ac++){
+          const _ap=state.board[_ar][_ac];
+          if(_ap&&_ap.color===_atkColor&&canMoveTo(state,_ar,_ac,move.from.row,move.from.col))return null;
+        }
         _kingside=move.to.col===6;
         _rookTo=_kingside?5:3;
         // Find the participating rook on the ORIGINAL board (state, not newState).
@@ -4693,17 +4710,23 @@ function renderPGNText(parsed,evalData,comments){
   // v1.2.4 round-139: ONE pass over the header tags — the regex rescanned the rest of the text
   //   from every unclosed '[' (super-linear on a large rawPGN).
   function _stripHeaderTagsOnce(s){
-    let _out='',_i=0;
+    // v1.2.4 round-144: stop at the movetext. The old whole-text scan deleted a '[...]'
+    //   that sat inside a ';' comment in the body TOGETHER with the newline after it, so
+    //   the renderer swallowed the next move as comment text ("1. e4 ; [note]" / "e5 *").
+    let _i=0;
     for(;;){
-      const _b=s.indexOf('[',_i);
-      if(_b<0){_out+=s.slice(_i);break;}
-      const _e=s.indexOf(']',_b+1);
-      if(_e<0){_out+=s.slice(_i);break;}
-      _out+=s.slice(_i,_b);
+      let _j=_i;
+      while(_j<s.length&&(s.charAt(_j)===' '||s.charAt(_j)==='\t'))_j++;
+      if(s.charAt(_j)!=='[')break;            // first non-tag line = movetext
+      const _e=s.indexOf(']',_j+1);
+      if(_e<0)break;                          // unclosed tag: leave the rest untouched
       _i=_e+1;
-      while(_i<s.length&&/\s/.test(s.charAt(_i)))_i++;
+      const _nl=s.indexOf('\n',_i);
+      const _rest=_nl<0?s.slice(_i):s.slice(_i,_nl);
+      if(_rest.trim()!=='')break;             // real movetext on the tag line: keep it
+      _i=_nl<0?s.length:_nl+1;
     }
-    return _out;
+    return s.slice(_i);
   }
   let movetext=_stripHeaderTagsOnce(rawPGN.replace(/\r\n?/g,'\n')).trim();
   // Piece symbol mapping: uppercase = White, lowercase = Black
