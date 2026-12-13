@@ -1056,14 +1056,29 @@ jobs:
               STAGE_MANIFEST=/tmp/stage-manifest/channel/add-pathspecs.txt
             fi
           fi
+          # v1.2.4 round-139p: these four direct invocations were the only untimed part of
+          #   the battery, so their cost could only be inferred by subtraction. They are timed
+          #   in place and reported at the END of the step -- the job-log API returns only the
+          #   last 500 lines, so a notice printed next to the call itself is truncated away.
+          #   The invocation lines stay byte-identical on purpose:
+          #   round113-workflow-contract-test.js asserts their exact shape (direct.size == 4)
+          #   and round116-verifier-manifest-test.py requires each one to be classified live.
+          direct_started=$SECONDS
           if [ -n "$STAGE_MANIFEST" ]; then
             REGALIA_STAGE_MANIFEST="$STAGE_MANIFEST" python3 verifier/v13/source-gate.py --base "$REGALIA_R77_BASE"
           else
             python3 verifier/v13/source-gate.py --base "$REGALIA_R77_BASE"
           fi
+          d_source_gate_v13=$((SECONDS - direct_started))
+          direct_started=$SECONDS
           python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe
+          d_source_gate_v11=$((SECONDS - direct_started))
+          direct_started=$SECONDS
           python3 verifier/v13/integration-tests.py
+          d_integration_v13=$((SECONDS - direct_started))
+          direct_started=$SECONDS
           python3 verifier/v11/integration-tests.py
+          d_integration_v11=$((SECONDS - direct_started))
 
           # FIX-2: round-87 guardrails are produced by T-01 / T-27 / T-37.
           #   Until each script lands, its segment is simply not active —
@@ -1273,6 +1288,8 @@ jobs:
           #   tree-writing guardrail has finished, so no reader can observe a half-written
           #   chess.html. A failure here fails the step exactly like a serial one.
           run_queued
+          # v1.2.4 round-139p: printed last so it survives the job-log tail truncation.
+          echo "::notice::direct took source-gate-v13=${d_source_gate_v13}s source-gate-v11=${d_source_gate_v11}s integration-v13=${d_integration_v13}s integration-v11=${d_integration_v11}s"
 
       - name: Upload the gated candidate tree
         if: github.event_name != 'pull_request' && steps.check_zip.outputs.exists == 'true'
