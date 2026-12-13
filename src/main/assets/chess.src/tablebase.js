@@ -789,22 +789,33 @@ function _parsePGNText(pgnText){
   //   entirely when there are no comments — most PGNs have no comments,
   //   and the previous code ran up to 10 regex passes (each O(n)) plus
   //   an `includes('{')` check per iteration even on comment-free input.
-  if(moveText.includes('{')){
-    let _braceIter=0;
-    while(moveText.includes('{')&&_braceIter++<10)moveText=moveText.replace(/\{[^{}]*\}/g,' ');
+  // v1.2.4 round-145: ONE left-to-right scan decides the boundary by the FIRST delimiter
+  //   met -- ';' runs to the end of the line, '{' runs to its matching '}'. The old
+  //   brace-first passes matched a '{' inside a ';' comment with a '}' inside a LATER ';'
+  //   comment and deleted the moves in between. An unclosed '{' in the body still
+  //   truncates from it (Rev29), and a closed brace comment still becomes a SPACE.
+  let _scan='';
+  for(let _i=0;_i<moveText.length;){
+    const _ch=moveText.charAt(_i);
+    if(_ch===';'){
+      const _nl=moveText.indexOf('\n',_i);
+      _i=_nl<0?moveText.length:_nl;
+    }else if(_ch==='{'){
+      const _close=moveText.indexOf('}',_i+1);
+      if(_close<0){
+        // v1.2.4 round-112 (O-04): collected, not printed — see _warnings above. The caller
+        //   replays it on the main thread, so the user-visible output is unchanged.
+        _warnings.push('_parsePGN: unclosed brace comment detected — truncating movetext from first unclosed {');
+        break;
+      }
+      _scan+=' ';
+      _i=_close+1;
+    }else{
+      _scan+=_ch;
+      _i++;
+    }
   }
-  // v1.0.4 Rev29: Remove unclosed brace + everything to end-of-string.
-  // This is the PGN spec's tolerant behavior: an unclosed comment consumes
-  // the rest of the movetext. We log a warning so the user knows.
-  if(moveText.includes('{')){
-    // v1.2.4 round-112 (O-04): collected, not printed — see _warnings above.
-    //   The caller replays it on the main thread (console.warn of the very
-    //   same message), so the user-visible output is unchanged.
-    _warnings.push('_parsePGN: unclosed brace comment detected — truncating movetext from first unclosed {');
-    const _idx=moveText.indexOf('{');
-    moveText=moveText.substring(0,_idx);
-  }
-  moveText=moveText.replace(/;[^\n]*/g,'');
+  moveText=_scan;
 
   // Strip NAGs ($1, $2, etc.)
   let text=moveText.replace(/\$\d+/g,'');
@@ -3022,17 +3033,29 @@ function _pgnLooksParseable(text){
   //   text from every unclosed '{' (O(n^2) on the main thread, before the Worker starts).
   // v1.2.4 round-137c: an unclosed '{' truncates FROM it, exactly like the real parser
   //   (tablebase.js:788-795 keeps the movetext before the brace) — the prefix must be kept here too.
+  // v1.2.4 round-145: scan in CHARACTER order for both comment kinds -- a '{' inside a ';'
+  //   comment is comment text (PGN spec section 5), so the old brace-first scan truncated a
+  //   valid game ("; note {" / "1. e4 *") at the '{' and the file entry rejected it. A
+  //   genuinely unclosed '{' outside a comment still truncates from the brace (round-137c).
   let body='',_i=0;
   for(;;){
-    const _b=_pre.indexOf('{',_i);
-    if(_b<0){body+=_pre.slice(_i);break;}
-    const _e=_pre.indexOf('}',_b+1);
-    if(_e<0){body+=_pre.slice(_i,_b);break;}
-    body+=_pre.slice(_i,_b)+' ';
-    _i=_e+1;
+    const _c=_pre.charAt(_i);
+    if(_c===''){body+=_pre.slice(_i);break;}
+    if(_c===';'){
+      const _nl=_pre.indexOf('\n',_i);
+      if(_nl<0)break;
+      body+=' ';
+      _i=_nl+1;
+    }else if(_c==='{'){
+      const _e=_pre.indexOf('}',_i+1);
+      if(_e<0)break;
+      body+=' ';
+      _i=_e+1;
+    }else{
+      body+=_c;
+      _i++;
+    }
   }
-  // v1.2.4 round-136: a ';' rest-of-line comment is a comment to the parser too.
-  body=body.replace(/;[^\n]*/g,' ');
   // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
   //   must not reject a file whose only move is written in lower case.
   // v1.2.4 round-136: ... nor one written in mixed case (O-o), which upper-cases to O-O.

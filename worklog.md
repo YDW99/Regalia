@@ -1876,3 +1876,13 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 自证脚本对照远端旧版：改前 4 FAIL / 改后 6 PASS；`rav-flatten-diff` 13/13、`round113-eval-contract` 48/48、`round114-run-all` 477 断言全绿。
 - 主页面 `tablebase.js:793-794` 有同一条 #6 缺陷的另一份拷贝（`chess.src` → 需重建 bundle），留待下一轮与 R140/R142 同批处理。
 - bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变。
+
+## round-145 终局和棋 NAG 与主页面注释边界（2026-12-13）：bundle 重建
+
+- 起因：CodeRabbit b43 #1/#3 + R144 发现的 `tablebase.js` 孪生。
+- `ai-bridge.js`：NAG 生成处拦住终局和棋占位条目（`cur.result==='1/2-1/2'`），将杀的 ±99999 与其 NAG 不变。
+- `tablebase.js` 解析层与 `_pgnLooksParseable` 预检：都改为按字符顺序识别 `;`（到行尾）与 `{`（到配对 `}`），未闭合 `{` 仍截断。
+- 自证 8 项全 PASS；去掉 NAG 守卫的对照值为 4（$4 败着）。
+- bundle 重建两次 `cmp` 一致：1,872,720 B / 30,451 LF / `01a7cd20…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
+- 人工轨：`.github/README.md` 四个在役断言数按 CI 实测更新；工作流 `github.ref_name` 改走 `env: BRANCH` + `"$BRANCH"`，消除分支名注入。
+- 未实施：`EngineService.java:687`（第 8 次，公开 SDK stub 缺 `OP_POST_NOTIFICATION`/`checkOpNoThrow(int,int,String)`，已两次 CI 编译失败）；`EngineSettingsHelper.java` 导入回执签名改造（第 3 次出现，纯重构、无行为收益）。

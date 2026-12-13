@@ -2071,6 +2071,11 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
         const cur=_reviewEvalCache.peek(i+1);
         const prev=_reviewEvalCache.peek(i);
         if(!cur||!prev)return undefined;
+        // v1.2.4 round-145: a terminal DRAW carries the placeholder eval 0, not a score.
+        //   A pre-move draw claim moves no piece but still writes that terminal entry, so
+        //   classifying 0 against the previous eval stamped a bogus $4 (blunder) on the last
+        //   move. '1-0'/'0-1' keep their +-99999 "mate delivered" value and their NAG.
+        if(cur.result==='1/2-1/2')return undefined;
         // v1.2.3 round-25 (S3358): nested ternary flattened to helper.
         //   cur.mate>0 → +90000 (White mates), cur.mate<0 → -90000 (Black mates),
         //   no mate → use cur.eval directly.

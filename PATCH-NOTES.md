@@ -1665,3 +1665,14 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 自证（本地脚本，用夹具同款 vm 沙箱加载 `stats.html` 内联脚本）：对远端改前版本 4 项 FAIL、对本轮 6 项全 PASS；`rav-flatten-diff` 13/13、`round113-eval-contract` 48/48、`round114-run-all` 11 脚本 477 断言全绿。
 - **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 不变。
 - 本轮不改任何历史行。
+
+## v1.2.4 round-145（2026-12-13）— 终局和棋 NAG 与主页面注释边界（bundle 重建）
+
+- 起因：CodeRabbit b43 #1（R140）、#3（R142），以及 R144 发现的 `tablebase.js` 孪生缺陷。
+- `ai-bridge.js`：NAG 生成处拦住**终局和棋**的占位条目（`cur.result==='1/2-1/2'`，其 `eval` 是占位 0 而非评分）。走前申领和棋不落子却会写入该终局条目，原先按 `0 − 上一手分值` 分类，会给上一手盖上 `$4`（败着）。`1-0`/`0-1` 的 ±99999「将杀」值与其 NAG 保持不变。
+- `tablebase.js` 解析层（#6 孪生）：注释边界改为单次左到右扫描，按首个分隔符决定 —— `;` 到行尾、`{` 到配对 `}`；未闭合 `{` 仍从开括号截断，闭合花括号仍替换为空格。
+- `tablebase.js` 预检 `_pgnLooksParseable`（R142）：同样改为按字符顺序识别两种注释。原实现先扫 `{`，分号注释里的 `{` 会让它在找不到 `}` 时截断，`; note {` / `1. e4 *` 这种有效棋谱会被文件选择入口拒绝。
+- 自证（本地脚本，加载生产 bundle）：8 项全 PASS；去掉 NAG 守卫后对照值为 4（$4 败着），确认断言能抓到旧行为。
+- **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,872,720 B / 30,451 LF / 01a7cd208d1c980794a5158e3bc8cff4ee9f1e6852fcb8a41e33c370867b9780**（上一轮 1,871,636 B / 30,423 LF / `0b4f4895…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
+- 人工轨同批：`.github/README.md` 四个在役脚本的断言总数按 CI 实测更新（round113 45→48、round114 350→477、round115 103→107、round116 28→30）；`unzip-folder-optimized.yml` 的 `github.ref_name` 不再由模板引擎展开进 shell（改为 `env: BRANCH` + `"$BRANCH"`），消除分支名注入。
+- 本轮不改任何历史行。
