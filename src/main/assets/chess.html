@@ -1365,8 +1365,12 @@ let _drawClaimDeclinedHash='';
 let _acceptedDrawClaim=null;
 // v1.2.4 round-137b: `count` is the repetition count of that position when the claim was accepted —
 //   the claim belongs to the occurrence that ENDED the game, not to every occurrence of it.
-function _setAcceptedDrawClaim(key,status,count){
-  _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status),count:(Number.isInteger(count)?count:null)};
+// v1.2.4 round-149: `step` is the moveRecords length when the claim was accepted. Key+count
+//   alone cannot tell the occurrence that ended the game from an earlier one (a 50-move claim
+//   whose final position occurred before has the SAME key and the SAME count 1, and an unknown
+//   count falls back to the key alone), so the review must also match the step.
+function _setAcceptedDrawClaim(key,status,count,step){
+  _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status),count:(Number.isInteger(count)?count:null),step:(Number.isInteger(step)?step:null)};
 }
 function _getAcceptedDrawClaim(){return _acceptedDrawClaim;}
 function _isDrawClaimDeclined(hash,reason){
@@ -3413,7 +3417,11 @@ moveHistory:s.moveHistory?s.moveHistory.slice():[],posCount:new Map(s.posCount),
 // v1.2.4 round-124 (B5-09): an unreplayable restored history must STAY
 //   unreplayable — dropping the flag on the first clone re-enabled exactly the
 //   repetition claims the recovery prompt had just disabled.
-...(s.repetitionUnknown?{repetitionUnknown:true}:{})}}
+...(s.repetitionUnknown?{repetitionUnknown:true}:{}),
+// v1.2.4 round-149: the review rebuild tags each state with the step it stands for, so an
+//   accepted draw claim can be confined to the occurrence that ended the game. Only review
+//   states carry it; a live state never does.
+...(s.reviewStep!=null?{reviewStep:s.reviewStep}:{})}}
 
 function sqAttackedFast(b,pos,byCo){if(!b||!pos||!inB(pos.row,pos.col)){return false;}const r=pos.row,c=pos.col;const pd=byCo==='white'?1:-1;if(inB(r+pd,c-1)&&b[r+pd][c-1]&&b[r+pd][c-1].color===byCo&&b[r+pd][c-1].type==='pawn'){return true;}if(inB(r+pd,c+1)&&b[r+pd][c+1]&&b[r+pd][c+1].color===byCo&&b[r+pd][c+1].type==='pawn'){return true;}for(const[dr,dc]of KNIGHT_OFFSETS){if(inB(r+dr,c+dc)&&b[r+dr][c+dc]&&b[r+dr][c+dc].color===byCo&&b[r+dr][c+dc].type==='knight')return true}for(let dr=-1;dr<=1;dr++){for(let dc=-1;dc<=1;dc++){if(!dr&&!dc){continue;}if(inB(r+dr,c+dc)&&b[r+dr][c+dc]&&b[r+dr][c+dc].color===byCo&&b[r+dr][c+dc].type==='king')return true}}for(const[dr,dc]of DIR_ROOK){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){const p=b[nr][nc];if(p){if(p.color===byCo&&(p.type==='rook'||p.type==='queen')){return true;}break}nr+=dr;nc+=dc}}for(const[dr,dc]of DIR_BISHOP){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){const p=b[nr][nc];if(p){if(p.color===byCo&&(p.type==='bishop'||p.type==='queen')){return true;}break}nr+=dr;nc+=dc}}return false}
 /**
@@ -4427,7 +4435,12 @@ if(_acceptedDrawClaim&&_acceptedDrawClaim.key===String(_pk)){
   //   unknown count on either side falls back to the position key alone.
   const _acCount=_acceptedDrawClaim.count;
   const _sCount=(s.posCount&&typeof s.posCount.get==='function')?(s.posCount.get(_pk)||0):null;
-  if(_acCount===null||_sCount===null||_acCount===_sCount)return _acceptedDrawClaim.status;
+  // v1.2.4 round-149: an earlier step with the same key+count must stay analysable. A
+  //   state without reviewStep (live play) or a claim without a recorded step (a legacy
+  //   snapshot) keeps the previous key+count behaviour.
+  const _acStep=_acceptedDrawClaim.step;
+  const _stepOk=(_acStep==null||s.reviewStep==null||s.reviewStep===_acStep);
+  if((_acCount===null||_sCount===null||_acCount===_sCount)&&_stepOk)return _acceptedDrawClaim.status;
 }
 if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(_pk,'claim_50move'))return'claim_50move';
 if(repCount>=3&&!_isDrawClaimDeclined(_pk,'claim_repetition'))return'claim_repetition';
@@ -15899,7 +15912,7 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['_gameOverStatusKey',null,function(){return _gameOverStatusKey;},function(v){if(typeof setGameOverStatusKey==='function')setGameOverStatusKey(v);}],
 // v1.2.4 round-138b: the import's own reset clears the accepted draw claim; a rollback must put
 //   the pre-import claim back, or the restored game re-offers a claim the player already accepted.
-['acceptedDrawClaim',null,function(){return (typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;},function(v){if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(v?v.key:null,v?v.status:null,(v&&v.count!=null)?v.count:null);}],
+['acceptedDrawClaim',null,function(){return (typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;},function(v){if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(v?v.key:null,v?v.status:null,(v&&v.count!=null)?v.count:null,(v&&v.step!=null)?v.step:null);}],
 ['gameOverSoundPlayed',false,function(){return gameOverSoundPlayed;},function(v){if(typeof setGameOverSoundPlayed==='function')setGameOverSoundPlayed(v);}],
 ['gameClocks',null,function(){return gameClocks;},function(v){if(typeof setGameClocks==='function')setGameClocks(v);}],
 ['gameClockExpired',null,function(){return gameClockExpired;},function(v){if(typeof setGameClockExpired==='function')setGameClockExpired(v);}],
@@ -22008,7 +22021,7 @@ function _recoveryBuildSnapshot(src){
   // v1.2.4 round-137c: an accepted draw claim belongs to the game it ended — it must survive a
   //   snapshot restore, or the review re-derives an ordinary status for the terminal step.
   const _ac=(typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;
-  const _accClaim=_ac?{key:_ac.key,status:_ac.status,count:_ac.count}:null;
+  const _accClaim=_ac?{key:_ac.key,status:_ac.status,count:_ac.count,step:_ac.step}:null;
   return {
     schemaVersion:2,
     gameState:_recoveryEncodeState(_gs),
@@ -22387,7 +22400,7 @@ function _recoveryApplySnapshot(snap){
         //   never match — fall back to the position key alone, like gameStatus() does for an
         //   unknown count.
         const _acCount=gameState.repetitionUnknown?null:snap.acceptedDrawClaim.count;
-        _setAcceptedDrawClaim(snap.acceptedDrawClaim.key,snap.acceptedDrawClaim.status,_acCount);
+        _setAcceptedDrawClaim(snap.acceptedDrawClaim.key,snap.acceptedDrawClaim.status,_acCount,(snap.acceptedDrawClaim.step!=null)?snap.acceptedDrawClaim.step:null);
       }
       if(gameState.repetitionUnknown&&typeof showToast==='function'){
         try{showToast(T('recovery_repetition_unknown'));}catch(e){console.warn('[Recovery]',e&&e.message?e.message:e);}
@@ -25131,7 +25144,7 @@ function _acceptDrawClaim(){
     try{_reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }
   const _accPk=gameState.posKey||_positionKey(gameState);
-  if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(_accPk,_acceptStatus,(gameState.posCount&&typeof gameState.posCount.get==='function')?(gameState.posCount.get(_accPk)||0):null);
+  if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(_accPk,_acceptStatus,(gameState.posCount&&typeof gameState.posCount.get==='function')?(gameState.posCount.get(_accPk)||0):null,moveRecords.length);
   _applyGameOver(_acceptStatus);
   render();
 }
@@ -27548,9 +27561,12 @@ if(typeof _reviewEvalCacheBindGame==='function')_reviewEvalCacheBindGame();
 if(typeof _pauseGameClock==='function')_pauseGameClock();
 _reviewEvalRequestedStep=-1; // Preserve _reviewEvalCache across review sessions
 let s=cloneS(reviewBaseState);
+// v1.2.4 round-149: tag every rebuilt state with the step it stands for (see cloneS).
+s.reviewStep=0;
 reviewStates.push({state:cloneS(s),lastMove:null});
 for(let i=0;i<moveRecords.length;i++){
 const mr=moveRecords[i];
+s.reviewStep=i+1;
 // v1.0.2 FIX: null placeholder (black-to-move opening) — push current state unchanged
 // so reviewStates indices stay aligned with moveRecords. No move is applied.
 // cloneS is required here because `s` is not reassigned in this branch —

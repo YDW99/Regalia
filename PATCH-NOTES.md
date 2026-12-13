@@ -1708,3 +1708,13 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,875,571 B / 30,490 LF / 0ee6c43940cceb24dccfba6a6333ca9bfb91a71968fa20979267245036784f1f**（上一轮 1,873,272 B / 30,456 LF / `5a8f5acc…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
 - 未实施：b42 #3 `game-logic.js:3119`（已接受申领按复盘步骤匹配）—— 需要把「当前复盘步骤」穿透进 `gameStatus()`，而 `cloneS` 不保留自定义标记，状态里带不住步骤，属结构性改动。
 - 本轮不改任何历史行。
+
+## v1.2.4 round-149（2026-12-13）— 已接受申领按复盘步骤匹配（bundle 重建）
+
+- 起因：CodeRabbit b42 #3 `game-logic.js:3119`。
+- 症状：接受和棋申领后，复盘里**更早的步骤**也会被写成终局和棋评估、不再请求引擎评估。原先只按「局面键 + 出现次数」匹配，而这三类情况键与次数都会相同：50 回合申领且终局局面早先出现过（同为计数 1）；记录计数为 null／未知时退化为只按键匹配；无效 token 不推进局面（评审给的例子）。
+- 修法：接受申领时记录 `moveRecords.length` 作为 `step`；`cloneS` 条件透传 `reviewStep`（与 `repetitionUnknown` 同款）；`enterReview()` 给每个重建状态打上 `reviewStep = i+1`；`gameStatus()` 的已接受申领分支额外要求步骤匹配。
+- **实战路径完全不变**：只有复盘重建的状态带 `reviewStep`，无该字段时走原有键+次数规则；旧快照没有 `step` 时同样回退。
+- 自证（本地脚本，加载生产 bundle）：5 项全 PASS；R148 自证 7 项回归全 PASS。`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 11 脚本 477 断言。
+- **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,876,880 B / 30,506 LF / abb576eaa55e20905df7f0e0d9a9c0af1b4b826c9db386acc8a30b88b1378d2f**（上一轮 1,875,571 B / 30,490 LF / `0ee6c439…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
+- 本轮不改任何历史行。

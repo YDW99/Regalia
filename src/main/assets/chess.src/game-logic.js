@@ -58,8 +58,12 @@ let _drawClaimDeclinedHash='';
 let _acceptedDrawClaim=null;
 // v1.2.4 round-137b: `count` is the repetition count of that position when the claim was accepted —
 //   the claim belongs to the occurrence that ENDED the game, not to every occurrence of it.
-function _setAcceptedDrawClaim(key,status,count){
-  _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status),count:(Number.isInteger(count)?count:null)};
+// v1.2.4 round-149: `step` is the moveRecords length when the claim was accepted. Key+count
+//   alone cannot tell the occurrence that ended the game from an earlier one (a 50-move claim
+//   whose final position occurred before has the SAME key and the SAME count 1, and an unknown
+//   count falls back to the key alone), so the review must also match the step.
+function _setAcceptedDrawClaim(key,status,count,step){
+  _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status),count:(Number.isInteger(count)?count:null),step:(Number.isInteger(step)?step:null)};
 }
 function _getAcceptedDrawClaim(){return _acceptedDrawClaim;}
 function _isDrawClaimDeclined(hash,reason){
@@ -2106,7 +2110,11 @@ moveHistory:s.moveHistory?s.moveHistory.slice():[],posCount:new Map(s.posCount),
 // v1.2.4 round-124 (B5-09): an unreplayable restored history must STAY
 //   unreplayable — dropping the flag on the first clone re-enabled exactly the
 //   repetition claims the recovery prompt had just disabled.
-...(s.repetitionUnknown?{repetitionUnknown:true}:{})}}
+...(s.repetitionUnknown?{repetitionUnknown:true}:{}),
+// v1.2.4 round-149: the review rebuild tags each state with the step it stands for, so an
+//   accepted draw claim can be confined to the occurrence that ended the game. Only review
+//   states carry it; a live state never does.
+...(s.reviewStep!=null?{reviewStep:s.reviewStep}:{})}}
 
 function sqAttackedFast(b,pos,byCo){if(!b||!pos||!inB(pos.row,pos.col)){return false;}const r=pos.row,c=pos.col;const pd=byCo==='white'?1:-1;if(inB(r+pd,c-1)&&b[r+pd][c-1]&&b[r+pd][c-1].color===byCo&&b[r+pd][c-1].type==='pawn'){return true;}if(inB(r+pd,c+1)&&b[r+pd][c+1]&&b[r+pd][c+1].color===byCo&&b[r+pd][c+1].type==='pawn'){return true;}for(const[dr,dc]of KNIGHT_OFFSETS){if(inB(r+dr,c+dc)&&b[r+dr][c+dc]&&b[r+dr][c+dc].color===byCo&&b[r+dr][c+dc].type==='knight')return true}for(let dr=-1;dr<=1;dr++){for(let dc=-1;dc<=1;dc++){if(!dr&&!dc){continue;}if(inB(r+dr,c+dc)&&b[r+dr][c+dc]&&b[r+dr][c+dc].color===byCo&&b[r+dr][c+dc].type==='king')return true}}for(const[dr,dc]of DIR_ROOK){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){const p=b[nr][nc];if(p){if(p.color===byCo&&(p.type==='rook'||p.type==='queen')){return true;}break}nr+=dr;nc+=dc}}for(const[dr,dc]of DIR_BISHOP){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){const p=b[nr][nc];if(p){if(p.color===byCo&&(p.type==='bishop'||p.type==='queen')){return true;}break}nr+=dr;nc+=dc}}return false}
 /**
@@ -3120,7 +3128,12 @@ if(_acceptedDrawClaim&&_acceptedDrawClaim.key===String(_pk)){
   //   unknown count on either side falls back to the position key alone.
   const _acCount=_acceptedDrawClaim.count;
   const _sCount=(s.posCount&&typeof s.posCount.get==='function')?(s.posCount.get(_pk)||0):null;
-  if(_acCount===null||_sCount===null||_acCount===_sCount)return _acceptedDrawClaim.status;
+  // v1.2.4 round-149: an earlier step with the same key+count must stay analysable. A
+  //   state without reviewStep (live play) or a claim without a recorded step (a legacy
+  //   snapshot) keeps the previous key+count behaviour.
+  const _acStep=_acceptedDrawClaim.step;
+  const _stepOk=(_acStep==null||s.reviewStep==null||s.reviewStep===_acStep);
+  if((_acCount===null||_sCount===null||_acCount===_sCount)&&_stepOk)return _acceptedDrawClaim.status;
 }
 if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(_pk,'claim_50move'))return'claim_50move';
 if(repCount>=3&&!_isDrawClaimDeclined(_pk,'claim_repetition'))return'claim_repetition';

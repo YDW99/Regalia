@@ -373,7 +373,7 @@ function _recoveryBuildSnapshot(src){
   // v1.2.4 round-137c: an accepted draw claim belongs to the game it ended — it must survive a
   //   snapshot restore, or the review re-derives an ordinary status for the terminal step.
   const _ac=(typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;
-  const _accClaim=_ac?{key:_ac.key,status:_ac.status,count:_ac.count}:null;
+  const _accClaim=_ac?{key:_ac.key,status:_ac.status,count:_ac.count,step:_ac.step}:null;
   return {
     schemaVersion:2,
     gameState:_recoveryEncodeState(_gs),
@@ -752,7 +752,7 @@ function _recoveryApplySnapshot(snap){
         //   never match — fall back to the position key alone, like gameStatus() does for an
         //   unknown count.
         const _acCount=gameState.repetitionUnknown?null:snap.acceptedDrawClaim.count;
-        _setAcceptedDrawClaim(snap.acceptedDrawClaim.key,snap.acceptedDrawClaim.status,_acCount);
+        _setAcceptedDrawClaim(snap.acceptedDrawClaim.key,snap.acceptedDrawClaim.status,_acCount,(snap.acceptedDrawClaim.step!=null)?snap.acceptedDrawClaim.step:null);
       }
       if(gameState.repetitionUnknown&&typeof showToast==='function'){
         try{showToast(T('recovery_repetition_unknown'));}catch(e){console.warn('[Recovery]',e&&e.message?e.message:e);}
@@ -3496,7 +3496,7 @@ function _acceptDrawClaim(){
     try{_reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }
   const _accPk=gameState.posKey||_positionKey(gameState);
-  if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(_accPk,_acceptStatus,(gameState.posCount&&typeof gameState.posCount.get==='function')?(gameState.posCount.get(_accPk)||0):null);
+  if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(_accPk,_acceptStatus,(gameState.posCount&&typeof gameState.posCount.get==='function')?(gameState.posCount.get(_accPk)||0):null,moveRecords.length);
   _applyGameOver(_acceptStatus);
   render();
 }
@@ -5913,9 +5913,12 @@ if(typeof _reviewEvalCacheBindGame==='function')_reviewEvalCacheBindGame();
 if(typeof _pauseGameClock==='function')_pauseGameClock();
 _reviewEvalRequestedStep=-1; // Preserve _reviewEvalCache across review sessions
 let s=cloneS(reviewBaseState);
+// v1.2.4 round-149: tag every rebuilt state with the step it stands for (see cloneS).
+s.reviewStep=0;
 reviewStates.push({state:cloneS(s),lastMove:null});
 for(let i=0;i<moveRecords.length;i++){
 const mr=moveRecords[i];
+s.reviewStep=i+1;
 // v1.0.2 FIX: null placeholder (black-to-move opening) — push current state unchanged
 // so reviewStates indices stay aligned with moveRecords. No move is applied.
 // cloneS is required here because `s` is not reassigned in this branch —

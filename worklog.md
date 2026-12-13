@@ -1914,3 +1914,10 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 自证 7 项全 PASS；`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 477 断言。
 - bundle 重建两次 `cmp` 一致：1,875,571 B / 30,490 LF / `0ee6c439…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
 - 未实施：b42 #3（需把复盘步骤穿透进 `gameStatus()`，`cloneS` 不保留自定义标记）。
+
+## round-149 已接受申领按复盘步骤匹配（2026-12-13）：bundle 重建
+
+- 起因：CodeRabbit b42 #3。键+次数在三类情况下无法区分「结束对局的那次出现」与更早的同键出现（50 回合申领且终局局面早先出现过、计数为 null／未知、无效 token 不推进局面）。
+- 修法：记录 `step` + `cloneS` 透传 `reviewStep` + `enterReview()` 打步骤 + `gameStatus()` 额外要求步骤匹配；无 `reviewStep`／无 `step` 时回退原规则，实战不变。
+- 自证 5 项全 PASS，R148 自证 7 项回归全 PASS；`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 477 断言。
+- bundle 重建两次 `cmp` 一致：1,876,880 B / 30,506 LF / `abb576ea…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
