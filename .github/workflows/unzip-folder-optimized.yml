@@ -1392,6 +1392,11 @@ jobs:
         id: commit
         # FIX-1: `steps.*` is job-scoped; use needs.*.outputs instead.
         if: ${{ needs.verifier_gate.outputs.zip_exists == 'true' && needs.verifier_gate.outputs.valid == 'true' }}
+        env:
+          # v1.2.4 round-145: a git branch name may contain ; $ ( ) ` and quotes, so it
+          #   must never be expanded into the shell by the template engine -- pass it as
+          #   an environment variable and let bash quote it.
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           git config --global user.name "github-actions[bot]"
@@ -1401,7 +1406,7 @@ jobs:
           #   runner (clean tree → no stash → `pop --index` exits 1). Actions
           #   runners are ephemeral, so it was removed outright. Remote-side
           #   concurrency is absorbed by a fail-closed --ff-only pull.
-          if ! git pull origin ${{ github.ref_name }} --ff-only; then
+          if ! git pull origin "$BRANCH" --ff-only; then
             echo "::error::git pull --ff-only failed — the remote branch diverged from this checkout; resolve manually, then re-upload upload.zip to re-run"
             exit 1
           fi
@@ -1480,7 +1485,7 @@ jobs:
             #   and this commit step is skipped by the
             #   `zip_exists == 'true'` guard (no second commit, no loop).
             git commit -m "chore: auto unzip files to root"
-            if ! git push origin ${{ github.ref_name }}; then
+            if ! git push origin "$BRANCH"; then
               echo "::error::git push rejected (remote moved after the pull) — re-upload upload.zip to re-run this workflow"
               exit 1
             fi
