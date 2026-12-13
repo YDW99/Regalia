@@ -1092,7 +1092,7 @@ jobs:
           #   they read the tree, write at most their own mkdtemp (bundle-harness.js) and
           #   assert no wall clock, so they cannot interfere with each other. Setting
           #   defer_guardrails=1 queues them instead of running them; run_queued() then
-          #   runs the whole queue through a 4-slot sliding window and prints every
+          #   runs the whole queue through a bounded sliding window and prints every
           #   ::group:: in the ORIGINAL queue order, so the log still reads like a serial
           #   battery. Fail-closed is unchanged: a queued guardrail that fails still reds
           #   the step through the same ERR trap, with the same named annotation and tail.
@@ -1142,7 +1142,10 @@ jobs:
             for (( i = 0; i < count; i++ )); do
               f="${queue[$((i * 2))]}"; ip="${queue[$((i * 2 + 1))]}"
               log="/tmp/guardrail-queued-$i.log"
-              while [ "$running" -ge 4 ]; do wait -n || true; running=$((running - 1)); done
+              # v1.2.4 round-139q: 8 slots (was 4). The ~35s guardrails spend ~0.1s of
+              #   CPU each -- they wait on virtual clocks, they do not compute -- so the
+              #   4-vCPU runner is not the limit; the cap only bounds memory.
+              while [ "$running" -ge 8 ]; do wait -n || true; running=$((running - 1)); done
               ( trap - ERR; set +e; s=$SECONDS; timeout -k 10 600 "$ip" "$f" > "$log" 2>&1; printf '%s %s\n' "$?" "$((SECONDS - s))" > "$log.meta" ) &
               running=$((running + 1))
             done
@@ -1259,7 +1262,14 @@ jobs:
           # The aggregator requires every script to exist, exit zero and emit a
           # real PASS assertion. Chromium remains opt-in locally because this CI
           # job does not provision Playwright or a browser; host Java uses JDK 17.
+          # v1.2.4 round-139q: queued -- its 11 members write only their own temp trees
+          #   (the runner redirects PYTHONPYCACHEPREFIX) and assert no wall clock, so its
+          #   44s can overlap the read-only group. round112-run-all.py stays serial on
+          #   purpose: round112-progress-benchmark.py asserts a time limit against a
+          #   baseline, and contention would make that verdict flaky.
+          defer_guardrails=1
           run_guard verifier/v13/round114-run-all.py python3
+          defer_guardrails=0
 
           # v1.2.4 round-115: the Java conditional-risk battery. V-06's bilingual
           # negative fixtures live in round112-engine-error-test.py, which
