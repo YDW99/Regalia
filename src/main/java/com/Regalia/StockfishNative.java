@@ -590,6 +590,15 @@ public class StockfishNative {
         return sendUciCommand("position fen " + stripNewlines(fen == null ? "" : fen.trim()));
     }
 
+    /** v1.2.4 round-139n: ONE place for the go-failed receipt. Both entry points repeated the
+     *  literal and the stop-cancel guard (round-139i duplicated the block into engineGoTimed);
+     *  a stop that landed after the task was enqueued cancels the request instead of failing it. */
+    private void postGoFailedUnlessCancelled(long requestId, long enqSeq) {
+        if (_lastStopSeq < enqSeq) {
+            postJsCallback("onEngineGoFailed(" + requestId + ")");
+        }
+    }
+
     // v18.4.1: Extended bestmove pattern to capture optional ponder move
     private static final Pattern BESTMOVE_PATTERN = Pattern.compile("^bestmove\\s+(\\S+)(?:\\s+ponder\\s+(\\S+))?");
     private static final Pattern INFO_DEPTH_PATTERN = Pattern.compile("^info\\s+depth\\s+(\\d+)");
@@ -1652,9 +1661,7 @@ public class StockfishNative {
                 //   would otherwise search the previous position under this request id.
                 if (!sendPositionFen(fen)) {
                     synchronized (stateLock) { currentState = STATE_NONE; }
-                    if (!(_lastStopSeq >= enqSeq)) {
-                        postJsCallback("onEngineGoFailed(" + requestId + ")");
-                    }
+                    postGoFailedUnlessCancelled(requestId, enqSeq);
                     return;
                 }
                 int movetime = (level >= 1 && level < MOVETIME_MAP.length) ? MOVETIME_MAP[level] : 5000;
@@ -1670,9 +1677,7 @@ public class StockfishNative {
                         //   reporting it as a write failure shows a bogus toast (e.g. on resign).
                         //   Both cancel paths inside sendUciCommand() need a stop that landed after
                         //   this task was enqueued, which is exactly what _lastStopSeq records.
-                        if (!(_lastStopSeq >= enqSeq)) {
-                            postJsCallback("onEngineGoFailed(" + requestId + ")");
-                        }
+                        postGoFailedUnlessCancelled(requestId, enqSeq);
                     }
                 } finally {
                     cancelGoStartAck();
@@ -1770,9 +1775,7 @@ public class StockfishNative {
                 // v1.2.4 round-139i: same guard as engineGoInternal.
                 if (!sendPositionFen(fen)) {
                     synchronized (stateLock) { currentState = STATE_NONE; }
-                    if (!(_lastStopSeq >= enqSeq)) {
-                        postJsCallback("onEngineGoFailed(" + requestId + ")");
-                    }
+                    postGoFailedUnlessCancelled(requestId, enqSeq);
                     return;
                 }
 
@@ -1810,9 +1813,7 @@ public class StockfishNative {
                         synchronized (stateLock) { currentState = STATE_NONE; }
                         // v1.2.4 round-134: see engineGoInternal — a stop-cancelled go is not a
                         //   write failure.
-                        if (!(_lastStopSeq >= enqSeq)) {
-                            postJsCallback("onEngineGoFailed(" + requestId + ")");
-                        }
+                        postGoFailedUnlessCancelled(requestId, enqSeq);
                     }
                 } finally {
                     cancelGoStartAck();

@@ -1842,3 +1842,10 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 决定：撤回 R139i／R139k 在 `EngineService.java` 的全部改动，回到 R139h 形式；该条目重新回到待办（反射方案无法在本地验证编译）。
 - 本地 `javac`（完整框架 jar）复核：只剩既有的 `BuildConfig`／`R` 报错。
 - bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变；`fact:java-lines` 20,180 → 20,159。
+
+## round-139n go 失败回执收敛（2026-12-13）：bundle-free
+
+- 起因：R139i 复制失败路径造成的 4 处重复，Sonar `java:S1192`（CRITICAL）＋`java:S1940`（MINOR）。
+- `StockfishNative.java`：新增 `postGoFailedUnlessCancelled(requestId, enqSeq)`，4 个调用点统一；`!(_lastStopSeq >= enqSeq)` → `_lastStopSeq < enqSeq`（long 上等价）。行为不变。
+- 未修：`java:S116`（下划线前缀，代码库约定）、`java:S4087`（显式 close 是 R139h 有意为之）。
+- bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变；`fact:java-lines` 20,159 → 20,160。

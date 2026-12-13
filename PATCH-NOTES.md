@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-13）**：本树已实施 **round-139l**（撤回 API 23 通知检查，bundle-free）、**round-139k**（R139i 编译修复，bundle-free）、**round-139i**（R138 续，bundle-free）、**round-139h**（b43 缺口 + Sonar 回归修复 + bundle 重建）、**round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-13）**：本树已实施 **round-139n**（go 失败回执收敛，bundle-free）、**round-139l**（撤回 API 23 通知检查，bundle-free）、**round-139k**（R139i 编译修复，bundle-free）、**round-139i**（R138 续，bundle-free）、**round-139h**（b43 缺口 + Sonar 回归修复 + bundle 重建）、**round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1628,4 +1628,12 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `EngineService.java` 回到 round-139h 的形式（仅 `SDK_INT >= N` 时查 `areNotificationsEnabled()`）。
 - 该条目（`EngineService.java:687`，第 8 次提出）**重新回到待办**：要么接受反射方案并承担无法本地验证的风险，要么并入后续轮次在有公开 stub 的环境里验证。
 - **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,180→20,159。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-139n（2026-12-13）— go 失败回执收敛（bundle-free）
+
+- 起因：R139i 把「position 写失败」的失败路径复制进 `engineGoTimed`，使 `"onEngineGoFailed("` 字面量与 stop 取消判断各出现 4 次，Sonar 报 `java:S1192`（CRITICAL）与 `java:S1940`（MINOR）。
+- `StockfishNative.java`：新增 `postGoFailedUnlessCancelled(requestId, enqSeq)`，四个调用点（两个入口的 position 失败路径与 go 写失败路径）统一走它；判断由 `!(_lastStopSeq >= enqSeq)` 写成等价的 `_lastStopSeq < enqSeq`。行为不变。
+- 未修（判定为不值得）：`java:S116`（`_appliedRecordGeneration` 下划线前缀，与代码库既有 `_camelCase` 约定一致，PR 内已有 49 条同类）；`java:S4087`（`FileIoHelper` 显式 `close()`——那是有意为之，先关再返回才能避免 close 异常顶掉行上限已决定的前缀）。
+- **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,159→20,160。
 - 本轮不改任何历史行。
