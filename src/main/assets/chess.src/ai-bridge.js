@@ -182,7 +182,13 @@ let _reviewEvalCache=new function(){
     // v1.2.4 round-124 (F17/P11): the token is read through the hoisted accessor
     //   only at WRITE time — the constructor's synchronous load must not touch a
     //   binding that is declared later in the module.
-    const token=(typeof _reviewGameToken==='function')?_reviewGameToken():'';
+    let token=(typeof _reviewGameToken==='function')?_reviewGameToken():'';
+    // v1.2.4 round-151: during the constructor's startup trim _reviewGameToken() hits the TDZ
+    //   of the later modules and returns the '0:' sentinel. Persisting it makes the NEXT cold
+    //   start compare start=0 against the real hash and clear the whole cache (R-03). A record
+    //   without a token is adopted by _reviewEvalCacheBindGame through the separate token key,
+    //   so the trim still lands on disk (P2-33) without poisoning the next launch.
+    if(token==='0:')token=null;
     return JSON.stringify({recordSchema:_RECORD_SCHEMA,generation:++_recordGeneration,
       checksum:_recordChecksum(entriesJson,token),token:token,entries:entries});
   }
@@ -412,7 +418,13 @@ window._flushReviewEvalCache=function(){
 };
 // Critical event handlers — flush synchronously before app can be killed
 (function(){
+  // v1.2.4 round-150: pagehide + visibilitychange + beforeunload can all fire for ONE
+  //   backgrounding, and each one re-serialised the whole game (~1 MB for 200 plies).
+  let _lastFlushAt=0;
   function _flushOnExit(){
+    const _now=(typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
+    if(_now-_lastFlushAt<1500)return;
+    _lastFlushAt=_now;
     try{window._flushReviewEvalCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     // v1.2.4 round-124 (exit save): the game snapshot goes with the eval cache, so a
     //   background kill also leaves something to recover.
@@ -6218,6 +6230,15 @@ function _terminateBatchAfterRepeatedFailures(reason){
     if(window._pendingOpenStatsTimer){clearTimeout(window._pendingOpenStatsTimer);window._pendingOpenStatsTimer=null;}
   }
   _evalLoading=false;
+  // v1.2.4 round-150: a terminated batch used to drop a pending save silently — run it with
+  //   the partial evals instead of leaving it for a later batch to fire under the old name.
+  try{
+    const _ps=(typeof _pendingPGNCacheSave!=='undefined')?_pendingPGNCacheSave:null;
+    if(_ps&&typeof _triggerPendingPostBatchActions==='function'){
+      if(typeof _pendingPGNCacheSave!=='undefined')_pendingPGNCacheSave=null;
+      _triggerPendingPostBatchActions(_ps,false);
+    }
+  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   try{if(typeof _updateAllEvalDisplays==='function')_updateAllEvalDisplays();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   // v1.2.3 round-57c: clearer termination toast — progress is kept and a tap
   //   on Analyze All resumes from the breakpoint (bare 'engine_unavailable'

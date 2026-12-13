@@ -1549,6 +1549,9 @@ const _i18n={
 'import_fen':{zh:'导入FEN字符串',en:'Import FEN'},
 'import_label':{zh:'导入',en:'Import'},
 'cancel':{zh:'取消',en:'Cancel'},
+// v1.2.4 round-150 (R-19): the pending action after a PGN save is abandoned when the export
+//   dialog is not confirmed in time — the user must see that, not just the console.
+'pgn_save_followup_cancelled':{zh:'已取消后续操作',en:'Follow-up action cancelled'},
 'white_wins':{zh:'白方获胜',en:'White wins'},
 'black_wins':{zh:'黑方获胜',en:'Black wins'},
 'play_again':{zh:'再来一局',en:'Play Again'},
@@ -2116,7 +2119,9 @@ window.onerror=function(msg,url,line,col,error){
     console.error('=== Regalia JS Error ===',errInfo);
     // NON-DESTRUCTIVE: Show toast instead of replacing entire DOM
     // Previous implementation destroyed app.innerHTML which made the app unusable
-    showToast(T('js_error')+': '+String(msg).substring(0,80)+(line?' (line:'+line+')':''), 6000);
+    // v1.2.4 round-150: showToast touches bindings declared in LATER modules, so during early
+    //   evaluation this handler threw a TDZ ReferenceError itself and swallowed the real error.
+    try{showToast(T('js_error')+': '+String(msg).substring(0,80)+(line?' (line:'+line+')':''), 6000);}catch(e){console.error('[GameLogic] toast failed',e);}
     // For severe errors, log but don't destroy the UI
     return true; // Suppress default error handling
 };
@@ -2887,6 +2892,12 @@ function animateMove(from,to,pieceSym,pieceType,isCapture,isCheck,pieceColor){
   if(isCapture){
     const _tgtPc=document.querySelector('.sq[data-r="'+to.row+'"][data-c="'+to.col+'"] .pc');
     if(_tgtPc)_tgtPc.style.opacity='0';
+    // v1.2.4 round-150: en passant captures a pawn that is NOT on the target square — it sat
+    //   on from.row/to.col and stayed visible until the next full render.
+    else if(from.col!==to.col){
+      const _epPc=document.querySelector('.sq[data-r="'+from.row+'"][data-c="'+to.col+'"] .pc');
+      if(_epPc)_epPc.style.opacity='0';
+    }
   }
 
   // Resolve .bwrap (cached). Fall back to querySelector if cache is stale.
@@ -4272,7 +4283,7 @@ s.halfMoveClock=(piece.type==='pawn'||cap)?0:undo.oldHalfMove+1;
 if(piece.color==='black')s.fullMoveNumber++;
 // 10. Switch turn
 s.currentTurn=OPP_COLOR[s.currentTurn];
-if(s.moveHistory)s.moveHistory.push({from:{row:from.row,col:from.col},to:{row:to.row,col:to.col},piece:{type:piece.type,color:piece.color},promotion:promotion||null});
+if(!trial&&s.moveHistory)s.moveHistory.push({from:{row:from.row,col:from.col},to:{row:to.row,col:to.col},piece:{type:piece.type,color:piece.color},promotion:promotion||null});
 // 11. Incremental hash update
 let h=undo.oldHash;
 h^=zobrist.pieceTable[from.row*8+from.col][pieceZobristIdx(piece)];
@@ -5475,6 +5486,9 @@ if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);
 if(!_tbProbeStillCurrent(_tbRequestId))return;
 setTbRetryCount(_tbRetryCount+1);   // round-108 (R-05): read stays bare, write goes through the accessor
 if(_tbRetryCount<=2){
+// v1.2.4 round-150: doAIMove() counts its own retries and gives up at 3, which cut the
+//   tablebase retry short and made the Stockfish fallback unreachable.
+_aiRetryCount=0;
 isAIThinking=false;_aiBarInfo='';doAIMove();
 }else{
 setTbRetryCount(0);
@@ -8027,7 +8041,13 @@ let _reviewEvalCache=new function(){
     // v1.2.4 round-124 (F17/P11): the token is read through the hoisted accessor
     //   only at WRITE time — the constructor's synchronous load must not touch a
     //   binding that is declared later in the module.
-    const token=(typeof _reviewGameToken==='function')?_reviewGameToken():'';
+    let token=(typeof _reviewGameToken==='function')?_reviewGameToken():'';
+    // v1.2.4 round-151: during the constructor's startup trim _reviewGameToken() hits the TDZ
+    //   of the later modules and returns the '0:' sentinel. Persisting it makes the NEXT cold
+    //   start compare start=0 against the real hash and clear the whole cache (R-03). A record
+    //   without a token is adopted by _reviewEvalCacheBindGame through the separate token key,
+    //   so the trim still lands on disk (P2-33) without poisoning the next launch.
+    if(token==='0:')token=null;
     return JSON.stringify({recordSchema:_RECORD_SCHEMA,generation:++_recordGeneration,
       checksum:_recordChecksum(entriesJson,token),token:token,entries:entries});
   }
@@ -8257,7 +8277,13 @@ window._flushReviewEvalCache=function(){
 };
 // Critical event handlers — flush synchronously before app can be killed
 (function(){
+  // v1.2.4 round-150: pagehide + visibilitychange + beforeunload can all fire for ONE
+  //   backgrounding, and each one re-serialised the whole game (~1 MB for 200 plies).
+  let _lastFlushAt=0;
   function _flushOnExit(){
+    const _now=(typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
+    if(_now-_lastFlushAt<1500)return;
+    _lastFlushAt=_now;
     try{window._flushReviewEvalCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     // v1.2.4 round-124 (exit save): the game snapshot goes with the eval cache, so a
     //   background kill also leaves something to recover.
@@ -14063,6 +14089,15 @@ function _terminateBatchAfterRepeatedFailures(reason){
     if(window._pendingOpenStatsTimer){clearTimeout(window._pendingOpenStatsTimer);window._pendingOpenStatsTimer=null;}
   }
   _evalLoading=false;
+  // v1.2.4 round-150: a terminated batch used to drop a pending save silently — run it with
+  //   the partial evals instead of leaving it for a later batch to fire under the old name.
+  try{
+    const _ps=(typeof _pendingPGNCacheSave!=='undefined')?_pendingPGNCacheSave:null;
+    if(_ps&&typeof _triggerPendingPostBatchActions==='function'){
+      if(typeof _pendingPGNCacheSave!=='undefined')_pendingPGNCacheSave=null;
+      _triggerPendingPostBatchActions(_ps,false);
+    }
+  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   try{if(typeof _updateAllEvalDisplays==='function')_updateAllEvalDisplays();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   // v1.2.3 round-57c: clearer termination toast — progress is kept and a tap
   //   on Analyze All resumes from the breakpoint (bare 'engine_unavailable'
@@ -18578,7 +18613,10 @@ function _clockConsumeDelay(elapsedSec){
 // On each tick we also check for flag-fall (remaining <= 0).
 function _tickGameClock(){
   if(!gameClocks||gameClockExpired)return;
-  if(gameOver||setupMode||reviewMode)return;
+  // v1.2.4 round-150: a naturally finished game used to leave the interval idling forever
+  //   (five early-returns a second); clear it once the game is over.
+  if(gameOver){if(typeof gameClockTimerId!=='undefined'&&gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}return;}
+  if(setupMode||reviewMode)return;
   // v1.2.4 round-87 (T-02, IN-03 Major): the FIDE 9.2 / 9.3 draw-claim
   //   prompt freezes the game while the player decides. _pauseGameClock()
   //   only records the pause marker and rebases on resume — the tick itself
@@ -20278,6 +20316,9 @@ function _clearHintSafetyTimer(){
 
 function getHint(){
   if(gameOver||isAIThinking||reviewMode||gameState.currentTurn!==playerColor)return;
+  // v1.2.4 round-150: a second click while a hint search is in flight re-armed the watchdog
+  //   and sent a second engineHint, so the first answer was dropped by the JS side.
+  if(isHintLoading)return;
   if(!_engineReady){showToast(T('engine_not_ready'));return;}
   // v1.0.8 PHASE 22 supplement: hint sound (柔和三角波) — requesting AI hint
   try{if(typeof playSound==='function')playSound('hint');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -20456,6 +20497,9 @@ try{if(typeof playSound==='function')playSound('setupToggle');}catch(e){console.
 //   tick early-returns on setupMode (ui-gameflow.js), so record the freeze;
 //   the matching exit branch below calls _resumeGameClock().
 if(setupMode&&typeof _pauseGameClock==='function')_pauseGameClock();
+// v1.2.4 round-150: remember the terminal state BEFORE the common reset below — entering
+//   setup clears gameOver, and the exit tail would then revive a finished game.
+const _preSetupOver={gameOver:gameOver,status:_gameOverStatusKey};
 // v1.0.2 FIX (audit): extract common reset out of both branches.
 gameOver=null;_gameOverStatusKey=null;
 if(setupMode){setupPiece='pawn';setupColor='white';selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;gameOverSoundPlayed=false;setupErrors=[];setupHistory=[];
@@ -20474,7 +20518,7 @@ _seedSetupMarkersFromState();
 //   convention (window._animRetryTimerId) — no new top-level let/const in the
 //   concatenated global scope.
 if(typeof window!=='undefined'&&typeof cloneS==='function'){
-  window._setupEntrySnap={state:cloneS(gameState),fen:(typeof generateFEN==='function')?generateFEN(gameState):null};
+  window._setupEntrySnap={state:cloneS(gameState),fen:(typeof generateFEN==='function')?generateFEN(gameState):null,over:_preSetupOver};
 }
 // Reset marker mode
 setupMarkerMode=null;
@@ -20510,6 +20554,7 @@ if(gameState.setupCastleMarks&&gameState.setupCastleMarks.size>0){
 //       reaches it in setup mode — the header uses exitSetup() — but it stays
 //       as the safety net for console/evaluateJavascript invocation).
 const _entrySnap=(typeof window!=='undefined')?window._setupEntrySnap:null;
+const _entryOver=_entrySnap?_entrySnap.over:null;
 if(_entrySnap&&_entrySnap.fen&&moveRecords&&moveRecords.some(function(r){return r!=null;})&&typeof generateFEN==='function'){
   const _fenPosKey=function(f){return String(f).split(' ').slice(0,4).join(' ');};
   if(_fenPosKey(generateFEN(gameState))!==_fenPosKey(_entrySnap.fen)){
@@ -20521,7 +20566,7 @@ if(_entrySnap&&_entrySnap.fen&&moveRecords&&moveRecords.some(function(r){return 
   }
 }
 window._setupEntrySnap=null;
-_finishToggleSetupExit()}render()}
+_finishToggleSetupExit(_entryOver)}render()}
 
 // v1.2.3 round-49 (BUG-13): shared tail of the toggle-exit path (clock resume
 //   + marker cleanup + cache invalidation + AI-move kickoff).
@@ -20529,7 +20574,7 @@ _finishToggleSetupExit()}render()}
 //   longer routes here — restore now rolls back IN PLACE and stays in setup
 //   mode, so this helper is only the fall-through epilogue of the silent
 //   (unmodified-position) toggle exit above.
-function _finishToggleSetupExit(){
+function _finishToggleSetupExit(entryOver){
 // v1.2.3 round-48 (BUG-1): resume the game clock — rebase the side-to-move's
 //   lastMoveTimestamp before the next 200ms tick, otherwise the whole setup
 //   session is deducted in one lump. This tail is ALSO the exit path for
@@ -20546,6 +20591,9 @@ gameState.setupCastleMarks=new Set();
 // a 'play' value that gameStatus() never returns — dead check. Simplified to
 // a direct call which internally decides whether to apply game-over.
 _applyGameOver(gameStatus(gameState));
+// v1.2.4 round-150: an untouched setup exit must not revive a finished game — restore the
+//   terminal state the entry captured (the tail's !gameOver guard then skips doAIMove).
+if(entryOver&&entryOver.gameOver){gameOver=entryOver.gameOver;_gameOverStatusKey=entryOver.status;}
 setSfEvalReady(false);
 // v1.2.4 round-126: a pending setup start dispatches NOTHING — do not mark the eval as
 //   running while the player is still choosing the time control.
@@ -20939,7 +20987,7 @@ if(typeof setChess960Mode==='function'&&typeof isChess960Mode==='function'&&type
   if(_needsChess960&&!isChess960Mode()){
     setChess960Mode(true);
     if(gameVariant !== undefined)gameVariant='chess960'; // treat as Chess960 for PGN export
-  }else if(!_needsChess960&&isChess960Mode()&&(gameVariant === undefined||gameVariant!=='chess960')){
+  }else if(!_needsChess960&&isChess960Mode()){
     // Setup produced a standard position — disable Chess960 mode unless we're
     // in an explicit Chess960 game (gameVariant === 'chess960').
     setChess960Mode(false);
@@ -21116,6 +21164,7 @@ function _savePGNYes(){
       if(_active||(typeof window!=='undefined'&&window._pgnExportDialogResult===null)){
         console.warn('[UI] _savePGNYes: the PGN export was not confirmed — the pending action is abandoned.');
         _skipPGNSavePrompt=false;
+        try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
         return;
       }
       try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
@@ -21824,11 +21873,6 @@ document.addEventListener('click', function(e) {
 
 // ===================== DOM ELEMENT CACHE =====================
 let _cachedElements = {};
-const _EL_BOARD_GRID = 'board-grid';
-const _EL_EVAL_DISP = 'eval-disp';
-const _EL_AI_BAR = 'ai-bar';
-const _EL_PLAYER_BAR = 'player-bar';
-const _EL_APP = 'app';
 
 /**
  * Get a cached DOM element reference. Returns null if not found.
@@ -23103,6 +23147,9 @@ class ChessAudioEngine {
     fC.type = 'bandpass';
     fC.frequency.value = 1100;
     fC.Q.value = 4;
+    // v1.2.4 round-150: _osc() already connected both oscillators to gC, so without a
+    //   disconnect the dry signal bypassed the bandpass entirely (playFlip does it this way).
+    oC1.disconnect(); oC2.disconnect();
     oC1.connect(fC); oC2.connect(fC);
     fC.connect(gC);
     this._env(gC, tC, 0.001, 0.18, 0.04, 0.5, 0.08, 0.06);
@@ -24925,7 +24972,10 @@ function _renderClassicOpeningsList(h){
   const _ecoFamilyOpts=Object.keys(ECO_BY_FAMILY).sort((a,b)=>a.localeCompare(b)).map(f=>`<option value="${f}"${(window.ecoFamilyFilter||'')===f?' selected':''}>${f}</option>`).join('');
   h+=`<div class="dlg-sec"><div class="portrait-stack" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><form onsubmit="event.preventDefault();if(!_ecoComposing){_ecoDoSearch()}" style="flex:1;min-width:160px;display:flex;gap:4px"><input id="ecoSearch" type="text" inputmode="search" aria-label="${T('eco_search_ph')}" placeholder="${T('eco_search_ph')}" style="flex:1;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;touch-action:manipulation" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" oninput="if(!_ecoComposing){setEcoQuery(this.value)}" onfocus="_ecoSearchFocused=true;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}" onblur="_ecoBlurTimer=setTimeout(function(){_ecoSearchFocused=false;_ecoBlurTimer=0},200)" oncompositionstart="_ecoComposing=true" oncompositionend="_ecoComposing=false;setEcoQuery(this.value)" onkeydown="if((event.key==='Enter'||event.keyCode===13)&&!event.isComposing&&!_ecoComposing){event.preventDefault();setEcoQuery(this.value);_ecoDoSearch()}" value="${(window.ecoSearchQuery||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c]))}"></form><select id="ecoFamily" style="padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;cursor:pointer;flex-shrink:0" onchange="window.ecoFamilyFilter=this.value;ecoShowCount=30;_ecoUpdateResults()"><option value="">${T('all_categories')}</option>${_ecoFamilyOpts}</select></div><div class="op-list"><button class="op-btn${!dlgOpeningId?' act':''}" onclick="dlgOpeningId=null;window.ecoSearchQuery='';window.ecoFamilyFilter='';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${T('free_opening_btn')}</div><div class="os">${T('from_start')}</div></button>`;
   _ensureEcoParsed();ecoDisplayList=ECO_OPENINGS;
-  if(window.ecoSearchQuery){const q=window.ecoSearchQuery.trim().toUpperCase();ecoDisplayList=searchEco(q)}
+  if(window.ecoSearchQuery){const q=window.ecoSearchQuery.trim().toUpperCase();ecoDisplayList=searchEco(q);
+    // v1.2.4 round-150: the partial update filters by family AFTER the search (AND); the
+    //   full render used OR, so any re-render silently dropped the selected family.
+    if(window.ecoFamilyFilter)ecoDisplayList=ecoDisplayList.filter(o=>o.family===window.ecoFamilyFilter);}
   else if(window.ecoFamilyFilter){ecoDisplayList=ECO_BY_FAMILY[window.ecoFamilyFilter]||[]}
   for(const o of ecoDisplayList.slice(0,ecoShowCount))h+=`<button class="op-btn${dlgOpeningId===o.id+'|'+o.name?' act':''}" onclick="dlgOpeningId='${_escJs(o.id)}|${_escJs(o.name)}';_ecoUpdateResults()"><div class="on">${_esc(o.id)} ${_esc(o.name)}</div><div class="os">${_esc(o.family)}</div></button>`;
   if(ecoDisplayList.length>ecoShowCount)h+=`<button class="btn btn-d" style="width:100%;margin-top:4px" onclick="ecoShowCount+=30;_ecoUpdateResults()">${T('load_more')} (+${ecoDisplayList.length-ecoShowCount})</button>`;
@@ -28996,6 +29046,10 @@ function reviewAnalyzeAll(){
     //   eval ran (everything cached). End the batch immediately so the
     //   Java-side flag is cleared and gameplay options are restored.
     _endEvalDeepBatchIfActive();
+    // v1.2.4 round-150: everything was cached, so the batch never reaches its normal
+    //   completion branch — a pending save would be dropped without a trace.
+    {const _ps=_pendingPGNCacheSave;_pendingPGNCacheSave=null;
+     if(_ps&&typeof _triggerPendingPostBatchActions==='function')_triggerPendingPostBatchActions(_ps,false);}
     showToast(T('analysis_done')+' '+(_lastStep+1)+' '+T('step'));
     try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
@@ -29404,7 +29458,7 @@ function _reviewAnalyzeAdvance(){
 /**
  * Exit review mode and restore the game state.
  */
-function exitReview(){
+function exitReview(skipResume){
   // v1.0.8 PHASE 22 supplement: exit-review sound (归位音)
   try{if(typeof playSound==='function')playSound('exitReview');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation.
@@ -29493,6 +29547,8 @@ function exitReview(){
   //   a spurious flag fall). Pairs with _pauseGameClock() in enterReview().
   if(typeof _resumeGameClock==='function')_resumeGameClock();
   render();
+  // v1.2.4 round-150: an import calls exitReview(true) — it must not resume the old game.
+  if(skipResume)return;
   requestEngineEval();
   if(!gameOver&&gameState.currentTurn!==playerColor){
     doAIMove();
@@ -29926,8 +29982,12 @@ function _pgnCacheImport(name){
   // After importPGN, if we were in review mode we re-enter review on the new game.
   const wasReviewMode=typeof reviewMode!=='undefined'&&reviewMode;
   try{
-    if(wasReviewMode&&typeof exitReview==='function')exitReview();
+    // v1.2.4 round-150: skipResume — the import replaces the game, so resuming the OLD game's
+    //   eval/AI here only flashes a move from a game that is being discarded.
+    if(wasReviewMode&&typeof exitReview==='function')exitReview(true);
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  // v1.2.4 round-150: exitReview() clears the re-entrancy guard; re-arm it for this import.
+  _pgnCacheOpInProgress=true;
   // v1.0.8 PHASE 34: use async import with worker offloading to prevent UI jank
   //   on large PGN files. Falls back to sync importPGN if importPGNAsync unavailable.
   // v1.1.2 Phase 69 (Bug 3): The .then callback checks _pgnCacheOpInProgress to
@@ -29986,6 +30046,8 @@ function _pgnCacheImport(name){
         try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
         render();
       }).catch(function(e){
+        // v1.2.4 round-150: a superseded import must not clear the guard or raise a toast.
+        if(_importEpoch!==_pgnCacheImportEpoch)return;
         _pgnCacheOpInProgress=false;
         // v1.0.8 PHASE 35: defensive catch in case .then() callback throws
         console.error('PGN cache import .then failed:',e);
@@ -30059,6 +30121,10 @@ function _pgnCacheRename(oldName){
   try{newName=prompt(T('pgn_cache_rename_prompt'),oldName)||'';}catch(e){newName='';}
   newName=newName.trim();
   if(!newName||newName===oldName)return;
+  // v1.2.4 round-150: the rename path must apply the SAME name rules as the save path —
+  //   otherwise "../../x" or a 500-char name reaches renamePGNCache and can escape the sandbox.
+  if(newName.length>60){try{showToast(T('pgn_cache_name_too_long'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}return;}
+  if(/[/\\:*?"<>|\x00-\x1f\x7f]/.test(newName)){try{showToast(T('pgn_cache_name_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}return;}
   _pgnCacheOpInProgress=true;
   // v1.2.4 round-84 (R77 BUG-10/FUNC-04): Java's renamePGNCache now returns a
   //   structured status — "OK" | "PARTIAL" (renamed but tags lost) | "FAILED".

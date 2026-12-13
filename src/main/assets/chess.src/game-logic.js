@@ -242,6 +242,9 @@ const _i18n={
 'import_fen':{zh:'导入FEN字符串',en:'Import FEN'},
 'import_label':{zh:'导入',en:'Import'},
 'cancel':{zh:'取消',en:'Cancel'},
+// v1.2.4 round-150 (R-19): the pending action after a PGN save is abandoned when the export
+//   dialog is not confirmed in time — the user must see that, not just the console.
+'pgn_save_followup_cancelled':{zh:'已取消后续操作',en:'Follow-up action cancelled'},
 'white_wins':{zh:'白方获胜',en:'White wins'},
 'black_wins':{zh:'黑方获胜',en:'Black wins'},
 'play_again':{zh:'再来一局',en:'Play Again'},
@@ -809,7 +812,9 @@ window.onerror=function(msg,url,line,col,error){
     console.error('=== Regalia JS Error ===',errInfo);
     // NON-DESTRUCTIVE: Show toast instead of replacing entire DOM
     // Previous implementation destroyed app.innerHTML which made the app unusable
-    showToast(T('js_error')+': '+String(msg).substring(0,80)+(line?' (line:'+line+')':''), 6000);
+    // v1.2.4 round-150: showToast touches bindings declared in LATER modules, so during early
+    //   evaluation this handler threw a TDZ ReferenceError itself and swallowed the real error.
+    try{showToast(T('js_error')+': '+String(msg).substring(0,80)+(line?' (line:'+line+')':''), 6000);}catch(e){console.error('[GameLogic] toast failed',e);}
     // For severe errors, log but don't destroy the UI
     return true; // Suppress default error handling
 };
@@ -1580,6 +1585,12 @@ function animateMove(from,to,pieceSym,pieceType,isCapture,isCheck,pieceColor){
   if(isCapture){
     const _tgtPc=document.querySelector('.sq[data-r="'+to.row+'"][data-c="'+to.col+'"] .pc');
     if(_tgtPc)_tgtPc.style.opacity='0';
+    // v1.2.4 round-150: en passant captures a pawn that is NOT on the target square — it sat
+    //   on from.row/to.col and stayed visible until the next full render.
+    else if(from.col!==to.col){
+      const _epPc=document.querySelector('.sq[data-r="'+from.row+'"][data-c="'+to.col+'"] .pc');
+      if(_epPc)_epPc.style.opacity='0';
+    }
   }
 
   // Resolve .bwrap (cached). Fall back to querySelector if cache is stale.
@@ -2965,7 +2976,7 @@ s.halfMoveClock=(piece.type==='pawn'||cap)?0:undo.oldHalfMove+1;
 if(piece.color==='black')s.fullMoveNumber++;
 // 10. Switch turn
 s.currentTurn=OPP_COLOR[s.currentTurn];
-if(s.moveHistory)s.moveHistory.push({from:{row:from.row,col:from.col},to:{row:to.row,col:to.col},piece:{type:piece.type,color:piece.color},promotion:promotion||null});
+if(!trial&&s.moveHistory)s.moveHistory.push({from:{row:from.row,col:from.col},to:{row:to.row,col:to.col},piece:{type:piece.type,color:piece.color},promotion:promotion||null});
 // 11. Incremental hash update
 let h=undo.oldHash;
 h^=zobrist.pieceTable[from.row*8+from.col][pieceZobristIdx(piece)];
@@ -4168,6 +4179,9 @@ if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);
 if(!_tbProbeStillCurrent(_tbRequestId))return;
 setTbRetryCount(_tbRetryCount+1);   // round-108 (R-05): read stays bare, write goes through the accessor
 if(_tbRetryCount<=2){
+// v1.2.4 round-150: doAIMove() counts its own retries and gives up at 3, which cut the
+//   tablebase retry short and made the Stockfish fallback unreachable.
+_aiRetryCount=0;
 isAIThinking=false;_aiBarInfo='';doAIMove();
 }else{
 setTbRetryCount(0);

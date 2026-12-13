@@ -1385,6 +1385,9 @@ function _clearHintSafetyTimer(){
 
 function getHint(){
   if(gameOver||isAIThinking||reviewMode||gameState.currentTurn!==playerColor)return;
+  // v1.2.4 round-150: a second click while a hint search is in flight re-armed the watchdog
+  //   and sent a second engineHint, so the first answer was dropped by the JS side.
+  if(isHintLoading)return;
   if(!_engineReady){showToast(T('engine_not_ready'));return;}
   // v1.0.8 PHASE 22 supplement: hint sound (柔和三角波) — requesting AI hint
   try{if(typeof playSound==='function')playSound('hint');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -1563,6 +1566,9 @@ try{if(typeof playSound==='function')playSound('setupToggle');}catch(e){console.
 //   tick early-returns on setupMode (ui-gameflow.js), so record the freeze;
 //   the matching exit branch below calls _resumeGameClock().
 if(setupMode&&typeof _pauseGameClock==='function')_pauseGameClock();
+// v1.2.4 round-150: remember the terminal state BEFORE the common reset below — entering
+//   setup clears gameOver, and the exit tail would then revive a finished game.
+const _preSetupOver={gameOver:gameOver,status:_gameOverStatusKey};
 // v1.0.2 FIX (audit): extract common reset out of both branches.
 gameOver=null;_gameOverStatusKey=null;
 if(setupMode){setupPiece='pawn';setupColor='white';selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;gameOverSoundPlayed=false;setupErrors=[];setupHistory=[];
@@ -1581,7 +1587,7 @@ _seedSetupMarkersFromState();
 //   convention (window._animRetryTimerId) — no new top-level let/const in the
 //   concatenated global scope.
 if(typeof window!=='undefined'&&typeof cloneS==='function'){
-  window._setupEntrySnap={state:cloneS(gameState),fen:(typeof generateFEN==='function')?generateFEN(gameState):null};
+  window._setupEntrySnap={state:cloneS(gameState),fen:(typeof generateFEN==='function')?generateFEN(gameState):null,over:_preSetupOver};
 }
 // Reset marker mode
 setupMarkerMode=null;
@@ -1617,6 +1623,7 @@ if(gameState.setupCastleMarks&&gameState.setupCastleMarks.size>0){
 //       reaches it in setup mode — the header uses exitSetup() — but it stays
 //       as the safety net for console/evaluateJavascript invocation).
 const _entrySnap=(typeof window!=='undefined')?window._setupEntrySnap:null;
+const _entryOver=_entrySnap?_entrySnap.over:null;
 if(_entrySnap&&_entrySnap.fen&&moveRecords&&moveRecords.some(function(r){return r!=null;})&&typeof generateFEN==='function'){
   const _fenPosKey=function(f){return String(f).split(' ').slice(0,4).join(' ');};
   if(_fenPosKey(generateFEN(gameState))!==_fenPosKey(_entrySnap.fen)){
@@ -1628,7 +1635,7 @@ if(_entrySnap&&_entrySnap.fen&&moveRecords&&moveRecords.some(function(r){return 
   }
 }
 window._setupEntrySnap=null;
-_finishToggleSetupExit()}render()}
+_finishToggleSetupExit(_entryOver)}render()}
 
 // v1.2.3 round-49 (BUG-13): shared tail of the toggle-exit path (clock resume
 //   + marker cleanup + cache invalidation + AI-move kickoff).
@@ -1636,7 +1643,7 @@ _finishToggleSetupExit()}render()}
 //   longer routes here — restore now rolls back IN PLACE and stays in setup
 //   mode, so this helper is only the fall-through epilogue of the silent
 //   (unmodified-position) toggle exit above.
-function _finishToggleSetupExit(){
+function _finishToggleSetupExit(entryOver){
 // v1.2.3 round-48 (BUG-1): resume the game clock — rebase the side-to-move's
 //   lastMoveTimestamp before the next 200ms tick, otherwise the whole setup
 //   session is deducted in one lump. This tail is ALSO the exit path for
@@ -1653,6 +1660,9 @@ gameState.setupCastleMarks=new Set();
 // a 'play' value that gameStatus() never returns — dead check. Simplified to
 // a direct call which internally decides whether to apply game-over.
 _applyGameOver(gameStatus(gameState));
+// v1.2.4 round-150: an untouched setup exit must not revive a finished game — restore the
+//   terminal state the entry captured (the tail's !gameOver guard then skips doAIMove).
+if(entryOver&&entryOver.gameOver){gameOver=entryOver.gameOver;_gameOverStatusKey=entryOver.status;}
 setSfEvalReady(false);
 // v1.2.4 round-126: a pending setup start dispatches NOTHING — do not mark the eval as
 //   running while the player is still choosing the time control.
@@ -2046,7 +2056,7 @@ if(typeof setChess960Mode==='function'&&typeof isChess960Mode==='function'&&type
   if(_needsChess960&&!isChess960Mode()){
     setChess960Mode(true);
     if(gameVariant !== undefined)gameVariant='chess960'; // treat as Chess960 for PGN export
-  }else if(!_needsChess960&&isChess960Mode()&&(gameVariant === undefined||gameVariant!=='chess960')){
+  }else if(!_needsChess960&&isChess960Mode()){
     // Setup produced a standard position — disable Chess960 mode unless we're
     // in an explicit Chess960 game (gameVariant === 'chess960').
     setChess960Mode(false);
@@ -2223,6 +2233,7 @@ function _savePGNYes(){
       if(_active||(typeof window!=='undefined'&&window._pgnExportDialogResult===null)){
         console.warn('[UI] _savePGNYes: the PGN export was not confirmed — the pending action is abandoned.');
         _skipPGNSavePrompt=false;
+        try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
         return;
       }
       try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}

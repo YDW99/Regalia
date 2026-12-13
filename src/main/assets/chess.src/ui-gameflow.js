@@ -318,7 +318,10 @@ function _clockConsumeDelay(elapsedSec){
 // On each tick we also check for flag-fall (remaining <= 0).
 function _tickGameClock(){
   if(!gameClocks||gameClockExpired)return;
-  if(gameOver||setupMode||reviewMode)return;
+  // v1.2.4 round-150: a naturally finished game used to leave the interval idling forever
+  //   (five early-returns a second); clear it once the game is over.
+  if(gameOver){if(typeof gameClockTimerId!=='undefined'&&gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}return;}
+  if(setupMode||reviewMode)return;
   // v1.2.4 round-87 (T-02, IN-03 Major): the FIDE 9.2 / 9.3 draw-claim
   //   prompt freezes the game while the player decides. _pauseGameClock()
   //   only records the pause marker and rebases on resume — the tick itself

@@ -1921,3 +1921,21 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 修法：记录 `step` + `cloneS` 透传 `reviewStep` + `enterReview()` 打步骤 + `gameStatus()` 额外要求步骤匹配；无 `reviewStep`／无 `step` 时回退原规则，实战不变。
 - 自证 5 项全 PASS，R148 自证 7 项回归全 PASS；`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 477 断言。
 - bundle 重建两次 `cmp` 一致：1,876,880 B / 30,506 LF / `abb576ea…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
+
+## round-150 外部审查报告 20 项（2026-12-13）：bundle 重建
+
+- 核验：三路子代理并行核验 22 项，我抽查 8 条证据全部与代码一致。判定 2 误报 / 1 不值得 / 1 性价比低 / 1 保留防御性回退 / 20 实施。
+- 数据与并发：R-03、R-11、R-12、R-13、R-14。
+- 用户可见：R-07、R-15、R-16、R-18、R-19、R-20、R-23。
+- 健壮性/性能/清理：R-08、R-09、R-10、R-21、R-22、R-24、R-26①、R-28。
+- 门禁：`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 477 断言、`round113-workflow-contract` 12 项；R148/R149 自证回归全 PASS。
+- bundle 重建两次 `cmp` 一致：1,882,072 B / 30,570 LF / `7a7f9af6…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
+- 未实施及理由：R-17／R-25 误报；R-26② 注释悬空；R-26③ 需连带改 verifier；R-26④ 保留防御性回退。
+
+## round-151 修正 round-150 的 R-03 改法（2026-12-13）：bundle 重建
+
+- round-150 的 R-03（裁剪改为 `_dirty=true`）与 P2-33 契约冲突，CI `round116-run-all` 变红。
+- 撤回并恢复 `_saveToStorage(true)`；R-03 改在 `_buildRecord`：`'0:'` 哨兵不再写进记录（`token=null`），冷启动改用独立 token key 采纳，裁剪仍落盘。
+- 门禁：`round116-run-all` 30 断言、`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 477 断言、`round113-workflow-contract` 12 项；R148/R149 自证回归全 PASS。
+- bundle 重建两次 `cmp` 一致：1,882,229 B / 30,572 LF / `ce418a79…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
+- 教训：改「既有契约断言的形状」前必须先跑覆盖它的夹具 —— P2-33 是对源码文本的正则断言，`_dirty` 替换 `_saveToStorage(true)` 直接失配。

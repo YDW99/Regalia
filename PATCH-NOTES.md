@@ -1718,3 +1718,23 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 自证（本地脚本，加载生产 bundle）：5 项全 PASS；R148 自证 7 项回归全 PASS。`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 11 脚本 477 断言。
 - **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,876,880 B / 30,506 LF / abb576eaa55e20905df7f0e0d9a9c0af1b4b826c9db386acc8a30b88b1378d2f**（上一轮 1,875,571 B / 30,490 LF / `0ee6c439…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
 - 本轮不改任何历史行。
+
+## v1.2.4 round-150（2026-12-13）— 外部审查报告 20 项（bundle 重建）
+
+- 起因：外部 `chess.html` 审查报告的 22 项未核验缺陷，经三路子代理逐条对当前代码核验后：2 项误报、1 项不值得采纳、1 项性价比低、1 项保留为防御性回退，其余 **20 项实施**。
+- **数据/并发**：R-03 启动裁剪不再同步落盘（原先写下 `0:` 哨兵 token，下次冷启动清空整个评估缓存 → 改为 `_dirty=true`）；R-11 全缓存早退时消费待保存任务；R-12 导入路径重设被 `exitReview` 清掉的 re-entrancy 守卫；R-13 `.catch` 补 epoch 校验；R-14 批量终止路径消费待保存任务。
+- **用户可见**：R-07 摆棋进出不再复活已结束的对局（进入前记录终局态，未改局面的退出恢复它）；R-15 重命名沿用保存侧名称校验；R-16 整页渲染的 ECO family 过滤改为「与」；R-18 `getHint` 补 in-flight 守卫；R-19 放弃后续动作时补 toast；R-20 过路兵动画隐藏被吃兵；R-23 `exitReview(skipResume)` 让导入路径不再触发旧局的评估与 AI 走子。
+- **健壮性/性能/清理**：R-08 标准摆棋清 Chess960 身份；R-09 自然终局清理棋钟 interval；R-10 残局库重试前重置 `_aiRetryCount`（原先 Stockfish 回退不可达）；R-21 `window.onerror` 的 toast 包 try/catch（早期 TDZ 阶段不再吞掉原始错误）；R-22 生命周期 flush 加 1.5 秒去重；R-24 `playQueen` 先 disconnect 再接滤波器；R-26① 删 5 个零引用 `_EL_*` 常量；R-28 试摆走法不再为每个候选分配 `moveHistory` 对象。
+- 未实施：R-17（误报：字形与填充色自洽渲染胜方王，只是注释写反）、R-25（误报：`persistentGet` 对缺失键返回 `null` 而非 `''`）、R-26②（删 `RV_VIRTUAL_THRESHOLD` 会让 6 处注释悬空）、R-26③（`_batchLastProofOfLifeAt` 需连带改 2 个 verifier 文件）、R-26④（同步 `importPGN` 回退虽不可达，但零成本且保护构建变体，保留）。
+- 验证：`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 11 脚本 477 断言、`round113-workflow-contract` 12 项；R148/R149 自证回归全 PASS。
+- **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,882,072 B / 30,570 LF / 7a7f9af66926c36617ca29e5635eefafbaf41cc8016616122530853c1ffa98be**（上一轮 1,876,880 B / 30,506 LF / `abb576ea…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
+- 本轮不改任何历史行。
+
+## v1.2.4 round-151（2026-12-13）— 修正 round-150 的 R-03 改法（bundle 重建）
+
+- 起因：round-150 的 R-03 把构造器裁剪从 `_saveToStorage(true)` 改成 `_dirty=true`，与既有契约 **P2-33**（`round116-perf-contract-test.js`：构造器裁剪超限文件后必须落盘）冲突，CI 的 `round116-run-all` 因此变红。
+- 撤回该改法，恢复 `_saveToStorage(true)`（裁剪仍落盘）。
+- R-03 的真正修法改在 `_buildRecord`：构造器启动裁剪时 `_reviewGameToken()` 会撞上后续模块的 TDZ 并返回 `'0:'` 哨兵，把它写进记录会让**下次冷启动**拿 start=0 与真实哈希比对而清空整个评估缓存。现在哨兵不再进记录（`token=null`），`_reviewEvalCacheBindGame` 会改用独立的 token key 采纳这份缓存 —— 裁剪照常落盘，下次启动也不再误清。
+- 验证：`round116-run-all` 恢复 3 脚本 30 断言（含 P2-33）；`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 11 脚本 477 断言、`round113-workflow-contract` 12 项；R148/R149 自证回归全 PASS。
+- **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,882,229 B / 30,572 LF / ce418a794b4c2fd85b5eefbe40715251bd91503eed606870da510145a4a5fe24**（上一轮 1,882,072 B / 30,570 LF / `7a7f9af6…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
+- 本轮不改任何历史行。

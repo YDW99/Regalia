@@ -176,11 +176,6 @@ document.addEventListener('click', function(e) {
 
 // ===================== DOM ELEMENT CACHE =====================
 let _cachedElements = {};
-const _EL_BOARD_GRID = 'board-grid';
-const _EL_EVAL_DISP = 'eval-disp';
-const _EL_AI_BAR = 'ai-bar';
-const _EL_PLAYER_BAR = 'player-bar';
-const _EL_APP = 'app';
 
 /**
  * Get a cached DOM element reference. Returns null if not found.
@@ -1455,6 +1450,9 @@ class ChessAudioEngine {
     fC.type = 'bandpass';
     fC.frequency.value = 1100;
     fC.Q.value = 4;
+    // v1.2.4 round-150: _osc() already connected both oscillators to gC, so without a
+    //   disconnect the dry signal bypassed the bandpass entirely (playFlip does it this way).
+    oC1.disconnect(); oC2.disconnect();
     oC1.connect(fC); oC2.connect(fC);
     fC.connect(gC);
     this._env(gC, tC, 0.001, 0.18, 0.04, 0.5, 0.08, 0.06);
@@ -3277,7 +3275,10 @@ function _renderClassicOpeningsList(h){
   const _ecoFamilyOpts=Object.keys(ECO_BY_FAMILY).sort((a,b)=>a.localeCompare(b)).map(f=>`<option value="${f}"${(window.ecoFamilyFilter||'')===f?' selected':''}>${f}</option>`).join('');
   h+=`<div class="dlg-sec"><div class="portrait-stack" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><form onsubmit="event.preventDefault();if(!_ecoComposing){_ecoDoSearch()}" style="flex:1;min-width:160px;display:flex;gap:4px"><input id="ecoSearch" type="text" inputmode="search" aria-label="${T('eco_search_ph')}" placeholder="${T('eco_search_ph')}" style="flex:1;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;touch-action:manipulation" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" oninput="if(!_ecoComposing){setEcoQuery(this.value)}" onfocus="_ecoSearchFocused=true;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}" onblur="_ecoBlurTimer=setTimeout(function(){_ecoSearchFocused=false;_ecoBlurTimer=0},200)" oncompositionstart="_ecoComposing=true" oncompositionend="_ecoComposing=false;setEcoQuery(this.value)" onkeydown="if((event.key==='Enter'||event.keyCode===13)&&!event.isComposing&&!_ecoComposing){event.preventDefault();setEcoQuery(this.value);_ecoDoSearch()}" value="${(window.ecoSearchQuery||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c]))}"></form><select id="ecoFamily" style="padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;cursor:pointer;flex-shrink:0" onchange="window.ecoFamilyFilter=this.value;ecoShowCount=30;_ecoUpdateResults()"><option value="">${T('all_categories')}</option>${_ecoFamilyOpts}</select></div><div class="op-list"><button class="op-btn${!dlgOpeningId?' act':''}" onclick="dlgOpeningId=null;window.ecoSearchQuery='';window.ecoFamilyFilter='';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${T('free_opening_btn')}</div><div class="os">${T('from_start')}</div></button>`;
   _ensureEcoParsed();ecoDisplayList=ECO_OPENINGS;
-  if(window.ecoSearchQuery){const q=window.ecoSearchQuery.trim().toUpperCase();ecoDisplayList=searchEco(q)}
+  if(window.ecoSearchQuery){const q=window.ecoSearchQuery.trim().toUpperCase();ecoDisplayList=searchEco(q);
+    // v1.2.4 round-150: the partial update filters by family AFTER the search (AND); the
+    //   full render used OR, so any re-render silently dropped the selected family.
+    if(window.ecoFamilyFilter)ecoDisplayList=ecoDisplayList.filter(o=>o.family===window.ecoFamilyFilter);}
   else if(window.ecoFamilyFilter){ecoDisplayList=ECO_BY_FAMILY[window.ecoFamilyFilter]||[]}
   for(const o of ecoDisplayList.slice(0,ecoShowCount))h+=`<button class="op-btn${dlgOpeningId===o.id+'|'+o.name?' act':''}" onclick="dlgOpeningId='${_escJs(o.id)}|${_escJs(o.name)}';_ecoUpdateResults()"><div class="on">${_esc(o.id)} ${_esc(o.name)}</div><div class="os">${_esc(o.family)}</div></button>`;
   if(ecoDisplayList.length>ecoShowCount)h+=`<button class="btn btn-d" style="width:100%;margin-top:4px" onclick="ecoShowCount+=30;_ecoUpdateResults()">${T('load_more')} (+${ecoDisplayList.length-ecoShowCount})</button>`;
@@ -7348,6 +7349,10 @@ function reviewAnalyzeAll(){
     //   eval ran (everything cached). End the batch immediately so the
     //   Java-side flag is cleared and gameplay options are restored.
     _endEvalDeepBatchIfActive();
+    // v1.2.4 round-150: everything was cached, so the batch never reaches its normal
+    //   completion branch — a pending save would be dropped without a trace.
+    {const _ps=_pendingPGNCacheSave;_pendingPGNCacheSave=null;
+     if(_ps&&typeof _triggerPendingPostBatchActions==='function')_triggerPendingPostBatchActions(_ps,false);}
     showToast(T('analysis_done')+' '+(_lastStep+1)+' '+T('step'));
     try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
@@ -7756,7 +7761,7 @@ function _reviewAnalyzeAdvance(){
 /**
  * Exit review mode and restore the game state.
  */
-function exitReview(){
+function exitReview(skipResume){
   // v1.0.8 PHASE 22 supplement: exit-review sound (归位音)
   try{if(typeof playSound==='function')playSound('exitReview');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation.
@@ -7845,6 +7850,8 @@ function exitReview(){
   //   a spurious flag fall). Pairs with _pauseGameClock() in enterReview().
   if(typeof _resumeGameClock==='function')_resumeGameClock();
   render();
+  // v1.2.4 round-150: an import calls exitReview(true) — it must not resume the old game.
+  if(skipResume)return;
   requestEngineEval();
   if(!gameOver&&gameState.currentTurn!==playerColor){
     doAIMove();
@@ -8278,8 +8285,12 @@ function _pgnCacheImport(name){
   // After importPGN, if we were in review mode we re-enter review on the new game.
   const wasReviewMode=typeof reviewMode!=='undefined'&&reviewMode;
   try{
-    if(wasReviewMode&&typeof exitReview==='function')exitReview();
+    // v1.2.4 round-150: skipResume — the import replaces the game, so resuming the OLD game's
+    //   eval/AI here only flashes a move from a game that is being discarded.
+    if(wasReviewMode&&typeof exitReview==='function')exitReview(true);
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  // v1.2.4 round-150: exitReview() clears the re-entrancy guard; re-arm it for this import.
+  _pgnCacheOpInProgress=true;
   // v1.0.8 PHASE 34: use async import with worker offloading to prevent UI jank
   //   on large PGN files. Falls back to sync importPGN if importPGNAsync unavailable.
   // v1.1.2 Phase 69 (Bug 3): The .then callback checks _pgnCacheOpInProgress to
@@ -8338,6 +8349,8 @@ function _pgnCacheImport(name){
         try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
         render();
       }).catch(function(e){
+        // v1.2.4 round-150: a superseded import must not clear the guard or raise a toast.
+        if(_importEpoch!==_pgnCacheImportEpoch)return;
         _pgnCacheOpInProgress=false;
         // v1.0.8 PHASE 35: defensive catch in case .then() callback throws
         console.error('PGN cache import .then failed:',e);
@@ -8411,6 +8424,10 @@ function _pgnCacheRename(oldName){
   try{newName=prompt(T('pgn_cache_rename_prompt'),oldName)||'';}catch(e){newName='';}
   newName=newName.trim();
   if(!newName||newName===oldName)return;
+  // v1.2.4 round-150: the rename path must apply the SAME name rules as the save path —
+  //   otherwise "../../x" or a 500-char name reaches renamePGNCache and can escape the sandbox.
+  if(newName.length>60){try{showToast(T('pgn_cache_name_too_long'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}return;}
+  if(/[/\\:*?"<>|\x00-\x1f\x7f]/.test(newName)){try{showToast(T('pgn_cache_name_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}return;}
   _pgnCacheOpInProgress=true;
   // v1.2.4 round-84 (R77 BUG-10/FUNC-04): Java's renamePGNCache now returns a
   //   structured status — "OK" | "PARTIAL" (renamed but tags lost) | "FAILED".
