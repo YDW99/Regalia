@@ -1676,3 +1676,13 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,872,720 B / 30,451 LF / 01a7cd208d1c980794a5158e3bc8cff4ee9f1e6852fcb8a41e33c370867b9780**（上一轮 1,871,636 B / 30,423 LF / `0b4f4895…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
 - 人工轨同批：`.github/README.md` 四个在役脚本的断言总数按 CI 实测更新（round113 45→48、round114 350→477、round115 103→107、round116 28→30）；`unzip-folder-optimized.yml` 的 `github.ref_name` 不再由模板引擎展开进 shell（改为 `env: BRANCH` + `"$BRANCH"`），消除分支名注入。
 - 本轮不改任何历史行。
+
+## v1.2.4 round-146（2026-12-13）— 外部审查 P1 三项 + 文案（bundle 重建）
+
+- 起因：外部 `chess.html` 全量审查报告（28 项）。本轮只实施**已对当前代码核验成立**的三项；其余条目的核验结论见 worklog。
+- **R-02** `ui.js` `_recoveryDecision`：超时不再删除**退出存档**（`snap.exitSave===true`）。原先超时与「拒绝恢复」共用终态处理，来电／锁屏／通知打断 30 秒提示后存档被静默删除。崩溃快照仍按原契约消费（`o07` 断言不变）。
+- **R-05** `game-logic.js` resize 处理器：软键盘弹起同样触发 `resize`，整页 `render()` 会销毁正在输入的输入框。非转屏且焦点在 `INPUT`/`TEXTAREA` 时直接返回。
+- **R-27** `game-logic.js` i18n：`'book'` 英文标签 `Mediocre` → **`Ordinary`**（中文「平常」不变，CSS 类 `.book` 不变）。
+- 已核验为**已修复**（不重复实施）：R-01（`executeMove` 已清 `_redoStack`）、R-04（`isFirst` 作用于过滤后的 `halfMoves`）、R-06（`window.onerror` 已不再写快照）。
+- **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,873,272 B / 30,456 LF / 5a8f5acc796cb1c78418cb308f5d253e0bb690bb92e6347b99b6d52f61847d7c**（上一轮 1,872,720 B / 30,451 LF / `01a7cd20…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
+- 本轮不改任何历史行。

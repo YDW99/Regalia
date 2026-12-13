@@ -1886,3 +1886,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - bundle 重建两次 `cmp` 一致：1,872,720 B / 30,451 LF / `01a7cd20…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
 - 人工轨：`.github/README.md` 四个在役断言数按 CI 实测更新；工作流 `github.ref_name` 改走 `env: BRANCH` + `"$BRANCH"`，消除分支名注入。
 - 未实施：`EngineService.java:687`（第 8 次，公开 SDK stub 缺 `OP_POST_NOTIFICATION`/`checkOpNoThrow(int,int,String)`，已两次 CI 编译失败）；`EngineSettingsHelper.java` 导入回执签名改造（第 3 次出现，纯重构、无行为收益）。
+
+## round-146 外部审查 P1 三项 + 文案（2026-12-13）：bundle 重建
+
+- 起因：外部 `chess.html` 审查报告（0 P0 / 6 P1 / 17 P2 / 5 P3）。报告审的是旧 bundle（30,394 行），行号已漂移，逐条按内容重新定位。
+- 实施：R-02（超时保留退出存档，崩溃快照仍消费）、R-05（软键盘 resize 不整页重渲染）、R-27（`Mediocre` → `Ordinary`）。
+- 已核验为已修复：R-01、R-04、R-06。
+- 门禁：`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 11 脚本 477 断言（含量恢复相关成员，R-02 收窄后未破 `o07` 契约）。
+- bundle 重建两次 `cmp` 一致：1,873,272 B / 30,456 LF / `5a8f5acc…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
+- 未核验／未实施：R-03、R-07～R-26、R-28 —— 需逐条对当前代码核验后再实施。

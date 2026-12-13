@@ -915,10 +915,11 @@ function _recoveryDecision(kind){
       applied=_recoveryApplySnapshot(snap);
     }
   }
-  // The snapshot is consumed on EVERY terminal path (applied / refused /
-  // timed out): leaving it behind would re-prompt on the next launch and
-  // keep a stale state alive.
-  _recoveryClearSnapshot();
+  // v1.2.4 round-146: a TIMEOUT is not a decision -- an EXIT save the user never answered
+  //   (call, lock screen, notification) must survive, or the game is silently deleted. A
+  //   crash snapshot is still consumed (o07 asserts it), as is every other terminal path.
+  const _keepForTimeout=(kind==='timeout'&&!!snap&&snap.exitSave===true);
+  if(!_keepForTimeout)_recoveryClearSnapshot();
   if(kind==='restore'&&!applied){
     try{showToast(T('recovery_restore_failed'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }

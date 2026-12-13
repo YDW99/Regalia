@@ -577,7 +577,7 @@ const _i18n={
 'mistake':{zh:'错着',en:'Mistake'},
 'good':{zh:'正着',en:'Good'},
 'inaccuracy':{zh:'缓着',en:'Inaccuracy'},
-'book':{zh:'平常',en:'Mediocre'},
+'book':{zh:'平常',en:'Ordinary'},
 'winning':{zh:'你赢了',en:'You Won'},
 'losing':{zh:'你输了',en:'You Lost'},
 'draw_game':{zh:'和棋',en:'Draw'},
@@ -1007,6 +1007,10 @@ let _skipReviewBodyScrollRestore=false;
 window.addEventListener('resize',()=>{
   clearTimeout(_resizeTimer);
   _resizeTimer=setTimeout(()=>{
+    // v1.2.4 round-146: a soft keyboard popup fires resize too, and a full render then
+    //   destroys the input the user is typing in. A real rotation still re-renders.
+    const _ae=(typeof document!=='undefined'&&document.activeElement)?document.activeElement:null;
+    if(!_isOrientationChange&&_ae&&(_ae.tagName==='INPUT'||_ae.tagName==='TEXTAREA'))return;
     const _oldCell=CELL;
     _recalcCellSize();
     if(CELL!==_oldCell||_isOrientationChange){
