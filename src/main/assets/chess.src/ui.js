@@ -5920,7 +5920,13 @@ const mr=moveRecords[i];
 // so reviewStates indices stay aligned with moveRecords. No move is applied.
 // cloneS is required here because `s` is not reassigned in this branch —
 // without it, all null-placeholder entries would share the same `s` reference.
-if(mr===null){reviewStates.push({state:cloneS(s),lastMove:null});continue;}
+if(mr===null){
+  // v1.2.4 round-148: a SKIPPED token is not the black-to-move placeholder — the live
+  //   replay marks the repetition history unknown there, and the rebuild must too, or the
+  //   review recounts the unchanged positions and invents a fivefold draw.
+  if(typeof _getSkippedMoveRecordIdx==='function'&&_getSkippedMoveRecordIdx().has(i))s.repetitionUnknown=true;
+  reviewStates.push({state:cloneS(s),lastMove:null});continue;
+}
 // Robust from/to parsing: mr.from/mr.to may be strings ("e2") or objects ({row:6,col:4}).
 // After PGN import they're always strings (posAlg output). During play they may be objects.
 let from=null,to=null;

@@ -3480,6 +3480,17 @@ function getAI_LEVELS(){return[
  * When displaying ⚙️, aiLevel still holds the last explicitly selected level (1-7)
  * for engineGo() — ⚙️ is purely a display indicator, not an operational level.
  */
+// v1.2.4 round-148: setDifficultyLevel() writes aiLevel at once, but getEffectiveAILevel()
+//   reads engineSettingsData, which only follows in the onGameDifficultyChanged() callback.
+//   A dispatch that wins that race would send the PREVIOUS level (Java then re-applies that
+//   Elo, and the endgame entry reads it too). This holds the unconfirmed selection until the
+//   callback arrives; null means "nothing pending", so custom Elo keeps its current meaning.
+let _pendingDifficultyLevel=null;
+function setPendingDifficultyLevel(v){_pendingDifficultyLevel=(Number.isInteger(v))?v:null;}
+function getDispatchAILevel(){
+  if(_pendingDifficultyLevel!==null)return _pendingDifficultyLevel;
+  return (typeof getEffectiveAILevel==='function')?getEffectiveAILevel():aiLevel;
+}
 function getEffectiveAILevel(){
   if(!engineSettingsData)return aiLevel;
   // Level 7: UCI_LimitStrength explicitly disabled
@@ -3665,7 +3676,7 @@ const _goRequestId=_aiMoveRequestId;
 //   the engine actually holds. `aiLevel` is only the last explicitly selected preset, so
 //   a manually set Elo (3500 → ⚙️) was overwritten by the next dispatch with
 //   ELO_MAP[aiLevel] (level 4 → 2442). Level 8 keeps the stored pair (Java side).
-const _dispatchLevel=(typeof getEffectiveAILevel==='function')?getEffectiveAILevel():aiLevel;
+const _dispatchLevel=getDispatchAILevel();
 // v1.2.4 round-100 (T-29): arm the bounded ack watchdog for this dispatch.
 //   Java may skip the onEngineGoStarted ack (compensateRacedStop abandons
 //   a queued go) — the watchdog then treats the request as cancelled
@@ -4081,7 +4092,7 @@ if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAITh
 //   available once the engine is ready).
 // v1.2.4 round-136: the probe must follow the EFFECTIVE level, exactly like the dispatch in
 //   _requestStockfishMove() — a custom Elo (⚙️ / level 8) is not level 7.
-if((typeof getEffectiveAILevel==='function'?getEffectiveAILevel():aiLevel)===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
+if(getDispatchAILevel()===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
 // v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): bare cross-module
 //   assignment routed through tablebase.js's accessor.
 setTbLoading(true);

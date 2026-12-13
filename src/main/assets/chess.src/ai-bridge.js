@@ -5840,6 +5840,8 @@ function onGameDifficultyChanged(limitStrength,elo){
   if(!engineSettingsData)return;
   engineSettingsData.limitStrength=!!limitStrength;
   if(elo>0)engineSettingsData.elo=Number.parseInt(elo)||2800;
+  // v1.2.4 round-148: the settings now carry the selection, so nothing is pending any more.
+  if(typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(null);
   // If config panel is open, refresh its display
   if(document.querySelector('.dov[role="dialog"]'))renderEngineConfigAndUpdate();
   // Re-render toolbar to reflect updated difficulty level immediately

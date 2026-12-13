@@ -1697,3 +1697,14 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变。
 - 另一条待决定项 `EngineSettingsHelper.java:289`（导入回执签名改造，第 3 次出现）**已闭合**：R139b／g／h 已让 `Callbacks.setEngineLimitEloPair` 返回 `boolean[]`，回执已是 `success = notSavedCount == 0`、`Imported N` 只数真正存下的、附 `(partial: N setting(s) not saved)` 并逐键标记。
 - 本轮不改任何历史行。
+
+## v1.2.4 round-148（2026-12-13）— 待确认选档优先 / 复盘跳步 / 预检长代数（bundle 重建）
+
+- 起因：CodeRabbit b42 遗留三条（#4 `game-logic.js:3664`、#5 `tablebase.js:1804`、#6 `tablebase.js:3039`），根因均已读码核实。
+- **#4** `game-logic.js` / `ui-interactions.js` / `ai-bridge.js`：新增 `_pendingDifficultyLevel` —— `setDifficultyLevel()` 立刻写 `aiLevel`，而 `getEffectiveAILevel()` 读的是要等 `onGameDifficultyChanged()` 回调的 `engineSettingsData`；派发抢跑会发旧档位（Java 随后按旧档位重设 Elo，残局库入口也读它）。两个派发入口改用 `getDispatchAILevel()`：有待确认选档就用它，否则仍由实际设置决定（自定义 Elo 语义不变）。只有真正同步到 Java 的选档才置位（无桥时没有回调可清）。
+- **#5** `tablebase.js` / `ui.js`：实战回放在跳步处设了 `repetitionUnknown`，但 `enterReview()` 重建时把所有 `null` 记录都当「黑方先行占位」，把未变的局面重新数成五次重复。新增 `_skippedMoveRecordIdx` 记住跳步索引，复盘重建对跳步后的局面继承 `repetitionUnknown`；占位项行为不变。
+- **#6** `tablebase.js` `_pgnLooksParseable`：预检正则新增长代数分支（`e2e4` / `e2-e4` / `Nb1c3` / `e7e8Q`）。回放器本就能由起止格匹配唯一合法着法，原先预检不认会让文件选择入口拒绝有效棋谱。仅含标签或注释的文件仍然拒绝。
+- 自证（本地脚本，加载生产 bundle）：7 项全 PASS。`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 11 脚本 477 断言。
+- **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,875,571 B / 30,490 LF / 0ee6c43940cceb24dccfba6a6333ca9bfb91a71968fa20979267245036784f1f**（上一轮 1,873,272 B / 30,456 LF / `5a8f5acc…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
+- 未实施：b42 #3 `game-logic.js:3119`（已接受申领按复盘步骤匹配）—— 需要把「当前复盘步骤」穿透进 `gameStatus()`，而 `cloneS` 不保留自定义标记，状态里带不住步骤，属结构性改动。
+- 本轮不改任何历史行。

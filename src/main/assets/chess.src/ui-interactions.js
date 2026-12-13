@@ -1442,13 +1442,18 @@ function setDifficultyLevel(level){
     return;
   }
   aiLevel=level;
+  let _synced=false;
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge&&typeof AndroidBridge.syncGameDifficulty==='function'){
       AndroidBridge.syncGameDifficulty(level);
+      _synced=true;
     }
   }catch(e){
     console.warn('[AI] syncGameDifficulty failed:',e?.message?e.message:e);
   }
+  // v1.2.4 round-148: only a selection that actually reached Java is "pending"; without a
+  //   bridge there is no callback to clear it, so it must not be armed.
+  if(_synced&&typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(level);
   render();
 }
 

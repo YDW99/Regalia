@@ -1904,3 +1904,13 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 未做运行时验证（无 Android 运行时）；「失败即放行」的保证是结构性的（`catch (Throwable)` → true）。
 - `fact:java-lines` 20,171 → 20,196；bundle 未重建，指针与 pin 不变。
 - `EngineSettingsHelper.java:289` 已由 R139b／g／h 闭合，不再处理。
+
+## round-148 待确认选档优先 / 复盘跳步 / 预检长代数（2026-12-13）：bundle 重建
+
+- 起因：CodeRabbit b42 遗留 #4／#5／#6，根因均已核实。
+- #4：`_pendingDifficultyLevel` + `getDispatchAILevel()`，两个派发入口优先未确认选档；`onGameDifficultyChanged()` 清位；仅真正同步到 Java 时才置位。
+- #5：`_skippedMoveRecordIdx` 记住跳步索引，`enterReview()` 对跳步后的局面继承 `repetitionUnknown`（占位项不变）。
+- #6：预检正则新增长代数分支（`e2e4` 等）；仅标签/注释的文件仍拒绝。
+- 自证 7 项全 PASS；`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 477 断言。
+- bundle 重建两次 `cmp` 一致：1,875,571 B / 30,490 LF / `0ee6c439…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
+- 未实施：b42 #3（需把复盘步骤穿透进 `gameStatus()`，`cloneS` 不保留自定义标记）。

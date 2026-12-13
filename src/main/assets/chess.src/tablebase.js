@@ -1800,6 +1800,9 @@ function importPGN(pgnText,preText){
   // validated moves with correct notation and post-move states.
   let moveIdx=0;
   let replayState=startState;
+  // v1.2.4 round-148: the review rebuild must tell a SKIPPED token from the black-to-move
+  //   placeholder, but both are a plain null in moveRecords — remember the indices here.
+  _skippedMoveRecordIdx=new Set();
 
   for(const parsedMove of result.moves){
     // v1.0.3 patch: handle "skipped" placeholder moves (invalid SAN that
@@ -1813,6 +1816,7 @@ function importPGN(pgnText,preText){
       // v1.2.4 round-126: a skipped token was never a real position — every later state
       //   inherits repetitionUnknown, so a repetition claim cannot be invented from it.
       replayState.repetitionUnknown=true;
+      _skippedMoveRecordIdx.add(moveRecords.length);
       moveRecords.push(null);
       // v1.2.3 round-49 (F2): the parse phase advances side-to-move (and
       //   fullMoveNumber when black was to move) on a skipped token — see
@@ -3017,6 +3021,10 @@ function onPGNFileRead(content,requestId){
 // v1.2.4 round-125: a cheap structural check run BEFORE a picked file is allowed to
 //   replace the previous request. It is not the parser — it only rejects text that
 //   carries neither PGN tags, nor a result marker, nor a single SAN movetext token.
+// v1.2.4 round-148: the indices of moveRecords entries that came from a SKIPPED (invalid)
+//   token rather than the black-to-move placeholder. Read by enterReview()'s rebuild.
+let _skippedMoveRecordIdx=new Set();
+function _getSkippedMoveRecordIdx(){return _skippedMoveRecordIdx;}
 function _pgnLooksParseable(text){
   // v1.2.4 round-126: the pre-check must agree with the real parser, which returns
   //   null when a PGN yields no move (tablebase.js `moves.length===0`). Tags and a
@@ -3059,7 +3067,9 @@ function _pgnLooksParseable(text){
   // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
   //   must not reject a file whose only move is written in lower case.
   // v1.2.4 round-136: ... nor one written in mixed case (O-o), which upper-cases to O-O.
-  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|[Oo]-[Oo](?:-[Oo])?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
+  // v1.2.4 round-148: long algebraic (e2e4 / e2-e4 / Nb1c3 / e7e8Q) is replayed by the
+  //   parser, so the pre-check must accept it too — otherwise a valid file is refused.
+  return /\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|[KQRBN]?[a-h][1-8][-x]?[a-h][1-8](?:=?[QRBN])?|[Oo]-[Oo](?:-[Oo])?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=?[QRBN])?|[a-h][1-8](?:=?[QRBN])?)[+#]?(?![A-Za-z0-9])/.test(body);
 }
 function onPGNFileReadFailed(requestId){
   // v1.2.4 round-124 (B10-03): the previous request's notice is still the user's
