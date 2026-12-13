@@ -1073,30 +1073,100 @@ jobs:
           #   AND leaves a tail for the ERR trap annotation. The `in_group`
           #   flag lets the trap close the group when a guardrail aborts.
           #   Success path, rc and the five call sites are unchanged.
+          # v1.2.4 round-139o (stage 2): 17 of the 28 guardrails are PURE READ-ONLY --
+          #   they read the tree, write at most their own mkdtemp (bundle-harness.js) and
+          #   assert no wall clock, so they cannot interfere with each other. Setting
+          #   defer_guardrails=1 queues them instead of running them; run_queued() then
+          #   runs the whole queue through a 4-slot sliding window and prints every
+          #   ::group:: in the ORIGINAL queue order, so the log still reads like a serial
+          #   battery. Fail-closed is unchanged: a queued guardrail that fails still reds
+          #   the step through the same ERR trap, with the same named annotation and tail.
+          #   Everything that writes the tree, compiles Java or asserts timing stays serial:
+          #   build-concurrency.py really rewrites src/main/assets/chess.html (and
+          #   bundle-harness.js compares that file byte-for-byte), syntax-checks.py reads it
+          #   and py_compiles, and the round112/114/115/116 harnesses are timing-sensitive.
+          #   The call sites below stay byte-identical to round-139m on purpose:
+          #   round113-workflow-contract-test.js counts them (32-item battery) and
+          #   round116-verifier-manifest-test.py requires each one to be classified live.
+          defer_guardrails=0
+          queue=()
           run_guard() {
             local file="$1"; shift
-            if [ -f "$file" ]; then
-              local started=$SECONDS
+            if [ ! -f "$file" ]; then
+              echo "::notice::guardrail not landed yet (segment inactive): $file"
+              return 0
+            fi
+            if [ "$defer_guardrails" -eq 1 ]; then
+              queue+=("$file" "$@")
+              return 0
+            fi
+            local started=$SECONDS
+            in_group=1
+            current_guard="guardrail $file"
+            echo "::group::guardrail $file"
+            # v1.2.4 round-139m: bound each guardrail (600s, SIGKILL 10s later) so a hang fails
+            #   fast with a NAMED annotation instead of eating the job's 15-minute timeout with
+            #   no diagnostic. No pass/fail semantics change: the ERR trap still fires on any
+            #   non-zero exit, timeout included.
+            timeout -k 10 600 "$@" "$file" 2>&1 | tee /tmp/guardrail-last.log
+            in_group=0
+            current_guard=""
+            echo "::endgroup::"
+            echo "::notice::guardrail $file took $((SECONDS - started))s"
+          }
+
+          # Runs the deferred read-only guardrails. Each worker buffers its own log and
+          #   result, so ::group:: blocks never interleave and a failing guardrail is still
+          #   named by the ERR trap. `trap - ERR` inside the worker is mandatory: set -E
+          #   would otherwise fire the parent trap in the subshell and exit it before the
+          #   result is recorded.
+          run_queued() {
+            local count=$(( ${#queue[@]} / 2 ))
+            [ "$count" -eq 0 ] && return 0
+            local i f ip log rc dur running=0 first=""
+            for (( i = 0; i < count; i++ )); do
+              f="${queue[$((i * 2))]}"; ip="${queue[$((i * 2 + 1))]}"
+              log="/tmp/guardrail-queued-$i.log"
+              while [ "$running" -ge 4 ]; do wait -n || true; running=$((running - 1)); done
+              ( trap - ERR; set +e; s=$SECONDS; timeout -k 10 600 "$ip" "$f" > "$log" 2>&1; printf '%s %s\n' "$?" "$((SECONDS - s))" > "$log.meta" ) &
+              running=$((running + 1))
+            done
+            wait || true
+            for (( i = 0; i < count; i++ )); do
+              f="${queue[$((i * 2))]}"
+              log="/tmp/guardrail-queued-$i.log"
               in_group=1
-              current_guard="guardrail $file"
-              echo "::group::guardrail $file"
-              # v1.2.4 round-139m: bound each guardrail (600s, SIGKILL 10s later) so a hang fails
-              #   fast with a NAMED annotation instead of eating the job's 15-minute timeout with
-              #   no diagnostic. No pass/fail semantics change: the ERR trap still fires on any
-              #   non-zero exit, timeout included.
-              timeout -k 10 600 "$@" "$file" 2>&1 | tee /tmp/guardrail-last.log
+              current_guard="guardrail $f"
+              echo "::group::guardrail $f"
+              cat "$log"
               in_group=0
               current_guard=""
               echo "::endgroup::"
-              echo "::notice::guardrail $file took $((SECONDS - started))s"
-            else
-              echo "::notice::guardrail not landed yet (segment inactive): $file"
+              rc=1; dur=0
+              if [ -s "$log.meta" ]; then
+                read -r rc dur < "$log.meta" || true
+              else
+                echo "::error::guardrail $f produced no result (worker died)"
+              fi
+              echo "::notice::guardrail $f took ${dur}s"
+              if [ "$rc" -ne 0 ]; then
+                echo "::error::guardrail $f FAILED (rc=$rc)"
+                if [ -z "$first" ]; then first="$f"; cp "$log" /tmp/guardrail-last.log; fi
+              fi
+            done
+            if [ -n "$first" ]; then
+              current_guard="guardrail $first"
+              return 1
             fi
+            return 0
           }
 
           # v1.2.4 round-108 (F-03): switched from a bare call to run_guard so a
           #   missing file emits ::notice:: instead of aborting the whole step
           #   with "command not found".
+          # v1.2.4 round-139o: the six read-only guardrails of this block are queued
+          #   for the parallel flush at the end of the battery.
+          defer_guardrails=1
           run_guard verifier/v13/eval-persistence-test.js node
           run_guard verifier/v13/draw-claim-scope-test.js node
           run_guard verifier/v13/archive-scan-lzma-test.py python3
@@ -1132,6 +1202,9 @@ jobs:
           #   consecutive builds verified identical).
           #   No new mechanism, no new check( — the 27/38 statement-level counts
           #   are untouched.
+          # v1.2.4 round-139o: back to serial -- these five write the tree (chess.html,
+          #   javac temp trees, verifier/runs) or spawn process groups.
+          defer_guardrails=0
           run_guard verifier/v13/syntax-checks.py python3
           run_guard verifier/v13/source-checks.py python3
           run_guard verifier/v13/atomic-file-store-test.py python3
@@ -1140,6 +1213,9 @@ jobs:
 
           # v1.2.4 round-112: the six new JS guardrails. Node only — no new
           #   toolchain dependency, so these are unconditional.
+          # v1.2.4 round-139o: queued -- these eight only read the tree (the two
+          #   bundle-harness users build into their own mkdtemp).
+          defer_guardrails=1
           run_guard verifier/v13/ep-repetition-test.js node
           run_guard verifier/v13/multipv-display-test.js node
           run_guard verifier/v13/pgn-clock-nag-test.js node
@@ -1157,6 +1233,9 @@ jobs:
 
           # v1.2.4 round-112: the Java guardrails need the setup-java step
           #   above. ALL-OR-NOTHING: drop this block and that step together.
+          # v1.2.4 round-139o: back to serial -- javac harnesses with A/B baselines and
+          #   timing assertions, plus round114's own internal thread pool.
+          defer_guardrails=0
           run_guard verifier/v13/round112-run-all.py python3
           run_guard verifier/v13/round112-o03-batch-test.py python3
           run_guard verifier/v13/round112-o03-ab-diff-test.py python3
@@ -1184,9 +1263,16 @@ jobs:
           #   so it is where "wiki vs code" drift can be judged without
           #   reddening on an intermediate direct push. publish-wiki.yml keeps
           #   running them too, right before it mirrors docs/wiki/ out.
+          # v1.2.4 round-139o: queued -- the three wiki gates only read docs/wiki/.
+          defer_guardrails=1
           run_guard verifier/v13/wiki-facts.py python3
           run_guard verifier/v13/wiki-links.py python3
           run_guard verifier/v13/wiki-ledger.py python3
+          defer_guardrails=0
+          # v1.2.4 round-139o: the deferred read-only guardrails run HERE, after every
+          #   tree-writing guardrail has finished, so no reader can observe a half-written
+          #   chess.html. A failure here fails the step exactly like a serial one.
+          run_queued
 
       - name: Upload the gated candidate tree
         if: github.event_name != 'pull_request' && steps.check_zip.outputs.exists == 'true'
