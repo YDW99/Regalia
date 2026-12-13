@@ -1686,3 +1686,14 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 已核验为**已修复**（不重复实施）：R-01（`executeMove` 已清 `_redoStack`）、R-04（`isFirst` 作用于过滤后的 `halfMoves`）、R-06（`window.onerror` 已不再写快照）。
 - **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,873,272 B / 30,456 LF / 5a8f5acc796cb1c78418cb308f5d253e0bb690bb92e6347b99b6d52f61847d7c**（上一轮 1,872,720 B / 30,451 LF / `01a7cd20…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
 - 本轮不改任何历史行。
+
+## v1.2.4 round-147（2026-12-13）— API 23 通知开关（反射 + 失败即视为已启用）
+
+- 起因：`EngineService.java:687`（第 8 次提出）。R139i／R139k 两次直接引用隐藏 API 都在 CI 编译失败（公开 SDK stub 里没有 `AppOpsManager.OP_POST_NOTIFICATION` 与 `checkOpNoThrow(int,int,String)`），已撤回。
+- 本轮改为**反射**：`notificationsEnabledApi23(Context)` 用 `Class.forName` + `getField` + `getMethod` + `invoke` 取 `checkOpNoThrow` 的结果，源码里不出现任何隐藏符号 —— 公开 stub 与完整框架都能编译。
+- **健壮性优先**：任何失败（服务缺失、字段／方法不存在、invoke 异常、返回类型不符）一律 `return true`（视为已启用）—— 这条检查只能抑制一条本该投递的通知，绝不能阻断一条能用的通知；`catch (Throwable)` 兜底并记一条 `Log.w`。
+- `updateNotification` 在 `SDK_INT < N`（minSdk 23，即仅 API 23）时走这条；API 24+ 仍用 `areNotificationsEnabled()`，API 26+ 仍查渠道重要性，行为不变。
+- `fact:java-lines` 20,171 → 20,196。
+- **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变。
+- 另一条待决定项 `EngineSettingsHelper.java:289`（导入回执签名改造，第 3 次出现）**已闭合**：R139b／g／h 已让 `Callbacks.setEngineLimitEloPair` 返回 `boolean[]`，回执已是 `success = notSavedCount == 0`、`Imported N` 只数真正存下的、附 `(partial: N setting(s) not saved)` 并逐键标记。
+- 本轮不改任何历史行。

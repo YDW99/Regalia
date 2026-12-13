@@ -1895,3 +1895,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 门禁：`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 11 脚本 477 断言（含量恢复相关成员，R-02 收窄后未破 `o07` 契约）。
 - bundle 重建两次 `cmp` 一致：1,873,272 B / 30,456 LF / `5a8f5acc…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
 - 未核验／未实施：R-03、R-07～R-26、R-28 —— 需逐条对当前代码核验后再实施。
+
+## round-147 API 23 通知开关：反射 + 失败即视为已启用（2026-12-13）：bundle-free
+
+- 起因：`EngineService.java:687` 第 8 次提出；R139i／R139k 直接引用隐藏 API 两次 CI 编译失败后撤回。
+- 方案（健壮性优先）：`notificationsEnabledApi23()` 全反射取 `AppOpsManager.checkOpNoThrow(OP_POST_NOTIFICATION, myUid, pkg)`；任何失败 `return true`（不阻断通知），`catch (Throwable)` + `Log.w`。
+- 编译：本地 javac（完整框架 jar）仍只剩既有 `BuildConfig`／`R` 报错，改动区间零报错；源码不含隐藏符号，公开 stub 亦可编译。
+- 未做运行时验证（无 Android 运行时）；「失败即放行」的保证是结构性的（`catch (Throwable)` → true）。
+- `fact:java-lines` 20,171 → 20,196；bundle 未重建，指针与 pin 不变。
+- `EngineSettingsHelper.java:289` 已由 R139b／g／h 闭合，不再处理。

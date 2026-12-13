@@ -685,6 +685,12 @@ public class EngineService extends Service {
             //   its dedup cache, so a later grant would never re-publish until the
             //   status text changes. areNotificationsEnabled() is API 24+.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !nm.areNotificationsEnabled()) return false;
+            // v1.2.4 round-147: API 23 has no areNotificationsEnabled(); the AppOps check is a
+            //   HIDDEN API, so it is reached by reflection -- a direct reference does not
+            //   compile against the public SDK stub (R139i/R139k both failed that way). Any
+            //   failure counts as "enabled": the check may suppress a notification we would
+            //   otherwise deliver, never block a working one.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N && !notificationsEnabledApi23(context)) return false;
             // v1.2.4 round-125: areNotificationsEnabled() is APP-wide — a user who silenced
             //   this channel alone still reports enabled, and notify() would drop silently.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -777,5 +783,24 @@ public class EngineService extends Service {
         // via updateNotification() restores the notification.
         notification.flags |= Notification.FLAG_NO_CLEAR;
         return notification;
+    }
+
+    /** v1.2.4 round-147: the API 23 notification-enabled check. AppOpsManager's
+     *  OP_POST_NOTIFICATION and checkOpNoThrow(int,int,String) are @hide, so they are reached
+     *  by reflection. Returns true whenever the answer cannot be established, so a missing
+     *  field / method / service can never block a notification. */
+    private static boolean notificationsEnabledApi23(Context context) {
+        try {
+            Object appOps = context.getSystemService(Context.APP_OPS_SERVICE);
+            if (appOps == null) return true;
+            Class<?> appOpsClass = Class.forName("android.app.AppOpsManager");
+            int op = appOpsClass.getField("OP_POST_NOTIFICATION").getInt(null);
+            Object mode = appOpsClass.getMethod("checkOpNoThrow", int.class, int.class, String.class)
+                    .invoke(appOps, op, android.os.Process.myUid(), context.getPackageName());
+            return !(mode instanceof Integer) || (Integer) mode == 0; // MODE_ALLOWED
+        } catch (Throwable t) {
+            Log.w(TAG, "API 23 notification check unavailable: " + t); // mobsf-ignore: android_logging
+            return true;
+        }
     }
 }
