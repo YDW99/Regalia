@@ -1665,13 +1665,13 @@ public class StockfishNative {
                     return;
                 }
                 int movetime = (level >= 1 && level < MOVETIME_MAP.length) ? MOVETIME_MAP[level] : 5000;
-                beginGoStartAck();
+                beginGoStartAck(enqSeq);
                 try {
                     if (sendUciCommand("go movetime " + movetime, enqSeq)) {
                         postJsCallback("onEngineGoStarted(" + requestId + ")");
-                        endGoStartAckAndDeliverEarly();
+                        endGoStartAckAndDeliverEarly(enqSeq);
                     } else {
-                        cancelGoStartAck();
+                        cancelGoStartAck(enqSeq);
                         synchronized (stateLock) { currentState = STATE_NONE; }
                         // v1.2.4 round-134: a go CANCELLED by a stop never reached the engine —
                         //   reporting it as a write failure shows a bogus toast (e.g. on resign).
@@ -1680,7 +1680,7 @@ public class StockfishNative {
                         postGoFailedUnlessCancelled(requestId, enqSeq);
                     }
                 } finally {
-                    cancelGoStartAck();
+                    cancelGoStartAck(enqSeq);
                 }
             }
         }, TAG_GO_INTERNAL);
@@ -1802,21 +1802,21 @@ public class StockfishNative {
                 // UCI go command with time management. Stockfish 18 will allocate
                 // search time intelligently based on remaining clock + increment.
                 if (stopArrivedDuringSetup(enqSeq, TAG_GO_TIMED)) return;
-                beginGoStartAck();
+                beginGoStartAck(enqSeq);
                 try {
                     if (sendUciCommand("go wtime " + _wtime + " btime " + _btime +
                                    " winc " + _winc + " binc " + _binc, enqSeq)) {
                         postJsCallback("onEngineGoStarted(" + requestId + ")");
-                        endGoStartAckAndDeliverEarly();
+                        endGoStartAckAndDeliverEarly(enqSeq);
                     } else {
-                        cancelGoStartAck();
+                        cancelGoStartAck(enqSeq);
                         synchronized (stateLock) { currentState = STATE_NONE; }
                         // v1.2.4 round-134: see engineGoInternal — a stop-cancelled go is not a
                         //   write failure.
                         postGoFailedUnlessCancelled(requestId, enqSeq);
                     }
                 } finally {
-                    cancelGoStartAck();
+                    cancelGoStartAck(enqSeq);
                 }
                 if (setupElapsedMs > 100) {
                     Log.i(TAG, "engineGoTimed: setup took " + setupElapsedMs + "ms, deducted from clock; wtime=" + _wtime + " btime=" + _btime + " margin=" + safetyMarginMs);
@@ -4188,33 +4188,44 @@ public class StockfishNative {
     //   arrives before onEngineGoStarted. While a start receipt is pending the move is
     //   held and delivered right after it; a failed write never delivers it.
     private final Object _goStartAckLock = new Object();
-    // Only the single-threaded go executor arms this, so it always belongs to the
-    //   search whose start receipt is about to be posted.
+    // v1.2.4 round-143: _engineExecutor is RECREATED after shutdown(), so a late go task of the
+    //   OLD executor can still run its finally while the NEW executor's task owns the pending
+    //   receipt. Every mutator therefore carries the owning enqSeq: an unowned cancel cleared the
+    //   replacement search's pending flag AND its held bestmove, which then reached JS before
+    //   onEngineGoStarted and was discarded -- the move was lost until the 360s safety timer.
+    //   0L means "nobody owns it"; _cmdSeq starts at 0, so incrementAndGet() never returns 0.
     private boolean _goStartAckPending = false;
+    private long _goStartAckOwner = 0L;
     private String _heldBestMoveUci = null;
     private String _heldBestMoveMultiPV = null;
 
-    private void beginGoStartAck() {
+    private void beginGoStartAck(long owner) {
         synchronized (_goStartAckLock) {
+            if (_goStartAckOwner > owner) return; // a newer go request already owns the receipt
             _goStartAckPending = true;
+            _goStartAckOwner = owner;
             _heldBestMoveUci = null;
             _heldBestMoveMultiPV = null;
         }
     }
 
-    private void cancelGoStartAck() {
+    private void cancelGoStartAck(long owner) {
         synchronized (_goStartAckLock) {
+            if (_goStartAckOwner != owner) return; // superseded -- not ours to clear
             _goStartAckPending = false;
+            _goStartAckOwner = 0L;
             _heldBestMoveUci = null;
             _heldBestMoveMultiPV = null;
         }
     }
 
-    private void endGoStartAckAndDeliverEarly() {
+    private void endGoStartAckAndDeliverEarly(long owner) {
         final String uci;
         final String pv;
         synchronized (_goStartAckLock) {
+            if (_goStartAckOwner != owner) return;
             _goStartAckPending = false;
+            _goStartAckOwner = 0L;
             uci = _heldBestMoveUci;
             pv = _heldBestMoveMultiPV;
             _heldBestMoveUci = null;

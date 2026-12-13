@@ -1857,3 +1857,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - `ui.js`：`_recoverySaveSnapshotNow()` 的 `exitSave` 继承改为取两后端中较新者（原先只读 localStorage，原生独有标记被覆盖后一小时过期）。
 - `ai-bridge.js`：`setHumanPlayerName()` 同步落盘（导入会 `persistentSet`，回滚只改内存）。
 - bundle 重建两次 `cmp` 一致：1,871,636 B / 30,423 LF / `0b4f4895…`（上一轮 `71c119c9…`）；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
+
+## round-143 go 起始回执加归属者（2026-12-13）：bundle-free
+
+- 起因：CodeRabbit b43 #15。
+- 根因：`_engineExecutor` 在 `shutdown()` 后重建 → 新旧两个单线程执行器并存；旧任务的 `finally { cancelGoStartAck(); }` 无归属校验，会清掉新搜索的待发回执与暂存 bestmove。
+- 修法：三个 ack 方法全部携带归属者 `enqSeq`（`0L` 为无归属哨兵）；`cancel`/`end` 仅归属匹配时生效，`begin` 在已有更新归属者时让位；8 个调用点同步。
+- javac（完整框架 jar）复核：只剩既有 `BuildConfig`/`R` 报错，改动区间零报错。
+- 本地 `round112-run-all`/`round115-run-all` 报 FAILED —— 已用 R139n 的 `StockfishNative.java` 对照，失败集合完全相同，属本地环境限制，非本轮引入。
+- bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变；`fact:java-lines` 20,160 → 20,171。

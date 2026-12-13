@@ -1646,3 +1646,12 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - `ai-bridge.js`：`setHumanPlayerName()` 同步落盘 `Regalia_humanName` —— `importPGN` 会 `persistentSet` 导入名，而回滚只改内存，界面显示原名、存储仍是导入名，下次启动变回。
 - **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,871,636 B / 30,423 LF / 0b4f489561b7d21953c5868364cc7ab769b779efff0ca2c1e6ce9a8ae98a18dd**（上一轮 1,870,282 B / 30,405 LF / `71c119c9…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
 - 本轮不改任何历史行。
+
+## v1.2.4 round-143（2026-12-13）— go 起始回执加归属者（bundle-free）
+
+- 起因：CodeRabbit b43 #15 —— 迟到的 go 任务会清掉替换搜索的开始回执。
+- `_engineExecutor` 在 `shutdown()` 后会重建（`StockfishNative.java:495-500`），所以旧执行器里迟到的 go 任务仍可能跑 `finally { cancelGoStartAck(); }`，而此时新执行器的任务已持有待发回执。
+- 原先三个 ack 方法都没有归属校验：旧任务的取消会清掉新搜索的 `_goStartAckPending` 与暂存 bestmove，随后新搜索的 bestmove 先于 `onEngineGoStarted` 到达 JS 被丢弃 —— 一步棋丢失，只能等 360s 兜底。
+- `beginGoStartAck` / `cancelGoStartAck` / `endGoStartAckAndDeliverEarly` 改为携带归属者 `enqSeq`（进程内单调唯一，`_cmdSeq` 从 0 起，`0L` 作「无归属」哨兵）：`cancel`/`end` 仅在归属匹配时生效，`begin` 在已有更新归属者时让位；8 个调用点同步。
+- **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,160→20,171。
+- 本轮不改任何历史行。
