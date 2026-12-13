@@ -840,7 +840,13 @@ let _humanPlayerName=null;
 //   "single let + accessor" for cross-module writes; the manifest now follows
 //   it. NO duplicate let is introduced: the declaration stays in this module
 //   and only the write is re-routed.
-function setHumanPlayerName(v){_humanPlayerName=v;}
+function setHumanPlayerName(v){
+  _humanPlayerName=v;
+  // v1.2.4 round-141: importPGN persists the imported name, so the rollback accessor must
+  //   put the persisted key back too -- memory-only left the imported name in storage and
+  //   it came back on the next launch. persistentSet(key,null) removes the key.
+  try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_humanName',v==null?null:v);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+}
 // v1.0.4 Rev24 NEW: Explicit player names from PGN import.
 // When set (non-null), _buildPGNString uses these verbatim for [White]/[Black]
 // instead of the default "你"/"AI对手". Cleared by startGame().

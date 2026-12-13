@@ -1700,6 +1700,10 @@ function _restoreSetupEntrySnap(snap){
   gameState.fullMoveNumber=st.fullMoveNumber;
   gameState.moveHistory=st.moveHistory?st.moveHistory.slice():[];
   gameState.posCount=new Map(st.posCount);
+  // v1.2.4 round-141: cloneS() carries posKey and gameStatus() prefers it over a
+  //   recompute, so restoring without it made repetition counting read the EDITED
+  //   setup position until the next syncHash().
+  gameState.posKey=st.posKey;
   gameState.wk=st.wk?{...st.wk}:null;
   gameState.bk=st.bk?{...st.bk}:null;
   gameState.hash=st.hash||0;

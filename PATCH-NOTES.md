@@ -1637,3 +1637,12 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 未修（判定为不值得）：`java:S116`（`_appliedRecordGeneration` 下划线前缀，与代码库既有 `_camelCase` 约定一致，PR 内已有 49 条同类）；`java:S4087`（`FileIoHelper` 显式 `close()`——那是有意为之，先关再返回才能避免 close 异常顶掉行上限已决定的前缀）。
 - **bundle 未重建**（`chess.src` 未改）：bundle 指针、9 处台账头与 v11/v13 pin 全部不变；`fact:java-lines` 20,159→20,160。
 - 本轮不改任何历史行。
+
+## v1.2.4 round-141（2026-12-13）— 摆棋还原 / 退出快照 / 导入回滚三处状态漂移
+
+- 起因：CodeRabbit b43（review `6315532208`）三条，R139h 落库后分诊为 R141。
+- `ui-interactions.js`：`_restoreSetupEntrySnap()` 补回 `posKey` —— `cloneS()` 带它而恢复漏了它，`gameStatus()` 优先用 `s.posKey` 而非重算，于是还原摆棋后重复计数读的是**编辑后**的键，直到下一次 `syncHash()`。
+- `ui.js`：`_recoverySaveSnapshotNow()` 的 `exitSave` 继承改为取**两个后端中较新**的快照 —— 两个后端写的是同一份 json，标记只可能因写入失败丢失；原先只读 localStorage，原生独有的 exit 标记会被无标记快照覆盖，随后按崩溃快照在一小时后丢弃。
+- `ai-bridge.js`：`setHumanPlayerName()` 同步落盘 `Regalia_humanName` —— `importPGN` 会 `persistentSet` 导入名，而回滚只改内存，界面显示原名、存储仍是导入名，下次启动变回。
+- **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,871,636 B / 30,423 LF / 0b4f489561b7d21953c5868364cc7ab769b779efff0ca2c1e6ce9a8ae98a18dd**（上一轮 1,870,282 B / 30,405 LF / `71c119c9…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
+- 本轮不改任何历史行。

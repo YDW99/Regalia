@@ -1849,3 +1849,11 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - `StockfishNative.java`：新增 `postGoFailedUnlessCancelled(requestId, enqSeq)`，4 个调用点统一；`!(_lastStopSeq >= enqSeq)` → `_lastStopSeq < enqSeq`（long 上等价）。行为不变。
 - 未修：`java:S116`（下划线前缀，代码库约定）、`java:S4087`（显式 close 是 R139h 有意为之）。
 - bundle 未重建：指针、9 处台账头与 v11/v13 pin 不变；`fact:java-lines` 20,159 → 20,160。
+
+## round-141 摆棋还原 / 退出快照 / 导入回滚（2026-12-13）：bundle 重建
+
+- 起因：CodeRabbit b43 三条（R139h 落库后分诊）。
+- `ui-interactions.js`：`_restoreSetupEntrySnap()` 补回 `posKey`（`cloneS()` 带、恢复漏；`gameStatus()` 优先用它）。
+- `ui.js`：`_recoverySaveSnapshotNow()` 的 `exitSave` 继承改为取两后端中较新者（原先只读 localStorage，原生独有标记被覆盖后一小时过期）。
+- `ai-bridge.js`：`setHumanPlayerName()` 同步落盘（导入会 `persistentSet`，回滚只改内存）。
+- bundle 重建两次 `cmp` 一致：1,871,636 B / 30,423 LF / `0b4f4895…`（上一轮 `71c119c9…`）；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。

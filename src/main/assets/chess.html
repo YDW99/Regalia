@@ -8657,7 +8657,13 @@ let _humanPlayerName=null;
 //   "single let + accessor" for cross-module writes; the manifest now follows
 //   it. NO duplicate let is introduced: the declaration stays in this module
 //   and only the write is re-routed.
-function setHumanPlayerName(v){_humanPlayerName=v;}
+function setHumanPlayerName(v){
+  _humanPlayerName=v;
+  // v1.2.4 round-141: importPGN persists the imported name, so the rollback accessor must
+  //   put the persisted key back too -- memory-only left the imported name in storage and
+  //   it came back on the next launch. persistentSet(key,null) removes the key.
+  try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_humanName',v==null?null:v);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+}
 // v1.0.4 Rev24 NEW: Explicit player names from PGN import.
 // When set (non-null), _buildPGNString uses these verbatim for [White]/[Black]
 // instead of the default "你"/"AI对手". Cleared by startGame().
@@ -20519,6 +20525,10 @@ function _restoreSetupEntrySnap(snap){
   gameState.fullMoveNumber=st.fullMoveNumber;
   gameState.moveHistory=st.moveHistory?st.moveHistory.slice():[];
   gameState.posCount=new Map(st.posCount);
+  // v1.2.4 round-141: cloneS() carries posKey and gameStatus() prefers it over a
+  //   recompute, so restoring without it made repetition counting read the EDITED
+  //   setup position until the next syncHash().
+  gameState.posKey=st.posKey;
   gameState.wk=st.wk?{...st.wk}:null;
   gameState.bk=st.bk?{...st.bk}:null;
   gameState.hash=st.hash||0;
@@ -22026,10 +22036,18 @@ function _recoverySaveSnapshotNow(exitSave){
     else{
       // v1.2.4 round-131: a later no-argument save (onPause / pagehide) must NOT revoke the
       //   exit-save eligibility of the SAME game; only a restore / discard / new game does.
+      // v1.2.4 round-141: both backends get the SAME json, so a marker can only be lost
+      //   by a FAILED write. Inherit it from whichever backend still holds the NEWER
+      //   snapshot -- localStorage alone dropped a native-only exitSave, and that snapshot
+      //   then expired as a crash snapshot one hour later.
+      let prev=null;
+      try{prev=JSON.parse(localStorage.getItem('Regalia_recovery')||'null');}catch(e){}
       try{
-        const prev=JSON.parse(localStorage.getItem('Regalia_recovery')||'null');
-        if(prev&&prev.exitSave===true)snap.exitSave=true;
+        const _raw=(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet)?AndroidBridge.persistentGet('Regalia_recovery'):null;
+        const _nativeSnap=_raw?JSON.parse(_raw):null;
+        if(_nativeSnap&&(!prev||(_nativeSnap.timestamp||0)>(prev.timestamp||0)))prev=_nativeSnap;
       }catch(e){}
+      if(prev&&prev.exitSave===true)snap.exitSave=true;
     }
     const json=JSON.stringify(snap);
     try{localStorage.setItem('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}

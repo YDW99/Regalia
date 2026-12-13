@@ -461,10 +461,18 @@ function _recoverySaveSnapshotNow(exitSave){
     else{
       // v1.2.4 round-131: a later no-argument save (onPause / pagehide) must NOT revoke the
       //   exit-save eligibility of the SAME game; only a restore / discard / new game does.
+      // v1.2.4 round-141: both backends get the SAME json, so a marker can only be lost
+      //   by a FAILED write. Inherit it from whichever backend still holds the NEWER
+      //   snapshot -- localStorage alone dropped a native-only exitSave, and that snapshot
+      //   then expired as a crash snapshot one hour later.
+      let prev=null;
+      try{prev=JSON.parse(localStorage.getItem('Regalia_recovery')||'null');}catch(e){}
       try{
-        const prev=JSON.parse(localStorage.getItem('Regalia_recovery')||'null');
-        if(prev&&prev.exitSave===true)snap.exitSave=true;
+        const _raw=(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet)?AndroidBridge.persistentGet('Regalia_recovery'):null;
+        const _nativeSnap=_raw?JSON.parse(_raw):null;
+        if(_nativeSnap&&(!prev||(_nativeSnap.timestamp||0)>(prev.timestamp||0)))prev=_nativeSnap;
       }catch(e){}
+      if(prev&&prev.exitSave===true)snap.exitSave=true;
     }
     const json=JSON.stringify(snap);
     try{localStorage.setItem('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
