@@ -1076,13 +1076,19 @@ jobs:
           run_guard() {
             local file="$1"; shift
             if [ -f "$file" ]; then
+              local started=$SECONDS
               in_group=1
               current_guard="guardrail $file"
               echo "::group::guardrail $file"
-              "$@" "$file" 2>&1 | tee /tmp/guardrail-last.log
+              # v1.2.4 round-139m: bound each guardrail (600s, SIGKILL 10s later) so a hang fails
+              #   fast with a NAMED annotation instead of eating the job's 15-minute timeout with
+              #   no diagnostic. No pass/fail semantics change: the ERR trap still fires on any
+              #   non-zero exit, timeout included.
+              timeout -k 10 600 "$@" "$file" 2>&1 | tee /tmp/guardrail-last.log
               in_group=0
               current_guard=""
               echo "::endgroup::"
+              echo "::notice::guardrail $file took $((SECONDS - started))s"
             else
               echo "::notice::guardrail not landed yet (segment inactive): $file"
             fi
