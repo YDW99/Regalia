@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -503,58 +504,15 @@ public final class StockfishNative {
 '''
 
 
-def production_handoff_timeout(source: str) -> str:
-    """v1.2.4 round-118 (R118-06): read STATS_IMPORT_HANDOFF_TIMEOUT_MS from the
-    production source so the fixture cannot drift from it."""
-    marker = "STATS_IMPORT_HANDOFF_TIMEOUT_MS = "
-    at = source.find(marker)
-    if at < 0:
-        raise AssertionError("STATS_IMPORT_HANDOFF_TIMEOUT_MS disappeared from MainActivity")
-    digits = ""
-    for char in source[at + len(marker):]:
-        if char.isdigit():
-            digits += char
-        elif digits:
-            break
-    if not digits:
-        raise AssertionError("STATS_IMPORT_HANDOFF_TIMEOUT_MS has no numeric value")
-    return digits
-
-
-def production_init_max_retries(source: str) -> int:
-    """v1.2.4 round-152: read INIT_MAX_RETRIES from the production source so the
-    fixture cannot drift from it."""
-    marker = "INIT_MAX_RETRIES = "
-    at = source.find(marker)
-    if at < 0:
-        raise AssertionError("INIT_MAX_RETRIES disappeared from MainActivity")
-    digits = ""
-    for char in source[at + len(marker):]:
-        if char.isdigit():
-            digits += char
-        elif digits:
-            break
-    if not digits:
-        raise AssertionError("INIT_MAX_RETRIES has no numeric value")
-    return int(digits)
-
-
-def production_init_retry_delay(source: str) -> int:
-    """v1.2.4 round-152: read INIT_RETRY_DELAY_MS from the production source so the
-    fixture cannot drift from it."""
-    marker = "INIT_RETRY_DELAY_MS = "
-    at = source.find(marker)
-    if at < 0:
-        raise AssertionError("INIT_RETRY_DELAY_MS disappeared from MainActivity")
-    digits = ""
-    for char in source[at + len(marker):]:
-        if char.isdigit():
-            digits += char
-        elif digits:
-            break
-    if not digits:
-        raise AssertionError("INIT_RETRY_DELAY_MS has no numeric value")
-    return int(digits)
+def production_int(source: str, name: str) -> int:
+    """v1.2.4 round-154: read an int constant from its production DECLARATION, so
+    the fixture cannot drift from it. A free scan past the name would read
+    `= DEFAULT_RETRIES;` as the next number anywhere in the file and `10_000L`
+    as 10, letting these checks silently pass on the wrong value."""
+    match = re.search(r"\b%s\s*=\s*(\d[\d_]*)[Ll]?\s*;" % re.escape(name), source)
+    if not match:
+        raise AssertionError(name + " is not a plain integer literal in MainActivity")
+    return int(match.group(1).replace("_", ""))
 
 
 def main() -> int:
@@ -575,7 +533,7 @@ def main() -> int:
     #   silently substituting a constant-false stub.
     try:
         handoff_src = method(main_source, "static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs)")
-        handoff_timeout = production_handoff_timeout(main_source)
+        handoff_timeout = str(production_int(main_source, "STATS_IMPORT_HANDOFF_TIMEOUT_MS"))
         handoff_case = """run("stats import handoff suppresses only a still-pending dispatch", () -> {
             final long T = MainActivity.STATS_IMPORT_HANDOFF_TIMEOUT_MS;
             check(!MainActivity.statsImportHandoffInFlight(0L, 5000L), "an idle handoff is not in flight");
@@ -593,8 +551,8 @@ def main() -> int:
         handoff_timeout = "10000"
         handoff_case = ""
 
-    init_max_retries = production_init_max_retries(main_source)
-    init_retry_delay = production_init_retry_delay(main_source)
+    init_max_retries = production_int(main_source, "INIT_MAX_RETRIES")
+    init_retry_delay = production_int(main_source, "INIT_RETRY_DELAY_MS")
 
     activity_java = MAIN_TEMPLATE.replace(
         "@@SCHEDULE@@", method(main_source, "private void scheduleInitRetry()")

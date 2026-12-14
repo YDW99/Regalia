@@ -81,7 +81,11 @@ const A='1. e4 e5 2. Nf3 Nc6',B='1. d4 d5 2. c4 e6';
       //   dropped before it can touch the PGN or the heatmap generation.
       h.run("_statsSetImportToken('r153-current');onStatsPGNFileRead('1. c4 e5 *','','r153-stale');");
       check(h.run('_payload.pgn')===A&&h.run('_heatmapGeneration')===generation,'a result carrying a foreign import token changes neither the PGN nor the heatmap generation');
-      h.run("onStatsPGNFileRead('1. d4 d5 *','','r153-current')");h.run('_r114RenderCalls=0');h.renderPgn(A);
+      h.run("onStatsPGNFileRead('1. d4 d5 *','','r153-current')");
+      // v1.2.4 round-154: check the import RESULT before renderPgn(A) rebuilds _payload —
+      //   a token-matching read that no longer writes the PGN would otherwise stay green.
+      check(h.run('_payload.pgn')==='1. d4 d5 *','a token-matching import commits its PGN to the payload');
+      h.run('_r114RenderCalls=0');h.renderPgn(A);
       check(h.requests.length===before+1&&h.run('_heatmapGeneration')===generation+1,'new PGN generation restarts the same content key without reusing its old task');
       h.requests[0].resolve({result:{owner:'pre-import'}});await flush();
       check(h.run('_heatmapCacheResult')===null&&h.run('_r114RenderCalls')===0,'pre-import completion is invalid even when content key is unchanged');

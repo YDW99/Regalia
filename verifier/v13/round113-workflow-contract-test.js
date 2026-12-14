@@ -144,12 +144,28 @@ function checkDocumentationContracts() {
 
   const unzip = workflow('unzip-folder-optimized.yml');
   const guarded = [...unzip.matchAll(/^\s+run_guard\s+(verifier\/\S+)/gm)].map((match) => match[1]);
-  const direct = new Set([...unzip.matchAll(
+  const directCalls = [...unzip.matchAll(
     /^\s+(?:REGALIA_STAGE_MANIFEST="\$STAGE_MANIFEST"\s+)?python3\s+(verifier\/(?:v11|v13)\/(?:source-gate|integration-tests)\.py)\s/gm,
-  )].map((match) => match[1]));
+  )].map((match) => match[1]);
+  const direct = new Set(directCalls);
   const entries = new Set([...guarded, ...direct]);
   const batteryCount = entries.size;
   assert.equal(direct.size, 4, 'source/integration invocation shape changed');
+  // v1.2.4 round-154: a Set hides a second copy of an already-listed command, so
+  //   count the raw calls. Only the v13 source-gate may appear twice — its two
+  //   calls are the if/else branches of ONE execution path.
+  const callCounts = new Map();
+  for (const file of directCalls) callCounts.set(file, (callCounts.get(file) || 0) + 1);
+  for (const [file, count] of callCounts) {
+    assert.equal(count, file === 'verifier/v13/source-gate.py' ? 2 : 1,
+      `${file} is invoked ${count} times on the battery path`);
+  }
+  const gateBranches = [...unzip.matchAll(
+    /^\s+(?:REGALIA_STAGE_MANIFEST="\$STAGE_MANIFEST"\s+)?python3\s+verifier\/v13\/source-gate\.py[^\n]*$/gm,
+  )];
+  assert.equal(gateBranches.length, 2, 'the v13 source-gate if/else branches changed shape');
+  assert.match(unzip.slice(gateBranches[0].index + gateBranches[0][0].length, gateBranches[1].index),
+    /^\s*else\s*$/m, 'the two v13 source-gate calls are not mutually exclusive branches');
   // The count alone cannot see one entry swapped for a duplicate of another.
   assert.equal(guarded.length, new Set(guarded).size, 'a verifier entry is invoked twice');
   assert.equal(batteryCount, guarded.length + direct.size,

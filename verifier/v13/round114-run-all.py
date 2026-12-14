@@ -56,6 +56,13 @@ CHECKS = [
 CHROMIUM = ("Chromium Chess960 SP-ID input matrix", "round114-chromium-spid-test.py", "python")
 
 
+def _text(value) -> str:
+    """TimeoutExpired hands back bytes on POSIX; str() would print b'...\n...'."""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return value or ""
+
+
 def _run_check(check, env):
     """Run ONE contract script and return its raw outcome (no verdict logic here)."""
     label, script, runtime = check
@@ -74,7 +81,7 @@ def _run_check(check, env):
         )
     except subprocess.TimeoutExpired as exc:
         return {"label": label, "script": script, "state": "timeout",
-                "stdout": str(exc.stdout or ""), "stderr": str(exc.stderr or ""),
+                "stdout": _text(exc.stdout), "stderr": _text(exc.stderr),
                 "elapsed": time.time() - started, "rc": None}
     return {"label": label, "script": script, "state": "done",
             "stdout": proc.stdout, "stderr": proc.stderr,

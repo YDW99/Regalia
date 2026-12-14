@@ -333,9 +333,12 @@ async function exercise(name,body){
     check(run(s,'__preMove===false'),'B8-01 no pre-move draw claim is offered while the start choice is pending');
     check(run(s,'__promptWhilePending===false'),'B8-01 no draw-claim prompt is raised while the start choice is pending');
     check(run(s,'__dispatchesWhilePending===0'),'B8-08 the engine-ready path dispatches no evaluation while the start choice is pending');
-    run(s,'setSetupStartPending(false);_cachedStatus=null;_cachedStatusKey="";window.__st=gameStatus(gameState);_applyGameOver(__st);__realRequestEngineEval();');
+    // v1.2.4 round-154: the positive control goes through the REAL ready path — a
+    //   direct __realRequestEngineEval() call would stay green even if onEngineReady's
+    //   300 ms callback stopped dispatching anything.
+    run(s,'setSetupStartPending(false);_cachedStatus=null;_cachedStatusKey="";window.__st=gameStatus(gameState);_applyGameOver(__st);window.__startedDispatches=__dispatches;onEngineReady();window.__startedTimer=Array.from(__timers.entries()).filter(function(x){return x[1].ms===300;}).slice(-1)[0][0];__timers.get(__startedTimer).fn();window.__dispatchesAfterReady=__dispatches;');
     check(run(s,'__st==="claim_50move"&&showDrawClaimPrompt===true'),'B8-01 the claim is offered again once the game has started');
-    check(run(s,'__dispatches>=1'),'B8-08 the evaluation is dispatched once the game has started');
+    check(run(s,'__dispatchesAfterReady>__startedDispatches'),'B8-08 the engine-ready callback dispatches the evaluation once the game has started');
   });
 
   await exercise('B8-14 a new game from a setup position clears the unreplayable marker',async s=>{
