@@ -115,6 +115,10 @@ def main() -> int:
         problems.append("src/main/README.license: no chess.html SHA-256 pointer")
     checked = 0
     for ledger_path in ROOT.rglob("README.license"):
+        # v1.2.4 round-156 (N50): a stale copy under a generated build/ tree is not a
+        #   source ledger; its old digest would fail even when the source is current.
+        if "build" in ledger_path.relative_to(ROOT).parts:
+            continue
         head = "\n".join(ledger_path.read_text(encoding="utf-8").splitlines()[:6])
         if "chess.html" not in head:
             continue
