@@ -2012,6 +2012,8 @@ function _buildReviewMovesInnerHTML(startIdx,endIdx){
         }
       }
     }
+    const _rvRes=(typeof _reviewImportedResultLabel==='function')?_reviewImportedResultLabel(i+1):'';
+    if(_rvRes)h+='<span style="font-size:.65rem;color:var(--muted);margin-left:4px">'+_esc(_rvRes)+'</span>';
     h+='</div></div>';
   }
   return h;
@@ -2423,7 +2425,9 @@ function formatEval(){
         emoji:vm.emoji,desc:vm.desc,score:vm.score,
         playerEvalCp:vm.playerEvalCp,deltaCp:vm.deltaCp,
         moverImprovement:vm.moverImprovement,deltaText:vm.deltaText,
-        delta:_formatReviewEvalDelta(vm)
+        delta:_formatReviewEvalDelta(vm),
+        // v1.2.4 round-158 (N16/N17): shown BESIDE the score, never replacing the eval.
+        gameResult:(typeof _reviewImportedResultLabel==='function')?_reviewImportedResultLabel(reviewStep):''
       };
     }
   }
@@ -3930,7 +3934,7 @@ function _renderRvArrowSvg(_rvCalList, flip, _rvCell, _rvBoardPx, _rvLabelW, _rv
 function _buildRvEvalBarHTML(_re, _rDelta, _rDepthStr, _rProgressStr, _rWdlStr){
   const _rvEvalFontSize='.8rem';
   const _rvEvalEmojiSize='1.05rem';
-  return '<div class="ev" id="review-eval-bar" style="margin:2px 0;width:100%;box-sizing:border-box;font-size:'+_rvEvalFontSize+'!important;padding:5px 10px!important;gap:5px;max-height:2.4em;overflow:hidden;white-space:nowrap"><span class="ev-e" style="font-size:'+_rvEvalEmojiSize+'">'+_re.emoji+'</span><span>'+_re.desc+'</span><span style="color:var(--muted)">('+_re.score+')</span>'+_rDepthStr+_rProgressStr+_rWdlStr+_rDelta+'</div>';
+  return '<div class="ev" id="review-eval-bar" style="margin:2px 0;width:100%;box-sizing:border-box;font-size:'+_rvEvalFontSize+'!important;padding:5px 10px!important;gap:5px;max-height:2.4em;overflow:hidden;white-space:nowrap"><span class="ev-e" style="font-size:'+_rvEvalEmojiSize+'">'+_re.emoji+'</span><span>'+_re.desc+'</span><span style="color:var(--muted)">('+_re.score+')</span>'+_rDepthStr+_rProgressStr+_rWdlStr+(_re.gameResult?'<span style="color:var(--muted)">'+_re.gameResult+'</span>':'')+_rDelta+'</div>';
 }
 
 // Build the review step-slider HTML. Reads reviewStep and reviewStates (module
@@ -7137,6 +7141,8 @@ function _resetGameUIState(keepReviewEval){
   }
   if(typeof _reviewEvalRequestedStep!=='undefined')_reviewEvalRequestedStep=-1;
   if(typeof _cachedOriginalPGN!=='undefined')_cachedOriginalPGN=null;
+  // v1.2.4 round-158 (N16): the imported [Result] is a per-game attribute — never inherit it.
+  if(typeof window!=='undefined')window._importedGameResult=null;
   if(typeof playerWhite!=='undefined')playerWhite=undefined;
   if(typeof playerBlack!=='undefined')playerBlack=undefined;
   if(typeof _setSetupFEN==='function')_setSetupFEN(null);

@@ -432,10 +432,14 @@ window._flushReviewEvalCache=function(){
   //   first save — an early exit save must not be swallowed by the 1500 ms window.
   let _lastFlushAt=null;
   function _flushOnExit(){
+    // v1.2.4 round-158 (N30): the eval-cache flush is a no-op while the cache is clean, so it
+    //   runs on EVERY exit event — a visibilitychange flush 200 ms before pagehide must not
+    //   swallow the pagehide one and lose whatever was written in between. Only the
+    //   unconditional snapshot write below stays throttled.
+    try{window._flushReviewEvalCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     const _now=(typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
     if(_lastFlushAt!==null&&_now-_lastFlushAt<1500)return;
     _lastFlushAt=_now;
-    try{window._flushReviewEvalCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     // v1.2.4 round-124 (exit save): the game snapshot goes with the eval cache, so a
     //   background kill also leaves something to recover.
     try{if(typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
@@ -1585,7 +1589,13 @@ function _commentHasText(commentParts,importedComment,targetText){
 // v1.2.0 Phase 76+: Extracted game result derivation from _buildPGNString
 //   to reduce cognitive complexity (SonarCloud CS02).
 function _deriveGameResult(){
-  if(!gameOver)return '*';
+  if(!gameOver){
+    // v1.2.4 round-158 (N16): the imported [Result] is a game attribute — it must survive even
+    //   when the last move also carried an engine eval, so it is not only derivable from gameOver.
+    const _ir=(typeof window!=='undefined'&&typeof window._importedGameResult==='string')?window._importedGameResult:'';
+    if(_ir==='1-0'||_ir==='0-1'||_ir==='1/2-1/2')return _ir;
+    return '*';
+  }
   // Resign: winner is _resignWinnerColor
   if(_gameOverStatusKey !== undefined&&_gameOverStatusKey==='resign'
      &&typeof _resignWinnerColor!=='undefined'&&_resignWinnerColor){
@@ -2269,6 +2279,12 @@ function onPGNExported(success,fileName,requestId){
   // v1.2.4 round-153 (O03): this is the ONLY success signal for a save-then-continue
   //   flow — the follow-up runs here, and a cancel/failure keeps the current game.
   if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(!!success,requestId);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+}
+// v1.2.4 round-158 (N85): the user dismissed the picker (or the pending record was dropped) —
+//   settle a parked "save then continue" WITHOUT the "export failed" toast. An older APK
+//   never sends this callback, so the page then keeps its round-155 60s timeout behavior.
+function onPGNExportCancelled(requestId){
+  if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(false,requestId);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
 }
 // v1.0.2 NEW FEATURE: 📊统计 — open a fullscreen stats page that renders the
 // current game's PGN with rich formatting + computes statistics (material
@@ -3565,6 +3581,12 @@ function onBestMove(uciMove,requestId){
     console.warn('Discarding bestmove for superseded request',requestId);
     return;
   }
+  // v1.2.4 round-158 (N31/N32): 0 is the id Java stamps on a ponder search resumed by
+  //   ponderhit. Any doAIMove()/invalidation after that ponder started already superseded it.
+  if(requestId===0&&_aiMoveRequestId!==_ponderRequestId){
+    console.warn('Discarding superseded zero-id bestmove');
+    return;
+  }
   // v1.0.3-p9 audit fix: check staleness BEFORE clearing the safety timer.
   // If a stale bestmove arrives, the real bestmove is still pending and the
   // safety timer must remain active to catch a potential timeout.
@@ -3781,6 +3803,9 @@ function onBestMove(uciMove,requestId){
             // it's from the current ponder session, not a stale callback.
             _ponderGen++;
             _ponderStartGen=_ponderGen;
+            // v1.2.4 round-158 (N31/N32): this ponder's search is only still current while no
+            //   newer AI request has been dispatched — that is what the zero-id guard checks.
+            _ponderRequestId=_aiMoveRequestId;
             _pendingPonderMoveUCI=ponderMove;
           }
         }
@@ -5208,13 +5233,29 @@ function onSettingsImported(result){
       try{const s=AndroidBridge.getEngineSettings();if(s)engineSettingsData=JSON.parse(s);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     }
     if(engineSettingsData){
+      const _oldMultiPV=_cachedMultiPV;
       _cachedMultiPV=engineSettingsData.multiPV||1;
       _multiPVCapSynced=true;
+      // v1.2.4 round-158 (N33): an imported LOWER cap must drop the phantom lines above it,
+      //   exactly as setConfigMultiPV() does for a UI downgrade.
+      if(_cachedMultiPV<_oldMultiPV){
+        _multiPVLines=_pruneMultiPVLines(_multiPVLines,_cachedMultiPV);
+        _multiPVResult=_pruneMultiPVLines(_multiPVResult,_cachedMultiPV);
+        _clearMultiPVDisplayCache();
+      }
     }
+    // v1.2.4 round-158 (N34/N35): an uncommitted Elo draft lives only in the input node, so the
+    //   repaint must not discard it (or its focus) when the panel was reopened mid-import.
+    const _ae=(typeof document!=='undefined')?document.activeElement:null;
+    const _eloDraft=(_ae&&_ae.id==='cfgEloInput')?_ae.value:null;
     if(typeof renderInternal==='function'){
       renderInternal();
     }else{
       render();
+    }
+    if(_eloDraft!==null&&typeof document!=='undefined'){
+      const _eloNode=document.getElementById('cfgEloInput');
+      if(_eloNode){_eloNode.value=_eloDraft;try{_eloNode.focus();}catch(e){}}
     }
   }catch(e){
     console.error('onSettingsImported payload error:',e);
@@ -5287,6 +5328,12 @@ function onMultiPVResult(result,requestId){
     //   current search's variation or reach _processDeferredVariations().
     if(typeof requestId==='number'&&requestId>0&&requestId!==_aiMoveRequestId){
       console.warn('Discarding MultiPV result for superseded request',requestId);
+      return;
+    }
+    // v1.2.4 round-158 (N31/N32): same zero-id rule as onBestMove. An ABSENT id (hint / eval
+    //   state) stays legitimate; an explicit 0 belongs to a ponder resume.
+    if(requestId===0&&_aiMoveRequestId!==_ponderRequestId){
+      console.warn('Discarding MultiPV result for superseded zero-id request');
       return;
     }
     let data=typeof result==='string'?JSON.parse(result):result;
@@ -5969,6 +6016,7 @@ let _ponderMoveSAN='';
 // creating a mix of new and stale data. Fix: track a generation counter.
 let _ponderGen=0;       // Incremented on every ponder state change
 let _ponderStartGen=-1; // The _ponderGen value when the current ponder session started
+let _ponderRequestId=-1; // round-158 (N31/N32): the _aiMoveRequestId when this ponder search started
 // Deferred variation processing — onBestMove() saves state here,
 // onMultiPVResult() processes variations with the CURRENT PV data.
 // ROOT CAUSE: onBestMove() is called BEFORE onMultiPVResult(), so
@@ -6680,6 +6728,16 @@ function _reviewEvalMateLabel(e){
   // sentinel as centipawns. New writes always carry kind/result explicitly.
   if(Math.abs(e.eval)>=90000)return e.eval>0?'#+':'#-';
   return null;
+}
+// v1.2.4 round-158 (N16/N17): the imported Result tag is a game attribute, so the review shows
+//   it beside the LAST move even when that move already carries an engine evaluation.
+function _reviewImportedResultLabel(step){
+  if(typeof moveRecords==='undefined'||!moveRecords||step!==moveRecords.length)return '';
+  const _e=(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&_reviewEvalCache.peek)?_reviewEvalCache.peek(step):null;
+  if(_e&&_reviewEvalKind(_e)==='terminal')return ''; // the score already shows the result
+  const _r=(_e&&_e.gameResult)||(typeof window!=='undefined'&&window._importedGameResult);
+  if(_r==='1/2-1/2')return '½–½';
+  return (_r==='1-0'||_r==='0-1')?_r:'';
 }
 function _reviewEvalWhiteValue(e){
   if(!e||!Number.isFinite(e.eval))return null;

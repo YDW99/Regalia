@@ -766,19 +766,28 @@ public class FileIoHelper {
                     // v1.2.4 round-139g: once the line cap is reached the next read only
                     //   tells EOF from remaining content; a provider that fails HERE must
                     //   not discard a prefix that is already complete enough to import.
-                    if (maxLines <= 0 || lineCount < maxLines) throw probeFailure;
+                    // v1.2.4 round-158 (N77/N78): a cancelled read is not a probe failure —
+                    //   an interrupt (InterruptedIOException or the interrupt flag) still
+                    //   cancels instead of being converted into a truncated result.
+                    if (probeFailure instanceof java.io.InterruptedIOException
+                            || Thread.currentThread().isInterrupted()
+                            || maxLines <= 0 || lineCount < maxLines) {
+                        throw probeFailure;
+                    }
                     truncated = true;
                     break;
                 }
-                if (n == -1) break;
                 // v1.2.4 round-87 (T-20): a cancelled read stops PROMPTLY.
                 //   The statistics page cancels the previous import's read when
                 //   a new import starts; without this check the superseded
                 //   read kept pulling a 10 MB document through the heap for
                 //   nobody.
+                // v1.2.4 round-158 (N77/N78): checked BEFORE EOF is accepted, so a cancel
+                //   that lands during the final probe is not reported as a clean read.
                 if (Thread.currentThread().isInterrupted()) {
                     throw new IOException("read cancelled");
                 }
+                if (n == -1) break;
                 if (maxLines > 0 && lineCount >= maxLines) {
                     // v1.2.4 round-124 (B8-15): the cap may have been reached at the CR of a
                     //   CRLF pair whose LF is the FIRST byte of this chunk. That LF closes the

@@ -2198,6 +2198,16 @@ setupErrors=[];render();}
 // Checks if there are any moves; if so, shows a "💾是否保存PGN文件？" dialog.
 // The callback is executed after the user chooses (or immediately if no moves).
 function _withPGNSaveCheck(callback){
+  // v1.2.4 round-158 (N21): while a save-then-continue export awaits its receipt the
+  //   skip flag is held set; refuse instead of letting the next action bypass the prompt.
+  if(_pgnExportPendingAction||_pgnExportStaleTimer){
+    showSavePGNPrompt=false;
+    _pendingActionAfterSave=null;
+    _skipPGNSavePrompt=false;
+    try{showToast(T('pgn_save_busy'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    render();
+    return;
+  }
   if(_skipPGNSavePrompt||!moveRecords||!moveRecords.some(function(r){return r!=null;})){
     callback();
     return;
@@ -2281,9 +2291,17 @@ let _pgnExportStaleId=null;
 // v1.2.4 round-155 (N12/N13): identity of the export this parked action waits for; the
 //   native picker announces it via onPGNExportStarted before it can report back.
 let _pgnExportPendingId=null;
+// v1.2.4 round-158 (N48/N24-N26): the game generation and move count this parked
+//   follow-up applies to; a replacement game or later moves invalidate it.
+let _pgnExportPendingGen=null;
+let _pgnExportPendingMoves=null;
 function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingAction=cb;
   _pgnExportPendingId=null;
+  _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
+  _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
+  showSavePGNPrompt=false;
+  _pendingActionAfterSave=null;
   if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
   // shortcut: a picker that never reports back would strand the action; cancel (keep
   // the game) is the safe outcome, so bound the wait — upgrade if a slower flow exists.
@@ -2300,7 +2318,9 @@ function _pgnSaveAwaitReceipt(cb){
 }
 function _pgnExportStarted(requestId){
   if(requestId==null)return;
-  if(_pgnExportPendingAction)_pgnExportPendingId=requestId;
+  // v1.2.4 round-158 (N22/N23): a normal export started while a save-then-continue
+  //   export is already identified must not replace its id.
+  if(_pgnExportPendingAction&&_pgnExportPendingId==null)_pgnExportPendingId=requestId;
 }
 function _pgnExportReceipt(ok,requestId){
   if(requestId!=null){
@@ -2320,11 +2340,28 @@ function _pgnExportReceipt(ok,requestId){
   if(_pgnExportStaleTimer){clearTimeout(_pgnExportStaleTimer);_pgnExportStaleTimer=0;}
   _pgnExportStaleId=null;
   const cb=_pgnExportPendingAction;
+  const _gen=_pgnExportPendingGen;
+  const _moves=_pgnExportPendingMoves;
   _pgnExportPendingAction=null;
   _pgnExportPendingId=null;
-  if(!cb)return;
+  _pgnExportPendingGen=null;
+  _pgnExportPendingMoves=null;
   _skipPGNSavePrompt=false;
+  if(!cb)return;
   if(!ok){
+    try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
+  // v1.2.4 round-158 (N48/N24-N26): a matching id proves the file was written, not that
+  //   the game or its moves are still the ones exported — keep the current game then.
+  const _genNow=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
+  const _movesNow=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
+  if(_gen!==_genNow){
+    console.warn('[UI] _pgnExportReceipt: the game was replaced while the export was pending — follow-up skipped.');
+    return;
+  }
+  if(_moves!==_movesNow){
+    console.warn('[UI] _pgnExportReceipt: moves changed after the export — follow-up skipped, please save again.');
     try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;
   }

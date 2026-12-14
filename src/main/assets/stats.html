@@ -3842,6 +3842,9 @@ function renderEvalChart(evalData){
     // v1.2.4 round-136: a terminal draw carries eval:0 with no cp score — the quality and
     //   turning-point stats already exclude it; plotting it drew a false drop to 0 cp.
     if(_statsEvalIsDrawTerminal(e))return null;
+    // v1.2.4 round-158 (N53-N55): a resign/timeout result the board did not confirm as
+    //   mate is not a near-mate score — leave a hole, as for the other excluded terminals.
+    if(_statsEvalIsUnconfirmedResult(e))return null;
     if(e.mate)return e.mate>0?1000:-1000;
     return Math.abs(e.eval)>=90000?(e.eval>0?1000:-1000):e.eval;
   });
@@ -4805,7 +4808,9 @@ function renderPGNText(parsed,evalData,comments){
     let _stripped=false;
     for(;;){
       let _j=_i;
-      while(_j<s.length&&(s.charAt(_j)===' '||s.charAt(_j)==='\t'))_j++;
+      // v1.2.4 round-158 (N56/N57): skip blank lines between header tags; the body keeps
+      //   its whitespace because _i only advances past consumed tag lines.
+      while(_j<s.length&&(s.charAt(_j)===' '||s.charAt(_j)==='\t'||s.charAt(_j)==='\n'||s.charAt(_j)==='\r'))_j++;
       // v1.2.4 round-154 (B27/N75/N76): the PGN parser ignores a '%-line' and keeps
       //   reading tags, so this scan must too — otherwise [White "a3"] after it fell
       //   into the movetext and "a3" became the first clickable move.

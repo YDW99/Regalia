@@ -813,7 +813,9 @@ window.onerror=function(msg,url,line,col,error){
         column:col||0,
         stack:error?.stack?String(error.stack):'no stack',
         timestamp:new Date().toISOString(),
-        engineReady:typeof _engineReady!=='undefined'?_engineReady:undefined
+        // v1.2.4 round-158 (N36/N37): _engineReady is a `let` declared in a later module, so
+        //   before it is initialised even `typeof` throws (TDZ) and the real error is lost.
+        engineReady:(function(){try{return typeof _engineReady!=='undefined'?_engineReady:undefined;}catch(e){return undefined;}})()
     };
     console.error('=== Regalia JS Error ===',errInfo);
     // NON-DESTRUCTIVE: Show toast instead of replacing entire DOM

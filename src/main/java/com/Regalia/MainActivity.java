@@ -1282,7 +1282,11 @@ public class MainActivity extends Activity {
                                 // v1.2.4 round-122 (R122-13): the identity is the REQUEST
                                 //   NUMBER — comparing the text cleared a NEWER import
                                 //   that happened to carry the same PGN.
-                                if (pendingStatsPgnReq == StatsActivity.importedPgnRequestNo) {
+                                // v1.2.4 round-158 (N80): a receipt from a retired page
+                                //   (destroyed/replaced WebView) no longer owns the handoff
+                                //   record — only the live dispatch may consume the PGN.
+                                if (pendingStatsPgnReq == StatsActivity.importedPgnRequestNo
+                                        && myDispatchSeq == _statsImportHandoffDispatchedSeq.get()) {
                                     StatsActivity.importedPGNOnStats = null;
                                 }
                             } else {

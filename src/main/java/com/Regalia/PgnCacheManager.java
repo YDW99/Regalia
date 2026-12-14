@@ -244,8 +244,14 @@ public class PgnCacheManager {
         }
     }
 
-    /** 保存 PGN 缓存。返回 true 表示成功 */
-    public boolean save(String name, String pgn) {
+    /**
+     * 保存 PGN 缓存。返回 true 表示成功。
+     *
+     * v1.2.4 round-158 (N84): save() / setTags() share this monitor so the eviction pass
+     *   (run at the end of save()) cannot observe a half-updated entry — the orphan-tags
+     *   recheck before delete is only sound while no save/setTags can run in between.
+     */
+    public synchronized boolean save(String name, String pgn) {
         if (name == null || pgn == null) return false;
         String safe = sanitizeName(name);
         if (safe == null) return false;
@@ -255,7 +261,11 @@ public class PgnCacheManager {
         try {
             // v1.2.3 round-79 (ROB-03): 单文件写上限 —— 写前检查 UTF-8 字节数，
             //   超限拒绝写入（旧文件保持原样），避免超大输入直接绕过预算语义。
-            if (pgn.length() > MAX_PGN_WRITE_BYTES) {
+            // v1.2.4 round-158 (N82/N83): the cap is enforced in BYTES by the streaming
+            //   writer, so the char count alone is not enough — a multi-byte PGN passed
+            //   this check, the orphan tags were removed first and only then the write
+            //   failed, losing the sidecar for a save that never happened.
+            if (pgn.length() > MAX_PGN_WRITE_BYTES || utf8ByteLength(pgn) > MAX_PGN_WRITE_BYTES) {
                 Log.w(TAG, "save refused: content exceeds per-file write cap (" + pgn.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
                 return false;
             } // mobsf-ignore: android_logging
@@ -617,6 +627,33 @@ public class PgnCacheManager {
     }
 
     /**
+     * v1.2.4 round-158 (N82/N83): UTF-8 encoded length without allocating the encoded
+     *   bytes, matching the atomic writer's per-chunk UTF-8 encoding (a lone
+     *   surrogate is replaced by '?', i.e. one byte).
+     */
+    private static long utf8ByteLength(String value) {
+        long bytes = 0L;
+        final int length = value.length();
+        for (int i = 0; i < length; i++) {
+            char c = value.charAt(i);
+            if (c < 0x80) {
+                bytes += 1;
+            } else if (c < 0x800) {
+                bytes += 2;
+            } else if (Character.isHighSurrogate(c) && i + 1 < length
+                    && Character.isLowSurrogate(value.charAt(i + 1))) {
+                bytes += 4;
+                i++;
+            } else if (Character.isSurrogate(c)) {
+                bytes += 1;
+            } else {
+                bytes += 3;
+            }
+        }
+        return bytes;
+    }
+
+    /**
      * v1.2.4 round-112 (F-03): the SHARED sidecar invariant — a
      *   &lt;name&gt;.tags.json belongs to &lt;name&gt;.pgn and to nothing else.
      *   When the .pgn is absent but the .tags.json is still there, the
@@ -710,7 +747,7 @@ public class PgnCacheManager {
      * v1.2.3 round-79 (SonarCloud S1141): 原嵌套 try（删除失败回退空数组写）
      *   提取为 {@link #clearTagsFile}。
      */
-    public boolean setTags(String name, String tagsJson) {
+    public synchronized boolean setTags(String name, String tagsJson) {
         if (name == null) return false;
         String safe = sanitizeName(name);
         if (safe == null) return false;
@@ -1010,6 +1047,15 @@ public class PgnCacheManager {
         for (File tags : orphanTags) {
             if (total <= MAX_CACHE_BYTES) break;
             long tagsLen = tags.length();
+            // v1.2.4 round-158 (N84): the scan snapshot can be stale — a concurrent save()
+            //   may have created this entry's .pgn (and its own sidecar) since then; never
+            //   delete a tags file that now belongs to a live entry. (save()/setTags() hold
+            //   this instance's monitor, so no save can interleave with this check+delete.)
+            String tagsName = tags.getName();
+            if (tagsName.endsWith(".tags.json")) {
+                String base = tagsName.substring(0, tagsName.length() - ".tags.json".length());
+                if (new File(getCacheDir(), base + ".pgn").exists()) continue;
+            }
             if (tags.delete()) {
                 total -= tagsLen;
                 Log.i(TAG, "evictIfNeeded: evicted orphan tags " + tags.getName()); // mobsf-ignore: android_logging

@@ -295,8 +295,15 @@ public class EngineSettingsHelper {
                         //   lock; a side the file did not carry is left untouched (round-139d).
                         boolean[] pairSaved = null;
                         if (staging.limitSet || staging.eloSet) {
-                            pairSaved = callbacks.setEngineLimitEloPair(staging.limitSet ? Boolean.valueOf(staging.limit) : null,
-                                    staging.eloSet ? Integer.valueOf(staging.elo) : null);
+                            try {
+                                pairSaved = callbacks.setEngineLimitEloPair(staging.limitSet ? Boolean.valueOf(staging.limit) : null,
+                                        staging.eloSet ? Integer.valueOf(staging.elo) : null);
+                            } catch (Exception e) {
+                                // round-158 (N66): a throwing pair callback is a refused save for the
+                                // staged sides — it must not abort the import and drop the per-key report.
+                                Log.w(TAG, "LimitStrength/Elo pair write failed", e);
+                                pairSaved = new boolean[] { false, false };
+                            }
                         }
                         // v1.2.4 round-139g: a refused write must not be reported as applied.
                         if (pairSaved != null) {
@@ -332,8 +339,10 @@ public class EngineSettingsHelper {
                         //   preserves the round-trip. (The alternative — rejecting an
                         //   import that sets both — would make the app unable to
                         //   re-import its own export.)
+                        // round-158 (N67): only threads/hash actually requested by this file can be deferred.
                         final boolean deferredToAutoConfig =
-                                explicitlySet.contains(KEY_AUTO_CONFIG) && callbacks.isAutoConfigEnabled();
+                                explicitlySet.contains(KEY_AUTO_CONFIG) && callbacks.isAutoConfigEnabled()
+                                        && (explicitlySet.contains(KEY_THREADS) || explicitlySet.contains(KEY_HASH));
                         if (deferredToAutoConfig) {
                             markDeferredToAutoConfig(perKey);
                         }

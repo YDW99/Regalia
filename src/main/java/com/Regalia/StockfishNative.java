@@ -2216,10 +2216,16 @@ public class StockfishNative {
                 } finally {
                     // round-95 (C11): only the batch that OWNS the active
                     //   flag may clear it.
-                    if (endSeq == _evalDeepBatchActiveSeq) {
-                        _evalDeepBatchActive = false;
-                        _evalOptionsApplied = false;   // round-108 (R-01): keep the window flag in lockstep
-                        _evalDeepBatchActiveSeq = -1;
+                    // v1.2.4 round-158 (N89): the ownership check and the clear are ONE
+                    //   critical section on _evalOptionLock, like every other batch-flag
+                    //   transition — a concurrent begin/teardown could otherwise publish
+                    //   between the check and the writes.
+                    synchronized (_evalOptionLock) {
+                        if (endSeq == _evalDeepBatchActiveSeq) {
+                            _evalDeepBatchActive = false;
+                            _evalOptionsApplied = false;   // round-108 (R-01): keep the window flag in lockstep
+                            _evalDeepBatchActiveSeq = -1;
+                        }
                     }
                     // v1.2.4 round-124 (B8-04): notify only AFTER the batch state is cleared.
                     //   MainActivity.onEvalDeepBatchEnded() returns early while
@@ -2752,6 +2758,26 @@ public class StockfishNative {
         //   shutdownNow() cannot interrupt a 100MB APK extraction, so this
         //   window is seconds wide and used to resurrect the engine (plus its
         //   foreground service) after the Activity was already destroyed.
+        // v1.2.4 round-126: this reader thread reads ONLY the stream it was started with —
+        //   an old thread must never switch to a newer engine's input stream.
+        final BufferedReader readerForThisThread = engineReader;
+        final Thread newReaderThread = new Thread(new Runnable() {
+            public void run() {
+                readEngineOutput(readerForThisThread);
+            }
+        }, "SF-Reader");
+        newReaderThread.setDaemon(true);
+        // v1.2.4 round-123 (R123-03): publish the reader thread that may
+        //   resolve this engine's readyok requests. The holder is updated on
+        //   every start and never cleared — a retired reader is rejected by
+        //   the identity re-check in onEngineReadyOk().
+        final CountDownLatch uciOkLatch = new CountDownLatch(1);
+        final long sessionAtStart;
+        // v1.2.4 round-158 (N90/N91): the generation check, the shutdown-flag reset and
+        //   the session/reader/barrier registration are ONE critical section on
+        //   _readyPublishLock (same lock order as shutdownInternal). A shutdown landing in
+        //   between used to leave a barrier nobody releases — 10s later this thread posted
+        //   an init-timeout error for an engine that was already torn down.
         synchronized (_readyPublishLock) {
             if (genAtStart != _lifecycleGeneration.get()) {
                 Log.i(TAG, "startEngineInternal: concurrent shutdown detected — aborting"); // mobsf-ignore: android_logging
@@ -2763,34 +2789,21 @@ public class StockfishNative {
                 return;
             }
             shutdownRequested = false;
-        }
-        // v1.2.4 round-126: this reader thread reads ONLY the stream it was started with —
-        //   an old thread must never switch to a newer engine's input stream.
-        final BufferedReader readerForThisThread = engineReader;
-        readerThread = new Thread(new Runnable() {
-            public void run() {
-                readEngineOutput(readerForThisThread);
+            readerThread = newReaderThread;
+            synchronized (_readyOkLock) {
+                // v1.2.4 round-124 (B22): publish this start's session id and its reader
+                //   together with the handshake barrier — a retired reader can neither
+                //   release the new barrier nor confirm a request of this session.
+                _engineSessionId = _engineSessionSeq.incrementAndGet();
+                _readyOkOwnerReader = newReaderThread;
+                // v1.2.4 round-124 (T14): install the handshake barrier under the
+                //   same lock the uciok branch uses for its identity re-check, so a
+                //   retired reader can never capture the NEW engine's latch.
+                uciOkLatchHolder = uciOkLatch;
             }
-        }, "SF-Reader");
-        readerThread.setDaemon(true);
-        readerThread.start();
-        // v1.2.4 round-123 (R123-03): publish the reader thread that may
-        //   resolve this engine's readyok requests. The holder is updated on
-        //   every start and never cleared — a retired reader is rejected by
-        //   the identity re-check in onEngineReadyOk().
-        final CountDownLatch uciOkLatch = new CountDownLatch(1);
-        synchronized (_readyOkLock) {
-            // v1.2.4 round-124 (B22): publish this start's session id and its reader
-            //   together with the handshake barrier — a retired reader can neither
-            //   release the new barrier nor confirm a request of this session.
-            _engineSessionId = _engineSessionSeq.incrementAndGet();
-            _readyOkOwnerReader = readerThread;
-            // v1.2.4 round-124 (T14): install the handshake barrier under the
-            //   same lock the uciok branch uses for its identity re-check, so a
-            //   retired reader can never capture the NEW engine's latch.
-            uciOkLatchHolder = uciOkLatch;
+            sessionAtStart = _engineSessionId;
+            newReaderThread.start();
         }
-        final long sessionAtStart = _engineSessionId;
 
         // Step 4: UCI handshake (60% -> 75%)
         postJsCallback("onInitProgress(60, " + escapeJsString(isEnglishMode() ? "Performing UCI handshake..." : "\u6b63\u5728\u6267\u884cUCI\u63e1\u624b...") + ")");
@@ -3792,6 +3805,7 @@ public class StockfishNative {
                 //   discarded bestmove's ponder move does not leak into the
                 //   next search (same effect as the discard branch above).
                 long claimedJsRequestId = 0L;
+                long claimedGoSeq;
                 synchronized (_discardFlagLock) {
                   if (_discardingPonderBestmove) {
                     _discardingPonderBestmove = false;
@@ -3813,6 +3827,7 @@ public class StockfishNative {
                   // v1.2.4 round-105 (T-04): this go result is now CLAIMED, so the
                   //   sender must not publish the marker for it afterwards.
                   _goClaimSeq = _goDispatchSeq;
+                  claimedGoSeq = _goClaimSeq;
                   // v1.2.4 round-155 (N54/N55): bind the JS request id to THIS result while it is
                   //   claimed — a later go's beginGoStartAck() overwrites the shared _goJsRequestId,
                   //   so reading it later in handleBestMove() could stamp A's move with B's id.
@@ -3821,9 +3836,17 @@ public class StockfishNative {
                     claimedJsRequestId = _goJsRequestId;
                   }
                 }
-                handleBestMove(bestMove, claimedJsRequestId);
-                synchronized (stateLock) {
-                    currentState = STATE_NONE;
+                handleBestMove(bestMove, claimedJsRequestId, claimedGoSeq);
+                // v1.2.4 round-158 (N92/N93/N94): only the search this result belongs to may
+                //   clear the state — a go that superseded it already owns currentState, and
+                //   an unconditional clear wiped the new search's state (its bestmove was
+                //   then routed to STATE_NONE and the AI stalled until the JS timeout).
+                synchronized (_discardFlagLock) {
+                    if (_goDispatchSeq == claimedGoSeq) {
+                        synchronized (stateLock) {
+                            currentState = STATE_NONE;
+                        }
+                    }
                 }
                 return;
             }
@@ -4316,10 +4339,19 @@ public class StockfishNative {
         }
     }
 
-    private void handleBestMove(String uciMove, long jsRequestId) {
+    private void handleBestMove(String uciMove, long jsRequestId, long claimedGoSeq) {
         int state;
-        synchronized (stateLock) {
-            state = currentState;
+        synchronized (_discardFlagLock) {
+            // v1.2.4 round-158 (N92/N93/N94): the same ownership check as the claim — a go
+            //   dispatched while this result was in flight owns the state machine, so the
+            //   superseded result is dropped instead of delivered as that search's move.
+            if (_goDispatchSeq != claimedGoSeq) {
+                Log.d(TAG, "Discarding bestmove of a superseded search (claim=" + claimedGoSeq + ")");
+                return;
+            }
+            synchronized (stateLock) {
+                state = currentState;
+            }
         }
 
         String multiPVJson = buildMultiPVJson(uciMove);

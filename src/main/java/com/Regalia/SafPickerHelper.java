@@ -444,9 +444,9 @@ public class SafPickerHelper {
         //   kind keeps its record.
         // v1.2.4 round-156 (N45): the user dismissed the picker — settle the PGN page now
         //   with this export's request id instead of leaving its 60s timer to do it.
-        //   Settings exports keep their existing silent-cancel behavior (a failure receipt
-        //   would show the clipboard-fallback toast on an intentional cancel).
-        if ("pgn".equals(dropped.type)) notifyExportFailure(dropped.type, dropped.requestId);
+        //   v1.2.4 round-158 (N85): a cancel must not show the "export failed" toast, so it
+        //   settles through onPGNExportCancelled. Settings exports keep their silent cancel.
+        notifyExportCancelled(dropped.type, dropped.requestId);
         return true;
     }
 
@@ -482,7 +482,14 @@ public class SafPickerHelper {
      * @param requestCode the SAF request code whose record must be dropped.
      */
     public void releasePendingExport(int requestCode) {
-        _pendingExportByCode.remove(requestCode);
+        PendingExport dropped = _pendingExportByCode.remove(requestCode);
+        if (dropped != null && "pgn".equals(dropped.type)) {
+            // v1.2.4 round-158 (N81): the PGN export has its own request identity and the
+            //   page waits for its receipt; dropping the record silently left the parked
+            //   save-then-continue action waiting for its 60s timeout. N85: settle without
+            //   the failure toast — the caller already posted onFilePickerError.
+            notifyExportCancelled(dropped.type, dropped.requestId);
+        }
     }
 
     // v1.2.4 round-108 (C-14): notifyExportCancelled() removed.
@@ -583,6 +590,10 @@ public class SafPickerHelper {
         final String requestIdToNotify = pendingRequestId;
         final android.os.Handler mainHandler =
                 new android.os.Handler(android.os.Looper.getMainLooper());
+        // v1.2.4 round-158 (N86): the persistable grant is taken above, so the writer's
+        //   construction (OOM/SecurityException) must be inside the same protected block as
+        //   start() — otherwise a failed construction leaks the grant and never settles JS.
+        try {
         final Thread writer = new Thread(new Runnable() {
             @Override public void run() {
                 try {
@@ -615,7 +626,6 @@ public class SafPickerHelper {
             }
         }, "regalia-saf-export");
         writer.setDaemon(true);
-        try {
             writer.start();
         } catch (Throwable startError) {
             // v1.2.4 round-155 (N49): the writer never ran, so its finally never releases the
@@ -638,12 +648,18 @@ public class SafPickerHelper {
         try {
             for (android.content.UriPermission perm :
                     context.getContentResolver().getPersistedUriPermissions()) {
-                Uri held = perm.getUri();
-                if (held == null || !perm.isWritePermission() || _activeExportGrants.contains(held)) {
-                    continue;
+                try {
+                    Uri held = perm.getUri();
+                    if (held == null || !perm.isWritePermission() || _activeExportGrants.contains(held)) {
+                        continue;
+                    }
+                    context.getContentResolver().releasePersistableUriPermission(
+                            held, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Throwable perGrant) {
+                    // v1.2.4 round-158 (N87): one un-releaseable grant must not abort the sweep
+                    //   for the remaining stale grants.
+                    Log.w(TAG, "stale export grant release failed", perGrant); // mobsf-ignore: android_logging
                 }
-                context.getContentResolver().releasePersistableUriPermission(
-                        held, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             }
         } catch (Throwable t) {
             Log.w(TAG, "stale export grant cleanup failed", t); // mobsf-ignore: android_logging
@@ -708,6 +724,18 @@ public class SafPickerHelper {
                     + jsRequestIdLiteral(requestId) + ")");
         } else {
             callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(false,'')");
+        }
+    }
+
+    /**
+     * v1.2.4 round-158 (N85): a dismissed picker / a dropped record is not a failure — settle
+     * the page's pending export without the "export failed" toast (the page keeps the current
+     * game). Settings exports stay silent: no page is waiting on their receipt.
+     */
+    private void notifyExportCancelled(String exportType, String requestId) {
+        if (exportType.equals("pgn")) {
+            callbacks.postJsCallback("if(typeof onPGNExportCancelled==='function')onPGNExportCancelled("
+                    + jsRequestIdLiteral(requestId) + ")");
         }
     }
 
@@ -914,6 +942,10 @@ public class SafPickerHelper {
         if (callbacks != null) {
             callbacks.postJsCallback("if(typeof onSettingsImportReadStarted==='function'){"
                     + "try{onSettingsImportReadStarted(" + gen + ");}catch(e){}}");
+            // v1.2.4 round-158 (N88): the dialog teardown is ordered with THIS pick on the
+            //   UI thread — posted from the worker it could run after a newer pick opened
+            //   its own dialog and close that one instead.
+            callbacks.postJsCallback("try{showEngineConfig=false;var d=document.querySelector('.dov[role=\"dialog\"]');if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay');if(fb)fb.remove();}catch(e){}");
         }
         // v1.2.4 round-94 (P1-23): this method is called from
         //   MainActivity.onActivityResult (UI thread). Reading a cloud-backed
@@ -924,7 +956,6 @@ public class SafPickerHelper {
             @Override public void run() {
                 try {
                     Uri uri = data.getData();
-                    callbacks.postJsCallback("try{showEngineConfig=false;var d=document.querySelector('.dov[role=\"dialog\"]');if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay');if(fb)fb.remove();}catch(e){}");
                     String content = readTextFromUri(uri);
                     // v1.2.4 round-125: a slower earlier read must not overwrite the settings
                     //   of the file the user picked last.

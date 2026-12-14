@@ -1190,6 +1190,17 @@ public class EngineConfigHelper {
     // ===================== UCI OPTION SETTERS =====================
 
     /**
+     * v1.2.4 round-158 (N59/N60): write one setoption through the non-blocking batch path.
+     * Callers hold _engineOptionSendLock only for the write; the batch's readyok is observed
+     * asynchronously (resolveApplied / optionState), so setGameDifficulty() and
+     * forceFullStrength() no longer wait behind a single setting's confirmation.
+     */
+    private OptionBatchResult sendSingleOptionNoWait(String name, String value) {
+        return callbacks.sendSetOptionBatch(
+                java.util.Collections.singletonList(new OptionRequest(name, value)));
+    }
+
+    /**
      * Set engine Threads count.
      * v1.1.2 Phase 69 (UCI guide §1.1): cap Threads at 2x available processors.
      * The UCI guide warns that exceeding physical core count causes thread
@@ -1217,13 +1228,18 @@ public class EngineConfigHelper {
         if (callbacks.isEngineReady()) {
             // v1.2.4 round-105 (T-03): persist stays OUTSIDE the lock, the send goes
             //   INSIDE it -- see _engineOptionSendLock.
+            // v1.2.4 round-158 (N59/N60): the one-option batch writes without waiting for
+            //   readyok; the record is promoted only when that batch is CONFIRMED
+            //   (resolveApplied), preserving round-124's confirmed-write contract.
             synchronized (_engineOptionSendLock) {
-                // v1.2.4 round-124 (B4 / B6-05): only a CONFIRMED write (readyok
-                //   received) may update the record — a failed explicit write used to
-                //   report a value the engine never took.
-                if (callbacks.sendSetOptionAndWait(OPT_THREADS, String.valueOf(threads))) {
-                    _lastAppliedThreads = threads;
-                    _lastBatchThreadsIdx = -1; // v1.2.4 round-125: an explicit write wins over a pending batch
+                resolveApplied();
+                final OptionBatchResult result =
+                        sendSingleOptionNoWait(OPT_THREADS, String.valueOf(threads));
+                replaceLastBatch(result);
+                _lastBatchThreadsIdx = 0;
+                _lastBatchHashIdx = -1; // this batch carries no Hash
+                if (result != null && result.isSent(0)) {
+                    _dispatchedThreads = threads;
                 }
             }
         }
@@ -1248,12 +1264,17 @@ public class EngineConfigHelper {
         persistField(callbacks.setHashField(hashMB), "hash");
         // v1.2.4 round-94 (P1-11/12): see setEngineThreads above.
         if (callbacks.isEngineReady()) {
+            // v1.2.4 round-158 (N59/N60): see setEngineThreads — same non-blocking batch
+            //   write, promoted to _lastAppliedHash only once the batch is confirmed.
             synchronized (_engineOptionSendLock) {
-                // v1.2.4 round-124 (B4 / B6-05): only a CONFIRMED write may update
-                //   the record — see setEngineThreads.
-                if (callbacks.sendSetOptionAndWait("Hash", String.valueOf(hashMB))) {
-                    _lastAppliedHash = hashMB;
-                    _lastBatchHashIdx = -1; // v1.2.4 round-125: an explicit write wins over a pending batch
+                resolveApplied();
+                final OptionBatchResult result =
+                        sendSingleOptionNoWait("Hash", String.valueOf(hashMB));
+                replaceLastBatch(result);
+                _lastBatchHashIdx = 0;
+                _lastBatchThreadsIdx = -1; // this batch carries no Threads
+                if (result != null && result.isSent(0)) {
+                    _dispatchedHash = hashMB;
                 }
             }
         }
@@ -1275,7 +1296,7 @@ public class EngineConfigHelper {
             //   read-then-send of the same option. persistField stays OUTSIDE the
             //   lock, per the round-105 T-03 protocol (persist outside, send inside).
             synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("Move Overhead", String.valueOf(ms));
+                sendSingleOptionNoWait("Move Overhead", String.valueOf(ms));
             }
         }
     }
@@ -1296,7 +1317,7 @@ public class EngineConfigHelper {
             //   read-then-send of the same option. persistField stays OUTSIDE the
             //   lock, per the round-105 T-03 protocol (persist outside, send inside).
             synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("MultiPV", String.valueOf(multiPV));
+                sendSingleOptionNoWait("MultiPV", String.valueOf(multiPV));
             }
         }
     }
@@ -1309,7 +1330,7 @@ public class EngineConfigHelper {
             //   read-then-send of the same option. persistField stays OUTSIDE the
             //   lock, per the round-105 T-03 protocol (persist outside, send inside).
             synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("Ponder", String.valueOf(enabled));
+                sendSingleOptionNoWait("Ponder", String.valueOf(enabled));
             }
         }
     }
@@ -1322,7 +1343,7 @@ public class EngineConfigHelper {
             //   read-then-send of the same option. persistField stays OUTSIDE the
             //   lock, per the round-105 T-03 protocol (persist outside, send inside).
             synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("UCI_ShowWDL", String.valueOf(enabled));
+                sendSingleOptionNoWait("UCI_ShowWDL", String.valueOf(enabled));
             }
         }
     }
@@ -1352,7 +1373,7 @@ public class EngineConfigHelper {
             //   read-then-send of the same option. persistField stays OUTSIDE the
             //   lock, per the round-105 T-03 protocol (persist outside, send inside).
             synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("Skill Level", String.valueOf(level));
+                sendSingleOptionNoWait("Skill Level", String.valueOf(level));
             }
         }
     }
@@ -1431,7 +1452,7 @@ public class EngineConfigHelper {
                     currentElo = callbacks.getEngineElo();
                 }
                 if (limitElo) {
-                    callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(currentElo));
+                    sendSingleOptionNoWait("UCI_Elo", String.valueOf(currentElo));
                 }
             }
         }
@@ -1463,9 +1484,9 @@ public class EngineConfigHelper {
         //   a search is in progress, causing a 10s timeout deadlock. The
         //   engine applies setoption immediately even mid-search per UCI
         //   spec §3.4 ("must be applied as soon as possible"). The peer
-        //   setters (setEngineThreads/setEngineHash) use sendSetOptionAndWait
-        //   because they are only called from applySettings() which itself
-        //   is only called when the engine is idle.
+        //   setters (setEngineThreads/setEngineHash) also write without
+        //   waiting now: round-158 (N59/N60) sends them as one-option
+        //   batches confirmed asynchronously via resolveApplied().
         // v1.2.3 round-44 (C5/C6): the JS callback now uses local snapshot
         //   values instead of re-reading the callbacks fields. setLimitEloField
         //   and setEloField are two independent volatile writes; re-reading

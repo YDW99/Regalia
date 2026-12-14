@@ -47,9 +47,9 @@ package com.Regalia;
  *    network_security_config.xml's <debug-overrides> adds user CAs to EVERY
  *    configuration, so other HTTPS connections there trust system + user CAs
  *    too (not just tablebase). Three pins are configured: Let's Encrypt E7
- *    (current intermediate), ISRG Root X1 (RSA root, valid until 2035), ISRG
- *    Root X2 (ECDSA root, valid until 2035). The pin-set expiration is
- *    2028-12-31: once expired the platform stops enforcing these pins, so the
+ *    (current intermediate), ISRG Root X1 (RSA root, valid until 2035-06-04),
+ *    ISRG Root X2 (ECDSA root, valid until 2040-09-17). The pin-set expiration
+ *    is 2028-12-31: once expired the platform stops enforcing these pins, so the
  *    optional tablebase feature is not bricked when Let's Encrypt rotates
  *    intermediates. Connections validated by a debug-overrides trust anchor
  *    (DEBUG builds: system + user CAs, overridePins defaults to true) skip pin

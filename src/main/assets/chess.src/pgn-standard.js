@@ -187,6 +187,11 @@ function formatEvalTag(cached){
  */
 function formatEvalAnnotation(cached){
   if(!cached)return '';
+  // v1.2.4 round-158 (N38/N39/N40): share formatEvalTag()'s terminal guard — a terminal draw or
+  //   a decisive result the board did not confirm as mate (resignation / timeout) is a result,
+  //   not an evaluation comment.
+  if(cached.result==='1/2-1/2')return '';
+  if(cached.result&&cached.mateConfirmed!==true)return '';
   const mateDist=Number(cached.mate)||0;
   const ev=Number(cached.eval)||0;
   const depth=Number(cached.depth)||0;

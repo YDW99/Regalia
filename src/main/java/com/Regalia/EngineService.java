@@ -45,14 +45,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
-import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
-
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 public class EngineService extends Service {
 
@@ -722,50 +717,23 @@ public class EngineService extends Service {
 
             // v1.0.5 Rev55: Use the shared helper (was duplicated inline here).
             Notification notification = buildNotificationWithContent(context, title, info, contentIntent);
-            final android.app.NotificationManager nmFinal = nm;
-            final Notification notificationFinal = notification;
-            // v1.2.4 round-155 (N43/N44): onCreate()/onDestroy() run on the service main looper, so
-            //   delivering there keeps the generation check and nm.notify() atomic against a service
-            //   teardown/restart — the Binder IPC still stays outside serviceOwnerLock (round-152 R44).
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                return deliverNotification(nmFinal, notificationFinal, info, genAtCall);
-            }
-            final boolean[] delivered = new boolean[1];
-            final CountDownLatch done = new CountDownLatch(1);
-            if (!new Handler(Looper.getMainLooper()).post(new Runnable() {
-                public void run() {
-                    // v1.2.4 round-156 (N39/N40): notify() can rethrow a Binder IPC exception on
-                    //   the caller thread; convert it to a false result and always release done.
-                    try {
-                        delivered[0] = deliverNotification(nmFinal, notificationFinal, info, genAtCall);
-                    } catch (Exception e) {
-                        delivered[0] = false;
-                        Log.w(TAG, "Notification delivery failed", e);
-                    } finally {
-                        done.countDown();
-                    }
-                }
-            })) {
-                return false;
-            }
-            // shortcut: 2s bounded wait on the main looper; a longer main-thread stall returns false
-            //   and JS re-sends the status on its next update (it only commits its dedup cache on true).
-            try {
-                if (!done.await(2, TimeUnit.SECONDS)) return false;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-            return delivered[0];
+            // v1.2.4 round-158 (N62): deliver on the caller's (bridge) thread. The old
+            //   main-looper post + 2s latch wait could only time out on WebView builds that
+            //   block the main thread for the duration of a synchronous JS bridge call.
+            //   deliverNotification() keeps the generation check and the post-notify re-check /
+            //   cancel, so its true/false result is the real delivery outcome; the Binder IPC
+            //   still stays outside serviceOwnerLock (round-152 R44), and a Throwable from it is
+            //   converted to false by the outer catch below (round-156 N39/N40).
+            return deliverNotification(nm, notification, info, genAtCall);
         } catch (Throwable e) {
             Log.w(TAG, "Failed to update notification", e);
             return false;
         }
     }
 
-    /** v1.2.4 round-155 (N43/N44): runs on the service main looper — the thread that also runs
-     *  onCreate()/onDestroy(), so no service (re)start can interleave between the generation check
-     *  and the notification Binder IPC. */
+    /** v1.2.4 round-155 (N43/N44): generation-scoped delivery; v1.2.4 round-158 (N62): called
+     *  directly from updateNotification() on the caller's thread (no main-looper hop), so the
+     *  post-notify re-check and late cancel below cover a teardown/restart racing the IPC. */
     private static boolean deliverNotification(android.app.NotificationManager nm,
                                                Notification notification, String info, long genAtCall) {
         // v1.2.4 round-126: the commit shares stop()/onDestroy()'s monitor — a service that
@@ -774,7 +742,7 @@ public class EngineService extends Service {
             if (!isRunning || serviceStopping || genAtCall != serviceGeneration) return false;
         }
         // v1.2.4 round-152 (R44): the Binder IPC stays OUT of serviceOwnerLock so it cannot block
-        //   the Service main thread; the main-looper serialisation above supplies the atomicity.
+        //   the Service main thread; the generation matches below supply the atomicity.
         nm.notify(NOTIFICATION_ID, notification);
         synchronized (serviceOwnerLock) {
             if (isRunning && !serviceStopping && genAtCall == serviceGeneration) {
