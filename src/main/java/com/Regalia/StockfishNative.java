@@ -3741,26 +3741,36 @@ public class StockfishNative {
                 //   "owns" the latch. If we capture it, we countDown and the timeout path
                 //   sees null (no discard). If the timeout path already cleared it, we see
                 //   null and fall through to the discard check.
-                CountDownLatch stopLatch;
+                CountDownLatch stopLatch = null;
+                // v1.2.4 round-160 (N33): the reader identity re-check shares ONE boundary with the
+                //   latch claim and the discard-flag / MultiPV cleanup. A retired reader can reach
+                //   here after a new session installed its own latch (teardown only waits 1s for the
+                //   old reader); with the check outside, it released the NEW session's stop wait and
+                //   wiped its MultiPV rows. Lock order stays _stopLatchLock -> _discardFlagLock
+                //   (as in stopAndWaitForBestmove's timeout path); _discardFlagLock remains a leaf.
                 synchronized (_stopLatchLock) {
-                    stopLatch = _stopLatch;
-                    if (stopLatch != null) {
-                        _stopLatch = null;  // claim ownership; stopAndWaitForBestmove sees null
+                    synchronized (_discardFlagLock) {
+                        if (Thread.currentThread() != readerThread) {
+                            Log.w(TAG, "Retired engine reader dropped a late bestmove"); // mobsf-ignore: android_logging
+                            return;
+                        }
+                        stopLatch = _stopLatch;
+                        if (stopLatch != null) {
+                            _stopLatch = null;  // claim ownership; stopAndWaitForBestmove sees null
+                            // v1.2.1: 同时清空 _discardingPonderBestmove —— 该 bestmove
+                            //   已被 latch 路径消费，不应再被 discard 路径处理；否则
+                            //   engineStop() 在 latch 持有期间设置的丢弃标志会持续到
+                            //   下一次合法 bestmove，导致 AI 静默不动（P0 修复）。
+                            _discardingPonderBestmove = false;
+                            // v1.2.4 round-115 (P2-14): this bestmove belongs to a stopped
+                            //   search — its MultiPV rows must not survive into the next one.
+                            _multiPVData.clear();
+                            clearPendingMultiPvJs();
+                        }
                     }
                 }
                 if (stopLatch != null) {
-                    // v1.2.1: 同时清空 _discardingPonderBestmove —— 该 bestmove
-                    //   已被 latch 路径消费，不应再被 discard 路径处理；否则
-                    //   engineStop() 在 latch 持有期间设置的丢弃标志会持续到
-                    //   下一次合法 bestmove，导致 AI 静默不动（P0 修复）。
-                    synchronized (_discardFlagLock) {
-                        _discardingPonderBestmove = false;
-                    }
                     stopLatch.countDown();
-                    // v1.2.4 round-115 (P2-14): this bestmove belongs to a stopped
-                    //   search — its MultiPV rows must not survive into the next one.
-                    _multiPVData.clear();
-                    clearPendingMultiPvJs();
                     return;
                 }
                 // v1.0.8 PHASE 33: FIX: Discard bestmove from a stopped ponder.

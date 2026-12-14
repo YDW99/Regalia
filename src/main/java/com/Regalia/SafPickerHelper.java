@@ -152,6 +152,9 @@ public class SafPickerHelper {
     // v1.2.4 round-155 (N12/N13): monotonically increasing identity of PGN export requests.
     private final java.util.concurrent.atomic.AtomicLong _pgnExportSeq =
             new java.util.concurrent.atomic.AtomicLong(0);
+    // v1.2.4 round-160 (N15): identity of each settings export request, echoed on its receipt.
+    private final java.util.concurrent.atomic.AtomicLong _settingsExportSeq =
+            new java.util.concurrent.atomic.AtomicLong(0);
     private final java.util.Map<Integer,PendingExport> _pendingExportByCode =
             new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -195,8 +198,11 @@ public class SafPickerHelper {
     public void openExportFilePicker(String content) {
         // v1.2.3 round-62 (dedup): thin wrapper — the launch logic lives in
         //   openCreateDocumentPicker (was a line-for-line duplicate pair).
+        // v1.2.4 round-160 (N15): per-request id (allocated here so the JS-facing bridge
+        //   signature stays unchanged) lets a late receipt report ITS clipboard result.
+        final String requestId = "settings-export-" + _settingsExportSeq.incrementAndGet();
         openCreateDocumentPicker(content, "settings", "text/plain",
-                "Regalia_engine_settings.txt", REQUEST_CODE_EXPORT_SETTINGS, "openExportFilePicker", null);
+                "Regalia_engine_settings.txt", REQUEST_CODE_EXPORT_SETTINGS, "openExportFilePicker", requestId);
     }
 
     /** 打开 SAF 导出选择器（PGN 文件） */
@@ -240,6 +246,8 @@ public class SafPickerHelper {
         //   one picker result -> one pending record -> one content.
         if (_pendingExportByCode.containsKey(requestCode)) {
             Log.w(TAG, logLabel + ": an export of this kind is already in progress — refusing a second one"); // mobsf-ignore: android_logging
+            // v1.2.4 round-160 (N15): consume the page's queued attempt so a later started id lines up.
+            if (requestId != null && !"pgn".equals(exportType)) postSettingsExportStarted(null);
             showExportAlreadyInProgressToast();
             return;
         }
@@ -247,7 +255,10 @@ public class SafPickerHelper {
         //   code so a second export cannot take the first one's slot.
         _pendingExportByCode.put(requestCode, new PendingExport(content, exportType, requestId));
         // v1.2.4 round-155 (N12/N13): announce the identity before the picker can report back.
-        if (requestId != null) postPgnExportStarted(requestId);
+        if (requestId != null) {
+            if ("pgn".equals(exportType)) postPgnExportStarted(requestId);
+            else postSettingsExportStarted(requestId);
+        }
         Activity activity = activityRef.get();
         if (activity == null) {
             Log.w(TAG, logLabel + ": no valid Activity reference"); // mobsf-ignore: android_logging
@@ -311,6 +322,13 @@ public class SafPickerHelper {
                 "if(typeof onPGNExportStarted==='function'){"
                 + "try{onPGNExportStarted(" + jsRequestIdLiteral(requestId) + ");}"
                 + "catch(e){console.error('PGN export started callback error:',e);}}");
+    }
+
+    /** v1.2.4 round-160 (N15): announce a settings export's request id; null = launch refused. */
+    private void postSettingsExportStarted(String requestId) {
+        callbacks.postJsCallback(
+                "if(typeof onSettingsExportStarted==='function')onSettingsExportStarted("
+                + jsRequestIdLiteral(requestId) + ")");
     }
 
     // v1.2.4 round-85 (SonarCloud S1192, PR #64): the file-picker-unavailable
@@ -713,7 +731,8 @@ public class SafPickerHelper {
             callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(true,"
                     + callbacks.escapeJsString(displayName) + "," + jsRequestIdLiteral(requestId) + ")");
         } else {
-            callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(true," + callbacks.escapeJsString(displayName) + ")");
+            callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(true,"
+                    + callbacks.escapeJsString(displayName) + "," + jsRequestIdLiteral(requestId) + ")");
         }
     }
 
@@ -723,7 +742,8 @@ public class SafPickerHelper {
             callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(false,'',"
                     + jsRequestIdLiteral(requestId) + ")");
         } else {
-            callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(false,'')");
+            callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(false,'',"
+                    + jsRequestIdLiteral(requestId) + ")");
         }
     }
 

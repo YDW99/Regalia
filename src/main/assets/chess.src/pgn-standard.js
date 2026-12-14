@@ -147,13 +147,15 @@ function normalizeCommentBody(c){
  * @param {Object} cached — {eval:number (centipawns, White POV), mate:number|null}
  * @returns {string} e.g. "[%eval 0.35]" or "" if no eval available
  */
+// v1.2.4 round-160 (N18): ONE terminal guard for both the structured tag and the human
+//   annotation — a terminal draw, or a decisive result the board did not confirm as mate
+//   (resignation / timeout), is a result, not an evaluation; a confirmed mate keeps its score.
+function _isTerminalEvalResult(cached){
+  return cached.result==='1/2-1/2'||!!(cached.result&&cached.mateConfirmed!==true);
+}
 function formatEvalTag(cached){
   if(!cached)return '';
-  // v1.2.4 round-152 (B05): terminal draws have no meaningful eval tag — skip.
-  if(cached.result==='1/2-1/2')return '';
-  // v1.2.4 round-155 (N25): a decisive result the board did not confirm as mate
-  //   (resignation / timeout) is a result, not a mate evaluation — never write #1.
-  if(cached.result&&cached.mateConfirmed!==true)return '';
+  if(_isTerminalEvalResult(cached))return '';
   const mateDist=Number(cached.mate)||0;
   const ev=Number(cached.eval)||0;
   if(mateDist!==0||Math.abs(ev)>=90000){
@@ -187,11 +189,7 @@ function formatEvalTag(cached){
  */
 function formatEvalAnnotation(cached){
   if(!cached)return '';
-  // v1.2.4 round-158 (N38/N39/N40): share formatEvalTag()'s terminal guard — a terminal draw or
-  //   a decisive result the board did not confirm as mate (resignation / timeout) is a result,
-  //   not an evaluation comment.
-  if(cached.result==='1/2-1/2')return '';
-  if(cached.result&&cached.mateConfirmed!==true)return '';
+  if(_isTerminalEvalResult(cached))return '';
   const mateDist=Number(cached.mate)||0;
   const ev=Number(cached.eval)||0;
   const depth=Number(cached.depth)||0;

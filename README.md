@@ -326,8 +326,10 @@ Regalia collects no personal data and ships no advertising or analytics
 SDKs. Its core features work offline; the only network access is the
 Lichess tablebase lookup (`tablebase.lichess.ovh`, positions with 7 or
 fewer pieces): the explicit query button sends a request, and a query is
-also sent automatically before an AI move when the effective AI
-difficulty level is 7 and the position is not cached. See
+also sent automatically before an AI move when the dispatch AI difficulty
+level is 7 — either the effective level is 7 (the Elo limit is switched
+off) or a just-selected level 7 is still awaiting its native settings
+callback — and seven or fewer pieces are on the board on a cache miss. See
 [PRIVACY.md](PRIVACY.md) for the full privacy policy (permissions table,
 network access, local data).
 

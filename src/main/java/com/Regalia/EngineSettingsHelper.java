@@ -348,12 +348,11 @@ public class EngineSettingsHelper {
                         //   re-import its own export.)
                         // round-158 (N67): only threads/hash actually requested by this file can be deferred.
                         // round-159 (N63): only a file that requested autoConfig=ON and had it saved is deferred.
-                        final boolean deferredToAutoConfig =
-                                autoConfigRequestedOn && !autoConfigSaveFailed && callbacks.isAutoConfigEnabled()
-                                        && (explicitlySet.contains(KEY_THREADS) || explicitlySet.contains(KEY_HASH));
-                        if (deferredToAutoConfig) {
-                            markDeferredToAutoConfig(perKey);
-                        }
+                        // round-160 (N30): the mode is sampled AFTER the stop wait — autoConfig can be
+                        //   turned off while it blocks, and applySettings() then runs the manual branch —
+                        //   and no push attempted (engine not ready) means no deferral.
+                        boolean autoConfigTookOver = false;
+                        boolean deferredToAutoConfig = false;
 
                         // 引擎就绪时下发 UCI 命令
                         if (callbacks.isEngineReady()) {
@@ -361,6 +360,13 @@ public class EngineSettingsHelper {
                                 callbacks.stopAndWaitForBestmove("importSettings");
                             } catch (Exception t) {
                                 Log.w(TAG, "stopAndWaitForBestmove during import failed", t);
+                            }
+                            autoConfigTookOver = callbacks.isAutoConfigEnabled();
+                            deferredToAutoConfig = autoConfigRequestedOn && !autoConfigSaveFailed
+                                    && autoConfigTookOver
+                                    && (explicitlySet.contains(KEY_THREADS) || explicitlySet.contains(KEY_HASH));
+                            if (deferredToAutoConfig) {
+                                markDeferredToAutoConfig(perKey);
                             }
                             callbacks.applySettings();
                             // v1.2.4 round-139g: re-assert ONLY when the AUTO branch ran and

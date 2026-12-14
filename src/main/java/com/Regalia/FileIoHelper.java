@@ -48,8 +48,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.io.OutputStreamWriter;
 import java.lang.ref.WeakReference;
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -777,15 +779,25 @@ public class FileIoHelper {
                 }
                 try {
                     n = reader.read(chunk, 0, chunk.length);
+                } catch (SocketTimeoutException probeFailure) {
+                    // round-160 (N31): a read timeout is a failed probe, not a cancel — Android
+                    //   derives SocketTimeoutException from InterruptedIOException, so it used to
+                    //   be misread as a cancel and threw away a complete prefix. Only a real cancel
+                    //   (interrupt flag) or a pre-cap timeout still rejects the read.
+                    if (Thread.currentThread().isInterrupted() || maxLines <= 0 || lineCount < maxLines) {
+                        throw probeFailure;
+                    }
+                    truncated = true;
+                    break;
+                } catch (InterruptedIOException probeFailure) {
+                    // v1.2.4 round-158 (N77/N78) + round-160 (S01): a cancelled read is not a probe
+                    //   failure. Caught in its own clause so the caught exception needs no instanceof.
+                    throw probeFailure;
                 } catch (IOException probeFailure) {
                     // v1.2.4 round-139g: once the line cap is reached the next read only
                     //   tells EOF from remaining content; a provider that fails HERE must
                     //   not discard a prefix that is already complete enough to import.
-                    // v1.2.4 round-158 (N77/N78): a cancelled read is not a probe failure —
-                    //   an interrupt (InterruptedIOException or the interrupt flag) still
-                    //   cancels instead of being converted into a truncated result.
-                    if (probeFailure instanceof java.io.InterruptedIOException
-                            || Thread.currentThread().isInterrupted()
+                    if (Thread.currentThread().isInterrupted()
                             || maxLines <= 0 || lineCount < maxLines) {
                         throw probeFailure;
                     }

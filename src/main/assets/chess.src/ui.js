@@ -715,6 +715,24 @@ function _recoveryApplySnapshot(snap){
       //   prefix. recoveryBase marks the entry so undoMove() refuses to pop it
       //   (nothing to undo) while review still gets a valid stateHistory[0].
       stateHistory=history.length?history:[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:gameOver,clocks:_recoveryJsonClone(snap.gameClocks)||null,recoveryBase:true}];
+      // v1.2.4 round-160 (N26/N27): without stateHistory the synthetic base holds the FINAL
+      //   position, so review/repetition would start mid-game. Rebuild the start from the saved
+      //   setupFEN and use it ONLY when replaying the saved moves lands on the saved final
+      //   position. replayBase marks that verified start for replay; recoveryBase (kept) still
+      //   refuses undo, so no reversible history record is invented.
+      if(!history.length&&typeof snap.setupFEN==='string'&&snap.setupFEN){
+        try{
+          const _fenStart=fenToState(snap.setupFEN);
+          const _fk=_fenStart?_recoveryKingCounts(_fenStart.board):null;
+          const _fr=(_fk&&_fk.white===1&&_fk.black===1)?_recoveryReplayCounts(_fenStart,moveRecords,new Set([moveRecords.length])):null;
+          if(_fr&&_fr.unverifiedFrom>moveRecords.length&&_fr.keys[_fr.keys.length-1]===_positionKey(gameState)){
+            const _base=stateHistory[0];
+            _base.state=_fenStart;
+            _base.lastMove=null;
+            _base.replayBase=true;
+          }
+        }catch(e){console.warn('[UI]',e&&e.message?e.message:e);}
+      }
       // v1.2.4 round-124 (B7/N03): the snapshot's own repetition maps may carry
       //   keys written by an older scheme or by a different position, so they are
       //   never trusted. Replay from the initial position (the first history
@@ -729,7 +747,7 @@ function _recoveryApplySnapshot(snap){
       //   that position twice and let the player claim a threefold repetition one
       //   occurrence early. Only a real start (including the black-first placeholder)
       //   may seed the replay; otherwise every prefix stays repetitionUnknown.
-      const _initEntry=(_first&&!_first.recoveryBase&&(_first.moveRecords.length===0
+      const _initEntry=(_first&&(!_first.recoveryBase||_first.replayBase===true)&&(_first.moveRecords.length===0
         ||(_first.moveRecords.length===1&&_first.moveRecords[0]===null
            &&_first.state.currentTurn==='black')))?_first:null;
       // v1.2.4 round-125: collect the plies this restore actually reads back — every
@@ -788,9 +806,11 @@ function _recoveryApplySnapshot(snap){
           if(_base&&_base.recoveryBase&&_base.state&&Array.isArray(_base.state.board)&&_positionKey(_base.state)===gameState.posKey){
             _base.state.posCount=new Map([[gameState.posKey,1]]);
             _base.state.repetitionUnknown=false;
-            // v1.2.4 round-155 (N35/N36): the confirmed FEN start IS the game's start —
-            //   drop the synthetic marker so a later restore can replay from it.
-            delete _base.recoveryBase;
+            // v1.2.4 round-155 (N35/N36): the confirmed FEN start IS the game's start, so a
+            //   later restore may replay from it. v1.2.4 round-160 (N27): mark it replayable
+            //   WITHOUT dropping recoveryBase — it must still refuse undo, or the placeholder
+            //   a black-to-move FEN keeps in moveRecords would be popped away.
+            _base.replayBase=true;
           }
         }
       }
@@ -5993,7 +6013,7 @@ _preReviewSnapshot={
   gameState:cloneS(gameState),
   moveRecords:moveRecords.map(function(r){if(r===null){return null;}const c={...r};if(r.variations){c.variations=r.variations.map(function(v){return {...v};});}return c;}),
   lastMove:lastMove?{from:{row:lastMove.from.row,col:lastMove.from.col},to:{row:lastMove.to.row,col:lastMove.to.col}}:null,
-  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver,clocks:s.clocks?_recoveryJsonClone(s.clocks):null,recoveryBase:s.recoveryBase===true};}),
+  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver,clocks:s.clocks?_recoveryJsonClone(s.clocks):null,recoveryBase:s.recoveryBase===true,replayBase:s.replayBase===true};}),
   // v1.2.4 round-124 (B9-05): history AND redo entries must carry their clocks —
   //   without them _restoreClocks() gets an empty snapshot after a review round trip
   //   and the player resumes from another position's balance / delay state.
@@ -8456,7 +8476,13 @@ function _pgnCacheImport(name){
   try{
     // v1.2.4 round-150: skipResume — the import replaces the game, so resuming the OLD game's
     //   eval/AI here only flashes a move from a game that is being discarded.
-    if(wasReviewMode&&typeof exitReview==='function')exitReview(true);
+    if(wasReviewMode&&typeof exitReview==='function'){
+      exitReview(true);
+      // v1.2.4 round-160 (N13): the import that takes over (even one that supersedes this
+      //   one) now owns the skipped resume; it resumes eval + AI if it fails while this
+      //   game is still live, and drops it when a new game is committed.
+      if(typeof window!=='undefined')window._reviewExitResumeState=gameState;
+    }
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   // v1.2.4 round-150: exitReview() clears the re-entrancy guard; re-arm it for this import.
   _pgnCacheOpInProgress=true;
@@ -8498,9 +8524,9 @@ function _pgnCacheImport(name){
         if(!ok){
           showToast(T('pgn_cache_import_failed'),3750);
           render();
-          // v1.2.4 round-154 (C03): the import failed, so the pre-review game is still live —
-          //   resume what exitReview(true) skipped.
-          if(wasReviewMode)_resumeGameAfterReviewExit();
+          // v1.2.4 round-154 (C03) + round-160 (N13): the failed import already handed the
+          //   skipped resume to _pgnSettleReviewExitResume (which also covers a takeover
+          //   import that superseded this one), so no second resume here.
           return;
         }
         // After import, if we were in review mode, re-enter review on the new game
@@ -8529,11 +8555,18 @@ function _pgnCacheImport(name){
         showToast(T('pgn_cache_import_failed'),3750);
         render();
         // v1.2.4 round-154 (C03): same as the !ok branch — the old game is still live.
+        // v1.2.4 round-160 (N13): the throw bypassed the promise's settle hook, so clear
+        //   the obligation here before resuming explicitly.
+        if(typeof window!=='undefined')window._reviewExitResumeState=null;
         if(wasReviewMode)_resumeGameAfterReviewExit();
       });
       return;
     }
-    if(typeof importPGN==='function')importPGN(pgn);
+    if(typeof importPGN==='function'){
+      const _syncOk=importPGN(pgn);
+      if(typeof window!=='undefined')window._reviewExitResumeState=null;
+      if(!_syncOk&&wasReviewMode)_resumeGameAfterReviewExit();
+    }
     _pgnCacheOpInProgress=false;
   }catch(e){
     _pgnCacheOpInProgress=false;

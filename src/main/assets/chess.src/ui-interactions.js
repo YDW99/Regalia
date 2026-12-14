@@ -605,6 +605,14 @@ const epCap=piece.type==='pawn'&&gameState.enPassantTarget&&to.row===gameState.e
 const _epDir=piece.color==='white'?1:-1;
 const _epCapSq=epCap?gameState.board[to.row+_epDir][to.col]:undefined;
 const _capturedSq=gameState.board[to.row][to.col]||_epCapSq;
+// v1.2.4 round-160 (N11): continuing an imported game also drops the terminal record the
+//   import left on the old last step — a real eval stays and only loses its gameResult.
+const _prevEvalStep=moveRecords.length;
+if(typeof window!=='undefined'&&window._importedGameResult&&typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.peek==='function'){
+  const _pe=_reviewEvalCache.peek(_prevEvalStep);
+  if(_pe&&_pe.kind==='terminal'&&typeof _reviewEvalCache.delete==='function')_reviewEvalCache.delete(_prevEvalStep);
+  else if(_pe&&_pe.gameResult&&typeof _reviewEvalCache.set==='function'){const _ne=Object.assign({},_pe);delete _ne.gameResult;_reviewEvalCache.set(_prevEvalStep,_ne);}
+}
 const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:_capturedSq,isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});setTurnStartTime(_monoNow());
 // v1.2.4 round-159 (N18/N19): continuing an imported game invalidates its imported [Result].
 if(typeof window!=='undefined')window._importedGameResult=null;
@@ -2210,15 +2218,17 @@ function _withPGNSaveCheck(callback){
     _skipPGNSavePrompt=false;
     try{showToast(T('pgn_save_busy'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
-    return;
+    // v1.2.4 round-160 (N25): tell the caller this action was refused (not taken over).
+    return false;
   }
   if(_skipPGNSavePrompt||!moveRecords||!moveRecords.some(function(r){return r!=null;})){
     callback();
-    return;
+    return true;
   }
   _pendingActionAfterSave=callback;
   showSavePGNPrompt=true;
   render();
+  return true;
 }
 
 function _savePGNYes(){
@@ -2256,9 +2266,12 @@ function _savePGNYes(){
     //   dialog flag is never cleared (e.g. dismiss callback fails to fire),
     //   execute cb anyway and reset _skipPGNSavePrompt — prevents an
     //   unbounded polling loop that leaks memory across the session.
+    // v1.2.4 round-160 (N23): this poll may only settle its OWN registration.
+    const _myExportToken=_pgnExportPendingToken;
     let _polls=0;
     const MAX_POLLS=50;
     function _waitForDialog(){
+      if(_pgnExportPendingToken!==_myExportToken)return;
       const _active=typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive;
       if(_active&&_polls<MAX_POLLS){
         _polls++;
@@ -2301,9 +2314,19 @@ let _pgnExportPendingGen=null;
 let _pgnExportPendingMoves=null;
 // v1.2.4 round-159 (N51/N52): the move LINE itself, so an equal-length undo+new line is not replaced.
 let _pgnExportPendingSeq=null;
+// v1.2.4 round-160 (N12): the exported [Result] too — a clock timeout changes it without a move.
+let _pgnExportPendingResult=null;
+// v1.2.4 round-160 (N23): one identity per registration, so an older dialog poll cannot settle
+//   a later parked action (the same callback may be registered twice).
+let _pgnExportPendingToken=0;
 function _pgnExportMoveSeq(){
   if(typeof moveRecords==='undefined'||!Array.isArray(moveRecords))return null;
-  return moveRecords.map(function(r){return r==null?'-':JSON.stringify([r.from,r.to,r.promotion||null]);}).join('|');
+  // v1.2.4 round-160 (N24): isCastling separates a plain king move from a Chess960 castle
+  //   with the same from/to/promotion.
+  return moveRecords.map(function(r){return r==null?'-':JSON.stringify([r.from,r.to,r.promotion||null,!!r.isCastling]);}).join('|');
+}
+function _pgnExportResultNow(){
+  try{return (typeof _deriveGameResult==='function')?_deriveGameResult():null;}catch(e){return null;}
 }
 function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingAction=cb;
@@ -2311,6 +2334,8 @@ function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
   _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
   _pgnExportPendingSeq=_pgnExportMoveSeq();
+  _pgnExportPendingResult=_pgnExportResultNow();
+  _pgnExportPendingToken++;
   showSavePGNPrompt=false;
   _pendingActionAfterSave=null;
   if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
@@ -2354,11 +2379,14 @@ function _pgnExportReceipt(ok,requestId){
   const _gen=_pgnExportPendingGen;
   const _moves=_pgnExportPendingMoves;
   const _seq=_pgnExportPendingSeq;
+  const _res=_pgnExportPendingResult;
   _pgnExportPendingAction=null;
   _pgnExportPendingId=null;
   _pgnExportPendingGen=null;
   _pgnExportPendingMoves=null;
   _pgnExportPendingSeq=null;
+  _pgnExportPendingResult=null;
+  _pgnExportPendingToken++;
   _skipPGNSavePrompt=false;
   if(!cb)return;
   if(!ok){
@@ -2375,6 +2403,13 @@ function _pgnExportReceipt(ok,requestId){
   }
   if(_moves!==_movesNow||_seq!==_pgnExportMoveSeq()){
     console.warn('[UI] _pgnExportReceipt: moves changed after the export — follow-up skipped, please save again.');
+    try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
+  // v1.2.4 round-160 (N12): a clock timeout changes the result while the moves stay put — the
+  //   saved file still reads '*', so keep the current game for a fresh save.
+  if(_res!==_pgnExportResultNow()){
+    console.warn('[UI] _pgnExportReceipt: the game result changed after the export — follow-up skipped, please save again.');
     try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;
   }
@@ -2736,15 +2771,16 @@ function _showStatsImportBackPrompt(pgnText,reqNo){
   }
   // v1.2.4 round-126: the SAME request must not be taken over twice when the handoff
   //   script runs again — only a new request number imports.
-  if(reqNo!=null){
-    if(window._statsImportBackTakenReq===reqNo)return;
-    window._statsImportBackTakenReq=reqNo;
-  }
+  // v1.2.4 round-160 (N25): a request refused because a save is busy has NOT been taken
+  //   over, so its number is registered only after _withPGNSaveCheck() accepts the action.
+  if(reqNo!=null&&window._statsImportBackTakenReq===reqNo)return;
+  var _markTaken=function(){if(reqNo!=null)window._statsImportBackTakenReq=reqNo;};
   // v1.0.8 PHASE 19 (bug fix): Close over pgnText directly instead of stashing
   // in a module-level global. The global stash had a race: if this function was
   // called twice before the first save-prompt resolved, the second call would
   // overwrite the stash and the first import would be silently lost.
   var importAction=function(){
+    _markTaken();
     try{
       // v1.0.8 PHASE 34: use async import with worker offloading
       // v1.2.3 round-53 (S9383): void-marks the intentional fire-and-forget
@@ -2764,7 +2800,8 @@ function _showStatsImportBackPrompt(pgnText,reqNo){
   };
   // Use the existing _withPGNSaveCheck mechanism: if there are move records,
   // show the "💾 Save PGN file?" prompt first; otherwise import directly.
-  _withPGNSaveCheck(importAction);
+  if(_withPGNSaveCheck(importAction)===false)return;   // v1.2.4 round-160 (N25): busy = not taken
+  _markTaken();
 }
 
 /**

@@ -2153,6 +2153,10 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
         const cur=_reviewEvalCache.peek(i+1);
         const prev=_reviewEvalCache.peek(i);
         if(!cur||!prev)return undefined;
+        // v1.2.4 round-160 (N14): a terminal placeholder is not a comparable score on EITHER
+        //   side — comparing against its 0/±99999 placeholder invents a bogus $3/$4.
+        if(!Number.isFinite(cur.eval)||!Number.isFinite(prev.eval))return undefined;
+        if(prev.kind==='terminal')return undefined;
         // v1.2.4 round-145: a terminal DRAW carries the placeholder eval 0, not a score.
         //   A pre-move draw claim moves no piece but still writes that terminal entry, so
         //   classifying 0 against the previous eval stamped a bogus $4 (blunder) on the last
@@ -5029,9 +5033,16 @@ function _applyToggleAutoConfig(newVal){
   //   after the user disabled auto-config does not pop a stale toast.
   if(typeof window!=='undefined')window._autoConfigToastPending=!!newVal;
 }
-// v1.2.4 round-159 (N36): the SAF picker's clipboard fallback resolves a REAL boolean;
-//   remember it so onSettingsExported(false) only claims "copied to clipboard" when it did.
-let _settingsExportClipboardCopied=null;
+// v1.2.4 round-159 (N36) → round-160 (N15): each SAF settings export attempt owns its own
+//   clipboard result. Java announces a per-request id before any receipt (null = launch
+//   refused) and echoes it on the receipt, so a late receipt reports ITS export only.
+let _settingsExportAwaitingStart=[];
+const _settingsExportAttempts={};
+let _settingsExportAttemptLast=null;
+function onSettingsExportStarted(requestId){
+  const a=_settingsExportAwaitingStart.shift();
+  if(a&&requestId!=null)_settingsExportAttempts[requestId]=a;
+}
 function exportEngineSettings(){
   _bridgeCall(function(bridge){
     try{
@@ -5039,9 +5050,12 @@ function exportEngineSettings(){
       if(!txt){showToast(T('settings_clipboard_fallback'));return}
       // Primary: SAF file picker (ACTION_CREATE_DOCUMENT) — no permissions needed
       if(typeof bridge.openExportFilePicker==='function'){
-        _settingsExportClipboardCopied=null;
-        bridge.openExportFilePicker(txt);
-        safeCopyToClipboard(txt).then(function(copied){_settingsExportClipboardCopied=copied===true;});
+        const attempt={copied:null};
+        _settingsExportAttemptLast=attempt;
+        _settingsExportAwaitingStart.push(attempt);
+        try{bridge.openExportFilePicker(txt);}
+        catch(e){_settingsExportAwaitingStart.pop();throw e;}
+        safeCopyToClipboard(txt).then(function(copied){attempt.copied=copied===true;},function(){attempt.copied=false;});
         return;
       }
       // Fallback: try bridge-provided path first, then hardcoded path
@@ -5071,11 +5085,19 @@ function exportEngineSettings(){
   },null,false);
 }
 // SAF export result callback — called from Java after user picks a file location
-function onSettingsExported(success,fileName){
+function onSettingsExported(success,fileName,requestId){
+  let a=null;
+  if(typeof requestId==='string'){
+    a=_settingsExportAttempts[requestId]||null;
+    delete _settingsExportAttempts[requestId];
+  }else if(requestId===undefined){
+    a=_settingsExportAttemptLast;
+  }
   if(success){
     showToast(T('settings_exported')+': '+fileName);
   }else{
-    showToast(T(_settingsExportClipboardCopied===false?'copy_failed':'settings_clipboard_fallback'));
+    // v1.2.4 round-160 (N15): only a strictly true copy result may claim the clipboard fallback.
+    showToast(T(a&&a.copied===true?'settings_clipboard_fallback':'copy_failed'));
   }
 }
 // v1.2.3 round-49 (BUG-19): SAF IMPORT-cancel callback — called from Java
@@ -5274,7 +5296,13 @@ function onSettingsImported(result){
     }
     if(_eloDraft!==null&&typeof document!=='undefined'){
       const _eloNode=document.getElementById('cfgEloInput');
-      if(_eloNode){_eloNode.value=_eloDraft;try{_eloNode.focus();}catch(e){}}
+      if(_eloNode){
+        _eloNode.value=_eloDraft;
+        // v1.2.4 round-160 (N16): a programmatic write sets no dirty flag, so the restored draft
+        //   never fired onchange — commit it when the edit ends (blur), not on the import receipt.
+        _eloNode.addEventListener('blur',function(){_commitEloInput(_eloNode);},{once:true});
+        try{_eloNode.focus();}catch(e){}
+      }
     }
   }catch(e){
     console.error('onSettingsImported payload error:',e);
@@ -6631,6 +6659,9 @@ function _buildEvalHTML(e,opts){
     const lP=Math.round((_blackP?_sfWdlW:_sfWdlL)/total*100);
     wdlStr='<span style="font-size:.65rem;color:var(--muted);margin-left:4px">('+wP+'%W/'+dP+'%D/'+lP+'%L)</span>';}}
   s+=wdlStr;
+  // v1.2.4 round-160 (N08/N17): the imported Result tag comes from the review view-model and
+  //   must render on BOTH paths — the lightweight refresh rebuilds this same bar.
+  if(e.gameResult)s+='<span style="color:var(--muted)">'+e.gameResult+'</span>';
   if(opts.delta)s+=opts.delta;
   return s;
 }
@@ -6948,7 +6979,7 @@ function _updateAIThinkDisplay(){
 // `export {...}` line via regex, so there was no production impact, but
 // the list was misleading. Verified each removal by grep — none of these
 // symbols are declared in ai-bridge.js.
-export {_applyToggleAutoConfig,showToast,onPGNExportStarted,onSettingsImportReadStarted,onSettingsImportReadFailed,_bridgeCall,_showLoadingOverlay,_updateLoadingStatus,_hideLoadingOverlay,_attemptEngineInit,onInitProgress,onEngineReady,onBestMove,onHintMove,onEngineProgress,onPonderProgress,onEngineEval,onEngineInfo,onEngineSwitched,onSettingsImported,onSettingsExported,onImportCancelled,onPGNExported,onStatsHTMLExported,onFilePickerError,onStatsRequestReview,onGameDifficultyChanged,onEngineError,onMultiPVProgress,onMultiPVResult,copyMoveHistory,copyReviewPGN,exportPGNToFile,openStatsPage,renderEngineConfig,renderEngineConfigAndUpdate,openEngineConfig,closeEngineConfig,switchEngine,importExternalEngine,restartCurrentEngine,setConfigThreads,setConfigHash,setConfigMultiPV,setConfigMoveOverhead,togglePonder,toggleShowWDL,setConfigSkillLevel,toggleLimitElo,setConfigElo,toggleAutoConfig,exportEngineSettings,importEngineSettings,requestEngineEval,_requestBatchEval,_showPGNExportAnnotationDialog,_pgnExportDialogActive,_pgnExportDialogDismiss,_updateEvalDisplay,_updateReviewEvalUI,_resetEvalState,_updateAllEvalDisplays,_formatVariationGroups,_commentHasText,
+export {_applyToggleAutoConfig,showToast,onPGNExportStarted,onSettingsExportStarted,onSettingsImportReadStarted,onSettingsImportReadFailed,_bridgeCall,_showLoadingOverlay,_updateLoadingStatus,_hideLoadingOverlay,_attemptEngineInit,onInitProgress,onEngineReady,onBestMove,onHintMove,onEngineProgress,onPonderProgress,onEngineEval,onEngineInfo,onEngineSwitched,onSettingsImported,onSettingsExported,onImportCancelled,onPGNExported,onStatsHTMLExported,onFilePickerError,onStatsRequestReview,onGameDifficultyChanged,onEngineError,onMultiPVProgress,onMultiPVResult,copyMoveHistory,copyReviewPGN,exportPGNToFile,openStatsPage,renderEngineConfig,renderEngineConfigAndUpdate,openEngineConfig,closeEngineConfig,switchEngine,importExternalEngine,restartCurrentEngine,setConfigThreads,setConfigHash,setConfigMultiPV,setConfigMoveOverhead,togglePonder,toggleShowWDL,setConfigSkillLevel,toggleLimitElo,setConfigElo,toggleAutoConfig,exportEngineSettings,importEngineSettings,requestEngineEval,_requestBatchEval,_showPGNExportAnnotationDialog,_pgnExportDialogActive,_pgnExportDialogDismiss,_updateEvalDisplay,_updateReviewEvalUI,_resetEvalState,_updateAllEvalDisplays,_formatVariationGroups,_commentHasText,
 // v1.2.3 round-18: added generateFEN/uciToCoords/_esc — defined in this
 //   module and previously (incorrectly) exported from game-logic.js.
 generateFEN,uciToCoords,_esc};

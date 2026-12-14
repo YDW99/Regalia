@@ -293,8 +293,11 @@ function _pgnFirstGameSplit(text){
         // v1.2.4 round-156 (N14/N15): a tag pair may be followed by another tag on the
         //   same line (even after a multi-line tag ends); keep reading tags until real
         //   movetext appears — comments and whitespace never end the tag section.
-        if(_closedTag&&!_sawBodyAfterTag&&_ch==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|$)/.test(_raw.slice(_c))){
-          _inTag=true;_closedTag=false;_tagQuote=false;_tagEsc=false;
+        // v1.2.4 round-160 (N09/N19): the tag may also start after a leading comment, or
+        //   with a lone '[' whose name/value continue on the next lines; enter tag state
+        //   before '[' is scanned as movetext so a '{' inside a tag value stays literal.
+        if(!_sawBodyAfterTag&&_ch==='['&&/^\[\s*(?:[A-Za-z0-9_]+(?:\s|$)|$)/.test(_raw.slice(_c))){
+          _inTag=true;_closedTag=false;_tagQuote=false;_tagEsc=false;_startsTag=true;
           _vis+=_ch;_c++;continue;
         }
         if(_closedTag&&_ch!=='['&&!/\s/.test(_ch))_sawBodyAfterTag=true;
@@ -550,7 +553,9 @@ function _parsePGNText(pgnText){
   // v1.2.4 round-156 (N01/N02/N18/N19): FEN and Variant come from the real tag pairs
   //   of the first game, never from a comment or movetext that happens to look like one.
   const _hdrTags=_pgnHeaderTags(pgnText);
-  let startFEN=_hdrTags.fen||null;
+  // v1.2.4 round-160 (N22): one normalized FEN value for the SAF pre-check and the replay —
+  //   an untrimmed tag could pass the pre-check and then fail fenToState()'s length cap.
+  let startFEN=_hdrTags.fen?(_hdrTags.fen.trim()||null):null;
 
   // v1.0.4 NEW: Extract Variant tag for Chess960 detection.
   //   [Variant "Chess960"]  → Fischer Random Chess
@@ -1662,7 +1667,10 @@ const _IMPORT_ROLLBACK_FIELDS=[
 //   so a replay failure left the failed PGN's indices on the restored game and its review
 //   stopped flagging repetitionUnknown after a skipped token. Copy the Set: the setter
 //   below swaps in a fresh one and must not alias the snapshot.
-['_skippedMoveRecordIdx',null,function(){return (_skippedMoveRecordIdx instanceof Set)?new Set(_skippedMoveRecordIdx):null;},function(v){_skippedMoveRecordIdx=(v instanceof Set)?v:new Set();}]
+['_skippedMoveRecordIdx',null,function(){return (_skippedMoveRecordIdx instanceof Set)?new Set(_skippedMoveRecordIdx):null;},function(v){_skippedMoveRecordIdx=(v instanceof Set)?v:new Set();}],
+// v1.2.4 round-160 (N10/N21): both resets clear the imported [Result]; a failed import must
+//   hand the original game's result back, or a re-export of that game loses it.
+['_importedGameResult',null,function(){return (typeof window!=='undefined')?window._importedGameResult:null;},function(v){if(typeof window!=='undefined')window._importedGameResult=(typeof v==='string'&&v)?v:null;}]
 ];
 
 // v1.2.4 round-112 (O-04): `preText` is an optional, already-computed text
@@ -1950,14 +1958,19 @@ function importPGN(pgnText,preText){
   // (declared in ai-bridge.js). If the PGN's White/Black matches the human
   // player's slot, we also update _humanPlayerName (the rename feature).
   try{
-    if(typeof playerWhite!=='undefined'){
+    // v1.2.4 round-160 (N20): the reset leaves both names undefined, so a typeof test on
+    //   the value would always skip this block; write through the setters instead (an
+    //   absent tag leaves that name unset, never taken from a later game).
+    if(typeof setPlayerWhite==='function'||typeof playerWhite!=='undefined'){
       // v1.2.4 round-156 (N01/N02/N18/N19): real tag pairs of the first game only.
-      playerWhite=_hdrTags.white!==undefined?_hdrTags.white:undefined;
-      playerBlack=_hdrTags.black!==undefined?_hdrTags.black:undefined;
+      const _pgnWhite=_hdrTags.white!==undefined?_hdrTags.white:undefined;
+      const _pgnBlack=_hdrTags.black!==undefined?_hdrTags.black:undefined;
+      if(typeof setPlayerWhite==='function')setPlayerWhite(_pgnWhite);else playerWhite=_pgnWhite;
+      if(typeof setPlayerBlack==='function')setPlayerBlack(_pgnBlack);else playerBlack=_pgnBlack;
       // If the human player's slot has a name (and it's not the default "你"/"You"
       // or "AI对手"/"AI Opponent"), persist it as the renamed human name.
       const _humanSlot=playerColor;
-      const _humanName=_humanSlot==='white'?playerWhite:playerBlack;
+      const _humanName=_humanSlot==='white'?_pgnWhite:_pgnBlack;
       if(_humanName&&typeof _humanPlayerName!=='undefined'){
         const _isDefault=(_humanName===T('you')||_humanName==='你'||_humanName==='You'||_humanName===T('ai_opponent')||_humanName==='AI对手'||_humanName==='AI Opponent'||/Lv\.\d/.test(_humanName)||/SL/.test(_humanName));
         if(!_isDefault){
@@ -3018,6 +3031,18 @@ function _pgnMarkSuperseded(token){if(token)token.superseded=true;}
 //     synchronous fast path (a worker round-trip costs more than parsing a
 //     few hundred bytes). Both paths produce the same result — the worker
 //     runs the very same source text.
+// v1.2.4 round-160 (N13): a review exit skipped the old game's resume for the cache import.
+//   The import that took over owns that obligation: only a request that is NOT superseded and
+//   leaves the same live game behind (failure rollback) resumes eval + AI; a replaced game
+//   just drops the obligation.
+function _pgnSettleReviewExitResume(ok,superseded){
+  const _w=(typeof window!=='undefined')?window:null;
+  if(!_w||_w._reviewExitResumeState==null)return;
+  if(typeof gameState!=='undefined'&&gameState!==_w._reviewExitResumeState){_w._reviewExitResumeState=null;return;}
+  if(superseded)return;
+  _w._reviewExitResumeState=null;
+  if(!ok&&typeof _resumeGameAfterReviewExit==='function')_resumeGameAfterReviewExit();
+}
 function importPGNAsync(pgnText,token){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);
   // v1.2.4 round-121 (R121-06): a newer paste / cache import is ACCEPTED here,
@@ -3036,8 +3061,10 @@ function importPGNAsync(pgnText,token){
   if(pgnText.length<=_PGN_WORKER_MIN_BYTES){
     return new Promise(function(resolve){
       setTimeout(function(){
-        if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);resolve(false);return;}   // superseded
-        resolve(_importPGNSync(pgnText,null));
+        if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);_pgnSettleReviewExitResume(false,true);resolve(false);return;}   // superseded
+        const _ok=_importPGNSync(pgnText,null);
+        _pgnSettleReviewExitResume(_ok,false);
+        resolve(_ok);
       },50); // 50ms yield for UI paint
     });
   }
@@ -3045,13 +3072,16 @@ function importPGNAsync(pgnText,token){
   //   If the worker is unavailable or fails, the synchronous parser takes
   //   over, so the import outcome is the same either way.
   return _pgnParseInWorker(pgnText).then(function(_pre){
-    if(_pre&&_pre.cancelled){_pgnMarkSuperseded(token);return false;}   // no fallback after cancel
-    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);return false;}   // superseded
-    if(_pre&&_pre.ok)return _importPGNSync(pgnText,_pre);
-    return _importPGNSync(pgnText,null);
+    if(_pre&&_pre.cancelled){_pgnMarkSuperseded(token);_pgnSettleReviewExitResume(false,true);return false;}   // no fallback after cancel
+    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);_pgnSettleReviewExitResume(false,true);return false;}   // superseded
+    const _ok=(_pre&&_pre.ok)?_importPGNSync(pgnText,_pre):_importPGNSync(pgnText,null);
+    _pgnSettleReviewExitResume(_ok,false);
+    return _ok;
   },function(){
-    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);return false;}
-    return _importPGNSync(pgnText,null);
+    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);_pgnSettleReviewExitResume(false,true);return false;}
+    const _ok=_importPGNSync(pgnText,null);
+    _pgnSettleReviewExitResume(_ok,false);
+    return _ok;
   });
 }
 
@@ -3390,9 +3420,9 @@ function _pgnLooksParseable(text){
   //   an invalid [FEN] or unplayable move must reject the pick before it cancels the
   //   import in flight. Supported variants replay through the same _applySANMove rules.
   // v1.2.4 round-156 (N01/N02/N18/N19): [FEN] comes from the real tag pairs only.
-  const _fm=_pgnHeaderTags(_g1).fen;
+  const _fm=(_pgnHeaderTags(_g1).fen||'').trim()||null;
   let _st=null;
-  try{_st=_fm?fenToState(_fm.trim()):initState();}catch(e){_st=null;}
+  try{_st=_fm?fenToState(_fm):initState();}catch(e){_st=null;}
   if(!_st)return false;   // an invalid [FEN] makes importPGN fail after the takeover
   // v1.2.4 round-156 (N26/N27): mirror _replayPGNText's main-line token cleaning, side-to-
   //   move advance on a skipped token, and consecutive-skip stop rule.

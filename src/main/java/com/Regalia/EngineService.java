@@ -596,7 +596,7 @@ public class EngineService extends Service {
                     try {
                         context.stopService(new Intent(context, EngineService.class));
                         Log.i(TAG, "Engine service start undone — stop won during the start request");
-                    } catch (Throwable stopError) {
+                    } catch (Exception stopError) {
                         Log.w(TAG, "Failed to undo engine service start", stopError);
                     }
                 }

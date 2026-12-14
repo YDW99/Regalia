@@ -949,7 +949,10 @@ function parsePGN(pgnText){
   }
   // v1.2.4 round-155 (N39/N40): detect the starting side BEFORE the moveRecords path so
   //   a White-start skipped first move is never mistaken for a Black-start placeholder.
-  if(!isBlackToMoveStart){
+  // v1.2.4 round-160 (N28): a [FEN] side-to-move alone decides the start; the movetext
+  //   "1..." fallback is only for games without a FEN (a skipped White first move
+  //   leaves the text starting at "1... e5", which is not evidence of a Black start).
+  if(!isBlackToMoveStart&&!startFEN){
     // Strip headers, then check if the first move-number token ends with "..."
     // v1.0.9 PHASE 52 FIX: use tag-format-specific regex (no `^` line-anchor,
     // no `$` end-anchor) so it works for single-line PGN where tags and
@@ -1185,6 +1188,10 @@ function parseFromMoveRecords(records,startFEN,headers,comments,isBlackToMoveSta
       // v1.2.4 round-124 (B7-01): forward the castling identity (see executeMove).
       isCastling:(typeof rec.isCastling==='boolean')?rec.isCastling:undefined
     };
+    // v1.2.4 round-160 (N29): snapshot the position this move is played from. A skipped
+    //   null record changes the side to move without adding a move, so the previous
+    //   move's post-state is not where a variation replacing THIS move starts.
+    const preState={...state};
     const result=executeMove(state,moveObj,rec.notation||'');
     if(result){
       moves.push({
@@ -1194,6 +1201,7 @@ function parseFromMoveRecords(records,startFEN,headers,comments,isBlackToMoveSta
         piece:result.piece,
         captured:result.captured,
         state:{...result.postState},
+        preState:preState,
         // tokenIdx stays the RECORD/ply index — that is what aligns evalData
         //   (round-108 B-08/C-10 and round113-eval-contract depend on it).
         //   timeIdx is the separate SAN-TOKEN index extractMoveTimes() uses.
@@ -2235,7 +2243,8 @@ function extractMoveTimes(pgnText){
     const fenParts=fenMatch[1].split(/\s+/);
     if(fenParts.length>=2&&fenParts[1]==='b')isBlackToMoveStart=true;
   }
-  if(!isBlackToMoveStart){
+  // v1.2.4 round-160 (N28): same FEN precedence as parsePGN.
+  if(!isBlackToMoveStart&&!fenMatch){
     // Check if movetext starts with "N..." (Black's move first)
     // v1.2.3 round-18 (bug fix): use the v1.0.9 PHASE 52 tag-format regex
     //   (same as parsePGN at lines 696/711). The old `/^\[.*\]$/gm` only
@@ -5353,10 +5362,17 @@ function selectVariationMove(varId,varClickedIdx){
   // Get the mainline parsed object to source mainline moves + starting state.
   const parsed=_getParsed(); // v1.2.3 round-48 (PERF-2): cached parse (keyed by _payload.pgn)
   if(!parsed)return;
-  // Starting state: state AFTER mainline[mainIdxBefore-1] (or initial state
+  // Starting state: the position the REPLACED mainline move was played from
+  // (falls back to state AFTER mainline[mainIdxBefore-1], or the initial state
   // if mainIdxBefore === 0).
+  const _replMove=parsed.moves&&parsed.moves[v.mainIdxBefore];
   let state;
-  if(v.mainIdxBefore>0&&parsed.moves[v.mainIdxBefore-1]){
+  if(_replMove&&_replMove.preState){
+    // v1.2.4 round-160 (N29): a skipped null record between moves advanced the side to
+    //   move, so the previous move's post-state (still the other side's turn) would
+    //   reject the variation's first move. Start where the replaced move actually began.
+    state=_cloneStatsState(_replMove.preState);
+  }else if(v.mainIdxBefore>0&&parsed.moves[v.mainIdxBefore-1]){
     // Deep-copy the state to avoid mutating the cached parsed.moves entry.
     // v1.0.7 PHASE 17: replaced JSON.parse(JSON.stringify(...)) with the
     // hand-written _cloneStatsState() — faster (no JSON serialize/parse
@@ -5387,7 +5403,6 @@ function selectVariationMove(varId,varClickedIdx){
   // v1.2.4 round-154 (B26): the display ply of the mainline move this variation
   //   replaces — _statsMoveNumber cannot derive it from the compressed moves[] index.
   const _varBase=(typeof parsed.tokenIdxBase==='number')?parsed.tokenIdxBase:((parsed.moves&&parsed.moves[0]&&Number.isInteger(parsed.moves[0].tokenIdx)&&parsed.moves[0].tokenIdx>=0)?parsed.moves[0].tokenIdx:0);
-  const _replMove=parsed.moves&&parsed.moves[v.mainIdxBefore];
   const _prevMove=parsed.moves&&parsed.moves[v.mainIdxBefore-1];
   const _replPly=(_replMove&&Number.isInteger(_replMove.tokenIdx)&&_replMove.tokenIdx>=0)?(_replMove.tokenIdx-_varBase)
     :((_prevMove&&Number.isInteger(_prevMove.tokenIdx)&&_prevMove.tokenIdx>=0)?(_prevMove.tokenIdx-_varBase+1):v.mainIdxBefore);

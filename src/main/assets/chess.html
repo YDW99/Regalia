@@ -6811,13 +6811,15 @@ function normalizeCommentBody(c){
  * @param {Object} cached — {eval:number (centipawns, White POV), mate:number|null}
  * @returns {string} e.g. "[%eval 0.35]" or "" if no eval available
  */
+// v1.2.4 round-160 (N18): ONE terminal guard for both the structured tag and the human
+//   annotation — a terminal draw, or a decisive result the board did not confirm as mate
+//   (resignation / timeout), is a result, not an evaluation; a confirmed mate keeps its score.
+function _isTerminalEvalResult(cached){
+  return cached.result==='1/2-1/2'||!!(cached.result&&cached.mateConfirmed!==true);
+}
 function formatEvalTag(cached){
   if(!cached)return '';
-  // v1.2.4 round-152 (B05): terminal draws have no meaningful eval tag — skip.
-  if(cached.result==='1/2-1/2')return '';
-  // v1.2.4 round-155 (N25): a decisive result the board did not confirm as mate
-  //   (resignation / timeout) is a result, not a mate evaluation — never write #1.
-  if(cached.result&&cached.mateConfirmed!==true)return '';
+  if(_isTerminalEvalResult(cached))return '';
   const mateDist=Number(cached.mate)||0;
   const ev=Number(cached.eval)||0;
   if(mateDist!==0||Math.abs(ev)>=90000){
@@ -6851,11 +6853,7 @@ function formatEvalTag(cached){
  */
 function formatEvalAnnotation(cached){
   if(!cached)return '';
-  // v1.2.4 round-158 (N38/N39/N40): share formatEvalTag()'s terminal guard — a terminal draw or
-  //   a decisive result the board did not confirm as mate (resignation / timeout) is a result,
-  //   not an evaluation comment.
-  if(cached.result==='1/2-1/2')return '';
-  if(cached.result&&cached.mateConfirmed!==true)return '';
+  if(_isTerminalEvalResult(cached))return '';
   const mateDist=Number(cached.mate)||0;
   const ev=Number(cached.eval)||0;
   const depth=Number(cached.depth)||0;
@@ -10013,6 +10011,10 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
         const cur=_reviewEvalCache.peek(i+1);
         const prev=_reviewEvalCache.peek(i);
         if(!cur||!prev)return undefined;
+        // v1.2.4 round-160 (N14): a terminal placeholder is not a comparable score on EITHER
+        //   side — comparing against its 0/±99999 placeholder invents a bogus $3/$4.
+        if(!Number.isFinite(cur.eval)||!Number.isFinite(prev.eval))return undefined;
+        if(prev.kind==='terminal')return undefined;
         // v1.2.4 round-145: a terminal DRAW carries the placeholder eval 0, not a score.
         //   A pre-move draw claim moves no piece but still writes that terminal entry, so
         //   classifying 0 against the previous eval stamped a bogus $4 (blunder) on the last
@@ -12889,9 +12891,16 @@ function _applyToggleAutoConfig(newVal){
   //   after the user disabled auto-config does not pop a stale toast.
   if(typeof window!=='undefined')window._autoConfigToastPending=!!newVal;
 }
-// v1.2.4 round-159 (N36): the SAF picker's clipboard fallback resolves a REAL boolean;
-//   remember it so onSettingsExported(false) only claims "copied to clipboard" when it did.
-let _settingsExportClipboardCopied=null;
+// v1.2.4 round-159 (N36) → round-160 (N15): each SAF settings export attempt owns its own
+//   clipboard result. Java announces a per-request id before any receipt (null = launch
+//   refused) and echoes it on the receipt, so a late receipt reports ITS export only.
+let _settingsExportAwaitingStart=[];
+const _settingsExportAttempts={};
+let _settingsExportAttemptLast=null;
+function onSettingsExportStarted(requestId){
+  const a=_settingsExportAwaitingStart.shift();
+  if(a&&requestId!=null)_settingsExportAttempts[requestId]=a;
+}
 function exportEngineSettings(){
   _bridgeCall(function(bridge){
     try{
@@ -12899,9 +12908,12 @@ function exportEngineSettings(){
       if(!txt){showToast(T('settings_clipboard_fallback'));return}
       // Primary: SAF file picker (ACTION_CREATE_DOCUMENT) — no permissions needed
       if(typeof bridge.openExportFilePicker==='function'){
-        _settingsExportClipboardCopied=null;
-        bridge.openExportFilePicker(txt);
-        safeCopyToClipboard(txt).then(function(copied){_settingsExportClipboardCopied=copied===true;});
+        const attempt={copied:null};
+        _settingsExportAttemptLast=attempt;
+        _settingsExportAwaitingStart.push(attempt);
+        try{bridge.openExportFilePicker(txt);}
+        catch(e){_settingsExportAwaitingStart.pop();throw e;}
+        safeCopyToClipboard(txt).then(function(copied){attempt.copied=copied===true;},function(){attempt.copied=false;});
         return;
       }
       // Fallback: try bridge-provided path first, then hardcoded path
@@ -12931,11 +12943,19 @@ function exportEngineSettings(){
   },null,false);
 }
 // SAF export result callback — called from Java after user picks a file location
-function onSettingsExported(success,fileName){
+function onSettingsExported(success,fileName,requestId){
+  let a=null;
+  if(typeof requestId==='string'){
+    a=_settingsExportAttempts[requestId]||null;
+    delete _settingsExportAttempts[requestId];
+  }else if(requestId===undefined){
+    a=_settingsExportAttemptLast;
+  }
   if(success){
     showToast(T('settings_exported')+': '+fileName);
   }else{
-    showToast(T(_settingsExportClipboardCopied===false?'copy_failed':'settings_clipboard_fallback'));
+    // v1.2.4 round-160 (N15): only a strictly true copy result may claim the clipboard fallback.
+    showToast(T(a&&a.copied===true?'settings_clipboard_fallback':'copy_failed'));
   }
 }
 // v1.2.3 round-49 (BUG-19): SAF IMPORT-cancel callback — called from Java
@@ -13134,7 +13154,13 @@ function onSettingsImported(result){
     }
     if(_eloDraft!==null&&typeof document!=='undefined'){
       const _eloNode=document.getElementById('cfgEloInput');
-      if(_eloNode){_eloNode.value=_eloDraft;try{_eloNode.focus();}catch(e){}}
+      if(_eloNode){
+        _eloNode.value=_eloDraft;
+        // v1.2.4 round-160 (N16): a programmatic write sets no dirty flag, so the restored draft
+        //   never fired onchange — commit it when the edit ends (blur), not on the import receipt.
+        _eloNode.addEventListener('blur',function(){_commitEloInput(_eloNode);},{once:true});
+        try{_eloNode.focus();}catch(e){}
+      }
     }
   }catch(e){
     console.error('onSettingsImported payload error:',e);
@@ -14491,6 +14517,9 @@ function _buildEvalHTML(e,opts){
     const lP=Math.round((_blackP?_sfWdlW:_sfWdlL)/total*100);
     wdlStr='<span style="font-size:.65rem;color:var(--muted);margin-left:4px">('+wP+'%W/'+dP+'%D/'+lP+'%L)</span>';}}
   s+=wdlStr;
+  // v1.2.4 round-160 (N08/N17): the imported Result tag comes from the review view-model and
+  //   must render on BOTH paths — the lightweight refresh rebuilds this same bar.
+  if(e.gameResult)s+='<span style="color:var(--muted)">'+e.gameResult+'</span>';
   if(opts.delta)s+=opts.delta;
   return s;
 }
@@ -15104,8 +15133,11 @@ function _pgnFirstGameSplit(text){
         // v1.2.4 round-156 (N14/N15): a tag pair may be followed by another tag on the
         //   same line (even after a multi-line tag ends); keep reading tags until real
         //   movetext appears — comments and whitespace never end the tag section.
-        if(_closedTag&&!_sawBodyAfterTag&&_ch==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|$)/.test(_raw.slice(_c))){
-          _inTag=true;_closedTag=false;_tagQuote=false;_tagEsc=false;
+        // v1.2.4 round-160 (N09/N19): the tag may also start after a leading comment, or
+        //   with a lone '[' whose name/value continue on the next lines; enter tag state
+        //   before '[' is scanned as movetext so a '{' inside a tag value stays literal.
+        if(!_sawBodyAfterTag&&_ch==='['&&/^\[\s*(?:[A-Za-z0-9_]+(?:\s|$)|$)/.test(_raw.slice(_c))){
+          _inTag=true;_closedTag=false;_tagQuote=false;_tagEsc=false;_startsTag=true;
           _vis+=_ch;_c++;continue;
         }
         if(_closedTag&&_ch!=='['&&!/\s/.test(_ch))_sawBodyAfterTag=true;
@@ -15361,7 +15393,9 @@ function _parsePGNText(pgnText){
   // v1.2.4 round-156 (N01/N02/N18/N19): FEN and Variant come from the real tag pairs
   //   of the first game, never from a comment or movetext that happens to look like one.
   const _hdrTags=_pgnHeaderTags(pgnText);
-  let startFEN=_hdrTags.fen||null;
+  // v1.2.4 round-160 (N22): one normalized FEN value for the SAF pre-check and the replay —
+  //   an untrimmed tag could pass the pre-check and then fail fenToState()'s length cap.
+  let startFEN=_hdrTags.fen?(_hdrTags.fen.trim()||null):null;
 
   // v1.0.4 NEW: Extract Variant tag for Chess960 detection.
   //   [Variant "Chess960"]  → Fischer Random Chess
@@ -16473,7 +16507,10 @@ const _IMPORT_ROLLBACK_FIELDS=[
 //   so a replay failure left the failed PGN's indices on the restored game and its review
 //   stopped flagging repetitionUnknown after a skipped token. Copy the Set: the setter
 //   below swaps in a fresh one and must not alias the snapshot.
-['_skippedMoveRecordIdx',null,function(){return (_skippedMoveRecordIdx instanceof Set)?new Set(_skippedMoveRecordIdx):null;},function(v){_skippedMoveRecordIdx=(v instanceof Set)?v:new Set();}]
+['_skippedMoveRecordIdx',null,function(){return (_skippedMoveRecordIdx instanceof Set)?new Set(_skippedMoveRecordIdx):null;},function(v){_skippedMoveRecordIdx=(v instanceof Set)?v:new Set();}],
+// v1.2.4 round-160 (N10/N21): both resets clear the imported [Result]; a failed import must
+//   hand the original game's result back, or a re-export of that game loses it.
+['_importedGameResult',null,function(){return (typeof window!=='undefined')?window._importedGameResult:null;},function(v){if(typeof window!=='undefined')window._importedGameResult=(typeof v==='string'&&v)?v:null;}]
 ];
 
 // v1.2.4 round-112 (O-04): `preText` is an optional, already-computed text
@@ -16761,14 +16798,19 @@ function importPGN(pgnText,preText){
   // (declared in ai-bridge.js). If the PGN's White/Black matches the human
   // player's slot, we also update _humanPlayerName (the rename feature).
   try{
-    if(typeof playerWhite!=='undefined'){
+    // v1.2.4 round-160 (N20): the reset leaves both names undefined, so a typeof test on
+    //   the value would always skip this block; write through the setters instead (an
+    //   absent tag leaves that name unset, never taken from a later game).
+    if(typeof setPlayerWhite==='function'||typeof playerWhite!=='undefined'){
       // v1.2.4 round-156 (N01/N02/N18/N19): real tag pairs of the first game only.
-      playerWhite=_hdrTags.white!==undefined?_hdrTags.white:undefined;
-      playerBlack=_hdrTags.black!==undefined?_hdrTags.black:undefined;
+      const _pgnWhite=_hdrTags.white!==undefined?_hdrTags.white:undefined;
+      const _pgnBlack=_hdrTags.black!==undefined?_hdrTags.black:undefined;
+      if(typeof setPlayerWhite==='function')setPlayerWhite(_pgnWhite);else playerWhite=_pgnWhite;
+      if(typeof setPlayerBlack==='function')setPlayerBlack(_pgnBlack);else playerBlack=_pgnBlack;
       // If the human player's slot has a name (and it's not the default "你"/"You"
       // or "AI对手"/"AI Opponent"), persist it as the renamed human name.
       const _humanSlot=playerColor;
-      const _humanName=_humanSlot==='white'?playerWhite:playerBlack;
+      const _humanName=_humanSlot==='white'?_pgnWhite:_pgnBlack;
       if(_humanName&&typeof _humanPlayerName!=='undefined'){
         const _isDefault=(_humanName===T('you')||_humanName==='你'||_humanName==='You'||_humanName===T('ai_opponent')||_humanName==='AI对手'||_humanName==='AI Opponent'||/Lv\.\d/.test(_humanName)||/SL/.test(_humanName));
         if(!_isDefault){
@@ -17829,6 +17871,18 @@ function _pgnMarkSuperseded(token){if(token)token.superseded=true;}
 //     synchronous fast path (a worker round-trip costs more than parsing a
 //     few hundred bytes). Both paths produce the same result — the worker
 //     runs the very same source text.
+// v1.2.4 round-160 (N13): a review exit skipped the old game's resume for the cache import.
+//   The import that took over owns that obligation: only a request that is NOT superseded and
+//   leaves the same live game behind (failure rollback) resumes eval + AI; a replaced game
+//   just drops the obligation.
+function _pgnSettleReviewExitResume(ok,superseded){
+  const _w=(typeof window!=='undefined')?window:null;
+  if(!_w||_w._reviewExitResumeState==null)return;
+  if(typeof gameState!=='undefined'&&gameState!==_w._reviewExitResumeState){_w._reviewExitResumeState=null;return;}
+  if(superseded)return;
+  _w._reviewExitResumeState=null;
+  if(!ok&&typeof _resumeGameAfterReviewExit==='function')_resumeGameAfterReviewExit();
+}
 function importPGNAsync(pgnText,token){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);
   // v1.2.4 round-121 (R121-06): a newer paste / cache import is ACCEPTED here,
@@ -17847,8 +17901,10 @@ function importPGNAsync(pgnText,token){
   if(pgnText.length<=_PGN_WORKER_MIN_BYTES){
     return new Promise(function(resolve){
       setTimeout(function(){
-        if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);resolve(false);return;}   // superseded
-        resolve(_importPGNSync(pgnText,null));
+        if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);_pgnSettleReviewExitResume(false,true);resolve(false);return;}   // superseded
+        const _ok=_importPGNSync(pgnText,null);
+        _pgnSettleReviewExitResume(_ok,false);
+        resolve(_ok);
       },50); // 50ms yield for UI paint
     });
   }
@@ -17856,13 +17912,16 @@ function importPGNAsync(pgnText,token){
   //   If the worker is unavailable or fails, the synchronous parser takes
   //   over, so the import outcome is the same either way.
   return _pgnParseInWorker(pgnText).then(function(_pre){
-    if(_pre&&_pre.cancelled){_pgnMarkSuperseded(token);return false;}   // no fallback after cancel
-    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);return false;}   // superseded
-    if(_pre&&_pre.ok)return _importPGNSync(pgnText,_pre);
-    return _importPGNSync(pgnText,null);
+    if(_pre&&_pre.cancelled){_pgnMarkSuperseded(token);_pgnSettleReviewExitResume(false,true);return false;}   // no fallback after cancel
+    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);_pgnSettleReviewExitResume(false,true);return false;}   // superseded
+    const _ok=(_pre&&_pre.ok)?_importPGNSync(pgnText,_pre):_importPGNSync(pgnText,null);
+    _pgnSettleReviewExitResume(_ok,false);
+    return _ok;
   },function(){
-    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);return false;}
-    return _importPGNSync(pgnText,null);
+    if(_gen!==_pgnImportGeneration){_pgnMarkSuperseded(token);_pgnSettleReviewExitResume(false,true);return false;}
+    const _ok=_importPGNSync(pgnText,null);
+    _pgnSettleReviewExitResume(_ok,false);
+    return _ok;
   });
 }
 
@@ -18201,9 +18260,9 @@ function _pgnLooksParseable(text){
   //   an invalid [FEN] or unplayable move must reject the pick before it cancels the
   //   import in flight. Supported variants replay through the same _applySANMove rules.
   // v1.2.4 round-156 (N01/N02/N18/N19): [FEN] comes from the real tag pairs only.
-  const _fm=_pgnHeaderTags(_g1).fen;
+  const _fm=(_pgnHeaderTags(_g1).fen||'').trim()||null;
   let _st=null;
-  try{_st=_fm?fenToState(_fm.trim()):initState();}catch(e){_st=null;}
+  try{_st=_fm?fenToState(_fm):initState();}catch(e){_st=null;}
   if(!_st)return false;   // an invalid [FEN] makes importPGN fail after the takeover
   // v1.2.4 round-156 (N26/N27): mirror _replayPGNText's main-line token cleaning, side-to-
   //   move advance on a skipped token, and consecutive-skip stop rule.
@@ -20151,6 +20210,14 @@ const epCap=piece.type==='pawn'&&gameState.enPassantTarget&&to.row===gameState.e
 const _epDir=piece.color==='white'?1:-1;
 const _epCapSq=epCap?gameState.board[to.row+_epDir][to.col]:undefined;
 const _capturedSq=gameState.board[to.row][to.col]||_epCapSq;
+// v1.2.4 round-160 (N11): continuing an imported game also drops the terminal record the
+//   import left on the old last step — a real eval stays and only loses its gameResult.
+const _prevEvalStep=moveRecords.length;
+if(typeof window!=='undefined'&&window._importedGameResult&&typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.peek==='function'){
+  const _pe=_reviewEvalCache.peek(_prevEvalStep);
+  if(_pe&&_pe.kind==='terminal'&&typeof _reviewEvalCache.delete==='function')_reviewEvalCache.delete(_prevEvalStep);
+  else if(_pe&&_pe.gameResult&&typeof _reviewEvalCache.set==='function'){const _ne=Object.assign({},_pe);delete _ne.gameResult;_reviewEvalCache.set(_prevEvalStep,_ne);}
+}
 const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:_capturedSq,isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});setTurnStartTime(_monoNow());
 // v1.2.4 round-159 (N18/N19): continuing an imported game invalidates its imported [Result].
 if(typeof window!=='undefined')window._importedGameResult=null;
@@ -21756,15 +21823,17 @@ function _withPGNSaveCheck(callback){
     _skipPGNSavePrompt=false;
     try{showToast(T('pgn_save_busy'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
-    return;
+    // v1.2.4 round-160 (N25): tell the caller this action was refused (not taken over).
+    return false;
   }
   if(_skipPGNSavePrompt||!moveRecords||!moveRecords.some(function(r){return r!=null;})){
     callback();
-    return;
+    return true;
   }
   _pendingActionAfterSave=callback;
   showSavePGNPrompt=true;
   render();
+  return true;
 }
 
 function _savePGNYes(){
@@ -21802,9 +21871,12 @@ function _savePGNYes(){
     //   dialog flag is never cleared (e.g. dismiss callback fails to fire),
     //   execute cb anyway and reset _skipPGNSavePrompt — prevents an
     //   unbounded polling loop that leaks memory across the session.
+    // v1.2.4 round-160 (N23): this poll may only settle its OWN registration.
+    const _myExportToken=_pgnExportPendingToken;
     let _polls=0;
     const MAX_POLLS=50;
     function _waitForDialog(){
+      if(_pgnExportPendingToken!==_myExportToken)return;
       const _active=typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive;
       if(_active&&_polls<MAX_POLLS){
         _polls++;
@@ -21847,9 +21919,19 @@ let _pgnExportPendingGen=null;
 let _pgnExportPendingMoves=null;
 // v1.2.4 round-159 (N51/N52): the move LINE itself, so an equal-length undo+new line is not replaced.
 let _pgnExportPendingSeq=null;
+// v1.2.4 round-160 (N12): the exported [Result] too — a clock timeout changes it without a move.
+let _pgnExportPendingResult=null;
+// v1.2.4 round-160 (N23): one identity per registration, so an older dialog poll cannot settle
+//   a later parked action (the same callback may be registered twice).
+let _pgnExportPendingToken=0;
 function _pgnExportMoveSeq(){
   if(typeof moveRecords==='undefined'||!Array.isArray(moveRecords))return null;
-  return moveRecords.map(function(r){return r==null?'-':JSON.stringify([r.from,r.to,r.promotion||null]);}).join('|');
+  // v1.2.4 round-160 (N24): isCastling separates a plain king move from a Chess960 castle
+  //   with the same from/to/promotion.
+  return moveRecords.map(function(r){return r==null?'-':JSON.stringify([r.from,r.to,r.promotion||null,!!r.isCastling]);}).join('|');
+}
+function _pgnExportResultNow(){
+  try{return (typeof _deriveGameResult==='function')?_deriveGameResult():null;}catch(e){return null;}
 }
 function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingAction=cb;
@@ -21857,6 +21939,8 @@ function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
   _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
   _pgnExportPendingSeq=_pgnExportMoveSeq();
+  _pgnExportPendingResult=_pgnExportResultNow();
+  _pgnExportPendingToken++;
   showSavePGNPrompt=false;
   _pendingActionAfterSave=null;
   if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
@@ -21900,11 +21984,14 @@ function _pgnExportReceipt(ok,requestId){
   const _gen=_pgnExportPendingGen;
   const _moves=_pgnExportPendingMoves;
   const _seq=_pgnExportPendingSeq;
+  const _res=_pgnExportPendingResult;
   _pgnExportPendingAction=null;
   _pgnExportPendingId=null;
   _pgnExportPendingGen=null;
   _pgnExportPendingMoves=null;
   _pgnExportPendingSeq=null;
+  _pgnExportPendingResult=null;
+  _pgnExportPendingToken++;
   _skipPGNSavePrompt=false;
   if(!cb)return;
   if(!ok){
@@ -21921,6 +22008,13 @@ function _pgnExportReceipt(ok,requestId){
   }
   if(_moves!==_movesNow||_seq!==_pgnExportMoveSeq()){
     console.warn('[UI] _pgnExportReceipt: moves changed after the export — follow-up skipped, please save again.');
+    try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
+  // v1.2.4 round-160 (N12): a clock timeout changes the result while the moves stay put — the
+  //   saved file still reads '*', so keep the current game for a fresh save.
+  if(_res!==_pgnExportResultNow()){
+    console.warn('[UI] _pgnExportReceipt: the game result changed after the export — follow-up skipped, please save again.');
     try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;
   }
@@ -22282,15 +22376,16 @@ function _showStatsImportBackPrompt(pgnText,reqNo){
   }
   // v1.2.4 round-126: the SAME request must not be taken over twice when the handoff
   //   script runs again — only a new request number imports.
-  if(reqNo!=null){
-    if(window._statsImportBackTakenReq===reqNo)return;
-    window._statsImportBackTakenReq=reqNo;
-  }
+  // v1.2.4 round-160 (N25): a request refused because a save is busy has NOT been taken
+  //   over, so its number is registered only after _withPGNSaveCheck() accepts the action.
+  if(reqNo!=null&&window._statsImportBackTakenReq===reqNo)return;
+  var _markTaken=function(){if(reqNo!=null)window._statsImportBackTakenReq=reqNo;};
   // v1.0.8 PHASE 19 (bug fix): Close over pgnText directly instead of stashing
   // in a module-level global. The global stash had a race: if this function was
   // called twice before the first save-prompt resolved, the second call would
   // overwrite the stash and the first import would be silently lost.
   var importAction=function(){
+    _markTaken();
     try{
       // v1.0.8 PHASE 34: use async import with worker offloading
       // v1.2.3 round-53 (S9383): void-marks the intentional fire-and-forget
@@ -22310,7 +22405,8 @@ function _showStatsImportBackPrompt(pgnText,reqNo){
   };
   // Use the existing _withPGNSaveCheck mechanism: if there are move records,
   // show the "💾 Save PGN file?" prompt first; otherwise import directly.
-  _withPGNSaveCheck(importAction);
+  if(_withPGNSaveCheck(importAction)===false)return;   // v1.2.4 round-160 (N25): busy = not taken
+  _markTaken();
 }
 
 /**
@@ -23168,6 +23264,24 @@ function _recoveryApplySnapshot(snap){
       //   prefix. recoveryBase marks the entry so undoMove() refuses to pop it
       //   (nothing to undo) while review still gets a valid stateHistory[0].
       stateHistory=history.length?history:[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:gameOver,clocks:_recoveryJsonClone(snap.gameClocks)||null,recoveryBase:true}];
+      // v1.2.4 round-160 (N26/N27): without stateHistory the synthetic base holds the FINAL
+      //   position, so review/repetition would start mid-game. Rebuild the start from the saved
+      //   setupFEN and use it ONLY when replaying the saved moves lands on the saved final
+      //   position. replayBase marks that verified start for replay; recoveryBase (kept) still
+      //   refuses undo, so no reversible history record is invented.
+      if(!history.length&&typeof snap.setupFEN==='string'&&snap.setupFEN){
+        try{
+          const _fenStart=fenToState(snap.setupFEN);
+          const _fk=_fenStart?_recoveryKingCounts(_fenStart.board):null;
+          const _fr=(_fk&&_fk.white===1&&_fk.black===1)?_recoveryReplayCounts(_fenStart,moveRecords,new Set([moveRecords.length])):null;
+          if(_fr&&_fr.unverifiedFrom>moveRecords.length&&_fr.keys[_fr.keys.length-1]===_positionKey(gameState)){
+            const _base=stateHistory[0];
+            _base.state=_fenStart;
+            _base.lastMove=null;
+            _base.replayBase=true;
+          }
+        }catch(e){console.warn('[UI]',e&&e.message?e.message:e);}
+      }
       // v1.2.4 round-124 (B7/N03): the snapshot's own repetition maps may carry
       //   keys written by an older scheme or by a different position, so they are
       //   never trusted. Replay from the initial position (the first history
@@ -23182,7 +23296,7 @@ function _recoveryApplySnapshot(snap){
       //   that position twice and let the player claim a threefold repetition one
       //   occurrence early. Only a real start (including the black-first placeholder)
       //   may seed the replay; otherwise every prefix stays repetitionUnknown.
-      const _initEntry=(_first&&!_first.recoveryBase&&(_first.moveRecords.length===0
+      const _initEntry=(_first&&(!_first.recoveryBase||_first.replayBase===true)&&(_first.moveRecords.length===0
         ||(_first.moveRecords.length===1&&_first.moveRecords[0]===null
            &&_first.state.currentTurn==='black')))?_first:null;
       // v1.2.4 round-125: collect the plies this restore actually reads back — every
@@ -23241,9 +23355,11 @@ function _recoveryApplySnapshot(snap){
           if(_base&&_base.recoveryBase&&_base.state&&Array.isArray(_base.state.board)&&_positionKey(_base.state)===gameState.posKey){
             _base.state.posCount=new Map([[gameState.posKey,1]]);
             _base.state.repetitionUnknown=false;
-            // v1.2.4 round-155 (N35/N36): the confirmed FEN start IS the game's start —
-            //   drop the synthetic marker so a later restore can replay from it.
-            delete _base.recoveryBase;
+            // v1.2.4 round-155 (N35/N36): the confirmed FEN start IS the game's start, so a
+            //   later restore may replay from it. v1.2.4 round-160 (N27): mark it replayable
+            //   WITHOUT dropping recoveryBase — it must still refuse undo, or the placeholder
+            //   a black-to-move FEN keeps in moveRecords would be popped away.
+            _base.replayBase=true;
           }
         }
       }
@@ -28446,7 +28562,7 @@ _preReviewSnapshot={
   gameState:cloneS(gameState),
   moveRecords:moveRecords.map(function(r){if(r===null){return null;}const c={...r};if(r.variations){c.variations=r.variations.map(function(v){return {...v};});}return c;}),
   lastMove:lastMove?{from:{row:lastMove.from.row,col:lastMove.from.col},to:{row:lastMove.to.row,col:lastMove.to.col}}:null,
-  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver,clocks:s.clocks?_recoveryJsonClone(s.clocks):null,recoveryBase:s.recoveryBase===true};}),
+  stateHistory:stateHistory.map(function(s){return{state:cloneS(s.state),selectedSquare:s.selectedSquare?{row:s.selectedSquare.row,col:s.selectedSquare.col}:null,legalMvs:s.legalMvs?[].concat(s.legalMvs):[],moveRecords:s.moveRecords?[].concat(s.moveRecords):[],lastMove:s.lastMove?(s.lastMove.from?{from:{row:s.lastMove.from.row,col:s.lastMove.from.col},to:{row:s.lastMove.to.row,col:s.lastMove.to.col}}:s.lastMove):null,gameOver:s.gameOver,clocks:s.clocks?_recoveryJsonClone(s.clocks):null,recoveryBase:s.recoveryBase===true,replayBase:s.replayBase===true};}),
   // v1.2.4 round-124 (B9-05): history AND redo entries must carry their clocks —
   //   without them _restoreClocks() gets an empty snapshot after a review round trip
   //   and the player resumes from another position's balance / delay state.
@@ -30909,7 +31025,13 @@ function _pgnCacheImport(name){
   try{
     // v1.2.4 round-150: skipResume — the import replaces the game, so resuming the OLD game's
     //   eval/AI here only flashes a move from a game that is being discarded.
-    if(wasReviewMode&&typeof exitReview==='function')exitReview(true);
+    if(wasReviewMode&&typeof exitReview==='function'){
+      exitReview(true);
+      // v1.2.4 round-160 (N13): the import that takes over (even one that supersedes this
+      //   one) now owns the skipped resume; it resumes eval + AI if it fails while this
+      //   game is still live, and drops it when a new game is committed.
+      if(typeof window!=='undefined')window._reviewExitResumeState=gameState;
+    }
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   // v1.2.4 round-150: exitReview() clears the re-entrancy guard; re-arm it for this import.
   _pgnCacheOpInProgress=true;
@@ -30951,9 +31073,9 @@ function _pgnCacheImport(name){
         if(!ok){
           showToast(T('pgn_cache_import_failed'),3750);
           render();
-          // v1.2.4 round-154 (C03): the import failed, so the pre-review game is still live —
-          //   resume what exitReview(true) skipped.
-          if(wasReviewMode)_resumeGameAfterReviewExit();
+          // v1.2.4 round-154 (C03) + round-160 (N13): the failed import already handed the
+          //   skipped resume to _pgnSettleReviewExitResume (which also covers a takeover
+          //   import that superseded this one), so no second resume here.
           return;
         }
         // After import, if we were in review mode, re-enter review on the new game
@@ -30982,11 +31104,18 @@ function _pgnCacheImport(name){
         showToast(T('pgn_cache_import_failed'),3750);
         render();
         // v1.2.4 round-154 (C03): same as the !ok branch — the old game is still live.
+        // v1.2.4 round-160 (N13): the throw bypassed the promise's settle hook, so clear
+        //   the obligation here before resuming explicitly.
+        if(typeof window!=='undefined')window._reviewExitResumeState=null;
         if(wasReviewMode)_resumeGameAfterReviewExit();
       });
       return;
     }
-    if(typeof importPGN==='function')importPGN(pgn);
+    if(typeof importPGN==='function'){
+      const _syncOk=importPGN(pgn);
+      if(typeof window!=='undefined')window._reviewExitResumeState=null;
+      if(!_syncOk&&wasReviewMode)_resumeGameAfterReviewExit();
+    }
     _pgnCacheOpInProgress=false;
   }catch(e){
     _pgnCacheOpInProgress=false;
