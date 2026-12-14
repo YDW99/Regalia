@@ -1,6 +1,6 @@
 <!--
   Thank you for contributing to Regalia!
-  Please read CONTRIBUTING.md before submitting this PR to ensure your
+  Please read CONTRIBUTING-en.md before submitting this PR to ensure your
   contribution aligns with project standards.
 -->
 
@@ -101,7 +101,7 @@
 - [ ] Code follows the project style guide (Java / JavaScript)
 - [ ] All changes tested on a **physical Android device**
 - [ ] Commit history is clean and follows Conventional Commits
-- [ ] Branch is synced with the latest `dev` branch (`git rebase dev`)
+- [ ] Branch is synced with the latest `main` branch (`git rebase main`)
 - [ ] No hardcoded secrets, passwords, or other sensitive data
 - [ ] New third-party libraries declared in NOTICE file (if applicable)
 - [ ] New files include AGPL v3 + GPL v3 copyright header (if applicable)

@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树实施 **round-124**（2026-12-09）：规则包（B7/N03、N02、P14、US delay）＋ A 批 ＋ 第四批 ＋ 第五批评审响应；版本保持 1.2.4／10204。当前状态见 `PATCH-NOTES.md` 顶部，历史记录保持 append-only。
+> **交付轮次**：本树实施 **round-152**（2026-12-14）：基于 round-151 固定基线完成去误报审查修复，140 个有效发现中 138 项已在本地实施，F10／F11 两项远端 label 配置单独保留决策；版本保持 1.2.4／10204。最新条目见 `PATCH-NOTES.md` 的 round-152 节，历史记录保持 append-only。
 
 # Regalia ♔
 
@@ -37,7 +37,7 @@ Portrait mode — evaluation bar, move history, AI opponent display with ponder 
 - **Standardized PGN** (v1.0.4 NEW) — import/export follows the 1994 PGN spec strictly: Seven-Tag Roster always emitted, `[%eval]` / `[%clk]` / `[%emt]` annotations embedded, Result terminator enforced, tolerant parser auto-corrects malformed input
 - **NAG &amp; Visual Annotations** (v1.0.4 NEW) — NAG ($1-$19) support; automatic selection &amp; caching of `[%csl ...]` (square highlights) and `[%cal ...]` (arrows) per move: Square highlights — Blue=player net-control strong squares, Red=AI net-control strong squares, Yellow=high total-control squares, Green=neutral center squares; Arrows — Blue=multi-threat (one piece threatens 2+ enemy pieces), Red=check path, Yellow=queen-threat path, Green=escape squares
 - **Time-Control Chess** (v1.0.4 NEW) — Sudden Death / Fischer Increment / Bronstein Delay / US Delay modes; live clock display with low-time warning; auto-emits `[TimeControl "..."]` header and `[%clk HH:MM:SS]` per-move annotations; for untimed games, emits `[%emt HH:MM:SS]` (elapsed move time); flag-fall follows FIDE 6.9 — if the winner lacks mating material (incl. K+B+B same-color, KNN since round-40) the game is drawn
-- **Stats-page background heatmap** — the statistics page (stats.html) computes the full-game control heatmap in a page-inline Web Worker (Blob-URL, taskId-dispatched Promise API, sync fallback when Worker is unavailable); PGN import uses the "toast + paint-yield + synchronous import" path since v1.0.8 PHASE 49 (the standalone `worker-pool.js` module introduced in v1.0.4 was removed as zero-caller dead code in round-56)
+- **Stats-page background heatmap** — the statistics page (stats.html) computes the full-game control heatmap in a page-inline Web Worker (Blob-URL, taskId-dispatched Promise API, sync fallback when Worker is unavailable); PGN import uses a generation-owned asynchronous pipeline: small inputs retain the paint-yield path, eligible large inputs use a dedicated Worker when available, cancellation or replacement by a newer import ends the current import, and only a timeout or Worker failure returns to the safe synchronous fallback (v1.2.4 round-114)
 - **8 Difficulty Levels** — presets 1–6 map to UCI_Elo 1320/1694/2068/2442/2816/3190, level 7 is unlimited strength (stored Skill Level, 20 = full strength) and level 8 is a manual Elo profile, plus Skill Level mode
 - **PGN Import** — paste PGN from clipboard, or select a PGN file from your device
 - **Review Mode** — full game replay with evaluation trend chart, move-by-move analysis, move classification (brilliant/good/blunder), and engine evaluation cache. Scores, ordinary per-move deltas and the trend chart are White-POV (positive = White, negative = Black); emoji/text advantage reports remain player-POV; mate labels use `#+` / `#-`
