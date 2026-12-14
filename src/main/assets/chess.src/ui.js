@@ -473,13 +473,17 @@ function _recoverySaveSnapshotNow(exitSave){
       if(prev&&prev.exitSave===true)snap.exitSave=true;
     }
     const json=JSON.stringify(snap);
+    // v1.2.4 round-154 (B12, supersedes round-152 B03): the native copy is written FIRST.
+    //   The old order deleted the stale localStorage key when its own setItem failed and only
+    //   THEN tried the native write — a failing native write left NO snapshot at all. The
+    //   stale key is now dropped only after the native store holds this one.
+    let _nativeOk=false;
+    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet){AndroidBridge.persistentSet('Regalia_recovery',json);_nativeOk=true;}}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     try{localStorage.setItem('Regalia_recovery',json);}catch(e){
       console.warn('[UI]',e?.message?e.message:e);
-      // v1.2.4 round-152 (B03): if localStorage write fails (quota/full), clear the
-      //   stale key so the native store (which likely succeeded) is not shadowed.
-      try{localStorage.removeItem('Regalia_recovery');}catch(e2){}
+      // (round-152 B03) a stale localStorage key would shadow the newer native copy.
+      if(_nativeOk){try{localStorage.removeItem('Regalia_recovery');}catch(e2){}}
     }
-    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
 if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapshotNow;
@@ -745,6 +749,25 @@ function _recoveryApplySnapshot(snap){
         gameState.repetitionUnknown=true;
       }
       gameState.posKey=_positionKey(gameState);
+      // v1.2.4 round-154 (B08): a FEN-imported game carries no start position, so a snapshot
+      //   with no moves stayed repetitionUnknown and the game's own start never counted as an
+      //   occurrence. The restored position IS that start: seed it once (a real start was
+      //   already replayed above, so only an unknown history reaches this branch).
+      //   Only a FEN origin qualifies: an untouched game and all-null (skipped) records keep
+      //   the round-138b / B9-04 semantics.
+      if(gameState.repetitionUnknown&&moveRecords.length===0&&typeof snap.setupFEN==='string'&&snap.setupFEN){
+        const _kc=_recoveryKingCounts(gameState.board);
+        if(_kc.white===1&&_kc.black===1){
+          gameState.posCount=new Map([[gameState.posKey,1]]);
+          gameState.repetitionUnknown=false;
+          // The synthetic recoveryBase entry is the same position — keep the two in step.
+          const _base=(stateHistory.length===1)?stateHistory[0]:null;
+          if(_base&&_base.recoveryBase&&_base.state&&Array.isArray(_base.state.board)&&_positionKey(_base.state)===gameState.posKey){
+            _base.state.posCount=new Map([[gameState.posKey,1]]);
+            _base.state.repetitionUnknown=false;
+          }
+        }
+      }
       // v1.2.4 round-137c: _resetGameUIState() above cleared the in-memory claim — re-install the
       //   one the snapshot carried, now that posCount is rebuilt and the count check can match.
       if(typeof _setAcceptedDrawClaim==='function'&&snap.acceptedDrawClaim&&snap.acceptedDrawClaim.key!=null&&snap.acceptedDrawClaim.status!=null){
@@ -986,10 +1009,18 @@ function _showRecoveryPrompt(snap){
 (function _tryRecovery() {
   try {
     let saved = localStorage.getItem('Regalia_recovery');
-    // v1.0.4 Round-5 Rev16: Fall back to persistent Java store if HyperOS 3 wiped localStorage
-    if(!saved){
-      try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){const persisted=AndroidBridge.persistentGet('Regalia_recovery');if(persisted){saved=persisted;try{localStorage.setItem('Regalia_recovery',persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}}}}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-    }
+    // v1.0.4 Round-5 Rev16: Fall back to persistent Java store if HyperOS 3 wiped localStorage.
+    // v1.2.4 round-154 (B12): the native store is written first and survives a failed
+    //   localStorage write, so it may hold a NEWER snapshot than the key — take the newer.
+    try{
+      if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
+        const persisted=AndroidBridge.persistentGet('Regalia_recovery');
+        if(persisted&&persisted!==saved){
+          const _ts=function(v){try{return JSON.parse(v)?.timestamp||0;}catch(e){return 0;}};
+          if(!saved||_ts(persisted)>_ts(saved)){saved=persisted;try{localStorage.setItem('Regalia_recovery',persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}}
+        }
+      }
+    }catch(e){console.warn('[UI]',e?.message?e.message:e);}
     if (!saved) return;
     // v1.2.1 round-9: Parse to validate the data shape — UNCHANGED.
     let data = null;
@@ -3290,7 +3321,10 @@ function _renderClassicOpeningsList(h){
   const _ecoFamilyOpts=Object.keys(ECO_BY_FAMILY).sort((a,b)=>a.localeCompare(b)).map(f=>`<option value="${f}"${(window.ecoFamilyFilter||'')===f?' selected':''}>${f}</option>`).join('');
   h+=`<div class="dlg-sec"><div class="portrait-stack" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><form onsubmit="event.preventDefault();if(!_ecoComposing){_ecoDoSearch()}" style="flex:1;min-width:160px;display:flex;gap:4px"><input id="ecoSearch" type="text" inputmode="search" aria-label="${T('eco_search_ph')}" placeholder="${T('eco_search_ph')}" style="flex:1;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;touch-action:manipulation" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" oninput="if(!_ecoComposing){setEcoQuery(this.value)}" onfocus="_ecoSearchFocused=true;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}" onblur="_ecoBlurTimer=setTimeout(function(){_ecoSearchFocused=false;_ecoBlurTimer=0},200)" oncompositionstart="_ecoComposing=true" oncompositionend="_ecoComposing=false;setEcoQuery(this.value)" onkeydown="if((event.key==='Enter'||event.keyCode===13)&&!event.isComposing&&!_ecoComposing){event.preventDefault();setEcoQuery(this.value);_ecoDoSearch()}" value="${(window.ecoSearchQuery||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c]))}"></form><select id="ecoFamily" style="padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;cursor:pointer;flex-shrink:0" onchange="window.ecoFamilyFilter=this.value;ecoShowCount=30;_ecoUpdateResults()"><option value="">${T('all_categories')}</option>${_ecoFamilyOpts}</select></div><div class="op-list"><button class="op-btn${!dlgOpeningId?' act':''}" onclick="dlgOpeningId=null;window.ecoSearchQuery='';window.ecoFamilyFilter='';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${T('free_opening_btn')}</div><div class="os">${T('from_start')}</div></button>`;
   _ensureEcoParsed();ecoDisplayList=ECO_OPENINGS;
-  if(window.ecoSearchQuery){const q=window.ecoSearchQuery.trim().toUpperCase();ecoDisplayList=searchEco(q);
+  if(window.ecoSearchQuery){const q=window.ecoSearchQuery.trim().toUpperCase();
+    // v1.2.4 round-154 (B23): the family goes INTO the search — filtering after its 20-hit
+    //   cap dropped every match of a family that ranked below the cap, leaving an empty list.
+    ecoDisplayList=searchEco(q,window.ecoFamilyFilter||'');
     // v1.2.4 round-150: the partial update filters by family AFTER the search (AND); the
     //   full render used OR, so any re-render silently dropped the selected family.
     if(window.ecoFamilyFilter)ecoDisplayList=ecoDisplayList.filter(o=>o.family===window.ecoFamilyFilter);}
@@ -3509,7 +3543,7 @@ function _acceptDrawClaim(){
   if((_acceptStatus==='draw_50move'||_acceptStatus==='draw_repetition')
      &&typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.set==='function'
      &&typeof _terminalReviewEvalEntry==='function'){
-    try{_reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{_reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry('1/2-1/2',0,0,0,1000,0));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }
   const _accPk=gameState.posKey||_positionKey(gameState);
   if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(_accPk,_acceptStatus,(gameState.posCount&&typeof gameState.posCount.get==='function')?(gameState.posCount.get(_accPk)||0):null,moveRecords.length);
@@ -5960,7 +5994,13 @@ if(mr===null){
   // v1.2.4 round-148: a SKIPPED token is not the black-to-move placeholder — the live
   //   replay marks the repetition history unknown there, and the rebuild must too, or the
   //   review recounts the unchanged positions and invents a fivefold draw.
-  if(typeof _getSkippedMoveRecordIdx==='function'&&_getSkippedMoveRecordIdx().has(i)){
+  // v1.2.4 round-154 (N68): the import's index set is EMPTY after a cold restore, so fall
+  //   back to the placeholder rule _recoveryReplayCounts() already uses — index 0 of a
+  //   black-to-move game is the placeholder, every other null was a skipped token.
+  const _skipIdx=(typeof _getSkippedMoveRecordIdx==='function')?_getSkippedMoveRecordIdx():null;
+  const _isSkipped=(_skipIdx&&_skipIdx.size>0)?_skipIdx.has(i)
+    :!(i===0&&reviewBaseState&&reviewBaseState.currentTurn==='black');
+  if(_isSkipped){
     s.repetitionUnknown=true;
     // v1.2.4 round-153 (O09): importPGN's replay ALSO flips side to move, full move
     //   number (black was to move) and the hash side bit / posKey on a skipped token.
@@ -6850,6 +6890,13 @@ function _resetGameUIState(keepReviewEval){
   //   A new game invalidates the pending save because the moveRecords it was
   //   tied to no longer exist.
   if(typeof _pendingPGNCacheSave!=='undefined')_pendingPGNCacheSave=null;
+  // v1.2.4 round-154 (C02): the delayed save armed by _triggerPendingPostBatchActions must
+  //   not fire into the game that just replaced the one it was queued for.
+  if(typeof window!=='undefined'&&window._pendingPGNCacheSaveTimer){clearTimeout(window._pendingPGNCacheSaveTimer);window._pendingPGNCacheSaveTimer=0;}
+  // v1.2.4 round-154 (B25): the skipped-token index set belongs to the PGN that produced
+  //   it — a new game / FEN import must not inherit it, or review flags repetitionUnknown
+  //   and swallows half-moves on a game that never had a skipped token.
+  if(typeof _resetSkippedMoveRecordIdx==='function')_resetSkippedMoveRecordIdx();
   // v1.1.2 Phase 69 (Bug 3): Clear the PGN cache op-in-progress flag — a new
   //   game invalidates any in-flight cache operation.
   if(typeof _pgnCacheOpInProgress!=='undefined')_pgnCacheOpInProgress=false;
@@ -7094,6 +7141,9 @@ function reviewGoTo(step){
     //   the live-eval path (ai-bridge.js) restores all six fields; omitting
     //   seldepth here left the previous step's value on screen (stale SD).
   }else{
+    // v1.2.4 round-154 (B24): no cached eval for THIS step — the batch-globals belong to
+    //   another step, so hide the WDL instead of showing the previous step's percentages.
+    if(typeof _sfWdlW!=='undefined'){_sfWdlW=-1;_sfWdlD=-1;_sfWdlL=-1;}
     // v1.2.3 round-58b: removed the redundant _resetEvalState() call that
     //   preceded requestEngineEval(). requestEngineEval performs its own
     //   _resetEvalState() on the dispatch path (and the cache/terminal/batch
@@ -7357,8 +7407,16 @@ function reviewAnalyzeAll(){
     _endEvalDeepBatchIfActive();
     // v1.2.4 round-150: everything was cached, so the batch never reaches its normal
     //   completion branch — a pending save would be dropped without a trace.
+    // v1.2.4 round-154 (N70): consume the SAME pending set as the normal completion branch —
+    //   a stats page waiting behind the batch must still open when the last step was already
+    //   cached by the time the batch started.
     {const _ps=_pendingPGNCacheSave;_pendingPGNCacheSave=null;
-     if(_ps&&typeof _triggerPendingPostBatchActions==='function')_triggerPendingPostBatchActions(_ps,false);}
+     const _pst=!!(typeof window!=='undefined'&&window._pendingOpenStats);
+     if(typeof window!=='undefined'){
+       window._pendingOpenStats=false;
+       if(window._pendingOpenStatsTimer){clearTimeout(window._pendingOpenStatsTimer);window._pendingOpenStatsTimer=null;}
+     }
+     if((_ps||_pst)&&typeof _triggerPendingPostBatchActions==='function')_triggerPendingPostBatchActions(_ps,_pst);}
     showToast(T('analysis_done')+' '+(_lastStep+1)+' '+T('step'));
     try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     render();
@@ -7545,7 +7603,13 @@ function _findNextUncachedBatchStep(fromStep, lastStep){
 // Extracted from the duplicated logic in _reviewAnalyzeAdvance's completion branch.
 function _triggerPendingPostBatchActions(_pendingSave, _pendingStats){
   if(_pendingSave){
-    try{setTimeout(function(){
+    // v1.2.4 round-154 (C02): the 150ms save used to carry neither a handle nor a game
+    //   identity — a new game / import inside the window saved the NEW game under the OLD
+    //   name. Keep a handle (cleared by _resetGameUIState / exitReview) and the generation.
+    const _gen=(typeof _pgnImportGeneration==='undefined')?0:_pgnImportGeneration;
+    try{window._pendingPGNCacheSaveTimer=setTimeout(function(){
+      window._pendingPGNCacheSaveTimer=0;
+      if(typeof _pgnImportGeneration!=='undefined'&&_pgnImportGeneration!==_gen)return;
       try{_pgnCacheSaveCurrentImpl_SkipCoverageCheck(_pendingSave.name,_pendingSave.includeAnn);}
       catch(e){showToast(T('pgn_cache_save_failed'),3750);}
     },150);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -7721,6 +7785,12 @@ function _reviewAnalyzeAdvance(){
   //   content growth is handled by the innerHTML swap itself.
   try{if(typeof _updateReviewAnalyzeBtn==='function')_updateReviewAnalyzeBtn();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   try{if(typeof _refreshEvalTrendChart==='function')_refreshEvalTrendChart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  // v1.2.4 round-154 (N65): the lightweight refresh below reads the batch-globals while a
+  //   full render reads the viewed step's cache — publish that cache into the globals first.
+  try{
+    const _cw=(reviewMode&&reviewStep!==undefined&&typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache)?_reviewEvalCache.peek(reviewStep):null;
+    if(_cw&&typeof _sfWdlW!=='undefined'&&_cw.wdlW!=null&&_cw.wdlD!=null&&_cw.wdlL!=null){_sfWdlW=_cw.wdlW;_sfWdlD=_cw.wdlD;_sfWdlL=_cw.wdlL;}
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   try{_refreshReviewMoveListEvals();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   try{if(typeof _updateReviewEvalUI==='function')_updateReviewEvalUI();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   // v1.1.2 Phase 68 (Issue 30 P1): Main-thread yield — wrap the next
@@ -7795,6 +7865,8 @@ function exitReview(skipResume){
   //   review mode invalidates the save because the rebuild path requires
   //   reviewMode===true and a fully-populated _reviewEvalCache.
   if(typeof _pendingPGNCacheSave!=='undefined')_pendingPGNCacheSave=null;
+  // v1.2.4 round-154 (C02): same for the delayed save's handle (see _resetGameUIState).
+  if(typeof window!=='undefined'&&window._pendingPGNCacheSaveTimer){clearTimeout(window._pendingPGNCacheSaveTimer);window._pendingPGNCacheSaveTimer=0;}
   // v1.2.1 round-11 (Bug #2 fix): Clear the pending-open-stats flag —
   //   exiting review mode invalidates the deferred stats-page opening
   //   because openStatsPage() in review mode requires reviewMode===true
@@ -7859,6 +7931,14 @@ function exitReview(skipResume){
   render();
   // v1.2.4 round-150: an import calls exitReview(true) — it must not resume the old game.
   if(skipResume)return;
+  _resumeGameAfterReviewExit();
+}
+
+// v1.2.4 round-154 (C03): the resume tail of exitReview(). A PGN cache import calls
+//   exitReview(true) and then replaces the game; when that import FAILS the OLD game is
+//   still live, so the caller must resume it explicitly — otherwise its engine eval and the
+//   AI's turn stay stopped while the clock keeps running.
+function _resumeGameAfterReviewExit(){
   requestEngineEval();
   if(!gameOver&&gameState.currentTurn!==playerColor){
     doAIMove();
@@ -8159,6 +8239,9 @@ function _pgnCachePersistSave(name, pgn){
 // "Analyze All first" in the partial-eval dialog. The analyze-all completion
 // path (_reviewAnalyzeAdvance) checks this and triggers the deferred save.
 let _pendingPGNCacheSave=null;
+// v1.2.4 round-154 (N34): the owner's accessor. A cross-module WRITE to this binding is an
+//   implicit global for the per-file analyser (S2703) — other modules go through this.
+function setPendingPGNCacheSave(v){_pendingPGNCacheSave=v;}
 // v1.1.2 Phase 68: Partial-eval dialog active flag + dismiss handler — registered
 //   so handleBackPress() can dismiss the dialog on Android back-button press
 //   (matches the pattern used by _pgnExportDialogActive/_pgnExportDialogDismiss).
@@ -8348,6 +8431,9 @@ function _pgnCacheImport(name){
         if(!ok){
           showToast(T('pgn_cache_import_failed'),3750);
           render();
+          // v1.2.4 round-154 (C03): the import failed, so the pre-review game is still live —
+          //   resume what exitReview(true) skipped.
+          if(wasReviewMode)_resumeGameAfterReviewExit();
           return;
         }
         // After import, if we were in review mode, re-enter review on the new game
@@ -8375,6 +8461,8 @@ function _pgnCacheImport(name){
         console.error('PGN cache import .then failed:',e);
         showToast(T('pgn_cache_import_failed'),3750);
         render();
+        // v1.2.4 round-154 (C03): same as the !ok branch — the old game is still live.
+        if(wasReviewMode)_resumeGameAfterReviewExit();
       });
       return;
     }

@@ -527,6 +527,20 @@ public class SafPickerHelper {
         //   thread. Single bounded thread per export — no unbounded pool,
         //   no second copy of the content through a Binder intent.
         final Uri uri = data.getData();
+        // v1.2.4 round-154 (N88): the transient write grant is revoked with the Activity,
+        //   but the writer below may not have opened the stream yet (the user leaves the
+        //   page right after picking). A persistable grant outlives that window; it is
+        //   released as soon as the write settles. Providers that offer none keep today's
+        //   transient-grant behaviour.
+        boolean tookGrant = false;
+        if ((data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+            try {
+                context.getContentResolver().takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                tookGrant = true;
+            } catch (Throwable t) { Log.w(TAG, "export URI grant is not persistable", t); } // mobsf-ignore: android_logging
+        }
+        final boolean holdsGrant = tookGrant;
         final String contentToWrite = content;
         final String exportTypeToNotify = exportType;
         final android.os.Handler mainHandler =
@@ -534,9 +548,9 @@ public class SafPickerHelper {
         final Thread writer = new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    // v1.2.1: 不再 takePersistableUriPermission —— 一次性导出不需要持久授权，
-                    //   transient FLAG_GRANT_WRITE_URI_PERMISSION from ACTION_CREATE_DOCUMENT
-                    //   已足够写入本次文件。持久授权会长期占用 SAF 512 上限。
+                    // v1.2.4 round-154 (N88): 授权只在写入期间持有 —— 写入结束（成功或失败）
+                    //   即释放，因此不会像 v1.2.1 拒绝的那样长期占用 SAF 512 上限。
+                    //   没有持久授权时退回 ACTION_CREATE_DOCUMENT 的 transient 授权。
                     writeContentToUri(uri, contentToWrite);
                     final String displayName = queryDisplayName(uri, exportTypeToNotify);
                     mainHandler.post(new Runnable() {
@@ -551,6 +565,13 @@ public class SafPickerHelper {
                             notifyExportFailure(exportTypeToNotify);
                         }
                     });
+                } finally {
+                    if (holdsGrant) {
+                        try {
+                            context.getContentResolver().releasePersistableUriPermission(
+                                    uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                        } catch (Throwable ignored) { /* the grant dies with the process anyway */ }
+                    }
                 }
             }
         }, "regalia-saf-export");
@@ -558,7 +579,8 @@ public class SafPickerHelper {
         writer.start();
     }
 
-    // v1.2.1: takePersistableWritePermission 已删除 —— 一次性导出不需要持久授权。
+    // v1.2.4 round-154 (N88): a persistable WRITE grant is taken for the duration of ONE
+    //   export and released as soon as the write settles (see handleExportResult) — never kept.
 
     /** 将内容写入 URI */
     private void writeContentToUri(Uri uri, String content) throws Throwable {
@@ -802,11 +824,18 @@ public class SafPickerHelper {
     //   cancelled second pick never invalidates the first read.
     private final java.util.concurrent.atomic.AtomicInteger _settingsImportGen =
             new java.util.concurrent.atomic.AtomicInteger(0);
+    // v1.2.4 round-154 (N89): the generation check and the commit must not be separable —
+    //   otherwise an older read that already passed the check can still submit after a
+    //   newer selection. The lock also orders the submissions themselves (single executor).
+    private final Object _settingsImportLock = new Object();
 
     /** 处理 SAF 设置导入结果 */
     public void handleImportResult(final Intent data) {
         if (data == null || data.getData() == null) return;
-        final int gen = _settingsImportGen.incrementAndGet();
+        final int gen;
+        synchronized (_settingsImportLock) {
+            gen = _settingsImportGen.incrementAndGet();
+        }
         // v1.2.4 round-94 (P1-23): this method is called from
         //   MainActivity.onActivityResult (UI thread). Reading a cloud-backed
         //   SAF provider can take seconds — doing it inline caused ANRs.
@@ -820,12 +849,14 @@ public class SafPickerHelper {
                     String content = readTextFromUri(uri);
                     // v1.2.4 round-125: a slower earlier read must not overwrite the settings
                     //   of the file the user picked last.
-                    if (gen != _settingsImportGen.get()) {
-                        Log.i(TAG, "settings import superseded — dropping a stale read");
-                        return;
+                    synchronized (_settingsImportLock) {
+                        if (gen != _settingsImportGen.get()) {
+                            Log.i(TAG, "settings import superseded — dropping a stale read");
+                            return;
+                        }
+                        // 导入设置 — JS 端 onSettingsImported 回调会显示 toast
+                        callbacks.importSettings(content);
                     }
-                    // 导入设置 — JS 端 onSettingsImported 回调会显示 toast
-                    callbacks.importSettings(content);
                 } catch (Throwable e) {
                     Log.e(TAG, "handleImportResult failed", e);
                     // v1.2.4 round-133: a superseded read must not overwrite the CURRENT import's

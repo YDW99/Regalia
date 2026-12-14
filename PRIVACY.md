@@ -10,10 +10,9 @@ screen was added or changed.
 
 - **The eval cache is still local and now bounded at load.** An over-cap
   persisted file is trimmed to the 2000-entry cap when it is loaded, in LRU
-  order. The trim is applied **in memory only** — the over-cap file on disk is
-  NOT rewritten in the same step (the construction-time trim cannot flush, see
-  PATCH-NOTES round-119 R119-16), so it stays until the next successful flush.
-  Nothing is transmitted.
+  order, and the trimmed cache is saved to disk in the same step (round-151
+  restored that write). If that write fails, the over-cap file on disk stays
+  until the next successful flush. Nothing is transmitted.
 - **Writes stay atomic and local.** The eval cache is written in bounded chunks
   with the byte cap enforced while writing; a refused write leaves the previous
   file untouched and removes its temporary file.

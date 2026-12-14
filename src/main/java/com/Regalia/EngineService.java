@@ -601,7 +601,11 @@ public class EngineService extends Service {
             } else {
                 Log.w(TAG, "Failed to start engine service", e);
             }
-            publishDeferredStartFailure();
+            // v1.2.4 round-154 (C07): a SUPERSEDED start's failure must not arm the retry notice for
+            //   the instance that now owns the service — check the owner under the same lock.
+            synchronized (serviceOwnerLock) {
+                if (serviceOwner == owner) publishDeferredStartFailure();
+            }
         }
     }
 
@@ -716,6 +720,10 @@ public class EngineService extends Service {
                     return true;
                 }
             }
+            // v1.2.4 round-154 (N78/N79): the service stopped while the notification was being posted —
+            //   revoke it, otherwise the late update leaves a phantom "analysis running" notification.
+            //   Cancelled OUTSIDE the lock (round-152 R44: no Binder IPC under serviceOwnerLock).
+            try { nm.cancel(NOTIFICATION_ID); } catch (Throwable ignored) {}
             return false;
         } catch (Throwable e) {
             Log.w(TAG, "Failed to update notification", e);

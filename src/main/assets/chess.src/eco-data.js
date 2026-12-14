@@ -123,12 +123,12 @@ let _ecoCachedData = null;
 (function _preloadEcoCache() {
   _loadEcoFromCache().then(function(cached) {
     if (_ecoParsed) return; // BUG-6: parsing already won the race — don't pin ~125KB in _ecoCachedData
-    // v1.2.4 round-152 (R19): backward-compatible cache loading.
-    //   Old format: bare array. New format: {len, data} with dataset fingerprint.
+    // v1.2.4 round-152 (R19): cache format is {data} with a dataset fingerprint.
+    // v1.2.4 round-154 (N19): a pre-round-153 BARE ARRAY carries no fingerprint, so it
+    //   can never be validated against the embedded table — treat it as a miss and let
+    //   the JSON.parse path rebuild (and rewrite) the cache in the fingerprinted format.
     let _data=null;
-    if (cached && Array.isArray(cached) && cached.length > 0) {
-      _data = cached; // old bare-array format
-    } else if (cached && typeof cached === 'object' && Array.isArray(cached.data) && cached.data.length > 0) {
+    if (cached && typeof cached === 'object' && Array.isArray(cached.data) && cached.data.length > 0) {
       // new format — validate the dataset digest (a length match proved nothing: an
       //   equal-length rename kept a stale table). A pre-round-153 cache has no sig,
       //   so it is rebuilt from the embedded JSON.
@@ -202,16 +202,21 @@ const ECO_BY_ID={};const ECO_BY_FAMILY={};
 //   all 564 openings when the query is common (e.g. "king" matches early).
 //   (round-42 42-9: count corrected — was "~3000"; ECO_OPENINGS.length is
 //   564, verified at runtime this round.)
-function searchEco(query){
+// v1.2.4 round-154 (B23): the family filter is applied DURING the scan. Filtering the
+//   capped 20 results afterwards could leave an empty list for a narrow family that does
+//   have matches further down the table.
+function searchEco(query,family){
   _ensureEcoParsed();
   const q=(query||'').trim().toUpperCase();
   if(!q)return[];
+  const fam=family||'';
   const results=[];const seen=new Set();
   // ID-prefix fast path (q.length<=3, e.g. "A04" or "B1")
   if(q.length<=3){
     for(const id in ECO_BY_ID){
       if(id.startsWith(q)){
         for(const o of ECO_BY_ID[id]){
+          if(fam&&o.family!==fam)continue;
           const k=o.id+'|'+o.name;
           if(!seen.has(k)){seen.add(k);results.push(o);if(results.length>=20)return results;}
         }
@@ -220,7 +225,7 @@ function searchEco(query){
   }
   // Substring scan using pre-indexed uppercase fields (no toUpperCase per opening)
   for(const o of _ecoData){
-    if(o._nameU.includes(q)||o._familyU.includes(q)){
+    if((!fam||o.family===fam)&&(o._nameU.includes(q)||o._familyU.includes(q))){
       const k=o.id+'|'+o.name;
       if(!seen.has(k)){seen.add(k);results.push(o);if(results.length>=20)return results;}
     }

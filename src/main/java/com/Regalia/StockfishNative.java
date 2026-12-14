@@ -1090,9 +1090,11 @@ public class StockfishNative {
             @Override public boolean setPonderField(boolean v) { enginePonder = v; return saveBoolSetting("enginePonder", v); }
             @Override public boolean setShowWDLField(boolean v) { engineShowWDL = v; return saveBoolSetting("engineShowWDL", v); }
             @Override public boolean setSkillLevelField(int v) { engineSkillLevel = v; return saveIntSetting("engineSkillLevel", v); }
-            @Override public boolean setLimitEloField(boolean v) { engineLimitElo = v; return saveBoolSetting("engineLimitElo", v); }
-            @Override public boolean setEloField(int v) { engineElo = v; return saveIntSetting("engineElo", v); }
-            @Override public boolean setAutoConfigField(boolean v) { autoConfigEnabled = v; return saveBoolSetting("autoConfig", v); }
+            // v1.2.4 round-154 (C08/B31): persist BEFORE publishing the live field — a refused write
+            //   must not reach applySettings(), which reads these right after an import.
+            @Override public boolean setLimitEloField(boolean v) { boolean ok = saveBoolSetting("engineLimitElo", v); if (ok) engineLimitElo = v; return ok; }
+            @Override public boolean setEloField(int v) { boolean ok = saveIntSetting("engineElo", v); if (ok) engineElo = v; return ok; }
+            @Override public boolean setAutoConfigField(boolean v) { boolean ok = saveBoolSetting("autoConfig", v); if (ok) autoConfigEnabled = v; return ok; }
             @Override public boolean engineSupportsOption(String name) { return StockfishNative.this.engineSupportsOption(name); }
             @Override public boolean sendSetOptionAndWait(String name, String value) { return StockfishNative.this.sendSetOptionAndWait(name, value); }
             // v1.2.4 round-112 (O-03): the batched setoption write — ONE
@@ -1448,7 +1450,12 @@ public class StockfishNative {
                     if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
                     return;
                 }
-                sendUciCommand("go depth " + safeDepth, enqSeq);
+                // v1.2.4 round-154 (B34): a go that never reached the engine leaves no search — the
+                //   EVAL state must not survive it (its results/restore bookkeeping would misfire).
+                if (!sendUciCommand("go depth " + safeDepth, enqSeq)) {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                }
             }
         }, TAG_GO_DEPTH);
     }
@@ -1673,7 +1680,7 @@ public class StockfishNative {
                     return;
                 }
                 int movetime = (level >= 1 && level < MOVETIME_MAP.length) ? MOVETIME_MAP[level] : 5000;
-                beginGoStartAck(enqSeq);
+                beginGoStartAck(enqSeq, requestId);
                 try {
                     if (sendUciCommand("go movetime " + movetime, enqSeq)) {
                         postJsCallback("onEngineGoStarted(" + requestId + ")");
@@ -1810,7 +1817,7 @@ public class StockfishNative {
                 // UCI go command with time management. Stockfish 18 will allocate
                 // search time intelligently based on remaining clock + increment.
                 if (stopArrivedDuringSetup(enqSeq, TAG_GO_TIMED)) return;
-                beginGoStartAck(enqSeq);
+                beginGoStartAck(enqSeq, requestId);
                 try {
                     if (sendUciCommand("go wtime " + _wtime + " btime " + _btime +
                                    " winc " + _winc + " binc " + _binc, enqSeq)) {
@@ -1856,7 +1863,11 @@ public class StockfishNative {
                     if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
                     return;
                 }
-                sendUciCommand("go movetime 5000", enqSeq);
+                // v1.2.4 round-154 (B34): same failed-go rollback as the eval paths.
+                if (!sendUciCommand("go movetime 5000", enqSeq)) {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                }
             }
         }, TAG_HINT);
     }
@@ -1913,7 +1924,11 @@ public class StockfishNative {
                     if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
                     return;
                 }
-                sendUciCommand("go depth 15", enqSeq);
+                // v1.2.4 round-154 (B34): same failed-go rollback as engineGoDepth.
+                if (!sendUciCommand("go depth 15", enqSeq)) {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                }
             }
         }, TAG_EVAL);
     }
@@ -2210,8 +2225,9 @@ public class StockfishNative {
                     //   MainActivity.onEvalDeepBatchEnded() returns early while
                     //   isEvalDeepBatchActive() is still true, so dispatching before this
                     //   finally made the check always see "still active" — the deferred
-                    //   webView.onPause() was never applied and the backgrounded WebView
-                    //   kept ticking. The Activity's check for a genuinely newer batch stays.
+                    //   webView.onPause() was never applied. (round-154 N91: onPause() only pauses
+                    //   animations/plugins, NOT JS — it does not explain timers on its own.) The
+                    //   Activity's check for a genuinely newer batch stays.
                     dispatchEvalDeepBatchEnded();
                 }
             }
@@ -2322,10 +2338,10 @@ public class StockfishNative {
             java.util.List<EngineConfigHelper.OptionRequest> batch =
                     new java.util.ArrayList<>();
             if (engineSupportsOption("Contempt")) {
-                batch.add(new EngineConfigHelper.OptionRequest("Contempt", "0", false));
+                batch.add(new EngineConfigHelper.OptionRequest("Contempt", "0"));
             }
             if (engineMultiPV != 1 && engineSupportsOption("MultiPV")) {
-                batch.add(new EngineConfigHelper.OptionRequest("MultiPV", "1", false));
+                batch.add(new EngineConfigHelper.OptionRequest("MultiPV", "1"));
             }
             if (engineSupportsOption("UCI_ShowWDL")) {
                 sendUciCommand("setoption name UCI_ShowWDL value true");
@@ -3173,11 +3189,21 @@ public class StockfishNative {
                 // v1.2.4 round-138: the engine DID apply the batch — a late readyok still marks the
                 //   CURRENT batch confirmed so the panel stops showing "unconfirmed"; the timed-out
                 //   waiter stays released and a replaced batch is left alone.
-                if (batch != null && !batch.isReplaced()) batch.setConfirmed(true);
+                // v1.2.4 round-154 (N102): the replaced check and the write share the
+                //   batch monitor with markReplaced(), so a takeover cannot land between them.
+                if (batch != null) {
+                    synchronized (batch) {
+                        if (!batch.isReplaced()) batch.setConfirmed(true);
+                    }
+                }
                 return;
             }
             confirmed = true;
-            if (batch != null && !batch.isReplaced()) batch.setConfirmed(true);
+            if (batch != null) {
+                synchronized (batch) {
+                    if (!batch.isReplaced()) batch.setConfirmed(true);
+                }
+            }
             if (latch != null) latch.countDown();
         }
 
@@ -4216,16 +4242,22 @@ public class StockfishNative {
     //   0L means "nobody owns it"; _cmdSeq starts at 0, so incrementAndGet() never returns 0.
     private boolean _goStartAckPending = false;
     private long _goStartAckOwner = 0L;
+    // v1.2.4 round-154 (B35): the JS request id this go belongs to (0 = unknown, e.g. a ponder
+    //   resumed by ponderhit), carried into onBestMove/onMultiPVResult so JS drops stale moves.
+    private long _goJsRequestId = 0L;
     private String _heldBestMoveUci = null;
     private String _heldBestMoveMultiPV = null;
+    private long _heldBestMoveRequestId = 0L;
 
-    private void beginGoStartAck(long owner) {
+    private void beginGoStartAck(long owner, long jsRequestId) {
         synchronized (_goStartAckLock) {
             if (_goStartAckOwner > owner) return; // a newer go request already owns the receipt
             _goStartAckPending = true;
             _goStartAckOwner = owner;
+            _goJsRequestId = jsRequestId;
             _heldBestMoveUci = null;
             _heldBestMoveMultiPV = null;
+            _heldBestMoveRequestId = 0L;
         }
     }
 
@@ -4236,24 +4268,28 @@ public class StockfishNative {
             _goStartAckOwner = 0L;
             _heldBestMoveUci = null;
             _heldBestMoveMultiPV = null;
+            _heldBestMoveRequestId = 0L;
         }
     }
 
     private void endGoStartAckAndDeliverEarly(long owner) {
         final String uci;
         final String pv;
+        final long jsRequestId;
         synchronized (_goStartAckLock) {
             if (_goStartAckOwner != owner) return;
             _goStartAckPending = false;
             _goStartAckOwner = 0L;
             uci = _heldBestMoveUci;
             pv = _heldBestMoveMultiPV;
+            jsRequestId = _heldBestMoveRequestId;
             _heldBestMoveUci = null;
             _heldBestMoveMultiPV = null;
+            _heldBestMoveRequestId = 0L;
         }
         if (uci != null) {
-            postJsCallback("onBestMove(" + escapeJsString(uci) + ")");
-            postJsCallback("onMultiPVResult(" + pv + ")");
+            postJsCallback("onBestMove(" + escapeJsString(uci) + "," + jsRequestId + ")");
+            postJsCallback("onMultiPVResult(" + pv + "," + jsRequestId + ")");
         }
     }
 
@@ -4276,6 +4312,7 @@ public class StockfishNative {
 
         _isPondering = false;
 
+        long jsRequestId = 0L;
         switch (state) {
             case STATE_GO:
                 synchronized (_goStartAckLock) {
@@ -4284,11 +4321,13 @@ public class StockfishNative {
                         //   posted yet — hold the move so JS does not drop it.
                         _heldBestMoveUci = uciMove;
                         _heldBestMoveMultiPV = multiPVJson;
+                        _heldBestMoveRequestId = _goJsRequestId; // round-154 (B35): hold its identity too
                         return;
                     }
+                    jsRequestId = _goJsRequestId; // round-154 (B35): same lock as the setter
                 }
-                postJsCallback("onBestMove(" + escapeJsString(uciMove) + ")");
-                postJsCallback("onMultiPVResult(" + multiPVJson + ")");
+                postJsCallback("onBestMove(" + escapeJsString(uciMove) + "," + jsRequestId + ")");
+                postJsCallback("onMultiPVResult(" + multiPVJson + "," + jsRequestId + ")");
                 break;
             case STATE_HINT:
                 postJsCallback("onHintMove(" + escapeJsString(uciMove) + ")");
@@ -4853,9 +4892,12 @@ public class StockfishNative {
     //   previously allocated a Runnable + JS string on the main Handler queue).
     //   Only the latest payload per 16ms window is delivered; bestmove/error/
     //   ready and all other callbacks stay immediate. Written by the SF-Reader
-    //   thread, flushed on the main thread — hence volatile.
+    //   thread, flushed on the main thread. v1.2.4 round-154 (N92/N93): an AtomicReference so the
+    //   flush's take-and-clear is ONE step — a plain read-then-null dropped a payload written between
+    //   the two (same defect _pendingMultiPvJs already fixed with getAndSet).
     private static final long PROGRESS_THROTTLE_MS = 16;
-    private volatile String _pendingProgressJs = null;
+    private final java.util.concurrent.atomic.AtomicReference<String> _pendingProgressJs =
+            new java.util.concurrent.atomic.AtomicReference<>(null);
     private volatile boolean _progressFlushScheduled = false;
 
     /**
@@ -4959,14 +5001,13 @@ public class StockfishNative {
         //   per 16ms window). The flush calls postJsCallbackDirect to avoid
         //   re-entering this throttle branch (which would defer forever).
         if (jsExpression.startsWith("onEngineProgress(") || jsExpression.startsWith("onPonderProgress(")) {
-            _pendingProgressJs = jsExpression;
+            _pendingProgressJs.set(jsExpression);
             if (!_progressFlushScheduled) {
                 _progressFlushScheduled = true;
                 mainHandler.postDelayed(new Runnable() {
                     public void run() {
                         _progressFlushScheduled = false;
-                        final String js = _pendingProgressJs;
-                        _pendingProgressJs = null;
+                        final String js = _pendingProgressJs.getAndSet(null);
                         if (js != null) {
                             postJsCallbackDirect(js);
                         }
@@ -6003,11 +6044,17 @@ public class StockfishNative {
                 long _binc = Math.max(0, bincMs);
                 // For untimed games (all zeros), send plain "go ponder" to avoid
                 // any engine confusion about zero-time scenarios.
-                if (_wtime == 0 && _btime == 0 && _winc == 0 && _binc == 0) {
-                    sendUciCommand("go ponder", enqSeq);
-                } else {
-                    sendUciCommand("go ponder wtime " + _wtime + " btime " + _btime +
+                final boolean _ponderWritten = (_wtime == 0 && _btime == 0 && _winc == 0 && _binc == 0)
+                        ? sendUciCommand("go ponder", enqSeq)
+                        : sendUciCommand("go ponder wtime " + _wtime + " btime " + _btime +
                                    " winc " + _winc + " binc " + _binc, enqSeq);
+                // v1.2.4 round-154 (B36): the write failed (or a stop cancelled it at the boundary) —
+                //   nothing ponders, so the compensation/replay below must not run and _isPondering
+                //   must not claim a search that does not exist.
+                if (!_ponderWritten) {
+                    _isPondering = false;
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    return;
                 }
                 // v1.2.4 round-123 (R123-04): a stop that landed BEFORE the go
                 //   was written is invisible to sendUciCommand()'s own checks:
@@ -6048,6 +6095,7 @@ public class StockfishNative {
                     synchronized (stateLock) {
                         currentState = STATE_GO;
                     }
+                    synchronized (_goStartAckLock) { _goJsRequestId = 0L; } // round-154 (B35): same as ponderHit()
                     sendUciCommand("ponderhit");
                 }
             }
@@ -6087,6 +6135,9 @@ public class StockfishNative {
         synchronized (stateLock) {
             currentState = STATE_GO;
         }
+        // v1.2.4 round-154 (B35): a resumed ponder has no JS request id — say "unknown" instead
+        //   of stamping the move with the PREVIOUS request and letting JS drop a live move.
+        synchronized (_goStartAckLock) { _goJsRequestId = 0L; }
         sendUciCommand("ponderhit");
     }
 

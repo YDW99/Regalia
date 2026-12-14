@@ -414,7 +414,7 @@ public class EngineConfigHelper {
         }
 
         /** v1.2.4 round-138: a newer batch took over — a late readyok must not confirm this one. */
-        void markReplaced() {
+        synchronized void markReplaced() {
             this.replaced = true;
         }
 

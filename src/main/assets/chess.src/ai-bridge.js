@@ -87,6 +87,7 @@ function _normaliseReviewEvalEntry(v){
   //   must stay rejected (round113-eval-contract-test.js).
   if(v.kind==null&&!v.result&&Math.trunc(v.mate||0)===0&&Math.abs(out.eval)>=90000){
     out.kind='terminal';out.result=out.eval>0?'1-0':'0-1';out.mate=0;
+    out.mateConfirmed=true; // the ±90000 sentinel only ever meant "mate delivered"
     return out;
   }
   if(v.kind==='mate'||(Number.isFinite(v.mate)&&Math.trunc(v.mate)!==0)){
@@ -97,9 +98,12 @@ function _normaliseReviewEvalEntry(v){
   }
   return out;
 }
-function _terminalReviewEvalEntry(result,depth,seldepth,wdlW,wdlD,wdlL){
+// v1.2.4 round-154 (N13/N14): `mateConfirmed` records that the BOARD proved the mate.
+//   A result tag alone (resignation, timeout, agreement) must not render as '#±'.
+function _terminalReviewEvalEntry(result,depth,seldepth,wdlW,wdlD,wdlL,mateConfirmed){
   return _normaliseReviewEvalEntry({kind:'terminal',result:result,
-    depth:depth||0,seldepth:seldepth||0,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL});
+    depth:depth||0,seldepth:seldepth||0,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,
+    mateConfirmed:mateConfirmed===true});
 }
 let _reviewEvalCache=new function(){
   const m=new Map();
@@ -756,16 +760,27 @@ function _reviewEvalCacheReadToken(){
 
 // 记录「这份缓存属于当前这一局」。importPGN() 在**成功路径**上也调用它，使随后
 //   enterReview() 看到匹配 token 而不再清空刚导入的 [%eval]（T-02）。
-function _reviewEvalCacheWriteToken(tok){
-  // v1.2.4 round-125: keep the in-memory owner in step with the persisted token, so
-  //   _reviewEvalCacheBindGame() compares against the game the entries belong to.
+// v1.2.4 round-125: keep the in-memory owner in step with the persisted token, so
+//   _reviewEvalCacheBindGame() compares against the game the entries belong to.
+// v1.2.4 round-154 (N27/N28): the two are separate facts. The IN-MEMORY owner names the
+//   game the entries in the map belong to; the PERSISTED token says what reached disk. A
+//   failed flush may only hold the persisted copy back — leaving the in-memory owner on the
+//   OLD game made the next bind purge again and delete the evals the new game had already
+//   computed in the meantime.
+function _reviewEvalCacheSetMemoryOwner(tok){
   try{if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.setRecordToken==='function')_reviewEvalCache.setRecordToken(tok);}catch(e){/* best-effort */}
+}
+function _reviewEvalCachePersistToken(tok){
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
       AndroidBridge.persistentSetSync(_REVIEW_GAME_TOKEN_KEY,tok);
     }
   }catch(e){/* best-effort */}
   try{localStorage.setItem(_REVIEW_GAME_TOKEN_KEY,tok);}catch(e){/* best-effort */}
+}
+function _reviewEvalCacheWriteToken(tok){
+  _reviewEvalCacheSetMemoryOwner(tok);
+  _reviewEvalCachePersistToken(tok);
 }
 
 function _reviewEvalCacheBindGame(){
@@ -792,9 +807,12 @@ function _reviewEvalCacheBindGame(){
       //   fail (both backends down), and then the token must not get ahead of it.
       // v1.2.4 round-153 (O10): a FAILED flush keeps the old token, so the next bind
       //   still sees the mismatch and retries the purge instead of adopting the cache.
+      // v1.2.4 round-154 (N27/N28): the purge landed in memory — claim the current game
+      //   there now, so a failed flush below only retries the write.
+      _reviewEvalCacheSetMemoryOwner(_tok);
       let _purged=false;
       try{_purged=_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
-      if(_purged)_reviewEvalCacheWriteToken(_tok);
+      if(_purged)_reviewEvalCachePersistToken(_tok);
       return;
     }
     const _cur=_parseReviewGameToken(_tok);
@@ -827,9 +845,13 @@ function _reviewEvalCacheBindGame(){
     // v1.2.4 round-153 (O10): the token may only advance after the cache mutation is
     //   durable; otherwise the next bind matches tokens next to the OLD cache and keeps
     //   the previous game's evals. A failed flush leaves the mismatch in place.
+    // v1.2.4 round-154 (N27/N28): the mutation above already landed in MEMORY, so the
+    //   in-memory owner advances here regardless — only the persisted token waits for the
+    //   flush. A retry then writes instead of purging the new game's evals a second time.
+    _reviewEvalCacheSetMemoryOwner(_tok);
     let _flushed=false;
     try{_flushed=_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
-    if(_flushed)_reviewEvalCacheWriteToken(_tok);
+    if(_flushed)_reviewEvalCachePersistToken(_tok);
   }catch(e){console.warn('[AIBridge] _reviewEvalCacheBindGame failed:',e?.message?e.message:e);}
 }
 // v1.1.1 Phase 65: Export annotation dialog state for handleBackPress integration
@@ -2202,10 +2224,14 @@ function exportPGNToFile(){
         bridge.openPGNExportFilePicker(pgn);
       }else{
         // Fallback: copy to clipboard if SAF unavailable
-        safeCopyToClipboard(pgn,T('pgn_copied'));
         // v1.2.4 round-153 (O03): the clipboard write IS the export here — report the
         //   receipt the no-SAF path would otherwise never send.
-        if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(true);
+        // v1.2.4 round-154 (N29–N31): that receipt follows the ACTUAL copy result; a
+        //   failed copy keeps the current game instead of letting "save then continue"
+        //   discard it unexported.
+        safeCopyToClipboard(pgn,T('pgn_copied')).then(function(copied){
+          if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(copied===true);
+        });
       }
     },undefined,false);
   });
@@ -2615,11 +2641,19 @@ function _fallbackCopy(text,successMsg){
   return copied;
 }
 // Unified clipboard helper — handles WebView compatibility (secure context, user gesture)
+// v1.2.4 round-154 (N29–N31): resolves the REAL copy result (true/false, never a
+//   rejection) — the no-SAF export path may only report its receipt after it settles.
 function safeCopyToClipboard(text,successMsg){
-  const fb=function(){_fallbackCopy(text,successMsg)};
+  const fb=function(){
+    try{return Promise.resolve(_fallbackCopy(text,successMsg)===true);}
+    catch(e){console.warn('[AIBridge]',e?.message?e.message:e);return Promise.resolve(false);}
+  };
   if(navigator.clipboard&&window.isSecureContext&&typeof navigator.clipboard.writeText==='function'){
-    navigator.clipboard.writeText(text).then(function(){if(successMsg)showToast(successMsg)}).catch(fb);
-  }else{fb()}
+    let _write;
+    try{_write=navigator.clipboard.writeText(text);}catch(e){return fb();}
+    return Promise.resolve(_write).then(function(){if(successMsg)showToast(successMsg);return true;},fb);
+  }
+  return fb();
 }
 // HTML-escape helper: prevents XSS when inserting dynamic text into HTML/onclick attributes
 // v1.0.2 PERF (first-principles): single-pass regex with callback instead of
@@ -3495,12 +3529,20 @@ function onEngineReady(){
 }
 
 // Callback: Best move received from engine (AI move)
-function onBestMove(uciMove){
+function onBestMove(uciMove,requestId){
   // v1.1.2 Phase 67: removed leftover console.log (Phase 66 cleanup miss; mirrors onHintMove).
   // v1.1.0 Phase 54: Update heartbeat timestamp — onBestMove is proof-of-life
   // from a healthy engine. Without this, long AI thinks (>120s) falsely
   // trigger engine restart via the heartbeat monitor.
   _lastEngineCallbackTime=performance.now();
+  // v1.2.4 round-154 (B35): a bestmove held by Java across a superseded request still
+  //   matches the ack-synced _currentAiRequestId below. Java names the request it belongs
+  //   to, so drop a move that is not the latest dispatch. A non-number/0 id (old bridge
+  //   without the second argument, ponder resume) keeps the plain ack guard.
+  if(typeof requestId==='number'&&requestId>0&&requestId!==_aiMoveRequestId){
+    console.warn('Discarding bestmove for superseded request',requestId);
+    return;
+  }
   // v1.0.3-p9 audit fix: check staleness BEFORE clearing the safety timer.
   // If a stale bestmove arrives, the real bestmove is still pending and the
   // safety timer must remain active to catch a potential timeout.
@@ -5193,8 +5235,14 @@ function onMultiPVProgress(pvInfo){
 }
 
 // MultiPV result callback — receives final PV data when bestmove arrives
-function onMultiPVResult(result){
+function onMultiPVResult(result,requestId){
   try{
+    // v1.2.4 round-154 (B35): the PV of a superseded request must not overwrite the
+    //   current search's variation or reach _processDeferredVariations().
+    if(typeof requestId==='number'&&requestId>0&&requestId!==_aiMoveRequestId){
+      console.warn('Discarding MultiPV result for superseded request',requestId);
+      return;
+    }
     let data=typeof result==='string'?JSON.parse(result):result;
     // v1.2.4 round-131: a receipt assembled BEFORE the cap was lowered must not carry more
     //   lines than the cap — but only once the cap is actually synced.
@@ -5889,11 +5937,13 @@ let _pbmiTimerId=null;
 // Updates engineSettingsData so the config panel always matches reality.
 // Render after difficulty change
 function onGameDifficultyChanged(limitStrength,elo){
+  // v1.2.4 round-154 (B14/N33): the Java receipt confirms the selection even on a cold
+  //   start, where engineSettingsData is still null. Clearing AFTER the early return left
+  //   the pending level pinned for the whole game, so a later custom Elo was ignored.
+  if(typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(null);
   if(!engineSettingsData)return;
   engineSettingsData.limitStrength=!!limitStrength;
   if(elo>0)engineSettingsData.elo=Number.parseInt(elo)||2800;
-  // v1.2.4 round-148: the settings now carry the selection, so nothing is pending any more.
-  if(typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(null);
   // If config panel is open, refresh its display
   if(document.querySelector('.dov[role="dialog"]'))renderEngineConfigAndUpdate();
   // Re-render toolbar to reflect updated difficulty level immediately
@@ -6152,18 +6202,20 @@ function requestEngineEval(){
       //   当 _isBlackTurn=true（黑被将杀，白胜）时 wdlW 应为 1000、wdlL 应为 0；
       //   与 onEngineEval 路径的 White-POV 翻转逻辑（line 2677）保持一致。
       _reviewEvalCache.set(reviewStep,_terminalReviewEvalEntry(
-        _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000));
+        _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000,true));
       _updateAllEvalDisplays();
       return;
     }
     if(_termStatus==='draw_stalemate'||_termStatus==='draw_insufficient'||_termStatus==='draw_5fold'||_termStatus==='draw_75move'||_termStatus==='draw_50move'||_termStatus==='draw_repetition'){
       _sfEval=0;_sfMateDistance=0;_sfDepth=0;_sfSeldepth=0;
       // v1.2.4 round-153 (O12): _resetEvalState() left the WDL at -1, but the terminal
-      //   entry cached below carries 333/334/333 — the light refresh must show it too.
-      _sfWdlW=333;_sfWdlD=334;_sfWdlL=333;
+      //   entry cached below carries the draw's WDL — the light refresh must show it too.
+      // v1.2.4 round-154 (B15): a draw is 0/1000/0, not 333/334/333 — the latter rendered
+      //   as 33/33/33 on the WDL bar.
+      _sfWdlW=0;_sfWdlD=1000;_sfWdlL=0;
       _sfEvalReady=true;_evalLoading=false;
       _invalidateInFlight();
-      _reviewEvalCache.set(reviewStep,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));
+      _reviewEvalCache.set(reviewStep,_terminalReviewEvalEntry('1/2-1/2',0,0,0,1000,0));
       _updateAllEvalDisplays();
       return;
     }
@@ -6281,7 +6333,7 @@ function _terminateBatchAfterRepeatedFailures(reason){
   try{
     const _ps=(typeof _pendingPGNCacheSave!=='undefined')?_pendingPGNCacheSave:null;
     if(_ps&&typeof _triggerPendingPostBatchActions==='function'){
-      if(typeof _pendingPGNCacheSave!=='undefined')_pendingPGNCacheSave=null;
+      if(typeof setPendingPGNCacheSave==='function')setPendingPGNCacheSave(null);
       _triggerPendingPostBatchActions(_ps,false);
     }
   }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
@@ -6330,7 +6382,7 @@ function _requestBatchEval(step){
     const _isBlackTurn=_rs.currentTurn==='black';
     const _eval=_isBlackTurn?99999:-99999;
     _reviewEvalCache.set(step,_terminalReviewEvalEntry(
-      _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000));
+      _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000,true));
     _batchLastStepCompletedAt=performance.now(); // v1.2.3 round-57c
     if(typeof _reviewAnalyzeAdvance==='function'){
       try{_reviewAnalyzeAdvance();}catch(e){console.error('Analyze-all advance (checkmate) failed:',e);}
@@ -6338,7 +6390,7 @@ function _requestBatchEval(step){
     return;
   }
   if(_termStatus==='draw_stalemate'||_termStatus==='draw_insufficient'||_termStatus==='draw_5fold'||_termStatus==='draw_75move'||_termStatus==='draw_50move'||_termStatus==='draw_repetition'){
-    _reviewEvalCache.set(step,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));
+    _reviewEvalCache.set(step,_terminalReviewEvalEntry('1/2-1/2',0,0,0,1000,0));
     _batchLastStepCompletedAt=performance.now(); // v1.2.3 round-57c
     if(typeof _reviewAnalyzeAdvance==='function'){
       try{_reviewAnalyzeAdvance();}catch(e){console.error('Analyze-all advance (draw) failed:',e);}
@@ -6570,8 +6622,10 @@ function _reviewEvalKind(e){
 function _reviewEvalMateLabel(e){
   if(!e||!Number.isFinite(e.eval))return null;
   if(_reviewEvalKind(e)==='terminal'){
-    if(e.result==='1-0')return'#+';
-    if(e.result==='0-1')return'#-';
+    // v1.2.4 round-154 (N14): only a board-confirmed mate is a mate label; a decisive
+    //   result tag (resignation / timeout) is shown as the bare result text.
+    if(e.result==='1-0')return e.mateConfirmed===true?'#+':'1-0';
+    if(e.result==='0-1')return e.mateConfirmed===true?'#-':'0-1';
     return'½–½';
   }
   const md=Number.isFinite(e.mate)?Math.trunc(e.mate):0;
@@ -6617,7 +6671,16 @@ function _buildReviewEvalViewModel(after,before,isMoverWhite){
   //   Only a real mate may enter the mate branch; a draw terminal that did not
   //   come out of a mate is reported as a terminal result with no delta.
   const _afterIsDrawTerminal=(mateLabel==='½–½');
+  // v1.2.4 round-154 (N14): a decisive result the board did not confirm as mate keeps its
+  //   "1-0" / "0-1" score and never gets a mate arrow or a cp delta.
+  const _afterIsUnconfirmedResult=(_reviewEvalKind(after)==='terminal'&&after.mateConfirmed!==true&&!_afterIsDrawTerminal);
   const _beforeIsMate=(beforeMate!==null&&beforeMate!=='½–½');
+  if(_afterIsUnconfirmedResult){
+    vm.deltaKind='terminal';
+    vm.deltaText='';
+    vm.mateGood=null;
+    return vm;
+  }
   if(_afterIsDrawTerminal&&!_beforeIsMate){
     vm.deltaKind='terminal';
     vm.deltaText='';

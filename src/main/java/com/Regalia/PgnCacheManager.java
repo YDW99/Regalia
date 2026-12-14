@@ -135,6 +135,9 @@ public class PgnCacheManager {
     //       the visible list and change the file's identity metadata).
     private static final String ACCESS_PREFS = "RegaliaPgnCacheAccess";
     private static final String ACCESS_KEY_PREFIX = "at_";
+    // v1.2.4 round-154 (C13): the high-water read-modify-write below is shared by EVERY
+    //   manager in the process (an Activity recreate keeps two alive), so the lock is static.
+    private static final Object ACCESS_SEQ_LOCK = new Object();
     private final android.content.SharedPreferences accessPrefs;
 
     public PgnCacheManager(Context context) {
@@ -246,6 +249,9 @@ public class PgnCacheManager {
         if (name == null || pgn == null) return false;
         String safe = sanitizeName(name);
         if (safe == null) return false;
+        // v1.2.4 round-154 (N85): with no directory every new File(null, name) would be a
+        //   CWD-relative path — no such file can be created, so fail before touching one.
+        if (cacheDir == null) return false;
         try {
             // v1.2.3 round-79 (ROB-03): 单文件写上限 —— 写前检查 UTF-8 字节数，
             //   超限拒绝写入（旧文件保持原样），避免超大输入直接绕过预算语义。
@@ -361,23 +367,25 @@ public class PgnCacheManager {
             //   legal cache name, so touching any other entry would have
             //   rewritten that entry's access record through this key.
             final String seqKey = "regalia_pgn_access_seq_high_water";
-            long prevMax = accessPrefs.getLong(seqKey, 0L);
-            if (prevMax == 0L) {
-                // v1.2.4 round-126: the high-water key is missing — seed it from the existing
-                //   access records so a new stamp can never go below one already handed out.
-                try {
-                    for (String k : accessPrefs.getAll().keySet()) {
-                        if (k != null && k.startsWith(ACCESS_KEY_PREFIX)) {
-                            prevMax = Math.max(prevMax, accessPrefs.getLong(k, 0L));
+            synchronized (ACCESS_SEQ_LOCK) {
+                long prevMax = accessPrefs.getLong(seqKey, 0L);
+                if (prevMax == 0L) {
+                    // v1.2.4 round-126: the high-water key is missing — seed it from the existing
+                    //   access records so a new stamp can never go below one already handed out.
+                    try {
+                        for (String k : accessPrefs.getAll().keySet()) {
+                            if (k != null && k.startsWith(ACCESS_KEY_PREFIX)) {
+                                prevMax = Math.max(prevMax, accessPrefs.getLong(k, 0L));
+                            }
                         }
-                    }
-                } catch (Exception ignored) { /* best-effort */ }
+                    } catch (Exception ignored) { /* best-effort */ }
+                }
+                final long stamp = Math.max(System.currentTimeMillis(), prevMax + 1L);
+                accessPrefs.edit()
+                        .putLong(ACCESS_KEY_PREFIX + safeName, stamp)
+                        .putLong(seqKey, stamp)
+                        .apply();
             }
-            final long stamp = Math.max(System.currentTimeMillis(), prevMax + 1L);
-            accessPrefs.edit()
-                    .putLong(ACCESS_KEY_PREFIX + safeName, stamp)
-                    .putLong(seqKey, stamp)
-                    .apply();
         } catch (Exception e) {
             Log.w(TAG, "could not record access time for " + safeName, e); // mobsf-ignore: android_logging
         }
@@ -406,6 +414,10 @@ public class PgnCacheManager {
             long at = accessPrefs.getLong(ACCESS_KEY_PREFIX + oldSafe, 0L);
             android.content.SharedPreferences.Editor ed = accessPrefs.edit();
             if (at > 0L) ed.putLong(ACCESS_KEY_PREFIX + newSafe, at);
+            // v1.2.4 round-154 (N87): the source was never accessed — the TARGET name can still
+            //   carry a stale record (its old .pgn went away out of band), which would rank the
+            //   renamed entry as recently used and evict untouched games first.
+            else ed.remove(ACCESS_KEY_PREFIX + newSafe);
             ed.remove(ACCESS_KEY_PREFIX + oldSafe);
             ed.apply();
         } catch (Exception ignored) {
@@ -427,6 +439,7 @@ public class PgnCacheManager {
         if (name == null) return false;
         String safe = sanitizeName(name);
         if (safe == null) return false;
+        if (cacheDir == null) return false; // round-154 (N85): never delete on a relative path
         try {
             File file = new File(getCacheDir(), safe + ".pgn");
             // v1.2.3 round-13 (P2): track any deletion so orphan tags cleanup
@@ -535,6 +548,7 @@ public class PgnCacheManager {
         String newSafe = sanitizeName(newName);
         if (oldSafe == null || newSafe == null) return STATUS_FAILED;
         if (oldSafe.equals(newSafe)) return STATUS_OK; // 空操作
+        if (cacheDir == null) return STATUS_FAILED; // round-154 (N85): no directory, no rename
         // v1.2.4 round-112 (F-03): declared OUTSIDE the try block so the
         //   catch block below can tell whether the rename already happened
         //   (the file is on disk under the NEW name) or not.
@@ -700,6 +714,7 @@ public class PgnCacheManager {
         if (name == null) return false;
         String safe = sanitizeName(name);
         if (safe == null) return false;
+        if (cacheDir == null) return false; // round-154 (N85): no directory, no sidecar path
         try {
             File tagsFile = new File(getCacheDir(), safe + ".tags.json");
             JSONArray arr;

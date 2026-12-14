@@ -480,16 +480,17 @@ function _onGameClockExpired(color){
     isAIThinking=false;
     if(typeof _aiBarInfo!=='undefined')_aiBarInfo='';
     if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
-    // v1.2.4 round-152 (R16): clear hint state too — otherwise the 30s hint safety timer
-    //   restarts the engine on a game that already ended.
-    if(typeof isHintLoading!=='undefined')isHintLoading=false;
-    if(typeof _hintBarInfo!=='undefined')_hintBarInfo='';
-    if(typeof _hintSafetyTimerId!=='undefined'&&_hintSafetyTimerId){clearTimeout(_hintSafetyTimerId);_hintSafetyTimerId=null;}
-    if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
     // v1.2.4 round-136: the go-ack watchdog must not re-dispatch a search for a game that just
     //   ended on time.
     if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();
   }catch(e){console.warn('engineStop on clock expiry failed:',e);}
+  // v1.2.4 round-152 (R16) + round-154 (N55): clear hint state too — otherwise the 30s hint
+  //   safety timer restarts the engine on a game that already ended. This is LOCAL cleanup,
+  //   so it must stay outside the bridge try/catch: a failed engine stop skips the try body.
+  if(typeof isHintLoading!=='undefined')isHintLoading=false;
+  if(typeof _hintBarInfo!=='undefined')_hintBarInfo='';
+  if(typeof _hintSafetyTimerId!=='undefined'&&_hintSafetyTimerId){clearTimeout(_hintSafetyTimerId);_hintSafetyTimerId=null;}
+  if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
   // Game over: the OTHER side wins by time — UNLESS the OTHER side has
   //   insufficient material to checkmate (FIDE 6.9). In that case the game
   //   is drawn, not won. v1.2.3 round-25 introduced this check but used the

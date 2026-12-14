@@ -1155,7 +1155,15 @@ function parseFromMoveRecords(records,startFEN,headers,comments){
   for(let i=0;i<records.length;i++){
     const rec=records[i];
     if(!rec){
-      // null placeholder (Black-to-move start) — skip, don't push to moves.
+      // v1.2.4 round-154 (N71/N72): only records[0] is the Black-to-move PLACEHOLDER
+      //   and must not consume a ply. Any later null is a SKIPPED token, which did
+      //   consume one — the main app advances side/move number for it (tablebase.js
+      //   importPGN), so replaying it as a no-op left every later move, and every
+      //   replayed variation, on the wrong side to move.
+      if(i>0){
+        if(state.currentTurn==='black')state.fullMoveNumber++;
+        state.currentTurn=OPP_COLOR[state.currentTurn];
+      }
       continue;
     }
     const _tokenIdx=_tokenCount++;
@@ -1422,7 +1430,16 @@ function applySANMove(state,san,origSuffix){
 function _sqAttacked(board,row,col,byColor){
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){
     const p=board[r][c];
-    if(p&&p.color===byColor&&canMoveTo({board},r,c,row,col))return true;
+    if(!p||p.color!==byColor)continue;
+    // v1.2.4 round-154 (C04): canMoveTo only accepts a pawn DIAGONAL capture onto
+    //   an occupied square, and a castling path square is empty — test the pawn's
+    //   two forward diagonals here instead.
+    if(p.type==='pawn'){
+      const _dir=p.color==='white'?-1:1;
+      if(r+_dir===row&&Math.abs(c-col)===1)return true;
+      continue;
+    }
+    if(canMoveTo({board},r,c,row,col))return true;
   }
   return false;
 }
@@ -1610,6 +1627,14 @@ function executeMove(state,move,notation){
         if(_rookFrom<0){
           // Fallback: standard chess positions (rook on h1/a1)
           _rookFrom=_kingside?7:0;
+        }
+        // v1.2.4 round-154 (B09/N73/N74): FIDE/Chess960 forbids ANY piece between the
+        //   king and its target — only the castling king and rook may stand on the
+        //   crossed squares (the destination is checked by _destValid below). Without
+        //   this, "1K1N3R w H" accepted O-O straight through the d1 knight.
+        for(let _kc=_pathMin+1;_kc<_pathMax;_kc++){
+          const _kp=state.board[move.from.row][_kc];
+          if(_kp&&!(_kc===_rookFrom&&_kp.type==='rook'&&_kp.color===piece.color))return null;
         }
         if(_isZeroDistKingCastle){
           // 0-distance: king stays put, only the rook moves. The destination
@@ -2261,7 +2286,7 @@ function extractMoveTimes(pgnText){
   //   anchors at lastIndex, exactly like ^ anchors the substring) without
   //   constructing an O(n) substring per token (O(n²) total on long PGNs).
   const sanRe=/([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?=?[QRBN]?|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][1-8][+#]?)/y;
-  const moveNumRe=/(\d+\.+)/y;
+  const moveNumRe=/(\d+[ \t]*\.+)/y; // v1.2.4 round-154 (C05): same shape as parsePGN's "1 ."/"1 ..."
   const resultRe=/(1-0|0-1|1\/2-1\/2|\*)/y; // v1.2.3 round-49 (F4): dropped the trailing \b (same fix as renderPGNText's _resTestSticky) — a bare `*` could never match at a whitespace/EOS boundary; behavior here was equivalent either way (the `i++` skip consumed it), this just removes the dead test/capture asymmetry.
   // Track each player's PREVIOUS remaining clock, for increment-based used-time
   // calculation. Initialized to baseTime when the first [%clk] is seen.
@@ -2510,7 +2535,11 @@ function _statsMoveNumber(parsed,i){
   //   successful move's tokenIdx — a rejected SAN token still occupies its ply, so
   //   "1. zzz zzz 2. e4" showed "1." instead of "2.".
   const _base=(parsed&&typeof parsed.tokenIdxBase==='number')?parsed.tokenIdxBase:(_tok(moves&&moves[0])||0);
-  const rel=(ply===null)?i:ply-_base;
+  // v1.2.4 round-154 (B26): a variation step carries the ply it REPLACES (displayPly)
+  //   — its moves[] index is compressed by skipped tokens, so "1. zzz zzz 2. e4 e5 (2... c5)"
+  //   numbered c5 as "1..." instead of "2...". tokenIdx stays -1 (eval alignment).
+  const _dp=(moves&&moves[i]&&Number.isInteger(moves[i].displayPly))?moves[i].displayPly:null;
+  const rel=(ply!==null)?ply-_base:(_dp!==null?_dp:i);
   let startMove=1;
   const fen=parsed&&parsed.startFEN;
   if(fen){const _p=String(fen).trim().split(/\s+/);const _n=Number.parseInt(_p[5],10);if(!Number.isNaN(_n)&&_n>0)startMove=_n;}
@@ -4758,9 +4787,20 @@ function renderPGNText(parsed,evalData,comments){
     //   that sat inside a ';' comment in the body TOGETHER with the newline after it, so
     //   the renderer swallowed the next move as comment text ("1. e4 ; [note]" / "e5 *").
     let _i=0;
+    const _escLines=[];                      // leading '%' escape lines, re-attached below
+    let _stripped=false;
     for(;;){
       let _j=_i;
       while(_j<s.length&&(s.charAt(_j)===' '||s.charAt(_j)==='\t'))_j++;
+      // v1.2.4 round-154 (B27/N75/N76): the PGN parser ignores a '%-line' and keeps
+      //   reading tags, so this scan must too — otherwise [White "a3"] after it fell
+      //   into the movetext and "a3" became the first clickable move.
+      if(s.charAt(_j)==='%'){
+        const _pctNl=s.indexOf('\n',_j);
+        _escLines.push(s.slice(_i,(_pctNl<0?s.length:_pctNl+1)));
+        _i=(_pctNl<0?s.length:_pctNl+1);
+        continue;
+      }
       if(s.charAt(_j)!=='[')break;            // first non-tag line = movetext
       // v1.2.4 round-152 (B14): tag values may contain ']' inside quotes;
       //   scan with quote awareness so [Event "x]e4"] does not truncate early.
@@ -4776,13 +4816,15 @@ function renderPGNText(parsed,evalData,comments){
         else if(_ch===']'&&!_inQ){_e=_k;break;}
       }
       if(_e<0)break;                          // unclosed tag: leave the rest untouched
+      _stripped=true;
       _i=_e+1;
       const _nl=s.indexOf('\n',_i);
       const _rest=_nl<0?s.slice(_i):s.slice(_i,_nl);
       if(_rest.trim()!=='')break;             // real movetext on the tag line: keep it
       _i=_nl<0?s.length:_nl+1;
     }
-    return s.slice(_i);
+    if(!_stripped)return s;                   // no tag block: leave the text untouched
+    return _escLines.join('')+s.slice(_i);
   }
   let movetext=_stripHeaderTagsOnce(rawPGN.replace(/\r\n?/g,'\n')).trim();
   // Piece symbol mapping: uppercase = White, lowercase = Black
@@ -5166,7 +5208,10 @@ function render(){
     effectiveEvalData=null;
     effectiveSelectedIdx=-1;
   }else if(_variationMoves){
-    effectiveParsed={headers:parsed.headers,moves:_variationMoves,startFEN:parsed.startFEN,comments:parsed.comments,isBlackToMoveStart:blackStart,rejectedSan:[]};
+    // v1.2.4 round-154 (B26): keep tokenIdxBase — without it the mainline prefix of
+    //   the synthetic sequence was numbered from moves[0].tokenIdx and disagreed
+    //   with the same moves on the mainline.
+    effectiveParsed={headers:parsed.headers,moves:_variationMoves,startFEN:parsed.startFEN,comments:parsed.comments,isBlackToMoveStart:blackStart,tokenIdxBase:parsed.tokenIdxBase,rejectedSan:[]};
     effectiveEvalData=null; // evals are mainline-only — can't reuse for variation
     // The selected index in the variation context is the LAST move in the
     // synthetic sequence (the variation move the user clicked).
@@ -5320,6 +5365,13 @@ function selectVariationMove(varId,varClickedIdx){
   //    It uses state.currentTurn (inherited from the starting state) to
   //    determine which side is moving — no explicit side parameter needed.
   //    If a move fails to parse, we break out (partial sequence is still useful).
+  // v1.2.4 round-154 (B26): the display ply of the mainline move this variation
+  //   replaces — _statsMoveNumber cannot derive it from the compressed moves[] index.
+  const _varBase=(typeof parsed.tokenIdxBase==='number')?parsed.tokenIdxBase:((parsed.moves&&parsed.moves[0]&&Number.isInteger(parsed.moves[0].tokenIdx)&&parsed.moves[0].tokenIdx>=0)?parsed.moves[0].tokenIdx:0);
+  const _replMove=parsed.moves&&parsed.moves[v.mainIdxBefore];
+  const _prevMove=parsed.moves&&parsed.moves[v.mainIdxBefore-1];
+  const _replPly=(_replMove&&Number.isInteger(_replMove.tokenIdx)&&_replMove.tokenIdx>=0)?(_replMove.tokenIdx-_varBase)
+    :((_prevMove&&Number.isInteger(_prevMove.tokenIdx)&&_prevMove.tokenIdx>=0)?(_prevMove.tokenIdx-_varBase+1):v.mainIdxBefore);
   for(let i=0;i<=varClickedIdx&&i<v.moves.length;i++){
     const san=v.moves[i];
     const result=applySANMove(state,san);
@@ -5332,6 +5384,7 @@ function selectVariationMove(varId,varClickedIdx){
         captured:result.captured,
         state:{...result.postState},
         tokenIdx:-1,
+        displayPly:_replPly+i,
         isVariation:true
       });
       state=result.postState;

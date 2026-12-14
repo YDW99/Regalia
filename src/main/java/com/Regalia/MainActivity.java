@@ -1357,6 +1357,17 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * v1.2.4 round-154 (C11): drop the record when the page it belongs to retires. The
+     * record is static, so a WebView teardown that left it in place made the NEXT
+     * Activity's onResume suppress its dispatch for up to STATS_IMPORT_HANDOFF_TIMEOUT_MS.
+     * A receipt from the live page still releases its own record via the helper above.
+     */
+    private static void _releaseStatsImportHandoff() {
+        _statsImportHandoffDispatchedAt = 0L;
+        _statsImportHandoffDispatchedSeq.set(0L);
+    }
+
     /** v1.2.4 round-117 (R117-05): true while a stats-page PGN handoff dispatched
      *  at {@code dispatchedAtElapsedMs} may still be waiting for its callback.
      *  Static and side-effect free so the host-Java contract test can exercise it
@@ -1587,12 +1598,12 @@ public class MainActivity extends Activity {
         //   any writes queued by persistentSet()'s async apply() would be lost).
         flushAllState("pause");
         // v1.2.3 round-51 (BG-1): while an analyze-all eval batch is active,
-        //   SKIP webView.onPause(). Pausing a WebView freezes ALL of its JS
-        //   timers (Chromium setPauseTimers semantics), which would stall the
+        //   SKIP webView.onPause(). onPause() pauses animations and plugins; it
+        //   does NOT freeze the page's JS timers (only pauseTimers() does, and
+        //   we never call it). The skip is kept for the round-51 design: the
         //   batch's step chain (_reviewAnalyzeAdvance's setTimeout(0) yield and
-        //   the 60s per-step safety net) until the app returns to the
-        //   foreground — the "analyze-all continues in the background" feature
-        //   (round-51) requires the timers to keep firing. The other two
+        //   the 60s per-step safety net) keeps running while the app is in the
+        //   background — the "analyze-all continues in the background" feature
         //   background-survival legs are already in place: the EngineService
         //   foreground service keeps the process (and the WebView renderer)
         //   from being frozen/killed, and the partial wake lock is re-armed on
@@ -1724,12 +1735,15 @@ public class MainActivity extends Activity {
         // v1.2.4 round-85 (SonarCloud S3776, PR #64): the chained JS-cleanup
         //   teardown and the off-main-thread engine shutdown live in their own
         //   helpers now — behavior identical.
+        // v1.2.4 round-154 (C11): the page this record belonged to is retiring — drop it so
+        //   the next Activity can dispatch its own stats-page PGN immediately.
+        _releaseStatsImportHandoff();
         scheduleChainedWebViewTeardown();
-        // v1.2.4 round-115 (P2-7): symmetric end for an in-flight analyze-all batch.
-        //   Neither the JS cleanup nor the asynchronous shutdown below clears the Java
-        //   batch flags, so an Activity destroyed mid-batch left _evalDeepBatchActive /
-        //   _evalOptionsApplied set on the engine instance. resetEvalBatchForTeardown()
-        //   is engine-I/O free and idempotent, so it is safe on the main thread here.
+        // v1.2.4 round-115 (P2-7) + round-154 (B32): symmetric end for an in-flight analyze-all
+        //   batch. The batch flags (_evalDeepBatchActive / _evalOptionsApplied) are NOT cleared
+        //   here on purpose: resetEvalBatchForTeardown() takes _evalOptionLock and may issue
+        //   synchronous UCI writes, so shutdownEngineOffMainThread() below runs it on its own
+        //   thread — the main thread must not wait for engine I/O (round-152 R46).
         if (stockfishEngine != null) {
             // v1.2.4 round-84 (R77 ROB-04) + round-85 (PR #64 review): off-main-
             //   thread engine shutdown; EngineService.stop() is ownership-

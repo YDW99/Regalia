@@ -240,8 +240,8 @@ Regalia/
 │   ├── v4/ … v10/              # Historical acceptance verifiers (append-only; v9 verify-apk superseded by v13)
 │   ├── v11/                    # Authoritative source gate since round-72: fixed baseline, recursive archive scan, full manifest, negative + integration tests
 │   ├── v13/                    # Round-77+ gate: atomic writes, NDK/engine identity, license pin, APK + source-zip direct verification
-│   │   ├── round113-eval-contract-test.js / round113-workflow-contract-test.js  # 45 evaluation + 12 workflow/documentation contracts
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 11 CI-mode scripts / 350 PASS assertions; optional Chromium adds 17 SP-ID checks
+│   │   ├── round113-eval-contract-test.js / round113-workflow-contract-test.js  # 48 evaluation + 12 workflow/documentation contracts (round-152 run)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 11 CI-mode scripts / 477 PASS assertions (round-152 run); optional Chromium adds 17 SP-ID checks
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
@@ -254,7 +254,7 @@ Regalia/
 │   │   ├── round114-recovery-v2-contract-test.js # Recovery schema v2, legacy fallback and clock rebase
 │   │   ├── round114-stats-tactics-contract-test.js # Statistics tactics and local export feedback contracts
 │   │   ├── round114-ui-feedback-contract-test.js # Bilingual picker/export/copy/engine feedback contracts
-│   │   ├── round115-run-all.py # Fail-closed aggregate: 5 host-Java scripts / 103 PASS assertions
+│   │   ├── round115-run-all.py # Fail-closed aggregate: 5 host-Java scripts / 111 PASS assertions (round-152 run)
 │   │   ├── round115-fileio-null-test.py # writeTextFile unusable-path contract (P2-22)
 │   │   ├── round115-failed-engine-reset-test.py # Failed-handshake runtime reset (P2-13)
 │   │   ├── round115-batch-lifecycle-test.py # Batch ownership, option epoch and teardown (P1-9/P2-11/P2-7)

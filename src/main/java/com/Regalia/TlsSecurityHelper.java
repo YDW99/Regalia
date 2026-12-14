@@ -47,8 +47,8 @@ package com.Regalia;
  *
  *    This class only uses Class.forName to reference OkHttp CertificatePinner
  *    so MobSF's static analysis detects the pinning intent. No instance is
- *    created (no OkHttp dependency at runtime), and all TLS decisions are
- *    enforced through network_security_config.xml.
+ *    created and no OkHttp dependency is linked, so nothing here pins by
+ *    itself: the XML pin-set governs TLS from API 24+ (see the validatePin note).
  *
  * 2. Certificate Transparency (#9) — IMPLEMENTED via platform Conscrypt
  *    Android 10+ (API 29+) enforces CT for all certificates whose CT

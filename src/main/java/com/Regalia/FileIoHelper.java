@@ -70,9 +70,9 @@ import java.util.TreeMap;
  *   - 写入操作有三重后备：主路径 → 应用私有目录 → 剪贴板
  *   - 读取操作不再申请任何存储运行时权限（round-87 T-29）：SAF 选择器是
  *     受支持的文件入口，读不动的路径由 JS 回退到 SAF
- *   - API 30+ 会尝试 MediaStore 补充查询，但按设计不持有 READ_EXTERNAL_STORAGE
- *     (round-87 T-29)，该查询恒抛 SecurityException 且不产生条目；公共目录只能
- *     经 SAF 访问（见 addMediaStoreResults）
+ *   - API 30+ 会尝试 MediaStore 补充查询；按设计不持有 READ_EXTERNAL_STORAGE
+ *     (round-87 T-29)，查询结果受所有权与平台过滤限制，缺权限不等于整条查询被拒
+ *     （见 addMediaStoreResults）；其它应用的文件仍只能经 SAF 访问
  *   - Asset 读取验证路径不含 ".." 防止目录穿越
  */
 public class FileIoHelper {
@@ -253,14 +253,21 @@ public class FileIoHelper {
             File file = new File(path);
             File parentDir = file.getParentFile();
             if (parentDir != null && !parentDir.exists()) {
+                // v1.2.4 round-139i + round-154 (C09): mkdirs() may create SEVERAL levels and
+                //   EVERY new level's entry lives in its own parent — writeUtf8 only fsyncs the
+                //   file's own parent, so a power loss can drop the levels above it. Walk up to
+                //   the highest level still missing, then sync every created level's parent.
+                File topMissing = parentDir;
+                while (topMissing.getParentFile() != null && !topMissing.getParentFile().exists()) {
+                    topMissing = topMissing.getParentFile();
+                }
                 if (!parentDir.mkdirs()) {
                     Log.w(TAG, "writeToFileInternal: mkdirs failed for " + parentDir.getAbsolutePath()); // mobsf-ignore: android_logging
                 } else {
-                    // v1.2.4 round-139i: the new directory's ENTRY lives in ITS parent — writeUtf8
-                    //   only fsyncs the file's own parent, so without this a power loss can lose the
-                    //   whole directory although the write reported success.
-                    final File grandParent = parentDir.getParentFile();
-                    if (grandParent != null) AtomicFileStore.fsyncDirectoryBestEffort(grandParent);
+                    for (File created = parentDir; created != null; created = created.getParentFile()) {
+                        AtomicFileStore.fsyncDirectoryBestEffort(created.getParentFile());
+                        if (created.equals(topMissing)) break;
+                    }
                 }
             } // mobsf-ignore: android_logging
             // v1.2.4 round-94 (P1-24 / I4): writeTextFile() is the fallback
@@ -559,28 +566,26 @@ public class FileIoHelper {
                 cursor.close();
             }
         } catch (SecurityException e) {
-            // v1.2.4 round-108 (F-05): this is the EXPECTED outcome on every
-            //   target platform, and it deserves to say so. The supplement was added
-            //   in round-54 (PR56 CR#12) to surface files that scoped storage hides,
-            //   while a legacy runtime-permission request still existed. round-87
-            //   (T-29) deleted that request path, so the premise is gone but the
-            //   query and its comment stayed:
-            //   - AndroidManifest declares READ_EXTERNAL_STORAGE with
-            //     android:maxSdkVersion="32", and nothing ever requests it at
-            //     runtime, so API 29-32 never grant it and API 33+ do not even
-            //     declare it.
-            //   - src/main/assets greps zero hits for requestStoragePermission.
-            //   The branch therefore always throws and always contributed nothing —
-            //   listFiles() on API 30+ returns only what the File API can see, and
-            //   the file browser looks empty in public directories. That is the
-            //   real behaviour; SAF is the supported route (round-87's conclusion,
-            //   which must not be undone by re-introducing a permission request).
+            // v1.2.4 round-108 (F-05) + round-154 (N81/N82): a SecurityException is
+            //   POSSIBLE here, not inevitable. On API 29+ an app may read the MediaStore
+            //   rows it OWNS without any storage permission, and MediaProvider can also
+            //   restrict a query to the caller's own items instead of refusing it — so
+            //   this branch means "this query got no access", not "the supplement never
+            //   sees anything". The supplement was added in round-54 (PR56 CR#12) while a
+            //   legacy runtime-permission request still existed; round-87 (T-29) deleted
+            //   that request path and nothing requests the permission at runtime today
+            //   (AndroidManifest declares it with android:maxSdkVersion="32";
+            //   src/main/assets greps zero hits for requestStoragePermission). What
+            //   listFiles() returns is therefore File API results PLUS whatever rows the
+            //   query is allowed to see; files this app does not own stay reachable only
+            //   through SAF — do not re-introduce a permission request to "fix" that
+            //   (round-87's conclusion).
             //   Logged at INFO with the reason spelled out so the next reader does
             //   not mistake it for a transient failure.
-            Log.i(TAG, "MediaStore supplement unavailable for " + dirPath
+            Log.i(TAG, "MediaStore supplement got no rows for " + dirPath
                     + " — no READ_EXTERNAL_STORAGE grant by design (manifest maxSdkVersion=32, "
-                    + "runtime request removed in round-87 T-29). File API results only; "
-                    + "public directories must be reached through SAF."); // mobsf-ignore: android_logging
+                    + "runtime request removed in round-87 T-29); app-owned rows and File API "
+                    + "results only, other apps' files are reached through SAF."); // mobsf-ignore: android_logging
         } catch (Throwable e) {
             // Anything else is genuinely unexpected — keep the warning + stack.
             Log.w(TAG, "MediaStore query failed for: " + dirPath, e); // mobsf-ignore: android_logging

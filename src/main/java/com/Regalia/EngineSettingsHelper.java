@@ -303,7 +303,11 @@ public class EngineSettingsHelper {
                         }
 
                         // 若显式导入 threads/hash 且 autoConfig 开启，禁用 autoConfig
-                        int skippedAutoConfigCount = handleAutoConfigOverride(explicitlySet);
+                        // v1.2.4 round-154 (N80): -1 = the override write was REFUSED. The imported
+                        //   threads/hash were saved, but the switch stays on and the next start's
+                        //   detection can overwrite them — that is not a full success.
+                        final int autoConfigOverride = handleAutoConfigOverride(explicitlySet);
+                        final int skippedAutoConfigCount = Math.max(0, autoConfigOverride);
 
                         // v1.2.4 round-108 (F-04): an import file that sets BOTH
                         //   engine.autoConfig=true AND engine.threads/hash used to
@@ -370,9 +374,10 @@ public class EngineSettingsHelper {
 
                         // v1.2.4 round-139h: full success only when every setting the file asked for was
                         //   actually saved, and the summary counts the saved ones only.
-                        success = notSavedCount == 0;
+                        success = notSavedCount == 0 && autoConfigOverride >= 0;
                         message = buildImportMessage(appliedCount - notSavedCount, skippedAutoConfigCount, clampedCount, deferredToAutoConfig)
-                                + (notSavedCount > 0 ? " (partial: " + notSavedCount + " setting(s) not saved)" : "");
+                                + (notSavedCount > 0 ? " (partial: " + notSavedCount + " setting(s) not saved)" : "")
+                                + (autoConfigOverride < 0 ? " (autoConfig could not be disabled — it may overwrite threads/hash on the next start)" : "");
                         perKeyResults = perKey;
                         Log.i(TAG, message); // mobsf-ignore: android_logging
                     }
@@ -710,7 +715,8 @@ public class EngineSettingsHelper {
         return saved;
     }
 
-    /** 若显式导入 threads/hash 且 autoConfig 开启，禁用 autoConfig。返回 1 表示已禁用 */
+    /** 若显式导入 threads/hash 且 autoConfig 开启，禁用 autoConfig。返回 1 已禁用，0 无需关闭，
+     *  -1 关闭被拒绝（round-154 N80：拒绝不能报告成成功） */
     private int handleAutoConfigOverride(Set<String> explicitlySet) {
         if (!callbacks.isAutoConfigEnabled()) return 0;
         // v1.2.3 round-44 (C11): 若用户在同一份导入文件里显式设置了
@@ -725,7 +731,7 @@ public class EngineSettingsHelper {
         // v1.2.4 round-139h: report the override only when the preference write was accepted.
         if (!callbacks.setAutoConfigEnabled(false)) {
             Log.w(TAG, "autoConfig override refused by the preference editor — not reporting it as disabled");
-            return 0;
+            return -1;
         }
         return 1;
     }

@@ -964,6 +964,10 @@ function _appModalFocusables(dlg){
 //   上聚焦。
 function _restoreFocusBySelector(selector){
   const _focus=function(){
+    // v1.2.4 round-154 (B11): if a modal opened after this close, it already owns the
+    //   focus — restoring the old trigger two frames later would steal it back.
+    const _ae=document.activeElement;
+    if(_ae&&_ae!==document.body&&typeof _ae.closest==='function'&&_ae.closest('.dov'))return false;
     let el=null;
     try{el=document.querySelector(selector);}catch(e){return false;}
     if(!el||typeof el.focus!=='function')return false;
@@ -1142,11 +1146,7 @@ function _r94ShowDialog(opts){
 
 /** P1-17: stats-page PGN did not reach the main page. BACK = Discard. */
 function _showStatsPgnHandoffPrompt(pgnText,reqNo){
-  // v1.2.4 round-139g: the fallback owns this request too — without recording it, a delayed
-  //   receipt lets onResume() dispatch the same request again through the direct path, which
-  //   would import it twice or show a second prompt.
-  if(typeof window!=='undefined'&&reqNo!=null)window._statsImportBackTakenReq=reqNo;
-  _r94ShowDialog({
+  const _handoffOv=_r94ShowDialog({
     titleKey:'stats_pgn_handoff_title',
     msgKey:'stats_pgn_handoff_msg',
     negative:null,
@@ -1161,6 +1161,12 @@ function _showStatsPgnHandoffPrompt(pgnText,reqNo){
       {key:'btn_discard',primary:false,action:function(){/* 放弃导入内容 */}}
     ]
   });
+  // v1.2.4 round-139g: the fallback owns this request — without recording it, a delayed
+  //   receipt lets onResume() dispatch the same request again through the direct path, which
+  //   would import it twice or show a second prompt.
+  // v1.2.4 round-154 (N56): only a dialog that REALLY opened owns it — a refused handoff
+  //   must leave the number free for the direct path, not swallow the import silently.
+  if(_handoffOv&&typeof window!=='undefined'&&reqNo!=null)window._statsImportBackTakenReq=reqNo;
 }
 
 /** P1-18: engine exists but JS bridge is gone. BACK = Later (no retry). */
@@ -1720,6 +1726,9 @@ function _restoreSetupEntrySnap(snap){
   gameState.hash=st.hash||0;
   if(st.chess960)gameState.chess960=true;else delete gameState.chess960;
   if(st.spid!=null)gameState.spid=st.spid;else delete gameState.spid;
+  // v1.2.4 round-154 (B30): cloneS() carries the flag, so a restore that dropped it made
+  //   repetition counting read the setup-edited position as if it were fully known.
+  if(st.repetitionUnknown)gameState.repetitionUnknown=true;else delete gameState.repetitionUnknown;
 }
 
 // v1.2.3 round-49 (BUG-13): "position modified during setup" confirm dialog.
@@ -2076,6 +2085,9 @@ if(typeof _askSetupGameStart==='function')_askSetupGameStart();
 
 function setupClick(r,c){
 if(!setupMode||isAIThinking)return;
+// v1.2.4 round-154 (N57/N58): with no piece tool and no marker tool the click changes
+//   nothing, so it must not clear the redo stack or push a no-op undo entry.
+if(!setupPiece&&!setupMarkerMode)return;
 HapticManager.fire('PIECE_SELECT');
 // v1.0.8: Snapshot must also capture setupCastleMarks + setupEpMark so that
 // undo/redo correctly restores the marker state alongside the board.
@@ -2146,12 +2158,8 @@ if(setupMarkerMode==='ep'){
   setupErrors=[];
   render();return;
 }
-// If we placed a piece but no marker mode, render now.
+// If we placed a piece but no marker mode, render now (every other path returned above).
 if(setupPiece&&setupPiece!=='delete'){render();return}
-// v1.2.4 round-152 (B11): if no tool is active (setupPiece and setupMarkerMode
-//   both null), the redo stack was still cleared and history pushed above.
-//   Render so the UI reflects the updated undo/redo state.
-render();
 }
 
 function undoSetupClick(){
@@ -2201,6 +2209,16 @@ function _withPGNSaveCheck(callback){
 
 function _savePGNYes(){
   showSavePGNPrompt=false;
+  // v1.2.4 round-154 (N59): the export receipt carries no request id, so a second
+  //   "save then continue" would be settled by the FIRST export's late receipt and
+  //   replace the game before its own file was written. Refuse it instead.
+  if(_pgnExportPendingAction||_pgnExportStaleTimer){
+    _pendingActionAfterSave=null;
+    _skipPGNSavePrompt=false;
+    try{showToast(T('pgn_save_busy'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    render();
+    return;
+  }
   _skipPGNSavePrompt=true;
   // v1.1.1 Phase 66: exportPGNToFile now shows an annotation dialog (async).
   //   We must defer the pending action until AFTER the dialog is dismissed,
@@ -2253,15 +2271,26 @@ function _savePGNYes(){
 // v1.2.4 round-153 (O03): the save-then-continue follow-up waits for the export receipt.
 let _pgnExportPendingAction=null;
 let _pgnExportPendingTimer=0;
+// v1.2.4 round-154 (N59): a timed-out export may still report back later. Until that receipt
+//   (or a bounded grace) has passed, a new follow-up could be settled by it — so the slot is
+//   guarded, not just the pending action.
+let _pgnExportStaleTimer=0;
 function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingAction=cb;
   if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
   // shortcut: a picker that never reports back would strand the action; cancel (keep
   // the game) is the safe outcome, so bound the wait — upgrade if a slower flow exists.
-  _pgnExportPendingTimer=setTimeout(function(){_pgnExportReceipt(false);},60000);
+  _pgnExportPendingTimer=setTimeout(function(){
+    _pgnExportPendingTimer=0;
+    // the abandoned export can still deliver its receipt: refuse follow-ups for one more
+    // window instead of letting that receipt settle them.
+    _pgnExportStaleTimer=setTimeout(function(){_pgnExportStaleTimer=0;},60000);
+    _pgnExportReceipt(false);
+  },60000);
 }
 function _pgnExportReceipt(ok){
   if(_pgnExportPendingTimer){clearTimeout(_pgnExportPendingTimer);_pgnExportPendingTimer=0;}
+  if(_pgnExportStaleTimer){clearTimeout(_pgnExportStaleTimer);_pgnExportStaleTimer=0;}
   const cb=_pgnExportPendingAction;
   _pgnExportPendingAction=null;
   if(!cb)return;
