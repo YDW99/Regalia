@@ -327,7 +327,7 @@ async function exercise(name,body){
       requestEngineEval=__realRequestEngineEval;
       onEngineReady();
       window.__readyTimer=Array.from(__timers.entries()).filter(function(x){return x[1].ms===300;}).slice(-1)[0][0];
-      __timers.get(__readyTimer).fn();
+      const readyTimer=__timers.get(__readyTimer);__timers.delete(__readyTimer);readyTimer.fn();
       window.__dispatchesWhilePending=__dispatches;
     `);
     check(run(s,'__preMove===false'),'B8-01 no pre-move draw claim is offered while the start choice is pending');
@@ -336,7 +336,8 @@ async function exercise(name,body){
     // v1.2.4 round-154: the positive control goes through the REAL ready path — a
     //   direct __realRequestEngineEval() call would stay green even if onEngineReady's
     //   300 ms callback stopped dispatching anything.
-    run(s,'setSetupStartPending(false);_cachedStatus=null;_cachedStatusKey="";window.__st=gameStatus(gameState);_applyGameOver(__st);window.__startedDispatches=__dispatches;onEngineReady();window.__startedTimer=Array.from(__timers.entries()).filter(function(x){return x[1].ms===300;}).slice(-1)[0][0];__timers.get(__startedTimer).fn();window.__dispatchesAfterReady=__dispatches;');
+    run(s,'setSetupStartPending(false);_cachedStatus=null;_cachedStatusKey="";window.__st=gameStatus(gameState);_applyGameOver(__st);window.__startedDispatches=__dispatches;window.__beforeReadyTimers=Array.from(__timers.keys());onEngineReady();window.__startedTimer=Array.from(__timers.entries()).filter(function(x){return x[1].ms===300&&__beforeReadyTimers.indexOf(x[0])<0;}).slice(-1)[0];if(__startedTimer){var __stEntry=__startedTimer;window.__startedTimer=__stEntry[0];__timers.delete(__stEntry[0]);__stEntry[1].fn();}else{window.__startedTimer=null;}window.__dispatchesAfterReady=__dispatches;');
+    check(run(s,'__startedTimer!==null'),'B8-08 the ready path schedules a new 300 ms timer once the game has started');
     check(run(s,'__st==="claim_50move"&&showDrawClaimPrompt===true'),'B8-01 the claim is offered again once the game has started');
     check(run(s,'__dispatchesAfterReady>__startedDispatches'),'B8-08 the engine-ready callback dispatches the evaluation once the game has started');
   });

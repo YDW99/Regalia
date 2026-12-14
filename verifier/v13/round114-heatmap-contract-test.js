@@ -79,12 +79,15 @@ const A='1. e4 e5 2. Nf3 Nc6',B='1. d4 d5 2. c4 e6';
       h.renderPgn(A);const generation=h.run('_heatmapGeneration');const before=h.requests.length;
       // round-153: the current file-import path always carries a token — a foreign one must be
       //   dropped before it can touch the PGN or the heatmap generation.
+      const importedBefore=h.run('_statsImportedPGN');
       h.run("_statsSetImportToken('r153-current');onStatsPGNFileRead('1. c4 e5 *','','r153-stale');");
       check(h.run('_payload.pgn')===A&&h.run('_heatmapGeneration')===generation,'a result carrying a foreign import token changes neither the PGN nor the heatmap generation');
+      check(h.run('_statsImportedPGN')===importedBefore,'a result carrying a foreign import token leaves the return-to-game PGN untouched');
       h.run("onStatsPGNFileRead('1. d4 d5 *','','r153-current')");
       // v1.2.4 round-154: check the import RESULT before renderPgn(A) rebuilds _payload —
       //   a token-matching read that no longer writes the PGN would otherwise stay green.
       check(h.run('_payload.pgn')==='1. d4 d5 *','a token-matching import commits its PGN to the payload');
+      check(h.run('_statsImportedPGN')==='1. d4 d5 *','a token-matching import commits the same PGN to the return-to-game path');
       h.run('_r114RenderCalls=0');h.renderPgn(A);
       check(h.requests.length===before+1&&h.run('_heatmapGeneration')===generation+1,'new PGN generation restarts the same content key without reusing its old task');
       h.requests[0].resolve({result:{owner:'pre-import'}});await flush();

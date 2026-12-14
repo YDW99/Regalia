@@ -164,8 +164,17 @@ function checkDocumentationContracts() {
     /^\s+(?:REGALIA_STAGE_MANIFEST="\$STAGE_MANIFEST"\s+)?python3\s+verifier\/v13\/source-gate\.py[^\n]*$/gm,
   )];
   assert.equal(gateBranches.length, 2, 'the v13 source-gate if/else branches changed shape');
-  assert.match(unzip.slice(gateBranches[0].index + gateBranches[0][0].length, gateBranches[1].index),
-    /^\s*else\s*$/m, 'the two v13 source-gate calls are not mutually exclusive branches');
+  const gateBefore = unzip.slice(0, gateBranches[0].index).trimEnd().split('\n').pop();
+  assert.match(gateBefore, /^\s*if \[ -n "\$STAGE_MANIFEST" \]; then\s*$/,
+    'the first v13 source-gate call is not directly the then-branch of STAGE_MANIFEST');
+  const gateBetween = unzip.slice(gateBranches[0].index + gateBranches[0][0].length, gateBranches[1].index);
+  assert.match(gateBetween, /^\s*else\s*$/m,
+    'the two v13 source-gate calls are not mutually exclusive branches');
+  assert.equal(gateBetween.replace(/^\s*else\s*$/m, '').trim(), '',
+    'the two v13 source-gate calls are not the only statements of one if/else');
+  const gateAfter = unzip.slice(gateBranches[1].index + gateBranches[1][0].length).split('\n')[1] || '';
+  assert.match(gateAfter, /^\s*fi\s*$/,
+    'the two v13 source-gate branches are not closed by the same fi');
   // The count alone cannot see one entry swapped for a duplicate of another.
   assert.equal(guarded.length, new Set(guarded).size, 'a verifier entry is invoked twice');
   assert.equal(batteryCount, guarded.length + direct.size,
