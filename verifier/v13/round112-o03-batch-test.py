@@ -130,9 +130,12 @@ check("Failed to set option '" in batch_method and 'markWriteFailed' in batch_me
 check('describe()' in watchdog and 'lastName()' in watchdog,
       'O-03: an unconfirmed batch is reported with the per-option ledger')
 
-# The reader thread resolves the confirmation.
-readyok_branch = stockfish_code[stockfish_code.find('if (READYOK_PATTERN.matcher(line).find())'):]
-readyok_branch = readyok_branch[:readyok_branch.find('Matcher bestMoveMatcher')]
+# The reader thread resolves the confirmation. P03 replaced the unconditional
+# READYOK/BESTMOVE regex matchers with cheap startsWith dispatch gates.
+readyok_start = stockfish_code.find('if (line.startsWith("readyok"))')
+bestmove_start = stockfish_code.find('if (line.startsWith("bestmove"))', readyok_start + 1)
+readyok_branch = (stockfish_code[readyok_start:bestmove_start]
+                  if readyok_start >= 0 and bestmove_start > readyok_start else '')
 check('onEngineReadyOk()' in readyok_branch,
       'R-02: the reader delegates every readyok to the single FIFO resolver')
 check('readyOkLatchHolder' not in readyok_branch
