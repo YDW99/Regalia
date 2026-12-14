@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-159，2026-12-15）**：`chess.html` SHA-256 `9e54c65a4adda8b1563569d6baae296e8b6a7fc44934a792f69325745fe31fd0`
-> / 1943825 B / 31504 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-160，2026-12-15）**：`chess.html` SHA-256 `f6e48cf83359dd019c12015de4b403f423c7de8694368ba5e8b510ab894edee3`
+> / 1952538 B / 31633 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -274,7 +274,7 @@ in `README.license`.
 
 - `round114-run-all.py`: requires every child to exist, exit zero and emit at
   least one `PASS ` line; missing, zero-assertion, exit-78 skip, non-zero and
-  180-second-timeout children fail closed. Default: 11 scripts — the assertion
+  300-second-timeout children fail closed. Default: 11 scripts — the assertion
   total is the runner's own count for that run, and later rounds strengthened
   several children: round-114 measured 433, round-152 measured 477. The
   per-script figures below are the round-114 checkpoint's, so they no longer
