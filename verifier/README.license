@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-153，2026-12-14）**：`chess.html` SHA-256 `be6b9344f7fd87f16d35dc7a8ec252b1e0e4b9fe2d360722dce5448bd8aec414`
-> / 1893511 B / 30730 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-154，2026-12-14）**：`chess.html` SHA-256 `951944f2cd74e4ffca6480489c1e96b9e325cec14b51ec4439e93423abf4b909`
+> / 1912821 B / 31013 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -601,23 +601,6 @@ additions only, bundle NOT rebuilt.
     historical verifiers were not edited. No keystore, password, APK or native
     library is added.
 
-v1.2.4 round-124 (2026-12-09): license-classification CORRECTION (CodeRabbit PR#68 B6-10; owner-approved 2026-12-09). The historical entries above stay append-only and are NOT rewritten — this entry states the authoritative classification, which is the licence each file's own header declares:
-  - v11/archive_scan.py, v13/archive_scan.py, v13/source-gate.py: **AGPL v3**. Their headers declare the GNU Affero General Public License; the round-87 entry (lines 56 and 60) tags them "GPL v3" and that tag is wrong.
-  - runs/r67-bench.js: **AGPL v3**. Its header declares the GNU Affero General Public License; the round-67 entry (line 163, "NEW, GPL v3") is wrong, the round-68 entry (line 105, "AGPL v3 harness") is right. The round-67 classification sentence (lines 180-181) lists the "bench harness" under GPL v3 — that part is superseded by this file's own AGPL v3 header.
-  - runs/r62-negative-tests.sh: **GPL v3**. The round-66/67 entries (lines 200, 171) and the round-67 classification rule ("shell scripts ... GPL v3", lines 180-181) agree; the round-68 entry (line 118, "AGPL v3 harness") is wrong. The script carries no licence header, so this ledger remains its only record.
-  - runs/round66-audit.md, runs/round67-audit.md: GPL v3, unchanged (the documents carry no licence header; the ledger tag is the only record).
-  - No source licence header was changed and no verifier logic was touched. The gates' licence assertions (v11/v13 source-gate.py) read src/main/java/com/Regalia/README.license and src/main/README.license, NOT this file, so this correction cannot affect them; the Java classification itself was re-checked against every file header and shows no mismatch (v11 AGPL 7 / GPL 12, v13 AGPL 7 / GPL 13).
-  - CORRECTION (same round, 2026-12-09, owner decision): runs/r62-negative-tests.sh is **AGPL v3**, not GPL v3. The script now carries the project's standard AGPL v3 header (added this round, right after the shebang); the GPL statement in the round-124 correction entry above was made while the file had no licence header and is superseded by the file's own header. The round-66/67 entries (lines 200, 171) and the round-67 classification sentence ("shell scripts ... GPL v3", lines 180-181) that led to it are historical and stay as written.
-
-v1.2.4 round-124 (2026-12-09): batches 8/9/10 + engine/analysis packages — v11/v13
-  source_archive.py pin advanced to 81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2
-  (1828774 B / 29851 LF); round114-recovery-v2 / round114-game-runtime /
-  round114-stats-tactics / rav-flatten-diff / o04 / eval-persistence assertions
-  strengthened (B8-02/B9-04/B8-09, B8-01/06/08/10/14, B9-01/03/05/10,
-  B10-01/02/03/05/06/07/08, B9); round112_o03_harness.py follows the new readyok
-  identity model and the boolean sendSetOptionAndWait. License classification
-  UNCHANGED.
-
 v1.2.4 round-116 (2026-12-07): performance contracts + verifier governance.
   - New AGPL v3 files: round116-run-all.py, round116-perf-contract-test.js,
     round116-java-stream-test.py and round116-verifier-manifest-test.py. Each
@@ -632,3 +615,20 @@ v1.2.4 round-116 (2026-12-07): performance contracts + verifier governance.
     19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d.
   - Version stays 1.2.4 / 10204. License classification is UNCHANGED. v4-v8
     historical verifiers were not edited.
+
+v1.2.4 round-124 (2026-12-09): license-classification CORRECTION (CodeRabbit PR#68 B6-10; owner-approved 2026-12-09). The historical entries above stay append-only and are NOT rewritten — this entry states the authoritative classification, which is the licence each file's own header declares:
+  - v11/archive_scan.py, v13/archive_scan.py, v13/source-gate.py: **AGPL v3**. Their headers declare the GNU Affero General Public License; the round-87 entry (its v13/source-gate.py and v11/v13 archive_scan.py bullets) tags them "GPL v3" and that tag is wrong.
+  - runs/r67-bench.js: **AGPL v3**. Its header declares the GNU Affero General Public License; the round-67 entry ("NEW, GPL v3") is wrong, the round-68 entry ("AGPL v3 harness") is right. The round-67 classification sentence ("shell scripts + bench harness + audit GPL v3") lists the bench harness under GPL v3 — that part is superseded by this file's own AGPL v3 header.
+  - runs/r62-negative-tests.sh: **GPL v3**. The round-66 and round-67 entries and the round-66/round-67 classification rules ("shell scripts ... GPL v3") agree; the round-68 entry ("AGPL v3 harness") is wrong. The script carries no licence header, so this ledger remains its only record.
+  - runs/round66-audit.md, runs/round67-audit.md: GPL v3, unchanged (the documents carry no licence header; the ledger tag is the only record).
+  - No source licence header was changed and no verifier logic was touched. The gates' licence assertions (v11/v13 source-gate.py) read src/main/java/com/Regalia/README.license and src/main/README.license, NOT this file, so this correction cannot affect them; the Java classification itself was re-checked against every file header and shows no mismatch (v11 AGPL 7 / GPL 12, v13 AGPL 7 / GPL 13).
+  - CORRECTION (same round, 2026-12-09, owner decision): runs/r62-negative-tests.sh is **AGPL v3**, not GPL v3. The script now carries the project's standard AGPL v3 header (added this round, right after the shebang); the GPL statement in the round-124 correction entry above was made while the file had no licence header and is superseded by the file's own header. The round-66 and round-67 entries and the round-66/round-67 classification sentences ("shell scripts ... GPL v3") that led to it are historical and stay as written.
+
+v1.2.4 round-124 (2026-12-09): batches 8/9/10 + engine/analysis packages — v11/v13
+  source_archive.py pin advanced to 81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2
+  (1828774 B / 29851 LF); round114-recovery-v2 / round114-game-runtime /
+  round114-stats-tactics / rav-flatten-diff / o04 / eval-persistence assertions
+  strengthened (B8-02/B9-04/B8-09, B8-01/06/08/10/14, B9-01/03/05/10,
+  B10-01/02/03/05/06/07/08, B9); round112_o03_harness.py follows the new readyok
+  identity model and the boolean sendSetOptionAndWait. License classification
+  UNCHANGED.

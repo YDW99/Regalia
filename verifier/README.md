@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-153，2026-12-14）**：`chess.html` SHA-256 `be6b9344f7fd87f16d35dc7a8ec252b1e0e4b9fe2d360722dce5448bd8aec414`
-> / 1893511 B / 30730 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-154，2026-12-14）**：`chess.html` SHA-256 `951944f2cd74e4ffca6480489c1e96b9e325cec14b51ec4439e93423abf4b909`
+> / 1912821 B / 31013 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -274,9 +274,13 @@ in `README.license`.
 
 - `round114-run-all.py`: requires every child to exist, exit zero and emit at
   least one `PASS ` line; missing, zero-assertion, exit-78 skip, non-zero and
-  180-second-timeout children fail closed. Default: 11 scripts / 433 assertions.
-  Explicit `--include-chromium`: 12 scripts — the assertion total is the runner's own
-  count for that run (the default total plus the chromium script's checks).
+  180-second-timeout children fail closed. Default: 11 scripts — the assertion
+  total is the runner's own count for that run, and later rounds strengthened
+  several children: round-114 measured 433, round-152 measured 477. The
+  per-script figures below are the round-114 checkpoint's, so they no longer
+  sum to the current total.
+  Explicit `--include-chromium`: 12 scripts — the total is that run's own count
+  (the default total plus the chromium script's checks).
 - `round114-back-runtime-contract-test.js` (23): visible-layer BACK ordering,
   negative multi-choice behavior, generation acknowledgement and stale-ack
   fallback handling.
@@ -343,6 +347,26 @@ The unzip workflow invokes the default runner as top-level guard 30. CI does not
 silently claim the optional browser check. Local Node/Chromium/host-Java results
 remain distinct from Android WebView, emulator, device and GitHub Actions runs.
 
+## v13 round-116 (2026-12-07)
+
+Round-116 closes performance candidates and adds verifier governance. The
+bundle advanced to `19cbbce2…` (1,743,856 B / 28,594 LF) and both
+`BUNDLE_SHA256` pins moved in the same batch.
+
+- `round116-run-all.py`: same fail-closed contract as the Round-114/115
+  runners. Currently 3 scripts / 30 assertions.
+- `round116-perf-contract-test.js` (15): P2-27 dirty-checked DOM writes, P2-28
+  memoised analyzed count, P2-33 trim-at-load, P2-34 refcounted audio-node
+  release and P2-36 PV→SAN cache reuse — each with a measured counter.
+- `round116-java-stream-test.py` (9): P2-32 chunked UTF-8 write round-trips
+  byte-identically, never splits a surrogate pair, refuses an over-cap payload
+  with the target untouched and no temp residue, and the two-argument overload
+  still works.
+- `round116-verifier-manifest-test.py` (6): every workflow-invoked verifier
+  script must be `live` in `verifier/LIVE-MANIFEST.md`, every live/manual
+  entry must exist, and v4-v8 must stay `archived`. It enumerates only the
+  `.py` / `.js` files DIRECTLY under `verifier/v11` and `verifier/v13`.
+
 ## v13 round-117 (2026-12-07)
 
 - No new top-level guard: the battery stays at 32 and
@@ -380,26 +404,6 @@ remain distinct from Android WebView, emulator, device and GitHub Actions runs.
 - Four verifiers carry a `// codeql[js/bad-html-filtering-regexp]` suppression:
   they extract the project's own inline script from `stats.html` into a Node vm
   context, which is not an HTML filtering sink.
-
-## v13 round-116 (2026-12-07)
-
-Round-116 closes performance candidates and adds verifier governance. The
-bundle advanced to `19cbbce2…` (1,743,856 B / 28,594 LF) and both
-`BUNDLE_SHA256` pins moved in the same batch.
-
-- `round116-run-all.py`: same fail-closed contract as the Round-114/115
-  runners. Currently 3 scripts / 30 assertions.
-- `round116-perf-contract-test.js` (15): P2-27 dirty-checked DOM writes, P2-28
-  memoised analyzed count, P2-33 trim-at-load, P2-34 refcounted audio-node
-  release and P2-36 PV→SAN cache reuse — each with a measured counter.
-- `round116-java-stream-test.py` (9): P2-32 chunked UTF-8 write round-trips
-  byte-identically, never splits a surrogate pair, refuses an over-cap payload
-  with the target untouched and no temp residue, and the two-argument overload
-  still works.
-- `round116-verifier-manifest-test.py` (6): every workflow-invoked verifier
-  script must be `live` in `verifier/LIVE-MANIFEST.md`, every live/manual
-  entry must exist, and v4-v8 must stay `archived`. It enumerates only the
-  `.py` / `.js` files DIRECTLY under `verifier/v11` and `verifier/v13`.
 
 ## Trust-anchor gaps (round-108, current as of round-152)
 
