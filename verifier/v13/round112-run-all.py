@@ -51,6 +51,20 @@ CHECKS = [
     ('WORK-04     progress hot-path benchmark', 'round112-progress-benchmark.py'),
 ]
 
+def stop_check(proc):
+    """Kill the check's whole session and reap it.
+
+    start_new_session=True detaches the check (and its JVM) from the terminal, so
+    Ctrl+C never reaches them; leaving the aggregator without this would strand a
+    hung engine for the rest of the run.
+    """
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.communicate()
+
+
 failed = []
 for label, script in CHECKS:
     path = HERE / script
@@ -67,15 +81,14 @@ for label, script in CHECKS:
     try:
         stdout, stderr = proc.communicate(timeout=300)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        proc.communicate()
+        stop_check(proc)
         elapsed = time.time() - started
         print('TIMEOUT %-42s (%s, %.1fs)' % (label, script, elapsed))
         failed.append(label)
         continue
+    except KeyboardInterrupt:
+        stop_check(proc)
+        raise
     elapsed = time.time() - started
     passes = sum(1 for line in stdout.splitlines() if line.startswith('PASS '))
     if proc.returncode == 0 and passes > 0:

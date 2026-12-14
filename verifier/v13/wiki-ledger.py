@@ -51,8 +51,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LEDGER_DIRS = (ROOT / "docs", ROOT / "docs/wiki")
 ENTRY = re.compile(r"^\s*-\s+(\S+)")
-POINTER = re.compile(r"SHA-256\s*`([0-9a-f]{64})`")
-POINTER_SIZE = re.compile(r"/\s*(\d+)\s*B\s*/\s*(\d+)\s*LF")
+CHESS_POINTER = re.compile(r"`chess\.html`\s+SHA-256\s+`([0-9a-f]{64})`")
+CHESS_SIZE = re.compile(r"/\s*(\d+)\s+B\s+/\s*(\d+)\s+LF")
 BUNDLE = ROOT / "src/main/assets/chess.html"
 ROOT_LEDGER = ROOT / "src/main/README.license"
 
@@ -75,6 +75,19 @@ def declared(record: Path) -> set[str]:
     return entries
 
 
+def chess_record(head: str) -> tuple[str, str]:
+    """The chess.html digest and ONLY the record that carries it.
+
+    The size / LF counts sit on the line AFTER the pointer, so the record is the
+    pointer line plus the next one. Searching the whole head instead lets another
+    resource's counts stand in for a missing chess.html one.
+    """
+    pointer = CHESS_POINTER.search(head)
+    if not pointer:
+        return "", ""
+    return pointer.group(1), "\n".join(head[pointer.start():].splitlines()[:2])
+
+
 def main() -> int:
     problems: list[str] = []
     for directory in LEDGER_DIRS:
@@ -95,13 +108,11 @@ def main() -> int:
     with BUNDLE.open(encoding="utf-8") as handle:
         lines = sum(1 for _ in handle)
 
-    chess_pointer = re.compile(r"`chess\.html`\s+SHA-256\s+`([0-9a-f]{64})`")
-    chess_size = re.compile(r"/\s*(\d+)\s+B\s+/\s*(\d+)\s+LF")
     # The root ledger carries the bundle's own record: another ledger's correct
     # pointer must never stand in for a missing one here.
     root_head = ("\n".join(ROOT_LEDGER.read_text(encoding="utf-8").splitlines()[:6])
                  if ROOT_LEDGER.is_file() else "")
-    if not chess_pointer.search(root_head):
+    if not chess_record(root_head)[0]:
         problems.append("src/main/README.license: no chess.html SHA-256 pointer")
     checked = 0
     for ledger_path in ROOT.rglob("README.license"):
@@ -110,14 +121,14 @@ def main() -> int:
             continue
         checked += 1
         rel = ledger_path.relative_to(ROOT).as_posix()
-        pointer = chess_pointer.search(head)
-        if not pointer:
+        pointer_digest, record = chess_record(head)
+        if not pointer_digest:
             problems.append(f"{rel}: no chess.html SHA-256 pointer")
-        elif pointer.group(1) != digest:
+        elif pointer_digest != digest:
             problems.append(
-                f"{rel}: pointer {pointer.group(1)} != real {digest}"
+                f"{rel}: pointer {pointer_digest} != real {digest}"
             )
-        size_match = chess_size.search(head)
+        size_match = CHESS_SIZE.search(record)
         if not size_match:
             problems.append(f"{rel}: no chess.html size / LF pointer")
         else:
