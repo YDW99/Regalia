@@ -4972,6 +4972,14 @@ function toggleAutoConfig(){
   }
   _applyToggleAutoConfig(newVal);
 }
+// v1.2.4 round-156 (N12/N13): the manual toggle only recomputes Threads/Hash — the
+//   "Imported;" wording belongs to the settings-import flow. Additive runtime key,
+//   same pattern as _registerRecoveryI18n in ui.js.
+(function _registerAutoConfigManualI18n(){
+  if(typeof _i18n==='undefined'||!_i18n)return;
+  if(!_i18n.autoconfig_recomputed_manual)_i18n.autoconfig_recomputed_manual={
+    zh:'自动配置已重新计算线程/哈希',en:'Auto config recomputed Threads/Hash'};
+})();
 function _applyToggleAutoConfig(newVal){
   if(engineSettingsData)engineSettingsData.autoConfig=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
@@ -5075,7 +5083,7 @@ function importEngineSettings(){
 // JS callbacks from Java
 function onEngineInfo(info){
   try{engineConfigData=(typeof info==='string')?JSON.parse(info):info;
-    if(typeof window!=='undefined'&&window._autoConfigToastPending){window._autoConfigToastPending=false;try{showToast(T('autoconfig_recomputed'));}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+    if(typeof window!=='undefined'&&window._autoConfigToastPending){window._autoConfigToastPending=false;try{showToast(T('autoconfig_recomputed_manual'));}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
     // v1.0.3 FIX: Only update the config dialog if showEngineConfig is still true.
     // After settings import, onSettingsImported sets showEngineConfig=false and
     // removes the dialog overlay. But onEngineInfo may fire BEFORE onSettingsImported

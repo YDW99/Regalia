@@ -673,7 +673,15 @@ public class EngineService extends Service {
      */
     public static boolean updateNotification(Context context, String info) {
         // v1.2.4 round-122 (R122-08): 返回是否真的投递成功（服务未运行 / 通知管理器缺失 / 抛异常均为 false）
-        if (!isRunning || info == null) return false;
+        if (info == null) return false;
+        final long genAtCall;
+        // v1.2.4 round-156 (N37/N38): snapshot isRunning and the service generation together
+        //   BEFORE preparing the notification — reading the generation after the prep could
+        //   capture a service B that started while service A's call was still building.
+        synchronized (serviceOwnerLock) {
+            if (!isRunning) return false;
+            genAtCall = serviceGeneration;
+        }
         try {
             // v1.2.3 round-13 (P3): corrected misleading comment — NotificationManager.notify
             //   works with any Context; the channel is looked up by CHANNEL_ID string,
@@ -716,7 +724,6 @@ public class EngineService extends Service {
             Notification notification = buildNotificationWithContent(context, title, info, contentIntent);
             final android.app.NotificationManager nmFinal = nm;
             final Notification notificationFinal = notification;
-            final long genAtCall = serviceGeneration;
             // v1.2.4 round-155 (N43/N44): onCreate()/onDestroy() run on the service main looper, so
             //   delivering there keeps the generation check and nm.notify() atomic against a service
             //   teardown/restart — the Binder IPC still stays outside serviceOwnerLock (round-152 R44).
@@ -727,8 +734,16 @@ public class EngineService extends Service {
             final CountDownLatch done = new CountDownLatch(1);
             if (!new Handler(Looper.getMainLooper()).post(new Runnable() {
                 public void run() {
-                    delivered[0] = deliverNotification(nmFinal, notificationFinal, info, genAtCall);
-                    done.countDown();
+                    // v1.2.4 round-156 (N39/N40): notify() can rethrow a Binder IPC exception on
+                    //   the caller thread; convert it to a false result and always release done.
+                    try {
+                        delivered[0] = deliverNotification(nmFinal, notificationFinal, info, genAtCall);
+                    } catch (Exception e) {
+                        delivered[0] = false;
+                        Log.w(TAG, "Notification delivery failed", e);
+                    } finally {
+                        done.countDown();
+                    }
                 }
             })) {
                 return false;
@@ -772,7 +787,8 @@ public class EngineService extends Service {
         //   Only our own stale post may be cancelled: a restarted service's onCreate() cannot have
         //   run on this looper yet, and if it had, the generation would no longer match.
         if (genAtCall == serviceGeneration) {
-            try { nm.cancel(NOTIFICATION_ID); } catch (Throwable ignored) {}
+            // v1.2.4 round-157: Exception, not Throwable (PMD) — an Error here means the process is failing anyway.
+            try { nm.cancel(NOTIFICATION_ID); } catch (Exception ignored) {}
         }
         return false;
     }

@@ -190,13 +190,16 @@ public class MainActivity extends Activity {
     //   QUEUES the script — a hung renderer never throws and never runs the
     //   ack, so without a timeout the user would be trapped by the
     //   unconditional `return true` below. The JS wrapper acks via
-    //   AndroidBridge.ackMainBackHandled() from a `finally` whenever
-    //   handleBackPress actually ran (any branch, including its intentional
-    //   no-op tail — so the current "BACK with nothing open = no-op" UX is
-    //   preserved). No ack within BACK_FALLBACK_MS → renderer presumed hung →
-    //   finish(). Also: when handleBackPress is undefined (page broken /
-    //   still loading), no ack is sent and the fallback finishes — a broken
-    //   page must not trap the user either.
+    //   AndroidBridge.ackMainBackHandledForGeneration() when handleBackPress
+    //   returns normally (any branch, including its intentional no-op tail —
+    //   so the current "BACK with nothing open = no-op" UX is preserved).
+    //   v1.2.4 round-156 (N43): a JS exception from handleBackPress is treated
+    //   as a failed handler and explicitly exits via AndroidBridge.exitApp()
+    //   instead of relying on the timeout; no ack within BACK_FALLBACK_MS
+    //   still finishes for a script that never ran / a hung renderer. Also:
+    //   when handleBackPress is undefined (page broken / still loading), no
+    //   ack is sent and the fallback finishes — a broken page must not trap
+    //   the user either.
     /** v1.2.4 round-94 (P1-22): the generation whose ack actually arrived. */
     private final java.util.concurrent.atomic.AtomicInteger backAckGeneration =
             new java.util.concurrent.atomic.AtomicInteger(-1);
@@ -287,7 +290,10 @@ public class MainActivity extends Activity {
                     "if(typeof handleBackPress==='function'){" +
                     "try{handleBackPress();" +
                     "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackMainBackHandledForGeneration){" +
-                    "try{AndroidBridge.ackMainBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}catch(e){}}",
+                    "try{AndroidBridge.ackMainBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}" +
+                    "catch(e){" +
+                    "if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){" +
+                    "try{AndroidBridge.exitApp();}catch(e2){}}}}",
                     null);
             } catch (Throwable e) {
                 // v1.2.3 round-48 (ROB-5): the JS bridge is broken — do NOT
@@ -1202,11 +1208,14 @@ public class MainActivity extends Activity {
         //   (fallback mode / chess.html still loading) destroyed the entire
         //   stats-page import with no log and no user feedback.
         final long handoffNow = android.os.SystemClock.elapsedRealtime();
-        final String pendingStatsPgn = StatsActivity.importedPGNOnStats;
         // v1.2.4 round-122 (R122-13): the payload TEXT cannot identify a
         //   request — two imports of the same PGN are byte-identical — so the
         //   request number issued by setImportedPGN() is the identity.
+        // v1.2.4 round-156 (N44): read the request number BEFORE the text —
+        //   setImportedPGN() publishes text then number, so number-first can
+        //   never pair an old text with a newer number and clear the newer one.
         final long pendingStatsPgnReq = StatsActivity.importedPgnRequestNo;
+        final String pendingStatsPgn = StatsActivity.importedPGNOnStats;
         if (pendingStatsPgn != null
                 && statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)
                 && pendingStatsPgnReq == _statsImportHandoffDispatchedPgnReq) {

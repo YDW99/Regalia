@@ -1421,8 +1421,17 @@ public class EngineConfigHelper {
         //   now share the lock; isEngineReady() stays outside it.
         if (callbacks.isEngineReady()) {
             synchronized (_engineOptionSendLock) {
-                if (callbacks.getEngineLimitElo()) {
-                    callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(elo));
+                // v1.2.4 round-156 (N36): send the CURRENT stored pair, not this call's
+                //   argument — a later import/setter that persisted while we waited for the
+                //   send lock has already applied its value and must win.
+                final boolean limitElo;
+                final int currentElo;
+                synchronized (_limitEloPairLock) {
+                    limitElo = callbacks.getEngineLimitElo();
+                    currentElo = callbacks.getEngineElo();
+                }
+                if (limitElo) {
+                    callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(currentElo));
                 }
             }
         }

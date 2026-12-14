@@ -748,7 +748,8 @@ public class FileIoHelper {
         if (is == null) {
             throw new IOException("openInputStream returned null for " + uri);
         }
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(is, "UTF-8"))) {
+        BufferedReader reader = new BufferedReader(new InputStreamReader(is, "UTF-8"));
+        try {
             StringBuilder sb = new StringBuilder();
             char[] chunk = new char[8192];
             int lineCount = 0;
@@ -849,13 +850,15 @@ public class FileIoHelper {
                 sb.append(chunk, 0, appendLen);
                 if (appendLen < n) { truncated = true; break; }
             }
-            // v1.2.4 round-139h: close BEFORE returning — try-with-resources would let a close()
-            //   failure replace a prefix the line cap already decided.
+            if (truncatedOut != null && truncatedOut.length > 0) truncatedOut[0] = truncated;
+            return sb.toString();
+        } finally {
+            // v1.2.4 round-139h/round-156 (N41/N42): close ONCE and log a close failure — the
+            //   result is already decided, and a second close() from try-with-resources would
+            //   throw past the return and discard the prefix.
             try { reader.close(); } catch (IOException closeFailure) {
                 Log.w(TAG, "readCappedText: close failed after the result was decided", closeFailure);
             }
-            if (truncatedOut != null && truncatedOut.length > 0) truncatedOut[0] = truncated;
-            return sb.toString();
         }
     }
 

@@ -1138,6 +1138,9 @@ function parseFromMoveRecords(records,startFEN,headers,comments,isBlackToMoveSta
     isBlackToMoveStart=false;
     if(startFEN){const _fp=startFEN.split(/\s+/);if(_fp.length>=2&&_fp[1]==='b')isBlackToMoveStart=true;}
   }
+  // v1.2.4 round-156 (N34/N35): 黑先且无 [FEN] 头时与文本路径一致，初始局面先摆成黑方行棋，
+  //   否则首条黑方着法会被当成白方行棋回放。
+  if(isBlackToMoveStart&&!startFEN)state.currentTurn='black';
   const _leadingPlaceholder=isBlackToMoveStart&&records.length>0&&records[0]===null;
   // Convert algebraic string ("e2") to {row, col} — inverse of posAlg
   function algToObj(a){

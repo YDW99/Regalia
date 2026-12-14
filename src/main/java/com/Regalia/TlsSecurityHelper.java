@@ -39,10 +39,14 @@ package com.Regalia;
  * Architecture (first-principles analysis):
  *
  * 1. Certificate Pinning (#6) — IMPLEMENTED via network_security_config.xml.
- *    SCOPE (round-155 N56): the <pin-set> lives in a per-domain-config rule for
- *    tablebase.lichess.ovh ONLY (includeSubdomains="false") — it applies to no
- *    other host or subdomain; every other HTTPS connection uses the base-config
- *    system trust anchors only. Three pins are configured: Let's Encrypt E7
+ *    SCOPE (round-155 N56; corrected round-156 N46): the <pin-set> lives in a
+ *    per-domain-config rule for tablebase.lichess.ovh ONLY
+ *    (includeSubdomains="false") — it applies to no other host or subdomain.
+ *    Trust anchors for other HTTPS connections: in RELEASE (non-debuggable)
+ *    builds base-config trusts the system CAs only; in DEBUG builds
+ *    network_security_config.xml's <debug-overrides> adds user CAs to EVERY
+ *    configuration, so other HTTPS connections there trust system + user CAs
+ *    too (not just tablebase). Three pins are configured: Let's Encrypt E7
  *    (current intermediate), ISRG Root X1 (RSA root, valid until 2035), ISRG
  *    Root X2 (ECDSA root, valid until 2035). The pin-set expiration is
  *    2028-12-31: once expired the platform stops enforcing these pins, so the

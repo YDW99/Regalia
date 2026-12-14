@@ -442,8 +442,11 @@ public class SafPickerHelper {
         //   gone with the slot. The map remove above is the whole operation, and
         //   it is already scoped to this request code — an export of a different
         //   kind keeps its record.
-        // round-108 (C-14): the JS cancel receipt is gone — see above. The boolean
-        //   return value is the contract callers use.
+        // v1.2.4 round-156 (N45): the user dismissed the picker — settle the PGN page now
+        //   with this export's request id instead of leaving its 60s timer to do it.
+        //   Settings exports keep their existing silent-cancel behavior (a failure receipt
+        //   would show the clipboard-fallback toast on an intentional cancel).
+        if ("pgn".equals(dropped.type)) notifyExportFailure(dropped.type, dropped.requestId);
         return true;
     }
 

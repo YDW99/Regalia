@@ -644,15 +644,14 @@ function _recoveryCancelPrompt(){
   _recoveryClearSnapshot();
 }
 
-/**
- * Apply a validated crash snapshot to the LIVE game state.
- *
- * @param {Object} snap - {gameState,moveRecords,playerColor,aiLevel}
- * @returns {boolean} true when the snapshot was applied
- */
-function _recoveryApplySnapshot(snap){
-  if(!snap||!snap.gameState||typeof snap.gameState!=='object'||Array.isArray(snap.gameState))return false;
-  const board=snap.gameState.board;
+// v1.2.4 round-156 (N09/N30/N31): the board rules the restore enforces (8x8 board; one
+//   king per color unless it is a setup session) are also the read-only test used when
+//   choosing between the local and native copies, so an unrestorable newer copy cannot
+//   hide a valid older one.
+function _recoveryBoardRestorable(snap){
+  const gs=snap&&snap.gameState;
+  if(!gs||typeof gs!=='object'||Array.isArray(gs))return false;
+  const board=gs.board;
   // A snapshot whose board is not 8x8 is corrupt: applying it would break the
   // renderer — the very failure the baseline avoided by discarding it.
   if(!Array.isArray(board)||board.length!==8||!board.every(function(r){return Array.isArray(r)&&r.length===8;}))return false;
@@ -667,6 +666,17 @@ function _recoveryApplySnapshot(snap){
     const _kings=_recoveryKingCounts(board);
     if(_kings.white!==1||_kings.black!==1)return false;
   }
+  return true;
+}
+/**
+ * Apply a validated crash snapshot to the LIVE game state.
+ *
+ * @param {Object} snap - {gameState,moveRecords,playerColor,aiLevel}
+ * @returns {boolean} true when the snapshot was applied
+ */
+function _recoveryApplySnapshot(snap){
+  if(!snap||!snap.gameState||typeof snap.gameState!=='object'||Array.isArray(snap.gameState))return false;
+  if(!_recoveryBoardRestorable(snap))return false;
   const R=window._recovery;
   try{
     // Deep copy and revive the explicitly encoded repetition Map / marker Set.
@@ -989,7 +999,10 @@ function _showRecoveryPrompt(snap){
   // The shared framework refuses to open a second dialog on top of an open
   // one and returns null. Do not arm a timeout for a dialog we do not own.
   if(!ownedDialog){
-    _recoveryClearSnapshot();
+    // v1.2.4 round-156 (N10/N11/N28/N29): an occupied shared dialog is not a user
+    //   decision — keep a normal EXIT save for a later prompt/launch; crash snapshots
+    //   keep the round-114 R-07 fail-closed cleanup.
+    if(!_exitSave)_recoveryClearSnapshot();
     return false;
   }
   R.active=true;
@@ -1041,7 +1054,13 @@ function _showRecoveryPrompt(snap){
         if(_persisted&&_persisted!==saved)_persistedData=_recoveryCandidate(_persisted);
       }
     }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-    if(_persistedData&&(!data||(Number(_persistedData.timestamp)||0)>(Number(data.timestamp)||0))){
+    // v1.2.4 round-156 (N09/N30/N31): an unrestorable native copy must not replace a
+    //   restorable local one; a restorable native copy still wins over an invalid local
+    //   copy or over an older valid one.
+    if(_persistedData&&!_recoveryBoardRestorable(_persistedData))_persistedData=null;
+    const _preferPersisted=!!_persistedData&&(!data||!_recoveryBoardRestorable(data)
+      ||(Number(_persistedData.timestamp)||0)>(Number(data.timestamp)||0));
+    if(_preferPersisted){
       saved=_persisted;data=_persistedData;
       try{localStorage.setItem('Regalia_recovery',_persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     }else if(!saved&&_persisted){
@@ -1062,7 +1081,7 @@ function _showRecoveryPrompt(snap){
           // import): the snapshot is stale and must not be offered.
           if(R.cancelled){_recoveryClearSnapshotIfUnchanged(saved);return;}
           if(R.active)return;
-          if(!_showRecoveryPrompt(data))_recoveryClearSnapshot();
+          if(!_showRecoveryPrompt(data)){if(data.exitSave!==true)_recoveryClearSnapshot();}
         }catch(e){console.warn('[UI]',e?.message?e.message:e);}
       },0);
       return;
@@ -6914,6 +6933,8 @@ function _resetGameUIState(keepReviewEval){
   // v1.2.4 round-154 (C02): the delayed save armed by _triggerPendingPostBatchActions must
   //   not fire into the game that just replaced the one it was queued for.
   if(typeof window!=='undefined'&&window._pendingPGNCacheSaveTimer){clearTimeout(window._pendingPGNCacheSaveTimer);window._pendingPGNCacheSaveTimer=0;}
+  // v1.2.4 round-156 (N32/N33): cancel the delayed stats-page open with the delayed save handle.
+  if(typeof window!=='undefined'&&window._pendingStatsOpenTimer){clearTimeout(window._pendingStatsOpenTimer);window._pendingStatsOpenTimer=0;}
   // v1.2.4 round-154 (B25): the skipped-token index set belongs to the PGN that produced
   //   it — a new game / FEN import must not inherit it, or review flags repetitionUnknown
   //   and swallows half-moves on a game that never had a skipped token.
@@ -7637,10 +7658,18 @@ function _triggerPendingPostBatchActions(_pendingSave, _pendingStats){
   }
   if(_pendingStats){
     try{showToast(T('analysis_complete_opening_stats'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-    try{setTimeout(function(){
-      try{if(typeof openStatsPage==='function')openStatsPage();}
-      catch(e){console.error('Deferred openStatsPage failed:',e);}
-    },150);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    // v1.2.4 round-156 (N32/N33): same handle + generation rule as the delayed save above —
+    //   a new game / import / exit inside the 150ms window must not open stats for it.
+    const _statsGen=(typeof _pgnImportGeneration==='undefined')?0:_pgnImportGeneration;
+    try{
+      if(window._pendingStatsOpenTimer)clearTimeout(window._pendingStatsOpenTimer);
+      window._pendingStatsOpenTimer=setTimeout(function(){
+        window._pendingStatsOpenTimer=0;
+        if(typeof _pgnImportGeneration!=='undefined'&&_pgnImportGeneration!==_statsGen)return;
+        try{if(typeof openStatsPage==='function')openStatsPage();}
+        catch(e){console.error('Deferred openStatsPage failed:',e);}
+      },150);
+    }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }
 }
 
@@ -7888,6 +7917,8 @@ function exitReview(skipResume){
   if(typeof _pendingPGNCacheSave!=='undefined')_pendingPGNCacheSave=null;
   // v1.2.4 round-154 (C02): same for the delayed save's handle (see _resetGameUIState).
   if(typeof window!=='undefined'&&window._pendingPGNCacheSaveTimer){clearTimeout(window._pendingPGNCacheSaveTimer);window._pendingPGNCacheSaveTimer=0;}
+  // v1.2.4 round-156 (N32/N33): same for the delayed stats-page open.
+  if(typeof window!=='undefined'&&window._pendingStatsOpenTimer){clearTimeout(window._pendingStatsOpenTimer);window._pendingStatsOpenTimer=0;}
   // v1.2.1 round-11 (Bug #2 fix): Clear the pending-open-stats flag —
   //   exiting review mode invalidates the deferred stats-page opening
   //   because openStatsPage() in review mode requires reviewMode===true
