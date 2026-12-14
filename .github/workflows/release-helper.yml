@@ -314,11 +314,13 @@ jobs:
             ];
             // Conventional-commit prefixes decide the bucket before word
             //   matching, so "docs: fix typo" is Documentation, not Bug Fixes.
-            const CONVENTIONAL_TYPES = {
+            // Null prototype: a subject like "constructor: x" must not hit
+            //   Object.prototype and become a non-string bucket.
+            const CONVENTIONAL_TYPES = Object.assign(Object.create(null), {
               feat: 'Features', fix: 'Bug Fixes', docs: 'Documentation',
               build: 'Build / CI', ci: 'Build / CI',
               perf: 'Improvements', refactor: 'Improvements',
-            };
+            });
             for (const item of commitsData) {
               const subject = item.commit.message.split('\n')[0];
               const sha = item.sha.substring(0, 7);
@@ -384,8 +386,14 @@ jobs:
             const bodyIsEmpty = existingBody.trim().length === 0;
             const match = MARKER_RE.exec(existingBody);
             const bodyIsUntouchedOurs = !!match && match[1] === sha256(match[2]);
+            // N07: a degraded fallback must not overwrite an existing exact
+            //   auto body; a later run with a working compare will refresh it.
+            const existingIsDegraded =
+              !!match && match[2].includes('> ⚠️ **Degraded changelog**');
+            const canReplaceExisting =
+              bodyIsEmpty || (bodyIsUntouchedOurs && (!degraded || existingIsDegraded));
 
-            if (bodyIsEmpty || bodyIsUntouchedOurs) {
+            if (canReplaceExisting) {
               await github.rest.repos.updateRelease({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -395,7 +403,9 @@ jobs:
               console.log(`Release notes updated for ${release.tag_name} (sha256=${NOTES_SHA})`);
             } else {
               const why = match
-                ? 'the auto-generated body was edited after it was written'
+                ? (bodyIsUntouchedOurs
+                    ? 'the existing auto-generated summary is already exact and this run only produced a degraded changelog'
+                    : 'the auto-generated body was edited after it was written')
                 : 'the body is neither empty nor a digest-bearing auto body';
               console.log(
                 `::notice::Release body for ${release.tag_name} kept untouched: ${why}. ` +

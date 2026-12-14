@@ -39,7 +39,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-wiki
+  # Include the ref: a rejected run (e.g. manual dispatch on main) must not
+  # cancel an in-flight publish on the upload branch.
+  group: publish-wiki-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -53,10 +55,13 @@ jobs:
       contents: write
     steps:
       - name: Require the upload branch
-        if: github.ref_name != 'upload'
         run: |
-          echo "::error::publish-wiki.yml must run on the upload branch (got ${GITHUB_REF_NAME})"
-          exit 1
+          # Full-ref compare: ref_name 'upload' also matches refs/tags/upload
+          # and case-variant branches (GitHub expression == ignores case).
+          if [ "${GITHUB_REF}" != "refs/heads/upload" ]; then
+            echo "::error::publish-wiki.yml must run on the upload branch (got ${GITHUB_REF})"
+            exit 1
+          fi
 
       - name: Check out the repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
