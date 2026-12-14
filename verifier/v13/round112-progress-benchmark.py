@@ -492,8 +492,10 @@ with tempfile.TemporaryDirectory(prefix='regalia-r112-bench-') as tmp:
                 key, value = line[6:].split('=', 1)
                 results.setdefault(multi_pv, {})[key] = value
 
-if not results:
-    raise SystemExit('round112-progress-benchmark: FAILED — no BENCH lines parsed')
+missing = [m for m in (1, 2) if not results.get(m)]
+if missing:
+    raise SystemExit('round112-progress-benchmark: FAILED — no BENCH lines parsed for '
+                     + ' engineMultiPV=%s' % ', '.join(str(m) for m in missing))
 failures = []
 for multi_pv, data in results.items():
     alloc_delta = int(data['production_alloc_delta'])

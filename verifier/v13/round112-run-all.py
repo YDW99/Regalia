@@ -59,7 +59,9 @@ def stop_check(proc):
     hung engine for the rest of the run.
     """
     try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        # start_new_session=True makes proc.pid the group id itself; looking it up
+        # again fails once the direct child has been reaped while its JVM lives on.
+        os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
     return proc.communicate()
