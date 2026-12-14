@@ -38,7 +38,7 @@ _(none)_
 | `verifier/v11/_gate_common.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v11/archive_scan.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v11/browser-download.py` | manual | documented release/build tool, not a CI gate |
-| `verifier/v11/forbidden-suffix-test.py` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/v11/forbidden-suffix-test.py` | live | invoked by `.github/workflows/unzip-folder-optimized.yml` (round-152 R41); exercises the gate's own `forbidden_material_in_candidates()` predicate with 44 suffix/path-shape cases |
 | `verifier/v11/integration-tests.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v11/negative-tests.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v11/rename-only-proof.py` | archived | not referenced by any workflow; historical evidence only |

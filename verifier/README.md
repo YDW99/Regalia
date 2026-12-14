@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-151，2026-12-13）**：`chess.html` SHA-256 `ce418a794b4c2fd85b5eefbe40715251bd91503eed606870da510145a4a5fe24`
-> / 1882229 B / 30572 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-152，2026-12-14）**：`chess.html` SHA-256 `301cc65615799b2457c7d0648c642380be221f6d945dbfd878e802a302a6a48e`
+> / 1886381 B / 30623 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -400,3 +400,45 @@ bundle advanced to `19cbbce2…` (1,743,856 B / 28,594 LF) and both
   script must be `live` in `verifier/LIVE-MANIFEST.md`, every live/manual
   entry must exist, and v4-v8 must stay `archived`. It enumerates only the
   `.py` / `.js` files DIRECTLY under `verifier/v11` and `verifier/v13`.
+
+## Trust-anchor gaps (round-108, current as of round-152)
+
+This section records known trust-anchor gaps that the verifier itself cannot
+close. It is NOT a security advisory; it is governance transparency.
+
+1. **Single-maintainer context / no CODEOWNERS.** The current maintenance
+   context has a single primary maintainer, and this source tree contains no
+   `CODEOWNERS` file. This records the project context and a locally visible
+   file-system fact only; it is not a claim about GitHub organisation
+   membership, branch protection, or required-review settings, which the
+   verifier cannot independently inspect from this tree.
+
+2. **Review and merge trust anchors are not independent.** The CI checks
+   listed in `.github/workflows/` and their verifier programs are controlled
+   by the same repository as the source they check. They do not constitute an
+   independent human review or merge trust anchor. External controls may
+   exist, but their GitHub-side state is outside the evidence available to
+   this source-only check. The verifier battery is designed to detect
+   accidental drift and malicious source-ZIP payload, not to resist a
+   credential compromise of the account that owns the workflow.
+
+3. **Workflow tampering.** `.github/workflows/` is protected from ZIP-overlay
+   (FIX-17). That protection does not cover workflow modifications arriving
+   through a trusted repository channel. Whether GitHub settings prevent
+   direct modification by a particular account is not asserted here. The
+   round-116 verifier-manifest test catches script-level drift, not
+   workflow-structure drift.
+
+4. **No independent re-build verification.** The committed `chess.html` is
+   built by `build-chess.py` and pinned by SHA-256 in both source gates.
+   There is no independent CI job that rebuilds `chess.html` from
+   `chess.src/` on a separate runner and compares the output. The
+   round-113 eval-contract test and round-114 bundle-harness DO compare
+   committed / assembled / built bytes, but they run on the SAME runner
+   under the SAME workflow, so they share the compromise domain.
+
+These gaps are acknowledged, not mitigated, in the current tree. A source-only
+round cannot close them. External controls—such as an additional maintainer,
+branch protection, required external reviews, or an independent rebuilder—
+should be evaluated separately; their current GitHub-side state is not
+asserted here.
