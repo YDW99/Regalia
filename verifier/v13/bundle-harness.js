@@ -38,7 +38,7 @@
  * Two guards keep that honest:
  *   1. buildViaBuildScript() runs the REAL build-chess.py with its output
  *      redirected to a throw-away file and compares the result byte-for-byte
- *      with the in-memory assembly (skipped when python3 is unavailable).
+ *      with the in-memory assembly (fails closed when python3 is unavailable).
  *   2. the committed src/main/assets/chess.html is compared with the
  *      assembly as well; when they differ the harness says so explicitly
  *      (chess.html is then a stale build artifact of the working tree).

@@ -519,7 +519,7 @@ function isApplied(sandbox){return livePosition(sandbox)===SNAP_POSITION_JSON;}
   const baseRes=spawnSync('git',['show',baselineRef+':src/main/assets/chess.src/ui.js'],{cwd:root,encoding:'utf8'});
   if(baseRes.status!==0||!baseRes.stdout){
     console.log('SKIPPED: fixed pre-round-112 recovery baseline '+baselineRef+' is unavailable; the required A/B gate cannot run.');
-    process.exit(78);
+    process.exit(process.exitCode || 78);
   }else{
     const baseSrc=baseRes.stdout;
     const sbB=loadBundle(baseSrc,{snapshot:SNAP_JSON,boardPresent:true});

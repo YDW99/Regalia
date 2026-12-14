@@ -155,8 +155,9 @@ check('postEngineError(ENGINE_ERROR_INIT, e)' in source,
       'the initEngine failure site uses the stable INIT code')
 check('postEngineError(ENGINE_ERROR_INIT, t)' in source,
       'the initEngine retry site uses the stable INIT code')
-check('postEngineError(ENGINE_ERROR_START, null)' in source,
-      'the outer process-start failure emits START exactly once')
+start_null_sites = source.count('postEngineError(ENGINE_ERROR_START, null)')
+check(start_null_sites == 1,
+      'the outer process-start failure emits START exactly once (found ' + str(start_null_sites) + ')')
 check('postEngineError(ENGINE_ERROR_START, e2)' not in source,
       'the inner sh fallback logs only and cannot double-report START')
 # v1.2.4 round-115 (P2-9): restartEngine() gained two more failure paths (the

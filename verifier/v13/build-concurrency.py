@@ -32,7 +32,6 @@ first=run(); second=run()
 if first.returncode or second.returncode:
     print(first.stdout);print(second.stdout);raise SystemExit('sequential baseline build failed')
 baseline=digest()
-if digest()!=baseline: raise SystemExit('sequential digest mismatch')
 failures=[];processes=0
 for pair in range(40):
     ps=[subprocess.Popen([sys.executable,str(BUILD)],cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) for _ in range(2)]

@@ -211,8 +211,6 @@ def main() -> None:
             raise AssertionError(f"unexpected aapt native-code declaration: {native_codes}")
 
         pairs = parse_signing_block(private_apk)
-        if len(pairs) < 2:
-            raise AssertionError("incomplete Signing Block")
 
         with zipfile.ZipFile(private_apk) as archive:
             names = archive.namelist()

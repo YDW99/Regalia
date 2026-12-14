@@ -49,8 +49,10 @@ check(stock.count('AtomicFileStore.writeUtf8')==1,'eval cache uses shared writer
 #   future fifth site is still a deliberate review rather than a silent
 #   count bump.
 _write_sites = (
-    'AtomicFileStore.writeUtf8(file, pgn)',          # save PGN
-    'AtomicFileStore.writeUtf8(tagsFile, serialized)',  # write tags
+    # round-152 P04: save/setTags use the bounded streaming overload; the
+    # semantic-site count remains exact, so any fifth publish still fails.
+    'AtomicFileStore.writeUtf8(file, pgn, MAX_PGN_WRITE_BYTES)',
+    'AtomicFileStore.writeUtf8(tagsFile, serialized, MAX_TAGS_FILE_BYTES)',
     'AtomicFileStore.writeUtf8(tagsFile, "[]")',      # empty-tags rollback
     'AtomicFileStore.writeUtf8(dst,',                 # copyTags publish
 )

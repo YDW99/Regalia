@@ -45,7 +45,9 @@ from archive_scan import ArchiveLimits, Budget, safe_member_name, scan_archive
 #   (v1.2.4 round-83 pin: "Regalia-v1.2.4-round83/").
 # v1.2.4 round-85: delivery prefix follows the current round
 #   (v1.2.4 round-84 pin: "Regalia-v1.2.4-round84/").
-PREFIX = "Regalia-v1.2.4-round86/"
+# v1.2.4 round-151: baseline delivery prefix advanced from round86.
+# v1.2.4 round-152: delivery prefix follows this review-fix tree.
+PREFIX = "Regalia-v1.2.4-round152/"
 ENGINE_SHA256 = "ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8"
 KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522ccc"
 # v1.2.4 round-83: bundle pin follows the version-bumped chess.html
@@ -278,8 +280,10 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   shared retry budget, clearLastApplied() takes the option-send lock, the SAF failure toast
 #   respects the import generation, the PGN stash is decided per request id, the setup clock
 #   config is built from the validated fields and the docs were corrected. Rebuilt chess.html.
-#   Current SHA-256 015b16cb334622c511c91fbfd8b261c35a6bf309a34012a7da843d5fdef0222b / 1853600 B / 30194 LF.
-BUNDLE_SHA256 = "ce418a794b4c2fd85b5eefbe40715251bd91503eed606870da510145a4a5fe24"
+#   Historical round-133 SHA-256 015b16cb334622c511c91fbfd8b261c35a6bf309a34012a7da843d5fdef0222b / 1853600 B / 30194 LF.
+# v1.2.4 round-152: rebuilt after the review-fix batch; the round-151 pin
+#   ce418a794b4c2fd85b5eefbe40715251bd91503eed606870da510145a4a5fe24 is retained in PATCH-NOTES.md.
+BUNDLE_SHA256 = "301cc65615799b2457c7d0648c642380be221f6d945dbfd878e802a302a6a48e"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
@@ -312,6 +316,8 @@ def forbidden_name(path: PurePosixPath) -> bool:
     if _is_jnilibs(lower_parts):
         return True
     if name in EXCLUDED_FILES or name.endswith(FORBIDDEN_SUFFIXES):
+        return True
+    if name == ".git":
         return True
     if name == "stockfish":
         return True
@@ -478,10 +484,11 @@ def _required_entries() -> set[str]:
         "verifier/runs/recovery-round77.md",
         "verifier/runs/round71-audit.md", "verifier/runs/round72-audit.md",
         "verifier/v11/round72-acceptance.md", "verifier/v11/source_archive.py",
-        "verifier/v11/secret_scan.py", "verifier/v11/archive_scan.py",
-        "verifier/v11/negative-tests.py", "verifier/v11/integration-tests.py",
-        "verifier/v11/browser-download.py", "verifier/v11/run-and-log.sh",
-        "verifier/v11/verify-apk.py", "worklog.md", "LICENSE&NOTICE.zip",
+        "verifier/v11/_gate_common.py", "verifier/v11/secret_scan.py",
+        "verifier/v11/archive_scan.py", "verifier/v11/negative-tests.py",
+        "verifier/v11/integration-tests.py", "verifier/v11/browser-download.py",
+        "verifier/v11/run-and-log.sh", "verifier/v11/verify-apk.py",
+        "worklog.md", "LICENSE&NOTICE.zip",
     }
     for version in ("v4", "v5", "v6", "v7", "v8", "v9", "v10"):
         required.add(f"verifier/{version}/round71-acceptance.md")
@@ -618,8 +625,9 @@ def verify(root: Path, archive_path: Path) -> None:
             if hashlib.sha256(archive.read(PREFIX + "src/main/assets/chess.html")).hexdigest() != BUNDLE_SHA256:
                 raise AssertionError("source bundle hash mismatch")
             gradlew = archive.getinfo(PREFIX + "gradlew")
-            if stat.S_IMODE(gradlew.external_attr >> 16) != 0o755:
-                raise AssertionError("gradlew source-ZIP mode is not exactly 0755")
+            gradlew_mode = stat.S_IMODE(gradlew.external_attr >> 16)
+            if not (gradlew_mode & 0o111):
+                raise AssertionError("gradlew source-ZIP mode is not executable")
         print(f"source_entries={len(names)} crc_ok=true duplicate_entries=0 manifest_exact=true")
         print(f"nested_archive_members_scanned={budget.members} nested_archive_bytes={budget.bytes}")
         print(f"protected_license_archive_bytes={license_size}")

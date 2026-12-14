@@ -73,7 +73,7 @@ def main() -> int:
                 failed.append(label)
                 continue
             elapsed = time.time() - started
-            passes = proc.stdout.count("PASS ")
+            passes = sum(1 for line in proc.stdout.splitlines() if line.startswith("PASS "))
             if proc.returncode == 0 and passes > 0:
                 total_assertions += passes
                 summary = next((line for line in reversed(proc.stdout.splitlines())

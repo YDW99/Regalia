@@ -647,7 +647,7 @@ async function exercise(name,body){
       window._setupStartDelayDraft=null;window.__delayDraft=_setupStartDraft('_setupStartDelayDraft',30);
     `);
     check(run(s,'__incDraft==="7"&&__delayDraft===30'),'R139e an unconfirmed increment/delay draft wins over the stored config, an unset draft falls back');
-    check(/_wireSetupStartDrafts\(box\)/.test(src),'R139e the field refresh wires the draft listeners');
+    check(/\b_wireSetupStartDrafts\(box\);/.test(src),'R139e the field refresh wires the draft listeners');
     run(s,`
       window.__declF=_IMPORT_ROLLBACK_FIELDS.find(function(f){return f[0]==='_drawClaimDeclinedHash';});
       if(__declF)__declF[3]('h1|claim_50move');

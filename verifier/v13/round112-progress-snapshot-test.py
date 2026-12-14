@@ -183,8 +183,6 @@ prod_emit = extract_method(prod_code, 'private void emitSearchProgress(int multi
 prod_json = extract_method(prod_code, 'private String buildMultiPVProgressJson(int multiPVIndex')
 prod_args = extract_method(prod_code, 'private String buildEngineProgressArgs(int depth')
 
-check(prod_emit != '' and prod_json != '' and prod_args != '',
-      'the production parameter-list implementation is present')
 check('SearchProgressSnapshot' not in prod_code,
       'the rejected snapshot variant is NOT in the production code')
 

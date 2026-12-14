@@ -38,7 +38,9 @@ ROOT = Path(__file__).resolve().parents[2]
 #   (v1.2.4 round-83 pin: "Regalia-v1.2.4-round83/").
 # v1.2.4 round-85: fixture prefix follows the current delivery prefix
 #   (v1.2.4 round-84 pin: "Regalia-v1.2.4-round84/").
-PREFIX = "Regalia-v1.2.4-round86/"
+# v1.2.4 round-151: baseline fixture prefix advanced from round86.
+# v1.2.4 round-152: fixture prefix follows this review-fix tree.
+PREFIX = "Regalia-v1.2.4-round152/"
 checks = 0
 
 
@@ -266,8 +268,15 @@ def test_source_gate() -> None:
         protected = run_source_gate(worktree)
         if protected.returncode == 0 or "build.gradle effective dependencies and configuration unchanged" not in protected.stdout:
             raise AssertionError("protected build configuration edit was accepted")
+        tampered = original_build.replace(
+            b"Create or place the keystore at that path",
+            b"Create or place the keystore at that path; delete '../version.properties'")
+        build.write_bytes(tampered)
+        protected = run_source_gate(worktree)
+        if protected.returncode == 0 or "build.gradle effective dependencies and configuration unchanged" not in protected.stdout:
+            raise AssertionError("tampered round-152 keystore diagnostic was accepted")
         build.write_bytes(original_build)
-        passed("active build configuration edit fails against fixed base")
+        passed("active build configuration and keystore-diagnostic edits fail against fixed base")
 
         license_path = worktree / "LICENSE&NOTICE.zip"
         original_license = license_path.read_bytes()
@@ -279,12 +288,20 @@ def test_source_gate() -> None:
         license_path.write_bytes(original_license)
         passed("source gate protects the current remote license identity without rollback")
 
+def test_required_entries_complete() -> None:
+    # round-152 R39: v11 _gate_common.py must be required by v13 (v13 imports it via sys.path)
+    required = source_archive._required_entries()
+    if "verifier/v11/_gate_common.py" not in required:
+        raise AssertionError("v11 _gate_common.py missing from v13 required entries")
+    passed("v11 _gate_common.py is required by v13 archive")
+
+
 def main() -> None:
     test_archives()
     test_source_gate()
-    # v1.2.4 round-83: 18 -> 19 — the stale round-77 comment-only-negative
-    #   block became a comment-only positive + active-edit negative pair.
-    if not (checks == 19):
+    test_required_entries_complete()
+    # round-152 R39: 19 -> 20 (v13 _gate_common.py required-entries check)
+    if not (checks == 20):
         raise SystemExit("FAIL: " + str(checks))
     print(f"V13-INTEGRATION OK: {checks}/{checks}")
 

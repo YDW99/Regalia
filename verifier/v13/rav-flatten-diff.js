@@ -108,13 +108,13 @@ const CASES=[
   },
   {
     name:'a "!? " annotation survives the flattening',
-    pgn:'[Event "x"]\n\n1. e4!? e5?! (1... c5)',
-    expect:(out)=>out.includes('e4!?')&&out.includes('e5?!'),
+    pgn:'[Event "x"]\n\n1. e4!? e5?! (1. d4 d5 (1... Nf6))',
+    expect:(out)=>out.includes('e4!?')&&out.includes('e5?!')&&out.includes('(1...d4 Nf6)'),
   },
   {
     name:'a main-line comment between two same-anchor RAVs is not swallowed',
-    pgn:'[Event "x"]\n\n1. e4 (1... c5) {main note} (1... d5) 2. Nf3',
-    expect:(out)=>out.includes('{main note}'),
+    pgn:'[Event "x"]\n\n1. e4 (1. d4 d5 (1... Nf6)) {main note} (1... c5) 2. Nf3',
+    expect:(out)=>out.includes('{main note}')&&out.includes('(1.d4 Nf6)'),
   },
   {
     name:'a FEN-started PGN keeps its move numbering',

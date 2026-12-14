@@ -492,6 +492,8 @@ with tempfile.TemporaryDirectory(prefix='regalia-r112-bench-') as tmp:
                 key, value = line[6:].split('=', 1)
                 results.setdefault(multi_pv, {})[key] = value
 
+if not results:
+    raise SystemExit('round112-progress-benchmark: FAILED — no BENCH lines parsed')
 failures = []
 for multi_pv, data in results.items():
     alloc_delta = int(data['production_alloc_delta'])
@@ -499,13 +501,15 @@ for multi_pv, data in results.items():
     if alloc_delta > MAX_ALLOC_DELTA_BYTES:
         failures.append('engineMultiPV=%d: the production path allocates %d B more than the baseline'
                         % (multi_pv, alloc_delta))
+    else:
+        print('PASS engineMultiPV=%d production allocates %+d B vs the baseline (limit %d B)'
+              % (multi_pv, alloc_delta, MAX_ALLOC_DELTA_BYTES))
     if time_delta > MAX_TIME_REGRESSION_PCT:
         failures.append('engineMultiPV=%d: the production path is %.2f%% slower than the baseline'
                         % (multi_pv, time_delta))
-    print('PASS engineMultiPV=%d production allocates %+d B vs the baseline (limit %d B)'
-          % (multi_pv, alloc_delta, MAX_ALLOC_DELTA_BYTES))
-    print('PASS engineMultiPV=%d production time %+.2f%% vs the baseline (limit %.2f%%)'
-          % (multi_pv, time_delta, MAX_TIME_REGRESSION_PCT))
+    else:
+        print('PASS engineMultiPV=%d production time %+.2f%% vs the baseline (limit %.2f%%)'
+              % (multi_pv, time_delta, MAX_TIME_REGRESSION_PCT))
     print('INFO engineMultiPV=%d the rejected candidate allocates %+d B and runs %+.2f%% vs the baseline'
           % (multi_pv, int(data['candidate_alloc_delta']), float(data['candidate_delta_pct'])))
     print('INFO engineMultiPV=%d the host timing noise band is %s%%'

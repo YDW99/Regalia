@@ -70,12 +70,12 @@ function make(opts={}){
   // v1.2.4 round-139j: a non-empty injected token must survive the persistence boundary —
   //   comparing rec.token with itself passes even when the writer drops it or the reader
   //   always returns ''.
-  const w=make({file:true,legacy:true,token:'tok-r139j'});
+  const w=make({file:true,legacy:true,token:'tok-write-r139j'});
   w.cache.set(1,{eval:12,mate:0,depth:1,seldepth:1});
   w.cache._flushSync();
   const rec=JSON.parse(w.calls.fileJson);
-  const z=make({file:true,legacy:true,load:w.calls.fileJson,token:'tok-r139j'});
-  check(rec.token==='tok-r139j'&&z.cache.recordToken()==='tok-r139j','R139j a non-empty game token survives the write and the reload');
+  const z=make({file:true,legacy:true,load:w.calls.fileJson,token:'tok-read-r139j'});
+  check(rec.token==='tok-write-r139j'&&z.cache.recordToken()==='tok-write-r139j','R139j a non-empty game token survives the write and the reload');
 }
 {
   const x=make({file:false,legacy:true});x.cache.clear();check(!x.cache._isDirty()&&x.calls.legacy===1,'synchronous legacy success clears after file failure');

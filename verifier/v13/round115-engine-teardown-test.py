@@ -234,8 +234,10 @@ public final class @@CLASS@@ {
   static final String UNKNOWN_AUTHOR = "Unknown";
   void cleanupEngineResources() {}
   void postEngineError(String code, Throwable cause) { errors.add(code); }
-  void shutdownInternal() {
+  void shutdownInternal() { shutdownInternal(false); }
+  void shutdownInternal(boolean externalRequest) {
     if (shutdownThrows) throw new IllegalStateException("shutdown fixture");
+    if (externalRequest) _externalShutdownRequested = true;
     shutdownRequested = true;
   }
   void startEngine() {
@@ -369,14 +371,19 @@ def main() -> int:
     production = read_source(NATIVE, None)
 
     # --- structural contracts ------------------------------------------------
-    shutdown = method(production, "private void shutdownInternal()")
+    shutdown = method(production, "private void shutdownInternal(boolean externalRequest)")
+    lock = shutdown.find("synchronized (_readyPublishLock)")
+    external = shutdown.find("_externalShutdownRequested = true;")
     bump = shutdown.find("_lifecycleGeneration.incrementAndGet();")
     flag = shutdown.find("shutdownRequested = true;")
+    ready_ok = shutdown.find("synchronized (_readyOkLock)")
     interrupt = shutdown.find(".interrupt();")
-    assert bump >= 0 and flag >= 0 and interrupt >= 0, "shutdownInternal lost a marker"
+    assert min(lock, external, bump, flag, ready_ok, interrupt) >= 0, "shutdownInternal lost a marker"
+    assert lock < external < bump < flag < ready_ok, \
+        "the external marker, generation and shutdownRequested must share _readyPublishLock"
     assert bump < interrupt and flag < interrupt, \
         "the lifecycle generation / shutdownRequested must be set BEFORE the heartbeat join"
-    print("PASS shutdownInternal seals the engine before it interrupts the heartbeat")
+    print("PASS shutdownInternal seals external and lifecycle state before interrupting the heartbeat")
 
     reader = method(production, "private void processEngineLine(String line)")
     clears = reader.count("_multiPVData.clear();")

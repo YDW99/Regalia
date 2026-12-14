@@ -231,6 +231,10 @@ public final class @@CLASS@@ {
            "flag=" + h.isUciHandshakeActive);
 
     if (expectStale) {
+      report("baseline control: ready-ok failure hook is absent",
+             h.failedReadyOkRequests == 0, "failedReadyOkRequests=" + h.failedReadyOkRequests);
+      report("baseline control: session invalidation is absent",
+             h.invalidatedSessions == 0, "invalidatedSessions=" + h.invalidatedSessions);
       report("baseline control: the discard flag survives a failed handshake",
              h._discardingPonderBestmove, "discarding=" + h._discardingPonderBestmove);
       report("baseline control: the eval-batch flag survives a failed handshake",
@@ -240,6 +244,10 @@ public final class @@CLASS@@ {
       report("baseline control: stale MultiPV rows survive",
              !h._multiPVData.isEmpty(), "rows=" + h._multiPVData.size());
     } else {
+      report("failed ready-ok requests were recorded",
+             h.failedReadyOkRequests >= 1, "failedReadyOkRequests=" + h.failedReadyOkRequests);
+      report("engine session was invalidated",
+             h.invalidatedSessions >= 1, "invalidatedSessions=" + h.invalidatedSessions);
       report("no stale ponder flag survives", !h._isPondering,
              "pondering=" + h._isPondering);
       report("no stale go-issued marker survives", !h._goIssuedForCurrentState,

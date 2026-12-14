@@ -76,23 +76,10 @@ if _GATE_COMMON_DIR not in _sys.path:
     _sys.path.insert(0, _GATE_COMMON_DIR)
 from _gate_common import (  # noqa: E402
     ROOT,
-    _CONT_START,
-    _DANGEROUS,
-    _DIAG_FALLBACKREASON,
-    _DIAG_MISSINGKEYS,
-    _DIAG_START,
-    _FALLBACK_IF,
     _NSC_EFFECTIVE_SHA,
-    _RO_INTERP,
-    _WARNING_STMT,
-    _continues_line,
-    _fallback_block_end,
-    _group_statements,
     _normalize_fallback_warnings,
     _nsc_effective_sha,
     _parse_stage_manifest,
-    _properties_natural_lines,
-    _replace_readonly_interpolations,
     assert_forbidden_suffix_contract,
     effective_properties,
     forbidden_material_in_candidates,
@@ -126,7 +113,6 @@ def check(name: str, condition: bool) -> None:
 #   Bump the constant below in the SAME commit as a Gradle version bump.
 _O12_DISTRIBUTION_SHA256 = (
     "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6")
-_O12_SHA_LINE = "distributionSha256Sum=" + _O12_DISTRIBUTION_SHA256 + "\n"
 
 
 def _o12_wrapper_properties_ok(current: str, base: str) -> bool:
@@ -200,6 +186,26 @@ def _o06_strip_pinned_block(effective: str):
 # to the fixed-base shape before comparing; every unrelated effective line is
 # still compared. A missing, duplicated or modified replacement fails closed.
 _R113_BUILD_RESTORES = (
+    # round-152 R23: restore the exact reviewed missing-keystore diagnostic to
+    # its round-113 shape before the older mappings below run. The complete
+    # active block is pinned; absent, duplicated or edited forms fail closed.
+    (
+        '    if (buildsRelease && !releaseSigningConfigured) {\n'
+        "        def keystorePath = providers.environmentVariable('RELEASE_KEYSTORE_PATH').orElse('').get()\n"
+        '        def hasPath = !keystorePath.isEmpty()\n'
+        '        def pathExists = hasPath && file(keystorePath).exists()\n'
+        '        def msg = hasPath && !pathExists\n'
+        "                ? 'Release keystore file does not exist at the configured RELEASE_KEYSTORE_PATH. Create or place the keystore at that path, or correct RELEASE_KEYSTORE_PATH. Also set RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.'\n"
+        "                : 'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.'\n"
+        '        throw new GradleException(msg)\n'
+        '    }',
+        '    if (buildsRelease && !releaseSigningConfigured) {\n'
+        '        throw new GradleException(\n'
+        "                'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / ' +\n"
+        "                'RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD ' +\n"
+        "                'environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.')\n"
+        '    }',
+    ),
     (
         'def versionPropsFile = file("version.properties")',
         'def versionPropsFile = file("version.properties")\n'
@@ -347,6 +353,7 @@ def staged_manifest_paths() -> set[str]:
     """
     raw = os.environ.get(_STAGE_MANIFEST_ENV)
     if not raw:
+        print(f"NOTE: {_STAGE_MANIFEST_ENV} is unset — staged manifest empty, falling back to tracked-only coverage")
         return set()
     path = Path(raw)
     if not path.is_file():
@@ -862,12 +869,13 @@ def main() -> None:
         #   ("rulesets/java/quickstart.xml" and the ControlStatementBraces exclude),
         #   so a comment-only edit cannot break it.
         "config/pmd-ruleset.xml",
-        # v1.2.4 round-96 (W0-1 / VER-01): the v1 watchdog harness is a
-        #   LIVING test that must express round-94's dual-clock semantics.
-        #   This path is not in any allowed_prefix and was absent from the
-        #   fixed-base allowlist, so editing it would be OUT_OF_SCOPE.
-        #   RANGE REGISTRATION only — NOT a security relaxation; check()
-        #   counts stay 27/38.
+        # v1.2.4 round-96 (W0-1 / VER-01): the v1 watchdog harness is
+        #   ARCHIVED evidence (LIVE-MANIFEST.md: 44 passed, 2 failed on
+        #   current tree). It is preserved for historical regression
+        #   reference, not as a living gate. This path is not in any
+        #   allowed_prefix and was absent from the fixed-base allowlist,
+        #   so editing it would be OUT_OF_SCOPE. RANGE REGISTRATION only
+        #   — NOT a security relaxation; check() counts stay 27/38.
         "verifier/v1/eval-stale-harness.js",
         # v1.2.4 round-84 (R77 residual-fix round): the JS modules carrying the
         #   BUG-01 request-epoch invalidation, BUG-02 executeMove validation,
@@ -996,6 +1004,15 @@ def main() -> None:
         "gradle/wrapper/gradle-wrapper.properties",
         "src/main/assets/chess.src/pgn-standard.js",
         "src/main/assets/chess.src/state-store.js",
+        # round-152: exact paths carrying the reviewed R23/D22, PR-template,
+        # contributing-guide and security-governance corrections. No new
+        # directory prefix and no additional check() call are introduced.
+        "proguard-rules.pro",
+        ".github/PULL_REQUEST_TEMPLATE-en.md",
+        ".github/PULL_REQUEST_TEMPLATE-zh.md",
+        "CONTRIBUTING-en.md",
+        "CONTRIBUTING-zh.md",
+        "SECURITY_FIXES.md",
     }
     # v1.2.3 round-79 (ROB-08 / CodeRabbit PR#60): the heap-dump exclusions
     #   claimed since round-56 actually land in .gitignore this round.

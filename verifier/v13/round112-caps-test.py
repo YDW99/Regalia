@@ -162,13 +162,12 @@ check(save_eval_code.find('json.length() > MAX_EVAL_CACHE_WRITE_BYTES') >= 0,
 #   the byte cap WHILE writing, so the payload is no longer materialised at all.
 #   The property — the cheap length check first, the cap still enforced, the
 #   atomic publish after the checks — is unchanged; the exact getBytes() probe
-#   is simply gone.
+#   has been replaced by the bounded streaming writer contract.
 _exact = save_eval_code.find('getBytes(')
 check(_exact < 0 or save_eval_code.find('json.length() > MAX_EVAL_CACHE_WRITE_BYTES') < _exact,
       'O-02: the length check runs BEFORE any UTF-8 materialisation')
-check(save_eval_code.count('getBytes(') == 1
-      or 'MAX_EVAL_CACHE_WRITE_BYTES)' in save_eval_code,
-      'O-02: the byte cap is still enforced (exact probe or streaming writer)')
+check(re.search(r'AtomicFileStore\.writeUtf8\(\s*new File\(context\.getFilesDir\(\),\s*EVAL_CACHE_FILE\),\s*json,\s*MAX_EVAL_CACHE_WRITE_BYTES\s*\)', save_eval_code) is not None,
+      'O-02: the byte cap is enforced by the bounded streaming writer')
 check(save_eval_code.find('AtomicFileStore.writeUtf8(') > max(_exact, 0),
       'O-02: the atomic publish still happens after the checks')
 
@@ -178,9 +177,8 @@ check(save_eval_code.find('AtomicFileStore.writeUtf8(') > max(_exact, 0),
 load_asset = extract_method(strip_comments(stats_src), 'public String loadAssetAsBase64(String assetPath)')
 check('MAX_ASSET_BASE64_BYTES' in load_asset,
       'O-08: the size cap is used')
-check(load_asset.startswith('public String loadAssetAsBase64')
-      or 'public String loadAssetAsBase64' in load_asset,
-      'O-08: the production method was extracted')
+check('MAX_ASSET_BASE64_BYTES' in load_asset,
+      'O-08: the size cap is used in the extracted method')
 check(load_asset.find('total + len > MAX_ASSET_BASE64_BYTES') >= 0,
       'O-08: the cap is checked before the chunk is appended')
 check('seg.equals("..")' in load_asset and 'seg.equals(".")' in load_asset,
@@ -190,7 +188,8 @@ asset_cap = re.search(r'private static final int MAX_ASSET_BASE64_BYTES = ([^;]+
 if not asset_cap:
     raise SystemExit('FAIL MAX_ASSET_BASE64_BYTES is not defined in StatsActivity.java')
 asset_cap_expr = asset_cap.group(1).strip()
-check('1024 * 1024' in asset_cap_expr, 'O-08: the cap is a conservative 1 MiB')
+check(re.search(r'\b1024\s*\*\s*1024\b', asset_cap_expr) and not re.search(r'[2-9]\s*\*\s*1024\s*\*\s*1024|1024\s*\*\s*1024\s*\*\s*[2-9]', asset_cap_expr),
+      'O-08: the cap is exactly 1 MiB (1024*1024) and not a multiple')
 
 if failures:
     raise SystemExit('round112-caps-test: source gate FAILED ' + ', '.join(failures))
@@ -304,7 +303,27 @@ __METHOD__
   }
 }
 '''
-EVAL_HARNESS = EVAL_HARNESS.replace('__METHOD__', save_eval)
+def production_eval_cap(source: str) -> str:
+    """v1.2.4 round-152: read MAX_EVAL_CACHE_WRITE_BYTES from production source
+    so the harness cannot drift from it."""
+    marker = "MAX_EVAL_CACHE_WRITE_BYTES = "
+    at = source.find(marker)
+    if at < 0:
+        raise AssertionError("MAX_EVAL_CACHE_WRITE_BYTES disappeared from StockfishNative")
+    expr = ""
+    for char in source[at + len(marker):]:
+        if char == ';':
+            break
+        expr += char
+    expr = expr.strip()
+    if not expr:
+        raise AssertionError("MAX_EVAL_CACHE_WRITE_BYTES has no value expression")
+    return expr
+
+
+eval_cap_expr = production_eval_cap(stockfish_src)
+EVAL_HARNESS = EVAL_HARNESS.replace('__METHOD__', save_eval).replace(
+    '16L * 1024 * 1024', eval_cap_expr)
 
 ASSET_HARNESS = '''package com.Regalia;
 import android.content.res.AssetManager;

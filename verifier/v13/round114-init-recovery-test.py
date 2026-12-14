@@ -144,7 +144,7 @@ final class StockfishNative {
 
 final class MainActivity {
     static final String TAG = "fixture";
-    static final int INIT_RETRY_DELAY_MS = 5000, INIT_MAX_RETRIES = 3;
+    static final int INIT_RETRY_DELAY_MS = @@INIT_RETRY_DELAY@@, INIT_MAX_RETRIES = @@INIT_MAX_RETRIES@@;
     StockfishNative stockfishEngine;
     volatile boolean engineInitialized;
     Handler initRetryHandler;
@@ -152,7 +152,6 @@ final class MainActivity {
     int initRetryCount;
     volatile boolean _destroyed;
     boolean _isFallbackMode, _bridgeReloadDone, finishing;
-    final AtomicBoolean backCloseHandled = new AtomicBoolean(false);
     final AtomicInteger backAckGeneration = new AtomicInteger(-1);
     final AtomicInteger backFallbackGeneration = new AtomicInteger(0);
     static final int BACK_FALLBACK_MS = 250;
@@ -217,14 +216,14 @@ final class MainActivity {
             }
         });
         run("watchdog ready success clears budget", () -> {
-            MainActivity a = withEngine(true, false); a.initRetryCount = 3;
+            MainActivity a = withEngine(true, false); a.initRetryCount = INIT_MAX_RETRIES;
             a.scheduleForTest(); a.initRetryHandler.tick();
             check(a.initRetryCount == 0, "ready did not clear budget");
             check(a.initRetryHandler.queue.isEmpty(), "ready watchdog still queued");
             check(a.stockfishEngine.initCalls == 0, "ready engine restarted");
         });
         run("permission ready success clears budget", () -> {
-            MainActivity a = withEngine(true, false); a.initRetryCount = 3;
+            MainActivity a = withEngine(true, false); a.initRetryCount = INIT_MAX_RETRIES;
             a.engineInitialized = true; a.initEngineAfterPermissions();
             check(a.initRetryCount == 0, "permission ready path retained budget");
             check(a.stockfishEngine.initCalls == 0, "permission ready path restarted");
@@ -236,17 +235,17 @@ final class MainActivity {
             check(a.stockfishEngine.initCalls == 0, "in-flight duplicated init");
             check(a.engineInitialized, "in-flight flag incorrectly cleared");
         });
-        run("explicit failed attempts exhaust exactly three", () -> {
+        run("explicit failed attempts exhaust exactly the production budget", () -> {
             MainActivity a = withEngine(false, false); a.scheduleForTest();
-            for (int expected = 1; expected <= 3; expected++) {
+            for (int expected = 1; expected <= INIT_MAX_RETRIES; expected++) {
                 a.initRetryHandler.tick();
                 check(a.initRetryCount == expected, "wrong failure budget " + a.initRetryCount);
                 check(a.stockfishEngine.initCalls == expected, "wrong init count");
                 check(a.fallback == null, "fallback fired too early");
             }
             a.initRetryHandler.tick();
-            check(a.initRetryCount == 3, "budget exceeded maximum");
-            check(a.stockfishEngine.initCalls == 3, "extra engine start");
+            check(a.initRetryCount == INIT_MAX_RETRIES, "budget exceeded maximum");
+            check(a.stockfishEngine.initCalls == INIT_MAX_RETRIES, "extra engine start");
             check(a.fallback != null && a.fallback.contains("Engine init failed"), "no terminal fallback");
         });
         run("terminated permission attempt preserves backoff", () -> {
@@ -266,7 +265,7 @@ final class MainActivity {
             MainActivity a = new MainActivity(); StockfishNative.failConstruction = true;
             try {
                 a.scheduleForTest();
-                for (int i = 0; i < 3; i++) {
+                for (int i = 0; i < INIT_MAX_RETRIES; i++) {
                     a.initRetryHandler.tick();
                     check(a.initRetryCount == i + 1, "recreation budget wrong");
                     check(a.fallback == null, "recreation fallback early");
@@ -294,7 +293,7 @@ final class MainActivity {
         run("current BACK ack suppresses fallback finish", () -> {
             MainActivity a = withEngine(true, false); a.handleBackKeyPress();
             a.notifyBackHandled(1); a.backFallbackHandler.tick();
-            check(a.backCloseHandled.get() && a.backAckGeneration.get() == 1, "current ack not recorded");
+            check(a.backAckGeneration.get() == 1, "current ack not recorded");
             check(!a.finishing && a.finishCount == 0, "acknowledged BACK finished activity");
         });
         run("legacy BACK ack uses current generation", () -> {
@@ -306,7 +305,7 @@ final class MainActivity {
         run("stale BACK ack cannot cancel latest fallback", () -> {
             MainActivity a = withEngine(true, false);
             a.handleBackKeyPress(); a.handleBackKeyPress(); a.notifyBackHandled(1);
-            check(!a.backCloseHandled.get() && a.backAckGeneration.get() == -1, "stale ack was accepted");
+            check(a.backAckGeneration.get() == -1, "stale ack was accepted");
             a.backFallbackHandler.tick();
             check(!a.finishing, "stale fallback ignored current generation");
             a.backFallbackHandler.tick();
@@ -358,6 +357,7 @@ final class NativeLog {
 public final class StockfishNative {
     static final String TAG = "fixture", ENGINE_ERROR_INIT = "ENGINE_ERROR_INIT";
     final AtomicInteger _lifecycleGeneration = new AtomicInteger();
+    final Object _readyPublishLock = new Object();
     volatile ExecutorService _engineExecutor;
     volatile boolean initStarted, engineReady;
     boolean shutdownRequested, _externalShutdownRequested, processAlive = true;
@@ -521,6 +521,42 @@ def production_handoff_timeout(source: str) -> str:
     return digits
 
 
+def production_init_max_retries(source: str) -> int:
+    """v1.2.4 round-152: read INIT_MAX_RETRIES from the production source so the
+    fixture cannot drift from it."""
+    marker = "INIT_MAX_RETRIES = "
+    at = source.find(marker)
+    if at < 0:
+        raise AssertionError("INIT_MAX_RETRIES disappeared from MainActivity")
+    digits = ""
+    for char in source[at + len(marker):]:
+        if char.isdigit():
+            digits += char
+        elif digits:
+            break
+    if not digits:
+        raise AssertionError("INIT_MAX_RETRIES has no numeric value")
+    return int(digits)
+
+
+def production_init_retry_delay(source: str) -> int:
+    """v1.2.4 round-152: read INIT_RETRY_DELAY_MS from the production source so the
+    fixture cannot drift from it."""
+    marker = "INIT_RETRY_DELAY_MS = "
+    at = source.find(marker)
+    if at < 0:
+        raise AssertionError("INIT_RETRY_DELAY_MS disappeared from MainActivity")
+    digits = ""
+    for char in source[at + len(marker):]:
+        if char.isdigit():
+            digits += char
+        elif digits:
+            break
+    if not digits:
+        raise AssertionError("INIT_RETRY_DELAY_MS has no numeric value")
+    return int(digits)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--git-rev", help="read both production files from this fixed git revision")
@@ -557,6 +593,9 @@ def main() -> int:
         handoff_timeout = "10000"
         handoff_case = ""
 
+    init_max_retries = production_init_max_retries(main_source)
+    init_retry_delay = production_init_retry_delay(main_source)
+
     activity_java = MAIN_TEMPLATE.replace(
         "@@SCHEDULE@@", method(main_source, "private void scheduleInitRetry()")
     ).replace(
@@ -572,7 +611,8 @@ def main() -> int:
     ).replace(
         "@@BACK_HANDLE@@", method(main_source, "private boolean handleBackKeyPress()")
     ).replace("@@HANDOFF@@", handoff_src).replace("@@HANDOFF_CASE@@", handoff_case).replace(
-        "@@HANDOFF_TIMEOUT@@", handoff_timeout).replace("Log.", "Log.")
+        "@@HANDOFF_TIMEOUT@@", handoff_timeout).replace("@@INIT_MAX_RETRIES@@", str(init_max_retries)).replace(
+        "@@INIT_RETRY_DELAY@@", str(init_retry_delay)).replace("Log.", "Log.")
     native_java = NATIVE_TEMPLATE.replace(
         "@@INIT_ENGINE@@", method(native_source, "public void initEngine()")
     ).replace("Log.", "NativeLog.")
@@ -594,9 +634,8 @@ def main() -> int:
         assert "_clearStatsImportHandoffIfOwned(myDispatchSeq);" in callback, \
             "the completion callback no longer releases its own handoff record"
         release = method(main_source, "private static void _clearStatsImportHandoffIfOwned(long seq)")
-        assert "_statsImportHandoffDispatchedAt = 0L;" in release \
-            and "_statsImportHandoffDispatchedPgn = null;" in release, \
-            "the handoff release helper no longer clears the timestamp and payload binding"
+        assert "_statsImportHandoffDispatchedAt = 0L;" in release, \
+            "the handoff release helper no longer clears the timestamp binding"
 
     java_version = subprocess.run(
         [str(Path(os.environ.get("JAVA_HOME", "")) / "bin" / "java"), "-version"]

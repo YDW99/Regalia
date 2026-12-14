@@ -158,7 +158,8 @@ check(run("gameOver===null"),'player black: the claim prompt does NOT end the ga
       s=ns;states.push(cloneS(s));
     }
     const pk=_positionKey(s);
-    _setAcceptedDrawClaim(pk,'draw_repetition',s.posCount.get(pk)||0);
+    const step=states.length-1;
+    _setAcceptedDrawClaim(pk,'draw_repetition',s.posCount.get(pk)||0,step);
     ({step0:gameStatus(states[0]),mid:gameStatus(states[4]),last:gameStatus(states[states.length-1]),live:gameStatus(s)})
   `,sb);
   check(!!res&&res.step0==='ongoing'&&res.mid==='ongoing','R137b an earlier occurrence of the accepted position is NOT terminal',res);

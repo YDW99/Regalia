@@ -58,9 +58,15 @@ for label, script in CHECKS:
         failed.append(label)
         continue
     started = time.time()
-    proc = subprocess.run([sys.executable, str(path)], capture_output=True, text=True)
+    try:
+        proc = subprocess.run([sys.executable, str(path)], capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        elapsed = time.time() - started
+        print('TIMEOUT %-42s (%s, %.1fs)' % (label, script, elapsed))
+        failed.append(label)
+        continue
     elapsed = time.time() - started
-    passes = proc.stdout.count('PASS ')
+    passes = sum(1 for line in proc.stdout.splitlines() if line.startswith('PASS '))
     if proc.returncode == 0 and passes > 0:
         print('PASS %-42s (%s, %d checks, %.1fs)'
               % (label, script, passes, elapsed))

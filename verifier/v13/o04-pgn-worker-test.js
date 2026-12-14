@@ -348,7 +348,7 @@ const B=baselineSandbox;
 
 console.log('== O-04 PGN worker verification ==');
 console.log('NOTE the bundle under test is the freshly assembled production build of the current sources');
-for(const n of H.loadProductionBundle?[]:[]){/* no-op */}
+
 
 // ---------------------------------------------------------------------------
 // 1. The worker source is self-contained.

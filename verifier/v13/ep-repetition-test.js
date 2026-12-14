@@ -118,6 +118,7 @@ check(before===JSON.stringify([...(afterPush.posCount||new Map())]),'trial does 
 
 /* --- D. incremental == full, and unmakeMv is exact --- */
 const s2=structuredClone(free);
+s2.epTarget={row:2,col:4};
 const mv=G.allLegalMoves(s2)[0];
 const h0=G.computeHash(s2);
 const undo=G.makeMvInPlace(s2,mv);

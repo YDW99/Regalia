@@ -91,9 +91,6 @@ const CHESS960='bqnb1rkr/pp3ppp/3ppn2/2p5/5P2/P2P4/NPP1P1PP/BQ1BNRKR w HFhf - 2 
   check(!!st,'the Chess960 starting position parses');
   if(st){
     const d1=perft(st,1),d2=perft(st,2),d3=perft(st,3);
-    // The counts are computed from the SAME generator, so they only pin the
-    // ordering: a generator that ignored the Chess960 castling rules would
-    // produce a different (smaller) tree.
     // round-89 (CodeRabbit 03:30, Minor): the old checks were `d2===d2`
     //   (always true) and `d3>d2` (accepts any wrong count). The three values
     //   below were INDEPENDENTLY verified with python-chess 1.11.2 using

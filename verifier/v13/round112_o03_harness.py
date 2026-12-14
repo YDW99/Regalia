@@ -213,10 +213,10 @@ public class Context {
 
 SYSTEMCLOCK_STUB = '''package android.os;
 /**
- * The clock advances by one second per reading. The production readyok wait
- * polls SystemClock.elapsedRealtime() against a 3s deadline, so a fake engine
- * that never answers is exercised in milliseconds instead of 3 real seconds
- * per option (the baseline needs nine of those).
+ * The clock advances by one second per reading. This is the baseline/historical
+ *口径; HEAD uses latch.await(timeoutMs, TimeUnit.MILLISECONDS) instead of
+ * SystemClock polling. The fake engine that never answers is exercised in
+ * milliseconds instead of 3 real seconds per option (the baseline needs nine of those).
  */
 public final class SystemClock {
   private static long now = 0L;

@@ -76,8 +76,9 @@ const A='1. e4 e5 2. Nf3 Nc6',B='1. d4 d5 2. c4 e6';
     const h=harness();
     check(h.run("typeof _invalidateHeatmapCache")==='function','PGN invalidation has one generation-aware production helper');
     if(h.run("typeof _invalidateHeatmapCache")==='function'){
-      h.renderPgn(A);const generation=h.run('_heatmapGeneration');h.run('_invalidateHeatmapCache();');h.renderPgn(A);
-      check(h.requests.length===2&&h.run('_heatmapGeneration')===generation+1,'new PGN generation restarts the same content key without reusing its old task');
+      h.renderPgn(A);const generation=h.run('_heatmapGeneration');const before=h.requests.length;
+      h.run("onStatsPGNFileRead('1. d4 d5 *','')");h.run('_r114RenderCalls=0');h.renderPgn(A);
+      check(h.requests.length===before+1&&h.run('_heatmapGeneration')===generation+1,'new PGN generation restarts the same content key without reusing its old task');
       h.requests[0].resolve({result:{owner:'pre-import'}});await flush();
       check(h.run('_heatmapCacheResult')===null&&h.run('_r114RenderCalls')===0,'pre-import completion is invalid even when content key is unchanged');
       h.requests[1].resolve({result:{owner:'post-import'}});await flush();
