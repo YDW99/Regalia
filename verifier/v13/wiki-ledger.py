@@ -102,11 +102,10 @@ def main() -> int:
         for name in sorted(have - want):
             problems.append(f"{rel}/README.license does not list existing {name!r}")
 
-    size = lines = 0
-    digest = hashlib.sha256(BUNDLE.read_bytes()).hexdigest()
-    size = BUNDLE.stat().st_size
-    with BUNDLE.open(encoding="utf-8") as handle:
-        lines = sum(1 for _ in handle)
+    data = BUNDLE.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    size = len(data)
+    lines = data.count(b"\n")
 
     # The root ledger carries the bundle's own record: another ledger's correct
     # pointer must never stand in for a missing one here.
