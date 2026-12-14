@@ -335,6 +335,12 @@ fifo_expectations = {
         'post-watchdog late readyok confirms the current batch and refreshes once, without releasing the next waiter',
     'FIFO_AFTER_WATCHDOG_SECOND result=true pending=0':
         'post-watchdog waiter requires its own response',
+    # round-153: the guard must also hold when the replacement lands BEFORE the watchdog, i.e.
+    #   a readyok that reaches the live (non-abandoned) branch must not confirm a replaced batch.
+    'FIFO_REPLACED_LIVE aConfirmed=false bConfirmed=false pending=1 refresh=0':
+        'a batch replaced before its watchdog is neither confirmed nor refreshed by its own readyok',
+    'FIFO_REPLACED_LIVE_B bConfirmed=true aConfirmed=false pending=0 refresh=1':
+        'the replacement batch after a live replacement is confirmed by its own readyok',
     # v1.2.4 round-139b: the round-138b !isReplaced() guard — a replaced batch stays unconfirmed
     #   and must not refresh the panel when its late readyok arrives.
     'FIFO_REPLACED_LATE aConfirmed=false bConfirmed=false pending=1 refresh=0':

@@ -188,6 +188,7 @@ check((drawChart.match(/<polyline/g)||[]).length===1&&!drawChart.includes('580,'
 const drawMidChart=sr("renderEvalChart([{eval:100,mate:0},{eval:0,kind:'terminal',result:'1/2-1/2'},{eval:-100,mate:0}])");
 check((drawMidChart.match(/<polyline/g)||[]).length===2,'R139j a terminal draw between two evals keeps two segments');
 check(drawMidChart.includes('20,')&&drawMidChart.includes('580,'),'R139j the two segments still end at the first and third move positions');
+check((drawMidChart.match(/<circle /g)||[]).length===2&&drawMidChart.includes('<circle cx="20" ')&&drawMidChart.includes('<circle cx="580" '),'R139j both sides of the draw breakpoint render a visible dot at their own x');
 
 // Exercise actual selection rendering: the second real move is White and must
 // retain evalData[tokenIdx] even though it is moves[1] after placeholder removal.

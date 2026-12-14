@@ -373,15 +373,20 @@ def main() -> int:
     # --- structural contracts ------------------------------------------------
     shutdown = method(production, "private void shutdownInternal(boolean externalRequest)")
     lock = shutdown.find("synchronized (_readyPublishLock)")
-    external = shutdown.find("_externalShutdownRequested = true;")
-    bump = shutdown.find("_lifecycleGeneration.incrementAndGet();")
-    flag = shutdown.find("shutdownRequested = true;")
-    ready_ok = shutdown.find("synchronized (_readyOkLock)")
     interrupt = shutdown.find(".interrupt();")
-    assert min(lock, external, bump, flag, ready_ok, interrupt) >= 0, "shutdownInternal lost a marker"
-    assert lock < external < bump < flag < ready_ok, \
+    assert min(lock, interrupt) >= 0, "shutdownInternal lost a marker"
+    # The CRITICAL SECTION itself, not a text position: moving the closing brace
+    # above these writes keeps every offset ordered while publishing them unlocked.
+    lock_body = method(shutdown, "synchronized (_readyPublishLock)")
+    external = lock_body.find("_externalShutdownRequested = true;")
+    bump = lock_body.find("_lifecycleGeneration.incrementAndGet();")
+    flag = lock_body.find("shutdownRequested = true;")
+    ready_ok = lock_body.find("synchronized (_readyOkLock)")
+    assert min(external, bump, flag, ready_ok) >= 0, \
         "the external marker, generation and shutdownRequested must share _readyPublishLock"
-    assert bump < interrupt and flag < interrupt, \
+    assert external < bump < flag < ready_ok, \
+        "the external marker, generation and shutdownRequested must share _readyPublishLock"
+    assert shutdown.find(lock_body) + len(lock_body) < interrupt, \
         "the lifecycle generation / shutdownRequested must be set BEFORE the heartbeat join"
     print("PASS shutdownInternal seals external and lifecycle state before interrupting the heartbeat")
 

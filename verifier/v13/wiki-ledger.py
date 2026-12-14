@@ -97,6 +97,12 @@ def main() -> int:
 
     chess_pointer = re.compile(r"`chess\.html`\s+SHA-256\s+`([0-9a-f]{64})`")
     chess_size = re.compile(r"/\s*(\d+)\s+B\s+/\s*(\d+)\s+LF")
+    # The root ledger carries the bundle's own record: another ledger's correct
+    # pointer must never stand in for a missing one here.
+    root_head = ("\n".join(ROOT_LEDGER.read_text(encoding="utf-8").splitlines()[:6])
+                 if ROOT_LEDGER.is_file() else "")
+    if not chess_pointer.search(root_head):
+        problems.append("src/main/README.license: no chess.html SHA-256 pointer")
     checked = 0
     for ledger_path in ROOT.rglob("README.license"):
         head = "\n".join(ledger_path.read_text(encoding="utf-8").splitlines()[:6])

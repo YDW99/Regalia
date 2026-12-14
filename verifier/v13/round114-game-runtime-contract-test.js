@@ -548,7 +548,7 @@ async function exercise(name,body){
       _confirmSetupGameStart();
       window.__exp={cfg:window._setupStartCfg,pending:isSetupStartPending(),
         clocks:gameClocks?{baseSec:gameClocks.baseSec,white:gameClocks.white&&gameClocks.white.remainingSec,black:gameClocks.black&&gameClocks.black.remainingSec}:null};
-      window.__fields={setupStartBase:{value:'601.5',valueAsNumber:601.5,focus(){}}};
+      window.__fields={setupStartBase:{value:'599.5',valueAsNumber:599.5,focus(){}}};
       window._setupStartCfg={type:'sudden',baseSec:300,incrementSec:0,delaySec:0};
       setSetupStartPending(true);
       _confirmSetupGameStart();
@@ -561,7 +561,7 @@ async function exercise(name,body){
     `);
     check(run(s,'__exp.cfg===null&&__exp.pending===false'),'R136 2e2 starts a 200-minute game, exactly like 200',run(s,'__exp'));
     check(run(s,'!!__exp.clocks&&__exp.clocks.baseSec===12000&&__exp.clocks.white===12000&&__exp.clocks.black===12000'),'R137b the created clock carries the parsed 200 minutes, not the stale cfg.baseSec',run(s,'__exp'));
-    check(run(s,'__frac.cfg!==null&&__frac.pending===true&&__frac.toasts.length===1'),'R136 601.5 is refused, not truncated to 600',run(s,'__frac'));
+    check(run(s,'__frac.cfg!==null&&__frac.pending===true&&__frac.toasts.length===1'),'R136 599.5 is refused by the integer rule alone, inside the range',run(s,'__frac'));
     check(run(s,'__big.cfg!==null&&__big.pending===true&&__big.toasts.length===2'),'R136 1e3 is refused, not clamped into range',run(s,'__big'));
   });
 

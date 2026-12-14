@@ -336,6 +336,7 @@ public final class AssetCapHarness {
   AssetManager getAssets(){ return assets; }
 __METHOD__
   public static void main(String[] args) throws Exception {
+    if(MAX_ASSET_BASE64_BYTES!=1048576) throw new AssertionError("the asset cap must be exactly 1048576 bytes");
     byte[] small=new byte[100];
     java.util.Arrays.fill(small,(byte)65);
     AssetManager.FILES.put("small.bin",small);

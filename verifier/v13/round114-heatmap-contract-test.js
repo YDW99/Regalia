@@ -77,7 +77,11 @@ const A='1. e4 e5 2. Nf3 Nc6',B='1. d4 d5 2. c4 e6';
     check(h.run("typeof _invalidateHeatmapCache")==='function','PGN invalidation has one generation-aware production helper');
     if(h.run("typeof _invalidateHeatmapCache")==='function'){
       h.renderPgn(A);const generation=h.run('_heatmapGeneration');const before=h.requests.length;
-      h.run("onStatsPGNFileRead('1. d4 d5 *','')");h.run('_r114RenderCalls=0');h.renderPgn(A);
+      // round-153: the current file-import path always carries a token — a foreign one must be
+      //   dropped before it can touch the PGN or the heatmap generation.
+      h.run("_statsSetImportToken('r153-current');onStatsPGNFileRead('1. c4 e5 *','','r153-stale');");
+      check(h.run('_payload.pgn')===A&&h.run('_heatmapGeneration')===generation,'a result carrying a foreign import token changes neither the PGN nor the heatmap generation');
+      h.run("onStatsPGNFileRead('1. d4 d5 *','','r153-current')");h.run('_r114RenderCalls=0');h.renderPgn(A);
       check(h.requests.length===before+1&&h.run('_heatmapGeneration')===generation+1,'new PGN generation restarts the same content key without reusing its old task');
       h.requests[0].resolve({result:{owner:'pre-import'}});await flush();
       check(h.run('_heatmapCacheResult')===null&&h.run('_r114RenderCalls')===0,'pre-import completion is invalid even when content key is unchanged');

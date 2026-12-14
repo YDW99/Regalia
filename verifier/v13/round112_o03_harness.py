@@ -684,6 +684,25 @@ def build_transport(stockfish_src, has_batch):
         System.out.println("FIFO_AFTER_WATCHDOG_SECOND result=" + afterWatchdogResult[0]
                 + " pending=" + transport.pendingReadyCount());
 
+        // round-153: the same guard for a batch replaced BEFORE its watchdog fired. The
+        //   scenario below only reaches confirm() through the abandoned branch; here the
+        //   replacement batch's own readyok must never confirm the batch it displaced.
+        reset(-1, false);
+        helper.applySettings();
+        EngineConfigHelper.OptionBatchResult liveReplacedBatch = lastResult;
+        helper.applySettings();
+        EngineConfigHelper.OptionBatchResult liveReplacementBatch = lastResult;
+        transport.respondReadyOk();
+        System.out.println("FIFO_REPLACED_LIVE aConfirmed=" + liveReplacedBatch.isConfirmed()
+                + " bConfirmed=" + liveReplacementBatch.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
+        transport.respondReadyOk();
+        System.out.println("FIFO_REPLACED_LIVE_B bConfirmed=" + liveReplacementBatch.isConfirmed()
+                + " aConfirmed=" + liveReplacedBatch.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
+
         // v1.2.4 round-139b: a batch that has been REPLACED must not be confirmed by its late
         //   readyok, and must not refresh the panel (the round-138b !isReplaced() guard).
         reset(-1, false);

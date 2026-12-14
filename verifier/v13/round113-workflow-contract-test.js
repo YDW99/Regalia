@@ -147,8 +147,15 @@ function checkDocumentationContracts() {
   const direct = new Set([...unzip.matchAll(
     /^\s+(?:REGALIA_STAGE_MANIFEST="\$STAGE_MANIFEST"\s+)?python3\s+(verifier\/(?:v11|v13)\/(?:source-gate|integration-tests)\.py)\s/gm,
   )].map((match) => match[1]));
-  const batteryCount = guarded.length + direct.size;
+  const entries = new Set([...guarded, ...direct]);
+  const batteryCount = entries.size;
   assert.equal(direct.size, 4, 'source/integration invocation shape changed');
+  // The count alone cannot see one entry swapped for a duplicate of another.
+  assert.equal(guarded.length, new Set(guarded).size, 'a verifier entry is invoked twice');
+  assert.equal(batteryCount, guarded.length + direct.size,
+    'the battery entry sets overlap, so an entry is not really guarded');
+  assert.ok(entries.has('verifier/v11/forbidden-suffix-test.py'),
+    'forbidden-suffix-test.py is no longer wired into the battery');
   // v1.2.4 round-116: round116-run-all.py joins the battery (31 -> 32).
   // v1.2.4 round-152: forbidden-suffix-test.py joins the battery (32 -> 33).
   assert.equal(batteryCount, 33, 'documented verifier battery size is stale');

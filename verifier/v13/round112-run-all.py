@@ -34,6 +34,7 @@ Run:  JAVA_HOME=<jdk> python3 verifier/v13/round112-run-all.py
 """
 from pathlib import Path
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -58,15 +59,25 @@ for label, script in CHECKS:
         failed.append(label)
         continue
     started = time.time()
+    # Each check owns a process group: a hung JVM is a child of the check, and
+    # killing only the direct child would leave it holding the box for the rest
+    # of the run. Same exit-code / PASS rules as before on a normal exit.
+    proc = subprocess.Popen([sys.executable, str(path)], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
-        proc = subprocess.run([sys.executable, str(path)], capture_output=True, text=True, timeout=300)
+        stdout, stderr = proc.communicate(timeout=300)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
         elapsed = time.time() - started
         print('TIMEOUT %-42s (%s, %.1fs)' % (label, script, elapsed))
         failed.append(label)
         continue
     elapsed = time.time() - started
-    passes = sum(1 for line in proc.stdout.splitlines() if line.startswith('PASS '))
+    passes = sum(1 for line in stdout.splitlines() if line.startswith('PASS '))
     if proc.returncode == 0 and passes > 0:
         print('PASS %-42s (%s, %d checks, %.1fs)'
               % (label, script, passes, elapsed))
@@ -76,8 +87,8 @@ for label, script in CHECKS:
                   else 'zero assertions' if proc.returncode == 0
                   else 'exit code %d' % proc.returncode)
         print('%s %-42s (%s, %s, %.1fs)' % (state, label, script, reason, elapsed))
-        sys.stdout.write(proc.stdout[-4000:])
-        sys.stderr.write(proc.stderr[-4000:])
+        sys.stdout.write(stdout[-4000:])
+        sys.stderr.write(stderr[-4000:])
         failed.append(label)
 
 if failed:
