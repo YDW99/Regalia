@@ -684,6 +684,15 @@ jobs:
           with zipfile.ZipFile("upload.zip") as archive:
               for rel, original, declared in rows:
                   target = os.path.join("/tmp/candidate", rel)
+                  # round-155 (N02): a symlink in the candidate tree (git can
+                  #   track one in a later commit) must never be followed out
+                  #   of /tmp/candidate by open(target, "wb").
+                  probe = "/tmp/candidate"
+                  for part in rel.split("/"):
+                      probe = os.path.join(probe, part)
+                      if os.path.islink(probe):
+                          print(f"::error::refusing to write through symlink: {probe}")
+                          sys.exit(1)
                   os.makedirs(os.path.dirname(target), exist_ok=True)
                   written = 0
                   with archive.open(original) as reader, open(target, "wb") as writer:
