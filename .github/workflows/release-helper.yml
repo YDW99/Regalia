@@ -120,6 +120,7 @@ jobs:
             const PER_PAGE = 100;
             const MAX_RELEASE_PAGES = 10;   // hard cap: 1000 releases
             const comparable = [];
+            const comparableIds = new Set();
             let releaseListExhausted = false;
             for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
               const { data: batch } = await github.rest.repos.listReleases({
@@ -129,8 +130,14 @@ jobs:
                 page,
               });
               if (!batch.length) { releaseListExhausted = true; break; }
-              // FIX-26: drafts are never a valid baseline.
-              comparable.push(...batch.filter(r => !r.draft));
+              // FIX-26: drafts are never a valid baseline. A release created
+              //   while later pages are fetched can shift the list and repeat
+              //   an id, so keep only the first non-draft entry per id.
+              for (const r of batch) {
+                if (r.draft || comparableIds.has(r.id)) continue;
+                comparableIds.add(r.id);
+                comparable.push(r);
+              }
 
               // A baseline exists iff the current release is in the collected
               //   list AND a non-draft release follows it (list is sorted by
@@ -305,16 +312,25 @@ jobs:
             const CATEGORY_PRIORITY = [
               'Bug Fixes', 'Features', 'Improvements', 'Documentation', 'Build / CI',
             ];
+            // Conventional-commit prefixes decide the bucket before word
+            //   matching, so "docs: fix typo" is Documentation, not Bug Fixes.
+            const CONVENTIONAL_TYPES = {
+              feat: 'Features', fix: 'Bug Fixes', docs: 'Documentation',
+              build: 'Build / CI', ci: 'Build / CI',
+              perf: 'Improvements', refactor: 'Improvements',
+            };
             for (const item of commitsData) {
               const subject = item.commit.message.split('\n')[0];
               const sha = item.sha.substring(0, 7);
               const author = item.author?.login || item.commit.author?.name || 'unknown';
               const line = `- ${subject} (@${author}) \`${sha}\``;
 
+              const prefix = /^([a-z]+)(?:\([^)]*\))?!?:/i.exec(subject);
+              const prefixed = prefix && CONVENTIONAL_TYPES[prefix[1].toLowerCase()];
               const hits = matchers
                 .filter(([, re]) => re.test(subject))
                 .map(([category]) => category);
-              const bucket = CATEGORY_PRIORITY.find(c => hits.includes(c)) || 'Other';
+              const bucket = prefixed || CATEGORY_PRIORITY.find(c => hits.includes(c)) || 'Other';
               categories[bucket].push(line);
             }
             let notes = `## What's New in ${release.tag_name}\n\n`;

@@ -52,6 +52,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Require the upload branch
+        if: github.ref_name != 'upload'
+        run: |
+          echo "::error::publish-wiki.yml must run on the upload branch (got ${GITHUB_REF_NAME})"
+          exit 1
+
       - name: Check out the repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
