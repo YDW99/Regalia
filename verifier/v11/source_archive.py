@@ -280,8 +280,10 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   shared retry budget, clearLastApplied() takes the option-send lock, the SAF failure toast
 #   respects the import generation, the PGN stash is decided per request id, the setup clock
 #   config is built from the validated fields and the docs were corrected. Rebuilt chess.html.
-#   Current SHA-256 015b16cb334622c511c91fbfd8b261c35a6bf309a34012a7da843d5fdef0222b / 1853600 B / 30194 LF.
-BUNDLE_SHA256 = "ce418a794b4c2fd85b5eefbe40715251bd91503eed606870da510145a4a5fe24"
+#   Historical round-133 SHA-256 015b16cb334622c511c91fbfd8b261c35a6bf309a34012a7da843d5fdef0222b / 1853600 B / 30194 LF.
+# v1.2.4 round-152: rebuilt after the review-fix batch; the round-151 pin
+#   ce418a794b4c2fd85b5eefbe40715251bd91503eed606870da510145a4a5fe24 is retained in PATCH-NOTES.md.
+BUNDLE_SHA256 = "301cc65615799b2457c7d0648c642380be221f6d945dbfd878e802a302a6a48e"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
@@ -477,6 +479,7 @@ def _required_entries() -> set[str]:
         "verifier/README.md", "verifier/runs/recovery-round71.md", "verifier/runs/recovery-round72.md",
         "verifier/runs/round71-audit.md", "verifier/runs/round72-audit.md",
         "verifier/v11/round72-acceptance.md", "verifier/v11/source_archive.py",
+        "verifier/v11/source-gate.py", "verifier/v11/_gate_common.py",
         "verifier/v11/secret_scan.py", "verifier/v11/archive_scan.py",
         "verifier/v11/negative-tests.py", "verifier/v11/integration-tests.py",
         "verifier/v11/browser-download.py", "verifier/v11/run-and-log.sh",

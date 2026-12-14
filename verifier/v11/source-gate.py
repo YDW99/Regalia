@@ -25,7 +25,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import xml.etree.ElementTree as ET
 
 # F-04 (round-112): the sibling source_archive module is read ONLY to detect
@@ -33,7 +32,6 @@ import xml.etree.ElementTree as ET
 #   defined IN PLACE, never taken from the tree under verification.
 from source_archive import FORBIDDEN_SUFFIXES as _SOURCE_ARCHIVE_FORBIDDEN_SUFFIXES
 from source_archive import protected_license_metadata
-import hashlib
 
 DEFAULT_BASE = "f78317919818a02c1fa169a99b85cad6ebf8a1fe"
 ROUND72_START = "a245de549b473812aa36f0158f3f8b1a98a4a3e5"
@@ -59,23 +57,10 @@ if _GATE_COMMON_DIR not in _sys.path:
     _sys.path.insert(0, _GATE_COMMON_DIR)
 from _gate_common import (  # noqa: E402
     ROOT,
-    _CONT_START,
-    _DANGEROUS,
-    _DIAG_FALLBACKREASON,
-    _DIAG_MISSINGKEYS,
-    _DIAG_START,
-    _FALLBACK_IF,
     _NSC_EFFECTIVE_SHA,
-    _RO_INTERP,
-    _WARNING_STMT,
-    _continues_line,
-    _fallback_block_end,
-    _group_statements,
     _normalize_fallback_warnings,
     _nsc_effective_sha,
     _parse_stage_manifest,
-    _properties_natural_lines,
-    _replace_readonly_interpolations,
     assert_forbidden_suffix_contract,
     effective_properties,
     forbidden_material_in_candidates,
@@ -109,7 +94,6 @@ def check(name: str, condition: bool) -> None:
 #   Bump the constant below in the SAME commit as a Gradle version bump.
 _O12_DISTRIBUTION_SHA256 = (
     "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6")
-_O12_SHA_LINE = "distributionSha256Sum=" + _O12_DISTRIBUTION_SHA256 + "\n"
 
 
 def _o12_wrapper_properties_ok(current: str, base: str) -> bool:
@@ -183,6 +167,26 @@ def _o06_strip_pinned_block(effective: str):
 # to the fixed-base shape before comparing; every unrelated effective line is
 # still compared. A missing, duplicated or modified replacement fails closed.
 _R113_BUILD_RESTORES = (
+    # round-152 R23: restore the exact reviewed missing-keystore diagnostic to
+    # its round-113 shape before the older mappings below run. The complete
+    # active block is pinned; absent, duplicated or edited forms fail closed.
+    (
+        '    if (buildsRelease && !releaseSigningConfigured) {\n'
+        "        def keystorePath = providers.environmentVariable('RELEASE_KEYSTORE_PATH').orElse('').get()\n"
+        '        def hasPath = !keystorePath.isEmpty()\n'
+        '        def pathExists = hasPath && file(keystorePath).exists()\n'
+        '        def msg = hasPath && !pathExists\n'
+        "                ? 'Release keystore file does not exist at the configured RELEASE_KEYSTORE_PATH. Create or place the keystore at that path, or correct RELEASE_KEYSTORE_PATH. Also set RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.'\n"
+        "                : 'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.'\n"
+        '        throw new GradleException(msg)\n'
+        '    }',
+        '    if (buildsRelease && !releaseSigningConfigured) {\n'
+        '        throw new GradleException(\n'
+        "                'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / ' +\n"
+        "                'RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD ' +\n"
+        "                'environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.')\n"
+        '    }',
+    ),
     (
         'def versionPropsFile = file("version.properties")',
         'def versionPropsFile = file("version.properties")\n'
@@ -344,50 +348,12 @@ def manifest_permissions(source: str) -> set[tuple[str, str, str]]:
 #           A repeated, already-verified def name now refuses normalization
 #           for the whole block, leaving the duplicate in the comparison.
 # ---------------------------------------------------------------------------
-
-# READ-ONLY interpolation bodies. `fullmatch` is required, so
-#   `System.exit(0)`, `new Foo()`, `x = 1`, `throw ...` and arbitrary method
-#   calls are all refused. `${missingKeys.join(', ')}` is the one allowed
-#   method call (a pure read of a local list).
-# round-98 B-03 (CodeRabbit): the old second alternative accepted ANY
-#   property chain as "read-only". In Groovy that is false -- `File.text`
-#   performs an implicit file read, so `println "${versionPropsFile.text}"`
-#   was normalised to `__RO_INTERP__` and a real change to the diagnostic
-#   output became invisible to the build-configuration comparison.
-#   Only the interpolation bodies actually used by the verified diagnostic
-#   block are accepted now; everything else makes the block keep its ORIGINAL
-#   text (ok=False), which fails the comparison instead of hiding a change.
-
-# A dangerous token anywhere in a candidate statement refuses the block.
-# This is defence-in-depth ON TOP of the strict fullmatch below, not a
-# substitute for it (the third review explicitly warned that merely
-# extending a bad-word list cannot prove an arbitrary RHS is side-effect free).
-
-# Def statement START -- used ONLY to begin a logical group, never to
-# accept/ignore the statement. The FULL group is validated below.
-
-# Continuation lines may only extend an EXISTING group. A standalone line
-# starting with `"` / `?` / `:` is therefore never silently skipped.
-
-# After interpolations are replaced by __RO_INTERP__, these are the ONLY two
-# diagnostic statements allowed. The COMPLETE right-hand side is pinned:
-# renaming a variable, adding `; something`, or changing the expression shape
-# fails fullmatch and keeps the block in the comparison.
-
-# FIX-40: the OUTPUT SINK is captured, not counted. Gradle's default log
-#   level hides logger.info, so swapping println -> logger.info must be
-#   visible to check 12 even when the message text is byte-identical.
-#   The literal may contain `__RO_INTERP__` (verified above) or a backslash
-#   escape such as `\${...}` (FIX-39: NOT an interpolation).
-
-
-
-
-
-
-
-
-
+# round-109: the statement-level validator mechanism (_RO_INTERP_, _DANGEROUS,
+#   _CONT_START, _WARNING_STMT, _DIAG_*, _FALLBACK_IF and the grouping helpers)
+#   lives in verifier/v11/_gate_common.py. The comments that used to be here
+#   were moved there in the SAME commit; what remains below is the v11-specific
+#   effective-form script extractor.
+# ---------------------------------------------------------------------------
 
 def effective_gradle_script(source: str) -> str:
     """v1.2.3 round-80 (CodeRabbit PR#60 re-review): the EFFECTIVE form of a
@@ -746,12 +712,13 @@ def main() -> None:
         #   ("rulesets/java/quickstart.xml" and the ControlStatementBraces exclude),
         #   so a comment-only edit cannot break it.
         "config/pmd-ruleset.xml",
-        # v1.2.4 round-96 (W0-1 / VER-01): the v1 watchdog harness is a
-        #   LIVING test that must express round-94's dual-clock semantics.
-        #   This path is not in any allowed_prefix and was absent from the
-        #   fixed-base allowlist, so editing it would be OUT_OF_SCOPE.
-        #   RANGE REGISTRATION only — NOT a security relaxation; check()
-        #   counts stay 27/38.
+        # v1.2.4 round-96 (W0-1 / VER-01): the v1 watchdog harness is
+        #   ARCHIVED evidence (LIVE-MANIFEST.md: 44 passed, 2 failed on
+        #   current tree). It is preserved for historical regression
+        #   reference, not as a living gate. This path is not in any
+        #   allowed_prefix and was absent from the fixed-base allowlist,
+        #   so editing it would be OUT_OF_SCOPE. RANGE REGISTRATION only
+        #   — NOT a security relaxation; check() counts stay 27/38.
         "verifier/v1/eval-stale-harness.js",
         # v1.2.4 round-84 (R77 residual-fix round): the BUG-01/02/03/04/09,
         #   ROB-08/BUG-06/10, FUNC-02/03/04 JS-side fixes and the five
@@ -879,6 +846,15 @@ def main() -> None:
         "gradle/wrapper/gradle-wrapper.properties",
         "src/main/assets/chess.src/pgn-standard.js",
         "src/main/assets/chess.src/state-store.js",
+        # round-152: exact paths carrying the reviewed R23/D22, PR-template,
+        # contributing-guide and security-governance corrections. No new
+        # directory prefix and no additional check() call are introduced.
+        "proguard-rules.pro",
+        ".github/PULL_REQUEST_TEMPLATE-en.md",
+        ".github/PULL_REQUEST_TEMPLATE-zh.md",
+        "CONTRIBUTING-en.md",
+        "CONTRIBUTING-zh.md",
+        "SECURITY_FIXES.md",
     }
     allowed_prefixes = (".github/assets/",
                         # round-97 (R97-X2): .github/assets/ holds the
@@ -953,6 +929,8 @@ def main() -> None:
             _nsc_bad = True
     if _nsc_bad:
         out_of_scope = sorted(out_of_scope + ["src/main/res/xml/network_security_config.xml: effective XML changed"])
+    if out_of_scope:
+        print("OUT_OF_SCOPE " + "\nOUT_OF_SCOPE ".join(out_of_scope))
     check("no out-of-scope repository changes against fixed base", not out_of_scope)
     check("round-70 audit erratum appended", "round-71 ERRATUM" in text("verifier/runs/round70-audit.md"))
     check("recovery honesty record", "NOT represented as surviving" in text("verifier/runs/recovery-round71.md"))

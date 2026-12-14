@@ -795,6 +795,17 @@ def test_license_budget_order() -> None:
     passed("protected license budget scan precedes CRC decompression")
 
 
+def test_required_entries_complete() -> None:
+    # round-152 R39: v11 source-gate.py and _gate_common.py must be required
+    required = source_archive._required_entries()
+    if "verifier/v11/source-gate.py" not in required:
+        raise AssertionError("source-gate.py missing from v11 required entries")
+    passed("v11 source-gate.py is required")
+    if "verifier/v11/_gate_common.py" not in required:
+        raise AssertionError("_gate_common.py missing from v11 required entries")
+    passed("v11 _gate_common.py is required")
+
+
 def main() -> None:
     test_wrapper()
     test_wrapper_signal()
@@ -812,7 +823,9 @@ def main() -> None:
     test_directory_member_budget()
     test_license_budget_order()
     test_walk_errors()
-    if not (checks == 32):
+    test_required_entries_complete()
+    # round-152 R39: 32 -> 34 (two new required-entries checks)
+    if not (checks == 34):
         raise SystemExit("FAIL: " + str(checks))
     print(f"V11-NEGATIVE-PRIMITIVES OK: {checks}/{checks}")
 
