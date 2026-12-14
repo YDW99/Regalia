@@ -68,11 +68,23 @@ def expect_assertion(call, marker: str | None = None) -> str:
 
 
 def copy_payload(destination: Path) -> None:
+    present = set()
     for source in payload_files(ROOT):
         relative = source.relative_to(ROOT)
+        present.add(relative)
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+    # v1.2.4 round-160 (N35): a worktree created from HEAD keeps the HEAD copy of
+    #   a tracked file deleted from the workspace; drop files outside the current
+    #   payload so the positive case really tests the working tree.
+    if (destination / ".git").exists():
+        for directory, dirnames, filenames in os.walk(destination):
+            dirnames[:] = [name for name in dirnames if name != ".git"]
+            for filename in filenames:
+                path = Path(directory) / filename
+                if filename != ".git" and path.relative_to(destination) not in present:
+                    path.unlink()
 
 
 def pruned_archive(source: Path, destination: Path, remove: str) -> None:

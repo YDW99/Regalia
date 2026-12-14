@@ -62,7 +62,9 @@ vm.runInContext(combined+
   'getLines:()=>_multiPVLines,setLines:(v)=>{_multiPVLines=v;},'+
   'getResult:()=>_multiPVResult,setResult:(v)=>{_multiPVResult=v;},'+
   'getCached:()=>_cachedMultiPV,getDisplayCache:()=>_multiPVDisplayCache,'+
-  'setDisplayCache:(v)=>{_multiPVDisplayCache=v;}};',ctx,{filename:'chess.src.js'});
+  'setDisplayCache:(v)=>{_multiPVDisplayCache=v;},'+
+  'setEngineSettings:(v)=>{engineSettingsData=v;},importSettings:(r)=>onSettingsImported(r),'+
+  'stubUi:()=>{showToast=function(){};render=function(){};renderInternal=function(){};}};',ctx,{filename:'chess.src.js'});
 const G=ctx.__api;
 
 function eightLines(){const a=[];for(let i=1;i<=8;i++)a.push({index:i,scoreCp:i*10,pv:'e2e4'});return a;}
@@ -124,10 +126,21 @@ const end=hintSrc.indexOf('\nfunction ',start+1);
 const body=hintSrc.slice(start,end>start?end:start+4000);
 check(body.indexOf('_clearMultiPVDisplayCache(')!==-1,'getHint() calls _clearMultiPVDisplayCache()');
 
-/* --- v1.2.4 round-159 (N38/N39): an IMPORTED cap of 1 must drop every in-progress line,
-   exactly as setConfigMultiPV() does — the info bar renders _multiPVLines with no cap filter. --- */
-const bridgeSrc=fs.readFileSync(path.join(SRC,'ai-bridge.js'),'utf8');
-const impStart=bridgeSrc.indexOf('function onSettingsImported(');
-const impBody=bridgeSrc.slice(impStart,impStart+16000);
-check(impStart>0&&/_cachedMultiPV<=1\?\[\]:_pruneMultiPVLines\(_multiPVLines,_cachedMultiPV\)/.test(impBody),'N39 an imported MultiPV cap of 1 drops every in-progress line');
+/* --- v1.2.4 round-159 (N38/N39), round-160 (N36): an IMPORTED cap must prune through the real
+   onSettingsImported() path — the info bar renders _multiPVLines with no cap filter, and a
+   source-text match alone could sit in dead code. --- */
+G.stubUi();
+G.setConfigMultiPV(8);
+G.setLines(eightLines());
+G.setResult(eightLines());
+G.setEngineSettings({multiPV:1});
+G.importSettings({success:true,keys:[]});
+check((G.getLines()||[]).length===0&&(G.getResult()||[]).every(p=>p.index<=1),'N39 an imported MultiPV cap of 1 drops every in-progress line and the result keeps only index 1','lines='+JSON.stringify((G.getLines()||[]).map(p=>p.index))+' result='+JSON.stringify((G.getResult()||[]).map(p=>p.index)));
+G.setConfigMultiPV(8);
+G.setLines(eightLines());
+G.setResult(eightLines());
+G.setEngineSettings({multiPV:4});
+G.importSettings({success:true,keys:[]});
+const keptImp=(G.getLines()||[]).map(p=>p.index),keptResult=(G.getResult()||[]).map(p=>p.index);
+check(keptImp.length===4&&keptImp.every(i=>i>=1&&i<=4)&&keptResult.length===4&&keptResult.every(i=>i>=1&&i<=4),'N36 an imported MultiPV cap of 4 keeps only indices 1..4','lines='+JSON.stringify(keptImp)+' result='+JSON.stringify(keptResult));
 console.log('multipv-display-test passed='+passed+' total='+total);
