@@ -786,7 +786,7 @@ const _i18n={
 'recovery_prompt_title':{zh:'上次异常退出',en:'Previous session ended unexpectedly'},
 'recovery_prompt_msg':{zh:'检测到上次异常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from the previous unexpected exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
 'recovery_prompt_title_exit':{zh:'上次退出时保存的对局',en:'Game saved at your last exit'},
-'recovery_prompt_msg_exit':{zh:'检测到上次正常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from your previous normal exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
+'recovery_prompt_msg_exit':{zh:'检测到上次正常退出时保存的对局存档，是否恢复？（主动选择不恢复会丢弃该存档；提示超时会保留，下次启动仍会询问）',en:'A snapshot of the game from your previous normal exit was found. Restore it? (Choosing not to restore discards it; letting the prompt time out keeps it for the next start.)'},
 'recovery_btn_restore':{zh:'恢复对局',en:'Restore game'},
 'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
@@ -3404,25 +3404,14 @@ if(total===2)return true;
 // K+minor vs K (either side has only K, other has K + at most one minor)
 if(wMinor===0&&bMinor<=1)return true;
 if(bMinor===0&&wMinor<=1)return true;
-// K+B vs K+B (both sides have exactly 1 bishop, same square color)
-if(wMinor===1&&bMinor===1&&wBishopCount===1&&bBishopCount===1
-   &&wBishopParity>=0&&bBishopParity>=0&&wBishopParity===bBishopParity)return true;
-// K+B+B(same color) vs K — any number of same-color bishops cannot force checkmate.
-// v1.0.8 PHASE 30: was wBishopCount===2 (exactly 2), now >=2 (2 or more, e.g. 3
-//   bishops via promotion — all same color, still no checkmate possible). The
-//   wBishopParity>=0 check already ensures ALL bishops are the same color.
-// v1.0.8 PHASE 33: added wCount.knight===0 guard. K+N+B+B(same color) vs K is
-//   NOT a dead position — the knight attacks both square colors, so combined
-//   with same-color bishops checkmate IS possible. The old code (===2 and >=2)
-//   both missed this edge case.
-if(bMinor===0&&wBishopCount>=2&&wBishopParity>=0&&wCount.knight===0)return true;
-if(wMinor===0&&bBishopCount>=2&&bBishopParity>=0&&bCount.knight===0)return true;
-// v1.2.4 round-152 (F05): K+BB(same color) vs K+B(same color) is also dead —
-//   neither side can force checkmate with same-color bishops only.
-if(wMinor===2&&bMinor===1&&wBishopCount===2&&bBishopCount===1
-   &&wBishopParity>=0&&bBishopParity>=0&&wBishopParity===bBishopParity&&wCount.knight===0&&bCount.knight===0)return true;
-if(bMinor===2&&wMinor===1&&bBishopCount===2&&wBishopCount===1
-   &&wBishopParity>=0&&bBishopParity>=0&&wBishopParity===bBishopParity&&wCount.knight===0&&bCount.knight===0)return true;
+// Kings and bishops only, EVERY bishop on the same square color — no side can mate,
+//   whatever the counts. This replaces the former 1v1 / 2v0 / 2v1 (F05) cases, which
+//   left e.g. K+BBB vs K+B claimable (round-153 O13). A knight (it attacks both
+//   colors) or mixed-color bishops keep mate possible, so they fall through.
+//   Pawns/rooks/queens already returned false in the scan above.
+if(wCount.knight===0&&bCount.knight===0
+   &&(wBishopCount===0||wBishopParity>=0)&&(bBishopCount===0||bBishopParity>=0)
+   &&(wBishopCount===0||bBishopCount===0||wBishopParity===bBishopParity))return true;
 return false;
 }
 // PGN-standard SAN notation with proper disambiguation (DroidFish TextIO.moveToString algorithm)

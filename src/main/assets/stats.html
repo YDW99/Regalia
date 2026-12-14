@@ -4767,6 +4767,11 @@ function renderPGNText(parsed,evalData,comments){
       let _e=-1,_inQ=false;
       for(let _k=_j+1;_k<s.length;_k++){
         const _ch=s.charAt(_k);
+        // v1.2.4 round-153 (O18): PGN escapes quote and backslash inside a tag value,
+        //   so consume a BACKSLASH plus the char it protects — only an unescaped quote
+        //   toggles the string state, or [Event "A\" a3"] never closes and the whole
+        //   line falls into the move renderer.
+        if(_inQ&&_ch==='\\'){_k++;continue;}
         if(_ch==='"'){_inQ=!_inQ;}
         else if(_ch===']'&&!_inQ){_e=_k;break;}
       }

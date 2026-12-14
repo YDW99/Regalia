@@ -3177,7 +3177,7 @@ public class StockfishNative {
                 return;
             }
             confirmed = true;
-            if (batch != null) batch.setConfirmed(true);
+            if (batch != null && !batch.isReplaced()) batch.setConfirmed(true);
             if (latch != null) latch.countDown();
         }
 

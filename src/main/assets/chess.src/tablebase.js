@@ -246,7 +246,7 @@ function _pgnFirstGameSplit(text){
     const _raw=_ls[_i];
     const _isEscape=_raw.charAt(0)==='%';
     const _startedInComment=_inComment;
-    let _vis='',_c=0;
+    let _vis='',_c=0,_startsTag=false;
     if(_isEscape&&!_startedInComment){
       // A '%' escape line IS a comment line — its text is never scanned for braces.
       _vis=_raw;_c=_raw.length;
@@ -254,7 +254,10 @@ function _pgnFirstGameSplit(text){
       if(!_startedInComment){
         // Keep the leading tag pairs verbatim: a brace inside a tag VALUE is literal.
         const _leadEnd=_pgmLeadingTagsEnd(_raw);
-        if(_leadEnd>=0){_vis=_raw.slice(0,_leadEnd);_c=_leadEnd;}
+        // v1.2.4 round-153 (O04): remember that the tag section opened here — an
+        //   INDENTED tag line (two spaces, then [Event ...]) keeps its indent in _vis, so its
+        //   first char alone would classify it as movetext and merge game 2 into game 1.
+        if(_leadEnd>=0){_vis=_raw.slice(0,_leadEnd);_c=_leadEnd;_startsTag=true;}
       }
       while(_c<_raw.length){
         const _ch=_raw.charAt(_c);
@@ -271,7 +274,7 @@ function _pgnFirstGameSplit(text){
     //   the comment, or a note that follows a blank line is dropped from the first game.
     if(_vis.trim()===''&&(!/^\s*$/.test(_raw)||_startedInComment)){_run=_i+1;continue;}
     const _ln=_vis;
-    const _isTag=_ln.charAt(0)==='[';
+    const _isTag=_startsTag||_ln.charAt(0)==='[';
     // A '%' escape line is a PGN comment line: it belongs to the header
     // block (it does NOT end the tag section) and it counts as blank for
     // the blank-run tracker — that is exactly how the pre-round-100
@@ -705,7 +708,10 @@ function _parsePGNText(pgnText){
         // Read the token
         let _j=_i;
         let _tok='';
-        while(_j<_mt.length&&!/[\s{}()]/.test(_mt[_j])){_tok+=_mt[_j];_j++;}
+        // v1.2.4 round-153 (O14): ';' starts a comment in PGN (no leading space needed),
+        //   so it ENDS the token here — otherwise "e4; Nf3" becomes one "e4;" move plus a
+        //   phantom Nf3, and every later [%eval] attaches one step too high.
+        while(_j<_mt.length&&!/[\s{}();]/.test(_mt[_j])){_tok+=_mt[_j];_j++;}
         // Skip move numbers (e.g., "1.", "2..."), results, NAGs
         const _isMoveNum=/^\d+\.+$/.test(_tok);
         const _isResult=/^(1-0|0-1|1\/2-1\/2|\*)$/.test(_tok);
@@ -1500,7 +1506,12 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['_pendingEnginePVs',null,function(){return _pendingEnginePVs;},function(v){if(typeof setPendingEnginePVs==='function')setPendingEnginePVs(v);}],
 ['_multiPVLines',null,function(){return _multiPVLines;},function(v){if(typeof setMultiPVLines==='function')setMultiPVLines(v);}],
 ['_multiPVResult',null,function(){return _multiPVResult;},function(v){if(typeof setMultiPVResult==='function')setMultiPVResult(v);}],
-['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){if(typeof setLastEngineVariation==='function')setLastEngineVariation(v);}]
+['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){if(typeof setLastEngineVariation==='function')setLastEngineVariation(v);}],
+// v1.2.4 round-153 (O16): importPGN REPLACES the skipped-token index AFTER the snapshot,
+//   so a replay failure left the failed PGN's indices on the restored game and its review
+//   stopped flagging repetitionUnknown after a skipped token. Copy the Set: the setter
+//   below swaps in a fresh one and must not alias the snapshot.
+['_skippedMoveRecordIdx',null,function(){return (_skippedMoveRecordIdx instanceof Set)?new Set(_skippedMoveRecordIdx):null;},function(v){_skippedMoveRecordIdx=(v instanceof Set)?v:new Set();}]
 ];
 
 // v1.2.4 round-112 (O-04): `preText` is an optional, already-computed text
@@ -1564,8 +1575,12 @@ function importPGN(pgnText,preText){
   }
   // v1.2.4 round-152 (B07): narrow header scans to the FIRST game's header
   //   block so a multi-game PGN does not leak headers from game 2+ into game 1.
-  const _hdrEnd=/\n[ \t]*\r?\n/.exec(pgnText);
-  const _hdr=pgnText.slice(0,_hdrEnd?_hdrEnd.index:pgnText.length);
+  // v1.2.4 round-153 (O02/O15): the block comes from the game SPLITTER, not from a
+  //   blank-line slice, so tags separated by blank lines still count — and the old
+  //   `||pgnText.match(...)` fallbacks are gone: a missing tag on game 1 now keeps its
+  //   default instead of borrowing game 2's [Variant] / [White] / [Black].
+  const _g1Text=_pgnFirstGameSplit(pgnText)[0];
+  const _hdr=_g1Text;
   // v1.2.3 round-49 (F1): pre-scan the [Variant] header and activate Chess960
   //   mode BEFORE _parsePGN replays the SAN moves. Previously the mode was
   //   only toggled AFTER parsing (the `result.variant==='chess960'` block
@@ -1576,7 +1591,7 @@ function importPGN(pgnText,preText){
   //   mismatched). If parsing then fails, restore the previous mode so a
   //   failed import still cannot corrupt the current game's variant state
   //   (preserves the v1.0.8 Phase 49 guarantee).
-  const _preVariantM=_hdr.match(/\[Variant\s+"([^"]+)"\]/i)||pgnText.match(/\[Variant\s+"([^"]+)"\]/i);
+  const _preVariantM=_hdr.match(/\[Variant\s+"([^"]+)"\]/i);
   const _preIs960=!!_preVariantM&&['chess960','fischerandom','fischer random','frc'].includes(_preVariantM[1].toLowerCase());
   const _prev960mode=(typeof isChess960Mode==='function')?isChess960Mode():false;
   const _prevGameVariant=(typeof gameVariant!=='undefined')?gameVariant:null;
@@ -1778,8 +1793,8 @@ function importPGN(pgnText,preText){
   try{
     if(typeof playerWhite!=='undefined'){
       // Parse headers from the first game's header block (B07: not the whole text).
-      const _wm=_hdr.match(/\[White\s+"([^"]*)"\]/i)||pgnText.match(/\[White\s+"([^"]*)"\]/i);
-      const _bm=_hdr.match(/\[Black\s+"([^"]*)"\]/i)||pgnText.match(/\[Black\s+"([^"]*)"\]/i);
+      const _wm=_hdr.match(/\[White\s+"([^"]*)"\]/i);
+      const _bm=_hdr.match(/\[Black\s+"([^"]*)"\]/i);
       if(_wm)playerWhite=_wm[1];
       else playerWhite=undefined;
       if(_bm)playerBlack=_bm[1];
@@ -2344,6 +2359,19 @@ function importPGN(pgnText,preText){
     }
   }catch(e){console.warn('importPGN: eval cache population failed',e);}
 
+  // v1.2.4 round-153 (O17): the text stage STRIPS the result marker and never emits
+  //   kind/result, so the last review step lost a result the BOARD cannot derive
+  //   (agreement draw, resignation, timeout) and the review dropped the game's outcome.
+  //   Keep the FIRST game's own result and build the terminal record for the LAST step
+  //   only — no fabricated [%eval 0.00], nothing applied to earlier steps.
+  try{
+    const _resM=/(?:\[Result\s+"(1-0|0-1|1\/2-1\/2)"\]|(1-0|0-1|1\/2-1\/2)(?=\s*$))/i.exec(_hdr);
+    const _res=_resM?(_resM[1]||_resM[2]):null;
+    if(_res&&_reviewEvalCache&&typeof _terminalReviewEvalEntry==='function'){
+      _reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry(_res));
+    }
+  }catch(e){console.warn('importPGN: PGN result cache failed',e);}
+
   // v1.0.4 Round-5 Rev48 NEW: Populate _visualAnnotationsCache from
   // extracted [%csl]/[%cal] tags. This implements the user requirement:
   // "all valid {} comments must be fully received" — previously, imported
@@ -2898,11 +2926,10 @@ function _restorePgnRequestsAfterFailedPick(){
 // v1.2.4 round-124 (B10-03): the newest pick did NOT confirm a valid file, so the
 //   previous request stays active — its read may still arrive and must not be lost.
 function _pgnFileReadUnconfirmed(){
-  _pgnFileRequestActive=_pgnFileRequestPrev;
-  _pgnFileRequestPrev=null;
-  _pgnFileRequestPrevBeforePick=null;
-  _replayStashedPgnRead();
-  _pruneStashedPgnReads();
+  // v1.2.4 round-153 (O07): restore the WHOLE chain like a failed pick — dropping
+  //   _pgnFileRequestPrevBeforePick stranded an earlier read (A) when B was also
+  //   invalid, so A could never be replayed. active=prev keeps the single-pick case.
+  _restorePgnRequestsAfterFailedPick();
 }
 function onPGNImportCancelled(requestId){
   if(requestId==null||requestId!==_pgnFileRequestActive)return;
@@ -3058,7 +3085,7 @@ function _pgnLooksParseable(text){
   //   comment is comment text (PGN spec section 5), so the old brace-first scan truncated a
   //   valid game ("; note {" / "1. e4 *") at the '{' and the file entry rejected it. A
   //   genuinely unclosed '{' outside a comment still truncates from the brace (round-137c).
-  let body='',_i=0;
+  let body='',_i=0,_depth=0;
   for(;;){
     const _c=_pre.charAt(_i);
     if(_c===''){body+=_pre.slice(_i);break;}
@@ -3072,7 +3099,14 @@ function _pgnLooksParseable(text){
       if(_e<0)break;
       body+=' ';
       _i=_e+1;
-    }else{
+    // v1.2.4 round-153 (O05): the real parser keeps RAV contents OUT of the main line,
+    //   so their SAN tokens are not moves this pre-check may accept. Counting them let a
+    //   file whose only move sat in a variation (tags + "(1. e4) *") pass, cancel
+    //   the import in flight and then fail to parse — both games lost.
+    }else if(_c==='('){_depth++;_i++;}
+    else if(_c===')'){_depth=Math.max(0,_depth-1);_i++;}
+    else if(_depth>0){_i++;}
+    else{
       body+=_c;
       _i++;
     }

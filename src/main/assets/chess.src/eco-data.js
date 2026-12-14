@@ -109,6 +109,15 @@ function _loadEcoFromCache() {
   });
 }
 
+// v1.2.4 round-153 (O-ECO): FNV-1a over the embedded dataset. Any content edit —
+//   including one that keeps the byte length identical — changes this value, so the
+//   IndexedDB cache can no longer outlive the data it was built from.
+function _ecoDigest(str){
+  let h=2166136261;
+  for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}
+  return (h>>>0).toString(36);
+}
+
 // Preload ECO data from IndexedDB cache (async, runs on startup)
 let _ecoCachedData = null;
 (function _preloadEcoCache() {
@@ -120,8 +129,10 @@ let _ecoCachedData = null;
     if (cached && Array.isArray(cached) && cached.length > 0) {
       _data = cached; // old bare-array format
     } else if (cached && typeof cached === 'object' && Array.isArray(cached.data) && cached.data.length > 0) {
-      // new format — validate fingerprint against current raw JSON length
-      if (_ecoRawJson && cached.len === _ecoRawJson.length) {
+      // new format — validate the dataset digest (a length match proved nothing: an
+      //   equal-length rename kept a stale table). A pre-round-153 cache has no sig,
+      //   so it is rebuilt from the embedded JSON.
+      if (_ecoRawJson && cached.sig && cached.sig === _ecoDigest(_ecoRawJson)) {
         _data = cached.data;
       }
     }
@@ -175,7 +186,7 @@ function _ensureEcoParsed(){
   //   source is fixed — the user would have to manually clear app data.
   // v1.2.4 round-152 (R19): save with dataset fingerprint so stale caches are
   //   invalidated when the embedded JSON changes.
-  if(_ecoData.length>0&&_ecoRawJson)_saveEcoToCache({len:_ecoRawJson.length,data:_ecoData});
+  if(_ecoData.length>0&&_ecoRawJson)_saveEcoToCache({sig:_ecoDigest(_ecoRawJson),data:_ecoData});
   // Free the raw JSON string to save memory (~125KB)
   _ecoRawJson=null;
 }

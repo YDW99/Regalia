@@ -2093,7 +2093,7 @@ const _i18n={
 'recovery_prompt_title':{zh:'上次异常退出',en:'Previous session ended unexpectedly'},
 'recovery_prompt_msg':{zh:'检测到上次异常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from the previous unexpected exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
 'recovery_prompt_title_exit':{zh:'上次退出时保存的对局',en:'Game saved at your last exit'},
-'recovery_prompt_msg_exit':{zh:'检测到上次正常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from your previous normal exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
+'recovery_prompt_msg_exit':{zh:'检测到上次正常退出时保存的对局存档，是否恢复？（主动选择不恢复会丢弃该存档；提示超时会保留，下次启动仍会询问）',en:'A snapshot of the game from your previous normal exit was found. Restore it? (Choosing not to restore discards it; letting the prompt time out keeps it for the next start.)'},
 'recovery_btn_restore':{zh:'恢复对局',en:'Restore game'},
 'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
@@ -4711,25 +4711,14 @@ if(total===2)return true;
 // K+minor vs K (either side has only K, other has K + at most one minor)
 if(wMinor===0&&bMinor<=1)return true;
 if(bMinor===0&&wMinor<=1)return true;
-// K+B vs K+B (both sides have exactly 1 bishop, same square color)
-if(wMinor===1&&bMinor===1&&wBishopCount===1&&bBishopCount===1
-   &&wBishopParity>=0&&bBishopParity>=0&&wBishopParity===bBishopParity)return true;
-// K+B+B(same color) vs K — any number of same-color bishops cannot force checkmate.
-// v1.0.8 PHASE 30: was wBishopCount===2 (exactly 2), now >=2 (2 or more, e.g. 3
-//   bishops via promotion — all same color, still no checkmate possible). The
-//   wBishopParity>=0 check already ensures ALL bishops are the same color.
-// v1.0.8 PHASE 33: added wCount.knight===0 guard. K+N+B+B(same color) vs K is
-//   NOT a dead position — the knight attacks both square colors, so combined
-//   with same-color bishops checkmate IS possible. The old code (===2 and >=2)
-//   both missed this edge case.
-if(bMinor===0&&wBishopCount>=2&&wBishopParity>=0&&wCount.knight===0)return true;
-if(wMinor===0&&bBishopCount>=2&&bBishopParity>=0&&bCount.knight===0)return true;
-// v1.2.4 round-152 (F05): K+BB(same color) vs K+B(same color) is also dead —
-//   neither side can force checkmate with same-color bishops only.
-if(wMinor===2&&bMinor===1&&wBishopCount===2&&bBishopCount===1
-   &&wBishopParity>=0&&bBishopParity>=0&&wBishopParity===bBishopParity&&wCount.knight===0&&bCount.knight===0)return true;
-if(bMinor===2&&wMinor===1&&bBishopCount===2&&wBishopCount===1
-   &&wBishopParity>=0&&bBishopParity>=0&&wBishopParity===bBishopParity&&wCount.knight===0&&bCount.knight===0)return true;
+// Kings and bishops only, EVERY bishop on the same square color — no side can mate,
+//   whatever the counts. This replaces the former 1v1 / 2v0 / 2v1 (F05) cases, which
+//   left e.g. K+BBB vs K+B claimable (round-153 O13). A knight (it attacks both
+//   colors) or mixed-color bishops keep mate possible, so they fall through.
+//   Pawns/rooks/queens already returned false in the scan above.
+if(wCount.knight===0&&bCount.knight===0
+   &&(wBishopCount===0||wBishopParity>=0)&&(bBishopCount===0||bBishopParity>=0)
+   &&(wBishopCount===0||bBishopCount===0||wBishopParity===bBishopParity))return true;
 return false;
 }
 // PGN-standard SAN notation with proper disambiguation (DroidFish TextIO.moveToString algorithm)
@@ -8159,9 +8148,13 @@ let _reviewEvalCache=new function(){
   // v1.2.4 round-125: the in-memory cache must hold the token of the entries it now
   //   owns — a cold-start token must never outrank a completed in-memory switch.
   this.setRecordToken=function(t){_loadedRecordToken=(typeof t==='string')?t:null;};
+  // v1.2.4 round-153 (O10): report DURABILITY. A caller that writes a game token after
+  //   this flush must not advance it past a failed write (the old cache would then be
+  //   adopted by the new token on the next start).
   this._flushSync=function(){
     if(_saveTimer){clearTimeout(_saveTimer);_saveTimer=null;}
     if(_dirty&&_writeToDiskNow())_dirty=false;
+    return !_dirty;
   };
   this.get=function(k){if(m.has(k)){const v=m.get(k);m.delete(k);m.set(k,v);return v;}return undefined;};
   // v1.0.2 PERF: peek() reads without refreshing LRU order. Use this in
@@ -8642,8 +8635,11 @@ function _reviewEvalCacheBindGame(){
       // v1.2.4 round-104 (T-02): flush BEFORE the token write — see the note on
       //   the main path below. clear() already forces a sync write, but it can
       //   fail (both backends down), and then the token must not get ahead of it.
-      try{_reviewEvalCache._flushSync();}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
-      _reviewEvalCacheWriteToken(_tok);
+      // v1.2.4 round-153 (O10): a FAILED flush keeps the old token, so the next bind
+      //   still sees the mismatch and retries the purge instead of adopting the cache.
+      let _purged=false;
+      try{_purged=_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
+      if(_purged)_reviewEvalCacheWriteToken(_tok);
       return;
     }
     const _cur=_parseReviewGameToken(_tok);
@@ -8673,8 +8669,12 @@ function _reviewEvalCacheBindGame(){
     //   bind the tokens match, nothing is deleted, and the review page would
     //   show the previous game's evals until the game changes. The token must
     //   never get ahead of the cache mutation, so flush first.
-    try{_reviewEvalCache._flushSync();}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
-    _reviewEvalCacheWriteToken(_tok);
+    // v1.2.4 round-153 (O10): the token may only advance after the cache mutation is
+    //   durable; otherwise the next bind matches tokens next to the OLD cache and keeps
+    //   the previous game's evals. A failed flush leaves the mismatch in place.
+    let _flushed=false;
+    try{_flushed=_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
+    if(_flushed)_reviewEvalCacheWriteToken(_tok);
   }catch(e){console.warn('[AIBridge] _reviewEvalCacheBindGame failed:',e?.message?e.message:e);}
 }
 // v1.1.1 Phase 65: Export annotation dialog state for handleBackPress integration
@@ -10048,6 +10048,9 @@ function exportPGNToFile(){
       }else{
         // Fallback: copy to clipboard if SAF unavailable
         safeCopyToClipboard(pgn,T('pgn_copied'));
+        // v1.2.4 round-153 (O03): the clipboard write IS the export here — report the
+        //   receipt the no-SAF path would otherwise never send.
+        if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(true);
       }
     },undefined,false);
   });
@@ -10059,6 +10062,9 @@ function onPGNExported(success,fileName){
   }else{
     showToast(T('pgn_export_failed'));
   }
+  // v1.2.4 round-153 (O03): this is the ONLY success signal for a save-then-continue
+  //   flow — the follow-up runs here, and a cancel/failure keeps the current game.
+  if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(!!success);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
 }
 // v1.0.2 NEW FEATURE: 📊统计 — open a fullscreen stats page that renders the
 // current game's PGN with rich formatting + computes statistics (material
@@ -12384,6 +12390,10 @@ function _bridgeJsonQuery(query,fallback){
   }
 }
 function openEngineConfig(){
+  // v1.2.4 round-153 (O11): a reopened panel invalidates the previous settings import's
+  //   delayed close (100/300 ms). It removed #_engineConfigOverlay by id, so a panel the
+  //   player reopened inside that window was closed under them.
+  _bumpSettingsImportGen();
   showEngineConfig=true;
   engineConfigData=null;
   engineSettingsData=null;
@@ -13978,6 +13988,9 @@ function requestEngineEval(){
       const _isBlackTurn=_rs.currentTurn==='black';
       _sfEval=_isBlackTurn?99999:-99999;
       _sfMateDistance=0;_sfDepth=0;_sfSeldepth=0;
+      // v1.2.4 round-153 (O12): the light refresh reads these globals while the full
+      //   render reads the cache entry written below — keep both on the SAME step's WDL.
+      _sfWdlW=_isBlackTurn?1000:0;_sfWdlD=0;_sfWdlL=_isBlackTurn?0:1000;
       _sfEvalReady=true;_evalLoading=false;
       _invalidateInFlight();
       // v1.2.1: 修复 WDL 反转 bug —— 此前 wdlW/wdlL 与 checkmate 方不一致。
@@ -13990,6 +14003,9 @@ function requestEngineEval(){
     }
     if(_termStatus==='draw_stalemate'||_termStatus==='draw_insufficient'||_termStatus==='draw_5fold'||_termStatus==='draw_75move'||_termStatus==='draw_50move'||_termStatus==='draw_repetition'){
       _sfEval=0;_sfMateDistance=0;_sfDepth=0;_sfSeldepth=0;
+      // v1.2.4 round-153 (O12): _resetEvalState() left the WDL at -1, but the terminal
+      //   entry cached below carries 333/334/333 — the light refresh must show it too.
+      _sfWdlW=333;_sfWdlD=334;_sfWdlL=333;
       _sfEvalReady=true;_evalLoading=false;
       _invalidateInFlight();
       _reviewEvalCache.set(reviewStep,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));
@@ -14840,7 +14856,7 @@ function _pgnFirstGameSplit(text){
     const _raw=_ls[_i];
     const _isEscape=_raw.charAt(0)==='%';
     const _startedInComment=_inComment;
-    let _vis='',_c=0;
+    let _vis='',_c=0,_startsTag=false;
     if(_isEscape&&!_startedInComment){
       // A '%' escape line IS a comment line — its text is never scanned for braces.
       _vis=_raw;_c=_raw.length;
@@ -14848,7 +14864,10 @@ function _pgnFirstGameSplit(text){
       if(!_startedInComment){
         // Keep the leading tag pairs verbatim: a brace inside a tag VALUE is literal.
         const _leadEnd=_pgmLeadingTagsEnd(_raw);
-        if(_leadEnd>=0){_vis=_raw.slice(0,_leadEnd);_c=_leadEnd;}
+        // v1.2.4 round-153 (O04): remember that the tag section opened here — an
+        //   INDENTED tag line (two spaces, then [Event ...]) keeps its indent in _vis, so its
+        //   first char alone would classify it as movetext and merge game 2 into game 1.
+        if(_leadEnd>=0){_vis=_raw.slice(0,_leadEnd);_c=_leadEnd;_startsTag=true;}
       }
       while(_c<_raw.length){
         const _ch=_raw.charAt(_c);
@@ -14865,7 +14884,7 @@ function _pgnFirstGameSplit(text){
     //   the comment, or a note that follows a blank line is dropped from the first game.
     if(_vis.trim()===''&&(!/^\s*$/.test(_raw)||_startedInComment)){_run=_i+1;continue;}
     const _ln=_vis;
-    const _isTag=_ln.charAt(0)==='[';
+    const _isTag=_startsTag||_ln.charAt(0)==='[';
     // A '%' escape line is a PGN comment line: it belongs to the header
     // block (it does NOT end the tag section) and it counts as blank for
     // the blank-run tracker — that is exactly how the pre-round-100
@@ -15299,7 +15318,10 @@ function _parsePGNText(pgnText){
         // Read the token
         let _j=_i;
         let _tok='';
-        while(_j<_mt.length&&!/[\s{}()]/.test(_mt[_j])){_tok+=_mt[_j];_j++;}
+        // v1.2.4 round-153 (O14): ';' starts a comment in PGN (no leading space needed),
+        //   so it ENDS the token here — otherwise "e4; Nf3" becomes one "e4;" move plus a
+        //   phantom Nf3, and every later [%eval] attaches one step too high.
+        while(_j<_mt.length&&!/[\s{}();]/.test(_mt[_j])){_tok+=_mt[_j];_j++;}
         // Skip move numbers (e.g., "1.", "2..."), results, NAGs
         const _isMoveNum=/^\d+\.+$/.test(_tok);
         const _isResult=/^(1-0|0-1|1\/2-1\/2|\*)$/.test(_tok);
@@ -16094,7 +16116,12 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['_pendingEnginePVs',null,function(){return _pendingEnginePVs;},function(v){if(typeof setPendingEnginePVs==='function')setPendingEnginePVs(v);}],
 ['_multiPVLines',null,function(){return _multiPVLines;},function(v){if(typeof setMultiPVLines==='function')setMultiPVLines(v);}],
 ['_multiPVResult',null,function(){return _multiPVResult;},function(v){if(typeof setMultiPVResult==='function')setMultiPVResult(v);}],
-['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){if(typeof setLastEngineVariation==='function')setLastEngineVariation(v);}]
+['_lastEngineVariation',null,function(){return _lastEngineVariation;},function(v){if(typeof setLastEngineVariation==='function')setLastEngineVariation(v);}],
+// v1.2.4 round-153 (O16): importPGN REPLACES the skipped-token index AFTER the snapshot,
+//   so a replay failure left the failed PGN's indices on the restored game and its review
+//   stopped flagging repetitionUnknown after a skipped token. Copy the Set: the setter
+//   below swaps in a fresh one and must not alias the snapshot.
+['_skippedMoveRecordIdx',null,function(){return (_skippedMoveRecordIdx instanceof Set)?new Set(_skippedMoveRecordIdx):null;},function(v){_skippedMoveRecordIdx=(v instanceof Set)?v:new Set();}]
 ];
 
 // v1.2.4 round-112 (O-04): `preText` is an optional, already-computed text
@@ -16158,8 +16185,12 @@ function importPGN(pgnText,preText){
   }
   // v1.2.4 round-152 (B07): narrow header scans to the FIRST game's header
   //   block so a multi-game PGN does not leak headers from game 2+ into game 1.
-  const _hdrEnd=/\n[ \t]*\r?\n/.exec(pgnText);
-  const _hdr=pgnText.slice(0,_hdrEnd?_hdrEnd.index:pgnText.length);
+  // v1.2.4 round-153 (O02/O15): the block comes from the game SPLITTER, not from a
+  //   blank-line slice, so tags separated by blank lines still count — and the old
+  //   `||pgnText.match(...)` fallbacks are gone: a missing tag on game 1 now keeps its
+  //   default instead of borrowing game 2's [Variant] / [White] / [Black].
+  const _g1Text=_pgnFirstGameSplit(pgnText)[0];
+  const _hdr=_g1Text;
   // v1.2.3 round-49 (F1): pre-scan the [Variant] header and activate Chess960
   //   mode BEFORE _parsePGN replays the SAN moves. Previously the mode was
   //   only toggled AFTER parsing (the `result.variant==='chess960'` block
@@ -16170,7 +16201,7 @@ function importPGN(pgnText,preText){
   //   mismatched). If parsing then fails, restore the previous mode so a
   //   failed import still cannot corrupt the current game's variant state
   //   (preserves the v1.0.8 Phase 49 guarantee).
-  const _preVariantM=_hdr.match(/\[Variant\s+"([^"]+)"\]/i)||pgnText.match(/\[Variant\s+"([^"]+)"\]/i);
+  const _preVariantM=_hdr.match(/\[Variant\s+"([^"]+)"\]/i);
   const _preIs960=!!_preVariantM&&['chess960','fischerandom','fischer random','frc'].includes(_preVariantM[1].toLowerCase());
   const _prev960mode=(typeof isChess960Mode==='function')?isChess960Mode():false;
   const _prevGameVariant=(typeof gameVariant!=='undefined')?gameVariant:null;
@@ -16372,8 +16403,8 @@ function importPGN(pgnText,preText){
   try{
     if(typeof playerWhite!=='undefined'){
       // Parse headers from the first game's header block (B07: not the whole text).
-      const _wm=_hdr.match(/\[White\s+"([^"]*)"\]/i)||pgnText.match(/\[White\s+"([^"]*)"\]/i);
-      const _bm=_hdr.match(/\[Black\s+"([^"]*)"\]/i)||pgnText.match(/\[Black\s+"([^"]*)"\]/i);
+      const _wm=_hdr.match(/\[White\s+"([^"]*)"\]/i);
+      const _bm=_hdr.match(/\[Black\s+"([^"]*)"\]/i);
       if(_wm)playerWhite=_wm[1];
       else playerWhite=undefined;
       if(_bm)playerBlack=_bm[1];
@@ -16938,6 +16969,19 @@ function importPGN(pgnText,preText){
     }
   }catch(e){console.warn('importPGN: eval cache population failed',e);}
 
+  // v1.2.4 round-153 (O17): the text stage STRIPS the result marker and never emits
+  //   kind/result, so the last review step lost a result the BOARD cannot derive
+  //   (agreement draw, resignation, timeout) and the review dropped the game's outcome.
+  //   Keep the FIRST game's own result and build the terminal record for the LAST step
+  //   only — no fabricated [%eval 0.00], nothing applied to earlier steps.
+  try{
+    const _resM=/(?:\[Result\s+"(1-0|0-1|1\/2-1\/2)"\]|(1-0|0-1|1\/2-1\/2)(?=\s*$))/i.exec(_hdr);
+    const _res=_resM?(_resM[1]||_resM[2]):null;
+    if(_res&&_reviewEvalCache&&typeof _terminalReviewEvalEntry==='function'){
+      _reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry(_res));
+    }
+  }catch(e){console.warn('importPGN: PGN result cache failed',e);}
+
   // v1.0.4 Round-5 Rev48 NEW: Populate _visualAnnotationsCache from
   // extracted [%csl]/[%cal] tags. This implements the user requirement:
   // "all valid {} comments must be fully received" — previously, imported
@@ -17492,11 +17536,10 @@ function _restorePgnRequestsAfterFailedPick(){
 // v1.2.4 round-124 (B10-03): the newest pick did NOT confirm a valid file, so the
 //   previous request stays active — its read may still arrive and must not be lost.
 function _pgnFileReadUnconfirmed(){
-  _pgnFileRequestActive=_pgnFileRequestPrev;
-  _pgnFileRequestPrev=null;
-  _pgnFileRequestPrevBeforePick=null;
-  _replayStashedPgnRead();
-  _pruneStashedPgnReads();
+  // v1.2.4 round-153 (O07): restore the WHOLE chain like a failed pick — dropping
+  //   _pgnFileRequestPrevBeforePick stranded an earlier read (A) when B was also
+  //   invalid, so A could never be replayed. active=prev keeps the single-pick case.
+  _restorePgnRequestsAfterFailedPick();
 }
 function onPGNImportCancelled(requestId){
   if(requestId==null||requestId!==_pgnFileRequestActive)return;
@@ -17652,7 +17695,7 @@ function _pgnLooksParseable(text){
   //   comment is comment text (PGN spec section 5), so the old brace-first scan truncated a
   //   valid game ("; note {" / "1. e4 *") at the '{' and the file entry rejected it. A
   //   genuinely unclosed '{' outside a comment still truncates from the brace (round-137c).
-  let body='',_i=0;
+  let body='',_i=0,_depth=0;
   for(;;){
     const _c=_pre.charAt(_i);
     if(_c===''){body+=_pre.slice(_i);break;}
@@ -17666,7 +17709,14 @@ function _pgnLooksParseable(text){
       if(_e<0)break;
       body+=' ';
       _i=_e+1;
-    }else{
+    // v1.2.4 round-153 (O05): the real parser keeps RAV contents OUT of the main line,
+    //   so their SAN tokens are not moves this pre-check may accept. Counting them let a
+    //   file whose only move sat in a variation (tags + "(1. e4) *") pass, cancel
+    //   the import in flight and then fail to parse — both games lost.
+    }else if(_c==='('){_depth++;_i++;}
+    else if(_c===')'){_depth=Math.max(0,_depth-1);_i++;}
+    else if(_depth>0){_i++;}
+    else{
       body+=_c;
       _i++;
     }
@@ -18204,6 +18254,15 @@ function _loadEcoFromCache() {
   });
 }
 
+// v1.2.4 round-153 (O-ECO): FNV-1a over the embedded dataset. Any content edit —
+//   including one that keeps the byte length identical — changes this value, so the
+//   IndexedDB cache can no longer outlive the data it was built from.
+function _ecoDigest(str){
+  let h=2166136261;
+  for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}
+  return (h>>>0).toString(36);
+}
+
 // Preload ECO data from IndexedDB cache (async, runs on startup)
 let _ecoCachedData = null;
 (function _preloadEcoCache() {
@@ -18215,8 +18274,10 @@ let _ecoCachedData = null;
     if (cached && Array.isArray(cached) && cached.length > 0) {
       _data = cached; // old bare-array format
     } else if (cached && typeof cached === 'object' && Array.isArray(cached.data) && cached.data.length > 0) {
-      // new format — validate fingerprint against current raw JSON length
-      if (_ecoRawJson && cached.len === _ecoRawJson.length) {
+      // new format — validate the dataset digest (a length match proved nothing: an
+      //   equal-length rename kept a stale table). A pre-round-153 cache has no sig,
+      //   so it is rebuilt from the embedded JSON.
+      if (_ecoRawJson && cached.sig && cached.sig === _ecoDigest(_ecoRawJson)) {
         _data = cached.data;
       }
     }
@@ -18270,7 +18331,7 @@ function _ensureEcoParsed(){
   //   source is fixed — the user would have to manually clear app data.
   // v1.2.4 round-152 (R19): save with dataset fingerprint so stale caches are
   //   invalidated when the embedded JSON changes.
-  if(_ecoData.length>0&&_ecoRawJson)_saveEcoToCache({len:_ecoRawJson.length,data:_ecoData});
+  if(_ecoData.length>0&&_ecoRawJson)_saveEcoToCache({sig:_ecoDigest(_ecoRawJson),data:_ecoData});
   // Free the raw JSON string to save memory (~125KB)
   _ecoRawJson=null;
 }
@@ -21026,9 +21087,11 @@ if(typeof setChess960Mode==='function'&&typeof isChess960Mode==='function'&&type
   if(_needsChess960&&!isChess960Mode()){
     setChess960Mode(true);
     if(gameVariant !== undefined)gameVariant='chess960'; // treat as Chess960 for PGN export
-  }else if(!_needsChess960&&isChess960Mode()){
+  }else if(!_needsChess960&&isChess960Mode()&&gameVariant!=='chess960'){
     // Setup produced a standard position — disable Chess960 mode unless we're
     // in an explicit Chess960 game (gameVariant === 'chess960').
+    // v1.2.4 round-153: the guard above now MATCHES this comment; an explicit
+    //   Chess960 game keeps the engine mode and its SP-ID even with no castling rights.
     setChess960Mode(false);
     // v1.2.3 round-23 (Q1 fix): clear gameSPID too. Previously the previous
     //   game's SP-ID persisted when a non-Chess960 setup was applied, so
@@ -21182,7 +21245,11 @@ function _savePGNYes(){
   //   is still active.
   var cb=_pendingActionAfterSave;
   _pendingActionAfterSave=null;
-  try{exportPGNToFile();}catch(e){console.warn('PGN export during save prompt failed',e);}
+  // v1.2.4 round-153 (O03): park the pending action BEFORE the export starts. The
+  //   annotation answer only REQUESTS the write (the SAF picker is still open), so the
+  //   follow-up may run only on this export's success receipt — onPGNExported(true).
+  if(cb)_pgnSaveAwaitReceipt(cb);
+  try{exportPGNToFile();}catch(e){console.warn('PGN export during save prompt failed',e);_pgnExportReceipt(false);}
   if(typeof window!=='undefined')window._pgnExportDialogResult=undefined;
   if(cb){
     // Wait for the annotation dialog to be dismissed before executing cb.
@@ -21201,23 +21268,44 @@ function _savePGNYes(){
         setTimeout(_waitForDialog,200);
         return;
       }
-      // v1.2.4 round-136: the pending action may only run when this flow's export dialog was
-      //   answered. Still open after 10 s, or explicitly cancelled → ABANDON the action (the
-      //   PGN was not confirmed saved); waiting for a matching success receipt is R142.
+      // v1.2.4 round-136: still open after 10 s, or explicitly cancelled → the export
+      //   was never requested, so the action is abandoned and the game is kept.
+      // v1.2.4 round-153 (O03): a CONFIRMED export is no longer run from here — the
+      //   parked action waits for onPGNExported instead (success starts the follow-up,
+      //   cancel/failure/timeout keeps the current game).
       if(_active||(typeof window!=='undefined'&&window._pgnExportDialogResult===null)){
         console.warn('[UI] _savePGNYes: the PGN export was not confirmed — the pending action is abandoned.');
-        _skipPGNSavePrompt=false;
-        try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-        return;
+        _pgnExportReceipt(false);
       }
-      try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
-      _skipPGNSavePrompt=false;
     }
     setTimeout(_waitForDialog,200);
   }else{
     _skipPGNSavePrompt=false;
   }
   render();
+}
+
+// v1.2.4 round-153 (O03): the save-then-continue follow-up waits for the export receipt.
+let _pgnExportPendingAction=null;
+let _pgnExportPendingTimer=0;
+function _pgnSaveAwaitReceipt(cb){
+  _pgnExportPendingAction=cb;
+  if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
+  // shortcut: a picker that never reports back would strand the action; cancel (keep
+  // the game) is the safe outcome, so bound the wait — upgrade if a slower flow exists.
+  _pgnExportPendingTimer=setTimeout(function(){_pgnExportReceipt(false);},60000);
+}
+function _pgnExportReceipt(ok){
+  if(_pgnExportPendingTimer){clearTimeout(_pgnExportPendingTimer);_pgnExportPendingTimer=0;}
+  const cb=_pgnExportPendingAction;
+  _pgnExportPendingAction=null;
+  if(!cb)return;
+  _skipPGNSavePrompt=false;
+  if(!ok){
+    try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
+  try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
 }
 
 function _savePGNNo(){
@@ -22141,8 +22229,11 @@ function _recoveryBuildSnapshot(src){
     //   own baseline, so the "position modified?" gate could never fire and
     //   the game was silently restarted from a position that no longer
     //   matched the recorded moves.
+    // v1.2.4 round-153 (O08): the pre-setup TERMINAL result travels with the baseline
+    //   too. Without it a restart during setup lost a resign/mate that the in-session
+    //   exit restores, so the finished game came back playable.
     setupEntrySnap:(typeof window!=='undefined'&&window._setupEntrySnap&&window._setupEntrySnap.state)
-      ?{state:_recoveryEncodeState(window._setupEntrySnap.state),fen:window._setupEntrySnap.fen||null}
+      ?{state:_recoveryEncodeState(window._setupEntrySnap.state),fen:window._setupEntrySnap.fen||null,over:_recoveryJsonClone(window._setupEntrySnap.over)||null}
       :null,
     // v1.2.4 round-120 (R120-06): an UNFINISHED setup session must be
     //   restorable as a setup session. Without this flag a crash that happened
@@ -22581,7 +22672,9 @@ function _recoveryApplySnapshot(snap){
         if(typeof window!=='undefined'){
           const _entry=(snap.setupEntrySnap&&snap.setupEntrySnap.state)?snap.setupEntrySnap:null;
           if(_entry){
-            window._setupEntrySnap={state:_recoveryDecodeState(_entry.state),fen:_entry.fen||null};
+            // v1.2.4 round-153 (O08): an old snapshot has no over field -> null -> the
+            //   existing fallback (game stays unfinished) is unchanged for it.
+            window._setupEntrySnap={state:_recoveryDecodeState(_entry.state),fen:_entry.fen||null,over:_entry.over||null};
           }else if(Array.isArray(moveRecords)&&moveRecords.some(function(r){return r!=null;})){
             // Old snapshot (no baseline): the pre-setup position is unknown.
             //   Arm a baseline that cannot match the edited board, so the gate
@@ -26384,6 +26477,14 @@ function _hdrLevelBadge(l){
   return l.id;
 }
 
+// v1.2.4 round-152 (S04): king span styles extracted to constants — identical
+//   strings were inlined four times across the AI and player bars.
+// v1.2.4 round-153 (O01): MODULE scope — _renderHeader(), _renderAIBar() and
+//   _renderPlayerBar() all read them. A header-local const made every render
+//   with the AI/player bars throw ReferenceError (error page instead of board).
+const _KING_W_HTML='<span style="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55)">♔&#xFE0E;</span>';
+const _KING_B_HTML='<span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55)">♚&#xFE0E;</span>';
+
 /**
  * v1.2.0 Phase 82++: Render the header toolbar (app title, eval display, difficulty
  * selector, new game / free play / sound / FEN / import / setup buttons).
@@ -26429,10 +26530,6 @@ let _hdrDiffSelHtml='';
 if(!setupMode){
   _hdrDiffSelHtml='<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>';
 }
-// v1.2.4 round-152 (S04): king span styles extracted to constants — identical
-//   strings were inlined four times across the AI and player bars.
-const _KING_W_HTML='<span style="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55)">♔&#xFE0E;</span>';
-const _KING_B_HTML='<span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55)">♚&#xFE0E;</span>';
 let _hdrSoundBtnHtml='';
 if(!setupMode){
   _hdrSoundBtnHtml='<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>';
@@ -27697,7 +27794,17 @@ if(mr===null){
   // v1.2.4 round-148: a SKIPPED token is not the black-to-move placeholder — the live
   //   replay marks the repetition history unknown there, and the rebuild must too, or the
   //   review recounts the unchanged positions and invents a fivefold draw.
-  if(typeof _getSkippedMoveRecordIdx==='function'&&_getSkippedMoveRecordIdx().has(i))s.repetitionUnknown=true;
+  if(typeof _getSkippedMoveRecordIdx==='function'&&_getSkippedMoveRecordIdx().has(i)){
+    s.repetitionUnknown=true;
+    // v1.2.4 round-153 (O09): importPGN's replay ALSO flips side to move, full move
+    //   number (black was to move) and the hash side bit / posKey on a skipped token.
+    //   The rebuild must match, or every later review state carries the opposite side
+    //   to move and move number from the imported game. The placeholder stays untouched.
+    if(s.currentTurn==='black')s.fullMoveNumber++;
+    s.currentTurn=OPP_COLOR[s.currentTurn];
+    s.hash^=zobrist.side;
+    s.posKey=_positionKey(s);
+  }
   reviewStates.push({state:cloneS(s),lastMove:null});continue;
 }
 // Robust from/to parsing: mr.from/mr.to may be strings ("e2") or objects ({row:6,col:4}).

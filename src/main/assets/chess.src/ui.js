@@ -395,8 +395,11 @@ function _recoveryBuildSnapshot(src){
     //   own baseline, so the "position modified?" gate could never fire and
     //   the game was silently restarted from a position that no longer
     //   matched the recorded moves.
+    // v1.2.4 round-153 (O08): the pre-setup TERMINAL result travels with the baseline
+    //   too. Without it a restart during setup lost a resign/mate that the in-session
+    //   exit restores, so the finished game came back playable.
     setupEntrySnap:(typeof window!=='undefined'&&window._setupEntrySnap&&window._setupEntrySnap.state)
-      ?{state:_recoveryEncodeState(window._setupEntrySnap.state),fen:window._setupEntrySnap.fen||null}
+      ?{state:_recoveryEncodeState(window._setupEntrySnap.state),fen:window._setupEntrySnap.fen||null,over:_recoveryJsonClone(window._setupEntrySnap.over)||null}
       :null,
     // v1.2.4 round-120 (R120-06): an UNFINISHED setup session must be
     //   restorable as a setup session. Without this flag a crash that happened
@@ -835,7 +838,9 @@ function _recoveryApplySnapshot(snap){
         if(typeof window!=='undefined'){
           const _entry=(snap.setupEntrySnap&&snap.setupEntrySnap.state)?snap.setupEntrySnap:null;
           if(_entry){
-            window._setupEntrySnap={state:_recoveryDecodeState(_entry.state),fen:_entry.fen||null};
+            // v1.2.4 round-153 (O08): an old snapshot has no over field -> null -> the
+            //   existing fallback (game stays unfinished) is unchanged for it.
+            window._setupEntrySnap={state:_recoveryDecodeState(_entry.state),fen:_entry.fen||null,over:_entry.over||null};
           }else if(Array.isArray(moveRecords)&&moveRecords.some(function(r){return r!=null;})){
             // Old snapshot (no baseline): the pre-setup position is unknown.
             //   Arm a baseline that cannot match the edited board, so the gate
@@ -4638,6 +4643,14 @@ function _hdrLevelBadge(l){
   return l.id;
 }
 
+// v1.2.4 round-152 (S04): king span styles extracted to constants — identical
+//   strings were inlined four times across the AI and player bars.
+// v1.2.4 round-153 (O01): MODULE scope — _renderHeader(), _renderAIBar() and
+//   _renderPlayerBar() all read them. A header-local const made every render
+//   with the AI/player bars throw ReferenceError (error page instead of board).
+const _KING_W_HTML='<span style="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55)">♔&#xFE0E;</span>';
+const _KING_B_HTML='<span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55)">♚&#xFE0E;</span>';
+
 /**
  * v1.2.0 Phase 82++: Render the header toolbar (app title, eval display, difficulty
  * selector, new game / free play / sound / FEN / import / setup buttons).
@@ -4683,10 +4696,6 @@ let _hdrDiffSelHtml='';
 if(!setupMode){
   _hdrDiffSelHtml='<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>';
 }
-// v1.2.4 round-152 (S04): king span styles extracted to constants — identical
-//   strings were inlined four times across the AI and player bars.
-const _KING_W_HTML='<span style="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55)">♔&#xFE0E;</span>';
-const _KING_B_HTML='<span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55)">♚&#xFE0E;</span>';
 let _hdrSoundBtnHtml='';
 if(!setupMode){
   _hdrSoundBtnHtml='<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>';
@@ -5951,7 +5960,17 @@ if(mr===null){
   // v1.2.4 round-148: a SKIPPED token is not the black-to-move placeholder — the live
   //   replay marks the repetition history unknown there, and the rebuild must too, or the
   //   review recounts the unchanged positions and invents a fivefold draw.
-  if(typeof _getSkippedMoveRecordIdx==='function'&&_getSkippedMoveRecordIdx().has(i))s.repetitionUnknown=true;
+  if(typeof _getSkippedMoveRecordIdx==='function'&&_getSkippedMoveRecordIdx().has(i)){
+    s.repetitionUnknown=true;
+    // v1.2.4 round-153 (O09): importPGN's replay ALSO flips side to move, full move
+    //   number (black was to move) and the hash side bit / posKey on a skipped token.
+    //   The rebuild must match, or every later review state carries the opposite side
+    //   to move and move number from the imported game. The placeholder stays untouched.
+    if(s.currentTurn==='black')s.fullMoveNumber++;
+    s.currentTurn=OPP_COLOR[s.currentTurn];
+    s.hash^=zobrist.side;
+    s.posKey=_positionKey(s);
+  }
   reviewStates.push({state:cloneS(s),lastMove:null});continue;
 }
 // Robust from/to parsing: mr.from/mr.to may be strings ("e2") or objects ({row:6,col:4}).

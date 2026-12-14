@@ -303,9 +303,13 @@ let _reviewEvalCache=new function(){
   // v1.2.4 round-125: the in-memory cache must hold the token of the entries it now
   //   owns — a cold-start token must never outrank a completed in-memory switch.
   this.setRecordToken=function(t){_loadedRecordToken=(typeof t==='string')?t:null;};
+  // v1.2.4 round-153 (O10): report DURABILITY. A caller that writes a game token after
+  //   this flush must not advance it past a failed write (the old cache would then be
+  //   adopted by the new token on the next start).
   this._flushSync=function(){
     if(_saveTimer){clearTimeout(_saveTimer);_saveTimer=null;}
     if(_dirty&&_writeToDiskNow())_dirty=false;
+    return !_dirty;
   };
   this.get=function(k){if(m.has(k)){const v=m.get(k);m.delete(k);m.set(k,v);return v;}return undefined;};
   // v1.0.2 PERF: peek() reads without refreshing LRU order. Use this in
@@ -786,8 +790,11 @@ function _reviewEvalCacheBindGame(){
       // v1.2.4 round-104 (T-02): flush BEFORE the token write — see the note on
       //   the main path below. clear() already forces a sync write, but it can
       //   fail (both backends down), and then the token must not get ahead of it.
-      try{_reviewEvalCache._flushSync();}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
-      _reviewEvalCacheWriteToken(_tok);
+      // v1.2.4 round-153 (O10): a FAILED flush keeps the old token, so the next bind
+      //   still sees the mismatch and retries the purge instead of adopting the cache.
+      let _purged=false;
+      try{_purged=_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
+      if(_purged)_reviewEvalCacheWriteToken(_tok);
       return;
     }
     const _cur=_parseReviewGameToken(_tok);
@@ -817,8 +824,12 @@ function _reviewEvalCacheBindGame(){
     //   bind the tokens match, nothing is deleted, and the review page would
     //   show the previous game's evals until the game changes. The token must
     //   never get ahead of the cache mutation, so flush first.
-    try{_reviewEvalCache._flushSync();}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
-    _reviewEvalCacheWriteToken(_tok);
+    // v1.2.4 round-153 (O10): the token may only advance after the cache mutation is
+    //   durable; otherwise the next bind matches tokens next to the OLD cache and keeps
+    //   the previous game's evals. A failed flush leaves the mismatch in place.
+    let _flushed=false;
+    try{_flushed=_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
+    if(_flushed)_reviewEvalCacheWriteToken(_tok);
   }catch(e){console.warn('[AIBridge] _reviewEvalCacheBindGame failed:',e?.message?e.message:e);}
 }
 // v1.1.1 Phase 65: Export annotation dialog state for handleBackPress integration
@@ -2192,6 +2203,9 @@ function exportPGNToFile(){
       }else{
         // Fallback: copy to clipboard if SAF unavailable
         safeCopyToClipboard(pgn,T('pgn_copied'));
+        // v1.2.4 round-153 (O03): the clipboard write IS the export here — report the
+        //   receipt the no-SAF path would otherwise never send.
+        if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(true);
       }
     },undefined,false);
   });
@@ -2203,6 +2217,9 @@ function onPGNExported(success,fileName){
   }else{
     showToast(T('pgn_export_failed'));
   }
+  // v1.2.4 round-153 (O03): this is the ONLY success signal for a save-then-continue
+  //   flow — the follow-up runs here, and a cancel/failure keeps the current game.
+  if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(!!success);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
 }
 // v1.0.2 NEW FEATURE: 📊统计 — open a fullscreen stats page that renders the
 // current game's PGN with rich formatting + computes statistics (material
@@ -4528,6 +4545,10 @@ function _bridgeJsonQuery(query,fallback){
   }
 }
 function openEngineConfig(){
+  // v1.2.4 round-153 (O11): a reopened panel invalidates the previous settings import's
+  //   delayed close (100/300 ms). It removed #_engineConfigOverlay by id, so a panel the
+  //   player reopened inside that window was closed under them.
+  _bumpSettingsImportGen();
   showEngineConfig=true;
   engineConfigData=null;
   engineSettingsData=null;
@@ -6122,6 +6143,9 @@ function requestEngineEval(){
       const _isBlackTurn=_rs.currentTurn==='black';
       _sfEval=_isBlackTurn?99999:-99999;
       _sfMateDistance=0;_sfDepth=0;_sfSeldepth=0;
+      // v1.2.4 round-153 (O12): the light refresh reads these globals while the full
+      //   render reads the cache entry written below — keep both on the SAME step's WDL.
+      _sfWdlW=_isBlackTurn?1000:0;_sfWdlD=0;_sfWdlL=_isBlackTurn?0:1000;
       _sfEvalReady=true;_evalLoading=false;
       _invalidateInFlight();
       // v1.2.1: 修复 WDL 反转 bug —— 此前 wdlW/wdlL 与 checkmate 方不一致。
@@ -6134,6 +6158,9 @@ function requestEngineEval(){
     }
     if(_termStatus==='draw_stalemate'||_termStatus==='draw_insufficient'||_termStatus==='draw_5fold'||_termStatus==='draw_75move'||_termStatus==='draw_50move'||_termStatus==='draw_repetition'){
       _sfEval=0;_sfMateDistance=0;_sfDepth=0;_sfSeldepth=0;
+      // v1.2.4 round-153 (O12): _resetEvalState() left the WDL at -1, but the terminal
+      //   entry cached below carries 333/334/333 — the light refresh must show it too.
+      _sfWdlW=333;_sfWdlD=334;_sfWdlL=333;
       _sfEvalReady=true;_evalLoading=false;
       _invalidateInFlight();
       _reviewEvalCache.set(reviewStep,_terminalReviewEvalEntry('1/2-1/2',0,0,333,334,333));

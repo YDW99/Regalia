@@ -2052,9 +2052,11 @@ if(typeof setChess960Mode==='function'&&typeof isChess960Mode==='function'&&type
   if(_needsChess960&&!isChess960Mode()){
     setChess960Mode(true);
     if(gameVariant !== undefined)gameVariant='chess960'; // treat as Chess960 for PGN export
-  }else if(!_needsChess960&&isChess960Mode()){
+  }else if(!_needsChess960&&isChess960Mode()&&gameVariant!=='chess960'){
     // Setup produced a standard position — disable Chess960 mode unless we're
     // in an explicit Chess960 game (gameVariant === 'chess960').
+    // v1.2.4 round-153: the guard above now MATCHES this comment; an explicit
+    //   Chess960 game keeps the engine mode and its SP-ID even with no castling rights.
     setChess960Mode(false);
     // v1.2.3 round-23 (Q1 fix): clear gameSPID too. Previously the previous
     //   game's SP-ID persisted when a non-Chess960 setup was applied, so
@@ -2208,7 +2210,11 @@ function _savePGNYes(){
   //   is still active.
   var cb=_pendingActionAfterSave;
   _pendingActionAfterSave=null;
-  try{exportPGNToFile();}catch(e){console.warn('PGN export during save prompt failed',e);}
+  // v1.2.4 round-153 (O03): park the pending action BEFORE the export starts. The
+  //   annotation answer only REQUESTS the write (the SAF picker is still open), so the
+  //   follow-up may run only on this export's success receipt — onPGNExported(true).
+  if(cb)_pgnSaveAwaitReceipt(cb);
+  try{exportPGNToFile();}catch(e){console.warn('PGN export during save prompt failed',e);_pgnExportReceipt(false);}
   if(typeof window!=='undefined')window._pgnExportDialogResult=undefined;
   if(cb){
     // Wait for the annotation dialog to be dismissed before executing cb.
@@ -2227,23 +2233,44 @@ function _savePGNYes(){
         setTimeout(_waitForDialog,200);
         return;
       }
-      // v1.2.4 round-136: the pending action may only run when this flow's export dialog was
-      //   answered. Still open after 10 s, or explicitly cancelled → ABANDON the action (the
-      //   PGN was not confirmed saved); waiting for a matching success receipt is R142.
+      // v1.2.4 round-136: still open after 10 s, or explicitly cancelled → the export
+      //   was never requested, so the action is abandoned and the game is kept.
+      // v1.2.4 round-153 (O03): a CONFIRMED export is no longer run from here — the
+      //   parked action waits for onPGNExported instead (success starts the follow-up,
+      //   cancel/failure/timeout keeps the current game).
       if(_active||(typeof window!=='undefined'&&window._pgnExportDialogResult===null)){
         console.warn('[UI] _savePGNYes: the PGN export was not confirmed — the pending action is abandoned.');
-        _skipPGNSavePrompt=false;
-        try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-        return;
+        _pgnExportReceipt(false);
       }
-      try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
-      _skipPGNSavePrompt=false;
     }
     setTimeout(_waitForDialog,200);
   }else{
     _skipPGNSavePrompt=false;
   }
   render();
+}
+
+// v1.2.4 round-153 (O03): the save-then-continue follow-up waits for the export receipt.
+let _pgnExportPendingAction=null;
+let _pgnExportPendingTimer=0;
+function _pgnSaveAwaitReceipt(cb){
+  _pgnExportPendingAction=cb;
+  if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
+  // shortcut: a picker that never reports back would strand the action; cancel (keep
+  // the game) is the safe outcome, so bound the wait — upgrade if a slower flow exists.
+  _pgnExportPendingTimer=setTimeout(function(){_pgnExportReceipt(false);},60000);
+}
+function _pgnExportReceipt(ok){
+  if(_pgnExportPendingTimer){clearTimeout(_pgnExportPendingTimer);_pgnExportPendingTimer=0;}
+  const cb=_pgnExportPendingAction;
+  _pgnExportPendingAction=null;
+  if(!cb)return;
+  _skipPGNSavePrompt=false;
+  if(!ok){
+    try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
+  try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
 }
 
 function _savePGNNo(){
