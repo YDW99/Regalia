@@ -124,4 +124,10 @@ const end=hintSrc.indexOf('\nfunction ',start+1);
 const body=hintSrc.slice(start,end>start?end:start+4000);
 check(body.indexOf('_clearMultiPVDisplayCache(')!==-1,'getHint() calls _clearMultiPVDisplayCache()');
 
+/* --- v1.2.4 round-159 (N38/N39): an IMPORTED cap of 1 must drop every in-progress line,
+   exactly as setConfigMultiPV() does — the info bar renders _multiPVLines with no cap filter. --- */
+const bridgeSrc=fs.readFileSync(path.join(SRC,'ai-bridge.js'),'utf8');
+const impStart=bridgeSrc.indexOf('function onSettingsImported(');
+const impBody=bridgeSrc.slice(impStart,impStart+16000);
+check(impStart>0&&/_cachedMultiPV<=1\?\[\]:_pruneMultiPVLines\(_multiPVLines,_cachedMultiPV\)/.test(impBody),'N39 an imported MultiPV cap of 1 drops every in-progress line');
 console.log('multipv-display-test passed='+passed+' total='+total);

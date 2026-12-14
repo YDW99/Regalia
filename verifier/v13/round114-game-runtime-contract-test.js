@@ -661,9 +661,14 @@ async function exercise(name,body){
       if(__declF)__declF[3](__declSnap);
     `);
     check(run(s,'!!__declF&&__declSnap==="h1|claim_50move"&&__declCleared===""&&_isDrawClaimDeclined("h1","claim_50move")'),'R139f the declined-claim records round-trip through the rollback manifest');
-    const redoGuardAt=src.indexOf('_redoStack.length===0'),redoInvAt=src.indexOf("_invalidateAiRequest('redo')");
+    // N76: scope guard/invalidation pairs to their own function bodies; a whole-file
+    //   indexOf matched the first occurrence anywhere and let a deleted guard pass.
+    const fnBody=sig=>{const a=src.indexOf(sig);if(a<0)return '';const e=src.indexOf('\nfunction ',a+10);return src.slice(a,e>0?e:src.length);};
+    const redoBody=fnBody('function redoMove(){');
+    const redoGuardAt=redoBody.indexOf('_redoStack.length===0'),redoInvAt=redoBody.indexOf("_invalidateAiRequest('redo')");
     check(redoGuardAt>0&&redoInvAt>redoGuardAt,'R139f a no-op redo leaves the in-flight hint alone');
-    check(/getElementById\('_engineConfigOverlay'\)/.test(src)&&/id="_engineConfigOverlay"/.test(src),'R139g the import receipt closes only the engine-settings dialog');
+    const importBody=fnBody('function onSettingsImported(result){');
+    check(/getElementById\('_engineConfigOverlay'\)/.test(importBody)&&/id="_engineConfigOverlay"/.test(fnBody('function renderEngineConfig(){')),'R139g the import receipt closes only the engine-settings dialog');
     // v1.2.4 round-139h: the assignment must be found INSIDE the fallback function — the plain
     //   regex also matched the direct handoff function, so deleting the fallback's record
     //   went unnoticed.
@@ -671,7 +676,8 @@ async function exercise(name,body){
     const handoffEnd=handoffAt>0?src.indexOf('\nfunction ',handoffAt+10):-1;
     const handoffBody=handoffAt>0?src.slice(handoffAt,handoffEnd>0?handoffEnd:src.length):'';
     check(handoffAt>0&&/_statsImportBackTakenReq=reqNo/.test(handoffBody),'R139g the fallback handoff prompt records its request number');
-    const guardAt=src.indexOf('_undoTail.recoveryBase===true'),invAt=src.indexOf("_invalidateAiRequest('undo')");
+    const undoBody=fnBody('function undoMove(){');
+    const guardAt=undoBody.indexOf('_undoTail.recoveryBase===true'),invAt=undoBody.indexOf("_invalidateAiRequest('undo')");
     check(guardAt>0&&invAt>guardAt,'R139d a no-op undo leaves the in-flight hint alone');
   });
 

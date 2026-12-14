@@ -128,4 +128,40 @@ function make(opts={}){
 {
   const x=make({file:false,legacy:false});x.cache.clear();x.cache.set(2,{eval:20});x.runTimer();check(x.cache._isDirty()&&x.calls.file===2,'a later mutation retries after forced failure');
 }
+/* --- v1.2.4 round-159 (N35): the review game token must identify the START POSITION.
+ * computeHash() is a 32-bit Zobrist hash that ignores the Chess960 rook-file fields, so two
+ * different starts could share one token and adopt each other's evals. --- */
+{
+  const SRC=path.join(root,'src/main/assets/chess.src');
+  const MODULES=['game-logic.js','chess960.js','pgn-standard.js','state-store.js','ai-bridge.js','tablebase.js','eco-data.js','ui-gameflow.js','ui-interactions.js','ui.js'];
+  const tctx={console,setTimeout,clearTimeout,setInterval,clearInterval,Date,Math,JSON,Number,String,Array,Object,Boolean,RegExp,Error,Promise,Map,Set,Symbol,parseInt,parseFloat,isNaN,isFinite,encodeURIComponent,decodeURIComponent,TextDecoder,TextEncoder,Uint8Array,Int32Array,Float64Array};
+  tctx.window=tctx;tctx.globalThis=tctx;tctx.self=tctx;
+  tctx.document={getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){},createElement:()=>({style:{},setAttribute(){},appendChild(){},addEventListener(){},classList:{add(){},remove(){}},focus(){}}),body:{appendChild(){},removeChild(){}},documentElement:{style:{}},head:{appendChild(){}}};
+  tctx.addEventListener=()=>{};tctx.matchMedia=()=>({matches:false});tctx.getComputedStyle=()=>({getPropertyValue:()=>''});
+  tctx.innerWidth=1080;tctx.innerHeight=1920;tctx.devicePixelRatio=2;tctx.navigator={userAgent:'node'};
+  tctx.localStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
+  tctx.requestAnimationFrame=(cb)=>setTimeout(cb,0);tctx.cancelAnimationFrame=()=>{};
+  tctx.performance={now:()=>Number(process.hrtime.bigint())/1e6};
+  tctx.crypto={getRandomValues:(a)=>{for(let i=0;i<a.length;i++)a[i]=Math.floor(Math.random()*256);return a;}};
+  vm.createContext(tctx);
+  let combined='';
+  for(const m of MODULES){
+    let c=fs.readFileSync(path.join(SRC,m),'utf8');
+    c=c.replace(/^export\s*\{[^}]*\}\s*;?\s*$/gm,'').replace(/^export\s+default\s+.*$/gm,'');
+    combined+=c+'\n';
+  }
+  vm.runInContext(combined+'\n;globalThis.__tok={tok:_reviewGameToken,parse:_parseReviewGameToken,key:_positionKey,hash:computeHash,init:initState,setBase:(s)=>{reviewBaseState=s;},setMoves:(m)=>{moveRecords=m;}};',tctx,{filename:'chess.src.js'});
+  const T=tctx.__tok;
+  const a=T.init(),b=T.init();
+  b.castlingRights.whiteKingsideRookFile=5; // Chess960: same pieces, different designated rook
+  T.setBase(a);T.setMoves([{notation:'e4'},{notation:'e5'}]);
+  const tokA=T.tok(),parsed=T.parse(tokA);
+  check(!!parsed&&parsed.start===T.key(a)&&parsed.moves.length===2,'N35 the token round-trips with the canonical position key as its start');
+  check(T.hash(a)===T.hash(b)&&T.key(a)!==T.key(b),'N35 two Chess960 starts share one Zobrist hash but not one position key');
+  T.setBase(b);
+  check(T.tok()!==tokA,'N35 a start that differs only in its designated rook yields a different token');
+  const legacy=T.parse(String(T.hash(a))+':1,2');
+  check(!!legacy&&typeof legacy.start==='number'&&legacy.moves.length===2,'N35 a pre-round-159 numeric token still parses (upgrade adoption)');
+  check(T.parse('not-a-token')===null,'N35 an unrecognised start is rejected');
+}
 console.log(`eval-persistence passed=${passed} total=${total}`);
