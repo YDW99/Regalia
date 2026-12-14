@@ -613,7 +613,11 @@ def main() -> int:
     if activity_result.returncode or native_result.returncode:
         print("round114-init-recovery-test: FAIL", file=sys.stderr)
         return 1
-    print("round114-init-recovery-test: OK (30 behavioral cases)")
+    total = sum(
+        sum(int(count) for count in re.findall(r"passed=(\d+)", result.stdout))
+        for result in (activity_result, native_result)
+    )
+    print(f"round114-init-recovery-test: OK ({total} behavioral cases)")
     return 0
 
 

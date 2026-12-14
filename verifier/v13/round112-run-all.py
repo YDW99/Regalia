@@ -62,7 +62,7 @@ def stop_check(proc):
         os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
     except ProcessLookupError:
         pass
-    proc.communicate()
+    return proc.communicate()
 
 
 failed = []
@@ -81,9 +81,11 @@ for label, script in CHECKS:
     try:
         stdout, stderr = proc.communicate(timeout=300)
     except subprocess.TimeoutExpired:
-        stop_check(proc)
+        stdout, stderr = stop_check(proc)
         elapsed = time.time() - started
         print('TIMEOUT %-42s (%s, %.1fs)' % (label, script, elapsed))
+        sys.stdout.write((stdout or '')[-4000:])
+        sys.stderr.write((stderr or '')[-4000:])
         failed.append(label)
         continue
     except KeyboardInterrupt:
