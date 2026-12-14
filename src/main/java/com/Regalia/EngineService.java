@@ -589,6 +589,18 @@ public class EngineService extends Service {
                 context.startService(intent);
             }
             Log.i(TAG, "Engine service start requested");
+            // round-159 (N60): stop() can win between the reservation above and this out-of-lock
+            //   IPC; undo the start we just issued instead of leaving an ownerless service.
+            synchronized (serviceOwnerLock) {
+                if (serviceStopping && serviceOwner == null) {
+                    try {
+                        context.stopService(new Intent(context, EngineService.class));
+                        Log.i(TAG, "Engine service start undone — stop won during the start request");
+                    } catch (Throwable stopError) {
+                        Log.w(TAG, "Failed to undo engine service start", stopError);
+                    }
+                }
+            }
         } catch (Throwable e) {
             // v1.2.4 round-94 (P1-15): Android 12+ (API 31) throws
             //   ForegroundServiceStartNotAllowedException when a

@@ -42,14 +42,16 @@ package com.Regalia;
  *    SCOPE (round-155 N56; corrected round-156 N46): the <pin-set> lives in a
  *    per-domain-config rule for tablebase.lichess.ovh ONLY
  *    (includeSubdomains="false") — it applies to no other host or subdomain.
- *    Trust anchors for other HTTPS connections: in RELEASE (non-debuggable)
- *    builds base-config trusts the system CAs only; in DEBUG builds
- *    network_security_config.xml's <debug-overrides> adds user CAs to EVERY
- *    configuration, so other HTTPS connections there trust system + user CAs
- *    too (not just tablebase). Three pins are configured: Let's Encrypt E7
+ *    Trust anchors for other HTTPS connections (round-159 N74/N75): the XML
+ *    applies on API 24+ only. On API 24+ RELEASE builds base-config trusts
+ *    system CAs only; DEBUG builds' <debug-overrides> adds user CAs to EVERY
+ *    configuration, so connections there trust system + user CAs too (not just
+ *    tablebase). On API 23 (minSdk) the XML is not applied at all: the platform
+ *    default trust store applies (may include user-installed CAs) and the
+ *    pin-set is not enforced. Three pins are configured: Let's Encrypt E7
  *    (current intermediate), ISRG Root X1 (RSA root, valid until 2035-06-04),
- *    ISRG Root X2 (ECDSA root, valid until 2040-09-17). The pin-set expiration
- *    is 2028-12-31: once expired the platform stops enforcing these pins, so the
+ *    ISRG Root X2 (ECDSA root, valid until 2040-09-17). Pin-set expiration is
+ *    2028-12-31: once expired the platform stops enforcing these pins, so the
  *    optional tablebase feature is not bricked when Let's Encrypt rotates
  *    intermediates. Connections validated by a debug-overrides trust anchor
  *    (DEBUG builds: system + user CAs, overridePins defaults to true) skip pin

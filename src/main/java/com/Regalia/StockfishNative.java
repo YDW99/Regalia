@@ -887,6 +887,13 @@ public class StockfishNative {
     //   blocks acquires another lock, so nesting it inside _writerLock is safe).
     private long _goDispatchSeq = 0;
     private long _goClaimSeq = 0;
+    // v1.2.4 round-159 (N73): search ownership also advances at each setup boundary
+    //   (stopAndWaitForBestmove / startPonder), so a result claimed before the next
+    //   search's setup cannot pass the ownership checks while its go is unwritten.
+    //   _goOwnerSetupSeq is the setup generation of the last dispatched go.
+    //   Touched ONLY under _discardFlagLock (same leaf-lock discipline).
+    private long _goSetupSeq = 0;
+    private long _goOwnerSetupSeq = 0;
     // round-109 (CodeRabbit PR#68 #6): engineStop() must be able to cancel a go that is
     //   dispatched but not yet published. _goDispatchSeq already counts dispatches; this
     //   counts stop requests, so sendUciCommand() can tell whether a stop arrived during
@@ -1478,6 +1485,9 @@ public class StockfishNative {
         //   the latch-consumption path, the reader discard path, and
         //   resetEngineRuntimeState() on engine restart.
         if (currentState == STATE_NONE && !_isPondering) {
+            synchronized (_discardFlagLock) {
+                _goSetupSeq++;
+            }
             return;
         }
 
@@ -1495,6 +1505,9 @@ public class StockfishNative {
             }
             sendUciCommand("stop");
             sleepGracefully(PONDER_STOP_GRACE_MS);
+            synchronized (_discardFlagLock) {
+                _goSetupSeq++;
+            }
             // FIX: After stopping ponder, the engine is now idle (bestmove was discarded).
             // Previously, the code fell through to create a new latch and send "stop" again,
             // but the engine already sent its bestmove (which was discarded). The new latch
@@ -1597,6 +1610,9 @@ public class StockfishNative {
                     _stopLatch = null;
                 }
             }
+        }
+        synchronized (_discardFlagLock) {
+            _goSetupSeq++;
         }
         // v1.0.8 PHASE 49: removed the dead `_timedOut` local boolean (was
         //   assigned true on timeout but never read — the _discardingPonderBestmove
@@ -2789,7 +2805,9 @@ public class StockfishNative {
                 return;
             }
             shutdownRequested = false;
-            readerThread = newReaderThread;
+            synchronized (_discardFlagLock) {
+                readerThread = newReaderThread;
+            }
             synchronized (_readyOkLock) {
                 // v1.2.4 round-124 (B22): publish this start's session id and its reader
                 //   together with the handshake barrier — a retired reader can neither
@@ -3385,7 +3403,9 @@ public class StockfishNative {
         if (readerThread != null) {
             readerThread.interrupt();
             try { readerThread.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } catch (Exception ignored) {}
-            readerThread = null;
+            synchronized (_discardFlagLock) {
+                readerThread = null;
+            }
         }
         engineReader = null;
         engineReady = false;
@@ -3806,7 +3826,15 @@ public class StockfishNative {
                 //   next search (same effect as the discard branch above).
                 long claimedJsRequestId = 0L;
                 long claimedGoSeq;
+                long claimedSetupSeq;
                 synchronized (_discardFlagLock) {
+                  // v1.2.4 round-159 (N71/N72): the identity re-check and the claim share
+                  //   _discardFlagLock with every readerThread install/retire write, so a
+                  //   retired reader can neither claim a result nor clear the new search.
+                  if (Thread.currentThread() != readerThread) {
+                    Log.w(TAG, "Retired engine reader dropped a late bestmove"); // mobsf-ignore: android_logging
+                    return;
+                  }
                   if (_discardingPonderBestmove) {
                     _discardingPonderBestmove = false;
                     _lastPonderMove = null;
@@ -3828,6 +3856,9 @@ public class StockfishNative {
                   //   sender must not publish the marker for it afterwards.
                   _goClaimSeq = _goDispatchSeq;
                   claimedGoSeq = _goClaimSeq;
+                  // v1.2.4 round-159 (N73): stamp the result with the setup generation of
+                  //   the go that produced it; a newer search already in setup invalidates it.
+                  claimedSetupSeq = _goOwnerSetupSeq;
                   // v1.2.4 round-155 (N54/N55): bind the JS request id to THIS result while it is
                   //   claimed — a later go's beginGoStartAck() overwrites the shared _goJsRequestId,
                   //   so reading it later in handleBestMove() could stamp A's move with B's id.
@@ -3836,13 +3867,15 @@ public class StockfishNative {
                     claimedJsRequestId = _goJsRequestId;
                   }
                 }
-                handleBestMove(bestMove, claimedJsRequestId, claimedGoSeq);
+                handleBestMove(bestMove, claimedJsRequestId, claimedGoSeq, claimedSetupSeq);
                 // v1.2.4 round-158 (N92/N93/N94): only the search this result belongs to may
                 //   clear the state — a go that superseded it already owns currentState, and
                 //   an unconditional clear wiped the new search's state (its bestmove was
                 //   then routed to STATE_NONE and the AI stalled until the JS timeout).
                 synchronized (_discardFlagLock) {
-                    if (_goDispatchSeq == claimedGoSeq) {
+                    if (Thread.currentThread() == readerThread
+                            && _goDispatchSeq == claimedGoSeq
+                            && _goSetupSeq == claimedSetupSeq) {
                         synchronized (stateLock) {
                             currentState = STATE_NONE;
                         }
@@ -4339,13 +4372,18 @@ public class StockfishNative {
         }
     }
 
-    private void handleBestMove(String uciMove, long jsRequestId, long claimedGoSeq) {
+    private void handleBestMove(String uciMove, long jsRequestId, long claimedGoSeq,
+                                long claimedSetupSeq) {
         int state;
         synchronized (_discardFlagLock) {
             // v1.2.4 round-158 (N92/N93/N94): the same ownership check as the claim — a go
             //   dispatched while this result was in flight owns the state machine, so the
             //   superseded result is dropped instead of delivered as that search's move.
-            if (_goDispatchSeq != claimedGoSeq) {
+            // v1.2.4 round-159 (N71/N72/N73): a retired reader, or a search superseded by a
+            //   newer go/setup, must not touch the state machine either.
+            if (Thread.currentThread() != readerThread
+                    || _goDispatchSeq != claimedGoSeq
+                    || _goSetupSeq != claimedSetupSeq) {
                 Log.d(TAG, "Discarding bestmove of a superseded search (claim=" + claimedGoSeq + ")");
                 return;
             }
@@ -4552,6 +4590,7 @@ public class StockfishNative {
                 //   claimed THIS go result.
                 synchronized (_discardFlagLock) {
                     _goDispatchSeq++;
+                    _goOwnerSetupSeq = _goSetupSeq;
                     _stopSeqAtDispatch = _stopRequestedSeq;
                 }
                 // round-109 (CR-6): a stop that arrived BEFORE the bytes went out wins --
@@ -5328,7 +5367,9 @@ public class StockfishNative {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (Exception ignored) {}
-            readerThread = null;
+            synchronized (_discardFlagLock) {
+                readerThread = null;
+            }
         }
 
         CountDownLatch stopLatch = _stopLatch;
@@ -5398,7 +5439,9 @@ public class StockfishNative {
         if (readerThread != null) {
             readerThread.interrupt();
             try { readerThread.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } catch (Exception ignored) {}
-            readerThread = null;
+            synchronized (_discardFlagLock) {
+                readerThread = null;
+            }
         }
 
         engineReader = null;
@@ -6055,6 +6098,9 @@ public class StockfishNative {
                     return;
                 }
                 _isPondering = true;
+                synchronized (_discardFlagLock) {
+                    _goSetupSeq++;
+                }
                 synchronized (stateLock) {
                     currentState = STATE_PONDER;
                 }

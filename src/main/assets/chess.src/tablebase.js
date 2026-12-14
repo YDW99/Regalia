@@ -364,7 +364,9 @@ function _pgnNormalizeText(t){
 //   and a trailing-backslash line continuation joins the next line.
 function _pgnCleanMoveText(text){
   let _out='',_i=0;
-  const _tagRe=/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\[\]\n]*?)\]/y;
+  // v1.2.4 round-159 (N16/N17/N43): same tag syntax as _pgnHeaderTags / the splitter; 's' lets a
+  //   backslash-newline continuation inside a quoted tag value still match as one tag.
+  const _tagRe=/\[\s*[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\[\]\n]*?)\]/sy;
   while(_i<text.length){
     const _c=text.charAt(_i);
     if(_c===';'){
@@ -381,9 +383,16 @@ function _pgnCleanMoveText(text){
       _tagRe.lastIndex=_i;
       if(_tagRe.exec(text)){_i=_tagRe.lastIndex;continue;}
     }
+    // v1.2.4 round-159 (N17/N43): join a continuation only OUTSIDE comments — doing it after the
+    //   scan turned a ';' comment ending in '\' into one line that swallowed the next line's moves.
+    if(_c==='\\'){
+      let _j=_i+1;
+      while(_j<text.length&&(text.charAt(_j)===' '||text.charAt(_j)==='\t'))_j++;
+      if(text.charAt(_j)==='\n'){_out+=' ';_i=_j+1;continue;}
+    }
     _out+=_c;_i++;
   }
-  return _out.replace(/\\\s*\n/g,' ');
+  return _out;
 }
 // v1.2.4 round-154 (B22/N37-N39/N49): the first game's text, normalized and with the
 //   PGN escape lines stripped — byte-identical to what _parsePGNText parses. The import
@@ -399,7 +408,9 @@ function _pgnHeaderTags(text){
   const _tags={};
   let _i=0;
   const _n=text.length;
-  const _tagRe=/^\[\s*([A-Za-z0-9_]+)\s+(?:"((?:[^"\\]|\\.)*)"\s*|(\S[^\[\]\n]*?))\s*\]/;
+  // v1.2.4 round-159 (N16): 's' matches a backslash-newline continuation inside a quoted value,
+  //   exactly as _pgnCleanMoveText strips such a tag.
+  const _tagRe=/^\[\s*([A-Za-z0-9_]+)\s+(?:"((?:[^"\\]|\\.)*)"\s*|(\S[^\[\]\n]*?))\s*\]/s;
   while(_i<_n){
     const _c=text.charAt(_i);
     if(/\s/.test(_c)){_i++;continue;}
@@ -3155,7 +3166,9 @@ function onPGNFilePickerStartFailed(requestId){
 function setPgnFileRequestActive(v){_pgnFileRequestActive=v;}
 function invalidatePGNFileRequest(){
   _pgnFileRequestActive=null;_pgnFileRequestPrev=null;
-  _pgnFileRequestPrevBeforePick=null;_pgnFileReadStashed.clear();
+  // v1.2.4 round-159 (N24/N46): drop the rollback chain too, otherwise _pgnReachableFileRequests
+  //   still reports invalidated ids reachable for a late read.
+  _pgnFileRequestPrevBeforePick=null;_pgnFilePickUndo=null;_pgnFileReadStashed.clear();
   _pgnFileReadFailed.clear();
 }
 
@@ -3252,7 +3265,9 @@ function onPGNFileRead(content,requestId){
   //   clear the request chain or cancel the import in flight.
   // v1.2.4 round-158 (N20): so do not roll back / replay an older stashed read here either;
   //   mark the id unrecoverable so a later chain restore skips it.
-  if(_looksValid===null){if(requestId!=null)_pgnFileReadFailed.add(requestId);return;}
+  // v1.2.4 round-159 (N22/N23/N25): budget exhaustion is not a valid file, but it must not end
+  //   the import silently either; the chain / in-flight import stay untouched.
+  if(_looksValid===null){if(requestId!=null)_pgnFileReadFailed.add(requestId);showToast(T('pgn_invalid'),3000);return;}
   // v1.2.4 round-124 (B10-03): this pick confirmed a valid file — the request is
   //   consumed and an older stashed read is stale now.
   _pgnFileRequestActive=null;
@@ -3350,8 +3365,16 @@ function _pgnLooksParseable(text){
       _i++;
     }
   }
-  // v1.2.4 round-155 (N31): same NAG cleanup as the body parser (_parsePGNText).
+  // v1.2.4 round-155 (N31) / round-159 (N47/N48/N49): the SAME main-line cleanup and
+  //   tokenization rules as _parsePGNText, so the pre-check and the parser agree on every token
+  //   (a bare move number "1 e4", an attached result "1. e4*", annotation symbols).
   body=body.replace(/\$\d+/g,'');
+  body=body.replace(/\b1-0\b/g,'').replace(/\b0-1\b/g,'').replace(/\b1\/2-1\/2\b/g,'').replace(/\*/g,'');
+  body=body.replace(/\b1\s+-\s+0\b/g,'').replace(/\b0\s+-\s+1\b/g,'').replace(/\b1\/2\s+-\s+1\/2\b/g,'');
+  body=body.replace(/\s+/g,' ').trim();
+  body=body.replace(/(\d+\.+(?=[a-zA-Z]))/g,'$1 ');
+  body=body.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNO])/g,'$1$2. ');
+  body=body.replace(/\s[!?]{1,5}\s/g,' ').replace(/^[!?]{1,5}\s/g,'').replace(/\s[!?]{1,5}$/g,'');
   // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
   //   must not reject a file whose only move is written in lower case.
   // v1.2.4 round-136: ... nor one written in mixed case (O-o), which upper-cases to O-O.

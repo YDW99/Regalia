@@ -274,6 +274,8 @@ public class EngineSettingsHelper {
                         int clampedCount = 0;
                         int notSavedCount = 0;
                         Set<String> explicitlySet = new HashSet<>();
+                        boolean autoConfigRequestedOn = false;
+                        boolean autoConfigSaveFailed = false;
                         org.json.JSONArray perKey = new org.json.JSONArray();
                         // v1.2.4 round-155 (N45): publish the reference BEFORE applySettings() — a throw
                         //   from there still returns the per-key results already recorded.
@@ -281,6 +283,11 @@ public class EngineSettingsHelper {
                         PairStaging staging = new PairStaging();
                         for (PendingSetting setting : pending) {
                             boolean saved = applySetting(setting, explicitlySet, staging);
+                            if (KEY_AUTO_CONFIG.equals(setting.key)) {
+                                // round-159 (N63): keep the file's requested value and whether it was saved.
+                                autoConfigRequestedOn = setting.boolValue;
+                                autoConfigSaveFailed = !saved;
+                            }
                             appliedCount++;
                             if (!saved) notSavedCount++;
                             if (setting.clamped) {
@@ -340,8 +347,9 @@ public class EngineSettingsHelper {
                         //   import that sets both — would make the app unable to
                         //   re-import its own export.)
                         // round-158 (N67): only threads/hash actually requested by this file can be deferred.
+                        // round-159 (N63): only a file that requested autoConfig=ON and had it saved is deferred.
                         final boolean deferredToAutoConfig =
-                                explicitlySet.contains(KEY_AUTO_CONFIG) && callbacks.isAutoConfigEnabled()
+                                autoConfigRequestedOn && !autoConfigSaveFailed && callbacks.isAutoConfigEnabled()
                                         && (explicitlySet.contains(KEY_THREADS) || explicitlySet.contains(KEY_HASH));
                         if (deferredToAutoConfig) {
                             markDeferredToAutoConfig(perKey);
@@ -395,7 +403,9 @@ public class EngineSettingsHelper {
                             message = buildImportMessage(savedCount, skippedAutoConfigCount, clampedCount, deferredToAutoConfig)
                                     + (notSavedCount > 0 ? " (partial: " + notSavedCount + " setting(s) not saved)" : "");
                         }
-                        if (autoConfigOverride < 0) {
+                        // round-159 (N63): a refused autoConfig=false leaves the old mode on — say so.
+                        if (autoConfigOverride < 0
+                                || (autoConfigSaveFailed && !autoConfigRequestedOn && callbacks.isAutoConfigEnabled())) {
                             message += " (autoConfig could not be disabled — it may overwrite threads/hash on the next start)";
                         }
                         Log.i(TAG, message); // mobsf-ignore: android_logging

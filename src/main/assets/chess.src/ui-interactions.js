@@ -606,6 +606,8 @@ const _epDir=piece.color==='white'?1:-1;
 const _epCapSq=epCap?gameState.board[to.row+_epDir][to.col]:undefined;
 const _capturedSq=gameState.board[to.row][to.col]||_epCapSq;
 const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:_capturedSq,isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});setTurnStartTime(_monoNow());
+// v1.2.4 round-159 (N18/N19): continuing an imported game invalidates its imported [Result].
+if(typeof window!=='undefined')window._importedGameResult=null;
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
@@ -809,6 +811,8 @@ _restoreClocks(prev.clocks);
 steps++;
 if(gameState.currentTurn===playerColor)break;
 }
+// v1.2.4 round-159 (N18/N19): undoing changes the line, so the imported [Result] no longer applies.
+if(typeof window!=='undefined'&&steps>0)window._importedGameResult=null;
 // v1.2.4 round-123 (R123-11): 撤销后本回合的拒绝记录失效（只在本回合有效）。
 if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
 // v1.0.5 Round-6 Rev64 (2026.6.27): Invalidate cached PGN-related data for the
@@ -2295,11 +2299,18 @@ let _pgnExportPendingId=null;
 //   follow-up applies to; a replacement game or later moves invalidate it.
 let _pgnExportPendingGen=null;
 let _pgnExportPendingMoves=null;
+// v1.2.4 round-159 (N51/N52): the move LINE itself, so an equal-length undo+new line is not replaced.
+let _pgnExportPendingSeq=null;
+function _pgnExportMoveSeq(){
+  if(typeof moveRecords==='undefined'||!Array.isArray(moveRecords))return null;
+  return moveRecords.map(function(r){return r==null?'-':JSON.stringify([r.from,r.to,r.promotion||null]);}).join('|');
+}
 function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingAction=cb;
   _pgnExportPendingId=null;
   _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
   _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
+  _pgnExportPendingSeq=_pgnExportMoveSeq();
   showSavePGNPrompt=false;
   _pendingActionAfterSave=null;
   if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
@@ -2342,10 +2353,12 @@ function _pgnExportReceipt(ok,requestId){
   const cb=_pgnExportPendingAction;
   const _gen=_pgnExportPendingGen;
   const _moves=_pgnExportPendingMoves;
+  const _seq=_pgnExportPendingSeq;
   _pgnExportPendingAction=null;
   _pgnExportPendingId=null;
   _pgnExportPendingGen=null;
   _pgnExportPendingMoves=null;
+  _pgnExportPendingSeq=null;
   _skipPGNSavePrompt=false;
   if(!cb)return;
   if(!ok){
@@ -2360,7 +2373,7 @@ function _pgnExportReceipt(ok,requestId){
     console.warn('[UI] _pgnExportReceipt: the game was replaced while the export was pending — follow-up skipped.');
     return;
   }
-  if(_moves!==_movesNow){
+  if(_moves!==_movesNow||_seq!==_pgnExportMoveSeq()){
     console.warn('[UI] _pgnExportReceipt: moves changed after the export — follow-up skipped, please save again.');
     try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;

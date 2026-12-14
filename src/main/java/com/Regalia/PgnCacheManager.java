@@ -323,6 +323,8 @@ public class PgnCacheManager {
         if (name == null) return null;
         String safe = sanitizeName(name);
         if (safe == null) return null;
+        // round-159 (N69): no cache directory — never fall back to a CWD-relative path.
+        if (cacheDir == null) return null;
         try {
             File file = new File(getCacheDir(), safe + ".pgn");
             if (!file.exists() || !file.isFile()) return null;
@@ -1079,6 +1081,8 @@ public class PgnCacheManager {
         if (name == null) return "[]";
         String safe = sanitizeName(name);
         if (safe == null) return "[]";
+        // round-159 (N69): no cache directory — never fall back to a CWD-relative path.
+        if (cacheDir == null) return "[]";
         try {
             File tagsFile = new File(getCacheDir(), safe + ".tags.json");
             if (!tagsFile.exists() || !tagsFile.isFile()) return "[]";

@@ -120,16 +120,20 @@ public class FileIoHelper {
     /** 获取应用私有导出目录路径（确保目录存在） */
     public String getExportPath() {
         File dir = new File(context.getFilesDir(), "export");
-        if (!dir.exists()) {
-            if (!dir.mkdirs()) {
-                Log.w(TAG, "getExportPath: mkdirs failed for " + dir.getAbsolutePath()); // mobsf-ignore: android_logging
-            } else {
-                // v1.2.4 round-139i: same parent-entry fsync as writeToFileInternal — this is
-                //   the directory the exported settings file lands in.
-                final File parent = dir.getParentFile();
-                if (parent != null) AtomicFileStore.fsyncDirectoryBestEffort(parent);
-            }
-        } // mobsf-ignore: android_logging
+        // round-159 (N65/N66): same monitor as writeToFileInternal — a writer that sees the
+        //   directory already present must not return before its parent entry is fsynced.
+        synchronized (context) {
+            if (!dir.exists()) {
+                if (!dir.mkdirs()) {
+                    Log.w(TAG, "getExportPath: mkdirs failed for " + dir.getAbsolutePath()); // mobsf-ignore: android_logging
+                } else {
+                    // v1.2.4 round-139i: same parent-entry fsync as writeToFileInternal — this is
+                    //   the directory the exported settings file lands in.
+                    final File parent = dir.getParentFile();
+                    if (parent != null) AtomicFileStore.fsyncDirectoryBestEffort(parent);
+                }
+            } // mobsf-ignore: android_logging
+        }
         return dir.getAbsolutePath();
     }
 
@@ -252,25 +256,31 @@ public class FileIoHelper {
         try {
             File file = new File(path);
             File parentDir = file.getParentFile();
-            if (parentDir != null && !parentDir.exists()) {
-                // v1.2.4 round-139i + round-154 (C09) + round-155 (N47/N48): EVERY new level's entry
-                //   lives in its own parent and writeUtf8 only fsyncs the file's own parent. mkdirs()
-                //   returning false can still have created some levels (and a retry skips this block
-                //   once parentDir exists), so create the missing levels one by one and fsync each
-                //   level's parent as soon as that level exists — whatever mkdirs() reports.
-                java.util.List<File> missing = new java.util.ArrayList<>();
-                for (File d = parentDir; d != null && !d.exists(); d = d.getParentFile()) {
-                    missing.add(d);
-                }
-                for (int i = missing.size() - 1; i >= 0; i--) {
-                    File level = missing.get(i);
-                    if (level.mkdir() || level.isDirectory()) {
-                        AtomicFileStore.fsyncDirectoryBestEffort(level.getParentFile());
+            if (parentDir != null) {
+                // round-159 (N65/N66): check, create and parent fsync share getExportPath's lock,
+                //   so no writer can skip the parent entry sync while another is creating it.
+                synchronized (context) {
+                    if (!parentDir.exists()) {
+                        // v1.2.4 round-139i + round-154 (C09) + round-155 (N47/N48): EVERY new level's entry
+                        //   lives in its own parent and writeUtf8 only fsyncs the file's own parent. mkdirs()
+                        //   returning false can still have created some levels (and a retry skips this block
+                        //   once parentDir exists), so create the missing levels one by one and fsync each
+                        //   level's parent as soon as that level exists — whatever mkdirs() reports.
+                        java.util.List<File> missing = new java.util.ArrayList<>();
+                        for (File d = parentDir; d != null && !d.exists(); d = d.getParentFile()) {
+                            missing.add(d);
+                        }
+                        for (int i = missing.size() - 1; i >= 0; i--) {
+                            File level = missing.get(i);
+                            if (level.mkdir() || level.isDirectory()) {
+                                AtomicFileStore.fsyncDirectoryBestEffort(level.getParentFile());
+                            }
+                        }
+                        if (!parentDir.exists()) {
+                            Log.w(TAG, "writeToFileInternal: mkdirs failed for " + parentDir.getAbsolutePath()); // mobsf-ignore: android_logging
+                        }
                     }
-                }
-                if (!parentDir.exists()) {
-                    Log.w(TAG, "writeToFileInternal: mkdirs failed for " + parentDir.getAbsolutePath()); // mobsf-ignore: android_logging
-                }
+                } // mobsf-ignore: android_logging
             } // mobsf-ignore: android_logging
             // v1.2.4 round-94 (P1-24 / I4): writeTextFile() is the fallback
             //   path for "export engine settings" when SAF is unavailable —
@@ -760,6 +770,11 @@ public class FileIoHelper {
             boolean truncated = false;
             int n;
             while (true) {
+                // round-159 (N67/N68): cancel before pulling the next chunk; a cancel that lands
+                //   during chunk processing must not start another read first.
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IOException("read cancelled");
+                }
                 try {
                     n = reader.read(chunk, 0, chunk.length);
                 } catch (IOException probeFailure) {

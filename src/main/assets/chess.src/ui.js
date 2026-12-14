@@ -425,6 +425,8 @@ function _recoveryBuildSnapshot(src){
     //   and the PGN [Result] fell back to a draw).
     resignWinnerColor:(typeof _resignWinnerColor!=='undefined')?_resignWinnerColor:null,
     timeoutWinnerColor:(typeof _timeoutWinnerColor!=='undefined')?_timeoutWinnerColor:null,
+    // v1.2.4 round-159 (N30/N53): the imported [Result] is a game attribute — keep it across a restore.
+    importedGameResult:(typeof window!=='undefined'&&typeof window._importedGameResult==='string')?window._importedGameResult:null,
     acceptedDrawClaim:_accClaim,
     timestamp:Date.now()
   };
@@ -771,8 +773,12 @@ function _recoveryApplySnapshot(snap){
       //   occurrence. The restored position IS that start: seed it once (a real start was
       //   already replayed above, so only an unknown history reaches this branch).
       //   Only a FEN origin qualifies: an untouched game and all-null (skipped) records keep
-      //   the round-138b / B9-04 semantics.
-      if(gameState.repetitionUnknown&&moveRecords.length===0&&typeof snap.setupFEN==='string'&&snap.setupFEN){
+      //   the round-138b / B9-04 semantics. A black-to-move FEN stores ONE leading null as the
+      //   display placeholder (not a move, turn is still black), so it is also a no-move start.
+      // v1.2.4 round-159 (N54/N55): distinguish that placeholder from a real skipped token.
+      const _fenStartNoMove=moveRecords.length===0
+        ||(moveRecords.length===1&&moveRecords[0]===null&&gameState.currentTurn==='black');
+      if(gameState.repetitionUnknown&&_fenStartNoMove&&typeof snap.setupFEN==='string'&&snap.setupFEN){
         const _kc=_recoveryKingCounts(gameState.board);
         if(_kc.white===1&&_kc.black===1){
           gameState.posCount=new Map([[gameState.posKey,1]]);
@@ -855,6 +861,9 @@ function _recoveryApplySnapshot(snap){
       //   AFTER it (it does) and only for a snapshot that actually carries them.
       if(typeof setResignWinnerColor==='function')setResignWinnerColor(snap.resignWinnerColor||null);
       if(typeof setTimeoutWinnerColor==='function')setTimeoutWinnerColor(snap.timeoutWinnerColor||null);
+      // v1.2.4 round-159 (N30/N53): _resetGameUIState() clears the imported result; put the snapshot's back
+      //   so a restored imported game does not re-export its [Result] as `*`.
+      if(typeof window!=='undefined')window._importedGameResult=(typeof snap.importedGameResult==='string')?snap.importedGameResult:null;
       gameVariant=(typeof snap.gameVariant==='string')?snap.gameVariant:(restored.chess960?'chess960':null);
       gameSPID=snap.gameSPID!=null?snap.gameSPID:(restored.spid!=null?restored.spid:null);
       reviewBaseState=_deriveReviewBaseState();

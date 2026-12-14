@@ -476,11 +476,12 @@ function _onGameClockExpired(color){
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
       _engineStopHard();
     }
-    // Clear AI thinking state so UI updates promptly
-    isAIThinking=false;
-    if(typeof _aiBarInfo!=='undefined')_aiBarInfo='';
-    if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   }catch(e){console.warn('engineStop on clock expiry failed:',e);}
+  // v1.2.4 round-159 (N50): LOCAL AI-thinking cleanup — must run even when the bridge call
+  //   above throws, otherwise the terminal position stays stuck on "thinking".
+  isAIThinking=false;
+  if(typeof _aiBarInfo!=='undefined')_aiBarInfo='';
+  if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   // v1.2.4 round-136 + round-155 (N32): the go-ack watchdog must not re-dispatch a search for a
   //   game that just ended on time. LOCAL cleanup, outside the try so a failed bridge call cannot skip it.
   if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();

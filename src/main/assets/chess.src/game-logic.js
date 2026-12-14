@@ -4203,7 +4203,9 @@ setTbRetryCount(_tbRetryCount+1);   // round-108 (R-05): read stays bare, write 
 if(_tbRetryCount<=2){
 // v1.2.4 round-150: doAIMove() counts its own retries and gives up at 3, which cut the
 //   tablebase retry short and made the Stockfish fallback unreachable.
-_aiRetryCount=0;
+// v1.2.4 round-159 (N40): undo only THIS retry's increment — zeroing the counter here also
+//   erased earlier engine timeouts, so a persistently failing probe reset the 3-strike budget forever.
+if(_aiRetryCount>0)_aiRetryCount--;
 isAIThinking=false;_aiBarInfo='';doAIMove();
 }else{
 setTbRetryCount(0);

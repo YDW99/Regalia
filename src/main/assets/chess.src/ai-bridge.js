@@ -707,11 +707,14 @@ const _REVIEW_GAME_TOKEN_KEY='Regalia_reviewEvalCacheGame';
 //   （tablebase.js:1505）都先于本函数赋值。旧实现读 reviewStates[0]，但 enterReview()
 //   在绑定前才执行 reviewStates=[]，所以那一分支在这条路径上恒为假 —— 起始局面
 //   从未真正参与过比对。
+// v1.2.4 round-159 (N35): use the canonical position key, not the 32-bit Zobrist hash —
+//   computeHash ignores the Chess960 rook-file fields (round-152 R18) and is not a game-identity key.
 function _reviewGameToken(){
   try{
-    let _sh=0;
-    if(typeof reviewBaseState!=='undefined'&&reviewBaseState&&typeof computeHash==='function'){
-      _sh=computeHash(reviewBaseState)>>>0;
+    let _sh='0';
+    if(typeof reviewBaseState!=='undefined'&&reviewBaseState){
+      if(typeof _positionKey==='function')_sh=_positionKey(reviewBaseState);
+      else if(typeof computeHash==='function')_sh=String(computeHash(reviewBaseState)>>>0);
     }
     const _n=(typeof moveRecords!=='undefined'&&moveRecords)?moveRecords.length:0;
     const _mv=new Array(_n);
@@ -738,7 +741,10 @@ function _parseReviewGameToken(tok){
   const _i=tok.indexOf(':');
   if(_i<0)return null;
   const _s=tok.slice(0,_i);
-  if(!/^\d+$/.test(_s))return null;
+  let _start;
+  if(/^\d+$/.test(_s))_start=Number(_s); // legacy Zobrist hash token
+  else if(/^[wb](?:[pnbrqk][WB]|\.\.){64}(?:(?:[KQkq][0-7-])|--){4}(?:--|[0-7]{2})$/.test(_s))_start=_s;
+  else return null;
   const _rest=tok.slice(_i+1);
   const _mv=[];
   if(_rest!==''){
@@ -748,7 +754,7 @@ function _parseReviewGameToken(tok){
       _mv.push(Number(_part));
     }
   }
-  return {start:Number(_s),moves:_mv};
+  return {start:_start,moves:_mv};
 }
 
 function _reviewEvalCacheReadToken(){
@@ -822,7 +828,12 @@ function _reviewEvalCacheBindGame(){
       return;
     }
     const _cur=_parseReviewGameToken(_tok);
-    if(_old.start!==_cur?.start){
+    // Legacy numeric token (pre-round-159 Zobrist hash): adopt the existing cache when its
+    //   start hash still matches, so the format upgrade alone does not purge it.
+    const _legacyStart=typeof _old.start==='number'&&typeof _cur?.start==='string'
+      &&typeof computeHash==='function'&&typeof reviewBaseState!=='undefined'&&reviewBaseState
+      &&String(computeHash(reviewBaseState)>>>0)===String(_old.start);
+    if(_old.start!==_cur?.start&&!_legacyStart){
       try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
     }else{
       const _a=_old.moves,_b=_cur.moves;
@@ -2676,7 +2687,9 @@ function _fallbackCopy(text,successMsg){
   try{copied=document.execCommand('copy')===true;}catch(e){copied=false;}
   finally{ta.remove();}
   if(copied){if(successMsg)showToast(successMsg);}
-  else showToast(T('copy_failed'));
+  // v1.2.4 round-159 (N37): no successMsg = best-effort copy after the file was already
+  //   written/exported; a failure must not overwrite that receipt with "copy failed".
+  else if(successMsg)showToast(T('copy_failed'));
   return copied;
 }
 // Unified clipboard helper — handles WebView compatibility (secure context, user gesture)
@@ -5016,6 +5029,9 @@ function _applyToggleAutoConfig(newVal){
   //   after the user disabled auto-config does not pop a stale toast.
   if(typeof window!=='undefined')window._autoConfigToastPending=!!newVal;
 }
+// v1.2.4 round-159 (N36): the SAF picker's clipboard fallback resolves a REAL boolean;
+//   remember it so onSettingsExported(false) only claims "copied to clipboard" when it did.
+let _settingsExportClipboardCopied=null;
 function exportEngineSettings(){
   _bridgeCall(function(bridge){
     try{
@@ -5023,8 +5039,9 @@ function exportEngineSettings(){
       if(!txt){showToast(T('settings_clipboard_fallback'));return}
       // Primary: SAF file picker (ACTION_CREATE_DOCUMENT) — no permissions needed
       if(typeof bridge.openExportFilePicker==='function'){
+        _settingsExportClipboardCopied=null;
         bridge.openExportFilePicker(txt);
-        safeCopyToClipboard(txt).catch(function(e){console.warn('[AIBridge]',e);});
+        safeCopyToClipboard(txt).then(function(copied){_settingsExportClipboardCopied=copied===true;});
         return;
       }
       // Fallback: try bridge-provided path first, then hardcoded path
@@ -5058,7 +5075,7 @@ function onSettingsExported(success,fileName){
   if(success){
     showToast(T('settings_exported')+': '+fileName);
   }else{
-    showToast(T('settings_clipboard_fallback'));
+    showToast(T(_settingsExportClipboardCopied===false?'copy_failed':'settings_clipboard_fallback'));
   }
 }
 // v1.2.3 round-49 (BUG-19): SAF IMPORT-cancel callback — called from Java
@@ -5238,8 +5255,10 @@ function onSettingsImported(result){
       _multiPVCapSynced=true;
       // v1.2.4 round-158 (N33): an imported LOWER cap must drop the phantom lines above it,
       //   exactly as setConfigMultiPV() does for a UI downgrade.
+      // v1.2.4 round-159 (N38/N39): a cap of 1 means MultiPV is OFF — setConfigMultiPV() drops
+      //   EVERY in-progress line there, and the info bar renders _multiPVLines with no cap filter.
       if(_cachedMultiPV<_oldMultiPV){
-        _multiPVLines=_pruneMultiPVLines(_multiPVLines,_cachedMultiPV);
+        _multiPVLines=_cachedMultiPV<=1?[]:_pruneMultiPVLines(_multiPVLines,_cachedMultiPV);
         _multiPVResult=_pruneMultiPVLines(_multiPVResult,_cachedMultiPV);
         _clearMultiPVDisplayCache();
       }
