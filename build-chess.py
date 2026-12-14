@@ -172,7 +172,7 @@ def main():
         #   backtracked exponentially on a module with many comments.
         # v1.2.4 round-126: the line-comment branch consumes the whole line INCLUDING its
         #   terminator, so the outer `*` cannot re-split the same line.
-        _gap = r'(?:[ \t]|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*\n?)*'
+        _gap = r'(?:[ \t\n\r]|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*\n?)*'
         _boundary = r'(?:^|(?<=[;{}]))[ \t]*'
         if re.search(_boundary + r'export\b' + _gap + r'default\b', content, flags=re.MULTILINE | re.DOTALL):
             print(f"ERROR: unsupported 'export default' in module {mod}; use a named export or classic-script declaration", file=sys.stderr)

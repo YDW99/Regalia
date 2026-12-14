@@ -37,7 +37,7 @@
 
 | 术语 | 含义 |
 |---|---|
-| **Round-N** | 内部开发轮次编号（round-56 … **round-110**，round-111 在途）。**仅出现在历史文档与注释里**，Wiki 正文不使用 |
+| **Round-N** | 内部开发轮次编号（round-56 … **round-152**；round-152 为本地修复工作树）。**仅出现在历史文档与注释里**，Wiki 正文不使用 |
 | **bundle** | `chess.html`——由 `build-chess.py` 把 <!-- fact:js-module-count -->10<!-- /fact --> 个 JS 模块拼进模板生成的产物 |
 | **dirty** | JS 侧持久化标志：内存态已改但尚未确认落盘 |
 | **atomic write** | 原子写：临时文件 → fsync → rename → fsync 目录（`AtomicFileStore`） |

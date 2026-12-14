@@ -114,8 +114,19 @@ let _ecoCachedData = null;
 (function _preloadEcoCache() {
   _loadEcoFromCache().then(function(cached) {
     if (_ecoParsed) return; // BUG-6: parsing already won the race — don't pin ~125KB in _ecoCachedData
+    // v1.2.4 round-152 (R19): backward-compatible cache loading.
+    //   Old format: bare array. New format: {len, data} with dataset fingerprint.
+    let _data=null;
     if (cached && Array.isArray(cached) && cached.length > 0) {
-      _ecoCachedData = cached;
+      _data = cached; // old bare-array format
+    } else if (cached && typeof cached === 'object' && Array.isArray(cached.data) && cached.data.length > 0) {
+      // new format — validate fingerprint against current raw JSON length
+      if (_ecoRawJson && cached.len === _ecoRawJson.length) {
+        _data = cached.data;
+      }
+    }
+    if (_data) {
+      _ecoCachedData = _data;
       // v1.1.2 Phase 70: removed debug console.log (production cleanup)
     }
   }).catch(function() {});
@@ -162,7 +173,9 @@ function _ensureEcoParsed(){
   //   reject it on next start, forcing a re-parse from the (still-corrupted)
   //   source. The app would never recover ECO functionality even after the
   //   source is fixed — the user would have to manually clear app data.
-  if(_ecoData.length>0)_saveEcoToCache(_ecoData);
+  // v1.2.4 round-152 (R19): save with dataset fingerprint so stale caches are
+  //   invalidated when the embedded JSON changes.
+  if(_ecoData.length>0&&_ecoRawJson)_saveEcoToCache({len:_ecoRawJson.length,data:_ecoData});
   // Free the raw JSON string to save memory (~125KB)
   _ecoRawJson=null;
 }

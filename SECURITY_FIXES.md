@@ -48,18 +48,18 @@
 | round-40 | PGN 剥离正则扩展无引号标签值，病态输入回溯实测线性（10k/100k/1M 字符 0.05/0.4/4ms） | tablebase.js:205-215 | ReDoS |
 | round-40 | `fenToState` 结构校验：王恰好各一、兵不在 1/8 排、halfmove 非负整数、fullmove 正整数——收紧 FEN 导入首要攻击面 | tablebase.js | 输入校验 |
 | round-41 | 设置导入 `readTextFromUri` 1 MB 字符上限（超限快速失败，防超大文件 OOM；对齐 PGN 路径 5000 行模式） | SafPickerHelper.java:342-368 | DoS/OOM |
-| round-41 | sendToEngine 拦截日志改用与 JsBridgeGateway 一致的 CR/LF 消毒字符串（堵 round-19 日志注入修复的旁路） | StockfishNative.java:3833-3834 | 日志注入 |
+| round-41 | sendToEngine 拦截日志改用与 JsBridgeGateway 一致的 CR/LF 消毒字符串（堵 round-19 日志注入修复的旁路） | `StockfishNative.java` (`sendToEngine`) | 日志注入 |
 
 ### 原始 8 项的 round-42 复核结论
 
 - 条目 1/2/3/4/7/8：修复仍然在位（条目 2/7/8 位置已迁移，见下文各条目内标注）。
 - **条目 5/6（CSP SHA-256 hash）：已被有意回退**——v1.1.2 PHASE 71 将 stats.html 与 chess.html 的 `script-src` 从固定 SHA-256 hash 回退为 `'unsafe-inline'`（hash 方案对内联脚本单行变更即失效，维护成本高于收益；stats.html:34 与 build-chess.py:122-127 均有记录，build-chess.py 的 hash 自更新块已于 round-13 移除）。当前 CSP 实况见下。
 
-### 当前 CSP 实况（round-42 核实）
+### 当前 CSP 实况（round-152 复核）
 
-- `index.html.tpl:38`（→ chess.html）：`default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; worker-src blob:; connect-src https://tablebase.lichess.ovh; img-src data: file: blob:; base-uri 'self'; form-action 'none'; object-src 'none'`。
-- `stats.html:42`：`default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data:; worker-src blob:; connect-src 'none'; base-uri 'self'`。
-- 纵深：`form-action 'none'` / `object-src 'none'`（v1.2.1 round-9 加固）、`connect-src` 白名单仅 tablebase 域名（chess.html）/ `'none'`（stats.html）、`base-uri 'self'`；应用层另有 `_esc`/`_enc` 输出转义（见补录表）。
+- `index.html.tpl:38`（→ chess.html）：`default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; connect-src https://tablebase.lichess.ovh; img-src data: blob:; base-uri 'self'; form-action 'none'; object-src 'none'`。
+- `stats.html:48`：`default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data:; worker-src blob:; connect-src 'none'; base-uri 'self'; form-action 'none'; object-src 'none'`。
+- 纵深：`form-action 'none'` / `object-src 'none'`（v1.2.1 round-9 加固，round-56 补录已记录）、`connect-src` 白名单仅 tablebase 域名（chess.html）/ `'none'`（stats.html）、`base-uri 'self'`；应用层另有 `_esc`/`_enc` 输出转义（见补录表）。
 
 ---
 

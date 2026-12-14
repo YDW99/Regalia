@@ -202,7 +202,7 @@ public class HapticManager {
 
                 case "PIECE_SELECT":
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.3f, 0.0f}, new long[]{0, 30, 20})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else if (Build.VERSION.SDK_INT >= 31) {
                         try {
                             android.os.VibrationEffect effect = android.os.VibrationEffect.createPredefined(
@@ -218,7 +218,7 @@ public class HapticManager {
 
                 case "PIECE_MOVE":
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.5f, 0.0f}, new long[]{0, 40, 25})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else if (Build.VERSION.SDK_INT >= 31) {
                         try {
                             android.os.VibrationEffect effect = android.os.VibrationEffect.createPredefined(
@@ -240,7 +240,7 @@ public class HapticManager {
                 case "PAWN_MOVE":
                     // Light quiver — three tiny ticks (the "瑟瑟发抖" shiver)
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.15f, 0.05f, 0.15f, 0.05f, 0.15f, 0.0f}, new long[]{0, 12, 8, 12, 8, 12, 8})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 12, 8, 12, 8, 12};
@@ -314,7 +314,7 @@ public class HapticManager {
                 case "QUEEN_MOVE":
                     // Massive impact — the "铿锵有声、掷地有声" resounding slam
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.8f, 0.3f, 1.0f, 0.2f, 0.7f, 0.0f}, new long[]{0, 60, 40, 120, 50, 80, 40})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 60, 40, 120, 50, 80};
@@ -331,7 +331,7 @@ public class HapticManager {
                 case "KING_MOVE":
                     // Heavy regal — four measured thuds (the "威严庄重" solemn steps)
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.6f, 0.2f, 0.6f, 0.2f, 0.6f, 0.2f, 0.6f, 0.0f}, new long[]{0, 50, 60, 50, 60, 50, 60, 50, 40})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 50, 60, 50, 60, 50, 60, 50};
@@ -347,7 +347,7 @@ public class HapticManager {
 
                 case "PIECE_CAPTURE":
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.6f, 0.2f, 0.6f, 0.0f}, new long[]{0, 30, 20, 30, 20})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else if (Build.VERSION.SDK_INT >= 31) {
                         try {
                             vibrator.vibrate(android.os.VibrationEffect.createPredefined(
@@ -362,7 +362,7 @@ public class HapticManager {
 
                 case "SLIDER_DRAG":
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.15f, 0.0f}, new long[]{0, 15, 10})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else {
                         fallbackVibrate(vibrator, 8);
                     }
@@ -383,7 +383,7 @@ public class HapticManager {
 
                 case "TOGGLE_ON":
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.2f, 0.5f, 0.0f}, new long[]{0, 30, 30, 20})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else {
                         fallbackVibrate(vibrator, 30);
                     }
@@ -391,7 +391,7 @@ public class HapticManager {
 
                 case "TOGGLE_OFF":
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.5f, 0.2f, 0.0f}, new long[]{0, 30, 30, 20})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else {
                         fallbackVibrate(vibrator, 20);
                     }
@@ -399,7 +399,7 @@ public class HapticManager {
 
                 case "CHECK_ALERT":
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.8f, 0.3f, 0.8f, 0.3f, 0.8f, 0.0f}, new long[]{0, 50, 30, 50, 30, 50, 30})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 50, 30, 50, 30, 50};
@@ -415,7 +415,7 @@ public class HapticManager {
 
                 case "GAME_OVER":
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.6f, 0.3f, 0.8f, 0.1f, 0.0f}, new long[]{0, 100, 50, 200, 80, 50})) {
-                        // PWLE succeeded (or falls through to waveform below)
+                        // waveform sent
                     } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 100, 50, 200, 80};
@@ -447,7 +447,7 @@ public class HapticManager {
                 case "CASTLE":
                     // Two-stage snap + slam — synchronized with playCastleRookMove
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 1.0f, 0.3f, 0.85f, 0.0f}, new long[]{0, 35, 10, 60, 15})) {
-                        // PWLE succeeded
+                        // waveform sent
                     } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 35, 10, 60};
@@ -464,7 +464,7 @@ public class HapticManager {
                 case "PROMOTION":
                     // Celebratory ascending triad — three rising pulses
                     if (Build.VERSION.SDK_INT >= 26 && tryWaveformVibrate(vibrator, new float[]{0.0f, 0.3f, 0.15f, 0.5f, 0.2f, 0.8f, 0.0f}, new long[]{0, 30, 20, 30, 20, 50, 20})) {
-                        // PWLE succeeded
+                        // waveform sent
                     } else if (Build.VERSION.SDK_INT >= 26) {
                         try {
                             long[] timings = {0, 30, 20, 30, 20, 50};

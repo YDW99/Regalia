@@ -73,7 +73,8 @@ public class PgnCacheManager {
     static final String PGN_CACHE_DIR = "pgn_cache";
 
     // v1.2.3 round-44 (E9): LRU 淘汰上限。PGN 缓存此前无界增长（用户长期
-    //   使用后 pgn_cache/ 可占数百 MB）。超过上限时按 lastModified 升序
+    //   使用后 pgn_cache/ 可占数百 MB）。超过上限时按访问时间（SharedPreferences
+    //   的 at_<name>，无记录者按 lastModified）升序
     //   删除最旧的 .pgn 及其关联 .tags.json，直到回到上限以内。
     private static final long MAX_CACHE_BYTES = 50L * 1024 * 1024; // 50MB
 
@@ -138,10 +139,16 @@ public class PgnCacheManager {
 
     public PgnCacheManager(Context context) {
         this.context = context.getApplicationContext();
-        this.cacheDir = new File(this.context.getFilesDir(), PGN_CACHE_DIR);
+        File base = this.context.getFilesDir();
+        if (base == null) {
+            Log.e(TAG, "getFilesDir() returned null — PGN cache disabled"); // mobsf-ignore: android_logging
+            this.cacheDir = null;
+        } else {
+            this.cacheDir = new File(base, PGN_CACHE_DIR);
+        }
         this.accessPrefs = this.context.getSharedPreferences(ACCESS_PREFS, Context.MODE_PRIVATE);
         // v1.2.3 round-45 (PR53 R4, java:S1066): collapsed nested if.
-        if (!cacheDir.exists() && !cacheDir.mkdirs()) {
+        if (cacheDir != null && !cacheDir.exists() && !cacheDir.mkdirs()) {
             Log.w(TAG, "PgnCacheManager: mkdirs failed for " + cacheDir.getAbsolutePath()); // mobsf-ignore: android_logging
         }
         // v1.2.4 round-138: the crash-residue sweep is PROCESS-level and owned by the engine
@@ -183,12 +190,12 @@ public class PgnCacheManager {
         return s.isEmpty() ? null : s;
     }
 
-    /** 列出所有 PGN 缓存条目（按修改时间倒序），返回 JSON 数组字符串 */
+    /** 列出所有 PGN 缓存条目（按修改时间倒序）；成功返回 JSON 数组字符串，目录或读取失败返回 null */
     public String listCaches() {
         try {
             File dir = getCacheDir();
             File[] files = dir.listFiles();
-            if (files == null) return "[]";
+            if (files == null) return null;
             // 按修改时间倒序排序
             Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
             JSONArray arr = new JSONArray();
@@ -230,7 +237,7 @@ public class PgnCacheManager {
             return arr.toString();
         } catch (Throwable e) {
             Log.w(TAG, "listCaches failed", e);
-            return "[]";
+            return null;
         }
     }
 
@@ -242,9 +249,8 @@ public class PgnCacheManager {
         try {
             // v1.2.3 round-79 (ROB-03): 单文件写上限 —— 写前检查 UTF-8 字节数，
             //   超限拒绝写入（旧文件保持原样），避免超大输入直接绕过预算语义。
-            long pgnBytes = pgn.getBytes(StandardCharsets.UTF_8).length;
-            if (pgnBytes > MAX_PGN_WRITE_BYTES) {
-                Log.w(TAG, "save refused: content exceeds per-file write cap (" + pgnBytes + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
+            if (pgn.length() > MAX_PGN_WRITE_BYTES) {
+                Log.w(TAG, "save refused: content exceeds per-file write cap (" + pgn.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
                 return false;
             } // mobsf-ignore: android_logging
             File file = new File(getCacheDir(), safe + ".pgn");
@@ -267,7 +273,7 @@ public class PgnCacheManager {
                 Log.w(TAG, "save refused: orphan tags for a reused name could not be removed: " + safe); // mobsf-ignore: android_logging
                 return false;
             } // mobsf-ignore: android_logging
-            AtomicFileStore.writeUtf8(file, pgn);
+            AtomicFileStore.writeUtf8(file, pgn, MAX_PGN_WRITE_BYTES);
             // v1.2.4 round-89 (CodeRabbit PR#68 review 10:59, Minor): an
             //   OVERWRITE save is itself a fresh access. The round-86 LRU
             //   records touch time only in get(), so a file read long ago and
@@ -707,13 +713,12 @@ public class PgnCacheManager {
                 return clearTagsFile(tagsFile, safe);
             }
             String serialized = arr.toString();
-            long serializedBytes = serialized.getBytes(StandardCharsets.UTF_8).length;
-            if (serializedBytes > MAX_TAGS_FILE_BYTES) {
+            if (serialized.length() > MAX_TAGS_FILE_BYTES) {
                 // 超限：保留旧文件并返回 false（getTags 之后仍能读到旧标签）
-                Log.w(TAG, "setTags refused: serialized tags exceed per-file cap (" + serializedBytes + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
+                Log.w(TAG, "setTags refused: serialized tags exceed per-file cap (" + serialized.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
                 return false;
             } // mobsf-ignore: android_logging
-            AtomicFileStore.writeUtf8(tagsFile, serialized);
+            AtomicFileStore.writeUtf8(tagsFile, serialized, MAX_TAGS_FILE_BYTES);
             return true;
         } catch (Throwable e) {
             Log.w(TAG, "setTags failed for name=" + safe, e); // mobsf-ignore: android_logging
@@ -785,7 +790,8 @@ public class PgnCacheManager {
 
     /**
      * v1.2.3 round-44 (E9): LRU 淘汰 —— 缓存目录的受管文件（.pgn 与
-     *   .tags.json）总大小超过 MAX_CACHE_BYTES 时，按 lastModified 升序删除
+     *   .tags.json）总大小超过 MAX_CACHE_BYTES 时，按访问时间（SharedPreferences
+     *   的 at_<name>，无记录者按 lastModified）升序删除
      *   最旧的 .pgn（含关联 .tags.json），直到回到上限以内；若仍超限，
      *   继续淘汰最旧的孤儿 .tags.json（其 .pgn 已不存在的残留标签）。
      *   在 save() 成功后调用；best-effort，失败仅记录日志。

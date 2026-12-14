@@ -357,7 +357,6 @@ const _i18n={
 'no_move_records':{zh:'暂无走法记录',en:'No move records'},
 'copy_failed':{zh:'复制失败，请手动复制',en:'Copy failed, please copy manually'},
 'file_browse_failed':{zh:'文件浏览失败',en:'File browse failed'},
-'settings_permission_pending':{zh:'需要存储权限，请在系统弹窗中授权后重试',en:'Storage permission required — grant it in the system dialog and retry'},
 // round-56: readTextFile 1 MiB 上限哨兵（FileIoHelper.MAX_READ_TEXT_BYTES）的提示
 'settings_file_too_large':{zh:'文件过大（超过 1 MB），请选择设置导出文件',en:'File too large (over 1 MB) — pick the settings export file'},
 'restarting_engine':{zh:'正在重启引擎...',en:'Restarting engine...'},
@@ -365,6 +364,9 @@ const _i18n={
 'restart_failed':{zh:'重启失败',en:'Restart failed'},
 'settings_exported':{zh:'设置已导出到',en:'Settings exported to'},
 'settings_clipboard_fallback':{zh:'设置已复制到剪贴板（文件写入失败）',en:'Settings copied to clipboard (file write failed)'},
+// v1.2.4 round-152 (F08): honest failure messages for PGN / stats export.
+'pgn_export_failed':{zh:'PGN导出失败',en:'PGN export failed'},
+'stats_export_failed':{zh:'统计页导出失败',en:'Stats export failed'},
 'built_in_only':{zh:'v1.0.3: 仅支持内置引擎',en:'v1.0.3: Built-in engine only'},
 'engine_error_restart':{zh:'引擎错误，正在重启',en:'Engine error, restarting'},
 'engine_error':{zh:'引擎错误',en:'Engine error'},
@@ -496,6 +498,7 @@ const _i18n={
 'return_game':{zh:'返回对局',en:'Return to Game'},
 'pgn_cache_manager':{zh:'📚 PGN缓存管理',en:'📚 PGN Cache Manager'},
 'pgn_cache_empty':{zh:'暂无缓存的PGN对局。点击下方"保存当前PGN到缓存"按钮以创建。',en:'No cached PGN games yet. Click "Save current PGN to cache" below to create one.'},
+'pgn_cache_read_failed':{zh:'缓存列表读取失败，请关闭后重试。',en:'Could not read the cache list. Close this dialog and try again.'},
 'pgn_cache_name_prompt':{zh:'请输入缓存名称（如：经典对局1）：',en:'Enter cache name (e.g.: Classic Game 1):'},
 'pgn_cache_save_default':{zh:'我的对局',en:'My Game'},
 'pgn_cache_name_too_long':{zh:'名称过长（最多60字符）',en:'Name too long (max 60 chars)'},
@@ -2602,7 +2605,9 @@ if(_cs){
   // castling actually works in the resulting game.
   if(typeof chess960CastlingRookMove==='function'){
     const rm=chess960CastlingRookMove(s,piece.color,_cs);
-    if(rm&&rm.rookFrom!==rm.rookTo){ // v1.2.3 round-46 (PR53 CR#5): guard rm itself — chess960CastlingRookMove returns null when no rook exists on that side (setup-mode edits / imported FEN with stale castling rights); rm?.rookFrom!==rm.rookTo still dereferenced rm.rookTo and threw TypeError.
+    if(rm){ // v1.2.3 round-46 (PR53 CR#5): guard rm itself.
+      // v1.2.4 round-152 (R17): always record rook coords for undo, even when
+      //   rookFrom===rookTo (zero-distance castling where the rook doesn't move).
       _rookFrom=rm.rookFrom;_rookTo=rm.rookTo;
       _savedRook=ns.board[rm.row][rm.rookFrom]; // save rook before king overwrites it
     }
@@ -2666,7 +2671,9 @@ if(_cs&&_savedRook&&_rookFrom>=0&&_rookTo>=0){
   // king destination was already cleared by the king move above when
   // rookFrom !== to.col; when rookFrom === to.col, the king already
   // occupies that square so we must NOT null it).
-  if(_rookFrom!==to.col){
+  // v1.2.4 round-152 (R17): also skip when rookFrom===rookTo (zero-distance
+  //   castling where the rook doesn't move) — nulling would delete the rook.
+  if(_rookFrom!==to.col&&_rookFrom!==_rookTo){
     ns.board[from.row][_rookFrom]=null;
   }
 }
@@ -2803,7 +2810,11 @@ if(_cs){
   // detailed first-principles rationale.
   if(typeof chess960CastlingRookMove==='function'){
     const rm=chess960CastlingRookMove(s,piece.color,_cs);
-    if(rm&&rm.rookFrom!==rm.rookTo){ // v1.2.3 round-46 (PR53 CR#5): guard rm itself — chess960CastlingRookMove returns null when no rook exists on that side (setup-mode edits / imported FEN with stale castling rights); rm?.rookFrom!==rm.rookTo still dereferenced rm.rookTo and threw TypeError.
+    if(rm){ // v1.2.3 round-46 (PR53 CR#5): guard rm itself — chess960CastlingRookMove returns null when no rook exists on that side (setup-mode edits / imported FEN with stale castling rights).
+      // v1.2.4 round-152 (R17): always record rook coords for undo.castlingRook, even when
+      //   rookFrom===rookTo (zero-distance castling where the rook doesn't move). Without
+      //   this, unmakeMv sees no castlingRook and enters the general restore path, which
+      //   overwrites the king's square with itself then nulls it — deleting the king.
       _rookFrom=rm.rookFrom;_rookTo=rm.rookTo;
       _savedRook=s.board[rm.row][rm.rookFrom];
     }
@@ -2858,7 +2869,9 @@ if(!_cs && capPiece && capPiece.type==='rook' && typeof findCastlingRooks==='fun
 // mutated below -- once the capturing pawn has left its square (or the
 // captured pawn has been removed) the trial would see the wrong board and
 // return the wrong key.
-const oldEpKey=_repetitionEpKey(s);
+// v1.2.4 round-152 (P05): skip expensive _repetitionEpKey for trial moves;
+//   trial hashes are unconditionally discarded by unmakeMv (line 3088).
+const oldEpKey=trial?null:_repetitionEpKey(s);
 const undo={
 from:{r:from.row,c:from.col},to:{r:to.row,c:to.col},
 piece:{type:piece.type,color:piece.color},
@@ -2904,7 +2917,9 @@ s.board[cr][to.col]=null;
 // 3. Castling: move rook (v1.0.6 FIX: use _savedRook saved before king move)
 if(_cs&&_savedRook&&_rookFrom>=0&&_rookTo>=0){
   s.board[from.row][_rookTo]=_savedRook;
-  if(_rookFrom!==to.col){
+  // v1.2.4 round-152 (R17): only clear the source square when the rook actually moved.
+  //   When rookFrom===rookTo (zero-distance castling), nulling would delete the rook.
+  if(_rookFrom!==to.col&&_rookFrom!==_rookTo){
     s.board[from.row][_rookFrom]=null;
   }
   // v1.0.7 PHASE 18 Task 3 (critical bug fix): Save the rook PIECE in the undo
@@ -2978,6 +2993,10 @@ if(piece.color==='black')s.fullMoveNumber++;
 s.currentTurn=OPP_COLOR[s.currentTurn];
 if(!trial&&s.moveHistory)s.moveHistory.push({from:{row:from.row,col:from.col},to:{row:to.row,col:to.col},piece:{type:piece.type,color:piece.color},promotion:promotion||null});
 // 11. Incremental hash update
+// v1.2.4 round-152 (P05): trial moves never become real positions — skip the
+//   entire hash computation (including the second _repetitionEpKey call).
+//   unmakeMv unconditionally restores s.hash from undo.oldHash.
+if(!trial){
 let h=undo.oldHash;
 h^=zobrist.pieceTable[from.row*8+from.col][pieceZobristIdx(piece)];
 if(capPiece)h^=zobrist.pieceTable[to.row*8+to.col][pieceZobristIdx(capPiece)];
@@ -3009,6 +3028,7 @@ if(undo.oldCastling.whiteQueenside&&!s.castlingRights.whiteQueenside)h^=zobrist.
 if(undo.oldCastling.blackKingside&&!s.castlingRights.blackKingside)h^=zobrist.castling[2];
 if(undo.oldCastling.blackQueenside&&!s.castlingRights.blackQueenside)h^=zobrist.castling[3];
 s.hash=(h>>>0);
+}
 // 12. Incremental posCount
 // v1.2.4 round-125: a TRIAL move (a king-safety probe inside the move generator) never
 //   becomes a real position — skipping the key scan and the count update here, and the
@@ -3338,12 +3358,14 @@ function isDeadPosition(s){
 // or a pawn present which can always promote).
 // Piece counters by color + type. We only need to know:
 //   - total piece count (must be ≤ 4 for any dead position)
-//   - per-side non-king piece counts + types
+//   - per-side non-king piece counts + types (knight only; pawn/rook/queen are
+//     early-exit, bishop is tracked via separate wBishopCount/bBishopCount)
 //   - bishop square-color parity (for same-color bishop checks)
 let total=0;
-// Per-side: [pawn, knight, bishop, rook, queen, king] counts (index by type)
-const wCount={pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0};
-const bCount={pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0};
+// v1.2.4 round-152 (D16): removed dead bishop/queen/rook/pawn fields — they
+//   were never incremented or read, and contradicted the comment above.
+const wCount={knight:0,king:0};
+const bCount={knight:0,king:0};
 let wBishopParity=-1,bBishopParity=-1; // -1 = no bishop seen yet
 let wBishopCount=0,bBishopCount=0;
 const b=s.board;
@@ -3395,6 +3417,12 @@ if(wMinor===1&&bMinor===1&&wBishopCount===1&&bBishopCount===1
 //   both missed this edge case.
 if(bMinor===0&&wBishopCount>=2&&wBishopParity>=0&&wCount.knight===0)return true;
 if(wMinor===0&&bBishopCount>=2&&bBishopParity>=0&&bCount.knight===0)return true;
+// v1.2.4 round-152 (F05): K+BB(same color) vs K+B(same color) is also dead —
+//   neither side can force checkmate with same-color bishops only.
+if(wMinor===2&&bMinor===1&&wBishopCount===2&&bBishopCount===1
+   &&wBishopParity>=0&&bBishopParity>=0&&wBishopParity===bBishopParity&&wCount.knight===0&&bCount.knight===0)return true;
+if(bMinor===2&&wMinor===1&&bBishopCount===2&&wBishopCount===1
+   &&wBishopParity>=0&&bBishopParity>=0&&wBishopParity===bBishopParity&&wCount.knight===0&&bCount.knight===0)return true;
 return false;
 }
 // PGN-standard SAN notation with proper disambiguation (DroidFish TextIO.moveToString algorithm)

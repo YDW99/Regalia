@@ -1939,3 +1939,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 门禁：`round116-run-all` 30 断言、`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 477 断言、`round113-workflow-contract` 12 项；R148/R149 自证回归全 PASS。
 - bundle 重建两次 `cmp` 一致：1,882,229 B / 30,572 LF / `ce418a79…`；9 处台账头、wiki 事实与 v11/v13 pin 同批推进。
 - 教训：改「既有契约断言的形状」前必须先跑覆盖它的夹具 —— P2-33 是对源码文本的正则断言，`_dirty` 替换 `_saveToStorage(true)` 直接失配。
+
+
+## round-152 全量审查复核与修复（2026-12-14）：bundle 重建
+
+- 基线固定为 `upload@c137b5b535841cb491594c0e81df1d7ee5212f4e`；去误报后 140 项中 138 项本地实施，F10／F11 远端 label 配置保留决策，不做远端写操作。
+- Java／JS／构建／文档／跨域修复同步落地；重点包括引擎生命周期与写失败守卫、PGN 缓存读取错误三态、Chess960 零距离易位撤销、归档与 workflow fail-closed、验证器自证缺口及文档事实口径。
+- 已实跑：round112 7 子脚本、round113 eval 48/48 与 workflow 12/12、round114 477 断言、round115 111 断言、round116 30 断言、JS 独立定向 118/118；38 个修改 JS／Python 文件语法检查通过。
+- bundle 重建两次 `cmp` 一致：1,886,381 B / 30,623 LF / `301cc656…`；9 处台账头、Wiki 事实与 v11/v13 pin 同批推进。
+- 未以 host 测试替代 Android／Gradle、WebView 或真机验证；文档信任锚记录不推断未核验的 GitHub 平台设置。

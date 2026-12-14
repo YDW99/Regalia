@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-13）**：本树已实施 **round-139n**（go 失败回执收敛，bundle-free）、**round-139l**（撤回 API 23 通知检查，bundle-free）、**round-139k**（R139i 编译修复，bundle-free）、**round-139i**（R138 续，bundle-free）、**round-139h**（b43 缺口 + Sonar 回归修复 + bundle 重建）、**round-139g**（b42 全量 + 回执 + bundle 重建）、**round-139f**（评审缺口热修 + bundle 重建）、**round-139e**（复杂度回归修复 + bundle 重建）、**round-139d**（评审缺口热修 + bundle 重建）、**round-139c**（Sonar 小轮，bundle-free）、**round-139b**（回归热修 + bundle 重建）、**round-139**（Sonar 清理小轮 + bundle 重建）、**round-138b**（回归热修 + bundle 重建）、**round-138**（Java 批与文档台账，bundle-free）、**round-137c**（回归热修 + bundle 重建）、**round-137b**（回归热修 + bundle 重建）、**round-137**（`chess.src` 窄修 + bundle 重建）与 **round-136**（统计页与文档，bundle-free）。逐条记录按 append-only 台账保留在本文件末尾；下方 round-123 及更早的段落是历史记录，**其中的「未做」清单不代表当前状态**（例：US delay 已在 round-124 落地）。
+> **当前状态（2026-12-14）**：固定审查基线为 **round-151**（`c137b5b535841cb491594c0e81df1d7ee5212f4e`）；本工作树实施 **round-152** 去误报审查修复，140 个有效发现中 138 项本地完成，F10／F11 两项远端 label 配置单列待决策。逐条记录按 append-only 台账保留在本文件末尾；历史段落中的「未做」清单不代表当前状态。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1738,3 +1738,15 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 验证：`round116-run-all` 恢复 3 脚本 30 断言（含 P2-33）；`syntax-checks` OK、`round113-eval-contract` 48/48、`round114-run-all` 11 脚本 477 断言、`round113-workflow-contract` 12 项；R148/R149 自证回归全 PASS。
 - **bundle 已重建**：`build-chess.py` 两次且 `cmp` 逐字节一致，**1,882,229 B / 30,572 LF / ce418a794b4c2fd85b5eefbe40715251bd91503eed606870da510145a4a5fe24**（上一轮 1,882,072 B / 30,570 LF / `7a7f9af6…`）；9 处台账头、wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
 - 本轮不改任何历史行。
+
+
+## v1.2.4 round-152（2026-12-14）— 全量审查复核与修复（bundle 重建）
+
+- 固定基线：`upload@c137b5b535841cb491594c0e81df1d7ee5212f4e`（round-151）。去误报后的 140 个有效发现中，138 项已在本地实施；F10／F11 仅涉及远端 label 配置，保留明确选项，不擅自执行远端写操作。
+- **Java 与跨域契约**：引擎生命周期代次、ready 发布与外部退出标记纳入对应临界区；所有 position 写失败路径在继续 go／ponder 前中止并恢复必要状态；PGN 缓存目录与列表读取失败不再被折叠成空列表；JS 以独立错误态和中英文文案呈现读取失败；`permission_pending` 死分支及 Java 契约注释同步清理。
+- **JS 与规则／PGN**：修复零距离 Chess960 易位撤销、死局判定、trial 哈希浪费、NAG 注释口径、评估缓存绑定、变例与注释扫描、Worker／恢复流程及配置导入反馈等问题；缓存空列表与读取失败严格分流。
+- **构建与验证器**：修复受保护成员过滤后的空包绿灯、checkout 凭据留存、归档必需项与 `.git` 指针、交付前缀、暂存清单 fail-closed、workflow 文案及多项恒真／误计数／未覆盖分支的测试；`forbidden-suffix-test.py` 接入 live 电池，顶层调用数同步为 33。
+- **文档与治理**：同步中英文手册、贡献指南、Wiki、隐私与安全说明；77 条历史日志路径改为可解析的仓库相对路径；信任锚节只记录项目上下文和本地可证实事实，不断言未核验的 GitHub 分支保护或直接推送能力。
+- **已实跑验证**：round112 全量 7 个子脚本；round113 eval 48/48、workflow 12/12；round114 共 11 脚本 477 断言；round115 共 5 脚本 111 断言；round116 共 3 脚本 30 断言；JS 独立定向测试 118/118；38 个修改过的 JS／Python 文件语法检查通过。独立 JS／集成验收为 40/40 + 1/1 PASS。
+- **bundle 已重建**：`build-chess.py` 连续两次且 `cmp` 逐字节一致，**1,886,381 B / 30,623 LF / 301cc65615799b2457c7d0648c642380be221f6d945dbfd878e802a302a6a48e**；9 处当前台账头、Wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
+- 边界：host-Java 17 编译与行为测试不替代完整 Android／Gradle 构建、Android WebView 或真机故障注入；本轮未执行 push、PR、release 或远端 label 创建。

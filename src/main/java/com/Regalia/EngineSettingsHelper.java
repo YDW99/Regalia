@@ -359,7 +359,7 @@ public class EngineSettingsHelper {
                                         callbacks.reassertEngineOption("Hash", String.valueOf(s2.intValue));
                                     }
                                 }
-                            } else {
+                            } else if (deferredToAutoConfig) {
                                 Log.i(TAG, "autoConfig explicitly imported as ON — imported threads/hash "
                                         + "deferred to hardware detection; live engine keeps detected values");
                             }

@@ -470,7 +470,12 @@ function _recoverySaveSnapshotNow(exitSave){
       if(prev&&prev.exitSave===true)snap.exitSave=true;
     }
     const json=JSON.stringify(snap);
-    try{localStorage.setItem('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{localStorage.setItem('Regalia_recovery',json);}catch(e){
+      console.warn('[UI]',e?.message?e.message:e);
+      // v1.2.4 round-152 (B03): if localStorage write fails (quota/full), clear the
+      //   stale key so the native store (which likely succeeded) is not shadowed.
+      try{localStorage.removeItem('Regalia_recovery');}catch(e2){}
+    }
     try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
@@ -484,14 +489,11 @@ if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapsho
   window.onerror = function(msg, url, line, col, error) {
     console.error('Global error caught:', error || msg);
 
-    // Save current game state to localStorage for recovery
-    try {
-      const recoveryData = _recoveryBuildSnapshot();
-      const recoveryJson = JSON.stringify(recoveryData);
-      localStorage.setItem('Regalia_recovery', recoveryJson);
-      // v1.0.4 Round-5 Rev16: Also persist to Java side (HyperOS 3 cache-wipe proof)
-      try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',recoveryJson);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-    } catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    // Save current game state for recovery
+    // v1.2.4 round-152 (R02): use the canonical _recoverySaveSnapshotNow()
+    //   so the same guards (applying check, untouched-game skip, exitSave
+    //   inheritance) apply to error-boundary writes.
+    try{_recoverySaveSnapshotNow();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 
     // If this is a render error (indicated by the stack trace), show recovery UI
     // v1.2.3 round-38 (SonarCloud S7765): use .includes() instead of
@@ -1380,7 +1382,11 @@ class ChessAudioEngine {
     osc.start(t0);
     osc.stop(t0 + 0.29);
     this._activeNodes.add(osc);
-    osc.onended = () => { this._activeNodes.delete(osc); };
+    osc.onended = () => {
+      this._activeNodes.delete(osc);
+      // v1.2.4 round-152 (R14): explicit disconnect for consistency with other paths.
+      try { osc.disconnect(); filt.disconnect(); g.disconnect(); } catch(e) {}
+    };
     this._env(g, t0, 0.005, 0.18, 0.05, 0.6, 0.16, 0.06);
   }
 
@@ -1412,7 +1418,11 @@ class ChessAudioEngine {
     src.stop(t1 + 0.22);
     this._env(ng, t1, 0.01, 0.14, 0.05, 0.7, 0.13, 0.05);
     this._activeNodes.add(src);
-    src.onended = () => { this._activeNodes.delete(src); };
+    src.onended = () => {
+      this._activeNodes.delete(src);
+      // v1.2.4 round-152 (R14): explicit disconnect for consistency with other paths.
+      try { src.disconnect(); nf.disconnect(); ng.disconnect(); } catch(e) {}
+    };
     // Heavy impact
     const t2 = t0 + 0.25;
     const g2 = this.ctx.createGain();
@@ -4103,7 +4113,16 @@ if(_evalLoading&&_sfDepth>0){
 // Build WDL string for review eval bar (same as main eval bar).
 // v1.0.8 PHASE 14: removed the .65rem override (inherit title size).
 let _rWdlStr='';
-if(_sfWdlW>=0&&_sfWdlD>=0&&_sfWdlL>=0){const _rt=_sfWdlW+_sfWdlD+_sfWdlL;if(_rt>0){
+// v1.2.4 round-152 (B10): when a cached review entry exists, read WDL from it
+//   instead of the batch-global _sfWdl* variables (which may belong to a different step).
+let _rwW=_sfWdlW,_rwD=_sfWdlD,_rwL=_sfWdlL;
+if(reviewMode&&reviewStep!==undefined&&_reviewEvalCache!==undefined){
+  const _cachedWdl=_reviewEvalCache.peek(reviewStep);
+  if(_cachedWdl&&_cachedWdl.wdlW!=null&&_cachedWdl.wdlD!=null&&_cachedWdl.wdlL!=null){
+    _rwW=_cachedWdl.wdlW;_rwD=_cachedWdl.wdlD;_rwL=_cachedWdl.wdlL;
+  }
+}
+if(_rwW>=0&&_rwD>=0&&_rwL>=0){const _rt=_rwW+_rwD+_rwL;if(_rt>0){
   // v1.2.3 round-22: WDL labels are player-perspective (W = the player's win
   //   probability, L = the player's loss probability). _sfWdlW/_sfWdlL are
   //   White-POV (W = White wins); swap them for a black player so "W" reads
@@ -4111,9 +4130,9 @@ if(_sfWdlW>=0&&_sfWdlD>=0&&_sfWdlL>=0){const _rt=_sfWdlW+_sfWdlD+_sfWdlL;if(_rt>
   //   guard (the main eval bar in ai-bridge.js already had it) to avoid a
   //   NaN display if the engine ever emits `wdl 0 0 0`.
   const _blackP=(typeof playerColor!=='undefined'&&playerColor==='black');
-  const _rw=Math.round((_blackP?_sfWdlL:_sfWdlW)/_rt*100);
-  const _rd=Math.round(_sfWdlD/_rt*100);
-  const _rl=Math.round((_blackP?_sfWdlW:_sfWdlL)/_rt*100); // v1.2.3: match _buildEvalHTML (direct rounding, not 100-W-D)
+  const _rw=Math.round((_blackP?_rwL:_rwW)/_rt*100);
+  const _rd=Math.round(_rwD/_rt*100);
+  const _rl=Math.round((_blackP?_rwW:_rwL)/_rt*100); // v1.2.3: match _buildEvalHTML (direct rounding, not 100-W-D)
   _rWdlStr='<span style="color:var(--muted);margin-left:4px">('+_rw+'%W/'+_rd+'%D/'+_rl+'%L)</span>';}}
 // v1.0.8 PHASE 14: enlarge review eval-bar fonts and cap the bar's height
 // so it never grows beyond a single line of text. Previously the bar used
@@ -4538,7 +4557,7 @@ if(ecoInfo){h+=`<div class="card"><div class="card-t"><span class="ico">📖</sp
 }
 
 // Move history
-h+=`<div class="card"><div class="card-t"><span class="ico">📜</span>${T('move_history')}<button class="btn" style="margin-left:auto;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="copyMoveHistory()" title="${T('pgn_copied')}">📝 PGN</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="openStatsPage()" title="${T('stats')}">📊</button><div class="toggle" style="margin-left:6px;padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div></div><div class="mlist">`;
+h+=`<div class="card"><div class="card-t"><span class="ico">📜</span>${T('move_history')}<button class="btn" style="margin-left:auto;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="copyMoveHistory()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="openStatsPage()" title="${T('stats')}">📊</button><div class="toggle" style="margin-left:6px;padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div></div><div class="mlist">`;
 // v1.0.3: Use _importedStartMoveNum as the move-pair number offset, so PGN
 // imports with [FEN "... w ... 4"] display "4. <move> 5. <move>" instead of
 // "1. <move> 2. <move>". Defaults to 1 (standard initial position).
@@ -4664,6 +4683,10 @@ let _hdrDiffSelHtml='';
 if(!setupMode){
   _hdrDiffSelHtml='<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>';
 }
+// v1.2.4 round-152 (S04): king span styles extracted to constants — identical
+//   strings were inlined four times across the AI and player bars.
+const _KING_W_HTML='<span style="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55)">♔&#xFE0E;</span>';
+const _KING_B_HTML='<span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55)">♚&#xFE0E;</span>';
 let _hdrSoundBtnHtml='';
 if(!setupMode){
   _hdrSoundBtnHtml='<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>';
@@ -4748,7 +4771,7 @@ const _aiClockHtml=(gameClocks !== undefined&&gameClocks)?_clockSpanHtml(_aiCloc
 const _aiCapOverflowMatch=_aiCapHtml.match(/<div id="ai-cap-overflow"[^>]*>[\s\S]*?<\/div>/);
 const _aiCapOverflow=_aiCapOverflowMatch?_aiCapOverflowMatch[0]:'';
 const _aiCapMain=_aiCapOverflowMatch?_aiCapHtml.replace(_aiCapOverflowMatch[0],''):_aiCapHtml;
-h+=`<div class="pbar" id="ai-bar" role="status" aria-label="AI" style="flex-wrap:wrap"><span class="pico">${playerColor==='white'?'<span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55)">♚&#xFE0E;</span>':'<span style="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55)">♔&#xFE0E;</span>'}</span><div style="flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><div class="pname">${T('ai_opponent')}</div><div class="pbar-sub">${getEffectiveAILevel()===8?T('manual_config'):getEffectiveAILevel()===7?('SL'+(function(){try{let _sl=20;if(typeof engineSettingsData!=='undefined'&&engineSettingsData&&engineSettingsData.skillLevel!=null){_sl=engineSettingsData.skillLevel;}else{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.getEngineSkillLevel){_sl=AndroidBridge.getEngineSkillLevel();}}return _sl;}catch(e){return 20;}})()):('Lv.'+getEffectiveAILevel())}</div>${_aiClockHtml}${gameState.currentTurn!==playerColor&&!gameOver&&!isAIThinking?'<span class="tind">'+T('waiting')+'</span>':''}${isAIThinking?'<span class="tind">'+T('thinking')+'</span>':''}</div>${_aiCapMain}<div id="ai-search-info" style="display:flex;justify-content:flex-end;text-align:right;font-size:.65rem;color:var(--accent2);font-family:monospace,system-ui,-apple-system,sans-serif;letter-spacing:.5px;padding-top:2px;line-height:1.3;min-height:1.3em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;width:100%;box-sizing:border-box">${isAIThinking&&_aiBarInfo?_esc(_aiBarInfo):''}</div><div style="display:flex;align-items:center;width:100%;gap:6px;min-width:0;overflow:hidden">${_aiCapOverflow}<div id="ai-ponder-info" style="text-align:right;font-size:.65rem;color:var(--muted);font-family:monospace,system-ui,-apple-system,sans-serif;letter-spacing:.5px;padding-top:1px;line-height:1.3;min-height:1.3em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;margin-left:auto">${(!isAIThinking&&!isHintLoading&&!hintText&&_ponderMoveSAN&&_ponderBarInfo&&!gameOver&&!setupMode&&!reviewMode)?('🔮 '+_esc(_ponderMoveSAN)+' '+_esc(_ponderBarInfo)):''}</div></div></div></div>`;}
+h+=`<div class="pbar" id="ai-bar" role="status" aria-label="AI" style="flex-wrap:wrap"><span class="pico">${playerColor==='white'?_KING_B_HTML:_KING_W_HTML}</span><div style="flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><div class="pname">${T('ai_opponent')}</div><div class="pbar-sub">${getEffectiveAILevel()===8?T('manual_config'):getEffectiveAILevel()===7?('SL'+_hdrSlBadgeLevel()):('Lv.'+getEffectiveAILevel())}</div>${_aiClockHtml}${gameState.currentTurn!==playerColor&&!gameOver&&!isAIThinking?'<span class="tind">'+T('waiting')+'</span>':''}${isAIThinking?'<span class="tind">'+T('thinking')+'</span>':''}</div>${_aiCapMain}<div id="ai-search-info" style="display:flex;justify-content:flex-end;text-align:right;font-size:.65rem;color:var(--accent2);font-family:monospace,system-ui,-apple-system,sans-serif;letter-spacing:.5px;padding-top:2px;line-height:1.3;min-height:1.3em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;width:100%;box-sizing:border-box">${isAIThinking&&_aiBarInfo?_esc(_aiBarInfo):''}</div><div style="display:flex;align-items:center;width:100%;gap:6px;min-width:0;overflow:hidden">${_aiCapOverflow}<div id="ai-ponder-info" style="text-align:right;font-size:.65rem;color:var(--muted);font-family:monospace,system-ui,-apple-system,sans-serif;letter-spacing:.5px;padding-top:1px;line-height:1.3;min-height:1.3em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;margin-left:auto">${(!isAIThinking&&!isHintLoading&&!hintText&&_ponderMoveSAN&&_ponderBarInfo&&!gameOver&&!setupMode&&!reviewMode)?('🔮 '+_esc(_ponderMoveSAN)+' '+_esc(_ponderBarInfo)):''}</div></div></div></div>`;}
 return h;
 } // end _renderAIBar
 
@@ -4801,7 +4824,7 @@ if(!reviewMode){
   h+=`<button class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" aria-label="${T('ctrl_range')}" title="${T('ctrl_range')}">${showCtrlMap?'<span style="font-size:1.4rem">🌈</span> '+T('ctrl_range'):'<span style="font-size:1.4rem">🌗</span> '+T('ctrl_range')}</button>`;
   h+=`</div>`;
 }
-h+=`<div class="pbar" id="player-bar" style="flex-wrap:wrap"><span class="pico">${playerColor==='white'?'<span style="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55)">♔&#xFE0E;</span>':'<span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55)">♚&#xFE0E;</span>'}</span><div style="flex:1;min-width:0;display:flex;flex-direction:column"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><div class="pname" style="cursor:pointer;text-decoration:underline dotted rgba(212,160,23,.5);text-underline-offset:3px" onclick="_renameHumanPlayer()" title="${T('rename_player_hint')}">${_plNameEsc}</div>${_plClockHtml}</div>${_plCapHtml}</div>${gameState.currentTurn===playerColor&&!gameOver&&!setupMode?'<span class="tind" style="color:#4ade80">'+T('your_turn')+'</span><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showResignConfirm=true;render()" title="'+T('resign_btn')+'" aria-label="'+T('resign_btn')+'" style="padding:4px 10px;font-size:.75rem;min-height:30px;border-color:rgba(192,57,43,.6);color:#e57373;background:rgba(192,57,43,.12)">'+T('resign_btn')+'</button>':''}</div>`;}
+h+=`<div class="pbar" id="player-bar" style="flex-wrap:wrap"><span class="pico">${playerColor==='white'?_KING_W_HTML:_KING_B_HTML}</span><div style="flex:1;min-width:0;display:flex;flex-direction:column"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><div class="pname" style="cursor:pointer;text-decoration:underline dotted rgba(212,160,23,.5);text-underline-offset:3px" onclick="_renameHumanPlayer()" title="${T('rename_player_hint')}">${_plNameEsc}</div>${_plClockHtml}</div>${_plCapHtml}</div>${gameState.currentTurn===playerColor&&!gameOver&&!setupMode?'<span class="tind" style="color:#4ade80">'+T('your_turn')+'</span><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showResignConfirm=true;render()" title="'+T('resign_btn')+'" aria-label="'+T('resign_btn')+'" style="padding:4px 10px;font-size:.75rem;min-height:30px;border-color:rgba(192,57,43,.6);color:#e57373;background:rgba(192,57,43,.12)">'+T('resign_btn')+'</button>':''}</div>`;}
 return h;
 } // end _renderPlayerBar
 
@@ -6529,46 +6552,10 @@ function _computeInitialPositionAnnotations(){
       if(typeof getCtrlMap==='function')cm=getCtrlMap(st.board);
     }catch(e){cm=null;}
     if(cm){
-      const centerSquares=[[3,3],[3,4],[4,3],[4,4]];
-      const isCenter=(r,c)=>(r===3||r===4)&&(c===3||c===4);
-      const isExtendedCenter=(r,c)=>r>=2&&r<=5&&c>=2&&c<=5;
-      const blueCandidates=[],redCandidates=[],yellowCandidates=[];
-      for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-        const entry=cm[r][c];
-        if(!entry)continue;
-        const pAtk=entry[playerCol].length;
-        const aAtk=entry[aiCol].length;
-        const total=pAtk+aAtk;
-        const netCtrl=pAtk-aAtk; // same as heatmap panel's myCtrl-opCtrl
-        // Blue/red: net control (consistent with heatmap control-info panel).
-        // (See _computeAndCacheVisualAnnotations for the full rationale.)
-        if(netCtrl>0){
-          let score=netCtrl*2;
-          if(isCenter(r,c))score+=3;else if(isExtendedCenter(r,c))score+=1;
-          blueCandidates.push({r,c,score});
-        }
-        if(netCtrl<0){
-          let score=(-netCtrl)*2;
-          if(isCenter(r,c))score+=3;else if(isExtendedCenter(r,c))score+=1;
-          redCandidates.push({r,c,score});
-        }
-        // Yellow = top squares by TOTAL attacker count (both sides combined,
-        // regardless of piece color), ALLOWED to overlap with blue/red.
-        // (See _computeAndCacheVisualAnnotations for the full rationale.)
-        if(total>=2)yellowCandidates.push({r,c,total});
-      }
-      blueCandidates.sort((a,b)=>b.score-a.score);
-      redCandidates.sort((a,b)=>b.score-a.score);
-      yellowCandidates.sort((a,b)=>b.total-a.total);
-      for(const sq of blueCandidates.slice(0,3))csl.push({color:'B',square:posAlg({row:sq.r,col:sq.c})});
-      for(const sq of redCandidates.slice(0,3))csl.push({color:'R',square:posAlg({row:sq.r,col:sq.c})});
-      for(const sq of yellowCandidates.slice(0,3))csl.push({color:'Y',square:posAlg({row:sq.r,col:sq.c})});
-      for(const [r,c] of centerSquares){
-        const entry=cm[r][c];
-        if(entry?.white.length===0&&entry.black.length===0){
-          csl.push({color:'G',square:posAlg({row:r,col:c})});
-        }
-      }
+      // v1.2.4 round-152 (S03): delegate square-highlight computation to the
+      //   shared helper so thresholds stay in one place.
+      const _csl=_computeSquareHighlights(cm,playerCol,aiCol);
+      for(const item of _csl)csl.push(item);
       // Arrows: blue (multi-threat) + yellow (queen threat) from both sides.
       // (No red/green check arrows for initial position — no move was just made.)
       const threatByWhite=new Map();
@@ -7440,12 +7427,13 @@ function _batchWallClockExceeded(){
  *   that onEngineProgress's progress lines reach (via the round-57
  *   progress-aware reset), so a progress-reporting-but-never-completing
  *   engine is now terminated here instead of hanging the batch forever.
+ * v1.2.4 round-152 (D15): _batchLastProofOfLifeAt is intentionally NOT read
+ *   by _batchWallClockExceeded (round-114/R-05 decided 180s no-completed-step
+ *   is independent of proof-of-life). The variable is kept for diagnostic
+ *   hooks; the assignment below is a dead store from the perspective of the
+ *   termination logic.
  */
 function _reviewAnalyzeResetSafetyTimer(){
-  // v1.2.4 round-94 (P1-35): every progress line is proof the engine is
-  //   alive. The old comment claimed progress lines "reset this timer",
-  //   but the 180s clock only read _batchLastStepCompletedAt, which is
-  //   updated on COMPLETION — so a slow healthy step was terminated.
   _batchLastProofOfLifeAt=performance.now();
   if(_batchWallClockExceeded())return;
   if(_reviewAnalyzeSafetyTimer){clearTimeout(_reviewAnalyzeSafetyTimer);}
@@ -7887,15 +7875,27 @@ function openPGNCacheManager(){
 }
 
 function _refreshPGNCacheList(){
+  _pgnCacheList=[];
+  _pgnCacheListError=false;
   try{
     if(typeof AndroidBridge==='undefined'||!AndroidBridge.listPGNCaches){
-      _pgnCacheList=[];
+      _pgnCacheListError=true;
       return;
     }
     const json=AndroidBridge.listPGNCaches();
-    _pgnCacheList=JSON.parse(json||'[]');
+    if(typeof json!=='string'||!json.trim()){
+      _pgnCacheListError=true;
+      return;
+    }
+    const parsed=JSON.parse(json);
+    if(!Array.isArray(parsed)){
+      _pgnCacheListError=true;
+      return;
+    }
+    _pgnCacheList=parsed;
   }catch(e){
     _pgnCacheList=[];
+    _pgnCacheListError=true;
   }
 }
 
@@ -8663,7 +8663,9 @@ function _renderPGNCacheManager(){
     }
   }
   let listHtml='';
-  if(total===0){
+  if(_pgnCacheListError){
+    listHtml=`<div style="text-align:center;padding:30px 10px;color:var(--muted);font-size:.85rem;line-height:1.6">${T('pgn_cache_read_failed')}</div>`;
+  }else if(total===0){
     listHtml=`<div style="text-align:center;padding:30px 10px;color:var(--muted);font-size:.85rem;line-height:1.6">${T('pgn_cache_empty')}</div>`;
   }else if(visibleCount===0){
     // Filter active but no matches

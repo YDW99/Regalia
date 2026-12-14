@@ -53,7 +53,7 @@ curl -s https://api.github.com/repos/YDW99/Regalia/releases \
 | 开发分支 | `upload`（出包分支） |
 | `main` 分支 | 落后于 `upload` |
 | 开发版本 | v1.2.4 / versionCode 10204 |
-| 最新内部轮次 | **round-110 已落库**（CI #157 push + #158 只读复核双绿）；**round-111（R-07b）在途** |
+| 最新内部轮次 | **round-151 为固定审查基线**；**round-152 为本地修复工作树** —— 去误报后的全量审查修复，未执行远端写操作 |
 
 分支：
 

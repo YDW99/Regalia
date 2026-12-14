@@ -1228,11 +1228,15 @@ function fenToState(fen){
     //     * the four *RookFile fields record the EXACT rook file designated
     //       by the castling field (the main app's round-20 fix) — they are
     //       what _statsToShredderCastling() re-emits;
-    //     * K/Q/k/q map to file h/a (X-FEN backward compatibility), so a
-    //       standard "KQkq" and a Shredder "AaHh" describe the same rights;
+    //     * K/Q/k/q map to file h/a (fixed corner files), matching strict
+    //       X-FEN and chess960.js:353. A non-corner rook is NOT picked;
     //     * a right whose designated file has no same-colour rook is DROPPED
     //       instead of producing an inconsistent state;
     //     * a file equal to the king's file is illegal and is dropped.
+    // v1.2.4 round-152 (R22): restored strict X-FEN (file 7/0) to stay
+    //   consistent with chess960.js. The old _outerRook() made stats.html
+    //   interpret K/Q more loosely than the main app, causing divergent
+    //   castling rights for the same FEN.
     const castlingRights={whiteKingside:false,whiteQueenside:false,blackKingside:false,blackQueenside:false,
       whiteKingsideRookFile:null,whiteQueensideRookFile:null,blackKingsideRookFile:null,blackQueensideRookFile:null};
     const crStr=parts[2]||'-';
@@ -1248,21 +1252,12 @@ function fenToState(fen){
         const p=board[row]&&board[row][file];
         return !!(p&&p.type==='rook'&&p.color===color);
       };
-      // v1.2.4 round-125: X-FEN K/Q/k/q designate the OUTERMOST rook on the king's
-      //   side of that colour, not a fixed corner file — a Chess960 castling right for a
-      //   non-corner rook was dropped and the later castling replay could not find it.
-      const _outerRook=function(color,kc,kingside){
-        if(kc<0)return -1;
-        if(kingside){for(let c=7;c>kc;c--){if(_hasRookOn(color,c))return c;}}
-        else{for(let c=0;c<kc;c++){if(_hasRookOn(color,c))return c;}}
-        return -1;
-      };
       for(const ch of crStr){
         let file=-1,isWhite=false;
-        if(ch==='K'){file=_outerRook('white',wkc,true);isWhite=true;}
-        else if(ch==='Q'){file=_outerRook('white',wkc,false);isWhite=true;}
-        else if(ch==='k'){file=_outerRook('black',bkc,true);}
-        else if(ch==='q'){file=_outerRook('black',bkc,false);}
+        if(ch==='K'){file=7;isWhite=true;}
+        else if(ch==='Q'){file=0;isWhite=true;}
+        else if(ch==='k'){file=7;}
+        else if(ch==='q'){file=0;}
         else if(ch>='A'&&ch<='H'){file=ch.charCodeAt(0)-65;isWhite=true;}
         else if(ch>='a'&&ch<='h'){file=ch.charCodeAt(0)-97;}
         else continue; // ignore unknown chars (e.g. '-')
@@ -1422,6 +1417,16 @@ function applySANMove(state,san,origSuffix){
   return null;
 }
 
+// v1.2.4 round-152 (R20): helper to test whether a single square is attacked
+//   by `byColor` on the given board. Used for castling path checks.
+function _sqAttacked(board,row,col,byColor){
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=board[r][c];
+    if(p&&p.color===byColor&&canMoveTo({board},r,c,row,col))return true;
+  }
+  return false;
+}
+
 // v1.0.4 Rev27 (Kimi stats.html P0 fix): Return true if the moving side's king
 // is NOT attacked in the post-move state. Used by applySANMove to reject
 // pseudo-legal moves that leave the king in check (pinned pieces, illegal
@@ -1578,10 +1583,14 @@ function executeMove(state,move,notation){
         //   block the checking line, so the RESULT looks legal (r5KR w H + 1. O-O was
         //   accepted). Scan the king's start square on the PRE-move board, before any
         //   piece is moved; without the a1 rook the same castle still succeeds.
+        // v1.2.4 round-152 (R20): also check every square the king PASSES THROUGH.
+        //   FIDE/Chess960 rule: the king may not move through attacked squares.
         const _atkColor=OPP_COLOR[piece.color];
-        for(let _ar=0;_ar<8;_ar++)for(let _ac=0;_ac<8;_ac++){
-          const _ap=state.board[_ar][_ac];
-          if(_ap&&_ap.color===_atkColor&&canMoveTo(state,_ar,_ac,move.from.row,move.from.col))return null;
+        if(_sqAttacked(state.board,move.from.row,move.from.col,_atkColor))return null;
+        const _fromC=move.from.col,_toC=move.to.col;
+        const _pathMin=Math.min(_fromC,_toC),_pathMax=Math.max(_fromC,_toC);
+        for(let _pc=_pathMin+1;_pc<_pathMax;_pc++){
+          if(_sqAttacked(state.board,move.from.row,_pc,_atkColor))return null;
         }
         _kingside=move.to.col===6;
         _rookTo=_kingside?5:3;
@@ -2349,9 +2358,19 @@ function extractMoveTimes(pgnText){
       continue;
     }
     // Variation block (...) — skip entirely for mainline time tracking.
+    // v1.2.4 round-152 (B13): skip comment boundaries BEFORE counting brackets,
+    //   so a `)` inside {...} or ;... cannot close the variation early.
     if(ch==='('){
       let depth=1,j=i+1;
       while(j<moveText.length&&depth>0){
+        if(moveText[j]==='{'){
+          let cEnd=moveText.indexOf('}',j);
+          j=(cEnd<0?moveText.length:cEnd+1);continue;
+        }
+        if(moveText[j]===';'||(moveText[j]==='%'&&(j===0||moveText[j-1]==='\n'))){
+          let lEnd=moveText.indexOf('\n',j);
+          j=(lEnd<0?moveText.length:lEnd);continue;
+        }
         if(moveText[j]==='(')depth++;
         if(moveText[j]===')')depth--;
         j++;
@@ -2388,9 +2407,23 @@ function extractMoveTimes(pgnText){
       usedTimes.push(null);
       clkTimes.push(null);
       i+=sanM[0].length;
+      // v1.2.4 round-152 (B08): advance to the next delimiter so partial matches
+      //   (e.g. long-algebraic e2e4 → e2 + e4) don't create extra slots.
+      while(i<moveText.length&&!/[\s{}();]/.test(moveText[i]))i++;
       continue;
     }
     // Unknown character — skip
+    // v1.2.4 round-152 (B08): non-SAN tokens still occupy a slot in parsePGN's
+    //   token count; advance to the next delimiter and push a null slot to keep
+    //   the alignment. Uses the same delimiter set as parsePGN.
+    let _j=i+1;
+    while(_j<moveText.length&&!/[\s{}();]/.test(moveText[_j]))_j++;
+    if(_j>i){
+      usedTimes.push(null);
+      clkTimes.push(null);
+      i=_j;
+      continue;
+    }
     i++;
   }
   return {usedTimes,clkTimes,hasTimeControl,baseTime,increment,isBlackToMoveStart};
@@ -3014,7 +3047,9 @@ function renderStats(parsed,evalData){
         h+='</span></div>';
       }
       // Compute aggregates — only over moves that have a time.
-      // White moves are at even indices, Black at odd indices.
+      // v1.2.4 round-152 (D20): colour is determined by _timeIsWhite(i,parsed), which
+      //   handles Black-to-move-start games (parity is inverted). The old fixed-parity
+      //   comment was outdated.
       let total=0,whiteTotal=0,blackTotal=0;
       let whiteCount=0,blackCount=0;
       let maxT=-1,maxIdx=-1,minT=Number.MAX_SAFE_INTEGER,minIdx=-1;
@@ -3773,8 +3808,10 @@ function renderEvalChart(evalData){
   //   exactly one valid evaluation showed "no data" although the data was
   //   there. 0 valid evaluations still returns "no data".
   if(validEvals.length<1)return '<div class="loading">'+T('no_data')+'</div>';
-  const maxEv=Math.max(...validEvals,500);
-  const minEv=Math.min(...validEvals,-500);
+  // v1.2.4 round-152 (R21): avoid Math.max(...array) which throws RangeError on
+  //   very large arrays (>~125k args). Use explicit loops instead.
+  let maxEv=500,minEv=-500;
+  for(const v of validEvals){if(v>maxEv)maxEv=v;if(v<minEv)minEv=v;}
   const range=maxEv-minEv||1;
   const denominator=Math.max(1,values.length-1);
   const segments=[];
@@ -3817,8 +3854,9 @@ function renderMaterialChart(moves){
   const w=600,h=80,pad=15;
   const materials=moves.map(m=>calcMaterial(m.state.board));
   if(materials.length<2)return '<div class="loading">'+T('no_data')+'</div>';
-  const maxMat=Math.max(...materials,3);
-  const minMat=Math.min(...materials,-3);
+  // v1.2.4 round-152 (R21): avoid spread-based Math.max/min for large arrays.
+  let maxMat=3,minMat=-3;
+  for(const v of materials){if(v>maxMat)maxMat=v;if(v<minMat)minMat=v;}
   const range=maxMat-minMat||1;
   let points='';
   for(let i=0;i<materials.length;i++){
@@ -3849,9 +3887,13 @@ function renderTimeChart(times,parsed,byMove){
   if(!times||times.length===0)return '<div class="loading">'+T('no_data')+'</div>';
   const valid=times.filter(t=>t!=null);
   if(valid.length===0)return '<div class="loading">'+T('no_data')+'</div>';
-  const maxT=Math.max(...valid,1);
+  // v1.2.4 round-152 (R21): avoid spread-based Math.max for large arrays.
+  let maxT=1;
+  for(const v of valid){if(v>maxT)maxT=v;}
   const n=times.length;
-  const barW=Math.max(2,(w-2*pad)/n);
+  // v1.2.4 round-152 (B15): remove the 2px floor so arbitrarily long games stay
+  //   inside the viewBox. The bar width already has a 1px minimum below.
+  const barW=(w-2*pad)/n;
   let svg='<svg class="time-chart" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none">';
   svg+='<rect x="0" y="0" width="'+w+'" height="'+h+'" fill="rgba(0,0,0,.3)"/>';
   // Zero line (bottom)
@@ -3867,7 +3909,9 @@ function renderTimeChart(times,parsed,byMove){
     const cls=isWhite?'white':'black';
     const moveNum=byMove?_statsMoveNumber(parsed,i):Math.floor(i/2)+1;
     const side=isWhite?'.':'...';
-    svg+='<rect class="time-chart-bar '+cls+'" x="'+x+'" y="'+y+'" width="'+(barW*0.85)+'" height="'+barH+'" rx="1"><title>'+moveNum+side+' '+formatTime(t)+'</title></rect>';
+    // v1.2.4 round-152 (B15): 1px minimum width so ultra-dense charts still draw
+    //   visible bars instead of zero-width rectangles.
+    svg+='<rect class="time-chart-bar '+cls+'" x="'+x+'" y="'+y+'" width="'+Math.max(1,barW*0.85)+'" height="'+barH+'" rx="1"><title>'+moveNum+side+' '+formatTime(t)+'</title></rect>';
   }
   svg+='</svg>';
   return svg;
@@ -4718,7 +4762,14 @@ function renderPGNText(parsed,evalData,comments){
       let _j=_i;
       while(_j<s.length&&(s.charAt(_j)===' '||s.charAt(_j)==='\t'))_j++;
       if(s.charAt(_j)!=='[')break;            // first non-tag line = movetext
-      const _e=s.indexOf(']',_j+1);
+      // v1.2.4 round-152 (B14): tag values may contain ']' inside quotes;
+      //   scan with quote awareness so [Event "x]e4"] does not truncate early.
+      let _e=-1,_inQ=false;
+      for(let _k=_j+1;_k<s.length;_k++){
+        const _ch=s.charAt(_k);
+        if(_ch==='"'){_inQ=!_inQ;}
+        else if(_ch===']'&&!_inQ){_e=_k;break;}
+      }
       if(_e<0)break;                          // unclosed tag: leave the rest untouched
       _i=_e+1;
       const _nl=s.indexOf('\n',_i);

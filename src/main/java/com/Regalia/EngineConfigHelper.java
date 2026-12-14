@@ -1391,9 +1391,9 @@ public class EngineConfigHelper {
             //   between the two sends and leave the engine with a LimitStrength
             //   flag and an Elo that disagree.
             synchronized (_engineOptionSendLock) {
-                callbacks.sendSetOptionAndWait("UCI_LimitStrength", String.valueOf(enabled));
+                callbacks.sendUciCommand("setoption name UCI_LimitStrength value " + enabled);
                 if (enabled) {
-                    callbacks.sendSetOptionAndWait("UCI_Elo", String.valueOf(elo));
+                    callbacks.sendUciCommand("setoption name UCI_Elo value " + elo);
                 }
             }
         }

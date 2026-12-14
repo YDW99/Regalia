@@ -53,11 +53,11 @@ import java.lang.ref.WeakReference;
  *   - 取消挂起的导出: cancelPendingExport
  *
  * 安全设计:
- *   - PGN 导入有 5000 行截断保护防止 OOM
+ *   - PGN 导入上限 200,000 行 / 10,000,000 字符（见 FileIoHelper）；
+ *     字符上限才是内存上界，行数上限只做截断并提示 (v1.2.3 round-86)
  *   - 设置导入有 1,000,000 字符上限（SETTINGS_MAX_CHARS），超限快速失败 (v1.2.3 round-41)
  *   - PGN 内容经过控制字符过滤，防止破坏 JS 字符串解析
  *   - 导出内容通过 JSON 编码安全传递到 JS
- *   - 持久化 URI 权限以便后续访问
  *
  * 线程安全: 挂起内容字段使用 volatile，确保跨线程可见性。
  */
@@ -711,9 +711,6 @@ public class SafPickerHelper {
      * when the open was refused. A slot left armed would make every later
      * import fail with "a picker is already open".
      */
-    private void _clearPendingPgnRequest() {
-        _takePendingPgnRequestId();
-    }
 
     /**
      * v1.2.4 round-124 (B10-02 / B10-09): read AND release the pending pick id in one

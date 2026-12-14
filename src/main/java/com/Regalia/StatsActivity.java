@@ -287,23 +287,28 @@ public class StatsActivity extends Activity {
             //   press's ack can cancel this press's 250ms safety net
             //   (MainActivity's round-94 P1-22 mechanism).
             backAckGeneration.set(-1);
-            webView.evaluateJavascript(
-                // v1.2.4 round-103 (T-17): the ack moved OUT of finally. With finally the ack
-                //   was sent even when handleStatsBackPress() THREW, which cancelled this
-                //   press's 250ms safety net - the user stayed trapped on the stats page
-                //   and every repeat press hit the same exception and the same ack. On the
-                //   normal-return path the ack still fires; on an exception the safety net
-                //   stays armed.
-                "if(typeof handleStatsBackPress==='function'){" +
-                "try{handleStatsBackPress();" +
-                "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackStatsBackHandledForGeneration){" +
-                "try{AndroidBridge.ackStatsBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}catch(e){}}" +
-                "else if(typeof _statsImportBackDialogVisible!=='undefined'&&_statsImportBackDialogVisible){" +
-                "  _statsImportBackDismiss();" +
-                "} else if(typeof returnToGame==='function'){" +
-                "  returnToGame();" +
-                "}",
-                null);
+            try {
+                webView.evaluateJavascript(
+                    // v1.2.4 round-103 (T-17): the ack moved OUT of finally. With finally the ack
+                    //   was sent even when handleStatsBackPress() THREW, which cancelled this
+                    //   press's 250ms safety net - the user stayed trapped on the stats page
+                    //   and every repeat press hit the same exception and the same ack. On the
+                    //   normal-return path the ack still fires; on an exception the safety net
+                    //   stays armed.
+                    "if(typeof handleStatsBackPress==='function'){" +
+                    "try{handleStatsBackPress();" +
+                    "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackStatsBackHandledForGeneration){" +
+                    "try{AndroidBridge.ackStatsBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}catch(e){}}" +
+                    "else if(typeof _statsImportBackDialogVisible!=='undefined'&&_statsImportBackDialogVisible){" +
+                    "  _statsImportBackDismiss();" +
+                    "} else if(typeof returnToGame==='function'){" +
+                    "  returnToGame();" +
+                    "}",
+                    null);
+            } catch (Throwable e) {
+                Log.w(TAG, "evaluateJavascript for back key failed", e);
+                return false;
+            }
             if (backFallbackHandler != null) {
                 backFallbackHandler.postDelayed(new Runnable() {
                         @Override

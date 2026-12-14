@@ -1293,14 +1293,10 @@ function quickFreeOpening(){
   // castlingRights to false, making the 🔁 markers disappear.
   // Fix: clear setupMode and related state BEFORE calling startGame(), so
   // exitSetup() is never called on the new gameState.
-  if(typeof setupMode!=='undefined'&&setupMode){
-    setupMode=false;
-    setupMarkerMode=null;
-    setupPiece=null;
-    setupErrors=[];
-    setupHistory=[];
-    setupRedoStack=[];
-  }
+  // v1.2.4 round-152 (B04): DO NOT clear setup state here — startGame() calls
+  //   _withPGNSaveCheck(_startGameImpl), which shows a save prompt when there
+  //   is an existing game. If the user cancels, they should remain in setup mode.
+  //   The cleanup is already done inside _startGameImpl (ui-gameflow.js:59-66).
   showNewGameDialog=false;
   dlgPlayerColor=playerColor;
   dlgOpeningId=null;
@@ -2150,6 +2146,10 @@ if(setupMarkerMode==='ep'){
 }
 // If we placed a piece but no marker mode, render now.
 if(setupPiece&&setupPiece!=='delete'){render();return}
+// v1.2.4 round-152 (B11): if no tool is active (setupPiece and setupMarkerMode
+//   both null), the redo stack was still cleared and history pushed above.
+//   Render so the UI reflects the updated undo/redo state.
+render();
 }
 
 function undoSetupClick(){
@@ -2674,6 +2674,12 @@ function _resignGame(){
         }
       }catch(e){console.warn('[UI]',e?.message?e.message:e);}
     }
+    // v1.2.4 round-152 (R16): clear hint state so the safety timer doesn't restart
+    //   the engine on a game that already ended.
+    if(typeof isHintLoading!=='undefined')isHintLoading=false;
+    if(typeof _hintBarInfo!=='undefined')_hintBarInfo='';
+    if(typeof _hintSafetyTimerId!=='undefined'&&_hintSafetyTimerId){clearTimeout(_hintSafetyTimerId);_hintSafetyTimerId=null;}
+    if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   // Stop the game clock
   // v1.0.8 PHASE 19 (bug fix): gameClocks.running=false was a no-op (the field

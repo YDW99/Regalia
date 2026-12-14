@@ -64,11 +64,14 @@ no-storage change.
   consistently. These are game-state fields already used by the app; no account,
   contact, location, device identifier, analytics identifier or new data category
   is introduced. Restore, discard, timeout, a new game and failed validation do
-  not transmit the snapshot. Declining or timing out the multi-choice recovery
-  prompt follows the negative path and clears the pending snapshot on a best-effort
-  basis: the delete can fail, and a snapshot that has not expired yet (within
-  1 hour) and is still in local persistent storage will be offered for recovery
-  again by `_tryRecovery()` on the next launch.
+  not transmit the snapshot. Declining the multi-choice recovery prompt follows
+  the negative path and clears the pending snapshot on a best-effort basis.
+  A timeout also clears the snapshot **unless** it is an exit-save snapshot
+  (`exitSave === true`, round-146): those survive timeout to avoid silently
+  deleting a game the user never answered. The delete can fail, and a snapshot
+  that has not expired yet (within 1 hour for crash snapshots) and is still in
+  local persistent storage will be offered for recovery again by `_tryRecovery()`
+  on the next launch.
 - **New/completed feedback is local-only.** Localized Toasts/receipts cover
   file-picker unavailable or empty results, statistics HTML export success or
   failure, clipboard fallback failure, and engine initialization/recovery

@@ -197,8 +197,6 @@ public class MainActivity extends Activity {
     //   finish(). Also: when handleBackPress is undefined (page broken /
     //   still loading), no ack is sent and the fallback finishes — a broken
     //   page must not trap the user either.
-    private final java.util.concurrent.atomic.AtomicBoolean backCloseHandled =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
     /** v1.2.4 round-94 (P1-22): the generation whose ack actually arrived. */
     private final java.util.concurrent.atomic.AtomicInteger backAckGeneration =
             new java.util.concurrent.atomic.AtomicInteger(-1);
@@ -223,7 +221,6 @@ public class MainActivity extends Activity {
             return;
         }
         backAckGeneration.set(gen);
-        backCloseHandled.set(true);
     }
 
     /** v1.2.4 round-94 (P1-22): used by the legacy no-arg bridge ack. */
@@ -280,7 +277,6 @@ public class MainActivity extends Activity {
         if (webView != null) {
             // v1.2.3 round-49 (review-4 P3-3): arm the ack flag BEFORE
             //   dispatching, then schedule the 250ms fallback (see field doc).
-            backCloseHandled.set(false);
             final int backGeneration = backFallbackGeneration.incrementAndGet();
             // v1.2.4 round-94 (P1-22): arm the ack generation BEFORE dispatch;
             //   the JS wrapper echoes it back so a stale ack cannot cancel
@@ -288,9 +284,10 @@ public class MainActivity extends Activity {
             backAckGeneration.set(-1);
             try {
                 webView.evaluateJavascript(
-                    "if(typeof handleBackPress==='function'){try{handleBackPress();}finally{" +
+                    "if(typeof handleBackPress==='function'){" +
+                    "try{handleBackPress();" +
                     "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackMainBackHandledForGeneration){" +
-                    "try{AndroidBridge.ackMainBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}}",
+                    "try{AndroidBridge.ackMainBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}catch(e){}}",
                     null);
             } catch (Throwable e) {
                 // v1.2.3 round-48 (ROB-5): the JS bridge is broken — do NOT
@@ -559,7 +556,7 @@ public class MainActivity extends Activity {
             // mitigate this with defense-in-depth:
             //   1. WebView only loads trusted local content (file:///android_asset/chess.html).
             //      No remote URLs are ever loaded (verified in ChessWebViewClient).
-            //   2. All 64+ exposed methods carry @JavascriptInterface (verified by grep).
+            //   2. All exposed methods carry @JavascriptInterface — counted by verifier/v13/wiki-facts.py (fact:bridge-methods).
             //      On API 17+ (our minSdk=23), only annotated methods are reachable from JS,
             //      closing the historic reflection-based JS interface exploit.
             //   3. JavaScript is enabled only AFTER the WebView client is configured, so
@@ -942,6 +939,15 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             public void run() {
                 try {
+                    // v1.2.4 round-152 (R46): resetEvalBatchForTeardown holds
+                    //   _evalOptionLock and may issue synchronous UCI writes;
+                    //   run it on the shutdown thread so onDestroy's main thread
+                    //   is not blocked waiting for engine I/O.
+                    engineToStop.resetEvalBatchForTeardown();
+                } catch (Exception e) {
+                    Log.w(TAG, "resetEvalBatchForTeardown failed", e); // mobsf-ignore: android_logging
+                }
+                try {
                     engineToStop.shutdown();
                 } catch (Exception e) {
                     Log.w(TAG, "Engine shutdown failed", e); // mobsf-ignore: android_logging
@@ -1218,7 +1224,7 @@ public class MainActivity extends Activity {
         } else if (pendingStatsPgn != null) {
             final String importedPGN = pendingStatsPgn;
             if (webView != null && importedPGN.length() > 0) {
-                final long myDispatchSeq = _beginStatsImportHandoff(handoffNow, importedPGN, pendingStatsPgnReq);
+                final long myDispatchSeq = _beginStatsImportHandoff(handoffNow, pendingStatsPgnReq);
                 String jsonPGN;
                 try {
                     // v1.2.4 round-126: the request number travels with the PGN so the page can
@@ -1305,7 +1311,6 @@ public class MainActivity extends Activity {
     //   it dispatched. A NEWER PGN written while an older receipt is still pending
     //   must not be suppressed by the timestamp, and the older callback must not
     //   clear it.
-    private static volatile String _statsImportHandoffDispatchedPgn = null;
     // v1.2.4 round-122 (R122-13): the request number of the dispatched payload
     //   — the IDENTITY of a stats-page import. Two imports of the same PGN are
     //   byte-identical, so the text record above cannot tell them apart; the
@@ -1333,10 +1338,9 @@ public class MainActivity extends Activity {
      *
      * @return the sequence number that identifies THIS dispatch
      */
-    private static long _beginStatsImportHandoff(long dispatchedAt, String pgn, long pgnRequestNo) {
+    private static long _beginStatsImportHandoff(long dispatchedAt, long pgnRequestNo) {
         final long seq = _statsImportHandoffSeq.incrementAndGet();
         _statsImportHandoffDispatchedAt = dispatchedAt;
-        _statsImportHandoffDispatchedPgn = pgn;
         _statsImportHandoffDispatchedPgnReq = pgnRequestNo;
         _statsImportHandoffDispatchedSeq.set(seq);
         return seq;
@@ -1349,8 +1353,7 @@ public class MainActivity extends Activity {
     private static void _clearStatsImportHandoffIfOwned(long seq) {
         if (seq == _statsImportHandoffDispatchedSeq.get()) {
             _statsImportHandoffDispatchedAt = 0L;
-            _statsImportHandoffDispatchedPgn = null;
-            _statsImportHandoffDispatchedSeq.set(0L);
+                _statsImportHandoffDispatchedSeq.set(0L);
         }
     }
 
@@ -1728,10 +1731,6 @@ public class MainActivity extends Activity {
         //   _evalOptionsApplied set on the engine instance. resetEvalBatchForTeardown()
         //   is engine-I/O free and idempotent, so it is safe on the main thread here.
         if (stockfishEngine != null) {
-            try { stockfishEngine.resetEvalBatchForTeardown(); }
-            catch (Throwable t) { Log.w(TAG, "resetEvalBatchForTeardown failed", t); }
-        }
-        if (stockfishEngine != null) {
             // v1.2.4 round-84 (R77 ROB-04) + round-85 (PR #64 review): off-main-
             //   thread engine shutdown; EngineService.stop() is ownership-
             //   guarded, so a superseded instance's late stop cannot kill a
@@ -1843,8 +1842,6 @@ public class MainActivity extends Activity {
     public void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         try {
-            outState.putBoolean("engineInitialized", engineInitialized);
-            outState.putBoolean("fallbackMode", _isFallbackMode);
             flushAllState("saveInstanceState");
         } catch (Throwable e) {
             Log.w(TAG, "onSaveInstanceState failed", e);

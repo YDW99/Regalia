@@ -807,8 +807,7 @@ public class StockfishNative {
     //   (handshake reset + uciok) and never read. engineSupportsOption() uses
     //   supportedOptionNames (the O(1) set below), so the field was pure debt:
     //   every handshake still paid a JSONArray.toString() for a string nobody
-    //   consumed. optionsBuilder is kept — it is the intermediate the uciok
-    //   path builds before populating supportedOptionNames.
+    //   consumed. supportedOptionNames is populated directly during option parsing.
 
     // P1 FIX: Cached set of UCI option names — populated after UCI handshake.
     // Provides O(1) lookup for engineSupportsOption() instead of re-parsing JSON every call.
@@ -1232,11 +1231,13 @@ public class StockfishNative {
         //   a genuine fresh init must clear both. Guarded by the generation
         //   snapshot: if shutdown() raced us (generation bumped), keep the
         //   flags set and let startEngineInternal's guard abort the start.
-        if (genAtInit == _lifecycleGeneration.get()) {
-            shutdownRequested = false;
-            _externalShutdownRequested = false;
-        } else {
-            Log.i(TAG, "initEngine: concurrent shutdown detected (generation changed) — keeping shutdown flags set");
+        synchronized (_readyPublishLock) {
+            if (genAtInit == _lifecycleGeneration.get()) {
+                shutdownRequested = false;
+                _externalShutdownRequested = false;
+            } else {
+                Log.i(TAG, "initEngine: concurrent shutdown detected (generation changed) — keeping shutdown flags set");
+            }
         }
         final Runnable initTask = new Runnable() {
             public void run() {
@@ -1320,18 +1321,21 @@ public class StockfishNative {
     }
 
     private boolean isProcessAlive() {
-        if (engineProcess == null) return false;
+        final Process p = engineProcess;
+        if (p == null) return false;
         // v1.2.1 round-10 (review-D P3): Process.isAlive() is API 26+ only.
         //   Previously every call (heartbeat ~1Hz + every UCI send path) took
         //   the NoSuchMethodError hit on API 23-25 (minSdk=23). Pre-check
         //   SDK_INT so the common path (API 26+) is a direct virtual invoke
         //   with no try/catch overhead, and the legacy path uses exitValue()
         //   probing.
+        // v1.2.4 round-152 (R10): snapshot engineProcess once to avoid NPE
+        //   from concurrent teardown nulling the field between null-check and use.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            return engineProcess.isAlive();
+            return p.isAlive();
         }
         try {
-            engineProcess.exitValue();
+            p.exitValue();
             return false;
         } catch (IllegalThreadStateException ex) {
             return true;
@@ -1439,7 +1443,11 @@ public class StockfishNative {
                     }
                     return;
                 }
-                sendPositionFen(fen);
+                if (!sendPositionFen(fen)) {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    return;
+                }
                 sendUciCommand("go depth " + safeDepth, enqSeq);
             }
         }, TAG_GO_DEPTH);
@@ -1843,7 +1851,11 @@ public class StockfishNative {
                 }
                 forceFullStrength();
                 if (stopArrivedDuringSetup(enqSeq, TAG_HINT)) return;
-                sendPositionFen(fen);
+                if (!sendPositionFen(fen)) {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    return;
+                }
                 sendUciCommand("go movetime 5000", enqSeq);
             }
         }, TAG_HINT);
@@ -1896,7 +1908,11 @@ public class StockfishNative {
                     }
                     return;
                 }
-                sendPositionFen(fen);
+                if (!sendPositionFen(fen)) {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    return;
+                }
                 sendUciCommand("go depth 15", enqSeq);
             }
         }, TAG_EVAL);
@@ -1954,7 +1970,11 @@ public class StockfishNative {
                     }
                     return;
                 }
-                sendPositionFen(fen);
+                if (!sendPositionFen(fen)) {
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    return;
+                }
                 // v1.2.4 round-138: a stop that landed at the write boundary makes sendUciCommand
                 //   return false — no search started, so the wake lock must NOT be re-armed.
                 if (sendUciCommand("go depth 22", enqSeq)) {
@@ -2299,11 +2319,13 @@ public class StockfishNative {
      */
     private void applyEvalModeOptions() {
         try {
+            java.util.List<EngineConfigHelper.OptionRequest> batch =
+                    new java.util.ArrayList<>();
             if (engineSupportsOption("Contempt")) {
-                sendSetOptionAndWait("Contempt", "0");
+                batch.add(new EngineConfigHelper.OptionRequest("Contempt", "0", false));
             }
             if (engineMultiPV != 1 && engineSupportsOption("MultiPV")) {
-                sendSetOptionAndWait("MultiPV", "1");
+                batch.add(new EngineConfigHelper.OptionRequest("MultiPV", "1", false));
             }
             if (engineSupportsOption("UCI_ShowWDL")) {
                 sendUciCommand("setoption name UCI_ShowWDL value true");
@@ -2314,6 +2336,12 @@ public class StockfishNative {
             //   analysis. The engine restores it to false via restoreGameplayOptions().
             if (engineSupportsOption("UCI_AnalyseMode")) {
                 sendUciCommand("setoption name UCI_AnalyseMode value true");
+            }
+            // v1.2.4 round-152 (P08): replace two blocking sendSetOptionAndWait
+            //   (up to 6s total) with one non-blocking sendSetOptionBatch
+            //   (single isready handshake, ~0s blocking on healthy engines).
+            if (!batch.isEmpty()) {
+                sendSetOptionBatch(batch);
             }
         } catch (Exception e) {
             Log.w(TAG, "applyEvalModeOptions failed", e);
@@ -2434,9 +2462,10 @@ public class StockfishNative {
     }
 
     /**
-     * v1.0.4 NEW: Returns the current Chess960 mode flag (last value passed to
-     * setChess960Mode). Exposed to JS so the UI can verify engine state matches
-     * the game variant.
+     * v1.0.4 NEW: Returns the last value passed to setChess960Mode
+     * (_pendingChess960). This is the REQUEST value, not the engine-confirmed
+     * state; setChess960Mode writes it even when engineSupportsOption fails.
+     * Currently has no JS callers.
      */
     @JavascriptInterface
     public boolean isChess960Mode() {
@@ -2707,16 +2736,18 @@ public class StockfishNative {
         //   shutdownNow() cannot interrupt a 100MB APK extraction, so this
         //   window is seconds wide and used to resurrect the engine (plus its
         //   foreground service) after the Activity was already destroyed.
-        if (genAtStart != _lifecycleGeneration.get()) {
-            Log.i(TAG, "startEngineInternal: concurrent shutdown detected — aborting"); // mobsf-ignore: android_logging
-            cleanupFailedEngine();
-            // v1.2.4 round-120 (R120-07 / R119-04): same reason as the entry
-            //   guard — an abort must never leave initStarted stuck true.
-            initStarted = false;
-            clearRestartInProgress();
-            return;
+        synchronized (_readyPublishLock) {
+            if (genAtStart != _lifecycleGeneration.get()) {
+                Log.i(TAG, "startEngineInternal: concurrent shutdown detected — aborting"); // mobsf-ignore: android_logging
+                cleanupFailedEngine();
+                // v1.2.4 round-120 (R120-07 / R119-04): same reason as the entry
+                //   guard — an abort must never leave initStarted stuck true.
+                initStarted = false;
+                clearRestartInProgress();
+                return;
+            }
+            shutdownRequested = false;
         }
-        shutdownRequested = false;
         // v1.2.4 round-126: this reader thread reads ONLY the stream it was started with —
         //   an old thread must never switch to a newer engine's input stream.
         final BufferedReader readerForThisThread = engineReader;
@@ -2753,11 +2784,6 @@ public class StockfishNative {
         engineName = "Stockfish";
         engineAuthor = UNKNOWN_AUTHOR;
         supportedOptionNames.clear();
-        // v1.2.3 round-18 (bug fix): also reset optionsBuilder — on a
-        //   handshake retry the previous JSONArray was still live, so every
-        //   "option name" line was appended a second time (duplicated options
-        //   in the engine-config panel after engine restart).
-        optionsBuilder = null;
         // v1.2.3 round-44 (A5): drop stale MultiPV rows from a previous engine
         //   incarnation so the first post-restart search starts clean.
         _multiPVData.clear();
@@ -3594,7 +3620,7 @@ public class StockfishNative {
                 parseUciInfo(line);
             }
 
-            if (UCIOK_PATTERN.matcher(line).find()) {
+            if (line.startsWith("uciok")) {
                 // v1.2.4 round-123 (R123-03): uciOkLatchHolder is an instance
                 //   field that every start replaces, so a retired reader's
                 //   stale uciok would release the CURRENT engine's handshake
@@ -3610,9 +3636,6 @@ public class StockfishNative {
                         Log.w(TAG, "Retired engine reader received uciok — not releasing the handshake barrier"); // mobsf-ignore: android_logging
                         return;
                     }
-                    if (optionsBuilder != null) {
-                        optionsBuilder = null;
-                    }
                     latch = uciOkLatchHolder;
                 }
                 if (latch != null) {
@@ -3621,14 +3644,15 @@ public class StockfishNative {
                 return;
             }
 
-            if (READYOK_PATTERN.matcher(line).find()) {
+            if (line.startsWith("readyok")) {
                 // R-02: the FIFO resolver is the ONLY readyok consumer.
                 onEngineReadyOk();
                 return;
             }
 
-            Matcher bestMoveMatcher = BESTMOVE_PATTERN.matcher(line);
-            if (bestMoveMatcher.find()) {
+            if (line.startsWith("bestmove")) {
+                Matcher bestMoveMatcher = BESTMOVE_PATTERN.matcher(line);
+                if (bestMoveMatcher.find()) {
                 // v1.1.0 Phase 58: P0 concurrency fix — eliminate stopLatch TOCTOU race.
                 //   Previously: read _stopLatch (volatile), if non-null countDown+return,
                 //   else check _discardingPonderBestmove. The race window was:
@@ -3754,6 +3778,7 @@ public class StockfishNative {
                 }
                 return;
             }
+            }
 
             if (line.startsWith("info")) {
                 synchronized (stateLock) {
@@ -3779,7 +3804,6 @@ public class StockfishNative {
     }
 
     // v18.4.0: Accumulator for UCI options during handshake
-    private volatile JSONArray optionsBuilder = null;
 
     /**
      * Parse id name, id author, and option lines during UCI handshake.
@@ -3836,10 +3860,6 @@ public class StockfishNative {
                 if (vars != null) {
                     opt.put("vars", vars);
                 }
-                if (optionsBuilder == null) {
-                    optionsBuilder = new JSONArray();
-                }
-                optionsBuilder.put(opt);
                 // P1 FIX: Cache option name for O(1) lookup in engineSupportsOption()
                 supportedOptionNames.add(optionName);
             } catch (Throwable e) {
@@ -4322,9 +4342,6 @@ public class StockfishNative {
                 }
                 break;
         }
-
-        _multiPVData.clear();
-        clearPendingMultiPvJs();
     }
 
     /**
@@ -4845,7 +4862,7 @@ public class StockfishNative {
      * v1.2.4 round-108 (P-02): throttled MultiPV progress, one slot per multipv
      * index.
      *
-     * onMultiPVProgress was the ONLY search-frequency channel with no throttle.
+     * onPonderProgress is also throttled here; onMultiPVProgress was the only unthrottled channel.
      * round-44 (A11) throttled onEngineProgress, which is the index==1 main
      * channel; round-103 (T-25) split emitSearchProgress and the MultiPV branch
      * was never re-assessed. With engineMultiPV > 1 the engine emits N info lines
@@ -4941,7 +4958,7 @@ public class StockfishNative {
         //   payload and let the scheduled flush deliver it (at most one flush
         //   per 16ms window). The flush calls postJsCallbackDirect to avoid
         //   re-entering this throttle branch (which would defer forever).
-        if (jsExpression.startsWith("onEngineProgress(")) {
+        if (jsExpression.startsWith("onEngineProgress(") || jsExpression.startsWith("onPonderProgress(")) {
             _pendingProgressJs = jsExpression;
             if (!_progressFlushScheduled) {
                 _progressFlushScheduled = true;
@@ -5097,15 +5114,15 @@ public class StockfishNative {
         //   apart from the restart's own internal shutdown (whose shutdownNow
         //   self-interrupt must NOT abort the restart). Delegates to
         //   shutdownInternal() for the actual teardown.
-        _externalShutdownRequested = true;
-        shutdownInternal();
+        shutdownInternal(true);
     }
 
     // v1.2.3 round-40: internal shutdown path. Body is verbatim the pre-round-40
-    //   shutdown(); the only difference is that it does NOT set
-    //   _externalShutdownRequested. Called by the external entry shutdown()
-    //   and by restartEngine's executor task.
-    private void shutdownInternal() {
+    //   shutdown(); the externalRequest flag distinguishes the JS entry from
+    //   restartEngine's executor task. The external marker is published in the
+    //   same _readyPublishLock critical section as the generation bump and
+    //   shutdownRequested, so a concurrent init cannot clear a newer request.
+    private void shutdownInternal(boolean externalRequest) {
         // v1.0.8 PHASE 33: NOT synchronized on `this` (unlike startHeartbeat).
         //   There is a benign race: shutdown() could run between startHeartbeat's
         //   check-and-set and thread.start(). In that case the new heartbeat
@@ -5133,6 +5150,9 @@ public class StockfishNative {
         //   publish engineReady=true, and a retired reader can no longer confirm
         //   anything of this session.
         synchronized (_readyPublishLock) {
+            if (externalRequest) {
+                _externalShutdownRequested = true;
+            }
             _lifecycleGeneration.incrementAndGet();
             shutdownRequested = true;
             synchronized (_readyOkLock) {
@@ -5501,7 +5521,7 @@ public class StockfishNative {
                     //   shutdownNow() below self-interrupts this thread; the
                     //   post-sleep triage uses the flag to tell that apart
                     //   from an external shutdown.
-                    shutdownInternal();
+                    shutdownInternal(false);
                     // v1.2.3 round-33 (PR52 v3 #4.1.1): capture the lifecycle
                     //   generation BEFORE the 500ms sleep so we can detect a
                     //   concurrent shutdown() during the sleep. If the generation
@@ -5944,7 +5964,11 @@ public class StockfishNative {
                     currentState = STATE_PONDER;
                 }
                 Log.i(TAG, "Starting ponder on position: " + fenWithPonderMove); // mobsf-ignore: android_logging
-                sendPositionFen(fenWithPonderMove);
+                if (!sendPositionFen(fenWithPonderMove)) {
+                    _isPondering = false;
+                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    return;
+                }
                 // v1.2.4 round-100 (T-06): the SECOND stop-race re-check that every
                 //   other go path already has (engineGoInternal :1274, engineGoTimed,
                 //   engineHint, engineEval, engineEvalDeep, engineGoDepth). startPonder was
@@ -6637,7 +6661,7 @@ public class StockfishNative {
     }
 
     /**
-     * v18.5.0: Alias for setEngineShowWDL — matches the JS API contract.
+     * v18.5.0: Alias for setEngineShowWDL — no JS caller, kept for v18.5.0 compat.
      */
     @JavascriptInterface
     public void setShowWDL(boolean enabled) {
@@ -6663,7 +6687,7 @@ public class StockfishNative {
     }
 
     /**
-     * v18.5.0: Convenience alias matching the JS API contract.
+     * v18.5.0: Convenience alias — no JS caller, kept for v18.5.0 compat.
      */
     @JavascriptInterface
     public void setLimitStrength(boolean enabled, int elo) {
@@ -7002,16 +7026,10 @@ public class StockfishNative {
         //   extractEngineFromApk — write .tmp, verify, then rename.
         File tmpFile = new File(context.getFilesDir(), ENGINE_LIB_NAME + ".tmp");
 
-        // FIX: Also verify ELF header on cached file to prevent using corrupted extraction
-        // v1.2.3 round-66 (F-1): same exact-size identity gate as
-        //   extractEngineFromApk's cached path (see EXPECTED_ENGINE_SIZE_BYTES).
-        // v1.2.3 round-67 (T1): shared cachedEngineAcceptable() — see the
-        //   APK path; the two copies were byte-identical.
-        File cached = cachedEngineAcceptable(destFile, "asset-extracted");
-        if (cached != null) {
-            return cached;
-        }
-
+        // v1.2.4 round-152 (D04): the APK path already gated on
+        //   cachedEngineAcceptable(destFile) before calling this method,
+        //   and extraction runs under _startEngineLock, so no concurrent
+        //   writer can invalidate the gate. Skip the redundant second check.
         String assetPath = "engines/" + ENGINE_LIB_NAME;
         Log.i(TAG, "Attempting to extract engine from assets: " + assetPath); // mobsf-ignore: android_logging
 

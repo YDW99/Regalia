@@ -490,7 +490,7 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
      v1.2.1 round-12 (S3646): Merged the two .dlg:not([style*="max-width"])
      rules — SonarCloud flagged them as duplicate selectors. The merge
      preserves both the layout reset and the negative-margin cancellation. */
-  .dlg:not([style*="max-width"]){max-width:100%;width:100%;height:100%;max-height:100%;padding:0;margin-top:-10px;margin-bottom:calc(-12vh);margin-left:calc(-1 * (env(safe-area-inset-right) + 3px));margin-right:calc(-1 * env(safe-area-inset-left));border-radius:0;border:none;display:flex;flex-direction:column;overflow:hidden;align-self:stretch}
+  .dlg:not([style*="max-width"]){max-width:100%;width:100%;height:100%;max-height:100%;padding:0;margin-top:-10px;margin-bottom:calc(-12vh);margin-left:calc(-1 * env(safe-area-inset-left));margin-right:calc(-1 * (env(safe-area-inset-right) + 3px));border-radius:0;border:none;display:flex;flex-direction:column;overflow:hidden;align-self:stretch}
   .dlg:not([style*="max-width"]) > h2{padding:14px 16px 10px;margin:0;border-bottom:2px solid var(--border2);flex-shrink:0;background:var(--card);position:sticky;top:0;z-index:2}
   .dlg:not([style*="max-width"]) > .dlg-content{flex:1 1 auto;overflow-y:auto;padding:12px 14px;-webkit-overflow-scrolling:touch;min-height:0}
   .dlg:not([style*="max-width"]) > .dlg-btns{display:flex;gap:8px;padding:10px 14px;border-top:2px solid var(--border2);background:var(--card);margin:0;flex:0 0 auto}

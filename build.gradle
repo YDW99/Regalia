@@ -417,10 +417,13 @@ gradle.taskGraph.whenReady { graph ->
                 t.name.contains('Release') && !t.name.contains('Debug')
     }
     if (buildsRelease && !releaseSigningConfigured) {
-        throw new GradleException(
-                'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / ' +
-                'RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD ' +
-                'environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.')
+        def keystorePath = providers.environmentVariable('RELEASE_KEYSTORE_PATH').orElse('').get()
+        def hasPath = !keystorePath.isEmpty()
+        def pathExists = hasPath && file(keystorePath).exists()
+        def msg = hasPath && !pathExists
+                ? 'Release keystore file does not exist at the configured RELEASE_KEYSTORE_PATH. Create or place the keystore at that path, or correct RELEASE_KEYSTORE_PATH. Also set RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.'
+                : 'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.'
+        throw new GradleException(msg)
     }
     // v1.2.3 round-56: a release build must never carry the silent fallback
     //   version. version.properties is committed at the project root, so this

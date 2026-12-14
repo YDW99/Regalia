@@ -545,6 +545,9 @@ let showPGNCacheManager=false;
 //   and only the write is re-routed.
 function setShowPGNCacheManager(v){showPGNCacheManager=v;}
 let _pgnCacheList=[]; // [{name, size, mtime, tags}]
+// round-152 (R15): tri-state list result — a read failure must not masquerade
+// as a successful empty cache. _refreshPGNCacheList resets this on every load.
+let _pgnCacheListError=false;
 let _pgnCacheSelected=new Set(); // set of names selected for deletion
 // v1.0.4 Round-5 Rev21: Tag filter / search state for PGN cache manager.
 // _pgnCacheFilter holds the currently-applied filter text (tag name or substring).
@@ -1198,11 +1201,14 @@ function _updateEngineNotification(info){
 // Unified AndroidBridge call wrapper — prevents Native exceptions from hanging JS state
 // @param {function} fn - Function receiving AndroidBridge object
 // @param {function} [fallback] - Optional fallback when bridge unavailable
-// @param {boolean} [requireEngine] - If true, only call fn when engine is ready (default: true for backward compat)
+// @param {boolean} [requireEngine] - If true, only call fn when engine is ready (default: false — opt-in)
 function _bridgeCall(fn,fallback,requireEngine){
   try{
     if(typeof AndroidBridge!=='undefined'){
-      if(requireEngine===false||(typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady())){
+      // v1.2.4 round-152 (R42): opt-in guard — all 18 existing callers pass false,
+      //   so this change preserves behaviour while preventing future omissions from
+      //   silently skipping callbacks.
+      if(requireEngine!==true||(typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady())){
         return fn(AndroidBridge);
       }
     }
@@ -1813,6 +1819,9 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
   //   Dedup: if the first move's mr.comment already contains the initial-
   //   position annotation (from a prior export/import cycle), skip it.
   let _preMoveComment='';
+  // v1.2.4 round-152 (R03): validate cache belongs to the current game before
+  //   peeking. Prevents stale evals from a prior game leaking into exports.
+  try{if(typeof _reviewEvalCacheBindGame==='function')_reviewEvalCacheBindGame();}catch(e){}
   // v1.1.1 Phase 63: Gate preMoveComment by includeAnnotations
   if(includeAnnotations&&_reviewEvalCache !== undefined&&_reviewEvalCache.size>0){
     const cached0=_reviewEvalCache.peek(0);
@@ -2192,7 +2201,7 @@ function onPGNExported(success,fileName){
   if(success){
     showToast(T('pgn_exported')+': '+fileName);
   }else{
-    showToast(T('settings_clipboard_fallback'));
+    showToast(T('pgn_export_failed'));
   }
 }
 // v1.0.2 NEW FEATURE: 📊统计 — open a fullscreen stats page that renders the
@@ -2483,7 +2492,7 @@ function onStatsHTMLExported(success,fileName){
   if(success){
     showToast(T('stats_saved')+': '+fileName);
   }else{
-    showToast(T('settings_clipboard_fallback'));
+    showToast(T('stats_export_failed'));
   }
 }
 // MainActivity owns the SAF result boundary.  Keep its receipt machine-only:
@@ -4688,13 +4697,9 @@ function _fileBrowserSelect(filePath){
   // FIX: Use requireEngine=false — file reading doesn't need engine
   _bridgeCall(function(bridge){
     const content=bridge.readTextFile(filePath);
-    // v1.2.3 round-46 (PR53 CR#21): on Android 6-9 the first read may return
-    //   the {"error":"permission_pending"} sentinel (the permission dialog is
-    //   async and Java cannot block on it). Recognize the sentinel and prompt
-    //   a retry instead of feeding the JSON marker into importSettings.
-    if(content&&content.indexOf('"permission_pending"')!==-1){
-      showToast(T('settings_permission_pending'));
-    }else if(content&&content.indexOf('"too_large"')!==-1){
+    // v1.2.4 round-152 (D17): removed permission_pending branch — FileIoHelper
+    //   round-87 no longer returns this sentinel (T-29). too_large remains.
+    if(content&&content.indexOf('"too_large"')!==-1){
       // round-56: readTextFile 1 MiB 上限哨兵 —— 设置文件正常仅 KB 级，
       //   超限说明用户选中了错误的大文件，提示其重新选择。
       showToast(T('settings_file_too_large'));
@@ -4888,7 +4893,9 @@ function _applyToggleAutoConfig(newVal){
   renderEngineConfigAndUpdate();
   // v1.2.4 round-136: the detection runs on a background thread — announce the recomputation when
   //   its result arrives (onEngineInfo), not before it was even requested.
-  if(newVal&&typeof window!=='undefined')window._autoConfigToastPending=true;
+  // v1.2.4 round-152 (F07): clear pending when turning OFF, so a late onEngineInfo
+  //   after the user disabled auto-config does not pop a stale toast.
+  if(typeof window!=='undefined')window._autoConfigToastPending=!!newVal;
 }
 function exportEngineSettings(){
   _bridgeCall(function(bridge){
@@ -5017,7 +5024,12 @@ function onSettingsImported(result){
         if(_clampedKeys.length){
           suffix+=' [clamped: '+_clampedKeys.slice(0,6).join(', ')+(_clampedKeys.length>6?'…':'')+']';
         }
-        try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k?.key||'?')+(k?.clamped?'(clamped)':'');}).join(', '));}catch(error_){}
+        // v1.2.4 round-152 (F06): surface deferred keys (applied:false with deferred value).
+        const _deferredKeys=r.keys.filter(function(k){return k?.applied===false&&k?.key&&k?.deferred;}).map(function(k){return k.key+':'+k.deferred;});
+        if(_deferredKeys.length){
+          suffix+=' ['+T('deferred')+': '+_deferredKeys.slice(0,6).join(', ')+(_deferredKeys.length>6?'…':'')+']';
+        }
+        try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k?.key||'?')+(k?.clamped?'(clamped)':(k?.applied===false?'(deferred)':''));}).join(', '));}catch(error_){}
       }
       showToast(baseMsg+suffix);
       // v1.0.3: Close the config dialog aggressively and immediately.
@@ -5067,7 +5079,14 @@ function onSettingsImported(result){
     }else{
       // v1.2.4 round-94 (P1-14): surface the REAL rejection reason and
       //   offer a detail dialog; never claim success on a failed import.
-      const msg=T('settings_import_fail')+': '+(r.message||'unknown');
+      // v1.2.4 round-152 (F06): list applied:false keys so the user knows which
+      //   settings were not written.
+      let _rej='';
+      if(Array.isArray(r.keys)){
+        const _rejKeys=r.keys.filter(function(k){return k?.applied===false&&k?.key;}).map(function(k){return k.key;});
+        if(_rejKeys.length)_rej=' ['+_rejKeys.slice(0,6).join(', ')+(_rejKeys.length>6?'…':'')+']';
+      }
+      const msg=T('settings_import_fail')+': '+(r.message||'unknown')+_rej;
       showToast(msg);
       if(typeof _showImportFailureDetail==='function'){
         try{_showImportFailureDetail(msg);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}

@@ -149,6 +149,8 @@ function normalizeCommentBody(c){
  */
 function formatEvalTag(cached){
   if(!cached)return '';
+  // v1.2.4 round-152 (B05): terminal draws have no meaningful eval tag — skip.
+  if(cached.result==='1/2-1/2')return '';
   const mateDist=Number(cached.mate)||0;
   const ev=Number(cached.eval)||0;
   if(mateDist!==0||Math.abs(ev)>=90000){
@@ -335,8 +337,10 @@ function nagToSymbol(nagStr){
  * purpose, and the contract now lives here instead of being spread over the
  * two branches of the function:
  *
- *   - NUMERIC input is limited to the standard range 0..139. A number
- *     outside it is rejected (returns '').
+ *   - NUMERIC input is limited to the standard range 1..139. A number
+ *     outside it is rejected (returns ''). 0 (and empty string / null) is
+ *     rejected by the empty check at the top of the function — PGN $0 means
+ *     "no annotation".
  *   - TEXT input accepts ANY "$<digits>" token verbatim, including the
  *     extension NAGs above 139 ("$140" and up). The extension support must
  *     NOT be dropped: other tools write extension NAGs, and the importer
@@ -359,7 +363,7 @@ function symbolToNag(sym){
  * v1.2.4 round-112 (O-09): the accepted range depends on the INPUT TYPE and
  * the contract is documented in ONE place -- see NAG_STANDARD_MAX above.
  *
- *   - number: the STANDARD range only (0..139). Outside it -> ''.
+ *   - number: the STANDARD range only (1..139). Outside it -> ''.
  *   - string: any "$<digits>" token is accepted verbatim, extension NAGs
  *     above 139 included; a non-"$N" string is looked up in the symbolic
  *     table ("!", "??", ...).
@@ -498,44 +502,9 @@ function parseCalTag(tagStr){
 //   "?"         — unknown
 
 /**
- * Parse a [TimeControl] tag value into a structured object.
- * @param {string} tcStr — e.g. "300+3", "40/7200:3600", "?"
- * @returns {Object} {type, baseSec, incrementSec, delaySec, movesPerSession, stages}
- *   type: 'sudden'|'fischer'|'bronstein'|'usdelay'|'staged'|'hourglass'|'unknown'
- */
-function parseTimeControl(tcStr){
-  if(!tcStr||tcStr==='?')return {type:'unknown'};
-  // Hourglass
-  if(tcStr.startsWith('*'))return {type:'hourglass',baseSec:Number.parseInt(tcStr.substring(1),10)||0};
-  // Staged: "40/7200:3600" or "40/7200:20/3600:3600"
-  if(tcStr.includes('/')||tcStr.includes(':')){
-    const stages=[];
-    const parts=tcStr.split(':');
-    for(const p of parts){
-      const sm=p.match(/^(\d+)\/(\d+)$/);
-      if(sm){stages.push({moves:Number.parseInt(sm[1],10),baseSec:Number.parseInt(sm[2],10)});}
-      else{const n=Number.parseInt(p,10);if(!Number.isNaN(n))stages.push({baseSec:n});}
-    }
-    return {type:'staged',stages:stages};
-  }
-  // Fischer increment
-  const fm=tcStr.match(/^(\d+)\+(\d+)$/);
-  if(fm)return {type:'fischer',baseSec:Number.parseInt(fm[1],10),incrementSec:Number.parseInt(fm[2],10)};
-  // Bronstein delay
-  const bm=tcStr.match(/^(\d+)d(\d+)$/i);
-  if(bm)return {type:'bronstein',baseSec:Number.parseInt(bm[1],10),delaySec:Number.parseInt(bm[2],10)};
-  // US delay
-  const um=tcStr.match(/^(\d+)i(\d+)$/i);
-  if(um)return {type:'usdelay',baseSec:Number.parseInt(um[1],10),delaySec:Number.parseInt(um[2],10)};
-  // Sudden death
-  const sm=tcStr.match(/^(\d+)$/);
-  if(sm)return {type:'sudden',baseSec:Number.parseInt(sm[1],10)};
-  return {type:'unknown'};
-}
-
-/**
  * Format a [TimeControl] tag value from a structured object.
- * @param {Object} tc — output of parseTimeControl()
+ * @param {Object} tc — structured time-control object with fields
+ *   {type, baseSec, incrementSec, delaySec, movesPerSession, stages}
  * @returns {string} PGN-compliant TimeControl tag value
  */
 function formatTimeControl(tc){
@@ -706,7 +675,7 @@ export {
   _pgnWhitePerspectiveLabel,
   NAG_MAP, nagToSymbol, symbolToNag, formatNagToken,
   formatCslTag, formatCalTag, parseCslTag, parseCalTag,
-  parseTimeControl, formatTimeControl,
+  formatTimeControl,
   composePGN,
   buildSupplementaryTagsObject
 };

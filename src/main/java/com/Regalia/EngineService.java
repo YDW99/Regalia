@@ -365,12 +365,6 @@ public class EngineService extends Service {
         return buildNotificationWithContent(this, title, contentText, contentIntent);
     }
 
-    /**
-     * Check if the engine foreground service is currently running.
-     */
-    public static boolean isServiceRunning() {
-        return isRunning;
-    }
 
     /** v1.2.4 round-94 (P1-15) / round-95 (C6): consumed by StockfishNative
      *  after start() to decide whether to show the deferred notice. Does NOT
@@ -575,46 +569,39 @@ public class EngineService extends Service {
             serviceOwner = owner;
             if (isRunning && !serviceStopping) return;
             serviceStopping = false;
-            try {
-                Intent intent = new Intent(context, EngineService.class);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent);
-                } else {
-                    context.startService(intent);
-                }
-                Log.i(TAG, "Engine service start requested");
-                // v1.2.4 round-108 (R-02): 启动成功即不再欠任何东西。round-100
-                //   T-03 已把这条规则写进 retryStartIfPending() 的三条出口
-                //   （:407/410、:416/417、:420/425）与 stop()（:616/617），但
-                //   start() 的成功路径一个都不清 —— 而 start() 才是每次引擎
-                //   （重）启动都会走的路径。陈旧的 startPending 会让下一次
-                //   onResume 误判「仍需重试」并叠加一次 startForegroundService；
-                //   陈旧的 startDeferredNotified 会弹出与事实不符的「保活已延迟」
-                //   提示（onCreate 失败路径置位后不会被当次消费，会滞留到下一次
-                //   startEngineInternal，那时 start() 已成功、保活正常工作）。
-                //   两个标志的其它写入者都在同一把 serviceOwnerLock 下，无需额外同步。
-                startPending = false;
-                startDeferredNotified = false;
-            } catch (Throwable e) {
-                // v1.2.4 round-94 (P1-15): Android 12+ (API 31) throws
-                //   ForegroundServiceStartNotAllowedException when a
-                //   backgrounded app calls startForegroundService(). The old
-                //   generic catch(Throwable) merely logged it, so the engine
-                //   silently lost exactly the keep-alive that justifies it.
-                //   Compare by class name to stay loadable on minSdk 23.
-                // v1.2.4 round-100 (T-17): BOTH branches now register the retry
-                //   obligation through publishDeferredStartFailure(), exactly as
-                //   onCreate() does for ANY Throwable. Previously only
-                //   ForegroundServiceStartNotAllowedException armed it, so an OEM
-                //   IllegalStateException / RuntimeException silently dropped the
-                //   engine keep-alive with no retry and no user notice.
-                if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
-                    Log.w(TAG, "FGS start not allowed while backgrounded — deferring to next resume"); // mobsf-ignore: android_logging
-                } else {
-                    Log.w(TAG, "Failed to start engine service", e);
-                }
-                publishDeferredStartFailure();
+            // v1.2.4 round-152 (R44): the Binder IPC (startForegroundService)
+            //   is moved OUT of serviceOwnerLock so it cannot block the Service
+            //   main thread when system_server is under pressure.
+            startPending = false;
+            startDeferredNotified = false;
+        }
+        try {
+            Intent intent = new Intent(context, EngineService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
             }
+            Log.i(TAG, "Engine service start requested");
+        } catch (Throwable e) {
+            // v1.2.4 round-94 (P1-15): Android 12+ (API 31) throws
+            //   ForegroundServiceStartNotAllowedException when a
+            //   backgrounded app calls startForegroundService(). The old
+            //   generic catch(Throwable) merely logged it, so the engine
+            //   silently lost exactly the keep-alive that justifies it.
+            //   Compare by class name to stay loadable on minSdk 23.
+            // v1.2.4 round-100 (T-17): BOTH branches now register the retry
+            //   obligation through publishDeferredStartFailure(), exactly as
+            //   onCreate() does for ANY Throwable. Previously only
+            //   ForegroundServiceStartNotAllowedException armed it, so an OEM
+            //   IllegalStateException / RuntimeException silently dropped the
+            //   engine keep-alive with no retry and no user notice.
+            if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
+                Log.w(TAG, "FGS start not allowed while backgrounded — deferring to next resume"); // mobsf-ignore: android_logging
+            } else {
+                Log.w(TAG, "Failed to start engine service", e);
+            }
+            publishDeferredStartFailure();
         }
     }
 
@@ -714,15 +701,22 @@ public class EngineService extends Service {
             Notification notification = buildNotificationWithContent(context, title, info, contentIntent);
             // v1.2.4 round-126: the commit shares stop()/onDestroy()'s monitor — a service that
             //   stopped meanwhile must neither be notified nor report success.
+            // v1.2.4 round-152 (R44): the Binder IPC (nm.notify) is moved OUT of
+            //   serviceOwnerLock so it cannot block the Service main thread.
+            //   A short re-check after the call confirms the delivery under the lock.
+            boolean shouldDeliver;
             synchronized (serviceOwnerLock) {
-                // v1.2.4 round-131: a stop() that already asked for the teardown must not be
-                //   followed by a confirmed delivery, and lastStatusInfo only moves once the
-                //   notification really went out.
-                if (!isRunning || serviceStopping) return false;
-                nm.notify(NOTIFICATION_ID, notification);
-                lastStatusInfo = info;
-                return true;
+                shouldDeliver = isRunning && !serviceStopping;
             }
+            if (!shouldDeliver) return false;
+            nm.notify(NOTIFICATION_ID, notification);
+            synchronized (serviceOwnerLock) {
+                if (isRunning && !serviceStopping) {
+                    lastStatusInfo = info;
+                    return true;
+                }
+            }
+            return false;
         } catch (Throwable e) {
             Log.w(TAG, "Failed to update notification", e);
             return false;

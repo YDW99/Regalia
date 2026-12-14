@@ -20,7 +20,7 @@ Regalia 是**四个执行域共享同一份状态**的架构：WebView(JS) ⇄ J
 └──────▲────────────────────────────────────────────┬─────────────────────┘
        │ AndroidBridge.<方法>                        │ Java→JS 回调
 ┌──────┴──────── Java 桥接后台线程 ────────────────▼─────────────────────┐
-│  StockfishNative（5582 行）—— 桥接 + 引擎生命周期 + UCI 解析 + 偏好    │
+│  StockfishNative —— 桥接 + 引擎生命周期 + UCI 解析 + 偏好              │
 │  EngineService · EngineConfigHelper · EngineSettingsHelper              │
 │  EngineProcessManager · EngineHealthMonitor · FileIoHelper              │
 │  PgnCacheManager · SafPickerHelper · AtomicFileStore                   │
@@ -41,10 +41,10 @@ Regalia 是**四个执行域共享同一份状态**的架构：WebView(JS) ⇄ J
 
 | 层 | 规模 |
 |---|---|
-| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->20196<!-- /fact --> 行** |
+| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->20213<!-- /fact --> 行** |
 | 其中 `StockfishNative.java` | 引擎门面；逐文件行数易变，不在本页另钉一个未复算数字 |
 | JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | <!-- fact:js-module-count -->10<!-- /fact --> 模块 + 模板；模块清单以 `build-chess.py` 为准 |
-| 生成物 `chess.html` | **<!-- fact:bundle-lines -->30572<!-- /fact --> 行 / <!-- fact:bundle-bytes -->1882229<!-- /fact --> 字节** |
+| 生成物 `chess.html` | **<!-- fact:bundle-lines -->30623<!-- /fact --> 行 / <!-- fact:bundle-bytes -->1886381<!-- /fact --> 字节** |
 
 ## 桥接面是安全面
 
@@ -78,7 +78,7 @@ game-logic → chess960 → pgn-standard → state-store → ai-bridge
 python3 build-chess.py     # 两次运行必须逐字节一致
 ```
 
-当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → <!-- fact:bundle-sha256 -->ce418a794b4c2fd85b5eefbe40715251bd91503eed606870da510145a4a5fe24<!-- /fact -->。
+当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → <!-- fact:bundle-sha256 -->301cc65615799b2457c7d0648c642380be221f6d945dbfd878e802a302a6a48e<!-- /fact -->。
 
 > 历史文档里写过多个互相矛盾的"当前" bundle 指纹。round-110 已把 `BUILDING.md` 的措辞改为「round-N bundle」并注明**不代表下一轮已验证**。唯一可信的仍是 `verifier/v13/source_archive.py` 里钉住的值，因为它由构建流程校验。**永远以复算结果为准**。
 

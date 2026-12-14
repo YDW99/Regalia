@@ -70,7 +70,9 @@ import java.util.TreeMap;
  *   - 写入操作有三重后备：主路径 → 应用私有目录 → 剪贴板
  *   - 读取操作不再申请任何存储运行时权限（round-87 T-29）：SAF 选择器是
  *     受支持的文件入口，读不动的路径由 JS 回退到 SAF
- *   - listFiles 在 Android 11+ 使用 MediaStore 补充查询被 scoped storage 隐藏的文件
+ *   - API 30+ 会尝试 MediaStore 补充查询，但按设计不持有 READ_EXTERNAL_STORAGE
+ *     (round-87 T-29)，该查询恒抛 SecurityException 且不产生条目；公共目录只能
+ *     经 SAF 访问（见 addMediaStoreResults）
  *   - Asset 读取验证路径不含 ".." 防止目录穿越
  */
 public class FileIoHelper {
@@ -308,8 +310,7 @@ public class FileIoHelper {
      * v1.2.3 round-56 (robustness): 返回值契约统一为三种形态 ——
      *   ① 文件内容字符串（成功）；
      *   ② null（文件不存在 / 不可读 / 读取异常）；
-     *   ③ 结构化哨兵 {"error":"..."}（permission_pending / too_large），
-     *      JS 端按子串识别（与既有 permission_pending 哨兵同一风格）。
+     *   ③ 结构化哨兵 {"error":"..."}（too_large），JS 端按子串识别。
      *   新增 1 MiB 上限：本方法的唯一消费者是设置文件导入（KB 级），
      *   但桥接口可被 JS 指向沙箱内任意文件；无上限的 readLine 循环会把
      *   超大文件整个读进堆内存，在低端机上直接 OOM。超限返回哨兵而非
@@ -317,7 +318,7 @@ public class FileIoHelper {
      *   解析错误。
      *
      * @param path 文件路径
-     * @return 文件内容字符串；失败返回 null；待授权/超限返回 {"error":...} 哨兵
+     * @return 文件内容字符串；失败返回 null；超限返回 {"error":...} 哨兵
      */
     public String readTextFile(String path) {
         try {

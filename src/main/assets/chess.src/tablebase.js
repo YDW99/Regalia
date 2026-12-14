@@ -438,7 +438,7 @@ function _parsePGNText(pgnText){
   //   backtracking-safe: the quoted branch is unchanged (round-29 S8786) and
   //   the unquoted branch `\S[^\]\n]*?` cannot overlap with `\s+` ambiguously
   //   because the first char is non-space.
-  let moveText=pgnText.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'').trim(); // v1.2.3 round-29 (PR52 S8786): switch to canonical PGN tag regex (same as pgn-standard.js:696). Eliminates the alternation `[^\]]*?` overlap with `\s*` that produced polynomial backtracking on unclosed-bracket input; the strict pattern is linear and also correctly handles escaped quotes inside values (`[Event "Tournament \"Open\""]`).
+  let moveText=pgnText.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\[\]\n]*?)\]/g,'').trim(); // v1.2.3 round-29 (PR52 S8786): switch to canonical PGN tag regex (same as pgn-standard.js:696). Eliminates the alternation `[^\]]*?` overlap with `\s*` that produced polynomial backtracking on unclosed-bracket input; the strict pattern is linear and also correctly handles escaped quotes inside values (`[Event "Tournament \"Open\""]`).
   // Remove line continuation markers (\ at end of line)
   moveText=moveText.replace(/\\\s*\n/g,' ');
 
@@ -691,6 +691,9 @@ function _parsePGNText(pgnText){
       }
       if(_ch==='('){_depth++;_i++;continue;}
       if(_ch===')'){_depth=Math.max(0,_depth-1);_i++;continue;}
+      // v1.2.4 round-152 (B06): semicolon comments run to end of line; skip them
+      //   here so characters inside are not counted as pseudo move tokens.
+      if(_ch===';'){const _nl=_mt.indexOf('\n',_i);_i=_nl<0?_mt.length:_nl;continue;}
       // Outside parens (depth 0): a non-whitespace token starting a move
       // v1.2.3 round-18 (bug fix): include '0' so digit-style castling
       //   (0-0 / 0-0-0) is counted as a move. Previously these tokens were
@@ -1559,6 +1562,10 @@ function importPGN(pgnText,preText){
     showToast(T('pgn_fen_rejected'),3750);
     return;
   }
+  // v1.2.4 round-152 (B07): narrow header scans to the FIRST game's header
+  //   block so a multi-game PGN does not leak headers from game 2+ into game 1.
+  const _hdrEnd=/\n[ \t]*\r?\n/.exec(pgnText);
+  const _hdr=pgnText.slice(0,_hdrEnd?_hdrEnd.index:pgnText.length);
   // v1.2.3 round-49 (F1): pre-scan the [Variant] header and activate Chess960
   //   mode BEFORE _parsePGN replays the SAN moves. Previously the mode was
   //   only toggled AFTER parsing (the `result.variant==='chess960'` block
@@ -1569,7 +1576,7 @@ function importPGN(pgnText,preText){
   //   mismatched). If parsing then fails, restore the previous mode so a
   //   failed import still cannot corrupt the current game's variant state
   //   (preserves the v1.0.8 Phase 49 guarantee).
-  const _preVariantM=pgnText.match(/\[Variant\s+"([^"]+)"\]/i);
+  const _preVariantM=_hdr.match(/\[Variant\s+"([^"]+)"\]/i)||pgnText.match(/\[Variant\s+"([^"]+)"\]/i);
   const _preIs960=!!_preVariantM&&['chess960','fischerandom','fischer random','frc'].includes(_preVariantM[1].toLowerCase());
   const _prev960mode=(typeof isChess960Mode==='function')?isChess960Mode():false;
   const _prevGameVariant=(typeof gameVariant!=='undefined')?gameVariant:null;
@@ -1770,9 +1777,9 @@ function importPGN(pgnText,preText){
   // player's slot, we also update _humanPlayerName (the rename feature).
   try{
     if(typeof playerWhite!=='undefined'){
-      // Parse headers from the raw PGN text (the result object doesn't expose them directly)
-      const _wm=pgnText.match(/\[White\s+"([^"]*)"\]/i);
-      const _bm=pgnText.match(/\[Black\s+"([^"]*)"\]/i);
+      // Parse headers from the first game's header block (B07: not the whole text).
+      const _wm=_hdr.match(/\[White\s+"([^"]*)"\]/i)||pgnText.match(/\[White\s+"([^"]*)"\]/i);
+      const _bm=_hdr.match(/\[Black\s+"([^"]*)"\]/i)||pgnText.match(/\[Black\s+"([^"]*)"\]/i);
       if(_wm)playerWhite=_wm[1];
       else playerWhite=undefined;
       if(_bm)playerBlack=_bm[1];
@@ -2329,7 +2336,9 @@ function importPGN(pgnText,preText){
       for(const _e of result.extractedEvals){
         const _step=_e.reviewStep+_placeholderOffset;
         if(_step>=0&&_step<=_maxStep){
-          _reviewEvalCache.set(_step,{eval:_e.eval,mate:_e.mate||0,depth:_e.depth||0,wdlW:_e.wdlW!=null?_e.wdlW:-1,wdlD:_e.wdlD!=null?_e.wdlD:-1,wdlL:_e.wdlL!=null?_e.wdlL:-1});
+          // v1.2.4 round-152 (B05): preserve kind/result so terminal-draw entries
+          //   survive PGN round-trips and don't get re-classified as cp 0.
+          _reviewEvalCache.set(_step,{eval:_e.eval,mate:_e.mate||0,depth:_e.depth||0,wdlW:_e.wdlW!=null?_e.wdlW:-1,wdlD:_e.wdlD!=null?_e.wdlD:-1,wdlL:_e.wdlL!=null?_e.wdlL:-1,kind:_e.kind,result:_e.result});
         }
       }
     }
@@ -2726,7 +2735,11 @@ function _pgnLogParseWarnings(warnings){
 //   otherwise the synchronous parse runs. A stale or mismatched result can
 //   therefore never be applied to the wrong game.
 function _importPGNParse(pgnText,preText){
-  if(preText&&preText.result&&preText.len===pgnText.length&&preText.head===pgnText.slice(0,256)){
+  // v1.2.4 round-152 (P06): explicit three-stage check — identity, ok status, then result.
+  //   Prevents re-running the text parse when the Worker returns {ok:true,result:null}.
+  if(preText&&preText.len===pgnText.length&&preText.head===pgnText.slice(0,256)){
+    if(preText.ok!==true)return _parsePGN(pgnText);
+    if(!preText.result)return null;
     const _t=preText.result;
     _pgnNotifyMultiGame(_t.multiGame);
     _pgnLogParseWarnings(_t.warnings);
@@ -3036,7 +3049,7 @@ function _pgnLooksParseable(text){
     // v1.2.4 round-134: a PGN escape line ('%' in column 0) is a COMMENT — the real parser drops
     //   it, so its text must not count as a move here either.
     .replace(/^%[^\n]*$/gm,' ')
-    .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');
+    .replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\[\]\n]*?)\]/g,'');
   // v1.2.4 round-136: ONE pass over the brace comments — the regex rescanned the rest of the
   //   text from every unclosed '{' (O(n^2) on the main thread, before the Worker starts).
   // v1.2.4 round-137c: an unclosed '{' truncates FROM it, exactly like the real parser
