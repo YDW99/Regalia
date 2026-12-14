@@ -93,7 +93,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
-          fetch-depth: 0  # Full history for accurate changelog
+          fetch-depth: 1  # No local git consumers; shallow clone is sufficient
 
       - name: Generate Release Notes
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
@@ -136,7 +136,10 @@ jobs:
               //   list AND a non-draft release follows it (list is sorted by
               //   created_at descending). Stop as soon as that is true.
               const found = comparable.findIndex(r => r.id === release.id);
-              if (found >= 0 && found + 1 < comparable.length) break;
+              if (found >= 0 && found + 1 < comparable.length) {
+                releaseListExhausted = true;
+                break;
+              }
 
               // Last page -> the list really is exhausted. If the current
               //   release never appeared (API cache lag), CR-087-D's

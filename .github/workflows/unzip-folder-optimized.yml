@@ -279,6 +279,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # v1.2.4 round-112: the new Java guardrails compile production sources
       #   with javac, which the runner image only provides by default. This
@@ -1101,7 +1102,7 @@ jobs:
           #   bundle-harness.js compares that file byte-for-byte), syntax-checks.py reads it
           #   and py_compiles, and the round112/114/115/116 harnesses are timing-sensitive.
           #   The call sites below stay byte-identical to round-139m on purpose:
-          #   round113-workflow-contract-test.js counts them (32-item battery) and
+          #   round113-workflow-contract-test.js counts them (33-item battery) and
           #   round116-verifier-manifest-test.py requires each one to be classified live.
           defer_guardrails=0
           queue=()
@@ -1228,6 +1229,11 @@ jobs:
           run_guard verifier/v13/atomic-file-store-test.py python3
           run_guard verifier/v13/build-concurrency.py python3
           run_guard verifier/v11/negative-tests.py python3
+          # round-152 R41: forbidden-suffix negative-space cases (F-04).
+          #   The test imports the gate's own predicate and drives it with 44
+          #   archive-suffix / path-shape cases. It requires a git index (the
+          #   gate tree is a git repo), so it runs here in /tmp/gate.
+          run_guard verifier/v11/forbidden-suffix-test.py python3
 
           # v1.2.4 round-112: the six new JS guardrails. Node only — no new
           #   toolchain dependency, so these are unconditional.
@@ -1457,7 +1463,8 @@ jobs:
           if [ -s /tmp/channel/add-pathspecs.txt ]; then
             git add -f --pathspec-from-file=/tmp/channel/add-pathspecs.txt
           else
-            echo "::warning::every member of upload.zip was a protected path — nothing to stage; upload.zip will be consumed without content changes"
+            echo "::error::every member of upload.zip was a protected path — nothing to stage; upload.zip will NOT be consumed"
+            exit 1
           fi
 
           # FIX-16 (T-33 for this branch): cp -a brought the 0755 working-tree

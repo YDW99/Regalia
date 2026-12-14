@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       issue_number:
-        description: 'Issue number to re-label (optional)'
-        required: false
+        description: 'Issue number to re-label (required for workflow_dispatch)'
+        required: true
         type: string
 
 permissions:
