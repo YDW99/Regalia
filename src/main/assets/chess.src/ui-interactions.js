@@ -2275,24 +2275,38 @@ let _pgnExportPendingTimer=0;
 //   (or a bounded grace) has passed, a new follow-up could be settled by it — so the slot is
 //   guarded, not just the pending action.
 let _pgnExportStaleTimer=0;
+// v1.2.4 round-155 (N12/N13): identity of the export this parked action waits for; the
+//   native picker announces it via onPGNExportStarted before it can report back.
+let _pgnExportPendingId=null;
 function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingAction=cb;
+  _pgnExportPendingId=null;
   if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
   // shortcut: a picker that never reports back would strand the action; cancel (keep
   // the game) is the safe outcome, so bound the wait — upgrade if a slower flow exists.
   _pgnExportPendingTimer=setTimeout(function(){
     _pgnExportPendingTimer=0;
-    // the abandoned export can still deliver its receipt: refuse follow-ups for one more
-    // window instead of letting that receipt settle them.
-    _pgnExportStaleTimer=setTimeout(function(){_pgnExportStaleTimer=0;},60000);
     _pgnExportReceipt(false);
+    // the abandoned export can still deliver its receipt: refuse follow-ups for one more
+    // window instead of letting that receipt settle them (set AFTER the local settle,
+    // which clears both timers).
+    _pgnExportStaleTimer=setTimeout(function(){_pgnExportStaleTimer=0;},60000);
   },60000);
 }
-function _pgnExportReceipt(ok){
+function _pgnExportStarted(requestId){
+  if(requestId==null)return;
+  if(_pgnExportPendingAction)_pgnExportPendingId=requestId;
+}
+function _pgnExportReceipt(ok,requestId){
+  // v1.2.4 round-155 (N12/N13): a receipt naming a different export belongs to an
+  //   abandoned request and must not settle the one parked now. An id-less receipt
+  //   (old APK) keeps the round-154 behaviour.
+  if(requestId!=null&&requestId!==_pgnExportPendingId)return;
   if(_pgnExportPendingTimer){clearTimeout(_pgnExportPendingTimer);_pgnExportPendingTimer=0;}
   if(_pgnExportStaleTimer){clearTimeout(_pgnExportStaleTimer);_pgnExportStaleTimer=0;}
   const cb=_pgnExportPendingAction;
   _pgnExportPendingAction=null;
+  _pgnExportPendingId=null;
   if(!cb)return;
   _skipPGNSavePrompt=false;
   if(!ok){

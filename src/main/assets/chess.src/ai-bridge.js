@@ -428,10 +428,12 @@ window._flushReviewEvalCache=function(){
 (function(){
   // v1.2.4 round-150: pagehide + visibilitychange + beforeunload can all fire for ONE
   //   backgrounding, and each one re-serialised the whole game (~1 MB for 200 plies).
-  let _lastFlushAt=0;
+  // v1.2.4 round-155 (N16/N17): performance.now() starts at page load, not at the
+  //   first save — an early exit save must not be swallowed by the 1500 ms window.
+  let _lastFlushAt=null;
   function _flushOnExit(){
     const _now=(typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
-    if(_now-_lastFlushAt<1500)return;
+    if(_lastFlushAt!==null&&_now-_lastFlushAt<1500)return;
     _lastFlushAt=_now;
     try{window._flushReviewEvalCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     // v1.2.4 round-124 (exit save): the game snapshot goes with the eval cache, so a
@@ -950,6 +952,11 @@ let _settingsImportGen=0;
 //   cross-module increment through this accessor (round-93 pattern); the
 //   single lexical binding is unchanged, per-file analysis sees only a call.
 function _bumpSettingsImportGen(){_settingsImportGen=Math.trunc(_settingsImportGen)+1;return _settingsImportGen;}
+// v1.2.4 round-155 (N23/N24): generation of the settings panel when the current import was
+//   requested; a panel reopened during the import gets a newer one from openEngineConfig().
+let _settingsImportPanelGen=0;
+// v1.2.4 round-155 (N50/N51): identity (Java generation) of the settings read in flight.
+let _settingsImportReadGen=0;
 
 // ===================== HAPTIC FEEDBACK MANAGER =====================
 // 5-level compatibility degradation chain for haptic feedback
@@ -1192,7 +1199,14 @@ let _lastNotificationInfo='';
 let _notificationThrottleTimer=0;
 let _pendingNotificationInfo=''; // v1.0.7 PHASE 19: buffer last info during throttle window
 function _updateEngineNotification(info){
-  if(!info||info===_lastNotificationInfo)return;
+  if(!info)return;
+  // v1.2.4 round-155 (N18): record the pending value BEFORE the delivered-state dedup —
+  //   a Ready matching the last delivered state must still cancel a pending error update.
+  if(_notificationThrottleTimer){
+    _pendingNotificationInfo=info;
+    return;
+  }
+  if(info===_lastNotificationInfo)return;
   // v1.0.7 BUG FIX:
   // Previously the cache was updated BEFORE the throttle check, so when a
   // second change arrived during the throttle window we'd early-return on the
@@ -1201,13 +1215,6 @@ function _updateEngineNotification(info){
   // the same new value would be skipped because the cache already held it —
   // the notification bar was stuck on the first value seen.
   // Fix: only update the cache when we actually push the notification.
-  if(_notificationThrottleTimer){
-    // v1.0.7 PHASE 19 (bug fix): Buffer the latest info so it gets pushed when
-    // the throttle window expires. Without this, if the engine stops emitting
-    // progress during the 1s window, the last-seen info is silently dropped.
-    _pendingNotificationInfo=info;
-    return;
-  }
   // Throttle: update notification at most once per second.  Do not commit
   // _lastNotificationInfo here: a throwing or absent bridge has not displayed
   // anything, so the identical info must remain eligible for a later retry.
@@ -2130,6 +2137,9 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
         //   classifying 0 against the previous eval stamped a bogus $4 (blunder) on the last
         //   move. '1-0'/'0-1' keep their +-99999 "mate delivered" value and their NAG.
         if(cur.result==='1/2-1/2')return undefined;
+        // v1.2.4 round-155 (N19/N20): a decisive result tag (resignation/timeout) carries
+        //   eval ±99999 without a board-proved mate — it is not a mate, so no $3/$4.
+        if(cur.kind==='terminal'&&cur.mateConfirmed!==true)return undefined;
         // v1.2.3 round-25 (S3358): nested ternary flattened to helper.
         //   cur.mate>0 → +90000 (White mates), cur.mate<0 → -90000 (Black mates),
         //   no mate → use cur.eval directly.
@@ -2204,7 +2214,7 @@ function copyMoveHistory(){
     if(includeAnn===null)return; // cancelled
     const pgn=_buildPGNString(false,includeAnn);
     if(!pgn){showToast(T('no_move_records'));return}
-    safeCopyToClipboard(pgn,T('pgn_copied'));
+    safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
   });
 }
 // v1.0.2 FEATURE (audit): export the current game's PGN to a user-chosen file
@@ -2231,13 +2241,26 @@ function exportPGNToFile(){
         //   discard it unexported.
         safeCopyToClipboard(pgn,T('pgn_copied')).then(function(copied){
           if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(copied===true);
+        },function(){
+          if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(false);
         });
       }
-    },undefined,false);
+    },function(){
+      // v1.2.4 round-155 (N21/N22): the picker threw or the bridge is absent — release the
+      //   parked save-then-continue action now instead of letting it wait for the 60 s timeout.
+      if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(false);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+    },false);
   });
 }
+// v1.2.4 round-155 (N12/N13): the export request identity is allocated by the native
+//   picker (the JS-facing method keeps its one-argument signature) and announced before
+//   any receipt, so a late receipt of an abandoned export can be told apart from the
+//   request the page is currently waiting for.
+function onPGNExportStarted(requestId){
+  if(typeof _pgnExportStarted==='function'){try{_pgnExportStarted(requestId);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+}
 // v1.0.2 FEATURE: callback for PGN export result (mirrors onSettingsExported)
-function onPGNExported(success,fileName){
+function onPGNExported(success,fileName,requestId){
   if(success){
     showToast(T('pgn_exported')+': '+fileName);
   }else{
@@ -2245,7 +2268,7 @@ function onPGNExported(success,fileName){
   }
   // v1.2.4 round-153 (O03): this is the ONLY success signal for a save-then-continue
   //   flow — the follow-up runs here, and a cancel/failure keeps the current game.
-  if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(!!success);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+  if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(!!success,requestId);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
 }
 // v1.0.2 NEW FEATURE: 📊统计 — open a fullscreen stats page that renders the
 // current game's PGN with rich formatting + computes statistics (material
@@ -2400,7 +2423,7 @@ function openStatsPage(){
       // v1.2.4 round-124 (B7-02): a terminal entry (T06: kind:'terminal') must
       //   stay terminal on the stats page — passing only eval/mate turned a
       //   stalemate into an ordinary score and fabricated a cp swing.
-      evalData.push(c?{eval:c.eval||0,mate:c.mate!=null?c.mate:0,depth:c.depth||0,wdlW:c.wdlW!=null?c.wdlW:-1,wdlD:c.wdlD!=null?c.wdlD:-1,wdlL:c.wdlL!=null?c.wdlL:-1,kind:c.kind||null,result:c.result||null}:null);
+      evalData.push(c?{eval:c.eval||0,mate:c.mate!=null?c.mate:0,depth:c.depth||0,wdlW:c.wdlW!=null?c.wdlW:-1,wdlD:c.wdlD!=null?c.wdlD:-1,wdlL:c.wdlL!=null?c.wdlL:-1,kind:c.kind||null,result:c.result||null,mateConfirmed:c.mateConfirmed===true}:null);
     }
   }
   // v1.0.2 FIX: Also send the parsed move records (from/to/piece/captured/promotion/notation)
@@ -2510,7 +2533,7 @@ function openStatsPage(){
     _payloadBytes=_parcelStringBytes(payload);
     if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
       console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — falling back to clipboard');
-      safeCopyToClipboard(pgn,T('pgn_copied'));
+      safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
       return;
     }
   }
@@ -2526,7 +2549,7 @@ function openStatsPage(){
       bridge.openStatsPage(payload);
     }else{
       // Fallback: copy PGN to clipboard if stats page unavailable
-      safeCopyToClipboard(pgn,T('pgn_copied'));
+      safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
     }
   },undefined,false);
 }
@@ -2573,7 +2596,7 @@ function onStatsOpenFailed(){
     if(typeof showToast==='function')showToast(T('stats_open_failed'),2600);
     const _fallbackPGN=(_statsHandoffPGN!=null&&_statsHandoffPGN.length>0)?_statsHandoffPGN:null;
     if(_fallbackPGN!=null){
-      safeCopyToClipboard(_fallbackPGN,T('pgn_copied'));
+      safeCopyToClipboard(_fallbackPGN,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
     }else if(typeof copyMoveHistory==='function')copyMoveHistory();
     else if(typeof copyReviewPGN==='function')copyReviewPGN();
   }catch(e){console.error('onStatsOpenFailed fallback error:',e);}
@@ -2649,9 +2672,8 @@ function safeCopyToClipboard(text,successMsg){
     catch(e){console.warn('[AIBridge]',e?.message?e.message:e);return Promise.resolve(false);}
   };
   if(navigator.clipboard&&window.isSecureContext&&typeof navigator.clipboard.writeText==='function'){
-    let _write;
-    try{_write=navigator.clipboard.writeText(text);}catch(e){return fb();}
-    return Promise.resolve(_write).then(function(){if(successMsg)showToast(successMsg);return true;},fb);
+    // A synchronous throw from writeText becomes a rejection here, so no try/catch is needed.
+    return Promise.resolve().then(function(){return navigator.clipboard.writeText(text);}).then(function(){if(successMsg)showToast(successMsg);return true;},fb);
   }
   return fb();
 }
@@ -4769,6 +4791,7 @@ function _fileBrowserSelect(filePath){
     }else if(content){
       // importSettings() is async on the Java side — onSettingsImported
       // callback will fire the success/failure toast.
+      _settingsImportPanelGen=_settingsImportGen;
       bridge.importSettings(content);
     }else{
       // round-54 (PR56 CR#12): read rejected by the sandbox (round-49) or
@@ -4968,7 +4991,7 @@ function exportEngineSettings(){
       // Primary: SAF file picker (ACTION_CREATE_DOCUMENT) — no permissions needed
       if(typeof bridge.openExportFilePicker==='function'){
         bridge.openExportFilePicker(txt);
-        safeCopyToClipboard(txt);
+        safeCopyToClipboard(txt).catch(function(e){console.warn('[AIBridge]',e);});
         return;
       }
       // Fallback: try bridge-provided path first, then hardcoded path
@@ -4990,9 +5013,9 @@ function exportEngineSettings(){
       }
       if(saved&&savedPath){
         showToast(T('settings_exported')+': '+savedPath);
-        safeCopyToClipboard(txt);
+        safeCopyToClipboard(txt).catch(function(e){console.warn('[AIBridge]',e);});
       }else{
-        safeCopyToClipboard(txt,T('settings_clipboard_fallback'));
+        safeCopyToClipboard(txt,T('settings_clipboard_fallback')).catch(function(e){console.warn('[AIBridge]',e);});
       }
     }catch(e){showToast(T('settings_clipboard_fallback')+': '+e.message);}
   },null,false);
@@ -5028,7 +5051,17 @@ function onImportCancelled(which,requestId){
     try{onPGNImportCancelled(requestId);}catch(e){console.warn('[AIBridge] cancel receipt failed:',e&&e.message?e.message:e);}
   }
 }
+// v1.2.4 round-155 (N50/N51): identity of the settings read currently in flight, and the
+//   late-read failure receipt that the page consumes only for that identity.
+function onSettingsImportReadStarted(gen){
+  _settingsImportReadGen=gen;
+}
+function onSettingsImportReadFailed(gen,message){
+  if(gen!==_settingsImportReadGen)return;
+  if(typeof showToast==='function')showToast(message);
+}
 function importEngineSettings(){
+  _settingsImportPanelGen=_settingsImportGen;
   _bridgeCall(function(bridge){
     // Primary: SAF file picker (ACTION_OPEN_DOCUMENT) — no permissions needed
     if(typeof bridge.openSystemFilePicker==='function'){
@@ -5095,50 +5128,55 @@ function onSettingsImported(result){
         try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k?.key||'?')+(k?.clamped?'(clamped)':(k?.applied===false?'(deferred)':''));}).join(', '));}catch(error_){}
       }
       showToast(baseMsg+suffix);
-      // v1.0.3: Close the config dialog aggressively and immediately.
-      // Set state, remove dialog from DOM directly, then render.
-      showEngineConfig=false;
-      // v1.2.4 round-139g: remove ONLY the engine-settings overlay. The old
-      //   querySelector('.dov[role="dialog"]') took the FIRST dialog on the page, so a
-      //   setup-start confirm box opened during the import was closed while its pending
-      //   flag stayed set — the player could neither confirm nor leave.
-      const dov=document.getElementById('_engineConfigOverlay');
-      if(dov){dov.remove();}
       // Also remove any file-browser overlay that might still be open
       const fb=document.getElementById('_fileBrowserOverlay');
       if(fb){fb.remove();}
-      // v1.0.3: Safety net — force close again after 100ms AND 300ms to handle
-      //   late-arriving onEngineInfo callbacks that might re-render the dialog.
-      // v1.2.3 round-30 (robustness): use a generation token so a NEW
-      //   onSettingsImported call (or any user action that opens another
-      //   dialog) invalidates the pending safety-net closures — otherwise
-      //   they would clobber a dialog the user just opened within 300ms.
-      // v1.2.3 round-31 (PR52 SonarCloud S8786): replace `|0` bitwise coercion
-      //   with Math.trunc for SonarCloud rule compliance. _settingsImportGen
-      //   is always a non-negative integer (declared `=0` at line 420 and
-      //   only incremented by 1 here), so the two are semantically equivalent
-      //   in this codebase — but Math.trunc has no 32-bit truncation risk and
-      //   is the SonarCloud-recommended idiom.
-      const myGen=_bumpSettingsImportGen();
-      // v1.2.4 round-95 (C3) used to capture the node owned by THIS import; round-139h looks the
-      //   engine overlay up AT FIRE TIME by id instead — capturing the first
-      //   .dov[role="dialog"] here (after the immediate removal) grabbed whatever dialog the
-      //   player had opened during the import and deleted it 100/300 ms later.
-      const _dropOwn=function(){
-        const d=document.getElementById('_engineConfigOverlay');
-        if(d)d.remove();
-      };
-      setTimeout(function(){
-        if(myGen!==_settingsImportGen)return;
+      // v1.2.4 round-155 (N23/N24): only close the panel this import belongs to. Reopening
+      //   the settings panel bumps _settingsImportGen, so a receipt that lands afterwards
+      //   must still refresh the settings but leave the new panel open.
+      if(_settingsImportGen===_settingsImportPanelGen){
+        // v1.0.3: Close the config dialog aggressively and immediately.
+        // Set state, remove dialog from DOM directly, then render.
         showEngineConfig=false;
-        _dropOwn();
-        render();
-      },100);
-      setTimeout(function(){
-        if(myGen!==_settingsImportGen)return;
-        showEngineConfig=false;
-        _dropOwn();
-      },300);
+        // v1.2.4 round-139g: remove ONLY the engine-settings overlay. The old
+        //   querySelector('.dov[role="dialog"]') took the FIRST dialog on the page, so a
+        //   setup-start confirm box opened during the import was closed while its pending
+        //   flag stayed set — the player could neither confirm nor leave.
+        const dov=document.getElementById('_engineConfigOverlay');
+        if(dov){dov.remove();}
+        // v1.0.3: Safety net — force close again after 100ms AND 300ms to handle
+        //   late-arriving onEngineInfo callbacks that might re-render the dialog.
+        // v1.2.3 round-30 (robustness): use a generation token so a NEW
+        //   onSettingsImported call (or any user action that opens another
+        //   dialog) invalidates the pending safety-net closures — otherwise
+        //   they would clobber a dialog the user just opened within 300ms.
+        // v1.2.3 round-31 (PR52 SonarCloud S8786): replace `|0` bitwise coercion
+        //   with Math.trunc for SonarCloud rule compliance. _settingsImportGen
+        //   is always a non-negative integer (declared `=0` at line 420 and
+        //   only incremented by 1 here), so the two are semantically equivalent
+        //   in this codebase — but Math.trunc has no 32-bit truncation risk and
+        //   is the SonarCloud-recommended idiom.
+        const myGen=_bumpSettingsImportGen();
+        // v1.2.4 round-95 (C3) used to capture the node owned by THIS import; round-139h looks the
+        //   engine overlay up AT FIRE TIME by id instead — capturing the first
+        //   .dov[role="dialog"] here (after the immediate removal) grabbed whatever dialog the
+        //   player had opened during the import and deleted it 100/300 ms later.
+        const _dropOwn=function(){
+          const d=document.getElementById('_engineConfigOverlay');
+          if(d)d.remove();
+        };
+        setTimeout(function(){
+          if(myGen!==_settingsImportGen)return;
+          showEngineConfig=false;
+          _dropOwn();
+          render();
+        },100);
+        setTimeout(function(){
+          if(myGen!==_settingsImportGen)return;
+          showEngineConfig=false;
+          _dropOwn();
+        },300);
+      }
     }else{
       // v1.2.4 round-94 (P1-14): surface the REAL rejection reason and
       //   offer a detail dialog; never claim success on a failed import.
@@ -6825,7 +6863,7 @@ function _updateAIThinkDisplay(){
 // `export {...}` line via regex, so there was no production impact, but
 // the list was misleading. Verified each removal by grep — none of these
 // symbols are declared in ai-bridge.js.
-export {_applyToggleAutoConfig,showToast,_bridgeCall,_showLoadingOverlay,_updateLoadingStatus,_hideLoadingOverlay,_attemptEngineInit,onInitProgress,onEngineReady,onBestMove,onHintMove,onEngineProgress,onPonderProgress,onEngineEval,onEngineInfo,onEngineSwitched,onSettingsImported,onSettingsExported,onImportCancelled,onPGNExported,onStatsHTMLExported,onFilePickerError,onStatsRequestReview,onGameDifficultyChanged,onEngineError,onMultiPVProgress,onMultiPVResult,copyMoveHistory,copyReviewPGN,exportPGNToFile,openStatsPage,renderEngineConfig,renderEngineConfigAndUpdate,openEngineConfig,closeEngineConfig,switchEngine,importExternalEngine,restartCurrentEngine,setConfigThreads,setConfigHash,setConfigMultiPV,setConfigMoveOverhead,togglePonder,toggleShowWDL,setConfigSkillLevel,toggleLimitElo,setConfigElo,toggleAutoConfig,exportEngineSettings,importEngineSettings,requestEngineEval,_requestBatchEval,_showPGNExportAnnotationDialog,_pgnExportDialogActive,_pgnExportDialogDismiss,_updateEvalDisplay,_updateReviewEvalUI,_resetEvalState,_updateAllEvalDisplays,_formatVariationGroups,_commentHasText,
+export {_applyToggleAutoConfig,showToast,onPGNExportStarted,onSettingsImportReadStarted,onSettingsImportReadFailed,_bridgeCall,_showLoadingOverlay,_updateLoadingStatus,_hideLoadingOverlay,_attemptEngineInit,onInitProgress,onEngineReady,onBestMove,onHintMove,onEngineProgress,onPonderProgress,onEngineEval,onEngineInfo,onEngineSwitched,onSettingsImported,onSettingsExported,onImportCancelled,onPGNExported,onStatsHTMLExported,onFilePickerError,onStatsRequestReview,onGameDifficultyChanged,onEngineError,onMultiPVProgress,onMultiPVResult,copyMoveHistory,copyReviewPGN,exportPGNToFile,openStatsPage,renderEngineConfig,renderEngineConfigAndUpdate,openEngineConfig,closeEngineConfig,switchEngine,importExternalEngine,restartCurrentEngine,setConfigThreads,setConfigHash,setConfigMultiPV,setConfigMoveOverhead,togglePonder,toggleShowWDL,setConfigSkillLevel,toggleLimitElo,setConfigElo,toggleAutoConfig,exportEngineSettings,importEngineSettings,requestEngineEval,_requestBatchEval,_showPGNExportAnnotationDialog,_pgnExportDialogActive,_pgnExportDialogDismiss,_updateEvalDisplay,_updateReviewEvalUI,_resetEvalState,_updateAllEvalDisplays,_formatVariationGroups,_commentHasText,
 // v1.2.3 round-18: added generateFEN/uciToCoords/_esc — defined in this
 //   module and previously (incorrectly) exported from game-logic.js.
 generateFEN,uciToCoords,_esc};

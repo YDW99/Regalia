@@ -947,6 +947,21 @@ function parsePGN(pgnText){
     const fenParts=startFEN.split(/\s+/);
     if(fenParts.length>=2&&fenParts[1]==='b')isBlackToMoveStart=true;
   }
+  // v1.2.4 round-155 (N39/N40): detect the starting side BEFORE the moveRecords path so
+  //   a White-start skipped first move is never mistaken for a Black-start placeholder.
+  if(!isBlackToMoveStart){
+    // Strip headers, then check if the first move-number token ends with "..."
+    // v1.0.9 PHASE 52 FIX: use tag-format-specific regex (no `^` line-anchor,
+    // no `$` end-anchor) so it works for single-line PGN where tags and
+    // movetext coexist on one line. The previous `/^\[.*\]$/gm` required the
+    // ENTIRE line to be `[...]`, which never matched single-line PGN.
+    let mtCheck=text.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'').trim(); // v1.2.3 round-46 (PR53 CR#11): broadened tag regex (same as tablebase.js:211 round-40) — also strips UNQUOTED tag values such as [WhiteElo 2400], which the quoted-only round-29 regex left in the movetext (breaking Black-to-move detection and tokenization). Backtracking-safe: quoted branch unchanged, unquoted branch starts with a non-space char.
+    // v1.2.4 round-126: PGN permits whitespace between the number and its dots (`1 ...`).
+    const firstNumMatch=_statsStripLeadingComments(mtCheck).match(/^(\d+\s*\.+)/);
+    if(firstNumMatch&&firstNumMatch[1].includes('...')){
+      isBlackToMoveStart=true;
+    }
+  }
   // Extract comments (for display in PGN text section)
   // v1.2.3 round-48 (BUG-14): extract from the first-game text only (not the
   //   full multi-game input), so dropped games' comments are not collected.
@@ -962,32 +977,14 @@ function parsePGN(pgnText){
   // to build the parsed moves + states. This avoids the simplified SAN parser's
   // cascade-failure bug.
   if(typeof _payload!=='undefined'&&_payload&&_payload.moveRecords&&Array.isArray(_payload.moveRecords)){
-    // v1.0.3: Detect Black-to-move from moveRecords — if records[0] is null
-    // (the Black-to-move placeholder), the first real move is Black's.
-    if(_payload.moveRecords.length>0&&!_payload.moveRecords[0]){
-      isBlackToMoveStart=true;
-    }
-    const result=parseFromMoveRecords(_payload.moveRecords,startFEN,headers,comments);
+    // v1.2.4 round-155 (N39/N40): a leading null is the Black-to-move PLACEHOLDER only
+    //   when the game starts with Black; a White-start skipped first move consumes a ply.
+    const _leadingPlaceholder=isBlackToMoveStart&&_payload.moveRecords.length>0&&_payload.moveRecords[0]===null;
+    const result=parseFromMoveRecords(_payload.moveRecords,startFEN,headers,comments,isBlackToMoveStart);
     // v1.2.4 round-136: tokenIdx is the record index, so only a LEADING NULL PLACEHOLDER must not
     //   count as a ply — a FEN that starts with Black adds no placeholder.
-    if(result){result.isBlackToMoveStart=isBlackToMoveStart;result.multiGame=_multiGame;result.tokenIdxBase=(_payload.moveRecords.length>0&&!_payload.moveRecords[0])?1:0;} // round-48 (BUG-14): surface multi-game truncation
+    if(result){result.isBlackToMoveStart=isBlackToMoveStart;result.multiGame=_multiGame;result.tokenIdxBase=_leadingPlaceholder?1:0;} // round-48 (BUG-14): surface multi-game truncation
     return result;
-  }
-
-  // v1.0.3: If no FEN header, detect Black-to-move from the movetext.
-  // A Black-to-move PGN starts with "1..." (or "N...") before the first move.
-  if(!isBlackToMoveStart){
-    // Strip headers, then check if the first move-number token ends with "..."
-    // v1.0.9 PHASE 52 FIX: use tag-format-specific regex (no `^` line-anchor,
-    // no `$` end-anchor) so it works for single-line PGN where tags and
-    // movetext coexist on one line. The previous `/^\[.*\]$/gm` required the
-    // ENTIRE line to be `[...]`, which never matched single-line PGN.
-    let mtCheck=text.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'').trim(); // v1.2.3 round-46 (PR53 CR#11): broadened tag regex (same as tablebase.js:211 round-40) — also strips UNQUOTED tag values such as [WhiteElo 2400], which the quoted-only round-29 regex left in the movetext (breaking Black-to-move detection and tokenization). Backtracking-safe: quoted branch unchanged, unquoted branch starts with a non-space char.
-    // v1.2.4 round-126: PGN permits whitespace between the number and its dots (`1 ...`).
-    const firstNumMatch=_statsStripLeadingComments(mtCheck).match(/^(\d+\s*\.+)/);
-    if(firstNumMatch&&firstNumMatch[1].includes('...')){
-      isBlackToMoveStart=true;
-    }
   }
 
   // Fallback: parse PGN string with simplified parser (for pasted/imported PGN
@@ -1133,10 +1130,15 @@ function parsePGN(pgnText){
 // (since the parity is preserved relative to the actual game).
 // v1.0.2 FIX: The main app stores from/to as algebraic STRINGS ("e2", "e4"),
 // but stats.html's executeMove expects {row, col} objects. Convert here.
-function parseFromMoveRecords(records,startFEN,headers,comments){
+function parseFromMoveRecords(records,startFEN,headers,comments,isBlackToMoveStart){
   const moves=[];
   let state=startFEN?fenToState(startFEN):initState();
   if(!state)return null;
+  if(typeof isBlackToMoveStart!=='boolean'){
+    isBlackToMoveStart=false;
+    if(startFEN){const _fp=startFEN.split(/\s+/);if(_fp.length>=2&&_fp[1]==='b')isBlackToMoveStart=true;}
+  }
+  const _leadingPlaceholder=isBlackToMoveStart&&records.length>0&&records[0]===null;
   // Convert algebraic string ("e2") to {row, col} — inverse of posAlg
   function algToObj(a){
     if(!a||typeof a!=='string'||a.length<2)return null;
@@ -1155,12 +1157,12 @@ function parseFromMoveRecords(records,startFEN,headers,comments){
   for(let i=0;i<records.length;i++){
     const rec=records[i];
     if(!rec){
-      // v1.2.4 round-154 (N71/N72): only records[0] is the Black-to-move PLACEHOLDER
-      //   and must not consume a ply. Any later null is a SKIPPED token, which did
-      //   consume one — the main app advances side/move number for it (tablebase.js
-      //   importPGN), so replaying it as a no-op left every later move, and every
-      //   replayed variation, on the wrong side to move.
-      if(i>0){
+      // v1.2.4 round-154 (N71/N72): any null EXCEPT the leading Black-start placeholder
+      //   is a SKIPPED token that consumed a ply — the main app advances side/move number
+      //   for it (tablebase.js importPGN), so replaying it as a no-op left every later
+      //   move, and every replayed variation, on the wrong side to move.
+      // v1.2.4 round-155 (N39/N40): the same criterion as the placeholder check above.
+      if(!(i===0&&_leadingPlaceholder)){
         if(state.currentTurn==='black')state.fullMoveNumber++;
         state.currentTurn=OPP_COLOR[state.currentTurn];
       }
@@ -2605,10 +2607,15 @@ function _statsEvalIsTerminal(e){return !!(e&&e.kind==='terminal');}
 //   classificationDeltaCp null for it and shows ½–½, so the stats page must neither
 //   classify it nor print a numeric 0.00 for it.
 function _statsEvalIsDrawTerminal(e){return !!(e&&e.kind==='terminal'&&e.result==='1/2-1/2');}
+// v1.2.4 round-155 (N41/N42): a decisive result the board did not confirm as mate
+//   (resignation / timeout) is shown as 1-0 / 0-1 and never classified or ranked.
+function _statsEvalIsUnconfirmedResult(e){
+  return !!(e&&_statsEvalIsTerminal(e)&&(e.result==='1-0'||e.result==='0-1')&&e.mateConfirmed!==true);
+}
 function _statsPairHasNoCpClass(pair){
   // v1.2.4 round-125: EVERY terminal draw is excluded — a mate chance that was played
   //   into a stalemate must not be re-admitted as a mistake or a key turning point.
-  return !!(pair&&_statsEvalIsDrawTerminal(pair.after));
+  return !!(pair&&(_statsEvalIsDrawTerminal(pair.after)||_statsEvalIsUnconfirmedResult(pair.after)));
 }
 function _statsEvalOrdinaryDelta(pair){
   if(!pair||!pair.before||!pair.after||_statsEvalIsMate(pair.before)||_statsEvalIsMate(pair.after))return null;
@@ -2619,6 +2626,10 @@ function _statsEvalOrdinaryDelta(pair){
 function _statsEvalLabel(e){
   if(!e||!Number.isFinite(e.eval))return '—';
   if(_statsEvalIsDrawTerminal(e))return '½–½';
+  if(_statsEvalIsTerminal(e)){
+    if(e.result==='1-0')return e.mateConfirmed===true?'#+':'1-0';
+    if(e.result==='0-1')return e.mateConfirmed===true?'#-':'0-1';
+  }
   const md=Number.isFinite(e.mate)?Math.trunc(e.mate):0;
   if(md!==0)return (md>0?'#+':'#-')+Math.abs(md);
   if(Math.abs(e.eval)>=90000)return e.eval>0?'#+':'#-';

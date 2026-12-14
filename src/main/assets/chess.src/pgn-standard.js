@@ -151,6 +151,9 @@ function formatEvalTag(cached){
   if(!cached)return '';
   // v1.2.4 round-152 (B05): terminal draws have no meaningful eval tag — skip.
   if(cached.result==='1/2-1/2')return '';
+  // v1.2.4 round-155 (N25): a decisive result the board did not confirm as mate
+  //   (resignation / timeout) is a result, not a mate evaluation — never write #1.
+  if(cached.result&&cached.mateConfirmed!==true)return '';
   const mateDist=Number(cached.mate)||0;
   const ev=Number(cached.eval)||0;
   if(mateDist!==0||Math.abs(ev)>=90000){

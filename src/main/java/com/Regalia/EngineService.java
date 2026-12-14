@@ -45,9 +45,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class EngineService extends Service {
 
@@ -109,6 +114,11 @@ public class EngineService extends Service {
     // main thread (in buildNotification/onCreate). Without volatile, stale
     // reads can cause the notification to display an old status.
     private static volatile String lastStatusInfo = "";
+    // v1.2.4 round-155 (N43/N44): bumped by publishServiceRunning() on the service main looper.
+    //   updateNotification() captures it on entry and delivers on that same looper, so a status
+    //   update from a previous service incarnation cannot land on a restarted service's
+    //   notification (after a restart the generation no longer matches and it returns false).
+    private static volatile long serviceGeneration = 0L;
 
     /**
      * v1.0.1: Build the PendingIntent that opens MainActivity when the user taps
@@ -463,6 +473,7 @@ public class EngineService extends Service {
      *  component readers rely on them) but funnel every write through this
      *  synchronized helper, matching acquireEngineWakeLock()'s style. */
     private static synchronized void publishServiceRunning(boolean running) {
+        serviceGeneration++;
         isRunning = running;
         if (!running) lastStatusInfo = "";
     }
@@ -703,32 +714,67 @@ public class EngineService extends Service {
 
             // v1.0.5 Rev55: Use the shared helper (was duplicated inline here).
             Notification notification = buildNotificationWithContent(context, title, info, contentIntent);
-            // v1.2.4 round-126: the commit shares stop()/onDestroy()'s monitor — a service that
-            //   stopped meanwhile must neither be notified nor report success.
-            // v1.2.4 round-152 (R44): the Binder IPC (nm.notify) is moved OUT of
-            //   serviceOwnerLock so it cannot block the Service main thread.
-            //   A short re-check after the call confirms the delivery under the lock.
-            boolean shouldDeliver;
-            synchronized (serviceOwnerLock) {
-                shouldDeliver = isRunning && !serviceStopping;
+            final android.app.NotificationManager nmFinal = nm;
+            final Notification notificationFinal = notification;
+            final long genAtCall = serviceGeneration;
+            // v1.2.4 round-155 (N43/N44): onCreate()/onDestroy() run on the service main looper, so
+            //   delivering there keeps the generation check and nm.notify() atomic against a service
+            //   teardown/restart — the Binder IPC still stays outside serviceOwnerLock (round-152 R44).
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return deliverNotification(nmFinal, notificationFinal, info, genAtCall);
             }
-            if (!shouldDeliver) return false;
-            nm.notify(NOTIFICATION_ID, notification);
-            synchronized (serviceOwnerLock) {
-                if (isRunning && !serviceStopping) {
-                    lastStatusInfo = info;
-                    return true;
+            final boolean[] delivered = new boolean[1];
+            final CountDownLatch done = new CountDownLatch(1);
+            if (!new Handler(Looper.getMainLooper()).post(new Runnable() {
+                public void run() {
+                    delivered[0] = deliverNotification(nmFinal, notificationFinal, info, genAtCall);
+                    done.countDown();
                 }
+            })) {
+                return false;
             }
-            // v1.2.4 round-154 (N78/N79): the service stopped while the notification was being posted —
-            //   revoke it, otherwise the late update leaves a phantom "analysis running" notification.
-            //   Cancelled OUTSIDE the lock (round-152 R44: no Binder IPC under serviceOwnerLock).
-            try { nm.cancel(NOTIFICATION_ID); } catch (Throwable ignored) {}
-            return false;
+            // shortcut: 2s bounded wait on the main looper; a longer main-thread stall returns false
+            //   and JS re-sends the status on its next update (it only commits its dedup cache on true).
+            try {
+                if (!done.await(2, TimeUnit.SECONDS)) return false;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            return delivered[0];
         } catch (Throwable e) {
             Log.w(TAG, "Failed to update notification", e);
             return false;
         }
+    }
+
+    /** v1.2.4 round-155 (N43/N44): runs on the service main looper — the thread that also runs
+     *  onCreate()/onDestroy(), so no service (re)start can interleave between the generation check
+     *  and the notification Binder IPC. */
+    private static boolean deliverNotification(android.app.NotificationManager nm,
+                                               Notification notification, String info, long genAtCall) {
+        // v1.2.4 round-126: the commit shares stop()/onDestroy()'s monitor — a service that
+        //   stopped meanwhile must neither be notified nor report success.
+        synchronized (serviceOwnerLock) {
+            if (!isRunning || serviceStopping || genAtCall != serviceGeneration) return false;
+        }
+        // v1.2.4 round-152 (R44): the Binder IPC stays OUT of serviceOwnerLock so it cannot block
+        //   the Service main thread; the main-looper serialisation above supplies the atomicity.
+        nm.notify(NOTIFICATION_ID, notification);
+        synchronized (serviceOwnerLock) {
+            if (isRunning && !serviceStopping && genAtCall == serviceGeneration) {
+                lastStatusInfo = info;
+                return true;
+            }
+        }
+        // v1.2.4 round-154 (N78/N79): the service stopped while the notification was being posted —
+        //   revoke it, otherwise the late update leaves a phantom "analysis running" notification.
+        //   Only our own stale post may be cancelled: a restarted service's onCreate() cannot have
+        //   run on this looper yet, and if it had, the generation would no longer match.
+        if (genAtCall == serviceGeneration) {
+            try { nm.cancel(NOTIFICATION_ID); } catch (Throwable ignored) {}
+        }
+        return false;
     }
 
     /**

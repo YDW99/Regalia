@@ -253,21 +253,23 @@ public class FileIoHelper {
             File file = new File(path);
             File parentDir = file.getParentFile();
             if (parentDir != null && !parentDir.exists()) {
-                // v1.2.4 round-139i + round-154 (C09): mkdirs() may create SEVERAL levels and
-                //   EVERY new level's entry lives in its own parent — writeUtf8 only fsyncs the
-                //   file's own parent, so a power loss can drop the levels above it. Walk up to
-                //   the highest level still missing, then sync every created level's parent.
-                File topMissing = parentDir;
-                while (topMissing.getParentFile() != null && !topMissing.getParentFile().exists()) {
-                    topMissing = topMissing.getParentFile();
+                // v1.2.4 round-139i + round-154 (C09) + round-155 (N47/N48): EVERY new level's entry
+                //   lives in its own parent and writeUtf8 only fsyncs the file's own parent. mkdirs()
+                //   returning false can still have created some levels (and a retry skips this block
+                //   once parentDir exists), so create the missing levels one by one and fsync each
+                //   level's parent as soon as that level exists — whatever mkdirs() reports.
+                java.util.List<File> missing = new java.util.ArrayList<>();
+                for (File d = parentDir; d != null && !d.exists(); d = d.getParentFile()) {
+                    missing.add(d);
                 }
-                if (!parentDir.mkdirs()) {
-                    Log.w(TAG, "writeToFileInternal: mkdirs failed for " + parentDir.getAbsolutePath()); // mobsf-ignore: android_logging
-                } else {
-                    for (File created = parentDir; created != null; created = created.getParentFile()) {
-                        AtomicFileStore.fsyncDirectoryBestEffort(created.getParentFile());
-                        if (created.equals(topMissing)) break;
+                for (int i = missing.size() - 1; i >= 0; i--) {
+                    File level = missing.get(i);
+                    if (level.mkdir() || level.isDirectory()) {
+                        AtomicFileStore.fsyncDirectoryBestEffort(level.getParentFile());
                     }
+                }
+                if (!parentDir.exists()) {
+                    Log.w(TAG, "writeToFileInternal: mkdirs failed for " + parentDir.getAbsolutePath()); // mobsf-ignore: android_logging
                 }
             } // mobsf-ignore: android_logging
             // v1.2.4 round-94 (P1-24 / I4): writeTextFile() is the fallback

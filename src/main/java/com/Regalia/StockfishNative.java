@@ -2991,6 +2991,7 @@ public class StockfishNative {
         //   The old "check → publish → re-check → roll back" let a shutdown land
         //   between the check and the assignment, so isEngineReady() could return true
         //   for an engine that was already being torn down.
+        boolean processDiedBeforePublish = false;
         synchronized (_readyPublishLock) {
             if (shutdownLandedSince(genAtStart) || _engineSessionId != sessionAtStart) {
                 Log.i(TAG, "startEngineInternal: shutdown landed while applying settings — aborting without marking the engine ready"); // mobsf-ignore: android_logging
@@ -2998,7 +2999,21 @@ public class StockfishNative {
                 clearRestartInProgress();
                 return;
             }
-            engineReady = true;
+            // v1.2.4 round-155 (N52/N53): the engine may exit right after answering readyok (the
+            //   recovery task has not run yet) — never publish readiness for a dead process.
+            if (!isProcessAlive()) {
+                processDiedBeforePublish = true;
+            } else {
+                engineReady = true;
+            }
+        }
+        if (processDiedBeforePublish) {
+            Log.e(TAG, "startEngineInternal: engine process died before the ready publish — aborting"); // mobsf-ignore: android_logging
+            cleanupFailedEngine();
+            initStarted = false;
+            clearRestartInProgress();
+            postEngineError(ENGINE_ERROR_INIT, null);
+            return;
         }
 
         // v1.2.4 round-121 (R121-03): the Chess960 re-apply moved into the
@@ -3776,6 +3791,7 @@ public class StockfishNative {
                 //   not eaten, and _lastPonderMove is cleared so the
                 //   discarded bestmove's ponder move does not leak into the
                 //   next search (same effect as the discard branch above).
+                long claimedJsRequestId = 0L;
                 synchronized (_discardFlagLock) {
                   if (_discardingPonderBestmove) {
                     _discardingPonderBestmove = false;
@@ -3797,8 +3813,15 @@ public class StockfishNative {
                   // v1.2.4 round-105 (T-04): this go result is now CLAIMED, so the
                   //   sender must not publish the marker for it afterwards.
                   _goClaimSeq = _goDispatchSeq;
+                  // v1.2.4 round-155 (N54/N55): bind the JS request id to THIS result while it is
+                  //   claimed — a later go's beginGoStartAck() overwrites the shared _goJsRequestId,
+                  //   so reading it later in handleBestMove() could stamp A's move with B's id.
+                  //   Lock order: _discardFlagLock -> _goStartAckLock (never the reverse).
+                  synchronized (_goStartAckLock) {
+                    claimedJsRequestId = _goJsRequestId;
+                  }
                 }
-                handleBestMove(bestMove);
+                handleBestMove(bestMove, claimedJsRequestId);
                 synchronized (stateLock) {
                     currentState = STATE_NONE;
                 }
@@ -4293,7 +4316,7 @@ public class StockfishNative {
         }
     }
 
-    private void handleBestMove(String uciMove) {
+    private void handleBestMove(String uciMove, long jsRequestId) {
         int state;
         synchronized (stateLock) {
             state = currentState;
@@ -4312,7 +4335,6 @@ public class StockfishNative {
 
         _isPondering = false;
 
-        long jsRequestId = 0L;
         switch (state) {
             case STATE_GO:
                 synchronized (_goStartAckLock) {
@@ -4321,10 +4343,10 @@ public class StockfishNative {
                         //   posted yet — hold the move so JS does not drop it.
                         _heldBestMoveUci = uciMove;
                         _heldBestMoveMultiPV = multiPVJson;
-                        _heldBestMoveRequestId = _goJsRequestId; // round-154 (B35): hold its identity too
+                        // round-154 (B35) + round-155 (N54/N55): hold the CLAIMED result's identity
+                        _heldBestMoveRequestId = jsRequestId;
                         return;
                     }
-                    jsRequestId = _goJsRequestId; // round-154 (B35): same lock as the setter
                 }
                 postJsCallback("onBestMove(" + escapeJsString(uciMove) + "," + jsRequestId + ")");
                 postJsCallback("onMultiPVResult(" + multiPVJson + "," + jsRequestId + ")");

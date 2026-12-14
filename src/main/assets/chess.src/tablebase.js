@@ -242,28 +242,55 @@ function _pgnFirstGameSplit(text){
   //   comment itself never ends the tag section — so the comment state is carried
   //   across lines and the line is classified on its comment-free remainder.
   let _inComment=false;
+  // v1.2.4 round-155 (N26/N27): a tag pair may span lines (`[Event` / `"Club { Final"]`).
+  //   Braces/semicolons inside a tag are literal and continuation lines stay in the header.
+  let _inTag=false,_tagQuote=false,_tagEsc=false;
   for(_i=0;_i<_ls.length;_i++){
     const _raw=_ls[_i];
     const _isEscape=_raw.charAt(0)==='%';
     const _startedInComment=_inComment;
-    let _vis='',_c=0,_startsTag=false;
-    if(_isEscape&&!_startedInComment){
+    const _startedInTag=_inTag;
+    let _vis='',_c=0,_startsTag=false,_closedTag=false,_sawBodyAfterTag=false;
+    if(_isEscape&&!_startedInComment&&!_startedInTag){
       // A '%' escape line IS a comment line — its text is never scanned for braces.
       _vis=_raw;_c=_raw.length;
     }else{
-      if(!_startedInComment){
+      if(!_startedInComment&&!_startedInTag){
         // Keep the leading tag pairs verbatim: a brace inside a tag VALUE is literal.
         const _leadEnd=_pgmLeadingTagsEnd(_raw);
         // v1.2.4 round-153 (O04): remember that the tag section opened here — an
         //   INDENTED tag line (two spaces, then [Event ...]) keeps its indent in _vis, so its
         //   first char alone would classify it as movetext and merge game 2 into game 1.
         if(_leadEnd>=0){_vis=_raw.slice(0,_leadEnd);_c=_leadEnd;_startsTag=true;}
+        // An unclosed tag pair may continue on the next line(s).
+        let _p=_c;
+        while(_p<_raw.length&&(_raw.charAt(_p)===' '||_raw.charAt(_p)==='\t'))_p++;
+        if(_raw.charAt(_p)==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|$)/.test(_raw.slice(_p))&&_pgmLeadingTagsEnd(_raw.slice(_p))<0){
+          let _q=false,_e=false;
+          for(let _k=_p+1;_k<_raw.length;_k++){
+            const _t=_raw.charAt(_k);
+            if(_q){if(_e)_e=false;else if(_t==='\\')_e=true;else if(_t==='"')_q=false;}
+            else if(_t==='"')_q=true;
+          }
+          _inTag=true;_tagQuote=_q;_tagEsc=_e;
+          _vis+=_raw.slice(_c);_c=_raw.length;_startsTag=true;
+        }
+      }else if(_startedInTag){
+        _startsTag=true;
       }
       while(_c<_raw.length){
         const _ch=_raw.charAt(_c);
+        if(_inTag){
+          _vis+=_ch;_c++;
+          if(_tagQuote){if(_tagEsc)_tagEsc=false;else if(_ch==='\\')_tagEsc=true;else if(_ch==='"')_tagQuote=false;}
+          else if(_ch==='"')_tagQuote=true;
+          else if(_ch===']'){_inTag=false;_closedTag=true;}
+          continue;
+        }
         if(_inComment){if(_ch==='}')_inComment=false;_c++;continue;}
         if(_ch==='{'){_inComment=true;_c++;continue;}
         if(_ch===';'){break;}
+        if(_closedTag&&_ch!=='['&&!/\s/.test(_ch))_sawBodyAfterTag=true;
         _vis+=_ch;_c++;
       }
     }
@@ -298,7 +325,8 @@ function _pgnFirstGameSplit(text){
       //   unseen, so the next game was merged into this one) and took a trailing
       //   `; note` for movetext (the tag section ended before any move existed).
       const _tagEnd=_pgmLeadingTagsEnd(_ln);
-      if(_inTags&&_tagEnd>=0&&/\S/.test(_pgmStripTrailingComments(_ln.slice(_tagEnd))))_inTags=false;
+      if(_inTags&&!_inTag&&_tagEnd>=0&&/\S/.test(_pgmStripTrailingComments(_ln.slice(_tagEnd))))_inTags=false;
+      if(_inTags&&_closedTag&&_sawBodyAfterTag)_inTags=false;
     }else if(!_isBlank){
       // Movetext (any other non-blank content) ends the tag section.
       _inTags=false;
@@ -336,17 +364,56 @@ function _pgnFirstGameText(text){
 //   "1. e4 {analysis [Result "1-0"]} *" as a White win.
 //   '*' / [Result "*"] yield null — an unfinished game has no terminal record.
 function _pgnGameResult(text){
-  let _out='',_i=0,_d=0;
+  let _out='',_i=0,_d=0,_tagResult=null;
   while(_i<text.length){
     const _c=text.charAt(_i);
     if(_c==='{'){const _e=text.indexOf('}',_i+1);_i=_e<0?text.length:_e+1;_out+=' ';}
     else if(_c===';'){const _n=text.indexOf('\n',_i);_i=_n<0?text.length:_n;_out+='\n';}
     else if(_c==='('){_d++;_i++;_out+=' ';}
     else if(_c===')'){_d=Math.max(0,_d-1);_i++;_out+=' ';}
+    else if(_d===0&&_c==='['){
+      // v1.2.4 round-155 (N28/N29): tags obey tag syntax — a '(' or '{' in a tag
+      //   value is literal, not a variation/comment. Read tags before the body scan.
+      let _j=_i+1;
+      while(_j<text.length&&/\s/.test(text.charAt(_j)))_j++;
+      const _ns=_j;
+      while(_j<text.length&&/[A-Za-z0-9_]/.test(text.charAt(_j)))_j++;
+      let _tagOk=false;
+      if(_j>_ns&&_j<text.length&&/\s/.test(text.charAt(_j))){
+        const _name=text.slice(_ns,_j);
+        while(_j<text.length&&/\s/.test(text.charAt(_j)))_j++;
+        let _val=null;
+        if(text.charAt(_j)==='"'){
+          let _k=_j+1;
+          while(_k<text.length){
+            const _q=text.charAt(_k);
+            if(_q==='\\'&&_k+1<text.length){_k+=2;continue;}
+            if(_q==='"'){_val=text.slice(_j+1,_k);_k++;break;}
+            _k++;
+          }
+          if(_val!==null){
+            while(_k<text.length&&/\s/.test(text.charAt(_k)))_k++;
+            if(text.charAt(_k)===']'){_j=_k+1;_tagOk=true;}
+          }
+        }else{
+          const _e=text.indexOf(']',_j);
+          const _n=text.indexOf('\n',_j);
+          if(_e>=0&&(_n<0||_e<_n)){_val=text.slice(_j,_e).trim();_j=_e+1;_tagOk=true;}
+        }
+        if(_tagOk){
+          if(!_tagResult&&/^result$/i.test(_name)){
+            const _rm=/^(1-0|0-1|1\/2-1\/2)$/.exec(_val);
+            if(_rm)_tagResult=_rm[1];
+          }
+          _i=_j;_out+=' ';continue;
+        }
+      }
+      _out+=_c;_i++;
+    }
     else{if(_d===0)_out+=_c;_i++;}
   }
-  const _m=/\[Result\s+"(1-0|0-1|1\/2-1\/2)"\]/i.exec(_out)||/(?:^|\s)(1-0|0-1|1\/2-1\/2)\s*$/.exec(_out);
-  return _m?_m[1]:null;
+  const _m=/(?:^|\s)(1-0|0-1|1\/2-1\/2)\s*$/.exec(_out);
+  return _tagResult||(_m?_m[1]:null);
 }
 // v1.2.4 round-112 (O-04): the PGN parse is split into two stages.
 //   _parsePGNText  — the pure TEXT stage: game splitting, header stripping,
@@ -3184,6 +3251,8 @@ function _pgnLooksParseable(text){
       _i++;
     }
   }
+  // v1.2.4 round-155 (N31): same NAG cleanup as the body parser (_parsePGNText).
+  body=body.replace(/\$\d+/g,'');
   // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
   //   must not reject a file whose only move is written in lower case.
   // v1.2.4 round-136: ... nor one written in mixed case (O-o), which upper-cases to O-O.
@@ -3195,9 +3264,9 @@ function _pgnLooksParseable(text){
   //   and then replaced the game with a row of skipped placeholders. Confirm ONE legal
   //   main-line move of the first game before the caller may take over.
   if(typeof initState!=='function'||typeof _applySANMove!=='function'||typeof fenToState!=='function')return true;
-  // A [Variant] game (Chess960) may start from a non-standard array and use moves this
-  // probe replays under standard rules — its shape verdict stands, as before.
-  if(/\[Variant\s+"/i.test(_g1))return true;
+  // v1.2.4 round-155 (N30): a [Variant] tag never bypasses start-position validation —
+  //   an invalid [FEN] or unplayable move must reject the pick before it cancels the
+  //   import in flight. Supported variants replay through the same _applySANMove rules.
   const _fm=/\[FEN\s+"?([^"\]]+)"?\]/i.exec(_g1);
   let _st=null;
   try{_st=_fm?fenToState(_fm[1].trim()):initState();}catch(e){_st=null;}

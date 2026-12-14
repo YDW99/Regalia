@@ -108,6 +108,11 @@ public class SafPickerHelper {
     private final Context context;
     private final WeakReference<Activity> activityRef;
     private final Callbacks callbacks;
+    // v1.2.4 round-155 (N49): URIs whose persistable write grant belongs to a writer still
+    //   running in this process — the startup sweep must leave those alone.
+    private static final java.util.Set<Uri> _activeExportGrants =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<Uri, Boolean>());
 
     /** 挂起的导出内容 — SAF 选择器返回前临时存储 */
     // v1.2.4 round-87 (T-20): the pending export is bound to the REQUEST CODE
@@ -136,11 +141,17 @@ public class SafPickerHelper {
     private static final class PendingExport {
         final String content;
         final String type;
-        PendingExport(String content, String type) {
+        // v1.2.4 round-155 (N12/N13): identity of this export request, echoed on the receipt.
+        final String requestId;
+        PendingExport(String content, String type, String requestId) {
             this.content = content;
             this.type = type;
+            this.requestId = requestId;
         }
     }
+    // v1.2.4 round-155 (N12/N13): monotonically increasing identity of PGN export requests.
+    private final java.util.concurrent.atomic.AtomicLong _pgnExportSeq =
+            new java.util.concurrent.atomic.AtomicLong(0);
     private final java.util.Map<Integer,PendingExport> _pendingExportByCode =
             new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -173,6 +184,9 @@ public class SafPickerHelper {
         this.context = context.getApplicationContext();
         this.activityRef = activityRef;
         this.callbacks = callbacks;
+        // v1.2.4 round-155 (N49): at startup no export writer is running, so any persistable
+        //   WRITE grant still held is a residue of an interrupted export (e.g. process kill).
+        releaseStalePersistedWriteGrants();
     }
 
     // ===================== 导出选择器 =====================
@@ -182,14 +196,19 @@ public class SafPickerHelper {
         // v1.2.3 round-62 (dedup): thin wrapper — the launch logic lives in
         //   openCreateDocumentPicker (was a line-for-line duplicate pair).
         openCreateDocumentPicker(content, "settings", "text/plain",
-                "Regalia_engine_settings.txt", REQUEST_CODE_EXPORT_SETTINGS, "openExportFilePicker");
+                "Regalia_engine_settings.txt", REQUEST_CODE_EXPORT_SETTINGS, "openExportFilePicker", null);
     }
 
     /** 打开 SAF 导出选择器（PGN 文件） */
     public void openPGNExportFilePicker(String content) {
         // v1.2.3 round-62 (dedup): thin wrapper — see openExportFilePicker.
+        // v1.2.4 round-155 (N12/N13): each PGN export gets its own request id, announced to
+        //   the page before any receipt so a late receipt of an abandoned export cannot settle
+        //   a newer one. Allocated here because the JS-facing bridge method in StockfishNative
+        //   keeps its single-argument signature (old APK / old JS stay compatible).
+        final String requestId = "pgn-export-" + _pgnExportSeq.incrementAndGet();
         openCreateDocumentPicker(content, "pgn", "application/x-chess-pgn",
-                "Regalia_game.pgn", REQUEST_CODE_EXPORT_PGN, "openPGNExportFilePicker");
+                "Regalia_game.pgn", REQUEST_CODE_EXPORT_PGN, "openPGNExportFilePicker", requestId);
     }
 
     /**
@@ -203,7 +222,8 @@ public class SafPickerHelper {
      * ("settings").
      */
     private void openCreateDocumentPicker(String content, String exportType, String mimeType,
-                                           String suggestedName, int requestCode, String logLabel) {
+                                           String suggestedName, int requestCode, String logLabel,
+                                           String requestId) {
         if (content == null || content.isEmpty()) {
             Log.w(TAG, logLabel + ": empty content, skipping"); // mobsf-ignore: android_logging
             return;
@@ -225,7 +245,9 @@ public class SafPickerHelper {
         }
         // v1.2.4 round-87 (T-20): bind the pending content to this request
         //   code so a second export cannot take the first one's slot.
-        _pendingExportByCode.put(requestCode, new PendingExport(content, exportType));
+        _pendingExportByCode.put(requestCode, new PendingExport(content, exportType, requestId));
+        // v1.2.4 round-155 (N12/N13): announce the identity before the picker can report back.
+        if (requestId != null) postPgnExportStarted(requestId);
         Activity activity = activityRef.get();
         if (activity == null) {
             Log.w(TAG, logLabel + ": no valid Activity reference"); // mobsf-ignore: android_logging
@@ -238,6 +260,7 @@ public class SafPickerHelper {
             // v1.2.4 round-112 (L-01): bilingual through the T() bridge
             //   instead of the hardcoded English literal.
             showActivityUnavailableToast();
+            if (requestId != null) notifyExportFailure(exportType, requestId);
             return;
         }
         try {
@@ -255,6 +278,7 @@ public class SafPickerHelper {
             final Intent intentToLaunch = intent;
             final int requestCodeToUse = requestCode;
             final String exportTypeForLog = exportType;
+            final String requestIdForFailure = requestId;
             uiActivity.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
@@ -265,6 +289,7 @@ public class SafPickerHelper {
                         Log.e(TAG, "SAF export picker failed on UI thread", t); // mobsf-ignore: android_logging
                         _pendingExportByCode.remove(requestCodeToUse);
                         showFilePickerUnavailableToast();
+                        if (requestIdForFailure != null) notifyExportFailure(exportTypeForLog, requestIdForFailure);
                     }
                 }
             });
@@ -276,7 +301,16 @@ public class SafPickerHelper {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
             _pendingExportByCode.remove(requestCode);
             showFilePickerUnavailableToast();
+            if (requestId != null) notifyExportFailure(exportType, requestId);
         }
+    }
+
+    /** v1.2.4 round-155 (N12/N13): announce a PGN export's request id to the page. */
+    private void postPgnExportStarted(String requestId) {
+        callbacks.postJsCallback(
+                "if(typeof onPGNExportStarted==='function'){"
+                + "try{onPGNExportStarted(" + jsRequestIdLiteral(requestId) + ");}"
+                + "catch(e){console.error('PGN export started callback error:',e);}}");
     }
 
     // v1.2.4 round-85 (SonarCloud S1192, PR #64): the file-picker-unavailable
@@ -488,6 +522,7 @@ public class SafPickerHelper {
         PendingExport pending = _pendingExportByCode.remove(requestCode);
         String content = (pending != null) ? pending.content : null;
         String exportType = (pending != null) ? pending.type : null;
+        final String pendingRequestId = (pending != null) ? pending.requestId : null;
         if (data == null || data.getData() == null || content == null) {
             // round-97 (BUG-04): DocumentsUI may already have created a 0-byte
             //   document. A silent `return` left the JS "Exporting..." dialog
@@ -510,11 +545,7 @@ public class SafPickerHelper {
             } else {
                 failedType = (exportType != null) ? exportType : "settings";
             }
-            if ("pgn".equals(failedType)) {
-                callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(false,'');");
-            } else {
-                callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(false,'');");
-            }
+            notifyExportFailure(failedType, pendingRequestId);
             return;
         }
         // v1.2.4 round-96 (ROB-02 / Kimi K3.1 Pro): openOutputStream,
@@ -537,12 +568,16 @@ public class SafPickerHelper {
             try {
                 context.getContentResolver().takePersistableUriPermission(
                         uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                // v1.2.4 round-155 (N49): register the grant as live so a startup sweep in a
+                //   rebuilt helper will not revoke a writer that is still running.
+                _activeExportGrants.add(uri);
                 tookGrant = true;
             } catch (Throwable t) { Log.w(TAG, "export URI grant is not persistable", t); } // mobsf-ignore: android_logging
         }
         final boolean holdsGrant = tookGrant;
         final String contentToWrite = content;
         final String exportTypeToNotify = exportType;
+        final String requestIdToNotify = pendingRequestId;
         final android.os.Handler mainHandler =
                 new android.os.Handler(android.os.Looper.getMainLooper());
         final Thread writer = new Thread(new Runnable() {
@@ -555,18 +590,19 @@ public class SafPickerHelper {
                     final String displayName = queryDisplayName(uri, exportTypeToNotify);
                     mainHandler.post(new Runnable() {
                         @Override public void run() {
-                            notifyExportSuccess(exportTypeToNotify, displayName);
+                            notifyExportSuccess(exportTypeToNotify, displayName, requestIdToNotify);
                         }
                     });
                 } catch (final Throwable e) {
                     Log.e(TAG, "handleExportResult failed", e);
                     mainHandler.post(new Runnable() {
                         @Override public void run() {
-                            notifyExportFailure(exportTypeToNotify);
+                            notifyExportFailure(exportTypeToNotify, requestIdToNotify);
                         }
                     });
                 } finally {
                     if (holdsGrant) {
+                        _activeExportGrants.remove(uri);
                         try {
                             context.getContentResolver().releasePersistableUriPermission(
                                     uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
@@ -576,7 +612,39 @@ public class SafPickerHelper {
             }
         }, "regalia-saf-export");
         writer.setDaemon(true);
-        writer.start();
+        try {
+            writer.start();
+        } catch (Throwable startError) {
+            // v1.2.4 round-155 (N49): the writer never ran, so its finally never releases the
+            //   persistable grant (which outlives the process). Release it here and report the
+            //   export failed instead of leaving the page waiting for the timeout.
+            Log.e(TAG, "export writer failed to start", startError); // mobsf-ignore: android_logging
+            if (holdsGrant) {
+                _activeExportGrants.remove(uri);
+                try {
+                    context.getContentResolver().releasePersistableUriPermission(
+                            uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Throwable ignored) { /* nothing left to release */ }
+            }
+            notifyExportFailure(exportTypeToNotify, requestIdToNotify);
+        }
+    }
+
+    /** v1.2.4 round-155 (N49): release persistable WRITE grants left behind by a killed export. */
+    private void releaseStalePersistedWriteGrants() {
+        try {
+            for (android.content.UriPermission perm :
+                    context.getContentResolver().getPersistedUriPermissions()) {
+                Uri held = perm.getUri();
+                if (held == null || !perm.isWritePermission() || _activeExportGrants.contains(held)) {
+                    continue;
+                }
+                context.getContentResolver().releasePersistableUriPermission(
+                        held, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "stale export grant cleanup failed", t); // mobsf-ignore: android_logging
+        }
     }
 
     // v1.2.4 round-154 (N88): a persistable WRITE grant is taken for the duration of ONE
@@ -621,18 +689,20 @@ public class SafPickerHelper {
     }
 
     /** 通知 JS 导出成功 */
-    private void notifyExportSuccess(String exportType, String displayName) {
+    private void notifyExportSuccess(String exportType, String displayName, String requestId) {
         if (exportType.equals("pgn")) {
-            callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(true," + callbacks.escapeJsString(displayName) + ")");
+            callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(true,"
+                    + callbacks.escapeJsString(displayName) + "," + jsRequestIdLiteral(requestId) + ")");
         } else {
             callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(true," + callbacks.escapeJsString(displayName) + ")");
         }
     }
 
     /** 通知 JS 导出失败 */
-    private void notifyExportFailure(String exportType) {
+    private void notifyExportFailure(String exportType, String requestId) {
         if (exportType.equals("pgn")) {
-            callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(false,'')");
+            callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(false,'',"
+                    + jsRequestIdLiteral(requestId) + ")");
         } else {
             callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(false,'')");
         }
@@ -836,6 +906,12 @@ public class SafPickerHelper {
         synchronized (_settingsImportLock) {
             gen = _settingsImportGen.incrementAndGet();
         }
+        // v1.2.4 round-155 (N50/N51): publish this read's identity to the page, so the failure
+        //   receipt can be checked there as well if it is delivered late.
+        if (callbacks != null) {
+            callbacks.postJsCallback("if(typeof onSettingsImportReadStarted==='function'){"
+                    + "try{onSettingsImportReadStarted(" + gen + ");}catch(e){}}");
+        }
         // v1.2.4 round-94 (P1-23): this method is called from
         //   MainActivity.onActivityResult (UI thread). Reading a cloud-backed
         //   SAF provider can take seconds — doing it inline caused ANRs.
@@ -862,9 +938,18 @@ public class SafPickerHelper {
                     // v1.2.4 round-133: a superseded read must not overwrite the CURRENT import's
                     //   feedback — only a failure of the current generation is announced.
                     if (gen != _settingsImportGen.get()) return;
-                    callbacks.postJsCallback("if(typeof showToast==='function')showToast(" +
-                            callbacks.escapeJsString(
-                                    isEnglishMode() ? "Failed to read settings file" : "\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u53d6\u5931\u8d25") + ")");
+                    // v1.2.4 round-155 (N50/N51): the receipt carries the import identity and the
+                    //   page re-checks it before showing the toast — the check above can be
+                    //   stale by the time the posted callback runs.
+                    final String failedMsg = isEnglishMode()
+                            ? "Failed to read settings file"
+                            : "\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u53d6\u5931\u8d25";
+                    final String failedMsgJs = callbacks.escapeJsString(failedMsg);
+                    callbacks.postJsCallback(
+                            "if(typeof onSettingsImportReadFailed==='function'){"
+                            + "try{onSettingsImportReadFailed(" + gen + "," + failedMsgJs + ");}"
+                            + "catch(e){}}"
+                            + "else if(typeof showToast==='function'){showToast(" + failedMsgJs + ");}");
                 }
             }
         }, "regalia-saf-settings-read").start();

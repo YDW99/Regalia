@@ -477,8 +477,15 @@ function _recoverySaveSnapshotNow(exitSave){
     //   The old order deleted the stale localStorage key when its own setItem failed and only
     //   THEN tried the native write — a failing native write left NO snapshot at all. The
     //   stale key is now dropped only after the native store holds this one.
+    // v1.2.4 round-155 (N14/N15/N33/N34): only the synchronous commit() result proves
+    //   the native write landed; a failed write must never let the stale local key be dropped.
     let _nativeOk=false;
-    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet){AndroidBridge.persistentSet('Regalia_recovery',json);_nativeOk=true;}}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{
+      if(typeof AndroidBridge!=='undefined'){
+        if(typeof AndroidBridge.persistentSetSync==='function')_nativeOk=AndroidBridge.persistentSetSync('Regalia_recovery',json)===true;
+        else if(AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);
+      }
+    }catch(e){console.warn('[UI]',e?.message?e.message:e);}
     try{localStorage.setItem('Regalia_recovery',json);}catch(e){
       console.warn('[UI]',e?.message?e.message:e);
       // (round-152 B03) a stale localStorage key would shadow the newer native copy.
@@ -765,6 +772,9 @@ function _recoveryApplySnapshot(snap){
           if(_base&&_base.recoveryBase&&_base.state&&Array.isArray(_base.state.board)&&_positionKey(_base.state)===gameState.posKey){
             _base.state.posCount=new Map([[gameState.posKey,1]]);
             _base.state.repetitionUnknown=false;
+            // v1.2.4 round-155 (N35/N36): the confirmed FEN start IS the game's start —
+            //   drop the synthetic marker so a later restore can replay from it.
+            delete _base.recoveryBase;
           }
         }
       }
@@ -1008,26 +1018,37 @@ function _showRecoveryPrompt(snap){
 // default.
 (function _tryRecovery() {
   try {
-    let saved = localStorage.getItem('Regalia_recovery');
+    let saved=null,data=null;
+    // v1.2.4 round-155 (N37/N38): each copy must qualify BEFORE it can replace the other —
+    //   an invalid newer native copy used to overwrite (and destroy) a valid local one.
+    const _recoveryCandidate=function(raw){
+      if(!raw)return null;
+      let d=null;
+      try{d=JSON.parse(raw);}catch(e){console.warn('[UI]',e?.message?e.message:e);return null;}
+      // v1.2.4 round-125: a normal exit save is offered regardless of age; the one-hour
+      //   limit only bounds a temporary CRASH snapshot.
+      return (d&&d.gameState&&(d.exitSave===true||Date.now()-d.timestamp<3600000))?d:null;
+    };
+    try{saved=localStorage.getItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    data=_recoveryCandidate(saved);
     // v1.0.4 Round-5 Rev16: Fall back to persistent Java store if HyperOS 3 wiped localStorage.
     // v1.2.4 round-154 (B12): the native store is written first and survives a failed
     //   localStorage write, so it may hold a NEWER snapshot than the key — take the newer.
+    let _persisted=null,_persistedData=null;
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
-        const persisted=AndroidBridge.persistentGet('Regalia_recovery');
-        if(persisted&&persisted!==saved){
-          const _ts=function(v){try{return JSON.parse(v)?.timestamp||0;}catch(e){return 0;}};
-          if(!saved||_ts(persisted)>_ts(saved)){saved=persisted;try{localStorage.setItem('Regalia_recovery',persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}}
-        }
+        _persisted=AndroidBridge.persistentGet('Regalia_recovery');
+        if(_persisted&&_persisted!==saved)_persistedData=_recoveryCandidate(_persisted);
       }
     }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    if(_persistedData&&(!data||(Number(_persistedData.timestamp)||0)>(Number(data.timestamp)||0))){
+      saved=_persisted;data=_persistedData;
+      try{localStorage.setItem('Regalia_recovery',_persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    }else if(!saved&&_persisted){
+      saved=_persisted;
+    }
     if (!saved) return;
-    // v1.2.1 round-9: Parse to validate the data shape — UNCHANGED.
-    let data = null;
-    try { data = JSON.parse(saved); } catch(e){console.warn('[UI]',e?.message?e.message:e);}
-    // v1.2.4 round-125: a normal exit save is offered regardless of age; the one-hour
-    //   limit only bounds a temporary CRASH snapshot.
-    if (data?.gameState && (data.exitSave === true || Date.now() - data.timestamp < 3600000)) {
+    if (data) {
       // VALID and fresh: ask the user before touching the live game. The
       // decision (restore / discard / timeout) owns the cleanup from here on.
       // Deferred to a macrotask: `gameState` / `moveRecords` are declared

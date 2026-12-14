@@ -872,15 +872,14 @@ Regalia's core features work entirely offline. The only network-dependent featur
 
 - **Syzygy Endgame Tablebase**: Queries the public Lichess Tablebase API (`tablebase.lichess.ovh`) for positions with 7 or fewer pieces. This is optional and automatically disabled when offline. Two trigger paths (v1.2.4 round-85, PR #64 review): (a) the explicit tablebase query button — sent only on user request; (b) the automatic endgame probe that runs before an AI move when the EFFECTIVE AI difficulty level is 7 (the Elo limit is switched off — independent of the last explicitly selected level, so a later configuration change can re-enable it), the position has 7 or fewer pieces and the position is not already in the local tablebase cache — this path sends the current position's FEN without a separate user action (a cache hit makes no network request; entering the endgame with an effective level of 7 effectively opts into it). No personal data is sent in these queries — only chess position data (FEN
   strings). All network traffic is forced over HTTPS by
-  `network_security_config.xml` (cleartext traffic blocked entirely; the
-  tablebase host is additionally certificate-pinned by the platform pin-set,
-  which Android honours from API 24 and which expires on 2028-12-31 — after
-  that date, and on API 23 today, the device's own trusted CA store decides);
-  `usesCleartextTraffic="false"` covers API 23), and the tablebase domain
-  is additionally pinned to the Let's Encrypt E7/ISRG X1/X2 SPKI hashes
-  (expiration 2028-12-31). (`TlsSecurityHelper.java` is an advisory
-  reference class — its pins mirror the config for static-analysis
-  documentation; it performs no runtime enforcement.)
+  `network_security_config.xml` (cleartext traffic blocked entirely;
+  `usesCleartextTraffic="false"` covers API 23). The tablebase host is
+  additionally certificate-pinned by the platform pin-set to the Let's
+  Encrypt E7/ISRG X1/X2 SPKI hashes, which Android honours from API 24
+  and which expires on 2028-12-31 — after that date, and on API 23 today,
+  the device's own trusted CA store decides. (`TlsSecurityHelper.java` is
+  an advisory reference class — its pins mirror the config for
+  static-analysis documentation; it performs no runtime enforcement.)
 - **External hyperlinks (v1.0.4 Rev27+)**: When the user taps a hyperlink in the About dialog (e.g. the GitHub source code link, AGPL v3 / GPL v3 license links) or anywhere else in the app, the URL is handed to the system default browser via `Intent.ACTION_VIEW`. Regalia itself does not make any HTTP request — the browser app handles the URL fetch. Only http(s) URLs are allowed; other schemes are silently rejected. No Regalia data is sent to the browser; the URL itself is the only datum transmitted.
 
 All other features, including AI gameplay, review analysis, PGN import/export, and engine configuration, work without any network connection.

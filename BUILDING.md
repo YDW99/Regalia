@@ -1088,6 +1088,7 @@ mkdir -p /tmp/r77base && git archive r77-base | tar -x -C /tmp/r77base
 
 rm -rf /tmp/gate && mkdir -p /tmp/gate
 tar -cf - --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
+rm -f /tmp/gate/upload.zip # same as CI: upload.zip is a channel artifact, not repo content
 # v1.2.4 round-91 (P4-4): chmod the WORKING FILE before git add, so the
 #   disk mode, index mode, commit tree and source-ZIP member all agree.
 #   git update-index --chmod=+x AFTER the commit only changes the index.
@@ -2245,17 +2246,14 @@ installs alongside the release build on the same device.
   VERSION_BUILD=124
   ```
   It contains no secrets, which is why it is intentionally NOT listed in
-  `.gitignore`. `build.gradle` reads the project-root file first, then
-  falls back to `../version.properties` (one level above the project
-  dir); a RELEASE build fails fast with a GradleException when neither
-  exists (round-56) — debug builds fall back to 1.2.4/124 with a loud
-  "USING FALLBACK VERSION" warning (round-48, SEC-1; defaults raised to
-  the current release with each version bump). Do not ship a
-  fallback build; restore version.properties.
-  round-119 correction (R119-02): the parent-directory fallback was REMOVED in
-  round-113 (B-02). The release build now reads the PROJECT ROOT
-  `version.properties` ONLY and fails fast when it is missing or incomplete —
-  restoring the file is the only fix.
+  `.gitignore`. `build.gradle` reads ONLY the project-root
+  `version.properties`; a RELEASE build fails fast with a GradleException
+  when it is missing or incomplete (round-56; the former parent-directory
+  fallback was removed in round-113, per the round-119 R119-02 correction) —
+  debug builds fall back to 1.2.4/124 with a loud "USING FALLBACK VERSION"
+  warning (round-48, SEC-1; defaults raised to the current release with
+  each version bump). Restoring version.properties is the only fix; do not
+  ship a fallback build.
   Since v1.2.3 round-44 (F11) the effective versionCode is
   `max(VERSION_BUILD, VERSION_MAJOR*10000 + VERSION_MINOR*100 + VERSION_PATCH)`
   — for v1.2.4 that is `max(124, 10204)` = **10204**, so versionCode can never

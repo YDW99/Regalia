@@ -480,10 +480,10 @@ function _onGameClockExpired(color){
     isAIThinking=false;
     if(typeof _aiBarInfo!=='undefined')_aiBarInfo='';
     if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
-    // v1.2.4 round-136: the go-ack watchdog must not re-dispatch a search for a game that just
-    //   ended on time.
-    if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();
   }catch(e){console.warn('engineStop on clock expiry failed:',e);}
+  // v1.2.4 round-136 + round-155 (N32): the go-ack watchdog must not re-dispatch a search for a
+  //   game that just ended on time. LOCAL cleanup, outside the try so a failed bridge call cannot skip it.
+  if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();
   // v1.2.4 round-152 (R16) + round-154 (N55): clear hint state too — otherwise the 30s hint
   //   safety timer restarts the engine on a game that already ended. This is LOCAL cleanup,
   //   so it must stay outside the bridge try/catch: a failed engine stop skips the try body.

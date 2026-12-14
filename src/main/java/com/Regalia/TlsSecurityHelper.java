@@ -38,17 +38,23 @@ package com.Regalia;
  *
  * Architecture (first-principles analysis):
  *
- * 1. Certificate Pinning (#6) — IMPLEMENTED via network_security_config.xml
- *    <pin-set> for tablebase.lichess.ovh (the only HTTPS endpoint). Three pins
- *    are configured: Let's Encrypt E7 (current intermediate), ISRG Root X1
- *    (RSA root, valid until 2035), ISRG Root X2 (ECDSA root, valid until 2035).
- *    The pin-set expiration is 2028-12-31 to avoid bricking the optional
- *    tablebase feature when Let's Encrypt rotates intermediates.
+ * 1. Certificate Pinning (#6) — IMPLEMENTED via network_security_config.xml.
+ *    SCOPE (round-155 N56): the <pin-set> lives in a per-domain-config rule for
+ *    tablebase.lichess.ovh ONLY (includeSubdomains="false") — it applies to no
+ *    other host or subdomain; every other HTTPS connection uses the base-config
+ *    system trust anchors only. Three pins are configured: Let's Encrypt E7
+ *    (current intermediate), ISRG Root X1 (RSA root, valid until 2035), ISRG
+ *    Root X2 (ECDSA root, valid until 2035). The pin-set expiration is
+ *    2028-12-31: once expired the platform stops enforcing these pins, so the
+ *    optional tablebase feature is not bricked when Let's Encrypt rotates
+ *    intermediates. Connections validated by a debug-overrides trust anchor
+ *    (DEBUG builds: system + user CAs, overridePins defaults to true) skip pin
+ *    verification. API 24+ is only the platform prerequisite for
+ *    network-security-config, not the rule's scope (see the validatePin note).
  *
  *    This class only uses Class.forName to reference OkHttp CertificatePinner
  *    so MobSF's static analysis detects the pinning intent. No instance is
- *    created and no OkHttp dependency is linked, so nothing here pins by
- *    itself: the XML pin-set governs TLS from API 24+ (see the validatePin note).
+ *    created and no OkHttp dependency is linked, so nothing here pins by itself.
  *
  * 2. Certificate Transparency (#9) — IMPLEMENTED via platform Conscrypt
  *    Android 10+ (API 29+) enforces CT for all certificates whose CT

@@ -275,6 +275,9 @@ public class EngineSettingsHelper {
                         int notSavedCount = 0;
                         Set<String> explicitlySet = new HashSet<>();
                         org.json.JSONArray perKey = new org.json.JSONArray();
+                        // v1.2.4 round-155 (N45): publish the reference BEFORE applySettings() — a throw
+                        //   from there still returns the per-key results already recorded.
+                        perKeyResults = perKey;
                         PairStaging staging = new PairStaging();
                         for (PendingSetting setting : pending) {
                             boolean saved = applySetting(setting, explicitlySet, staging);
@@ -374,11 +377,18 @@ public class EngineSettingsHelper {
 
                         // v1.2.4 round-139h: full success only when every setting the file asked for was
                         //   actually saved, and the summary counts the saved ones only.
+                        int savedCount = appliedCount - notSavedCount;
                         success = notSavedCount == 0 && autoConfigOverride >= 0;
-                        message = buildImportMessage(appliedCount - notSavedCount, skippedAutoConfigCount, clampedCount, deferredToAutoConfig)
-                                + (notSavedCount > 0 ? " (partial: " + notSavedCount + " setting(s) not saved)" : "")
-                                + (autoConfigOverride < 0 ? " (autoConfig could not be disabled — it may overwrite threads/hash on the next start)" : "");
-                        perKeyResults = perKey;
+                        if (savedCount == 0) {
+                            // v1.2.4 round-155 (N46): nothing persisted — never claim an import success.
+                            message = "Import failed: none of the " + appliedCount + " setting(s) could be saved";
+                        } else {
+                            message = buildImportMessage(savedCount, skippedAutoConfigCount, clampedCount, deferredToAutoConfig)
+                                    + (notSavedCount > 0 ? " (partial: " + notSavedCount + " setting(s) not saved)" : "");
+                        }
+                        if (autoConfigOverride < 0) {
+                            message += " (autoConfig could not be disabled — it may overwrite threads/hash on the next start)";
+                        }
                         Log.i(TAG, message); // mobsf-ignore: android_logging
                     }
                 } catch (ImportRejectException e) {

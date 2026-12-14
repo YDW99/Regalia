@@ -260,7 +260,7 @@ Regalia/
 │   │   ├── round115-batch-lifecycle-test.py # Batch ownership, option epoch and teardown (P1-9/P2-11/P2-7)
 │   │   ├── round115-engine-teardown-test.py # MultiPV release, shutdown order, restart lock (P2-14/P2-10/P2-9)
 │   │   ├── round115-persistence-test.py # Flush-only ref, rename fsync, residue sweep (P1-14/P2-38/P2-39)
-│   │   ├── round116-run-all.py # Fail-closed aggregate: 3 scripts / 28 PASS assertions
+│   │   ├── round116-run-all.py # Fail-closed aggregate: 3 scripts / 30 PASS assertions (round-152 run)
 │   │   ├── round116-perf-contract-test.js # P2-27/28/33/34/36 performance contracts
 │   │   ├── round116-java-stream-test.py # P2-32 streaming eval-cache write and byte cap
 │   │   └── round116-verifier-manifest-test.py # live/manual/archived manifest gate
@@ -323,10 +323,13 @@ See [CONTRIBUTING-zh.md](CONTRIBUTING-zh.md) (中文) and
 ## Privacy
 
 Regalia collects no personal data and ships no advertising or analytics
-SDKs. It works fully offline; the only network access is the optional
+SDKs. Its core features work offline; the only network access is the
 Lichess tablebase lookup (`tablebase.lichess.ovh`, positions with 7 or
-fewer pieces). See [PRIVACY.md](PRIVACY.md) for the full privacy policy
-(permissions table, network access, local data).
+fewer pieces): the explicit query button sends a request, and a query is
+also sent automatically before an AI move when the effective AI
+difficulty level is 7 and the position is not cached. See
+[PRIVACY.md](PRIVACY.md) for the full privacy policy (permissions table,
+network access, local data).
 
 ## Licensing
 

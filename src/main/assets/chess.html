@@ -6811,6 +6811,9 @@ function formatEvalTag(cached){
   if(!cached)return '';
   // v1.2.4 round-152 (B05): terminal draws have no meaningful eval tag — skip.
   if(cached.result==='1/2-1/2')return '';
+  // v1.2.4 round-155 (N25): a decisive result the board did not confirm as mate
+  //   (resignation / timeout) is a result, not a mate evaluation — never write #1.
+  if(cached.result&&cached.mateConfirmed!==true)return '';
   const mateDist=Number(cached.mate)||0;
   const ev=Number(cached.eval)||0;
   if(mateDist!==0||Math.abs(ev)>=90000){
@@ -8276,10 +8279,12 @@ window._flushReviewEvalCache=function(){
 (function(){
   // v1.2.4 round-150: pagehide + visibilitychange + beforeunload can all fire for ONE
   //   backgrounding, and each one re-serialised the whole game (~1 MB for 200 plies).
-  let _lastFlushAt=0;
+  // v1.2.4 round-155 (N16/N17): performance.now() starts at page load, not at the
+  //   first save — an early exit save must not be swallowed by the 1500 ms window.
+  let _lastFlushAt=null;
   function _flushOnExit(){
     const _now=(typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
-    if(_now-_lastFlushAt<1500)return;
+    if(_lastFlushAt!==null&&_now-_lastFlushAt<1500)return;
     _lastFlushAt=_now;
     try{window._flushReviewEvalCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     // v1.2.4 round-124 (exit save): the game snapshot goes with the eval cache, so a
@@ -8798,6 +8803,11 @@ let _settingsImportGen=0;
 //   cross-module increment through this accessor (round-93 pattern); the
 //   single lexical binding is unchanged, per-file analysis sees only a call.
 function _bumpSettingsImportGen(){_settingsImportGen=Math.trunc(_settingsImportGen)+1;return _settingsImportGen;}
+// v1.2.4 round-155 (N23/N24): generation of the settings panel when the current import was
+//   requested; a panel reopened during the import gets a newer one from openEngineConfig().
+let _settingsImportPanelGen=0;
+// v1.2.4 round-155 (N50/N51): identity (Java generation) of the settings read in flight.
+let _settingsImportReadGen=0;
 
 // ===================== HAPTIC FEEDBACK MANAGER =====================
 // 5-level compatibility degradation chain for haptic feedback
@@ -9040,7 +9050,14 @@ let _lastNotificationInfo='';
 let _notificationThrottleTimer=0;
 let _pendingNotificationInfo=''; // v1.0.7 PHASE 19: buffer last info during throttle window
 function _updateEngineNotification(info){
-  if(!info||info===_lastNotificationInfo)return;
+  if(!info)return;
+  // v1.2.4 round-155 (N18): record the pending value BEFORE the delivered-state dedup —
+  //   a Ready matching the last delivered state must still cancel a pending error update.
+  if(_notificationThrottleTimer){
+    _pendingNotificationInfo=info;
+    return;
+  }
+  if(info===_lastNotificationInfo)return;
   // v1.0.7 BUG FIX:
   // Previously the cache was updated BEFORE the throttle check, so when a
   // second change arrived during the throttle window we'd early-return on the
@@ -9049,13 +9066,6 @@ function _updateEngineNotification(info){
   // the same new value would be skipped because the cache already held it —
   // the notification bar was stuck on the first value seen.
   // Fix: only update the cache when we actually push the notification.
-  if(_notificationThrottleTimer){
-    // v1.0.7 PHASE 19 (bug fix): Buffer the latest info so it gets pushed when
-    // the throttle window expires. Without this, if the engine stops emitting
-    // progress during the 1s window, the last-seen info is silently dropped.
-    _pendingNotificationInfo=info;
-    return;
-  }
   // Throttle: update notification at most once per second.  Do not commit
   // _lastNotificationInfo here: a throwing or absent bridge has not displayed
   // anything, so the identical info must remain eligible for a later retry.
@@ -9978,6 +9988,9 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
         //   classifying 0 against the previous eval stamped a bogus $4 (blunder) on the last
         //   move. '1-0'/'0-1' keep their +-99999 "mate delivered" value and their NAG.
         if(cur.result==='1/2-1/2')return undefined;
+        // v1.2.4 round-155 (N19/N20): a decisive result tag (resignation/timeout) carries
+        //   eval ±99999 without a board-proved mate — it is not a mate, so no $3/$4.
+        if(cur.kind==='terminal'&&cur.mateConfirmed!==true)return undefined;
         // v1.2.3 round-25 (S3358): nested ternary flattened to helper.
         //   cur.mate>0 → +90000 (White mates), cur.mate<0 → -90000 (Black mates),
         //   no mate → use cur.eval directly.
@@ -10052,7 +10065,7 @@ function copyMoveHistory(){
     if(includeAnn===null)return; // cancelled
     const pgn=_buildPGNString(false,includeAnn);
     if(!pgn){showToast(T('no_move_records'));return}
-    safeCopyToClipboard(pgn,T('pgn_copied'));
+    safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
   });
 }
 // v1.0.2 FEATURE (audit): export the current game's PGN to a user-chosen file
@@ -10079,13 +10092,26 @@ function exportPGNToFile(){
         //   discard it unexported.
         safeCopyToClipboard(pgn,T('pgn_copied')).then(function(copied){
           if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(copied===true);
+        },function(){
+          if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(false);
         });
       }
-    },undefined,false);
+    },function(){
+      // v1.2.4 round-155 (N21/N22): the picker threw or the bridge is absent — release the
+      //   parked save-then-continue action now instead of letting it wait for the 60 s timeout.
+      if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(false);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+    },false);
   });
 }
+// v1.2.4 round-155 (N12/N13): the export request identity is allocated by the native
+//   picker (the JS-facing method keeps its one-argument signature) and announced before
+//   any receipt, so a late receipt of an abandoned export can be told apart from the
+//   request the page is currently waiting for.
+function onPGNExportStarted(requestId){
+  if(typeof _pgnExportStarted==='function'){try{_pgnExportStarted(requestId);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+}
 // v1.0.2 FEATURE: callback for PGN export result (mirrors onSettingsExported)
-function onPGNExported(success,fileName){
+function onPGNExported(success,fileName,requestId){
   if(success){
     showToast(T('pgn_exported')+': '+fileName);
   }else{
@@ -10093,7 +10119,7 @@ function onPGNExported(success,fileName){
   }
   // v1.2.4 round-153 (O03): this is the ONLY success signal for a save-then-continue
   //   flow — the follow-up runs here, and a cancel/failure keeps the current game.
-  if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(!!success);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+  if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(!!success,requestId);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
 }
 // v1.0.2 NEW FEATURE: 📊统计 — open a fullscreen stats page that renders the
 // current game's PGN with rich formatting + computes statistics (material
@@ -10248,7 +10274,7 @@ function openStatsPage(){
       // v1.2.4 round-124 (B7-02): a terminal entry (T06: kind:'terminal') must
       //   stay terminal on the stats page — passing only eval/mate turned a
       //   stalemate into an ordinary score and fabricated a cp swing.
-      evalData.push(c?{eval:c.eval||0,mate:c.mate!=null?c.mate:0,depth:c.depth||0,wdlW:c.wdlW!=null?c.wdlW:-1,wdlD:c.wdlD!=null?c.wdlD:-1,wdlL:c.wdlL!=null?c.wdlL:-1,kind:c.kind||null,result:c.result||null}:null);
+      evalData.push(c?{eval:c.eval||0,mate:c.mate!=null?c.mate:0,depth:c.depth||0,wdlW:c.wdlW!=null?c.wdlW:-1,wdlD:c.wdlD!=null?c.wdlD:-1,wdlL:c.wdlL!=null?c.wdlL:-1,kind:c.kind||null,result:c.result||null,mateConfirmed:c.mateConfirmed===true}:null);
     }
   }
   // v1.0.2 FIX: Also send the parsed move records (from/to/piece/captured/promotion/notation)
@@ -10358,7 +10384,7 @@ function openStatsPage(){
     _payloadBytes=_parcelStringBytes(payload);
     if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
       console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — falling back to clipboard');
-      safeCopyToClipboard(pgn,T('pgn_copied'));
+      safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
       return;
     }
   }
@@ -10374,7 +10400,7 @@ function openStatsPage(){
       bridge.openStatsPage(payload);
     }else{
       // Fallback: copy PGN to clipboard if stats page unavailable
-      safeCopyToClipboard(pgn,T('pgn_copied'));
+      safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
     }
   },undefined,false);
 }
@@ -10421,7 +10447,7 @@ function onStatsOpenFailed(){
     if(typeof showToast==='function')showToast(T('stats_open_failed'),2600);
     const _fallbackPGN=(_statsHandoffPGN!=null&&_statsHandoffPGN.length>0)?_statsHandoffPGN:null;
     if(_fallbackPGN!=null){
-      safeCopyToClipboard(_fallbackPGN,T('pgn_copied'));
+      safeCopyToClipboard(_fallbackPGN,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
     }else if(typeof copyMoveHistory==='function')copyMoveHistory();
     else if(typeof copyReviewPGN==='function')copyReviewPGN();
   }catch(e){console.error('onStatsOpenFailed fallback error:',e);}
@@ -10497,9 +10523,8 @@ function safeCopyToClipboard(text,successMsg){
     catch(e){console.warn('[AIBridge]',e?.message?e.message:e);return Promise.resolve(false);}
   };
   if(navigator.clipboard&&window.isSecureContext&&typeof navigator.clipboard.writeText==='function'){
-    let _write;
-    try{_write=navigator.clipboard.writeText(text);}catch(e){return fb();}
-    return Promise.resolve(_write).then(function(){if(successMsg)showToast(successMsg);return true;},fb);
+    // A synchronous throw from writeText becomes a rejection here, so no try/catch is needed.
+    return Promise.resolve().then(function(){return navigator.clipboard.writeText(text);}).then(function(){if(successMsg)showToast(successMsg);return true;},fb);
   }
   return fb();
 }
@@ -12617,6 +12642,7 @@ function _fileBrowserSelect(filePath){
     }else if(content){
       // importSettings() is async on the Java side — onSettingsImported
       // callback will fire the success/failure toast.
+      _settingsImportPanelGen=_settingsImportGen;
       bridge.importSettings(content);
     }else{
       // round-54 (PR56 CR#12): read rejected by the sandbox (round-49) or
@@ -12816,7 +12842,7 @@ function exportEngineSettings(){
       // Primary: SAF file picker (ACTION_CREATE_DOCUMENT) — no permissions needed
       if(typeof bridge.openExportFilePicker==='function'){
         bridge.openExportFilePicker(txt);
-        safeCopyToClipboard(txt);
+        safeCopyToClipboard(txt).catch(function(e){console.warn('[AIBridge]',e);});
         return;
       }
       // Fallback: try bridge-provided path first, then hardcoded path
@@ -12838,9 +12864,9 @@ function exportEngineSettings(){
       }
       if(saved&&savedPath){
         showToast(T('settings_exported')+': '+savedPath);
-        safeCopyToClipboard(txt);
+        safeCopyToClipboard(txt).catch(function(e){console.warn('[AIBridge]',e);});
       }else{
-        safeCopyToClipboard(txt,T('settings_clipboard_fallback'));
+        safeCopyToClipboard(txt,T('settings_clipboard_fallback')).catch(function(e){console.warn('[AIBridge]',e);});
       }
     }catch(e){showToast(T('settings_clipboard_fallback')+': '+e.message);}
   },null,false);
@@ -12876,7 +12902,17 @@ function onImportCancelled(which,requestId){
     try{onPGNImportCancelled(requestId);}catch(e){console.warn('[AIBridge] cancel receipt failed:',e&&e.message?e.message:e);}
   }
 }
+// v1.2.4 round-155 (N50/N51): identity of the settings read currently in flight, and the
+//   late-read failure receipt that the page consumes only for that identity.
+function onSettingsImportReadStarted(gen){
+  _settingsImportReadGen=gen;
+}
+function onSettingsImportReadFailed(gen,message){
+  if(gen!==_settingsImportReadGen)return;
+  if(typeof showToast==='function')showToast(message);
+}
 function importEngineSettings(){
+  _settingsImportPanelGen=_settingsImportGen;
   _bridgeCall(function(bridge){
     // Primary: SAF file picker (ACTION_OPEN_DOCUMENT) — no permissions needed
     if(typeof bridge.openSystemFilePicker==='function'){
@@ -12943,50 +12979,55 @@ function onSettingsImported(result){
         try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k?.key||'?')+(k?.clamped?'(clamped)':(k?.applied===false?'(deferred)':''));}).join(', '));}catch(error_){}
       }
       showToast(baseMsg+suffix);
-      // v1.0.3: Close the config dialog aggressively and immediately.
-      // Set state, remove dialog from DOM directly, then render.
-      showEngineConfig=false;
-      // v1.2.4 round-139g: remove ONLY the engine-settings overlay. The old
-      //   querySelector('.dov[role="dialog"]') took the FIRST dialog on the page, so a
-      //   setup-start confirm box opened during the import was closed while its pending
-      //   flag stayed set — the player could neither confirm nor leave.
-      const dov=document.getElementById('_engineConfigOverlay');
-      if(dov){dov.remove();}
       // Also remove any file-browser overlay that might still be open
       const fb=document.getElementById('_fileBrowserOverlay');
       if(fb){fb.remove();}
-      // v1.0.3: Safety net — force close again after 100ms AND 300ms to handle
-      //   late-arriving onEngineInfo callbacks that might re-render the dialog.
-      // v1.2.3 round-30 (robustness): use a generation token so a NEW
-      //   onSettingsImported call (or any user action that opens another
-      //   dialog) invalidates the pending safety-net closures — otherwise
-      //   they would clobber a dialog the user just opened within 300ms.
-      // v1.2.3 round-31 (PR52 SonarCloud S8786): replace `|0` bitwise coercion
-      //   with Math.trunc for SonarCloud rule compliance. _settingsImportGen
-      //   is always a non-negative integer (declared `=0` at line 420 and
-      //   only incremented by 1 here), so the two are semantically equivalent
-      //   in this codebase — but Math.trunc has no 32-bit truncation risk and
-      //   is the SonarCloud-recommended idiom.
-      const myGen=_bumpSettingsImportGen();
-      // v1.2.4 round-95 (C3) used to capture the node owned by THIS import; round-139h looks the
-      //   engine overlay up AT FIRE TIME by id instead — capturing the first
-      //   .dov[role="dialog"] here (after the immediate removal) grabbed whatever dialog the
-      //   player had opened during the import and deleted it 100/300 ms later.
-      const _dropOwn=function(){
-        const d=document.getElementById('_engineConfigOverlay');
-        if(d)d.remove();
-      };
-      setTimeout(function(){
-        if(myGen!==_settingsImportGen)return;
+      // v1.2.4 round-155 (N23/N24): only close the panel this import belongs to. Reopening
+      //   the settings panel bumps _settingsImportGen, so a receipt that lands afterwards
+      //   must still refresh the settings but leave the new panel open.
+      if(_settingsImportGen===_settingsImportPanelGen){
+        // v1.0.3: Close the config dialog aggressively and immediately.
+        // Set state, remove dialog from DOM directly, then render.
         showEngineConfig=false;
-        _dropOwn();
-        render();
-      },100);
-      setTimeout(function(){
-        if(myGen!==_settingsImportGen)return;
-        showEngineConfig=false;
-        _dropOwn();
-      },300);
+        // v1.2.4 round-139g: remove ONLY the engine-settings overlay. The old
+        //   querySelector('.dov[role="dialog"]') took the FIRST dialog on the page, so a
+        //   setup-start confirm box opened during the import was closed while its pending
+        //   flag stayed set — the player could neither confirm nor leave.
+        const dov=document.getElementById('_engineConfigOverlay');
+        if(dov){dov.remove();}
+        // v1.0.3: Safety net — force close again after 100ms AND 300ms to handle
+        //   late-arriving onEngineInfo callbacks that might re-render the dialog.
+        // v1.2.3 round-30 (robustness): use a generation token so a NEW
+        //   onSettingsImported call (or any user action that opens another
+        //   dialog) invalidates the pending safety-net closures — otherwise
+        //   they would clobber a dialog the user just opened within 300ms.
+        // v1.2.3 round-31 (PR52 SonarCloud S8786): replace `|0` bitwise coercion
+        //   with Math.trunc for SonarCloud rule compliance. _settingsImportGen
+        //   is always a non-negative integer (declared `=0` at line 420 and
+        //   only incremented by 1 here), so the two are semantically equivalent
+        //   in this codebase — but Math.trunc has no 32-bit truncation risk and
+        //   is the SonarCloud-recommended idiom.
+        const myGen=_bumpSettingsImportGen();
+        // v1.2.4 round-95 (C3) used to capture the node owned by THIS import; round-139h looks the
+        //   engine overlay up AT FIRE TIME by id instead — capturing the first
+        //   .dov[role="dialog"] here (after the immediate removal) grabbed whatever dialog the
+        //   player had opened during the import and deleted it 100/300 ms later.
+        const _dropOwn=function(){
+          const d=document.getElementById('_engineConfigOverlay');
+          if(d)d.remove();
+        };
+        setTimeout(function(){
+          if(myGen!==_settingsImportGen)return;
+          showEngineConfig=false;
+          _dropOwn();
+          render();
+        },100);
+        setTimeout(function(){
+          if(myGen!==_settingsImportGen)return;
+          showEngineConfig=false;
+          _dropOwn();
+        },300);
+      }
     }else{
       // v1.2.4 round-94 (P1-14): surface the REAL rejection reason and
       //   offer a detail dialog; never claim success on a failed import.
@@ -14918,28 +14959,55 @@ function _pgnFirstGameSplit(text){
   //   comment itself never ends the tag section — so the comment state is carried
   //   across lines and the line is classified on its comment-free remainder.
   let _inComment=false;
+  // v1.2.4 round-155 (N26/N27): a tag pair may span lines (`[Event` / `"Club { Final"]`).
+  //   Braces/semicolons inside a tag are literal and continuation lines stay in the header.
+  let _inTag=false,_tagQuote=false,_tagEsc=false;
   for(_i=0;_i<_ls.length;_i++){
     const _raw=_ls[_i];
     const _isEscape=_raw.charAt(0)==='%';
     const _startedInComment=_inComment;
-    let _vis='',_c=0,_startsTag=false;
-    if(_isEscape&&!_startedInComment){
+    const _startedInTag=_inTag;
+    let _vis='',_c=0,_startsTag=false,_closedTag=false,_sawBodyAfterTag=false;
+    if(_isEscape&&!_startedInComment&&!_startedInTag){
       // A '%' escape line IS a comment line — its text is never scanned for braces.
       _vis=_raw;_c=_raw.length;
     }else{
-      if(!_startedInComment){
+      if(!_startedInComment&&!_startedInTag){
         // Keep the leading tag pairs verbatim: a brace inside a tag VALUE is literal.
         const _leadEnd=_pgmLeadingTagsEnd(_raw);
         // v1.2.4 round-153 (O04): remember that the tag section opened here — an
         //   INDENTED tag line (two spaces, then [Event ...]) keeps its indent in _vis, so its
         //   first char alone would classify it as movetext and merge game 2 into game 1.
         if(_leadEnd>=0){_vis=_raw.slice(0,_leadEnd);_c=_leadEnd;_startsTag=true;}
+        // An unclosed tag pair may continue on the next line(s).
+        let _p=_c;
+        while(_p<_raw.length&&(_raw.charAt(_p)===' '||_raw.charAt(_p)==='\t'))_p++;
+        if(_raw.charAt(_p)==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|$)/.test(_raw.slice(_p))&&_pgmLeadingTagsEnd(_raw.slice(_p))<0){
+          let _q=false,_e=false;
+          for(let _k=_p+1;_k<_raw.length;_k++){
+            const _t=_raw.charAt(_k);
+            if(_q){if(_e)_e=false;else if(_t==='\\')_e=true;else if(_t==='"')_q=false;}
+            else if(_t==='"')_q=true;
+          }
+          _inTag=true;_tagQuote=_q;_tagEsc=_e;
+          _vis+=_raw.slice(_c);_c=_raw.length;_startsTag=true;
+        }
+      }else if(_startedInTag){
+        _startsTag=true;
       }
       while(_c<_raw.length){
         const _ch=_raw.charAt(_c);
+        if(_inTag){
+          _vis+=_ch;_c++;
+          if(_tagQuote){if(_tagEsc)_tagEsc=false;else if(_ch==='\\')_tagEsc=true;else if(_ch==='"')_tagQuote=false;}
+          else if(_ch==='"')_tagQuote=true;
+          else if(_ch===']'){_inTag=false;_closedTag=true;}
+          continue;
+        }
         if(_inComment){if(_ch==='}')_inComment=false;_c++;continue;}
         if(_ch==='{'){_inComment=true;_c++;continue;}
         if(_ch===';'){break;}
+        if(_closedTag&&_ch!=='['&&!/\s/.test(_ch))_sawBodyAfterTag=true;
         _vis+=_ch;_c++;
       }
     }
@@ -14974,7 +15042,8 @@ function _pgnFirstGameSplit(text){
       //   unseen, so the next game was merged into this one) and took a trailing
       //   `; note` for movetext (the tag section ended before any move existed).
       const _tagEnd=_pgmLeadingTagsEnd(_ln);
-      if(_inTags&&_tagEnd>=0&&/\S/.test(_pgmStripTrailingComments(_ln.slice(_tagEnd))))_inTags=false;
+      if(_inTags&&!_inTag&&_tagEnd>=0&&/\S/.test(_pgmStripTrailingComments(_ln.slice(_tagEnd))))_inTags=false;
+      if(_inTags&&_closedTag&&_sawBodyAfterTag)_inTags=false;
     }else if(!_isBlank){
       // Movetext (any other non-blank content) ends the tag section.
       _inTags=false;
@@ -15012,17 +15081,56 @@ function _pgnFirstGameText(text){
 //   "1. e4 {analysis [Result "1-0"]} *" as a White win.
 //   '*' / [Result "*"] yield null — an unfinished game has no terminal record.
 function _pgnGameResult(text){
-  let _out='',_i=0,_d=0;
+  let _out='',_i=0,_d=0,_tagResult=null;
   while(_i<text.length){
     const _c=text.charAt(_i);
     if(_c==='{'){const _e=text.indexOf('}',_i+1);_i=_e<0?text.length:_e+1;_out+=' ';}
     else if(_c===';'){const _n=text.indexOf('\n',_i);_i=_n<0?text.length:_n;_out+='\n';}
     else if(_c==='('){_d++;_i++;_out+=' ';}
     else if(_c===')'){_d=Math.max(0,_d-1);_i++;_out+=' ';}
+    else if(_d===0&&_c==='['){
+      // v1.2.4 round-155 (N28/N29): tags obey tag syntax — a '(' or '{' in a tag
+      //   value is literal, not a variation/comment. Read tags before the body scan.
+      let _j=_i+1;
+      while(_j<text.length&&/\s/.test(text.charAt(_j)))_j++;
+      const _ns=_j;
+      while(_j<text.length&&/[A-Za-z0-9_]/.test(text.charAt(_j)))_j++;
+      let _tagOk=false;
+      if(_j>_ns&&_j<text.length&&/\s/.test(text.charAt(_j))){
+        const _name=text.slice(_ns,_j);
+        while(_j<text.length&&/\s/.test(text.charAt(_j)))_j++;
+        let _val=null;
+        if(text.charAt(_j)==='"'){
+          let _k=_j+1;
+          while(_k<text.length){
+            const _q=text.charAt(_k);
+            if(_q==='\\'&&_k+1<text.length){_k+=2;continue;}
+            if(_q==='"'){_val=text.slice(_j+1,_k);_k++;break;}
+            _k++;
+          }
+          if(_val!==null){
+            while(_k<text.length&&/\s/.test(text.charAt(_k)))_k++;
+            if(text.charAt(_k)===']'){_j=_k+1;_tagOk=true;}
+          }
+        }else{
+          const _e=text.indexOf(']',_j);
+          const _n=text.indexOf('\n',_j);
+          if(_e>=0&&(_n<0||_e<_n)){_val=text.slice(_j,_e).trim();_j=_e+1;_tagOk=true;}
+        }
+        if(_tagOk){
+          if(!_tagResult&&/^result$/i.test(_name)){
+            const _rm=/^(1-0|0-1|1\/2-1\/2)$/.exec(_val);
+            if(_rm)_tagResult=_rm[1];
+          }
+          _i=_j;_out+=' ';continue;
+        }
+      }
+      _out+=_c;_i++;
+    }
     else{if(_d===0)_out+=_c;_i++;}
   }
-  const _m=/\[Result\s+"(1-0|0-1|1\/2-1\/2)"\]/i.exec(_out)||/(?:^|\s)(1-0|0-1|1\/2-1\/2)\s*$/.exec(_out);
-  return _m?_m[1]:null;
+  const _m=/(?:^|\s)(1-0|0-1|1\/2-1\/2)\s*$/.exec(_out);
+  return _tagResult||(_m?_m[1]:null);
 }
 // v1.2.4 round-112 (O-04): the PGN parse is split into two stages.
 //   _parsePGNText  — the pure TEXT stage: game splitting, header stripping,
@@ -17860,6 +17968,8 @@ function _pgnLooksParseable(text){
       _i++;
     }
   }
+  // v1.2.4 round-155 (N31): same NAG cleanup as the body parser (_parsePGNText).
+  body=body.replace(/\$\d+/g,'');
   // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
   //   must not reject a file whose only move is written in lower case.
   // v1.2.4 round-136: ... nor one written in mixed case (O-o), which upper-cases to O-O.
@@ -17871,9 +17981,9 @@ function _pgnLooksParseable(text){
   //   and then replaced the game with a row of skipped placeholders. Confirm ONE legal
   //   main-line move of the first game before the caller may take over.
   if(typeof initState!=='function'||typeof _applySANMove!=='function'||typeof fenToState!=='function')return true;
-  // A [Variant] game (Chess960) may start from a non-standard array and use moves this
-  // probe replays under standard rules — its shape verdict stands, as before.
-  if(/\[Variant\s+"/i.test(_g1))return true;
+  // v1.2.4 round-155 (N30): a [Variant] tag never bypasses start-position validation —
+  //   an invalid [FEN] or unplayable move must reject the pick before it cancels the
+  //   import in flight. Supported variants replay through the same _applySANMove rules.
   const _fm=/\[FEN\s+"?([^"\]]+)"?\]/i.exec(_g1);
   let _st=null;
   try{_st=_fm?fenToState(_fm[1].trim()):initState();}catch(e){_st=null;}
@@ -19043,10 +19153,10 @@ function _onGameClockExpired(color){
     isAIThinking=false;
     if(typeof _aiBarInfo!=='undefined')_aiBarInfo='';
     if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
-    // v1.2.4 round-136: the go-ack watchdog must not re-dispatch a search for a game that just
-    //   ended on time.
-    if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();
   }catch(e){console.warn('engineStop on clock expiry failed:',e);}
+  // v1.2.4 round-136 + round-155 (N32): the go-ack watchdog must not re-dispatch a search for a
+  //   game that just ended on time. LOCAL cleanup, outside the try so a failed bridge call cannot skip it.
+  if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();
   // v1.2.4 round-152 (R16) + round-154 (N55): clear hint state too — otherwise the 30s hint
   //   safety timer restarts the engine on a game that already ended. This is LOCAL cleanup,
   //   so it must stay outside the bridge try/catch: a failed engine stop skips the try body.
@@ -21476,24 +21586,38 @@ let _pgnExportPendingTimer=0;
 //   (or a bounded grace) has passed, a new follow-up could be settled by it — so the slot is
 //   guarded, not just the pending action.
 let _pgnExportStaleTimer=0;
+// v1.2.4 round-155 (N12/N13): identity of the export this parked action waits for; the
+//   native picker announces it via onPGNExportStarted before it can report back.
+let _pgnExportPendingId=null;
 function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingAction=cb;
+  _pgnExportPendingId=null;
   if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
   // shortcut: a picker that never reports back would strand the action; cancel (keep
   // the game) is the safe outcome, so bound the wait — upgrade if a slower flow exists.
   _pgnExportPendingTimer=setTimeout(function(){
     _pgnExportPendingTimer=0;
-    // the abandoned export can still deliver its receipt: refuse follow-ups for one more
-    // window instead of letting that receipt settle them.
-    _pgnExportStaleTimer=setTimeout(function(){_pgnExportStaleTimer=0;},60000);
     _pgnExportReceipt(false);
+    // the abandoned export can still deliver its receipt: refuse follow-ups for one more
+    // window instead of letting that receipt settle them (set AFTER the local settle,
+    // which clears both timers).
+    _pgnExportStaleTimer=setTimeout(function(){_pgnExportStaleTimer=0;},60000);
   },60000);
 }
-function _pgnExportReceipt(ok){
+function _pgnExportStarted(requestId){
+  if(requestId==null)return;
+  if(_pgnExportPendingAction)_pgnExportPendingId=requestId;
+}
+function _pgnExportReceipt(ok,requestId){
+  // v1.2.4 round-155 (N12/N13): a receipt naming a different export belongs to an
+  //   abandoned request and must not settle the one parked now. An id-less receipt
+  //   (old APK) keeps the round-154 behaviour.
+  if(requestId!=null&&requestId!==_pgnExportPendingId)return;
   if(_pgnExportPendingTimer){clearTimeout(_pgnExportPendingTimer);_pgnExportPendingTimer=0;}
   if(_pgnExportStaleTimer){clearTimeout(_pgnExportStaleTimer);_pgnExportStaleTimer=0;}
   const cb=_pgnExportPendingAction;
   _pgnExportPendingAction=null;
+  _pgnExportPendingId=null;
   if(!cb)return;
   _skipPGNSavePrompt=false;
   if(!ok){
@@ -22506,8 +22630,15 @@ function _recoverySaveSnapshotNow(exitSave){
     //   The old order deleted the stale localStorage key when its own setItem failed and only
     //   THEN tried the native write — a failing native write left NO snapshot at all. The
     //   stale key is now dropped only after the native store holds this one.
+    // v1.2.4 round-155 (N14/N15/N33/N34): only the synchronous commit() result proves
+    //   the native write landed; a failed write must never let the stale local key be dropped.
     let _nativeOk=false;
-    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet){AndroidBridge.persistentSet('Regalia_recovery',json);_nativeOk=true;}}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{
+      if(typeof AndroidBridge!=='undefined'){
+        if(typeof AndroidBridge.persistentSetSync==='function')_nativeOk=AndroidBridge.persistentSetSync('Regalia_recovery',json)===true;
+        else if(AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);
+      }
+    }catch(e){console.warn('[UI]',e?.message?e.message:e);}
     try{localStorage.setItem('Regalia_recovery',json);}catch(e){
       console.warn('[UI]',e?.message?e.message:e);
       // (round-152 B03) a stale localStorage key would shadow the newer native copy.
@@ -22794,6 +22925,9 @@ function _recoveryApplySnapshot(snap){
           if(_base&&_base.recoveryBase&&_base.state&&Array.isArray(_base.state.board)&&_positionKey(_base.state)===gameState.posKey){
             _base.state.posCount=new Map([[gameState.posKey,1]]);
             _base.state.repetitionUnknown=false;
+            // v1.2.4 round-155 (N35/N36): the confirmed FEN start IS the game's start —
+            //   drop the synthetic marker so a later restore can replay from it.
+            delete _base.recoveryBase;
           }
         }
       }
@@ -23037,26 +23171,37 @@ function _showRecoveryPrompt(snap){
 // default.
 (function _tryRecovery() {
   try {
-    let saved = localStorage.getItem('Regalia_recovery');
+    let saved=null,data=null;
+    // v1.2.4 round-155 (N37/N38): each copy must qualify BEFORE it can replace the other —
+    //   an invalid newer native copy used to overwrite (and destroy) a valid local one.
+    const _recoveryCandidate=function(raw){
+      if(!raw)return null;
+      let d=null;
+      try{d=JSON.parse(raw);}catch(e){console.warn('[UI]',e?.message?e.message:e);return null;}
+      // v1.2.4 round-125: a normal exit save is offered regardless of age; the one-hour
+      //   limit only bounds a temporary CRASH snapshot.
+      return (d&&d.gameState&&(d.exitSave===true||Date.now()-d.timestamp<3600000))?d:null;
+    };
+    try{saved=localStorage.getItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    data=_recoveryCandidate(saved);
     // v1.0.4 Round-5 Rev16: Fall back to persistent Java store if HyperOS 3 wiped localStorage.
     // v1.2.4 round-154 (B12): the native store is written first and survives a failed
     //   localStorage write, so it may hold a NEWER snapshot than the key — take the newer.
+    let _persisted=null,_persistedData=null;
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
-        const persisted=AndroidBridge.persistentGet('Regalia_recovery');
-        if(persisted&&persisted!==saved){
-          const _ts=function(v){try{return JSON.parse(v)?.timestamp||0;}catch(e){return 0;}};
-          if(!saved||_ts(persisted)>_ts(saved)){saved=persisted;try{localStorage.setItem('Regalia_recovery',persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}}
-        }
+        _persisted=AndroidBridge.persistentGet('Regalia_recovery');
+        if(_persisted&&_persisted!==saved)_persistedData=_recoveryCandidate(_persisted);
       }
     }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    if(_persistedData&&(!data||(Number(_persistedData.timestamp)||0)>(Number(data.timestamp)||0))){
+      saved=_persisted;data=_persistedData;
+      try{localStorage.setItem('Regalia_recovery',_persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    }else if(!saved&&_persisted){
+      saved=_persisted;
+    }
     if (!saved) return;
-    // v1.2.1 round-9: Parse to validate the data shape — UNCHANGED.
-    let data = null;
-    try { data = JSON.parse(saved); } catch(e){console.warn('[UI]',e?.message?e.message:e);}
-    // v1.2.4 round-125: a normal exit save is offered regardless of age; the one-hour
-    //   limit only bounds a temporary CRASH snapshot.
-    if (data?.gameState && (data.exitSave === true || Date.now() - data.timestamp < 3600000)) {
+    if (data) {
       // VALID and fresh: ask the user before touching the live game. The
       // decision (restore / discard / timeout) owns the cleanup from here on.
       // Deferred to a macrotask: `gameState` / `moveRecords` are declared
