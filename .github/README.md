@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树实施 **round-152**（2026-12-14）：基于 round-151 固定基线完成去误报审查修复，140 个有效发现中 138 项已在本地实施，F10／F11 两项远端 label 配置单独保留决策；版本保持 1.2.4／10204。最新条目见 `PATCH-NOTES.md` 的 round-152 节，历史记录保持 append-only。
+> **交付轮次**：本树实施 **round-161**（2026-12-15）：第九批 CodeRabbit 评审分诊 33 条，采纳 28 条已实施（不值得 5 条维持原判定），版本保持 1.2.4／10204。最新条目见 round-161 交付记录；历史记录保持 append-only。
 
 # Regalia ♔
 
