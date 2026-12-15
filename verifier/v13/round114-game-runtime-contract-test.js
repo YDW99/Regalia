@@ -827,7 +827,8 @@ async function exercise(name,body){
     `);
     check(run(s,'__c14B.result===true&&__c14B.moves===3&&__c14B.first===null&&__c14B.second==="m20"&&__c14B.hist===2&&JSON.stringify(__c14B.lens)===JSON.stringify([1,2])'),'C1-4 black-first [null] placeholder keeps the matching prefix history instead of clearing it',run(s,'__c14B'));
     check(run(s,'__c14B.snap===55'),'C1-4 black-first continuation restores the exact step-3 clock snapshot',run(s,'__c14B'));
-    // Out-of-order / corrupted history: only true prefix entries are kept; a mismatched entry is dropped.
+    // Out-of-order / corrupted history without an exact step-3 clock snapshot: a timed
+    // continuation is blocked instead of reusing an earlier step's clocks.
     run(s,`
       var a=[0,1,2,3,4].map(__mkToken);
       const bad={from:{row:7,col:7},to:{row:5,col:5},promotion:null,isCastling:false,notation:'bad'};
@@ -837,16 +838,28 @@ async function exercise(name,body){
         {recs:[a[0],a[1]],clocks:_r2},
         {recs:[a[0]],clocks:_r1}
       ],3);
-      window.__c14C={result:__c14Result,moves:moveRecords.length,hist:stateHistory.length,lens:stateHistory.map(function(h){return h.moveRecords.length;}),notations:stateHistory.map(function(h){return h.moveRecords.map(function(x){return x&&x.notation;}).join(",");})};
+      window.__c14C={result:__c14Result,moves:moveRecords.length,hist:stateHistory.length,lens:stateHistory.map(function(h){return h.moveRecords.length;}),order:__order.slice()};
     `);
-    check(run(s,'__c14C.result===true&&__c14C.moves===3&&__c14C.hist===3&&JSON.stringify(__c14C.lens)===JSON.stringify([0,2,1])'),'C1-4 prefix matching keeps out-of-order matching history entries and drops the mismatched one',run(s,'__c14C'));
-    // History missing step-0 entry entirely: synthetic fallback base is built, not an empty stateHistory.
+    check(run(s,'__c14C.result===false&&__c14C.moves===5&&__c14C.hist===4&&JSON.stringify(__c14C.order)===JSON.stringify([])'),'C1-4 missing exact clock snapshot blocks timed continuation without mutating history',run(s,'__c14C'));
+    // History missing step-0 entry entirely (untimed): synthetic fallback base is built.
     run(s,`
       var a2=[0,1,2].map(__mkToken);
       window.__c14Setup(a2,[],2);
-      window.__c14D={result:__c14Result,moves:moveRecords.length,hist:stateHistory.length,recs:stateHistory[0].moveRecords.map(function(x){return x&&x.notation;})};
+      gameClocks={type:'off'};
+      window.__c14D={result:continueFromReview(2),moves:moveRecords.length,hist:stateHistory.length,recs:stateHistory.length?stateHistory[0].moveRecords.map(function(x){return x&&x.notation;}):[]};
     `);
     check(run(s,'__c14D.result===true&&__c14D.moves===2&&__c14D.hist===1&&JSON.stringify(__c14D.recs)===JSON.stringify(["m0","m1"])'),'C1-4 an empty history still yields a safe base undo entry for the kept records',run(s,'__c14D'));
+    // A recovery snapshot without a verified replayable baseline is not a continuation base.
+    run(s,`
+      var a3=[0,1].map(__mkToken);
+      window.__c14Setup(a3,[],1);
+      gameClocks={type:'off'};
+      stateHistory=[{state:initState(),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:null,recoveryBase:true}];
+      window.__c14Toasts=[];
+      showToast=function(m){window.__c14Toasts.push(String(m));};
+      window.__c14E={result:continueFromReview(1),hist:stateHistory.length,moves:moveRecords.length,toasts:window.__c14Toasts.length};
+    `);
+    check(run(s,'__c14E.result===false&&__c14E.hist===1&&__c14E.moves===2&&__c14E.toasts===1'),'C1-4 synthetic recovery base refuses continuation and explains why',run(s,'__c14E'));
   });
 
   await exercise('C1-5/C1-6 save-then-continue forces variations and refreshes receipt snapshot at build',async s=>{
