@@ -88,7 +88,10 @@ stockfish_code = H.strip_comments(prod_stockfish_src)
 base_helper_code = H.strip_comments(base_helper_src)
 
 # --------------------------------------------------------------- source gates
-apply_settings = H.extract_method(helper_code, 'public void applySettings()')
+# v1.2.4 round-161 (N26): applySettings() now returns whether the AUTO configuration was
+#   actually dispatched (the import receipt follows the real outcome). The production
+#   signature is `boolean`; the git baseline predates that change and stays `void`.
+apply_settings = H.extract_method(helper_code, 'public boolean applySettings()')
 batch_method = H.extract_method(stockfish_code,
                                 'private EngineConfigHelper.OptionBatchResult sendSetOptionBatch(')
 watchdog = H.extract_method(stockfish_code, 'private void scheduleOptionBatchWatchdog(')
