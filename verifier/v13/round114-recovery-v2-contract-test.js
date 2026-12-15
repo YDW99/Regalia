@@ -101,7 +101,7 @@ exercise('schema v2 round trip',s=>{
   check(run(s,"Array.isArray(__snap.gameState.posCount)&&__snap.gameState.posCount.length===2&&__snap.gameState.posCount[0][0]===9001"),'live repetition Map is explicitly encoded');
   check(run(s,"Array.isArray(__snap.gameState.setupCastleMarks)&&__snap.gameState.setupCastleMarks.join(',')==='a1,h8'"),'live castling-marker Set is explicitly encoded');
   check(run(s,'__snap.stateHistory.length===2&&__snap.redoStack.length===1&&Array.isArray(__snap.stateHistory[1].state.posCount)&&Array.isArray(__snap.redoStack[0].state.posCount)'),'history and redo Maps survive JSON serialization');
-  check(run(s,'__snap.gameClocks.white.remainingSec===321.25&&__snap.gameClocks.black.displayRemainingSec===221.5&&__snap.timeControl.type===\'bronstein\''),'snapshot includes exact clocks and time-control configuration');
+  check(run(s,"__snap.gameClocks.white.remainingSec===321.25&&__snap.gameClocks.black.displayRemainingSec===221.5&&__snap.timeControl.type==='bronstein'"),'snapshot includes exact clocks and time-control configuration');
   check(run(s,"__snap.setupFEN.indexOf('rnbqkbnr/')===0&&__snap.importedStartMoveNum===42&&__snap.gameVariant==='chess960'&&__snap.gameSPID===518"),'snapshot includes setup, import, variant and SP-ID fields');
   check(run(s,"__snap.playerWhite==='Alice'&&__snap.playerBlack==='Bob'&&__snap.lastMove.to.row===3"),'snapshot includes player names and last move');
   run(s,`
@@ -400,6 +400,41 @@ exercise('R137c accepting a draw claim marks the terminal step in the eval cache
     window.__entry=__cache.get(moveRecords.length)||null;
   `);
   check(run(s,'__n===1&&__over==="draw_repetition"&&!!__entry&&__entry.kind==="terminal"&&__entry.result==="1/2-1/2"'),'R137c the terminal step carries a terminal eval entry',run(s,'__entry'));
+});
+
+
+// v1.2.4 round-163 (B1): schema v3 saves the review position (step k) and restores it
+// without dispatching an eval / AI move for the live position.
+exercise('round-163 B1 review step survives save/restore; v2 snapshots stay compatible',s=>{
+  run(s,`
+    window.__ai=0;window.__liveEvals=0;doAIMove=function(){__ai++;};requestEngineEval=function(){__evals++;if(reviewMode!==true)__liveEvals++;};
+    gameState=cloneS(initState());playerColor='black';aiLevel=5;setupMode=false;reviewMode=false;
+    gameOver=null;_gameOverStatusKey=null;lastMove=null;gameClocks=null;
+    _setSetupFEN(generateFEN(initState()));_importedStartMoveNum=1;
+    const _m1=makeMv(gameState,{from:{row:6,col:4},to:{row:4,col:4},piece:gameState.board[6][4]});
+    const _m2=makeMv(_m1,{from:{row:1,col:4},to:{row:3,col:4},piece:_m1.board[1][4]});
+    stateHistory=[{state:cloneS(initState()),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:null}];
+    moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},notation:'e4',san:'e4',color:'white'},{from:{row:1,col:4},to:{row:3,col:4},notation:'e5',san:'e5',color:'black'}];
+    gameState=_m2;_redoStack=[];
+    enterReview();reviewGoTo(1);
+    window.__reviewFen=generateFEN(reviewStates[1].state);
+    window.__snapReview=_recoveryBuildSnapshot();
+    exitReview();
+    reviewMode=false;reviewStep=undefined;reviewStates=[];
+    window.__evalsBefore=__liveEvals;window.__aiBefore=__ai;
+    window.__appliedReview=_recoveryApplySnapshot(__snapReview);
+    window.__afterReview={mode:reviewMode,step:reviewStep,fens:reviewStates&&reviewStates.length?generateFEN(gameState):'',liveFen:generateFEN(gameState),evals:__liveEvals-__evalsBefore,ai:__ai-__aiBefore};
+  `);
+  check(run(s,'__snapReview.schemaVersion===3&&__snapReview.review&&__snapReview.review.active===true&&__snapReview.review.step===1'),'B1 a review at step 1 saves schema v3 with review.active/step',run(s,'__snapReview.review'));
+  check(run(s,'__appliedReview===true&&__afterReview.mode===true&&__afterReview.step===1&&__afterReview.liveFen===__reviewFen'),'B1 restore re-enters review at the saved step k',run(s,'__afterReview'));
+  check(run(s,'__afterReview.evals===0&&__afterReview.ai===0'),'B1 review restore does not dispatch a live-position eval or AI move',run(s,'__afterReview'));
+  // v2 compatibility: a snapshot without schemaVersion/review restores as a live game.
+  run(s,`
+    window.__snapV2=JSON.parse(JSON.stringify(__snapReview));delete __snapV2.schemaVersion;delete __snapV2.review;
+    reviewMode=false;window.__appliedV2=_recoveryApplySnapshot(__snapV2);
+    window.__v2Mode=reviewMode;window.__v2Step=reviewStep;
+  `);
+  check(run(s,'__appliedV2===true&&__v2Mode===false&&(__v2Step===undefined||__v2Step===0)'),'B1 a legacy schema v2 snapshot applies as a live game (no review restore)',run(s,'({applied:__appliedV2,mode:__v2Mode,step:__v2Step})'));
 });
 
 console.log('round114-recovery-v2-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
