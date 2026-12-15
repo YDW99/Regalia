@@ -211,7 +211,7 @@ async function exercise(name,body){
       ['AI thinking',"gameOver=null;isAIThinking=true;"],
       ['pending promotion',"isAIThinking=false;pendingPromotion={from:{row:1,col:0},to:{row:0,col:0}};"],
       ['review mode',"pendingPromotion=null;reviewMode=true;"],
-      ['opponent turn',"reviewMode=false;gameState.currentTurn='black';"]
+      ['opponent turn',"reviewMode=false;gameState.currentTurn='black';"],
     ];
     for(const [label,setup] of modes){
       run(s,`
@@ -248,7 +248,7 @@ async function exercise(name,body){
     run(s,"__n02Setup('4k3/8/8/8/8/8/8/5K1R w - - 0 1',{whiteKingside:true,whiteKingsideRookFile:7});sqClick(7,5);");
     check(run(s,"(legalMvs||[]).filter(function(m){return m.row===7&&m.col===6;}).length===2"),'N02 the engine offers BOTH meanings for g1 (ordinary king move + castling)');
     run(s,'sqClick(7,6);');
-    check(run(s,'!!window.__dlg&&window.__dlg.buttons.length===2'),'N02 an ambiguous target raises an explicit choice instead of picking silently');
+    check(run(s,'!!window.__dlg&&window.__dlg.buttons.length===3&&window.__dlg.buttons[2].key===\"btn_cancel\"&&!window.__dlg.buttons[2].primary'),'N02 an ambiguous target raises an explicit choice with a non-primary Cancel button');
     run(s,'window.__dlg.buttons[0].action();');
     check(run(s,"gameState.board[7][6]&&gameState.board[7][6].type==='king'&&gameState.board[7][7]&&gameState.board[7][7].type==='rook'&&moveRecords[0].isCastling===false&&moveRecords[0].notation==='Kg1'"),'N02 choosing the ordinary move plays Kg1 and leaves the rook alone',run(s,'moveRecords[0]&&moveRecords[0].notation'));
     // B. the castling meaning
@@ -435,11 +435,14 @@ async function exercise(name,body){
       AndroidBridge.engineGo=function(fen,level){__lv=level;};
       isEcoBookAllowed=function(){return false;};
       engineSettingsData={limitStrength:true,elo:3500,skillLevel:20};
+      // v1.2.4 round-162 (D): assigning engineSettingsData directly stands in for a
+      //   completed native hydration, which is the state that marks the strength known.
+      _strengthHydrated=true;
       aiLevel=4;
       _requestStockfishMove();
     `);
     check(run(s,'__lv===8'),'R127 a manual Elo (3500, no preset match) dispatches level 8 so the stored pair survives');
-    run(s,`engineSettingsData={limitStrength:true,elo:2442,skillLevel:20};window.__lv=null;_requestStockfishMove();`);
+    run(s,`engineSettingsData={limitStrength:true,elo:2442,skillLevel:20};_strengthHydrated=true;window.__lv=null;_requestStockfishMove();`);
     check(run(s,'__lv===4'),'R127 a preset Elo still dispatches its own level');
   });
 
