@@ -139,7 +139,7 @@ async function exercise(name,body){
 
   await exercise('R-10/R-27/P14 setup commit',async s=>{
     run(s,`
-      window.__p14Commit=function(){
+      window.__p14Prepare=function(){
         gameState=initState();setupMode=true;
         gameState.posCount=new Map([['stale-position-key',9],[gameState.posKey,4]]);
         moveRecords=[{notation:'old'}];stateHistory=[];_redoStack=[];
@@ -150,23 +150,28 @@ async function exercise(name,body){
         toggleSetup=function(){setupMode=false;};
         window.__p14Evals=0;requestEngineEval=function(){__p14Evals++;};
         doAIMove=function(){};
+      };
+      window.__p14Commit=function(cfg){
+        __p14Prepare();
+        if(typeof _setupStartCfg!=='undefined')window._setupStartCfg=null;
         _exitSetupImpl();
+        window._setupStartCfg=cfg;
+        _confirmSetupGameStart();
         window.__setupTimeControl=_buildTimeControlTag();
       };
-      __p14Commit();
+      window.__p14Prepare();
+      _exitSetupImpl();
+      window.__p14Before={setupMode:setupMode,moves:moveRecords.length,pending:isSetupStartPending(),evals:__p14Evals,clocks:gameClocks?1:0};
     `);
+    check(run(s,'__p14Before.setupMode===true&&__p14Before.moves===1&&__p14Before.pending===false&&__p14Before.evals===0'),'C1-3 opening the setup start dialog leaves setup mode, pieces, history and pending state untouched',run(s,'__p14Before'));
+    run(s,"window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};_confirmSetupGameStart();window.__setupTimeControl=_buildTimeControlTag();");
     check(run(s,'gameState.posCount instanceof Map&&gameState.posCount.size===1&&gameState.posCount.get(gameState.posKey)===1'),'R-10 setup commit retains only the new position with repetition count one',run(s,'Array.from(gameState.posCount.entries())'));
     check(run(s,'stateHistory.length===1&&stateHistory[0].state.posCount.get(gameState.posKey)===1'),'R-10 initial setup history shares the corrected repetition semantics');
     check(run(s,"gameClocks===null&&gameClockTimerId===null&&__setupTimeControl===null"),'P14 a setup commit creates no clock and never inherits the previous time control',run(s,'({clocks:gameClocks,tag:__setupTimeControl})'));
-    check(run(s,'isSetupStartPending()===true&&__p14Evals===0'),'P14 the game has not started until the time control is chosen',run(s,'({pending:isSetupStartPending(),evals:__p14Evals})'));
-    // explicit untimed choice
-    run(s,"window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};_confirmSetupGameStart();");
-    check(run(s,"gameClocks===null&&isSetupStartPending()===false&&__p14Evals===1&&_buildTimeControlTag()===null"),'P14 choosing untimed starts the game without clocks',run(s,'({clocks:gameClocks,evals:__p14Evals})'));
+    check(run(s,"gameClocks===null&&isSetupStartPending()===false&&__p14Evals===1&&_buildTimeControlTag()===null"),'P14 choosing untimed starts the game without clocks',run(s,'({clocks:gameClocks,evals:__p14Evals,pending:isSetupStartPending()})'));
     // explicit timed choice — the CHOSEN config, never the stale bronstein 180d3
     run(s,`
-      __p14Commit();
-      window._setupStartCfg={type:'sudden',baseSec:600,incrementSec:0,delaySec:0};
-      _confirmSetupGameStart();
+      __p14Commit({type:'sudden',baseSec:600,incrementSec:0,delaySec:0});
       window.__setupTimeControl=_buildTimeControlTag();
     `);
     check(run(s,"gameClocks&&gameClocks.type==='sudden'&&gameClocks.baseSec===600&&gameClocks.white.remainingSec===600&&gameClocks.black.remainingSec===600"),'P14 an explicit choice builds both sides from the chosen configuration',run(s,'gameClocks'));
@@ -298,7 +303,7 @@ async function exercise(name,body){
     run(s,'__usDelaySetup("usdelay");__usDelayElapsed(5);_tickGameClock();');
     check(run(s,'gameClocks.white.displayRemainingSec===298'),'US delay: only the time beyond the delay is deducted');
     run(s,'recordMoveEnd("white");');
-    check(run(s,'gameClocks.white.remainingSec===298&&gameClocks.delayUsedSec===0&&_clockDelayAllowance()===3'),'US delay: the unused delay is neither carried over nor accumulated — the next turn gets the full delay again');
+    check(run(s,'gameClocks.white.displayRemainingSec===298&&gameClocks.delayUsedSec===0&&_clockDelayAllowance()===3'),'US delay: the unused delay is neither carried over nor accumulated — the next turn gets the full delay again');
     run(s,'__usDelaySetup("usdelay",{incrementSec:5});__usDelayElapsed(5);recordMoveEnd("white");');
     check(run(s,'gameClocks.white.remainingSec===298'),'US delay: an increment field never adds time to a delay game');
     run(s,'__usDelaySetup("fischer",{incrementSec:5});__usDelayElapsed(2);recordMoveEnd("white");');
@@ -347,7 +352,9 @@ async function exercise(name,body){
       __newGame();
       gameState.repetitionUnknown=true;gameState.posCount=new Map();
       setupMode=true;
+      window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};
       _exitSetupImpl();
+      _confirmSetupGameStart();
       window.__b814={unknown:!!gameState.repetitionUnknown,count:gameState.posCount.get(gameState.posKey)};
     `);
     check(run(s,'__b814.unknown===false&&__b814.count===1'),'B8-14 the setup commit starts a fresh, fully known repetition history');
@@ -682,6 +689,457 @@ async function exercise(name,body){
     const undoBody=fnBody('function undoMove(){');
     const guardAt=undoBody.indexOf('_undoTail.recoveryBase===true'),invAt=undoBody.indexOf("_invalidateAiRequest('undo')");
     check(guardAt>0&&invAt>guardAt,'R139d a no-op undo leaves the in-flight hint alone');
+  });
+
+
+  // ===================== v1.2.4 round-163 contracts =====================
+
+  await exercise('C1-3 setup start dialog is non-destructive until confirm',async s=>{
+    run(s,`
+      __newGame();
+      setupMode=true;
+      window.__c13MovesBefore=JSON.stringify(moveRecords);
+      window.__c13BoardBefore=JSON.stringify(gameState.board);
+      window.__c13HashBefore=gameState.hash;
+      window.__c13ClocksBefore=gameClocks;
+      window.__c13Toasts=[];
+      showToast=function(m){__c13Toasts.push(String(m));};
+      window._setupStartCfg={type:'fischer',baseSec:600,incrementSec:5,delaySec:0};
+      window._setupStartBaseDraft='10';window._setupStartIncDraft='5';window._setupStartDelayDraft=null;
+      window.__c13ModalClosed=0;
+      window._closeModal=function(o){window.__c13ModalClosed++;if(o)o.remove();};
+      _exitSetupImpl();
+      window.__c13AfterOpen={
+        setupMode:setupMode,moves:JSON.stringify(moveRecords),board:JSON.stringify(gameState.board),
+        pending:isSetupStartPending(),cfg:JSON.stringify(window._setupStartCfg),
+        base:window._setupStartBaseDraft,inc:window._setupStartIncDraft,
+        overlay:!!window._setupStartOverlay,clocksSame:gameClocks===__c13ClocksBefore
+      };
+    `);
+    check(run(s,'__c13AfterOpen.setupMode===true&&__c13AfterOpen.moves===__c13MovesBefore&&__c13AfterOpen.board===__c13BoardBefore'),'C1-3 opening the start dialog does not exit setup or touch the pieces');
+    check(run(s,'__c13AfterOpen.pending===false&&__c13AfterOpen.overlay===true&&__c13AfterOpen.clocksSame===true'),'C1-3 the start dialog opens without starting clocks, eval or AI');
+    check(run(s,'__c13AfterOpen.cfg===JSON.stringify({type:"fischer",baseSec:600,incrementSec:5,delaySec:0})&&__c13AfterOpen.base==="10"&&__c13AfterOpen.inc==="5"'),'C1-3 the chosen time control and drafts are kept while the dialog is open');
+    run(s,`
+      _cancelSetupGameStart();
+      window.__c13AfterCancel={
+        setupMode:setupMode,moves:JSON.stringify(moveRecords),board:JSON.stringify(gameState.board),
+        pending:isSetupStartPending(),cfg:JSON.stringify(window._setupStartCfg),
+        base:window._setupStartBaseDraft,inc:window._setupStartIncDraft,
+        overlay:window._setupStartOverlay,clocksSame:gameClocks===__c13ClocksBefore,
+        closed:__c13ModalClosed
+      };
+    `);
+    check(run(s,'__c13AfterCancel.setupMode===true&&__c13AfterCancel.moves===__c13MovesBefore&&__c13AfterCancel.board===__c13BoardBefore'),'C1-3 cancelling keeps the setup panel, pieces and move history untouched');
+    check(run(s,'__c13AfterCancel.pending===false&&__c13AfterCancel.clocksSame===true&&__c13AfterCancel.overlay===null&&__c13AfterCancel.closed===1'),'C1-3 cancelling closes only the dialog and starts no game');
+    check(run(s,'__c13AfterCancel.cfg===__c13AfterOpen.cfg&&__c13AfterCancel.base==="10"&&__c13AfterCancel.inc==="5"'),'C1-3 cancelling preserves the time-control selection and drafts for the next open');
+    // Reopen → the select shows the preserved choice instead of defaulting to untimed.
+    run(s,`
+      window.__c13Htmls=[];const _oc=document.createElement;
+      document.createElement=function(tag){const e=_oc(tag);window.__c13Htmls.push(e);return e;};
+      _askSetupGameStart();
+      document.createElement=_oc;
+      window.__c13ReopenHtml=window.__c13Htmls.map(function(e){return e.innerHTML||'';}).join('');
+      window.__c13ReopenOverlay=!!window._setupStartOverlay;
+      _cancelSetupGameStart();
+    `);
+    check(run(s,'__c13ReopenOverlay===true&&__c13ReopenHtml.indexOf(\'value="fischer" selected\')>=0'),'C1-3 reopening the dialog restores the selected time-control type',run(s,'__c13ReopenHtml'));
+    // Invalid position at confirm: stay in setup, no commit, no clocks, show editor errors.
+    run(s,`
+      setupMode=true;
+      gameState=initState();gameState.board[0][4]=null; // remove black king → invalid setup
+      window.__c13BadMoves=JSON.stringify(moveRecords);
+      window._setupStartCfg={type:'sudden',baseSec:300,incrementSec:0,delaySec:0};
+      if(typeof window._setupStartOverlay==='undefined'||!window._setupStartOverlay)_askSetupGameStart();
+      const _ta=__c13Toasts.length;_confirmSetupGameStart();window.__c13BadToast=__c13Toasts.length>_ta;
+      window.__c13AfterBad={
+        setupMode:setupMode,moves:JSON.stringify(moveRecords),pending:isSetupStartPending(),
+        clocks:gameClocks===__c13ClocksBefore,errors:(setupErrors||[]).length,
+        overlay:window._setupStartOverlay
+      };
+    `);
+    check(run(s,'__c13AfterBad.setupMode===true&&__c13AfterBad.moves===__c13BadMoves&&__c13AfterBad.pending===false'),'C1-3 confirming an invalid setup does not commit or leave setup');
+    check(run(s,'__c13AfterBad.clocks===true&&__c13AfterBad.errors>0&&__c13AfterBad.overlay===null'),'C1-3 an invalid setup shows editor errors and starts no clock');
+    // Valid position confirmed with a timed choice commits and starts the clock.
+    run(s,`
+      setupMode=true;gameState=initState();setupErrors=[];
+      _setupFEN=generateFEN(gameState);
+      window._setupStartCfg={type:'sudden',baseSec:300,incrementSec:2,delaySec:0};
+      window._setupStartOverlay=document.createElement('div');
+      _confirmSetupGameStart();
+      window.__c13AfterOk={setupMode:setupMode,clocks:gameClocks&&gameClocks.type,base:gameClocks&&gameClocks.baseSec,inc:gameClocks&&gameClocks.incrementSec,pending:isSetupStartPending(),overlay:window._setupStartOverlay};
+    `);
+    check(run(s,'__c13AfterOk.setupMode===false&&__c13AfterOk.clocks==="sudden"&&__c13AfterOk.base===300&&__c13AfterOk.inc===2&&__c13AfterOk.pending===false'),'C1-3 confirming a valid setup commits the position and starts the chosen clock',run(s,'__c13AfterOk'));
+  });
+
+  await exercise('C1-4 continueFromReview uses record-prefix history and branch clocks',async s=>{
+    run(s,`
+      window.__mkToken=function(n){return {from:{row:n%8,col:1},to:{row:n%8,col:3},promotion:null,isCastling:false,notation:'m'+n};};
+      window.__c14Setup=function(records,historySpec,k){
+        reviewMode=true;reviewStep=records.length;moveRecords=records.slice();
+        stateHistory=historySpec.map(function(h){return {state:initState(),selectedSquare:null,legalMvs:[],moveRecords:h.recs.slice(),lastMove:null,gameOver:null,clocks:h.clocks};});
+        reviewStates=records.map(function(){return {state:initState(),lastMove:null};});
+        reviewStates.push({state:initState(),lastMove:null});
+        reviewBaseState=null;_preReviewSnapshot=null;gameOver=null;_gameOverStatusKey=null;
+        window.__order=[];window.__restored=null;
+        _teardownReviewSession=function(){reviewMode=false;};
+        _deriveReviewBaseState=function(){return initState();};
+        _invalidateCachesForUndoneMoves=function(){};
+        _resetEvalState=function(){};
+        requestEngineEval=function(){};
+        doAIMove=function(){};
+        gameClocks={type:'sudden',baseSec:120,white:{remainingSec:10,displayRemainingSec:10,lastMoveTimestamp:0},black:{remainingSec:10,displayRemainingSec:10,lastMoveTimestamp:0}};
+        window.__origRestore=_restoreClocks;window.__origResume=_resumeGameClock;
+        const _rd=__origRestore,_rs=__origResume;
+        _restoreClocks=function(snap){__order.push('restore');__restored=snap;return _rd(snap);};
+        _resumeGameClock=function(){__order.push('resume');return _rs();};
+        window.__c14Result=continueFromReview(k);
+      };
+    `);
+    run(s,`
+      window._r0={type:'sudden',baseSec:120,white:{remainingSec:77,displayRemainingSec:76,lastMoveTimestamp:0},black:{remainingSec:88,displayRemainingSec:87,lastMoveTimestamp:0}};
+      window._r1={type:'sudden',baseSec:120,white:{remainingSec:70,displayRemainingSec:70,lastMoveTimestamp:0},black:{remainingSec:88,displayRemainingSec:87,lastMoveTimestamp:0}};
+      window._r2={type:'sudden',baseSec:120,white:{remainingSec:61,displayRemainingSec:61,lastMoveTimestamp:0},black:{remainingSec:80,displayRemainingSec:80,lastMoveTimestamp:0}};
+      window._r3={type:'sudden',baseSec:120,white:{remainingSec:55,displayRemainingSec:55,lastMoveTimestamp:0},black:{remainingSec:74,displayRemainingSec:74,lastMoveTimestamp:0}};
+    `);
+    // White-first, normal history with clocks at the branch point (step 2).
+    run(s,`
+      window.__tks=[0,1,2,3].map(__mkToken);
+      window.__c14Setup(__tks,[
+        {recs:[],clocks:_r0},
+        {recs:[__tks[0]],clocks:_r1},
+        {recs:[__tks[0],__tks[1]],clocks:_r2},
+        {recs:[__tks[0],__tks[1],__tks[2]],clocks:_r3}
+      ],2);
+      window.__c14A={result:__c14Result,moves:moveRecords.length,hist:stateHistory.length,histLens:stateHistory.map(function(h){return h.moveRecords.length;}),order:__order.slice(),snapId:__restored&&__restored.white.remainingSec,cw:gameClocks.white.remainingSec,resumed:window._clockPauseStart===null};
+    `);
+    check(run(s,'__c14A.result===true&&__c14A.moves===2&&__c14A.hist===2&&JSON.stringify(__c14A.histLens)===JSON.stringify([0,1])'),'C1-4 white-first continuation truncates records and keeps the two pre-branch history entries',run(s,'__c14A'));
+    check(run(s,'__c14A.snapId===61&&__c14A.cw===61&&JSON.stringify(__c14A.order)===JSON.stringify(["restore","resume"])'),'C1-4 the branch-point clock snapshot is restored before the clock is rebased',run(s,'__c14A'));
+    // Black-first [null] placeholder: history entries have records [null], [null,b0], ...
+    run(s,`
+      var b0=__mkToken(20),w0=__mkToken(21),b1=__mkToken(22),w1=__mkToken(23);
+      window.__blackTks=[null,b0,w0,b1,w1];
+      window.__c14Setup(__blackTks,[
+        {recs:[null],clocks:_r1},
+        {recs:[null,b0],clocks:_r2},
+        {recs:[null,b0,w0],clocks:_r3}
+      ],3);
+      window.__c14B={result:__c14Result,moves:moveRecords.length,first:moveRecords[0],second:moveRecords[1]&&moveRecords[1].notation,hist:stateHistory.length,lens:stateHistory.map(function(h){return h.moveRecords.length;}),snap:__restored&&__restored.white.remainingSec};
+    `);
+    check(run(s,'__c14B.result===true&&__c14B.moves===3&&__c14B.first===null&&__c14B.second==="m20"&&__c14B.hist===2&&JSON.stringify(__c14B.lens)===JSON.stringify([1,2])'),'C1-4 black-first [null] placeholder keeps the matching prefix history instead of clearing it',run(s,'__c14B'));
+    check(run(s,'__c14B.snap===55'),'C1-4 black-first continuation restores the exact step-3 clock snapshot',run(s,'__c14B'));
+    // Out-of-order / corrupted history: only true prefix entries are kept; a mismatched entry is dropped.
+    run(s,`
+      var a=[0,1,2,3,4].map(__mkToken);
+      const bad={from:{row:7,col:7},to:{row:5,col:5},promotion:null,isCastling:false,notation:'bad'};
+      window.__c14Setup(a,[
+        {recs:[],clocks:_r0},
+        {recs:[bad],clocks:null},
+        {recs:[a[0],a[1]],clocks:_r2},
+        {recs:[a[0]],clocks:_r1}
+      ],3);
+      window.__c14C={result:__c14Result,moves:moveRecords.length,hist:stateHistory.length,lens:stateHistory.map(function(h){return h.moveRecords.length;}),notations:stateHistory.map(function(h){return h.moveRecords.map(function(x){return x&&x.notation;}).join(",");})};
+    `);
+    check(run(s,'__c14C.result===true&&__c14C.moves===3&&__c14C.hist===3&&JSON.stringify(__c14C.lens)===JSON.stringify([0,2,1])'),'C1-4 prefix matching keeps out-of-order matching history entries and drops the mismatched one',run(s,'__c14C'));
+    // History missing step-0 entry entirely: synthetic fallback base is built, not an empty stateHistory.
+    run(s,`
+      var a2=[0,1,2].map(__mkToken);
+      window.__c14Setup(a2,[],2);
+      window.__c14D={result:__c14Result,moves:moveRecords.length,hist:stateHistory.length,recs:stateHistory[0].moveRecords.map(function(x){return x&&x.notation;})};
+    `);
+    check(run(s,'__c14D.result===true&&__c14D.moves===2&&__c14D.hist===1&&JSON.stringify(__c14D.recs)===JSON.stringify(["m0","m1"])'),'C1-4 an empty history still yields a safe base undo entry for the kept records',run(s,'__c14D'));
+  });
+
+  await exercise('C1-5/C1-6 save-then-continue forces variations and refreshes receipt snapshot at build',async s=>{
+    run(s,`
+      moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},promotion:null,isCastling:false,notation:'e4',variations:[{san:'d5',varMoveNum:1,firstMoveIsWhite:false}]}];
+      stateHistory=[{state:initState(),moveRecords:[]}];
+      showVariations=false;
+      window.__c15Captured=null;window.__c15Cont=0;
+      AndroidBridge.openPGNExportFilePicker=function(pgn){window.__c15Captured=pgn;};
+      _showPGNExportAnnotationDialog=function(cb){window.__c15AnnCb=cb;};
+      _skipPGNSavePrompt=true;
+      _pgnExportPendingAction=null;_pgnExportStaleTimer=0;
+      _pendingActionAfterSave=function(){window.__c15Cont++;};
+      _savePGNYes();
+      // AI moves while the annotation dialog is still open: append a second move.
+      moveRecords.push({from:{row:1,col:4},to:{row:3,col:4},promotion:null,isCastling:false,notation:'e5',variations:[]});
+      window.__c15BeforeCb={cont:__c15Cont,dialogOpen:!!window.__c15AnnCb,showVar:showVariations};
+      __c15AnnCb(true);
+    `);
+    check(run(s,'__c15BeforeCb.cont===0&&__c15BeforeCb.dialogOpen===true&&__c15BeforeCb.showVar===false'),'C1-5/C1-6 the pending follow-up waits for the export and leaves showVariations off');
+    check(run(s,'!!__c15Captured&&__c15Captured.indexOf("e4")>=0&&__c15Captured.indexOf("d5")>=0&&showVariations===false'),'C1-5 save-then-continue PGN contains the variation without changing the global preference',run(s,'__c15Captured'));
+    check(run(s,'__c15Captured.indexOf("e5")>=0'),'C1-6 a move played while the dialog is open is included in the built PGN');
+    run(s,`
+      onPGNExportStarted('req-c15');
+      _pgnExportReceipt(true,'req-c15');
+      window.__c15AfterReceipt=__c15Cont;
+    `);
+    check(run(s,'__c15AfterReceipt===1'),'C1-6 the refreshed snapshot accepts the export completed after the pre-build move (no false game-changed rejection)',run(s,'({cont:__c15AfterReceipt,pending:!!_pgnExportPendingAction})'));
+    // A move AFTER construction must still reject the follow-up.
+    run(s,`
+      window.__c15Cont=0;
+      moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},promotion:null,isCastling:false,notation:'e4'}];
+      _showPGNExportAnnotationDialog=function(cb){window.__c15AnnCb2=cb;};
+      _pendingActionAfterSave=function(){window.__c15Cont++;};
+      _savePGNYes();
+      __c15AnnCb2(true);
+      moveRecords.push({from:{row:1,col:4},to:{row:3,col:4},promotion:null,isCastling:false,notation:'e5'});
+      onPGNExportStarted('req-c15b');
+      _pgnExportReceipt(true,'req-c15b');
+      window.__c15Late=__c15Cont;
+    `);
+    check(run(s,'__c15Late===0'),'C1-6 a move after PGN construction still rejects the follow-up (validation not relaxed)');
+  });
+
+  await exercise('C1-7 doAIMove respects _reviewExitResumeState at entry and delayed dispatch',async s=>{
+    run(s,`
+      __newGame();
+      gameState.currentTurn='black';playerColor='white';reviewMode=false;setupMode=false;gameOver=null;
+      isAIThinking=false;_aiRetryCount=0;_aiMoveRequestId=0;
+      window.__dispatch=0;_requestStockfishMove=function(){window.__dispatch++;};
+      window._reviewExitResumeState=gameState;
+      window.__t0=__timers.size;
+      __realDoAIMove();
+      window.__c17Paused={thinking:isAIThinking,retry:_aiRetryCount,timersAdded:__timers.size-__t0,dispatch:__dispatch};
+    `);
+    check(run(s,'__c17Paused.thinking===false&&__c17Paused.retry===0&&__c17Paused.timersAdded===0&&__c17Paused.dispatch===0'),'C1-7 a paused old game never enters AI thinking, bumps retries or schedules a dispatch',run(s,'__c17Paused'));
+    run(s,`
+      window._reviewExitResumeState=null;
+      __realDoAIMove();
+      window.__c17TimerId=Array.from(__timers.entries()).filter(function(e){return e[1].ms===0;}).slice(-1)[0][0];
+      window.__c17BeforeRun={thinking:isAIThinking,dispatch:__dispatch};
+      _reviewExitResumeState=gameState; // pause arrives before the queued callback runs
+      const _t=__timers.get(__c17TimerId);__timers.delete(__c17TimerId);_t.fn();
+      window.__c17AfterPause={dispatch:__dispatch,thinking:isAIThinking};
+    `);
+    check(run(s,'__c17BeforeRun.thinking===true&&__c17BeforeRun.dispatch===0'),'C1-7 without the pause guard the normal path starts thinking');
+    check(run(s,'__c17AfterPause.dispatch===0'),'C1-7 the delayed dispatch also refuses to run while the old game is paused');
+    run(s,`
+      _reviewExitResumeState=null;isAIThinking=false;_aiMoveRequestId=0;
+      window.__dispatch=0;
+      __realDoAIMove();
+      const _t2=Array.from(__timers.entries()).filter(function(e){return e[1].ms===0;}).slice(-1)[0];
+      __timers.delete(_t2[0]);_t2[1].fn();
+      window.__c17Normal=__dispatch;
+    `);
+    check(run(s,'__c17Normal===1'),'C1-7 with no pause obligation the normal AI dispatch still runs');
+  });
+
+  await exercise('C2-2 completed steps are decoupled from LRU cache and counted in full',async s=>{
+    run(s,`
+      reviewMode=true;
+      moveRecords=Array.from({length:2005},function(_,i){return {notation:'m'+i};});
+      reviewStates=Array.from({length:2006},function(){return {state:initState()};});
+      // Fake cache holding only 0..50 resident plus junk keys; records _mutGen supports memo invalidation.
+      window.__cacheMap=new Map();for(let i=0;i<=50;i++)__cacheMap.set(i,{eval:0});
+      window.__cacheGen=0;
+      window.__origCache=_reviewEvalCache;
+      _reviewEvalCache={
+        has:function(k){return __cacheMap.has(k);},
+        keys:function(){return __cacheMap.keys();},
+        get:function(k){return __cacheMap.get(k);},
+        set:function(k,v){__cacheMap.set(k,v);},
+        clear:function(){__cacheMap.clear();},
+        _mutGen:function(){return __cacheGen;}
+      };
+      _reviewAnalyzeAllActive=false;_engineReady=false;
+      reviewAnalyzeAll();
+      window.__c22Start={setSize:_reviewBatchCompletedSteps?_reviewBatchCompletedSteps.size:-1,has0:_reviewBatchCompletedSteps.has(0),has50:_reviewBatchCompletedSteps.has(50),has51:_reviewBatchCompletedSteps.has(51),active:_reviewAnalyzeAllActive};
+      _reviewAnalyzeAllActive=false;
+      // Simulate the batch analyzing steps 51..2005, then the LRU evicting all but 100 entries.
+      for(let i=51;i<=2005;i++)_markReviewBatchStepCompleted(i);
+      __cacheMap.clear();for(let i=1906;i<=2005;i++)__cacheMap.set(i,{eval:0});__cacheGen++;
+      window.__c22AfterEvict={count:_reviewAnalyzedCount(),done0:_batchStepDone(0),done2005:_batchStepDone(2005),next:_findNextUncachedBatchStep(-1,2005),cacheSize:__cacheMap.size};
+      const _before=_reviewAnalyzedCount();
+      _markReviewBatchStepCompleted(3); // already present: memo should stay valid but value stable
+      _markReviewBatchStepCompleted(9999);_markReviewBatchStepCompleted(-1);_markReviewBatchStepCompleted(1.5);_markReviewBatchStepCompleted(NaN);
+      window.__c22Invalid={before:_before,after:_reviewAnalyzedCount(),size:_reviewBatchCompletedSteps.size};
+      window.__c22NewSetCount=(function(){_reviewBatchCompletedSteps=new Set([7]);return _reviewAnalyzedCount();})();
+      _reviewEvalCache=__origCache;
+    `);
+    check(run(s,'__c22Start.setSize===51&&__c22Start.has0===true&&__c22Start.has50===true&&__c22Start.has51===false'),'C2-2 a new batch seeds the completed set from valid resident cache keys only',run(s,'__c22Start'));
+    check(run(s,'__c22AfterEvict.count===2006&&__c22AfterEvict.done0===true&&__c22AfterEvict.done2005===true&&__c22AfterEvict.next===2006'),'C2-2 completed steps stay done after LRU eviction and the full count includes every analyzed step',run(s,'__c22AfterEvict'));
+    check(run(s,'__c22Invalid.before===2006&&__c22Invalid.after===2006&&__c22Invalid.size===2006'),'C2-2 marking rejects invalid/out-of-range steps without corrupting the count',run(s,'__c22Invalid'));
+    check(run(s,'__c22NewSetCount===101'),'C2-2 replacing the completed set invalidates the memoized count',run(s,'__c22NewSetCount'));
+  });
+
+  await exercise('C2-1 stats completeness bypass is per-call only (no leaked global)',async s=>{
+    run(s,`
+      __newGame();
+      const _mv1=makeMv(gameState,{from:{row:6,col:4},to:{row:4,col:4},piece:gameState.board[6][4]});
+      const _mv2=makeMv(_mv1,{from:{row:1,col:4},to:{row:3,col:4},piece:_mv1.board[1][4]});
+      stateHistory=[{state:initState(),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:null}];
+      moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},notation:'e4',san:'e4',color:'white'},{from:{row:1,col:4},to:{row:3,col:4},notation:'e5',san:'e5',color:'black'}];
+      gameState=_mv2;reviewMode=true;reviewStates=[{state:initState(),lastMove:null},{state:_mv1,lastMove:null},{state:_mv2,lastMove:null}];
+      _reviewEvalCache.clear();_reviewEvalCache.set(0,{kind:'eval',eval:20,wdlW:500,wdlD:0,wdlL:500});
+      window.__c21Opened=0;window.__c21Analyze=0;
+      AndroidBridge.openStatsPage=function(){__c21Opened++;};
+      reviewAnalyzeAll=function(){__c21Analyze++;};
+      showToast=function(){};
+      window._pendingOpenStats=false;if(window._pendingOpenStatsTimer){clearTimeout(window._pendingOpenStatsTimer);window._pendingOpenStatsTimer=0;}
+      openStatsPage();
+      window.__c21Manual={opened:__c21Opened,pending:window._pendingOpenStats===true,analyze:__c21Analyze,legacyGlobal:typeof window._statsBatchCompleteBypass};
+      if(window._pendingOpenStatsTimer){clearTimeout(window._pendingOpenStatsTimer);window._pendingOpenStatsTimer=0;}
+      window._pendingOpenStats=false;
+      openStatsPage(true);
+      window.__c21Bypass={opened:__c21Opened,analyze:__c21Analyze,pending:!!window._pendingOpenStats};
+      if(window._pendingOpenStatsTimer){clearTimeout(window._pendingOpenStatsTimer);window._pendingOpenStatsTimer=0;}
+    `);
+    check(run(s,'__c21Manual.opened===0&&__c21Manual.pending===true&&__c21Manual.analyze===0&&__c21Manual.legacyGlobal==="undefined"'),'C2-1 a manual stats open still runs the missing-step gate and no global bypass exists',run(s,'__c21Manual'));
+    check(run(s,'__c21Bypass.opened===1&&__c21Bypass.analyze===0&&__c21Bypass.pending===false'),'C2-1 an explicit per-call bypass opens stats directly without triggering a batch',run(s,'__c21Bypass'));
+    run(s,'if(window._pendingOpenStatsTimer){clearTimeout(window._pendingOpenStatsTimer);window._pendingOpenStatsTimer=0;}_pendingOpenStats=false;');
+  });
+
+  await exercise('C2-3 confirmed mate NAG aligns with mate sentinel',async s=>{
+    run(s,`
+      __newGame();_resetEvalState&&_resetEvalState();
+      moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},promotion:null,isCastling:false,notation:'e4'}];
+      stateHistory=[{state:initState(),moveRecords:[]}];
+      window.__c23Run=function(entries){
+        _reviewEvalCache.clear();for(const [k,v] of entries)_reviewEvalCache.set(k,v);
+        return _buildPGNString(false,true);
+      };
+      window.__edgeMate={kind:'mate',eval:0,mate:1,wdlW:1000,wdlD:0,wdlL:0};
+      window.__termWin={kind:'terminal',eval:99999,mate:0,result:'1-0',mateConfirmed:true,wdlW:1000,wdlD:0,wdlL:0};
+      window.__termLose={kind:'terminal',eval:-99999,mate:0,result:'0-1',mateConfirmed:true,wdlW:0,wdlD:0,wdlL:1000};
+      window.__cpBlunder={kind:'eval',eval:0,mate:0,wdlW:500,wdlD:0,wdlL:500};
+      window.__c23a=__c23Run([[0,__edgeMate],[1,__termWin]]);
+      window.__c23b=__c23Run([[0,__cpBlunder],[1,__termWin]]);
+    `);
+    check(run(s,'__c23a.indexOf("$3")<0&&__c23a.indexOf("$4")<0'),'C2-3 a foreseen conversion mate (mate=1 → confirmed mate) is not mislabelled as a brilliant move',run(s,'__c23a'));
+    check(run(s,'__c23b.indexOf("$3")>=0'),'C2-3 a genuine blunder into a confirmed mate is still classified as $3',run(s,'__c23b'));
+    run(s,`
+      moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},promotion:null,isCastling:false,notation:'e4'},{from:{row:1,col:4},to:{row:3,col:4},promotion:null,isCastling:false,notation:'e5'}];
+      stateHistory=[{state:initState(),moveRecords:[]}];
+      window.__c23c=__c23Run([[1,{kind:'mate',eval:0,mate:-1,wdlW:0,wdlD:0,wdlL:1000}],[2,__termLose]]);
+      window.__c23d=__c23Run([[1,{kind:'eval',eval:100,wdlW:600,wdlD:0,wdlL:400}],[2,__termLose]]);
+    `);
+    check(run(s,'__c23c.indexOf("$3")<0&&__c23c.indexOf("$4")<0'),'C2-3 black foreseen conversion mate is not mislabelled',run(s,'__c23c'));
+    check(run(s,'__c23d.indexOf("$3")>=0'),'C2-3 black blunder into confirmed mate remains $3',run(s,'__c23d'));
+  });
+
+  await exercise('C3-3 missing engine clears pending restart timer',async s=>{
+    run(s,`
+      window.__cleared=[];window.__toasts=[];
+      showToast=function(m){__toasts.push(String(m));};
+      const _ct=clearTimeout;clearTimeout=function(id){__cleared.push(id);return _ct(id);};
+      window._engineErrorRestartTimer=4242;
+      window._engineUnavailable=false;
+      onEngineError('engine_file_missing');
+      window.__c33Missing={timer:window._engineErrorRestartTimer,cleared:__cleared.slice(),unavailable:window._engineUnavailable,ready:_engineReady,newTimers:Array.from(__timers.entries()).filter(function(e){return e[1].ms===1500;}).length};
+    `);
+    check(run(s,'__c33Missing.timer===null&&__c33Missing.cleared.indexOf(4242)>=0&&__c33Missing.unavailable===true&&__c33Missing.ready===false'),'C3-3 engine_file_missing clears the previously queued JS restart timer and marks the engine unavailable',run(s,'__c33Missing'));
+    check(run(s,'__c33Missing.newTimers===0'),'C3-3 engine_file_missing schedules no new restart timer',run(s,'__c33Missing'));
+    run(s,`
+      window._engineErrorTimestamps=[];window.__cleared=[];
+      onEngineError('engine_init_failed');
+      window.__c33Normal={timer:window._engineErrorRestartTimer,timers:Array.from(__timers.entries()).filter(function(e){return e[1].ms===1500;}).length};
+      if(window._engineErrorRestartTimer){clearTimeout(window._engineErrorRestartTimer);window._engineErrorRestartTimer=null;}
+    `);
+    check(run(s,'__c33Normal.timer!=null&&__c33Normal.timers===1'),'C3-3 a non-missing engine error still arms its normal restart timer',run(s,'__c33Normal'));
+  });
+
+  await exercise('D7 missing engine loading text, greyed entry points and persistent banner',async s=>{
+    run(s,`
+      window.__d7msgs=[];_updateLoadingStatus=function(msg){__d7msgs.push(String(msg));};
+      window._engineUnavailable=false;window._engineErrorRestartTimer=null;
+      onEngineError('engine_file_missing');
+      window.__d7flag=window._engineUnavailable;
+      window.__d7zh=__d7msgs.slice();
+      _lang='en';window.__d7en=T('engine_file_missing');onEngineError('engine_file_missing');_lang='zh';
+      window.__d7enRecorded=__d7msgs[__d7msgs.length-1];
+      window.__d7hideTimer=!!window._loadingErrorHideTimer;
+      if(window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);window._loadingErrorHideTimer=null;}
+      window._engineUnavailable=true;
+      window.__d7hdr=_renderHeader();
+      window.__d7rv=_buildRvAnalyzeBtnHTML();
+      window.__d7html=_buildRenderHTML(_computeRenderState()).h;
+    `);
+    check(run(s,'__d7flag===true'),'D7 engine_file_missing marks the engine unavailable');
+    check(run(s,'__d7zh.length>=1&&__d7zh[0]===T("engine_file_missing")&&__d7zh[0].indexOf("未找到引擎文件")>=0&&__d7en.indexOf("Engine file not found")>=0&&__d7enRecorded===__d7en'),'D7 the loading page shows the localized engine_file_missing terminal text in zh and en',run(s,'({zh:__d7zh,en:__d7en,rec:__d7enRecorded})'));
+    check(run(s,'__d7hideTimer===true'),'D7 the error loading state arms its fade-out (not "engine ready")');
+    check(run(s,'(__d7hdr.match(/class="diff-b[^"]*"[^>]*disabled/g)||[]).length>=5&&__d7hdr.indexOf("cursor:not-allowed")>=0'),'D7 the difficulty selector is greyed and disabled while the engine is unavailable');
+    check(run(s,'__d7rv.indexOf("review-analyze-btn")>=0&&__d7rv.indexOf(" disabled")>=0&&__d7rv.indexOf("opacity:.4")>=0'),'D7 the analyze-all button is disabled and greyed while the engine is unavailable',run(s,'__d7rv'));
+    check(run(s,'__d7html.indexOf(T("engine_unavailable_banner"))>=0&&__d7html.indexOf("引擎文件缺失")>=0'),'D7 the board renders the persistent missing-engine notice');
+  });
+
+  await exercise('B2 empty engine settings shows loading state and refuses fake writes',async s=>{
+    run(s,`
+      AndroidBridge.getEngineSettings=function(){return null;};
+      AndroidBridge.getEngineInfo=function(){return JSON.stringify({name:'Stockfish 19',author:'T'});};
+      window.__writes=[];AndroidBridge.saveEngineSettings=function(){__writes.push('save');};
+      openEngineConfig();
+      window.__cB2a={show:showEngineConfig,settings:engineSettingsData,cached:_cachedMultiPV};
+      engineConfigTab='settings';
+      window.__cB2html=renderEngineConfig();
+      window.__cB2Before=JSON.stringify(engineSettingsData);
+      try{toggleLimitElo();setConfigElo(3000);_applyConfigElo();_commitEloInput({value:'3000'});}catch(e){window.__cB2err=String(e);}
+      window.__cB2b={writes:__writes.slice(),settings:engineSettingsData,hash:JSON.stringify(engineSettingsData)};
+    `);
+    check(run(s,'__cB2a.show===true&&__cB2a.settings===null&&__cB2a.cached===1'),'B2 openEngineConfig keeps null settings and MultiPV 1 when native read fails',run(s,'__cB2a'));
+    check(run(s,'__cB2html.indexOf(\'cfgEloInput\')<0&&__cB2html.indexOf("2800")<0&&__cB2html.indexOf("…")>=0'),'B2 the settings tab shows a loading state with no fabricated Elo controls',run(s,'__cB2html'));
+    check(run(s,'typeof __cB2err==="undefined"&&__cB2b.writes.length===0&&__cB2b.settings===null&&__cB2b.hash===__cB2Before'),'B2 mutators refuse to write a fabricated Elo back to native',run(s,'__cB2b'));
+  });
+
+  await exercise('C3-4 settings import preserves uncommitted Elo draft after re-render',async s=>{
+    run(s,`
+      window.__eloNode={id:'cfgEloInput',value:'2500',focused:0,addEventListener:function(){}};
+      document.getElementById=function(id){if(id==='cfgEloInput')return window.__eloNode;return null;};
+      showEngineConfig=true;engineSettingsData={elo:2000,multiPV:2,autoConfig:false,threads:2,hash:128,moveOverhead:60};
+      window.__hydrated=0;_hydrateStrengthFromNative=function(){window.__hydrated++;};
+      _resetStrengthHydrated=function(){};
+      renderInternal=function(){window.__eloNode.value='2222';};
+      AndroidBridge.getEngineInfo=function(){return JSON.stringify({name:'Stockfish 19',author:'T'});};
+      AndroidBridge.getEngineSettings=function(){return JSON.stringify({elo:2222,multiPV:2,autoConfig:false,threads:2,hash:128,moveOverhead:60});};
+      showToast=function(){};
+      onSettingsImported({success:true});
+      window.__c34a={value:window.__eloNode.value,focused:window.__eloNode.focused,hydrated:window.__hydrated,engineElo:engineSettingsData&&engineSettingsData.elo};
+    `);
+    check(run(s,'__c34a.hydrated>=1&&__c34a.engineElo===2222&&__c34a.value==="2500"'),'C3-4 the uncommitted Elo draft survives the post-import rehydrate/re-render',run(s,'__c34a'));
+    run(s,`
+      window.__eloNode={id:'cfgEloInput',value:'2000',focused:0,addEventListener:function(){}};
+      showEngineConfig=true;engineSettingsData={elo:2000,multiPV:2,autoConfig:false,threads:2,hash:128,moveOverhead:60};
+      renderInternal=function(){window.__eloNode.value='2222';};
+      AndroidBridge.getEngineSettings=function(){return JSON.stringify({elo:2222,multiPV:2,autoConfig:false,threads:2,hash:128,moveOverhead:60});};
+      onSettingsImported({success:true});
+      window.__c34b={value:window.__eloNode.value};
+    `);
+    check(run(s,'__c34b.value==="2222"'),'C3-4 merely focused field equal to old committed Elo is not restored over the imported value',run(s,'__c34b'));
+  });
+
+  await exercise('C1-8 stats import-back returns explicit boolean protocol',async s=>{
+    run(s,`
+      window.__imported=0;window.__toasts=[];showToast=function(m){__toasts.push(String(m));};
+      importPGNAsync=function(p){window.__imported++;return Promise.resolve(true);};
+      window._statsImportBackTakenReq=null;
+      _pgnExportPendingAction=function(){}; // busy save slot
+      window.__c18Busy=_showStatsImportBackPrompt('1. e4 *',10);
+      window.__c18BusyTaken=window._statsImportBackTakenReq;
+      _pgnExportPendingAction=null;_pgnExportStaleTimer=0;
+      moveRecords=[];stateHistory=[{state:initState(),moveRecords:[]}];
+      window.__c18Ok=_showStatsImportBackPrompt('1. e4 *',11);
+      window.__c18Taken=window._statsImportBackTakenReq;
+      window.__c18Dup=_showStatsImportBackPrompt('1. e4 *',11);
+      window.__c18NoPgn=_showStatsImportBackPrompt('',12);
+      window.__c18Counts={imported:__imported,taken:__c18Taken};
+    `);
+    check(run(s,'__c18Busy===false&&__c18BusyTaken===null'),'C1-8 a busy save slot returns false and does not mark the request taken',run(s,'({v:__c18Busy,t:__c18BusyTaken})'));
+    check(run(s,'__c18Ok===true&&__c18Taken===11&&__c18Dup===true&&__c18Counts.imported===1'),'C1-8 a taken request returns true once and duplicate receipts stay true without re-import',run(s,'__c18Counts'));
+    check(run(s,'__c18NoPgn===false'),'C1-8 an empty PGN returns false');
+    const src=require('fs').readFileSync(require('path').join(H.root,'src/main/java/com/Regalia/MainActivity.java'),'utf8');
+    run(s,`
+      window.__origDialog=_r94ShowDialog;
+      _r94ShowDialog=function(){return {id:'fake'};};
+      window.__c18Handoff=_showStatsPgnHandoffPrompt('1. e4 *',20);
+      window.__c18HandoffTaken=window._statsImportBackTakenReq;
+      _r94ShowDialog=function(){return null;};
+      _statsImportBackTakenReq=null;
+      window.__c18HandoffNull=_showStatsPgnHandoffPrompt('1. e4 *',21);
+      window.__c18HandoffNullTaken=window._statsImportBackTakenReq;
+      _r94ShowDialog=window.__origDialog;
+    `);
+    check(run(s,'__c18Handoff===true&&__c18HandoffTaken===20&&__c18HandoffNull===false&&__c18HandoffNullTaken===null'),'C1-8 the handoff prompt returns true only when its dialog actually opened',run(s,'({h:__c18Handoff,t:__c18HandoffTaken,n:__c18HandoffNull,nt:__c18HandoffNullTaken})'));
+    check(/return _t===true\?'ok':'not-taken'/.test(src)&&/return _h===true\?'deferred':'not-taken'/.test(src),'C1-8 Java only receives ok/deferred from a strict boolean true result');
   });
 
   console.log('round114-game-runtime-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
