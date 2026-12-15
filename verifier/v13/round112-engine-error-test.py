@@ -228,15 +228,15 @@ check(bilingual_entry(game_logic, 'engine_unavailable_banner') is not None,
 # These fixtures never touch production files; they prove the checker fails
 # closed, so relaxing the helper back to "both sides non-empty" would redden
 # the gate instead of silently blessing an untranslated entry.
-check(bilingual_entry("'engine_busy':{zh:'引擎正忙',en:'Engine is busy'}",
-                      'engine_busy') == ('引擎正忙', 'Engine is busy'),
+check(bilingual_entry("'engine_busy':{zh:'\u5f15\u64ce\u6b63\u5fd9',en:'Engine is busy'}",
+                      'engine_busy') == ('\u5f15\u64ce\u6b63\u5fd9', 'Engine is busy'),
       'V-06 positive fixture: a distinct zh/en pair is accepted')
 for label, fixture in (
         ('identical zh/en text', "'engine_busy':{zh:'Engine is busy',en:'Engine is busy'}"),
         ('empty zh text', "'engine_busy':{zh:'',en:'Engine is busy'}"),
-        ('empty en text', "'engine_busy':{zh:'引擎正忙',en:''}"),
-        ('missing en field', "'engine_busy':{zh:'引擎正忙'}"),
-        ('missing entry', "'engine_ready':{zh:'就绪',en:'Ready'}")):
+        ('empty en text', "'engine_busy':{zh:'\u5f15\u64ce\u6b63\u5fd9',en:''}"),
+        ('missing en field', "'engine_busy':{zh:'\u5f15\u64ce\u6b63\u5fd9'}"),
+        ('missing entry', "'engine_ready':{zh:'\u5c31\u7eea',en:'Ready'}")):
     check(bilingual_entry(fixture, 'engine_busy') is None,
           'V-06 negative fixture is rejected: ' + label)
 check("?msg:'engine_error'" in ai_bridge,
