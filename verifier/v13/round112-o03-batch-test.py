@@ -96,6 +96,8 @@ batch_method = H.extract_method(stockfish_code,
                                 'private EngineConfigHelper.OptionBatchResult sendSetOptionBatch(')
 watchdog = H.extract_method(stockfish_code, 'private void scheduleOptionBatchWatchdog(')
 readyok_resolver = H.extract_method(stockfish_code, 'private void onEngineReadyOk()')
+readyok_dequeue = H.extract_method(stockfish_code, 'private ReadyOkRequest dequeueReadyOkRequest()')
+readyok_confirm = H.extract_method(stockfish_code, 'private boolean confirmReadyOkRequest(')
 base_apply_settings = H.extract_method(base_helper_code, 'public void applySettings()')
 
 check('sendSetOptionBatch' in apply_settings,
@@ -116,8 +118,11 @@ check('await(' not in watchdog and 'CountDownLatch' not in watchdog,
       'O-03: the confirmation watchdog never blocks either')
 check('readyOkLatchHolder' not in readyok_resolver,
       'R-02: readyok resolution does not touch the retired shared latch slot')
-check('_pendingReadyOkRequests' in readyok_resolver
-      and 'pollFirst()' in readyok_resolver and '_pendingOptionBatches' not in readyok_resolver,
+check('_pendingReadyOkRequests' in readyok_dequeue
+      and 'pollFirst()' in readyok_dequeue and '_pendingOptionBatches' not in readyok_dequeue
+      and 'dequeueReadyOkRequest()' in readyok_resolver
+      and 'confirmReadyOkRequest(request)' in readyok_resolver
+      and 'request.confirm()' in readyok_confirm,
       'R-02: one readyok polls exactly one owner from the unified FIFO')
 
 # v1.2.4 round-135: the batch-confirmed config refresh must NOT be built on the main thread —
@@ -352,6 +357,10 @@ fifo_expectations = {
     #   batch's OWN readyok must still confirm it and refresh the panel once.
     'FIFO_REPLACED_LATE_B bConfirmed=true aConfirmed=false pending=0 refresh=1':
         'the replacement batch is still confirmed by its own readyok',
+    'FIFO_INVALIDATED_BLOCKING result=false pending=0 refresh=0':
+        'session invalidation after dequeue releases a blocking waiter as cancelled without refresh',
+    'FIFO_INVALIDATED_BATCH batchConfirmed=false pending=0 refresh=0':
+        'session invalidation after dequeue cancels a batch without confirming or refreshing it',
     'FIFO_TEARDOWN result=false batchConfirmed=false pending=0':
         'teardown releases waiters as cancelled and clears every request',
     'FIFO_TEARDOWN_LATE pending=0':
