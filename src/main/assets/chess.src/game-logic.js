@@ -395,7 +395,10 @@ const _i18n={
 //   handleBackPress shows the dialog when nothing is open (the final
 //   level-by-level back level); 退出 calls AndroidBridge.exitApp().
 'exit_confirm_title':{zh:'退出 Regalia？',en:'Exit Regalia?'},
-'exit_confirm_msg':{zh:'当前对局与复盘进度会尽力自动保存（保存失败时最新对局可能无法恢复）。确定要退出应用吗？',en:'Your game and review progress are saved automatically on a best-effort basis (if the save fails, the latest game may not be recoverable). Exit the app?'},
+// v1.2.4 round-161 (N13): the snapshot saves the live game and the cached analysis, NOT the
+//   review mode or the review step. The old wording promised "review progress", which the
+//   implementation cannot restore — say exactly what is saved.
+'exit_confirm_msg':{zh:'当前对局与已缓存的分析会尽力自动保存（保存失败时最新对局可能无法恢复）。确定要退出应用吗？',en:'Your game and cached analysis are saved automatically on a best-effort basis (if the save fails, the latest game may not be recoverable). Exit the app?'},
 'exit_confirm_yes':{zh:'退出',en:'Exit'},
 // v1.2.1 round-16: Clarify that 📊 in review mode opens the stats page
 //   automatically once the background batch analysis completes. Without this
@@ -709,6 +712,8 @@ const _i18n={
 'timeout_win_suffix':{zh:'超时胜',en:' wins by timeout'},
 // v1.0.4 Round-5 Rev28: Stats page → main/review PGN import-back prompt
 'stats_import_back_no_pgn':{zh:'统计页面未导入新 PGN，无需同步。',en:'No new PGN imported on the stats page; nothing to sync.'},
+// v1.2.4 round-161 (N20): an old handoff dialog's retry cannot re-import over a newer request
+'stats_import_back_superseded':{zh:'该 PGN 已被更新的导入请求取代，未重试。',en:'That PGN was superseded by a newer import request — not retried.'},
 // v1.0.7 — Quick toolbar (below the board, above the player bar)
 'quick_toolbar':{zh:'快捷工具栏',en:'Quick Toolbar'},
 // v1.0.7 — Setup-mode castle-rights marker (🔁) and en-passant marker (⚡)

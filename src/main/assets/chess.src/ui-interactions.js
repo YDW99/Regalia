@@ -1166,6 +1166,14 @@ function _showStatsPgnHandoffPrompt(pgnText,reqNo){
       {key:'btn_retry',primary:true,action:function(){
         if(typeof _showStatsImportBackPrompt==='function'){
           // An explicit retry must re-take the request the handoff already recorded.
+          // v1.2.4 round-161 (N20): but ONLY its own request. The direct path records the
+          //   newer reqNo it took over; clearing that mark here let this old dialog's retry
+          //   re-import its old PGN over the newer game. A later request refuses the retry.
+          const _taken=(typeof window!=='undefined')?window._statsImportBackTakenReq:null;
+          if(_taken!=null&&reqNo!=null&&_taken>reqNo){
+            try{showToast(T('stats_import_back_superseded'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+            return;
+          }
           if(typeof window!=='undefined')window._statsImportBackTakenReq=null;
           _showStatsImportBackPrompt(pgnText,reqNo);
         }

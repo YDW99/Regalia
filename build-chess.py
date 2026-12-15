@@ -172,7 +172,12 @@ def main():
         #   backtracked exponentially on a module with many comments.
         # v1.2.4 round-126: the line-comment branch consumes the whole line INCLUDING its
         #   terminator, so the outer `*` cannot re-split the same line.
-        _gap = r'(?:[ \t\n\r]|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*\n?)*'
+        # v1.2.4 round-161 (N08): the whitespace class must be the JAVASCRIPT lexical
+        #   whitespace set, not just [ \t\n\r]. `export\u00A0const` is legal JS (NBSP is a
+        #   whitespace terminator there), so both checks below used to miss it, the build
+        #   reported success, and chess.html then contained an `export` token that a classic
+        #   script cannot parse. Both checks share this one definition.
+        _gap = r'(?:[ \t\n\r\u00a0\u1680\u2000-\u200a\u2028\u2029\ufeff]|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*\n?)*'
         _boundary = r'(?:^|(?<=[;{}]))[ \t]*'
         if re.search(_boundary + r'export\b' + _gap + r'default\b', content, flags=re.MULTILINE | re.DOTALL):
             print(f"ERROR: unsupported 'export default' in module {mod}; use a named export or classic-script declaration", file=sys.stderr)

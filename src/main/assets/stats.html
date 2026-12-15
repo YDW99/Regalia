@@ -2452,6 +2452,17 @@ function extractMoveTimes(pgnText){
       continue;
     }
     // Unknown character — skip
+    // v1.2.4 round-161 (N23): a standalone `!` / `?` / `!?` annotation marker is NOT a SAN
+    //   token — parsePGN's tokenizer strips it and allocates NO token slot for it
+    //   (`if(!clean)continue`). The time scan used to push a null slot for it, shifting
+    //   every later usedTimes entry by one. Consume the marker run without a slot; a
+    //   genuinely rejected SAN still occupies its slot below.
+    if(/[!?]/.test(ch)){
+      let _k=i;
+      while(_k<moveText.length&&/[!?]/.test(moveText[_k]))_k++;
+      i=_k;
+      continue;
+    }
     // v1.2.4 round-152 (B08): non-SAN tokens still occupy a slot in parsePGN's
     //   token count; advance to the next delimiter and push a null slot to keep
     //   the alignment. Uses the same delimiter set as parsePGN.
@@ -4535,6 +4546,16 @@ function _flattenNestedRavToParallel(text){
     var _hp=0,_hn=text.length;
     for(;;){
       while(_hp<_hn&&/\s/.test(text.charAt(_hp)))_hp++;
+      // v1.2.4 round-161 (N24): a first-column `%` escape line belongs to the header block.
+      //   Skip to the end of that line (the text stays in `header`) and keep looking for
+      //   the first `[` tag. Previously the scan stopped AT the `%` line, so the FEN tag
+      //   that followed it landed in the body/tokenizer: the FEN was counted as moves and
+      //   startFullMove/mainStartIsWhite fell back to 1/White for a 23... start.
+      if(_hp<_hn&&text.charAt(_hp)==='%'&&(_hp===0||text.charAt(_hp-1)==='\n')){
+        var _pctNl=text.indexOf('\n',_hp);
+        _hp=(_pctNl<0)?_hn:_pctNl+1;
+        continue;
+      }
       if(_hp<_hn&&text.charAt(_hp)==='['){
         var _close=-1;
         // round-99 (Sonar S2392/S2814): distinct names for the two scans.
@@ -5365,21 +5386,45 @@ function selectVariationMove(varId,varClickedIdx){
   // Starting state: the position the REPLACED mainline move was played from
   // (falls back to state AFTER mainline[mainIdxBefore-1], or the initial state
   // if mainIdxBefore === 0).
-  const _replMove=parsed.moves&&parsed.moves[v.mainIdxBefore];
+  // v1.2.4 round-161 (N25): v.mainIdxBefore is the SAN-TOKEN ordinal of the move the
+  //   variation replaces, NOT an index into the compressed parsed.moves array — a skipped
+  //   token occupies a SAN slot but no array slot. Using it directly picked the wrong
+  //   _replMove/state and, when it fell past the array, produced a synthMoves prefix with
+  //   holes (or none at all). Map it through tokenIdx (timeIdx first) and use the mapped
+  //   prefix everywhere below.
+  const _sanIdxOf=function(m){return (m&&typeof m.timeIdx==='number')?m.timeIdx:((m&&typeof m.tokenIdx==='number')?m.tokenIdx:null);};
+  let _arrIdx=-1;
+  for(let k=0;k<parsed.moves.length;k++){
+    const _si=_sanIdxOf(parsed.moves[k]);
+    if(_si!==null&&_si>v.mainIdxBefore)break;
+    if(_si===v.mainIdxBefore){_arrIdx=k;break;}
+  }
+  let _prefixLen=_arrIdx;
+  if(_prefixLen<0){
+    // The replaced token itself was rejected (no array slot): the prefix is every array
+    //   move whose SAN ordinal is smaller, and its last post-state is the variation start.
+    _prefixLen=0;
+    while(_prefixLen<parsed.moves.length){
+      const _si=_sanIdxOf(parsed.moves[_prefixLen]);
+      if(_si===null||_si>=v.mainIdxBefore)break;
+      _prefixLen++;
+    }
+  }
+  const _replMove=(_arrIdx>=0)?parsed.moves[_arrIdx]:null;
   let state;
   if(_replMove&&_replMove.preState){
     // v1.2.4 round-160 (N29): a skipped null record between moves advanced the side to
     //   move, so the previous move's post-state (still the other side's turn) would
     //   reject the variation's first move. Start where the replaced move actually began.
     state=_cloneStatsState(_replMove.preState);
-  }else if(v.mainIdxBefore>0&&parsed.moves[v.mainIdxBefore-1]){
+  }else if(_prefixLen>0&&parsed.moves[_prefixLen-1]){
     // Deep-copy the state to avoid mutating the cached parsed.moves entry.
     // v1.0.7 PHASE 17: replaced JSON.parse(JSON.stringify(...)) with the
     // hand-written _cloneStatsState() — faster (no JSON serialize/parse
     // round-trip of an 8x8 array) and type-safe (preserves field types
     // that JSON would silently drop, e.g. undefined, Date, etc., even
     // though the current state shape has none of those).
-    state=_cloneStatsState(parsed.moves[v.mainIdxBefore-1].state);
+    state=_cloneStatsState(parsed.moves[_prefixLen-1].state);
   }else{
     state=parsed.startFEN?fenToState(parsed.startFEN):initState();
     // v1.2.4 round-124 (B9-06): reuse the initial position the MAINLINE parse used —
@@ -5390,8 +5435,8 @@ function selectVariationMove(varId,varClickedIdx){
   }
   // Build the synthetic move sequence.
   const synthMoves=[];
-  // 1. Take mainline moves [0..mainIdxBefore-1] as-is.
-  for(let i=0;i<v.mainIdxBefore;i++){
+  // 1. Take mainline moves [0.._prefixLen-1] as-is.
+  for(let i=0;i<_prefixLen;i++){
     synthMoves.push(parsed.moves[i]);
   }
   // 2. Re-parse variation moves[0..varClickedIdx] via applySANMove.
@@ -5403,7 +5448,7 @@ function selectVariationMove(varId,varClickedIdx){
   // v1.2.4 round-154 (B26): the display ply of the mainline move this variation
   //   replaces — _statsMoveNumber cannot derive it from the compressed moves[] index.
   const _varBase=(typeof parsed.tokenIdxBase==='number')?parsed.tokenIdxBase:((parsed.moves&&parsed.moves[0]&&Number.isInteger(parsed.moves[0].tokenIdx)&&parsed.moves[0].tokenIdx>=0)?parsed.moves[0].tokenIdx:0);
-  const _prevMove=parsed.moves&&parsed.moves[v.mainIdxBefore-1];
+  const _prevMove=parsed.moves&&parsed.moves[_prefixLen-1];
   const _replPly=(_replMove&&Number.isInteger(_replMove.tokenIdx)&&_replMove.tokenIdx>=0)?(_replMove.tokenIdx-_varBase)
     :((_prevMove&&Number.isInteger(_prevMove.tokenIdx)&&_prevMove.tokenIdx>=0)?(_prevMove.tokenIdx-_varBase+1):v.mainIdxBefore);
   for(let i=0;i<=varClickedIdx&&i<v.moves.length;i++){

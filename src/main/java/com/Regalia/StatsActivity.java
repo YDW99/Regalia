@@ -109,6 +109,12 @@ public class StatsActivity extends Activity {
      *  dedicated flag (instead of pendingExportHTML != null) keeps the
      *  "in flight" state correct even when the exported HTML is null. */
     private volatile boolean _statsExportInFlight = false;
+    /** v1.2.4 round-161 (N30): true while the background SAF WRITE thread is running.
+     *  onActivityResult used to clear _statsExportInFlight before the write started,
+     *  so a second export was accepted while the first file was still being written —
+     *  and both receipts are indistinguishable, so a late failure could overwrite the
+     *  other export's success toast. exportStatsHTML refuses while either flag is set. */
+    private volatile boolean _statsExportWriting = false;
     // v1.2.3 round-30 (redundant): lazily-initialized HapticManager for the
     //   stats page's performHaptic @JavascriptInterface. Volatile for the
     //   same cross-thread reason as pendingExportHTML.
@@ -566,7 +572,9 @@ public class StatsActivity extends Activity {
                 //   app's SAF export). The claim below is atomic.
                 boolean accepted;
                 synchronized (_statsExportLock) {
-                    accepted = !_statsExportInFlight;
+                    // v1.2.4 round-161 (N30): refuse while the background write of a previous
+                    //   export is still running, not only while its picker is open.
+                    accepted = !_statsExportInFlight && !_statsExportWriting;
                     if (accepted) {
                         _statsExportInFlight = true;
                         pendingExportHTML = html;
@@ -1063,18 +1071,36 @@ public class StatsActivity extends Activity {
                             jsonName = "{\"name\":\"Regalia_stats.html\"}";
                         }
                         if (!_statsDestroyed) {
+                            // v1.2.4 round-161 (N30): release the "background write in progress"
+                            //   flag BEFORE the receipt — the page may start the next export from
+                            //   the receipt handler, and it must not be refused.
+                            _statsExportWriting = false;
                             evalJs("if(typeof onStatsHTMLExported==='function'){try{var _d=" + jsonName + ";onStatsHTMLExported(true,_d.name,'ok');}catch(e){console.error('stats HTML export callback error:',e);}}");
                         }
                     } catch (Throwable e) {
                         Log.e(TAG, "Stats HTML export failed", e);
                         if (!_statsDestroyed) {
+                            // v1.2.4 round-161 (N30): same release-before-receipt rule.
+                            _statsExportWriting = false;
                             evalJs(JS_EXPORT_FAILED_RECEIPT);
                         }
+                    } finally {
+                        // v1.2.4 round-161 (N30): no path may leave the write flag set.
+                        _statsExportWriting = false;
                     }
                 }
             }, "regalia-stats-html-export");
             htmlExport.setDaemon(true);
-            htmlExport.start();
+            // v1.2.4 round-161 (N30): arm the "background write in progress" flag BEFORE the
+            //   thread starts, so exportStatsHTML refuses a second export for the whole
+            //   write window (the flag is cleared before the receipt in the worker).
+            _statsExportWriting = true;
+            try {
+                htmlExport.start();
+            } catch (RuntimeException re) {
+                _statsExportWriting = false;
+                throw re;
+            }
         } else if (requestCode == REQUEST_CODE_IMPORT_PGN) {
             // v1.0.2 FIX: Read PGN file content and pass back to stats.html
             if (resultCode != RESULT_OK || data == null || data.getData() == null) {

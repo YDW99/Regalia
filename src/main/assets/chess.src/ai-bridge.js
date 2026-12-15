@@ -625,6 +625,14 @@ let _reviewAnalyzeSafetyTimer=null; // Safety timeout for reviewAnalyzeAll (prev
 //   start and on every completed step; a healthy batch (each step ≤60s of
 //   silence + cached) can never trip it.
 let _batchLastStepCompletedAt=0;
+// v1.2.4 round-161 (N09): steps completed by the CURRENT analyze-all batch, tracked
+//   INDEPENDENTLY of the eval-cache cap (MAX_ENTRIES=2000). A game longer than the
+//   cap evicts its oldest entries while the batch is still running, so "is it in the
+//   cache" can never be the completion signal: the completion scan kept finding the
+//   evicted steps again, re-dispatched them, and the batch never reached "all
+//   analyzed" (the 2000-step wall). Cleared when a batch starts; the batch scans in
+//   ui.js treat a cache hit OR a member of this set as done.
+let _reviewBatchCompletedSteps=null;
 // v1.2.3 round-56 (B1): all writes/reads use performance.now() (monotonic) —
 //   Date.now() jumps on system-clock changes (NTP sync, user adjustment) and
 //   could stall or false-trigger the 120s heartbeat-restart check.
@@ -2242,6 +2250,11 @@ function copyMoveHistory(){
     safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
   });
 }
+// v1.2.4 round-161 (N10): the no-SAF (clipboard) export has no native request id, so its
+//   late receipt used to arrive with requestId==null and settle whichever save-then-continue
+//   action was registered at that moment. Every no-SAF export now allocates a distinct JS
+//   identity and announces it through the same _pgnExportStarted path as the native picker.
+let _pgnExportNoSafSeq=0;
 // v1.0.2 FEATURE (audit): export the current game's PGN to a user-chosen file
 // via Android SAF (ACTION_CREATE_DOCUMENT). Mirrors the settings-export flow.
 function exportPGNToFile(){
@@ -2264,10 +2277,16 @@ function exportPGNToFile(){
         // v1.2.4 round-154 (N29–N31): that receipt follows the ACTUAL copy result; a
         //   failed copy keeps the current game instead of letting "save then continue"
         //   discard it unexported.
+        // v1.2.4 round-161 (N10): allocate a request identity BEFORE the write and pass it
+        //   on the receipt. The old id-less receipt was accepted by _pgnExportReceipt
+        //   unconditionally, so a late receipt from an earlier normal export settled a
+        //   save-then-continue action registered after it started.
+        const _noSafReqId='js-pgn-export-'+(++_pgnExportNoSafSeq);
+        onPGNExportStarted(_noSafReqId);
         safeCopyToClipboard(pgn,T('pgn_copied')).then(function(copied){
-          if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(copied===true);
+          if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(copied===true,_noSafReqId);
         },function(){
-          if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(false);
+          if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(false,_noSafReqId);
         });
       }
     },function(){
@@ -2290,6 +2309,14 @@ function onPGNExported(success,fileName,requestId){
     showToast(T('pgn_exported')+': '+fileName);
   }else{
     showToast(T('pgn_export_failed'));
+  }
+  // v1.2.4 round-161 (N10): an id-less receipt (older APK, or a native callback that lost
+  //   its id) cannot be proven to belong to the parked save-then-continue export. Only a
+  //   receipt naming the pending request may settle it; anything else leaves the action
+  //   waiting for its own export (or its 60 s timeout, which keeps the current game).
+  if(requestId==null&&typeof _pgnExportPendingAction!=='undefined'&&_pgnExportPendingAction){
+    console.warn('[AIBridge] onPGNExported: ignored an id-less receipt while a save-then-continue export is pending');
+    return;
   }
   // v1.2.4 round-153 (O03): this is the ONLY success signal for a save-then-continue
   //   flow — the follow-up runs here, and a cancel/failure keeps the current game.
@@ -4328,6 +4355,11 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
     }
     // Consume the dispatch record — one dispatch admits exactly one callback.
     _batchLastDispatched=null;
+    // v1.2.4 round-161 (N09): this step's result arrived, so the batch may count it as
+    //   done even if the eval cache later evicts the entry (games longer than
+    //   MAX_ENTRIES). Marked BEFORE the cache write: the recovery path below advances
+    //   the batch too, and a step that advanced must never be re-dispatched.
+    try{if(_reviewBatchCompletedSteps)_reviewBatchCompletedSteps.add(_reviewAnalyzeStep);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     // v1.2.3 round-44 (T4): successful batch callback — the engine is alive
     //   and responding, so reset the consecutive-failure counter.
     _batchConsecutiveFail=0;
@@ -5050,12 +5082,16 @@ function exportEngineSettings(){
       if(!txt){showToast(T('settings_clipboard_fallback'));return}
       // Primary: SAF file picker (ACTION_CREATE_DOCUMENT) — no permissions needed
       if(typeof bridge.openExportFilePicker==='function'){
-        const attempt={copied:null};
+        const attempt={copied:null,copyPromise:null};
         _settingsExportAttemptLast=attempt;
         _settingsExportAwaitingStart.push(attempt);
         try{bridge.openExportFilePicker(txt);}
         catch(e){_settingsExportAwaitingStart.pop();throw e;}
-        safeCopyToClipboard(txt).then(function(copied){attempt.copied=copied===true;},function(){attempt.copied=false;});
+        // v1.2.4 round-161 (N15): keep the copy Promise on the attempt. A picker-launch
+        //   failure can report BEFORE writeText() settles; the failure receipt then reads
+        //   copied===null and claims "copy failed" although the clipboard succeeds a moment
+        //   later. The receipt waits for this Promise before choosing the hint.
+        attempt.copyPromise=safeCopyToClipboard(txt).then(function(copied){attempt.copied=copied===true;},function(){attempt.copied=false;});
         return;
       }
       // Fallback: try bridge-provided path first, then hardcoded path
@@ -5097,7 +5133,17 @@ function onSettingsExported(success,fileName,requestId){
     showToast(T('settings_exported')+': '+fileName);
   }else{
     // v1.2.4 round-160 (N15): only a strictly true copy result may claim the clipboard fallback.
-    showToast(T(a&&a.copied===true?'settings_clipboard_fallback':'copy_failed'));
+    // v1.2.4 round-161 (N15): the copy may still be in flight when a picker-launch failure
+    //   reports — wait for the attempt's own Promise before choosing the hint. A successful
+    //   export still shows its receipt immediately.
+    const _copyHint=function(){
+      showToast(T(a&&a.copied===true?'settings_clipboard_fallback':'copy_failed'));
+    };
+    if(a&&a.copyPromise&&typeof a.copyPromise.then==='function'){
+      a.copyPromise.then(_copyHint,_copyHint);
+    }else{
+      _copyHint();
+    }
   }
 }
 // v1.2.3 round-49 (BUG-19): SAF IMPORT-cancel callback — called from Java
@@ -5267,6 +5313,12 @@ function onSettingsImported(result){
     }
     // v1.2.4 round-139h: refresh the cached engine info/settings and repaint in BOTH branches —
     //   a partial import still changed the preferences and the panel renders from that cache.
+    // v1.2.4 round-161 (N16): record the PRE-import committed Elo first. The import replaces
+    //   engineSettingsData below, so afterwards there is no way to tell "the user edited the
+    //   field" from "the user merely focused it" — and restoring the old value in the latter
+    //   case wrote the OLD Elo back over the imported one.
+    const _eloBeforeImport=(engineSettingsData&&engineSettingsData.elo!==undefined&&engineSettingsData.elo!==null)
+      ?String(engineSettingsData.elo):null;
     if(typeof AndroidBridge!=='undefined'){
       try{const info=AndroidBridge.getEngineInfo();if(info)engineConfigData=JSON.parse(info);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
       try{const s=AndroidBridge.getEngineSettings();if(s)engineSettingsData=JSON.parse(s);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
@@ -5297,10 +5349,17 @@ function onSettingsImported(result){
     if(_eloDraft!==null&&typeof document!=='undefined'){
       const _eloNode=document.getElementById('cfgEloInput');
       if(_eloNode){
-        _eloNode.value=_eloDraft;
-        // v1.2.4 round-160 (N16): a programmatic write sets no dirty flag, so the restored draft
-        //   never fired onchange — commit it when the edit ends (blur), not on the import receipt.
-        _eloNode.addEventListener('blur',function(){_commitEloInput(_eloNode);},{once:true});
+        // v1.2.4 round-161 (N16): only an input whose value DIFFERS from the pre-import
+        //   committed Elo is an actual edit. A value equal to it means the user only focused
+        //   the field: the repaint already shows the imported value, so restoring the old
+        //   draft (and arming a blur commit) would write the OLD Elo back over the import.
+        const _edited=(_eloBeforeImport===null)||(_eloDraft!==_eloBeforeImport);
+        if(_edited){
+          _eloNode.value=_eloDraft;
+          // v1.2.4 round-160 (N16): a programmatic write sets no dirty flag, so the restored draft
+          //   never fired onchange — commit it when the edit ends (blur), not on the import receipt.
+          _eloNode.addEventListener('blur',function(){_commitEloInput(_eloNode);},{once:true});
+        }
         try{_eloNode.focus();}catch(e){}
       }
     }

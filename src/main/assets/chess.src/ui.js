@@ -323,6 +323,45 @@ function _recoveryReplayCounts(initState,records,neededPlies){
   }
   return {byPly:byPly,keys:keys,unverifiedFrom:unverifiedFrom};
 }
+// v1.2.4 round-161 (N21): replay records from a candidate start and reject any move that is
+//   NOT LEGAL in the replayed position. _recoveryReplayCounts deliberately applies moves
+//   mechanically (it also replays prefixes that contain skipped tokens), so it cannot tell
+//   a genuine standard-start game from an arbitrary position that happens to be reachable
+//   through illegal moves (the B8-02 shape). The N21 branch uses this strict variant; the
+//   setupFEN branch keeps the mechanical replay (its provenance is the explicit FEN).
+function _recoveryReplayLegalCounts(startState,records,neededPlies){
+  if(!startState||!Array.isArray(startState.board))return null;
+  const work=cloneS(startState);
+  work.posCount=new Map();
+  work.posKey=_positionKey(work);
+  work.posCount.set(work.posKey,1);
+  const _want=function(i){return !neededPlies||neededPlies.has(i);};
+  const byPly=[_want(0)?new Map(work.posCount):null],keys=[work.posKey];
+  const list=Array.isArray(records)?records:[];
+  for(let i=0;i<list.length;i++){
+    const rec=list[i];
+    if(rec===null||rec===undefined)return null;
+    const from=typeof rec.from==='string'?algPos(rec.from):rec.from;
+    const to=typeof rec.to==='string'?algPos(rec.to):rec.to;
+    if(!from||!to||!rec.piece)return null;
+    let _legal=false;
+    try{
+      const _legalList=allLegalMoves(work);
+      for(const _lm of _legalList){
+        if(_lm.from.row===from.row&&_lm.from.col===from.col
+           &&_lm.to.row===to.row&&_lm.to.col===to.col
+           &&(_lm.promotion||null)===(rec.promotion||null)){_legal=true;break;}
+      }
+    }catch(e){_legal=false;}
+    if(!_legal)return null;
+    const mv={from:from,to:to,piece:rec.piece,promotion:rec.promotion||null};
+    if(rec.isCastling&&rec.piece.type==='king')mv.castle=(to.col===6)?'kingside':'queenside';
+    const undo=makeMvInPlace(work,mv);
+    if(!undo)return null;
+    byPly.push(_want(byPly.length)?new Map(work.posCount):null);keys.push(work.posKey);
+  }
+  return {byPly:byPly,keys:keys,unverifiedFrom:Infinity};
+}
 /**
  * v1.2.4 round-120 (R120-06): count the kings actually standing on a board.
  *
@@ -610,12 +649,25 @@ if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapsho
 // v1.2.4 round-126: delete only what is STILL the snapshot read at startup — a newer
 //   snapshot written meanwhile (or a localStorage write that failed while the Java store
 //   already holds a new one) must survive.
-function _recoveryClearSnapshotIfUnchanged(expected){
+// v1.2.4 round-161 (N14): the two backends are compared against their OWN startup value.
+//   A single `expected` for both meant that when localStorage and the Java store held two
+//   DIFFERENT stale copies, neither comparison matched, nothing was cleared, and the next
+//   startup read the stale pair again. Each backend now clears only the copy that still
+//   equals the value recorded for THAT backend.
+function _recoveryClearSnapshotIfUnchanged(expectedLs,expectedAb){
   let _ls=null,_ab=null;
   try{_ls=localStorage.getItem('Regalia_recovery');}catch(e){_ls=null;}
   try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet)_ab=AndroidBridge.persistentGet('Regalia_recovery');}catch(e){_ab=null;}
-  const _same=function(v){return v===null||v===undefined||v===expected;};
-  if(_same(_ls)&&_same(_ab))_recoveryClearSnapshot();
+  const _sameLs=function(v){return v===null||v===undefined||v===expectedLs;};
+  const _sameAb=function(v){return v===null||v===undefined||v===expectedAb;};
+  const _clearLs=_sameLs(_ls),_clearAb=_sameAb(_ab);
+  if(_clearLs&&_clearAb){_recoveryClearSnapshot();return;}
+  if(_clearLs){
+    try{localStorage.removeItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
+  if(_clearAb){
+    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentRemove)AndroidBridge.persistentRemove('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
 }
 function _recoveryClearSnapshot(){
   try{localStorage.removeItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -720,18 +772,41 @@ function _recoveryApplySnapshot(snap){
       //   setupFEN and use it ONLY when replaying the saved moves lands on the saved final
       //   position. replayBase marks that verified start for replay; recoveryBase (kept) still
       //   refuses undo, so no reversible history record is invented.
-      if(!history.length&&typeof snap.setupFEN==='string'&&snap.setupFEN){
+      // v1.2.4 round-161 (N21): a snapshot with NEITHER stateHistory NOR setupFEN (a
+      //   position reached by moves from the standard start) left the synthetic base
+      //   holding the FINAL position, so enterReview() replayed from mid-game
+      //   ("no piece at e2/e7 for move 0/1") and every review step was a placeholder —
+      //   the round-160 N26 branch did not cover it. Use initState() as the candidate
+      //   start as well (except Chess960, whose start is not the standard position).
+      //   Two guards keep the old "unverifiable stays unknown" contract (B8-02, R138b):
+      //   (1) an EMPTY record list proves nothing — the candidate equals the saved
+      //       position by construction, so it is still the synthetic base;
+      //   (2) every record must be a LEGAL move in the replayed position (the strict
+      //       replay), so a position reachable only through illegal moves is rejected.
+      if(!history.length){
+        let _candStart=null,_strict=false;
         try{
-          const _fenStart=fenToState(snap.setupFEN);
-          const _fk=_fenStart?_recoveryKingCounts(_fenStart.board):null;
-          const _fr=(_fk&&_fk.white===1&&_fk.black===1)?_recoveryReplayCounts(_fenStart,moveRecords,new Set([moveRecords.length])):null;
-          if(_fr&&_fr.unverifiedFrom>moveRecords.length&&_fr.keys[_fr.keys.length-1]===_positionKey(gameState)){
-            const _base=stateHistory[0];
-            _base.state=_fenStart;
-            _base.lastMove=null;
-            _base.replayBase=true;
+          if(typeof snap.setupFEN==='string'&&snap.setupFEN)_candStart=fenToState(snap.setupFEN);
+          else if(snap.gameVariant!=='chess960'&&typeof initState==='function'&&moveRecords.length>0){
+            _candStart=initState();
+            _strict=true;
           }
-        }catch(e){console.warn('[UI]',e&&e.message?e.message:e);}
+        }catch(e){_candStart=null;}
+        if(_candStart){
+          try{
+            const _fk=_recoveryKingCounts(_candStart.board);
+            const _fr=(_fk&&_fk.white===1&&_fk.black===1)
+              ?(_strict?_recoveryReplayLegalCounts(_candStart,moveRecords,new Set([moveRecords.length]))
+                       :_recoveryReplayCounts(_candStart,moveRecords,new Set([moveRecords.length])))
+              :null;
+            if(_fr&&_fr.unverifiedFrom>moveRecords.length&&_fr.keys[_fr.keys.length-1]===_positionKey(gameState)){
+              const _base=stateHistory[0];
+              _base.state=_candStart;
+              _base.lastMove=null;
+              _base.replayBase=true;
+            }
+          }catch(e){console.warn('[UI]',e&&e.message?e.message:e);}
+        }
       }
       // v1.2.4 round-124 (B7/N03): the snapshot's own repetition maps may carry
       //   keys written by an older scheme or by a different position, so they are
@@ -1072,6 +1147,9 @@ function _showRecoveryPrompt(snap){
       return (d&&d.gameState&&(d.exitSave===true||Date.now()-d.timestamp<3600000))?d:null;
     };
     try{saved=localStorage.getItem('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    // v1.2.4 round-161 (N14): record each backend's startup value separately — the cleanup
+    //   compares every copy against ITS OWN value (see _recoveryClearSnapshotIfUnchanged).
+    let _lsRaw=saved,_abRaw=null;
     data=_recoveryCandidate(saved);
     // v1.0.4 Round-5 Rev16: Fall back to persistent Java store if HyperOS 3 wiped localStorage.
     // v1.2.4 round-154 (B12): the native store is written first and survives a failed
@@ -1080,6 +1158,7 @@ function _showRecoveryPrompt(snap){
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
         _persisted=AndroidBridge.persistentGet('Regalia_recovery');
+        _abRaw=_persisted;
         if(_persisted&&_persisted!==saved)_persistedData=_recoveryCandidate(_persisted);
       }
     }catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -1092,6 +1171,11 @@ function _showRecoveryPrompt(snap){
     if(_preferPersisted){
       saved=_persisted;data=_persistedData;
       try{localStorage.setItem('Regalia_recovery',_persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      // v1.2.4 round-161 (N14): this run deliberately wrote the native copy into the
+      //   local store, so the per-backend record must follow that write — otherwise the
+      //   cleanup would compare localStorage against its pre-write value and refuse to
+      //   clear the very copy it just installed.
+      _lsRaw=_persisted;
     }else if(!saved&&_persisted){
       saved=_persisted;
     }
@@ -1108,7 +1192,7 @@ function _showRecoveryPrompt(snap){
           if(!R)return;
           // The user took over before the prompt appeared (new game / PGN
           // import): the snapshot is stale and must not be offered.
-          if(R.cancelled){_recoveryClearSnapshotIfUnchanged(saved);return;}
+          if(R.cancelled){_recoveryClearSnapshotIfUnchanged(_lsRaw,_abRaw);return;}
           if(R.active)return;
           if(!_showRecoveryPrompt(data)){if(data.exitSave!==true)_recoveryClearSnapshot();}
         }catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -1117,10 +1201,9 @@ function _showRecoveryPrompt(snap){
     }
     // INVALID / corrupt / stale: discard it silently, exactly as the baseline
     // did — no dialog, no apply.
-    const _staleSaved=saved;
     setTimeout(function() {
       if (typeof _engineReady !== 'undefined' && (_engineReady || document.getElementById('board-grid'))) {
-        _recoveryClearSnapshotIfUnchanged(_staleSaved);
+        _recoveryClearSnapshotIfUnchanged(_lsRaw,_abRaw);
       }
     }, 5000);
   } catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -7447,6 +7530,15 @@ function _endEvalDeepBatchIfActive(){
   }catch(e){console.warn('[UI] engineEvalDeepEndBatch failed:',e?.message?e.message:e);}
 }
 
+// v1.2.4 round-161 (N09): "done" for the analyze-all batch means "cached OR completed by
+//   this batch". A game longer than the eval-cache cap (MAX_ENTRIES=2000) evicts its
+//   oldest entries while the batch runs, so the cache alone could never report
+//   completion — the scan found the evicted steps again and re-dispatched them forever.
+function _batchStepDone(step){
+  if(_reviewEvalCache.has(step))return true;
+  return !!(_reviewBatchCompletedSteps&&_reviewBatchCompletedSteps.has(step));
+}
+
 function reviewAnalyzeAll(){
   if(!reviewMode||!reviewStates||reviewStates.length===0)return;
   // v1.2.4 round-94 (P1-37): a second click mid-batch used to re-arm the
@@ -7472,10 +7564,13 @@ function reviewAnalyzeAll(){
   }catch(e){console.warn('[UI] engineEvalDeepBeginBatch failed:',e?.message?e.message:e);}
   // v1.0.4 Rev24: If every step is already cached, complete INSTANTLY.
   // v1.0.8 PHASE 15: Analyze-all now includes step 0 (the initial position).
+  // v1.2.4 round-161 (N09): a new batch starts with an EMPTY completed-step set — the
+  //   previous batch's set must not make this one skip steps it never analyzed.
+  _reviewBatchCompletedSteps=new Set();
   const _lastStep=moveRecords.length; // = reviewStates.length - 1
   let _uncachedCount=0;
   for(let i=0;i<=_lastStep;i++){
-    if(!_reviewEvalCache.has(i))_uncachedCount++;
+    if(!_batchStepDone(i))_uncachedCount++;
   }
   if(_uncachedCount===0){
     // v1.2.3 P1: We called engineEvalDeepBeginBatch() above but no actual
@@ -7521,7 +7616,7 @@ function reviewAnalyzeAll(){
   // Find first un-analyzed step (skip cached steps for efficiency)
   let startStep=-1;
   for(let i=0;i<=_lastStep;i++){
-    if(!_reviewEvalCache.has(i)){startStep=i;break;}
+    if(!_batchStepDone(i)){startStep=i;break;}
   }
   if(startStep<0)startStep=0;
   // v1.1.1 Phase 59 Task 59.6: Don't hijack reviewStep — the batch runs in
@@ -7661,13 +7756,13 @@ function _reviewAnalyzeResetSafetyTimer(){
 function _findNextUncachedBatchStep(fromStep, lastStep){
   let nextStep=fromStep+1;
   while(nextStep<=lastStep){
-    if(!_reviewEvalCache.has(nextStep))break;
+    if(!_batchStepDone(nextStep))break;
     nextStep++;
   }
   if(nextStep>lastStep){
     let _lowestUncached=-1;
     for(let i=0;i<=lastStep;i++){
-      if(!_reviewEvalCache.has(i)){_lowestUncached=i;break;}
+      if(!_batchStepDone(i)){_lowestUncached=i;break;}
     }
     if(_lowestUncached>=0)nextStep=_lowestUncached;
   }
@@ -8014,7 +8109,12 @@ function exitReview(skipResume){
   //   lastMoveTimestamp for the side to move, otherwise the entire review
   //   session's wall-clock duration is deducted in one lump (and can trigger
   //   a spurious flag fall). Pairs with _pauseGameClock() in enterReview().
-  if(typeof _resumeGameClock==='function')_resumeGameClock();
+  // v1.2.4 round-161 (N22): an import calls exitReview(true) — the OLD game is about to
+  //   be replaced, so its clock must NOT restart here. The old code resumed it
+  //   unconditionally: reviewMode=false then let _tickGameClock keep deducting while the
+  //   Worker parsed a large PGN, and the old game could flag-fall before the import
+  //   finished. The settle hook resumes the clock only when the old game stays live.
+  if(!skipResume&&typeof _resumeGameClock==='function')_resumeGameClock();
   render();
   // v1.2.4 round-150: an import calls exitReview(true) — it must not resume the old game.
   if(skipResume)return;
@@ -8558,14 +8658,24 @@ function _pgnCacheImport(name){
         // v1.2.4 round-160 (N13): the throw bypassed the promise's settle hook, so clear
         //   the obligation here before resuming explicitly.
         if(typeof window!=='undefined')window._reviewExitResumeState=null;
-        if(wasReviewMode)_resumeGameAfterReviewExit();
+        // v1.2.4 round-161 (N22): the skipped clock resume is part of the same obligation —
+        //   the old game stays live after this failure, so its clock is rebased here too.
+        if(wasReviewMode){
+          if(typeof _resumeGameClock==='function')_resumeGameClock();
+          _resumeGameAfterReviewExit();
+        }
       });
       return;
     }
     if(typeof importPGN==='function'){
       const _syncOk=importPGN(pgn);
       if(typeof window!=='undefined')window._reviewExitResumeState=null;
-      if(!_syncOk&&wasReviewMode)_resumeGameAfterReviewExit();
+      // v1.2.4 round-161 (N22): same as the async failure path — resume the old game's clock
+      //   together with its eval/AI when the synchronous import failed and the game is live.
+      if(!_syncOk&&wasReviewMode){
+        if(typeof _resumeGameClock==='function')_resumeGameClock();
+        _resumeGameAfterReviewExit();
+      }
     }
     _pgnCacheOpInProgress=false;
   }catch(e){

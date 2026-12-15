@@ -1019,8 +1019,14 @@ public class EngineConfigHelper {
      * user-specified Threads/Hash directly. All other options (Move Overhead,
      * MultiPV, Ponder, UCI_ShowWDL, Skill Level, UCI_LimitStrength, UCI_Elo)
      * were applied identically in both branches — duplicated ~50 lines.
+     *
+     * v1.2.4 round-161 (N26): returns whether THIS call actually dispatched the AUTO
+     *   configuration (the detected Threads/Hash branch). The caller samples the switch
+     *   before its stop wait and cannot see the branch this method itself re-reads inside
+     *   the send lock; the import report must follow what was really sent, or it claims a
+     *   deferral that never happened (N27).
      */
-    public void applySettings() {
+    public boolean applySettings() {
         // v1.2.4 round-112 (O-03): the options are sent as ONE BATCH now.
         //   The old code called sendSetOptionAndWait() once per option, and
         //   each of those calls wrote its own "isready" and then WAITED for
@@ -1035,7 +1041,7 @@ public class EngineConfigHelper {
         //   running search starves for its own readyok.
         if (!callbacks.isEngineReady()) {
             Log.w(TAG, "Cannot apply settings - engine not ready");
-            return;
+            return false;
         }
 
         final boolean autoConfig = callbacks.isAutoConfigEnabled();
@@ -1048,9 +1054,14 @@ public class EngineConfigHelper {
             //   with a batch of its own, so this path costs ONE round trip
             //   instead of two.
             detectHardwareAndConfigure();
-            if (!callbacks.isEngineReady()) return;
+            if (!callbacks.isEngineReady()) return false;
         }
         //
+        // v1.2.4 round-161 (N26): true only when the AUTO branch is the one that really ran.
+        //   The detection ran iff the entry snapshot was on; the in-lock re-read below can
+        //   still switch to the manual branch (round-123 window), in which case the detected
+        //   values are NOT live and the caller must not report a deferral.
+        boolean autoConfigDispatched = autoConfig;
         // v1.2.4 round-108 (B-03): every option's read-then-send is atomic
         //   against its explicit setter. round-105 T-03 gave Threads/Hash that
         //   treatment and left these seven bare, on the assumption that "manual
@@ -1101,6 +1112,7 @@ public class EngineConfigHelper {
             //   it under the send lock cannot invert the lock order
             //   (_autoConfigLock -> _engineOptionSendLock -> _readyOkLock).
             if (!callbacks.isAutoConfigEnabled()) {
+                autoConfigDispatched = false;
                 // v1.2.4 round-105 (T-03): same read-then-send shape as the restore
                 //   task, and importSettings() runs it on a BACKGROUND thread while
                 //   setEngineThreads() is reachable from the JS bridge thread.
@@ -1171,7 +1183,7 @@ public class EngineConfigHelper {
                 }
             }
         }
-        if (!callbacks.isEngineReady()) return;
+        if (!callbacks.isEngineReady()) return autoConfigDispatched;
         if (result != null && result.sentCount() < result.count) {
             // v1.2.4 round-112 (O-03): a failed option is still NAMED — the
             //   batch never degrades into one opaque "the batch failed". The
@@ -1185,6 +1197,7 @@ public class EngineConfigHelper {
         }
 
         Log.i(TAG, "Engine settings dispatched (awaiting readyok confirmation)");
+        return autoConfigDispatched;
     }
 
     // ===================== UCI OPTION SETTERS =====================

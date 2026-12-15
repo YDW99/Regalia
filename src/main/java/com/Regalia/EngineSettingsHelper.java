@@ -130,7 +130,10 @@ public class EngineSettingsHelper {
 
         // 引擎操作
         void stopAndWaitForBestmove(String callerTag);
-        void applySettings();
+        /** v1.2.4 round-161 (N26): returns whether THIS call actually dispatched the AUTO
+         *  configuration (detected Threads/Hash). The import report must follow what was
+         *  really sent, not the caller's earlier snapshot of the switch. */
+        boolean applySettings();
         void notifyEngineInfo();
         void postJsCallback(String jsExpression);
         void safeExecute(Runnable r, String tag);
@@ -362,13 +365,18 @@ public class EngineSettingsHelper {
                                 Log.w(TAG, "stopAndWaitForBestmove during import failed", t);
                             }
                             autoConfigTookOver = callbacks.isAutoConfigEnabled();
+                            // v1.2.4 round-161 (N26/N27): the deferral decision follows what
+                            //   applySettings() ACTUALLY dispatched. The old sampling point read
+                            //   the switch before the call: when the engine died during the stop
+                            //   wait the call sent nothing, yet the report still claimed that
+                            //   Threads/Hash had been deferred to the detection values.
+                            autoConfigTookOver = callbacks.applySettings();
                             deferredToAutoConfig = autoConfigRequestedOn && !autoConfigSaveFailed
                                     && autoConfigTookOver
                                     && (explicitlySet.contains(KEY_THREADS) || explicitlySet.contains(KEY_HASH));
                             if (deferredToAutoConfig) {
                                 markDeferredToAutoConfig(perKey);
                             }
-                            callbacks.applySettings();
                             // v1.2.4 round-139g: re-assert ONLY when the AUTO branch ran and
                             //   overwrote the live Threads/Hash. In manual mode applySettings()
                             //   already sent the CURRENT values, so replaying the imported

@@ -251,7 +251,11 @@ function _pgnFirstGameSplit(text){
     const _startedInComment=_inComment;
     const _startedInTag=_inTag;
     let _vis='',_c=0,_startsTag=false,_closedTag=false,_sawBodyAfterTag=false;
-    if(_isEscape&&!_startedInComment&&!_startedInTag){
+    // v1.2.4 round-161 (N11): an escape line that begins INSIDE an unclosed tag pair must
+    //   also be skipped as a whole. Scanning it as tag content let a `]` on that line close
+    //   the tag early, so the first game lost its tags and moves. The tag state is kept
+    //   as-is: the tag continues on the following line, exactly as before.
+    if(_isEscape&&!_startedInComment){
       // A '%' escape line IS a comment line — its text is never scanned for braces.
       _vis=_raw;_c=_raw.length;
     }else{
@@ -478,8 +482,12 @@ function _pgnGameResult(text){
     }
     else{if(_d===0)_out+=_c;_i++;}
   }
-  const _m=/(?:^|\s)(1-0|0-1|1\/2-1\/2)\s*$/.exec(_out);
-  return _tagResult||(_m?_m[1]:null);
+  // v1.2.4 round-161 (N17): the movetext cleaner already accepts spaced terminators
+  //   ("1 - 0", "0 - 1", "1/2 - 1/2"), so the result scanner must accept them too —
+  //   a game without a [Result] tag replayed fine but its result was never recorded.
+  //   The captured value is normalised to the canonical hyphen form.
+  const _m=/(?:^|\s)(1-0|0-1|1\/2-1\/2|1\s+-\s+0|0\s+-\s+1|1\/2\s+-\s+1\/2)\s*$/.exec(_out);
+  return _tagResult||(_m?_m[1].replace(/\s+/g,''):null);
 }
 // v1.2.4 round-112 (O-04): the PGN parse is split into two stages.
 //   _parsePGNText  — the pure TEXT stage: game splitting, header stripping,
@@ -1249,7 +1257,12 @@ function _replayPGNText(_text){
     state=result.state;
   }
 
-  if(moves.length===0)return null;
+  // v1.2.4 round-161 (N18): a game consisting ONLY of skipped placeholders carries no
+  //   playable move — "1. e5 *" used to pass this length check and replace the current
+  //   game with a board that had no real move, then report success. Require at least one
+  //   replayed (non-skipped) move; otherwise the import is refused as invalid PGN and the
+  //   current game is kept.
+  if(moves.length===0||!moves.some(function(m){return m&&!m.skipped&&m.move;}))return null;
   // v1.0.4 Round-5 Rev48: also return the extracted visual annotations and
   // free-text comments so importPGN can populate the visual annotations cache
   // and mr.comment field — preserving all {} comment information.
@@ -3041,7 +3054,13 @@ function _pgnSettleReviewExitResume(ok,superseded){
   if(typeof gameState!=='undefined'&&gameState!==_w._reviewExitResumeState){_w._reviewExitResumeState=null;return;}
   if(superseded)return;
   _w._reviewExitResumeState=null;
-  if(!ok&&typeof _resumeGameAfterReviewExit==='function')_resumeGameAfterReviewExit();
+  // v1.2.4 round-161 (N22): the skipped exitReview clock resume belongs to the SAME
+  //   obligation — when the failed import leaves the old game live, its clock must be
+  //   rebased here too, or _tickGameClock deducts the whole parse window at once.
+  if(!ok&&typeof _resumeGameAfterReviewExit==='function'){
+    if(typeof _resumeGameClock==='function')_resumeGameClock();
+    _resumeGameAfterReviewExit();
+  }
 }
 function importPGNAsync(pgnText,token){
   if(!pgnText||typeof pgnText!=='string')return Promise.resolve(false);

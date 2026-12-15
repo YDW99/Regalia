@@ -1042,7 +1042,7 @@ public class StockfishNative {
             @Override public boolean[] setEngineLimitEloPair(Boolean enabled, Integer elo) { return _engineConfigHelper.setLimitEloPairFromImport(enabled, elo); }
             @Override public boolean setAutoConfigEnabled(boolean v) { return _engineConfigHelper.setAutoConfigFromImport(v); }
             @Override public void stopAndWaitForBestmove(String callerTag) { StockfishNative.this.stopAndWaitForBestmove(callerTag); }
-            @Override public void applySettings() { StockfishNative.this.applySettings(); }
+            @Override public boolean applySettings() { return StockfishNative.this.applySettings(); }
             @Override public void notifyEngineInfo() { StockfishNative.this.notifyEngineInfo(); }
             @Override public void postJsCallback(String jsExpression) { StockfishNative.this.postJsCallback(jsExpression); }
             @Override public void safeExecute(Runnable r, String tag) { StockfishNative.this.safeExecute(r, tag); }
@@ -1565,16 +1565,27 @@ public class StockfishNative {
                         //       when they reset state, so a genuinely in-flight
                         //       stale bestmove is still discarded.
                         int stateAtTimeout;
-                        synchronized (stateLock) {
-                            stateAtTimeout = currentState;
-                        }
-                        if (stateAtTimeout != STATE_NONE) {
-                            synchronized (_discardFlagLock) {
+                        // v1.2.4 round-161 (N31): a go result that was ALREADY CLAIMED by the
+                        //   bestmove handler is not an unclaimed search. currentState is cleared
+                        //   only AFTER handleBestMove() returns, so the state test alone armed the
+                        //   discard flag for a result that was in fact consumed — and the flag
+                        //   then swallowed the NEXT legitimate bestmove. Check the claim first
+                        //   (same _discardFlagLock), then the state (lock order
+                        //   _discardFlagLock -> stateLock, as in the post-handler clear).
+                        boolean _unclaimed;
+                        synchronized (_discardFlagLock) {
+                            _unclaimed = _goClaimSeq < _goDispatchSeq;
+                            synchronized (stateLock) {
+                                stateAtTimeout = currentState;
+                            }
+                            if (_unclaimed && stateAtTimeout != STATE_NONE) {
                                 _discardingPonderBestmove = true;
                             }
+                        }
+                        if (_unclaimed && stateAtTimeout != STATE_NONE) {
                             Log.w(TAG, callerTag + ": stopAndWaitForBestmove timed out — discarding late bestmove"); // mobsf-ignore: android_logging
                         } else {
-                            Log.d(TAG, callerTag + ": stopAndWaitForBestmove timed out but the search had already completed naturally — no discard needed"); // mobsf-ignore: android_logging
+                            Log.d(TAG, callerTag + ": stopAndWaitForBestmove timed out but the go result was already consumed (claim/state resolved) — no discard needed");
                         }
                         // v1.2.3 P2 (Round 17 P2-5): After a stop-timeout, check
                         //   whether the engine process is actually alive. A
@@ -3792,9 +3803,25 @@ public class StockfishNative {
                 //   handleBestMove() below (full bestmove-id tokenisation is
                 //   deferred to a later round).
                 boolean _shouldDiscard;
+                // v1.2.4 round-161 (N32): the reader identity re-check belongs INSIDE the same
+                //   _discardFlagLock section as the flag consume. A retired reader can reach this
+                //   branch after passing the check at :3651 (teardown only waits 1s for the old
+                //   reader); without the re-check it consumed the NEW session's discard flag and
+                //   wiped its MultiPV rows. The cleanup stays inside the critical section too
+                //   (_discardFlagLock is a leaf lock, so nesting stateLock is safe).
                 synchronized (_discardFlagLock) {
+                    if (Thread.currentThread() != readerThread) {
+                        Log.w(TAG, "Retired engine reader dropped a stale discard flag"); // mobsf-ignore: android_logging
+                        return;
+                    }
                     _shouldDiscard = _discardingPonderBestmove;
                     _discardingPonderBestmove = false;
+                    if (_shouldDiscard) {
+                        // v1.2.4 round-115 (P2-14): the discarded search's MultiPV rows
+                        //   would otherwise leak into the next search's JSON.
+                        _multiPVData.clear();
+                        clearPendingMultiPvJs();
+                    }
                 }
                 if (_shouldDiscard) {
                     // v1.2.3 round-52 (T6): no longer forces currentState to
@@ -3810,10 +3837,6 @@ public class StockfishNative {
                     //   dropped and its bestmove misrouted (eval never
                     //   completes until the JS safety timer fires).
                     Log.d(TAG, "Discarding stale bestmove from stopped ponder (stopAndWaitForBestmove)");
-                    // v1.2.4 round-115 (P2-14): the discarded search's MultiPV rows
-                    //   would otherwise leak into the next search's JSON.
-                    _multiPVData.clear();
-                    clearPendingMultiPvJs();
                     return;
                 }
                 String bestMove = bestMoveMatcher.group(1);
@@ -4385,6 +4408,16 @@ public class StockfishNative {
     private void handleBestMove(String uciMove, long jsRequestId, long claimedGoSeq,
                                 long claimedSetupSeq) {
         int state;
+        // v1.2.4 round-161 (N33): the eval receipt must read ONE search's fields. The old
+        //   code released _discardFlagLock after capturing only `state`, so a new search's
+        //   setup thread could rewrite _lastEvalFen/_storedEvalCp (engineEvalDeep at :1907)
+        //   before this receipt was built — an old/empty score was then published with the
+        //   NEW fen, bypassing the position-identity check in JS. Capture the eval fields,
+        //   build the MultiPV payload and clear the fields INSIDE the ownership boundary.
+        String multiPVJson;
+        Integer evalCp, evalMate, evalWdlW, evalWdlD, evalWdlL;
+        int evalDepth, evalSeldepth;
+        String evalFen;
         synchronized (_discardFlagLock) {
             // v1.2.4 round-158 (N92/N93/N94): the same ownership check as the claim — a go
             //   dispatched while this result was in flight owns the state machine, so the
@@ -4400,18 +4433,32 @@ public class StockfishNative {
             synchronized (stateLock) {
                 state = currentState;
             }
+            evalCp = _storedEvalCp;
+            evalMate = _storedEvalMate;
+            evalDepth = _lastEvalDepth;
+            evalSeldepth = _lastEvalSeldepth;
+            evalWdlW = _storedWdlW;
+            evalWdlD = _storedWdlD;
+            evalWdlL = _storedWdlL;
+            evalFen = _lastEvalFen;
+            multiPVJson = buildMultiPVJson(uciMove);
+            _lastMultiPVJson = multiPVJson;
+            // v1.2.4 round-131: this search is over — clear ITS throttled MultiPV payloads on BOTH
+            //   the stashed and the direct-delivery path, so a later buildMultiPVJson() cannot carry
+            //   an index from this search into the next result.
+            clearPendingMultiPvJs();
+            // v1.2.4 round-133: this search is over — drop its accumulated MultiPV data as well, so
+            //   BOTH the stashed and the direct-delivery path share the cleanup and a later
+            //   buildMultiPVJson() cannot carry an index from this search into the next result.
+            _multiPVData.clear();
+            // v1.2.4 round-161 (N33): the post-receipt cleanup belongs to the same ownership
+            //   boundary — only the search that still owns the state machine may clear it.
+            if (state == STATE_EVAL) {
+                _storedEvalCp = null;
+                _storedEvalMate = null;
+                _storedWdlW = -1; _storedWdlD = -1; _storedWdlL = -1;
+            }
         }
-
-        String multiPVJson = buildMultiPVJson(uciMove);
-        _lastMultiPVJson = multiPVJson;
-        // v1.2.4 round-131: this search is over — clear ITS throttled MultiPV payloads on BOTH
-        //   the stashed and the direct-delivery path, so a later buildMultiPVJson() cannot carry
-        //   an index from this search into the next result.
-        clearPendingMultiPvJs();
-        // v1.2.4 round-133: this search is over — drop its accumulated MultiPV data as well, so
-        //   BOTH the stashed and the direct-delivery path share the cleanup and a later
-        //   buildMultiPVJson() cannot carry an index from this search into the next result.
-        _multiPVData.clear();
 
         _isPondering = false;
 
@@ -4446,17 +4493,18 @@ public class StockfishNative {
                 //   not tell two steps apart). escapeJsString(null) -> '' — JS
                 //   treats an empty/missing 8th param as "legacy runtime" and
                 //   falls back to the old check.
-                if (_storedEvalMate != null) {
-                    postJsCallback("onEngineEval(" + _storedEvalCp + ", " + _storedEvalMate + ", " + _lastEvalDepth + ", " + _storedWdlW + ", " + _storedWdlD + ", " + _storedWdlL + ", " + _lastEvalSeldepth + ", " + escapeJsString(_lastEvalFen) + ")");
-                } else if (_storedEvalCp != null) {
-                    postJsCallback("onEngineEval(" + _storedEvalCp + ", null, " + _lastEvalDepth + ", " + _storedWdlW + ", " + _storedWdlD + ", " + _storedWdlL + ", " + _lastEvalSeldepth + ", " + escapeJsString(_lastEvalFen) + ")");
+                // v1.2.4 round-161 (N33): publish the SNAPSHOT captured under the ownership
+                //   boundary, never the live fields (a newer search may already own them).
+                if (evalMate != null) {
+                    postJsCallback("onEngineEval(" + evalCp + ", " + evalMate + ", " + evalDepth + ", " + evalWdlW + ", " + evalWdlD + ", " + evalWdlL + ", " + evalSeldepth + ", " + escapeJsString(evalFen) + ")");
+                } else if (evalCp != null) {
+                    postJsCallback("onEngineEval(" + evalCp + ", null, " + evalDepth + ", " + evalWdlW + ", " + evalWdlD + ", " + evalWdlL + ", " + evalSeldepth + ", " + escapeJsString(evalFen) + ")");
                 } else {
-                    postJsCallback("onEngineEval(0, null, " + _lastEvalDepth + ", " + _storedWdlW + ", " + _storedWdlD + ", " + _storedWdlL + ", " + _lastEvalSeldepth + ", " + escapeJsString(_lastEvalFen) + ")");
+                    postJsCallback("onEngineEval(0, null, " + evalDepth + ", " + evalWdlW + ", " + evalWdlD + ", " + evalWdlL + ", " + evalSeldepth + ", " + escapeJsString(evalFen) + ")");
                 }
                 postJsCallback("onMultiPVResult(" + multiPVJson + ")");
-                _storedEvalCp = null;
-                _storedEvalMate = null;
-                _storedWdlW = -1; _storedWdlD = -1; _storedWdlL = -1;
+                // v1.2.4 round-161 (N33): the field cleanup moved into the ownership boundary
+                //   above (only the search that still owns the state machine may clear it).
                 // v1.0.4 Rev32: Restore default Contempt=24 + user MultiPV after eval.
                 // applyEvalModeOptions() set Contempt=0 and MultiPV=1 for objective
                 // eval; restore gameplay-appropriate values so the next gameplay
@@ -6029,9 +6077,11 @@ public class StockfishNative {
      * v1.2.0 Phase 81: Delegates to EngineConfigHelper.applySettings().
      * Kept as package-private so EngineSettingsHelper.Callbacks.applySettings()
      * can call it via StockfishNative.this.applySettings().
+     * v1.2.4 round-161 (N26): returns whether the AUTO configuration was actually
+     * dispatched, so the import receipt can report the real outcome (N27).
      */
-    void applySettings() {
-        _engineConfigHelper.applySettings();
+    boolean applySettings() {
+        return _engineConfigHelper.applySettings();
     }
 
     @JavascriptInterface

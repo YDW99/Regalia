@@ -298,30 +298,36 @@ public class PgnCacheManager {
                     return false;
                 } // mobsf-ignore: android_logging
                 AtomicFileStore.writeUtf8(file, pgn, MAX_PGN_WRITE_BYTES);
-            }
-            // v1.2.4 round-89 (CodeRabbit PR#68 review 10:59, Minor): an
-            //   OVERWRITE save is itself a fresh access. The round-86 LRU
-            //   records touch time only in get(), so a file read long ago and
-            //   just re-saved kept its OLD access time and could be evicted
-            //   ahead of a genuinely stale entry. The just-saved exemption in
-            //   evictIfNeeded() only protected it for ONE call.
-            //   The file's own mtime is still NOT touched (that would reorder
-            //   the visible list and change the entry's identity metadata).
-            _touchAccess(safe);
-            Log.i(TAG, "PGN cache saved: " + safe + " (" + pgn.length() + " chars)"); // mobsf-ignore: android_logging
-            // v1.2.4 round-84 (R77 BUG-06/P1): pass the JUST-SAVED file into the
-            //   LRU eviction so it can never be the file this save deletes.
-            //   Previously a fresh entry could be evicted in the same call when
-            //   the budget was already exhausted (or the entry itself exceeded
-            //   it): the API reported success and the file the user JUST saved
-            //   vanished from disk — the exact "successful save, missing file"
-            //   R77 charged. The over-budget warning at the end of
-            //   evictIfNeeded is the honest outcome for an oversized fresh
-            //   entry (the old comment already promised this behavior; the
-            //   LRU order only delivered it by luck).
-            synchronized (CACHE_LOCK) {
+                // v1.2.4 round-89 (CodeRabbit PR#68 review 10:59, Minor): an
+                //   OVERWRITE save is itself a fresh access. The round-86 LRU
+                //   records touch time only in get(), so a file read long ago and
+                //   just re-saved kept its OLD access time and could be evicted
+                //   ahead of a genuinely stale entry. The just-saved exemption in
+                //   evictIfNeeded() only protected it for ONE call.
+                //   The file's own mtime is still NOT touched (that would reorder
+                //   the visible list and change the entry's identity metadata).
+                // v1.2.4 round-161 (N29): the access touch and the LRU eviction must share
+                //   the write's CACHE_LOCK section. Between the two blocks another
+                //   PgnCacheManager instance could evict the just-overwritten file by its
+                //   OLD access order; this manager then stamped an access time for a file
+                //   that no longer existed and still reported success — the exact
+                //   "saved successfully, file gone" window round-160 N32 meant to close
+                //   across instances. _touchAccess only takes the leaf ACCESS_SEQ_LOCK, so
+                //   there is no reverse lock order.
+                _touchAccess(safe);
+                // v1.2.4 round-84 (R77 BUG-06/P1): pass the JUST-SAVED file into the
+                //   LRU eviction so it can never be the file this save deletes.
+                //   Previously a fresh entry could be evicted in the same call when
+                //   the budget was already exhausted (or the entry itself exceeded
+                //   it): the API reported success and the file the user JUST saved
+                //   vanished from disk — the exact "successful save, missing file"
+                //   R77 charged. The over-budget warning at the end of
+                //   evictIfNeeded is the honest outcome for an oversized fresh
+                //   entry (the old comment already promised this behavior; the
+                //   LRU order only delivered it by luck).
                 evictIfNeeded(file); // v1.2.3 round-44 (E9): 保存成功后做 LRU 淘汰
             }
+            Log.i(TAG, "PGN cache saved: " + safe + " (" + pgn.length() + " chars)"); // mobsf-ignore: android_logging
             return true;
         } catch (Throwable e) {
             Log.w(TAG, "save failed for name=" + safe, e); // mobsf-ignore: android_logging
