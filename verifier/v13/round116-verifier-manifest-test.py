@@ -130,10 +130,11 @@ def main() -> int:
                 (tmp / ".git").unlink()
                 import os as _os
                 _os.symlink(str(tmp / "README.md"), str(tmp / ".git"))
-                names2 = [p.relative_to(tmp).as_posix() for p in mod.payload_files(tmp)]
-                check(".git" not in names2, "C4-1 payload_files() also skips a .git symlink without raising")
             except (OSError, NotImplementedError):
                 print("SKIP C4-1 symlink fixture unavailable on this filesystem")
+            else:
+                names2 = [p.relative_to(tmp).as_posix() for p in mod.payload_files(tmp)]
+                check(".git" not in names2, "C4-1 payload_files() also skips a .git symlink without raising")
     finally:
         sys.path[:] = old_path
 
