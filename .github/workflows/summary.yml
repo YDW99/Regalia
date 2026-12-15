@@ -62,6 +62,10 @@ jobs:
               .replace(/</g, '&lt;')
               .replace(/>/g, '&gt;')
               .replace(/@/g, '＠')
+              // v1.2.4 round-162 (N24): full-width forms so GitHub's auto-linker cannot turn
+              // an escaped wording into an issue reference (#123 / GH-123).
+              .replace(/#/g, '＃')
+              .replace(/\bGH-/gi, 'GH－')
               .replace(/([\\`*_[\]{}()#+.!|>~-])/g, '\\$1');
             const budget = MAX_COMMENT_LENGTH - prefix.length;
             if (text.length > budget) {

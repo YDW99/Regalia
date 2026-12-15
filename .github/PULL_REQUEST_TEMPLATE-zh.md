@@ -100,7 +100,7 @@
 - [ ] 代码符合项目代码风格（Java / JavaScript）
 - [ ] 所有变更在**物理 Android 设备**上经过测试
 - [ ] Commit 历史清晰，遵循 Conventional Commits 规范
-- [ ] 分支已同步最新 `main` 分支（`git rebase main`）
+- [ ] 分支已同步最新 `upload` 分支（`git rebase upload`）
 - [ ] 无硬编码密钥、密码等敏感信息
 - [ ] 新增第三方库已在 NOTICE 文件中声明（如适用）
 - [ ] 新增文件包含 AGPL v3 + GPL v3 版权声明头（如适用）

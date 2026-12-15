@@ -101,7 +101,7 @@
 - [ ] Code follows the project style guide (Java / JavaScript)
 - [ ] All changes tested on a **physical Android device**
 - [ ] Commit history is clean and follows Conventional Commits
-- [ ] Branch is synced with the latest `main` branch (`git rebase main`)
+- [ ] Branch is synced with the latest `upload` branch (`git rebase upload`)
 - [ ] No hardcoded secrets, passwords, or other sensitive data
 - [ ] New third-party libraries declared in NOTICE file (if applicable)
 - [ ] New files include AGPL v3 + GPL v3 copyright header (if applicable)
