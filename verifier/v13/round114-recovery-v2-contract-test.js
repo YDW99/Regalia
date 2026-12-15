@@ -97,7 +97,7 @@ exercise('schema v2 round trip',s=>{
     __setNow(4450);
     window.__snap=JSON.parse(JSON.stringify(_recoveryBuildSnapshot()));
   `);
-  check(run(s,'__snap.schemaVersion===2'),'snapshot declares schema v2');
+  check(run(s,'__snap.schemaVersion===3&&__snap.review===null'),'snapshot declares schema v3 (review=null outside review)');
   check(run(s,"Array.isArray(__snap.gameState.posCount)&&__snap.gameState.posCount.length===2&&__snap.gameState.posCount[0][0]===9001"),'live repetition Map is explicitly encoded');
   check(run(s,"Array.isArray(__snap.gameState.setupCastleMarks)&&__snap.gameState.setupCastleMarks.join(',')==='a1,h8'"),'live castling-marker Set is explicitly encoded');
   check(run(s,'__snap.stateHistory.length===2&&__snap.redoStack.length===1&&Array.isArray(__snap.stateHistory[1].state.posCount)&&Array.isArray(__snap.redoStack[0].state.posCount)'),'history and redo Maps survive JSON serialization');
