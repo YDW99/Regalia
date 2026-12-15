@@ -239,8 +239,30 @@ public class FileIoHelper {
                         _sameNormalized = new java.io.File(fallbackPath).getCanonicalPath()
                                 .equals(new java.io.File(path).getCanonicalPath());
                     } catch (Throwable _nt) {
-                        _sameNormalized = new java.io.File(fallbackPath).toPath().normalize().toString()
-                                .equals(new java.io.File(path).toPath().normalize().toString());
+                        // v1.2.4 round-163 (C1-1): java.nio.file.Path#toPath is API 26 on
+                        //   Android (minSdk 23, Lint NewApi). Normalize with java.io.File's
+                        //   URI (API 1): collapse duplicate separators and a trailing slash,
+                        //   keeping the same normalized-location semantics as before.
+                        // Inline (no java.util.function / java.nio.file: both are API 24+/26+
+                        //   on Android; minSdk is 23) so only java.io/URI APIs are used here.
+                        String[] _normPaths = {fallbackPath, path};
+                        for (int _k = 0; _k < _normPaths.length; _k++) {
+                            String n = new java.io.File(_normPaths[_k]).toURI().normalize().getPath();
+                            StringBuilder sb = new StringBuilder(n.length());
+                            char last = 0;
+                            for (int i = 0; i < n.length(); i++) {
+                                char c = n.charAt(i);
+                                if (c == '/' && last == '/') continue;
+                                sb.append(c);
+                                last = c;
+                            }
+                            String out = sb.toString();
+                            while (out.length() > 1 && out.endsWith("/")) {
+                                out = out.substring(0, out.length() - 1);
+                            }
+                            _normPaths[_k] = out;
+                        }
+                        _sameNormalized = _normPaths[0].equals(_normPaths[1]);
                     }
                     if (_sameNormalized) return true;
                     Log.w(TAG, "writeTextFile: primary path failed, content written to app-private "

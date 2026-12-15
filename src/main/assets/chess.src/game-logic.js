@@ -543,7 +543,7 @@ const _i18n={
 'pgn_cache_tags_saved':{zh:'已保存标签',en:'Tags saved for'},
 'pgn_cache_tags_save_failed':{zh:'标签保存失败',en:'Failed to save tags'},
 // v1.0.4 Round-5 Rev21: Tag filter / search
-'pgn_cache_search_placeholder':{zh:'搜索名称或标签…',en:'Search name or tags…'},
+'pgn_cache_search_placeholder':{zh:'搜索名称…',en:'Search by name…'},
 'pgn_cache_retention_note':{zh:'已保存的棋谱会一直保留，除非你手动删除',en:'Saved games stay until you delete them'},
 'pgn_cache_search_clear':{zh:'清除筛选',en:'Clear filter'},
 'pgn_cache_filter_all':{zh:'全部',en:'All'},
@@ -4088,6 +4088,10 @@ function onEngineGoFailed(requestId){
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
+// v1.2.4 round-163 (C1-7): a PGN import that exited review with resume deferred keeps
+//   the OLD game paused until it settles. Do not dispatch (or bump retries) meanwhile;
+//   failure rollback clears _reviewExitResumeState before resuming AI.
+if(typeof window!=='undefined'&&window._reviewExitResumeState&&window._reviewExitResumeState===gameState)return;
 // v1.2.4 round-124 (B5-03): a pending setup start must not dispatch an engine
 //   move from ANY entry — onEngineReady()'s delayed callback reaches here too,
 //   and the game only begins after the explicit time-control choice.
@@ -4151,6 +4155,8 @@ setTimeout(()=>{
 // P0 FIX: Validate state freshness — game may have changed during 0ms delay
 if(_queuedRequestId!==_aiMoveRequestId)return;
 if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAIThinking)return;
+// v1.2.4 round-163 (C1-7): same pause guard before the delayed dispatch too.
+if(typeof window!=='undefined'&&window._reviewExitResumeState&&window._reviewExitResumeState===gameState)return;
 // Level 7: probe tablebase for endgame positions (7 pieces or fewer) before Stockfish
 // v1.2.1 round-11 (review fix): restore the typeof guard around pieceCountLE7.
 //   tablebase.js is loaded AFTER game-logic.js in build-chess.py's module

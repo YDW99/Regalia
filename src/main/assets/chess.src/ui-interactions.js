@@ -307,10 +307,14 @@ function _closeCastleDisambigDialog(){
  */
 function _askSetupGameStart(){
   if(typeof document==='undefined'||!document.body||typeof document.createElement!=='function')return;
-  window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};
-  // v1.2.4 round-139b: the base field keeps its OWN edit draft (see _refreshSetupStartFields).
-  window._setupStartBaseDraft=null;
-  window._setupStartIncDraft=null;window._setupStartDelayDraft=null;
+  // v1.2.4 round-163 (C1-3): cancel keeps the user's in-progress time-control choice,
+  //   so only seed the default when there is no preserved config. Confirming clears it.
+  if(!window._setupStartCfg||typeof window._setupStartCfg!=='object'){
+    window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};
+    // v1.2.4 round-139b: the base field keeps its OWN edit draft (see _refreshSetupStartFields).
+    window._setupStartBaseDraft=null;
+    window._setupStartIncDraft=null;window._setupStartDelayDraft=null;
+  }
   const ov=document.createElement('div');ov.className='dov app-modal';
   ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label',T('setup_start_title'));
   const dlg=document.createElement('div');dlg.className='dlg';dlg.style.maxWidth='380px';
@@ -320,7 +324,7 @@ function _askSetupGameStart(){
     // v1.2.4 round-124 (B10-06): the selector gets a visible label associated by id.
     +'<label for="setupStartType" style="display:block;font-size:.78rem;color:var(--muted);margin-bottom:4px">'+T('time_control_type')+'</label>'
     +'<select id="setupStartType" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;margin-bottom:10px" onchange="window._setupStartCfg.type=this.value;_refreshSetupStartFields()">';
-  for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]==='off'?' selected':'')+'>'+T(pair[1])+'</option>';}
+  for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]===window._setupStartCfg.type?' selected':'')+'>'+T(pair[1])+'</option>';}
   html+='</select><div id="setupStartFields"></div>'
     +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-s" style="flex:1 1 auto;justify-content:center;margin-top:4px" onclick="_cancelSetupGameStart()">'+T('btn_cancel')+'</button><button type="button" class="btn btn-p" style="flex:1 1 auto;justify-content:center;margin-top:4px" onclick="_confirmSetupGameStart()">'+T('setup_start_begin')+'</button></div>';
   dlg.innerHTML=html;ov.appendChild(dlg);
@@ -340,10 +344,11 @@ function _cancelSetupGameStart(){
     else if(ov.parentNode)ov.parentNode.removeChild(ov);
   }
   if(typeof window!=='undefined'){
-    window._setupStartOverlay=null;window._setupStartCfg=null;
-    window._setupStartBaseDraft=null;window._setupStartIncDraft=null;window._setupStartDelayDraft=null;
+    window._setupStartOverlay=null;
+    // v1.2.4 round-163 (C1-3): keep _setupStartCfg and the field drafts intact so a
+    //   cancelled dialog can be reopened with the same time-control selection; setup
+    //   mode, the board, pieces and the pending flag are left exactly as they were.
   }
-  if(typeof setSetupStartPending==='function')setSetupStartPending(false);
   try{if(typeof render==='function')render();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
 // v1.2.4 round-139e: the draft read and the listener wiring moved out of
@@ -410,22 +415,23 @@ function _confirmSetupGameStart(){
       return;
     }
   }
+  // v1.2.4 round-163 (C1-3): re-validate the position before committing. An invalid
+  //   position stays in setup mode and shows the editor errors (dialog closed).
+  setupErrors=validateSetupPosition(gameState);
+  if(!Array.isArray(setupErrors))setupErrors=[];
+  if(setupErrors.length>0){
+    try{showToast(T('setup_error_title'));}catch(e){}
+    _cancelSetupGameStart();
+    return;
+  }
   const ov=window._setupStartOverlay;
   if(ov&&typeof _closeModal==='function')_closeModal(ov);
   else if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
   window._setupStartOverlay=null;window._setupStartCfg=null;
   if(typeof window!=='undefined'){window._setupStartBaseDraft=null;window._setupStartIncDraft=null;window._setupStartDelayDraft=null;}
-  if(typeof setDlgTimeControl==='function')setDlgTimeControl({type:cfg.type,baseSec:_baseMin*60,incrementSec:_incSec,delaySec:_delaySec});
-  if(typeof setSetupStartPending==='function')setSetupStartPending(false);
-  if(typeof initGameClocks==='function')initGameClocks();
-  // v1.2.4 round-124 (B5-12): the first move's elapsed time starts HERE — the
-  //   wait in this dialog is not thinking time and must not reach %emt.
-  if(typeof setTurnStartTime==='function')setTurnStartTime(_monoNow());
-  // The initial undo snapshot was taken before the choice — refresh its clocks.
-  if(Array.isArray(stateHistory)&&stateHistory.length&&typeof _snapshotClocks==='function')stateHistory[0].clocks=_snapshotClocks();
-  render();
-  if(typeof requestEngineEval==='function')requestEngineEval();
-  if(!gameOver&&gameState.currentTurn!==playerColor&&typeof doAIMove==='function'){doAIMove();}
+  // v1.2.4 round-163 (C1-3): destructive commit + toggleSetup now happen only here,
+  // after both the time fields and the position validated.
+  _commitSetupGameStart({type:cfg.type,baseSec:_baseMin*60,incrementSec:_incSec,delaySec:_delaySec});
 }
 
 function _getCastlingRookForClick(kingPos,clickedPos){
@@ -1203,6 +1209,8 @@ function _showStatsPgnHandoffPrompt(pgnText,reqNo){
   // v1.2.4 round-154 (N56): only a dialog that REALLY opened owns it — a refused handoff
   //   must leave the number free for the direct path, not swallow the import silently.
   if(_handoffOv&&typeof window!=='undefined'&&reqNo!=null)window._statsImportBackTakenReq=reqNo;
+  // v1.2.4 round-163 (C1-8): explicit takeover result for the Java receipt protocol.
+  return !!_handoffOv;
 }
 
 /** P1-18: engine exists but JS bridge is gone. BACK = Later (no retry). */
@@ -1956,7 +1964,21 @@ _withPGNSaveCheck(_exitSetupImpl);}
 //   is either null or a valid {row,col} object before proceeding. This
 //   catches any future regression that might leave these fields in an
 //   inconsistent state.
+// v1.2.4 round-163 (C1-3): opening the start dialog is NON-destructive. The board,
+// setupMode, markers and _setupFEN stay untouched until _confirmSetupGameStart().
 function _exitSetupImpl(){
+  setupErrors=validateSetupPosition(gameState);
+  if(!Array.isArray(setupErrors))setupErrors=[];
+  if(setupErrors.length>0){render();return;}
+  if(typeof setSetupStartPending==='function')setSetupStartPending(false);
+  if(typeof _askSetupGameStart==='function')_askSetupGameStart();
+}
+
+// v1.2.4 round-163 (C1-3): commit the setup position as a new game. Runs ONLY from
+// _confirmSetupGameStart() after validation. toggleSetup() exits setup mode while
+// setupStartPending stays true so _finishToggleSetupExit() skips clock/eval/AI; this
+// function then finishes those steps with the validated time control.
+function _commitSetupGameStart(tc){
 // v1.2.3 round-49 Stage-3 (review-2 P1): drop the setup-entry snapshot BEFORE
 //   the destructive restart below. The modification gate has already run (in
 //   exitSetup(), pre-destruction); a lingering snapshot here could re-trigger
@@ -2113,10 +2135,21 @@ if(typeof setChess960Mode==='function'&&typeof isChess960Mode==='function'&&type
 // If the setup position has black to move, prepend null placeholder so the first
 // real move (black's) lands in the black slot, not the white slot.
 _prependBlackToMovePlaceholder();
-// v1.2.4 round-124 (P14): leave setup, then ask for the explicit start choice.
+// v1.2.4 round-163 (C1-3): exit setup with pending=true so _finishToggleSetupExit()
+// skips clock resume/eval/AI; the tail below finishes them with the chosen clock.
 if(typeof setSetupStartPending==='function')setSetupStartPending(true);
 toggleSetup();
-if(typeof _askSetupGameStart==='function')_askSetupGameStart();
+if(typeof setSetupStartPending==='function')setSetupStartPending(false);
+if(typeof setDlgTimeControl==='function'&&tc)setDlgTimeControl(tc);
+if(typeof initGameClocks==='function')initGameClocks();
+// v1.2.4 round-124 (B5-12): the first move's elapsed time starts HERE — the
+//   wait in this dialog is not thinking time and must not reach %emt.
+if(typeof setTurnStartTime==='function')setTurnStartTime(_monoNow());
+// The initial undo snapshot was taken before the choice — refresh its clocks.
+if(Array.isArray(stateHistory)&&stateHistory.length&&typeof _snapshotClocks==='function')stateHistory[0].clocks=_snapshotClocks();
+if(typeof render==='function')render();
+if(typeof requestEngineEval==='function')requestEngineEval();
+if(!gameOver&&gameState.currentTurn!==playerColor&&typeof doAIMove==='function'){doAIMove();}
 }
 
 function setupClick(r,c){
@@ -2279,8 +2312,12 @@ function _savePGNYes(){
   // v1.2.4 round-153 (O03): park the pending action BEFORE the export starts. The
   //   annotation answer only REQUESTS the write (the SAF picker is still open), so the
   //   follow-up may run only on this export's success receipt — onPGNExported(true).
-  if(cb)_pgnSaveAwaitReceipt(cb);
-  try{exportPGNToFile();}catch(e){console.warn('PGN export during save prompt failed',e);_pgnExportReceipt(false);}
+  // v1.2.4 round-163 (C1-5/C1-6): this save-then-continue path forces variation
+  // inclusion (without touching the global showVariations preference) and passes
+  // its pending token so the snapshot is refreshed right before PGN construction.
+  let _saveExportToken=null;
+  if(cb)_saveExportToken=_pgnSaveAwaitReceipt(cb);
+  try{exportPGNToFile(true,_saveExportToken);}catch(e){console.warn('PGN export during save prompt failed',e);_pgnExportReceipt(false);}
   if(typeof window!=='undefined')window._pgnExportDialogResult=undefined;
   if(cb){
     // Wait for the annotation dialog to be dismissed before executing cb.
@@ -2360,6 +2397,7 @@ function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingSeq=_pgnExportMoveSeq();
   _pgnExportPendingResult=_pgnExportResultNow();
   _pgnExportPendingToken++;
+  const _registeredToken=_pgnExportPendingToken;
   showSavePGNPrompt=false;
   _pendingActionAfterSave=null;
   if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
@@ -2375,6 +2413,20 @@ function _pgnSaveAwaitReceipt(cb){
     _pgnExportStaleId=_timedOutId;
     _pgnExportStaleTimer=setTimeout(function(){_pgnExportStaleTimer=0;_pgnExportStaleId=null;},60000);
   },60000);
+  return _registeredToken;
+}
+// v1.2.4 round-163 (C1-6): the annotation dialog can stay open while the AI moves.
+// Refresh the parked receipt snapshot at the SAME synchronous instant as
+// _buildPGNString() (inside the export callback), so the validation still rejects
+// any move arriving AFTER construction but does not misjudge pre-build changes.
+function _pgnSaveRefreshSnapshot(token){
+  if(token===undefined||token===null)return false;
+  if(token!==_pgnExportPendingToken||!_pgnExportPendingAction)return false;
+  _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
+  _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
+  _pgnExportPendingSeq=_pgnExportMoveSeq();
+  _pgnExportPendingResult=_pgnExportResultNow();
+  return true;
 }
 function _pgnExportStarted(requestId){
   if(requestId==null)return;
@@ -2700,7 +2752,10 @@ function _showExitConfirmDialog(){
   html+='</div>';
   dlg.innerHTML=html;
   overlay.appendChild(dlg);
+  let _settled=false;
   function _dismiss(exit){
+    if(_settled)return;
+    _settled=true;
     window._exitConfirmDialogDismiss=null;
     window._exitConfirmDialogOverlay=null;
     _closeModal(overlay);
@@ -2716,7 +2771,8 @@ function _showExitConfirmDialog(){
       //   the recovery snapshot before the Activity is finished.
       // v1.2.4 round-162 (B-03): when BOTH backends failed (nativeOk===false && localOk===false)
       //   show a SECOND confirmation ("存档写入失败，仍要退出？") instead of exiting silently.
-      //   The same failure never re-prompts within 6 seconds.
+      // v1.2.4 round-163 (C1-2): suppression is scoped to THIS exit request only (the local
+      //   _settled guard above); a NEW explicit exit always runs its own save + failure confirm.
       let _sr=null;
       try{
         if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function'){
@@ -2724,20 +2780,14 @@ function _showExitConfirmDialog(){
         }
       }catch(e){console.warn('[UI]',e?.message?e.message:e);}
       if(_sr&&_sr.attempted===true&&_sr.nativeOk!==true&&_sr.localOk!==true){
-        const _now=Date.now();
-        if(!(typeof window!=='undefined'&&window._exitSaveFailedPromptSuppressUntil&&_now<window._exitSaveFailedPromptSuppressUntil)){
-          if(typeof window!=='undefined')window._exitSaveFailedPromptSuppressUntil=_now+6000;
-          _showExitSaveFailedDialog();
-          return;
-        }
+        _showExitSaveFailedDialog();
+        return;
       }
       _doExitAppNow();
       return;
     }
-    // Cancel: stay in the app — suppress a follow-up exit-save for 6 seconds
-    // (v1.2.4 round-162 B-03) so a stray exit-trigger cannot silently overwrite
-    // the crash snapshot the user just declined to exit with.
-    if(typeof window!=='undefined')window._exitSaveSuppressedUntil=Date.now()+6000;
+    // Cancel: stay in the app. Do NOT arm a cross-request suppression window:
+    // a later explicit exit must still save and confirm normally (C1-2).
     render();
   }
   overlay._cb=_dismiss;
@@ -2784,7 +2834,10 @@ function _showExitSaveFailedDialog(){
   html+='</div>';
   dlg.innerHTML=html;
   overlay.appendChild(dlg);
+  let _settled=false;
   function _dismiss(exitAnyway){
+    if(_settled)return;
+    _settled=true;
     window._exitSaveFailDialogDismiss=null;
     window._exitSaveFailDialogOverlay=null;
     _closeModal(overlay);
@@ -2855,13 +2908,14 @@ function _renameHumanPlayer(){
 function _showStatsImportBackPrompt(pgnText,reqNo){
   if(!pgnText){
     showToast(T('stats_import_back_no_pgn'));
-    return;
+    return false;
   }
   // v1.2.4 round-126: the SAME request must not be taken over twice when the handoff
   //   script runs again — only a new request number imports.
+  // v1.2.4 round-163 (C1-8): an already-taken duplicate is still handled (true).
   // v1.2.4 round-160 (N25): a request refused because a save is busy has NOT been taken
   //   over, so its number is registered only after _withPGNSaveCheck() accepts the action.
-  if(reqNo!=null&&window._statsImportBackTakenReq===reqNo)return;
+  if(reqNo!=null&&window._statsImportBackTakenReq===reqNo)return true;
   var _markTaken=function(){if(reqNo!=null)window._statsImportBackTakenReq=reqNo;};
   // v1.0.8 PHASE 19 (bug fix): Close over pgnText directly instead of stashing
   // in a module-level global. The global stash had a race: if this function was
@@ -2888,8 +2942,9 @@ function _showStatsImportBackPrompt(pgnText,reqNo){
   };
   // Use the existing _withPGNSaveCheck mechanism: if there are move records,
   // show the "💾 Save PGN file?" prompt first; otherwise import directly.
-  if(_withPGNSaveCheck(importAction)===false)return;   // v1.2.4 round-160 (N25): busy = not taken
+  if(_withPGNSaveCheck(importAction)===false)return false;   // v1.2.4 round-160 (N25): busy = not taken
   _markTaken();
+  return true;
 }
 
 /**

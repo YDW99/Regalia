@@ -484,11 +484,6 @@ function _recoverySaveSnapshotNow(exitSave){
   // v1.2.4 round-162 (B-03): return {attempted, skipped, nativeOk, localOk} so the
   // exit-confirm dialog can tell the user when BOTH backends failed.
   try{
-    // v1.2.4 round-162 (B-03): after the user cancels the exit dialog, do not
-    // write an exit-save for the next 6 seconds (cleared by new game/restore/discard).
-    if(exitSave===true&&typeof window!=='undefined'&&window._exitSaveSuppressedUntil&&Date.now()<window._exitSaveSuppressedUntil){
-      return{attempted:false,skipped:true,reason:'exit-suppressed',nativeOk:false,localOk:false};
-    }
     const R=(typeof window!=='undefined')?window._recovery:null;
     if(R&&R.applying)return{attempted:false,skipped:true,reason:'applying',nativeOk:false,localOk:false};
     // v1.2.4 round-125: only an UNTOUCHED default position is skipped. A custom start,
@@ -1076,7 +1071,6 @@ function _recoveryDecision(kind){
   const R=(typeof window!=='undefined')?window._recovery:null;
   if(!R||!R.active)return false;
   R.active=false;
-  if(typeof window!=='undefined')window._exitSaveSuppressedUntil=0;
   if(R.timerId){clearTimeout(R.timerId);R.timerId=0;}
   const snap=R.snapshot;
   const stateRef=R.stateRef;
@@ -6927,9 +6921,11 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
 }
 
 function _resetGameUIState(keepReviewEval){
-  // v1.2.4 round-162 (B-03): a new game (or restore/import) clears the exit-save
-  // suppression window armed by a cancelled exit dialog.
-  if(typeof window!=='undefined')window._exitSaveSuppressedUntil=0;
+  // v1.2.4 round-163 (B4): a game-state reset while the save-failed confirmation is open
+  // must dismiss it through its owner (remove overlay + clear BACK hook).
+  if(typeof window!=='undefined'&&typeof window._exitSaveFailDialogDismiss==='function'){
+    try{window._exitSaveFailDialogDismiss(false);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
   // v1.2.4 round-137: an accepted draw claim belongs to the game it ended — a fresh game must not
   //   inherit it (the same position recurring would be judged a terminal draw at once).
   if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(null,null);
@@ -7291,6 +7287,9 @@ function _resetGameUIState(keepReviewEval){
   if(typeof _sfWdlL!=='undefined')_sfWdlL=-1;
   // v1.2.4 round-125: a snapshot RESTORE of the same game keeps the cache (see
   //   _recoveryApplySnapshot); every other entry point still clears it.
+  // v1.2.4 round-163 (C2-2): a fresh game must not inherit the previous batch's
+  //   completed-step set (it is seeded fresh at the next analyze-all start).
+  if(typeof _reviewBatchCompletedSteps!=='undefined')_reviewBatchCompletedSteps=null;
   if(!keepReviewEval&&_reviewEvalCache !== undefined&&_reviewEvalCache&&typeof _reviewEvalCache.clear==='function'){
     try{_reviewEvalCache.clear();}catch(e){console.warn('_resetGameUIState: review eval cache clear failed',e);}
   }
@@ -7607,10 +7606,22 @@ function reviewAnalyzeAll(){
   }catch(e){console.warn('[UI] engineEvalDeepBeginBatch failed:',e?.message?e.message:e);}
   // v1.0.4 Rev24: If every step is already cached, complete INSTANTLY.
   // v1.0.8 PHASE 15: Analyze-all now includes step 0 (the initial position).
-  // v1.2.4 round-161 (N09): a new batch starts with an EMPTY completed-step set — the
+  // v1.2.4 round-161 (N09): a new batch starts with a fresh completed-step set — the
   //   previous batch's set must not make this one skip steps it never analyzed.
+  // v1.2.4 round-163 (C2-2): seed it with the steps currently resident in the cache
+  //   (valid integer keys in 0.._lastStep); later evictions still count as completed.
   _reviewBatchCompletedSteps=new Set();
   const _lastStep=moveRecords.length; // = reviewStates.length - 1
+  try{
+    if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
+      for(const _k of _reviewEvalCache.keys()){
+        let _n=NaN;
+        if(typeof _k==='number')_n=_k;
+        else if(typeof _k==='string'&&/^[0-9]+$/.test(_k))_n=Number(_k);
+        if(Number.isInteger(_n)&&_n>=0&&_n<=_lastStep)_reviewBatchCompletedSteps.add(_n);
+      }
+    }
+  }catch(e){console.warn('[UI] seed batch completed steps failed:',e?.message?e.message:e);}
   let _uncachedCount=0;
   for(let i=0;i<=_lastStep;i++){
     if(!_batchStepDone(i))_uncachedCount++;
@@ -7838,12 +7849,12 @@ function _triggerPendingPostBatchActions(_pendingSave, _pendingStats){
       if(window._pendingStatsOpenTimer)clearTimeout(window._pendingStatsOpenTimer);
       // v1.2.4 round-162 (N02/N04): the batch just completed — do NOT re-run the
       // completeness gate (LRU cannot hold every step of a big game, so the gate would
-      // start a fresh batch again and again). One-shot bypass consumed by openStatsPage().
-      window._statsBatchCompleteBypass=true;
+      // start a fresh batch again and again).
+      // v1.2.4 round-163 (C2-1): pass the bypass explicitly to THIS call only.
       window._pendingStatsOpenTimer=setTimeout(function(){
         window._pendingStatsOpenTimer=0;
         if(typeof _pgnImportGeneration!=='undefined'&&_pgnImportGeneration!==_statsGen)return;
-        try{if(typeof openStatsPage==='function')openStatsPage();}
+        try{if(typeof openStatsPage==='function')openStatsPage(true);}
         catch(e){console.error('Deferred openStatsPage failed:',e);}
       },150);
     }catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -8185,6 +8196,75 @@ function _resumeGameAfterReviewExit(){
   }
 }
 
+// v1.2.4 round-163 (C1-4): shared record-prefix helpers for continueFromReview().
+// stateHistory entries snapshot the moveRecords BEFORE their move, so a history
+// entry is located by matching its recorded prefix (not by its array index),
+// which stays correct for black-to-move [null] placeholders, skipped tokens,
+// undo-reordered histories and the 200-entry cap.
+function _moveRecordTokenSame(a,b){
+  if(a===b)return true;
+  if(a==null||b==null)return false;
+  const _pos=function(p){
+    if(typeof p==='string')return p;
+    if(p&&typeof p==='object'&&typeof p.row==='number'&&typeof p.col==='number')return p.row+','+p.col;
+    return String(p);
+  };
+  return _pos(a.from)===_pos(b.from)&&_pos(a.to)===_pos(b.to)
+    &&(a.promotion||null)===(b.promotion||null)
+    &&!!a.isCastling===!!b.isCastling
+    &&String(a.notation||'')===String(b.notation||'');
+}
+function _recordsPrefixMatch(prefix,full,maxLen){
+  if(!Array.isArray(prefix)||!Array.isArray(full))return false;
+  if(typeof maxLen==='number'&&prefix.length>maxLen)return false;
+  if(prefix.length>full.length)return false;
+  for(let i=0;i<prefix.length;i++){
+    if(!_moveRecordTokenSame(prefix[i],full[i]))return false;
+  }
+  return true;
+}
+function _rebuildReviewContinueHistory(history,keptRecords,keepState,keepLM,clocks){
+  const kept=[];
+  if(Array.isArray(history)){
+    for(const entry of history){
+      if(!entry||!Array.isArray(entry.moveRecords))continue;
+      if(entry.moveRecords.length>=keptRecords.length)continue;
+      if(_recordsPrefixMatch(entry.moveRecords,keptRecords))kept.push(entry);
+    }
+  }
+  if(!kept.length){
+    // Preserve stateHistory[0] as the fallback base (e.g. step 0 / black-first [null]).
+    const fallback=(Array.isArray(history)&&history[0])?history[0]:null;
+    if(fallback&&typeof fallback==='object'){
+      kept.push(fallback);
+    }else{
+      kept.push({state:cloneS(keepState),selectedSquare:null,legalMvs:[],moveRecords:keptRecords.slice(),lastMove:keepLM?{from:{...keepLM.from},to:{...keepLM.to}}:null,gameOver:null,clocks:clocks||null});
+    }
+  }
+  return kept;
+}
+function _findReviewContinueClocks(history,fullRecords,k){
+  if(!Array.isArray(history))return null;
+  const target=Array.isArray(fullRecords)?fullRecords.slice(0,k):[];
+  // 1) Exact record-prefix entry (snapshot taken right after k moves).
+  for(const entry of history){
+    if(entry&&Array.isArray(entry.moveRecords)&&entry.moveRecords.length===k
+       &&_recordsPrefixMatch(entry.moveRecords,target)&&entry.clocks){
+      return entry.clocks;
+    }
+  }
+  // 2) Nearest shorter matching prefix that still carries clocks.
+  let best=null;
+  for(const entry of history){
+    if(!entry||!Array.isArray(entry.moveRecords))continue;
+    const len=entry.moveRecords.length;
+    if(len>k||!entry.clocks)continue;
+    if(!_recordsPrefixMatch(entry.moveRecords,target))continue;
+    if(!best||len>best.len)best={len:len,clocks:entry.clocks};
+  }
+  return best?best.clocks:null;
+}
+
 // v1.2.4 round-162 (A1): "continue from here" — truncate the game at review
 // step k and keep playing from that position. D1: no confirmation dialog.
 // The button is disabled at the live step and while the AI is thinking.
@@ -8198,19 +8278,19 @@ function continueFromReview(k){
   const _keepState=cloneS(reviewStates[k].state);
   const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
   const _prevReviewStep=reviewStep;
+  // v1.2.4 round-163 (C1-4): capture the FULL records/history and the branch-point
+  // clocks BEFORE teardown/truncation; locate them by record prefix (not index).
+  const _fullRecords=Array.isArray(moveRecords)?moveRecords.slice():[];
+  const _origHistory=Array.isArray(stateHistory)?stateHistory.slice():[];
+  const _branchClocks=_findReviewContinueClocks(_origHistory,_fullRecords,k);
   try{if(typeof playSound==='function')playSound('exitReview');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   _teardownReviewSession();
-  // Truncate the game record at k moves.
+  // Truncate the game record at k moves (keeping [null]/skipped placeholders).
   gameState=_keepState;
   lastMove=_keepLM;
-  moveRecords=Array.isArray(moveRecords)?moveRecords.slice(0,k):[];
+  moveRecords=_fullRecords.slice(0,k);
   _redoStack=[];
-  // stateHistory entries store the position BEFORE each move (moveRecords length
-  // equals the entry index for a healthy linear history). Keep only a prefix whose
-  // tail is still consistent: entry i must carry i earlier moves.
-  let _sh=Array.isArray(stateHistory)?stateHistory.slice(0,k):[];
-  while(_sh.length>0&&!(_sh[_sh.length-1]&&Array.isArray(_sh[_sh.length-1].moveRecords)&&_sh[_sh.length-1].moveRecords.length===_sh.length-1))_sh.pop();
-  stateHistory=_sh;
+  stateHistory=_rebuildReviewContinueHistory(_origHistory,moveRecords,_keepState,_keepLM,_branchClocks);
   // A kept skipped-move placeholder keeps the repetition history unknown.
   try{
     if(typeof _getSkippedMoveRecordIdx==='function'){
@@ -8243,7 +8323,11 @@ function continueFromReview(k){
   if(typeof _invalidateCachesForUndoneMoves==='function')_invalidateCachesForUndoneMoves(moveRecords.length);
   if(typeof _resetEvalState==='function')_resetEvalState();
   _cachedBwrap=null;_cachedStatus=null;_cachedStatusKey='';
-  // Resume the clock: rebase the side-to-move timestamp so the review time is not deducted.
+  // v1.2.4 round-163 (C1-4): restore the branch point's clock snapshot (found by
+  // record prefix), then rebase so the review time is not deducted.
+  if(_branchClocks&&typeof _restoreClocks==='function'){
+    try{_restoreClocks(_branchClocks);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
   try{if(typeof _resumeGameClock==='function')_resumeGameClock();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   if(typeof setTurnStartTime==='function'&&typeof _monoNow==='function')setTurnStartTime(_monoNow());
   render();

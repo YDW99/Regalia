@@ -1763,9 +1763,20 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 引擎与缺 `.so`（D + G + D7）：`_hydrateStrengthFromNative()` 启动/onEngineReady/首次派发前水合，未知强度派发 level 8 不改写持久化；`_hideLoadingOverlay()` 不再宣告就绪，错误/超时各带终态文案；缺引擎跳过重试并置 `_engineUnavailable`（难度条与分析按钮置灰 + 常驻提示条）。
 - 评审（N01–N32）：N01 棋钟遵守暂停标记；N02/N04 批次完成后一次性跳过完成度门禁（大棋谱不重复起批、不要求全驻留 LRU）；N05 stop 等待结束消费序号；N08/N07/N09 等按报告落点处理；N10/N15/N20 设置导出取消按 ID 释放（`onSettingsExportCancelled`）；N13/N14 统计页终局/无引号 FEN；N16 FileIoHelper 路径规范化比较；N17 EngineConfigHelper 按实际发送结果报告派发；N18/N19/N22 StatsActivity 写入资格按 token 交接与失败回执；N20 SafPickerHelper 取消/空 Intent 带 ID 结算；N23 BACK 异常退出按代次校验；N24 summary.yml 全角化 `#`/`GH-`；N25 仅 branch push 修复 gradlew；N26/N27 build-chess.py 共享 JS 空白集与 `export$` 边界；N28/N29 见 BUILDING.md；N30 四份文档统一到 `upload`；N31 本台账；N32 EngineService 按实例消费延迟提示。N06 不采纳。
 - 文档：README/README.license 复核；中英文 HTML 说明书更新日志顶部补 round-162 条目（更新日志保持新→旧）；README/BUILDING/PRIVACY/PATCH-NOTES 同步。
-- 构建：bundle 两次重建一致，3,2163 LF / 1,988,771 B / `7a3b8c6e9791faeac74f3517b25231772b240424ff108a942729870b32b261c6`；v11/v13 `BUNDLE_SHA256` 与 wiki `fact:*` 同批推进。release APK 使用上传 key 签名（`45bc6d36…`），v1/v2/v3 齐全。
+- 构建：bundle 两次重建一致，3,2164 LF / 1,988,840 B / `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215`；v11/v13 `BUNDLE_SHA256` 与 wiki `fact:*` 同批推进。release APK 使用上传 key 签名（`45bc6d36…`），v1/v2/v3 齐全。
 
 
 ### round-162 修订（实测修复）
 
 - 「♔ 从此处继续」按钮的王字图标改为跟随玩家自己的行棋颜色（`playerColor`，与顶栏「♔ 自由开局」按钮同源），不再取复盘步面的行棋方。bundle 重建为 3,2164 LF / 1,988,840 B / `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215`。
+
+## v1.2.4 round-163（2026-12-16）— PR #68 评审清单分诊（29 条采纳 / 21 条剔除）+ 测试补全
+
+- **A 生成端导出过滤（不改屏幕）**：`formatCalTag`/`_filterDuplicateBlueArrows` 只对导出的 `%cal` 蓝黄重复箭头去重（保留 `Yf6d8` 等），`%csl` 与屏幕渲染缓存/`_computeThreatArrows`/初始局面注解链路保持原样；二次导出幂等。
+- **C1 数据链/交互**：C1-1 `FileIoHelper` fallback 仅用 API 23 可用的 `java.io.File#toURI().normalize()`（无 `java.nio.file.toPath`/`java.util.function`，Lint NewApi 0）；C1-2 退出保存弹窗幂等结算、去掉 6 秒抑制（二次明确退出仍完整保存与失败确认），失败弹窗 BACK 走取消，重置清理 overlay+dismiss；C1-3 摆棋开始对局确认前不改局面，取消/BACK 保留摆棋与时钟草稿；C1-4 续弈按记录前缀重建历史并按前缀找回分支时钟快照（白先/黑先 `[null]`/乱序/空历史）；C1-5/C1-6 保存后继续强制含变例、快照在 PGN 构建时同一瞬间取证且不放松校验；C1-7 复盘退出等待导入时 `doAIMove` 入口与延迟派发双重守卫；C1-8 统计页导入回执严格 boolean `ok/deferred/not-taken`，JS 未接管时 Java 保留 PGN。
+- **C2 统计批次与 NAG**：C2-1 统计页缺项门禁改用每次调用显式参数 `openStatsPage(true)`，删除全局 `_statsBatchCompleteBypass`；C2-2 批次完成集合与 2000 条 LRU 缓存解耦，计数含全部已完成步且合法整数步校验；C2-3 已确认将杀哨兵与 NAG 阈值对齐（预见兑现将杀不误标 `$3`）；C2-4 `formatNagToken` 只接受合法整数并安全回退。
+- **C3 引擎/设置/选择器**：C3-1 bestmove 暂存槽绑定 go-start ack owner，旧 reader 迟到 bestmove 丢弃且不污染新槽；C3-2 `_isPondering` 的状态检查与清零统一进 `_discardFlagLock`（startPonder/ponderHit/stopPonder/teardown/bestmove）；C3-3 `engine_file_missing` 清理已排队重启定时器；C3-4 设置导入前捕获 Elo 草稿、水合重绘后按需回填；C3-5 `SafPickerHelper` 导入回调按 `#_engineConfigOverlay` 精确移除弹窗，不再用通用 `.dov[role="dialog"]`。
+- **C4 验证器与文档**：C4-1 v11/v13 `source_archive.payload_files()` 排除 linked worktree 的 `.git` 指针/符号链接；C4-2 BUILDING 示例键名 `releaseKeystorePath`；C4-3 卸载说明区分 `com.Regalia.debug` 共存与同包名签名冲突；C4-4 README 限定残局库“不会自动查询”且保留手动查询。B3：棋谱搜索占位符改「搜索名称… / Search by name…」，合并 CONTRIBUTING 重复 upload 行，修正 PATCH-NOTES 旧 bundle 指标与 `PgnCacheManager` 的 `evictIfNeeded` 过时注释（round-162 D2 起无自动淘汰），9 处台账当前摘要与 README.license 同步到 round-163。
+- **B1/B2/B4 测试补全**：补复盘保存/恢复第 k 步与 schema v3/v2 兼容、无自动淘汰 30×120KB 运行时检查、缺引擎加载页文案与置灰/常驻提示、空引擎设置加载态与 mutators 保护、重置清 overlay+dismiss、二次退出确认与 BACK、C1/C2/C3/C4 各契约断言；未新增 verifier 脚本或夹具文件。
+- **验证**：`round112-run-all` 7/7、`round114-run-all` 11 scripts / 554 PASS、`round115-run-all` 5 scripts / 116 PASS、`round116-run-all` 3 scripts / 37 PASS；`pgn-clock-nag-test.js` 50/50；`source-checks.py` 24/24；`syntax-checks.py`、`source-gate.py`（38 checks）、`wiki-facts.py`、`wiki-links.py`、`wiki-ledger.py`、`round113-workflow-contract` 12/12、`round113-eval-contract` 49/49 全通过；`./gradlew lintRelease` 0 errors（36 warnings）；无 APK 构建。
+- **bundle**：两次 `build-chess.py` 且 cmp 一致，**32,391 LF / 2,000,863 B / `86d215565b5734f396786dc412ee2efc60a3c66aa643fe187bd1411e7e230ff9`**；v11/v13 `BUNDLE_SHA256`、wiki `fact:*`、9 处台账头与 `java-lines` 20702 同批更新。未改 `build.gradle`、版本号（1.2.4/10204）与 `.github/*`。

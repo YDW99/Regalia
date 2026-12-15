@@ -976,7 +976,9 @@ public class SafPickerHelper {
             // v1.2.4 round-158 (N88): the dialog teardown is ordered with THIS pick on the
             //   UI thread — posted from the worker it could run after a newer pick opened
             //   its own dialog and close that one instead.
-            callbacks.postJsCallback("try{showEngineConfig=false;var d=document.querySelector('.dov[role=\"dialog\"]');if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay');if(fb)fb.remove();}catch(e){}");
+            // v1.2.4 round-163 (C3-5): remove ONLY this feature's overlay by id; the old
+            //   first-dialog selector could delete an unrelated modal (setup-start confirm).
+            callbacks.postJsCallback("try{showEngineConfig=false;var d=document.getElementById('_engineConfigOverlay');if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay');if(fb)fb.remove();}catch(e){}");
         }
         // v1.2.4 round-94 (P1-23): this method is called from
         //   MainActivity.onActivityResult (UI thread). Reading a cloud-backed

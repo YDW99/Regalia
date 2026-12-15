@@ -4563,20 +4563,23 @@ and the **exact engine** (100,695,968 B / `ffd8fc20…`); `zip_entries=34 crc_ok
 - **N28 — release keystore missing: tell the two failures apart.** `build.gradle`
   refuses a release build when no signing config is present. If the error names
   the configured path as missing, the environment variable
-  `RELEASE_KEYSTORE_PATH` (or `../keystore.properties` `storeFile`) points to a
+  `RELEASE_KEYSTORE_PATH` (or `../keystore.properties` `releaseKeystorePath`) points to a
   file that does not exist — check the path and that the keystore backup was
   extracted. If it says "Release keystore not configured", none of
   `RELEASE_KEYSTORE_PATH` / `RELEASE_KEYSTORE_PASSWORD` / `RELEASE_KEY_ALIAS` /
   `RELEASE_KEY_PASSWORD` (or `../keystore.properties`) was provided — export all
   four variables (or create the properties file beside the project). Never
   substitute a debug keystore for a release build.
-- **N29 — migrating from an existing debug install.** A device that already has
-  a debug-signed Regalia installed cannot receive an update signed with the
-  release key (Android refuses the signature mismatch). Uninstall the debug
-  build first (this removes app-private data such as PGN library and eval cache;
-  export anything you need before uninstalling), then install the release APK.
-  Because the release certificate (`45bc6d36…`) is the long-lived project key,
-  later release builds install over it normally.
+- **N29 — migrating from an existing debug install.** Debug builds use the
+  distinct application id `com.Regalia.debug` (`versionNameSuffix "-debug"`), so
+  a debug build can coexist with the release package `com.Regalia`; installing
+  the release APK does not require uninstalling the debug build. Only an older
+  install of the same release package `com.Regalia` signed with a different key
+  must be uninstalled first (Android refuses the signature mismatch; this
+  removes app-private data such as PGN library and eval cache, so export
+  anything you need before uninstalling). Because the release certificate
+  (`45bc6d36…`) is the long-lived project key, later release builds install
+  over it normally.
 
 ### round-162 release APK checkpoint
 
@@ -4585,9 +4588,9 @@ and the **exact engine** (100,695,968 B / `ffd8fc20…`); `zip_entries=34 crc_ok
 | apk | `build/outputs/apk/release/Regalia-release.apk` |
 | apk_bytes | 81968605 |
 | apk_sha256 | `fd0190eca817e673c7bd6b4259846cb4ec3deaa03873bdfbe8bd79e703df189a` |
-| bundle_bytes | 1988840 |
-| bundle_lines | 32164 |
-| bundle_sha256 | `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215` |
+| bundle_bytes | 2000863 |
+| bundle_lines | 32391 |
+| bundle_sha256 | `86d215565b5734f396786dc412ee2efc60a3c66aa643fe187bd1411e7e230ff9` |
 | engine_bytes | 100695968 |
 | engine_sha256 | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
 | certificate_sha256 | `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` |

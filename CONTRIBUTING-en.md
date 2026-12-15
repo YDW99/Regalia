@@ -103,8 +103,7 @@ cd Regalia
 | Branch | Purpose | Note |
 |--------|---------|------|
 | `main` | Stable branch | Only merge via PR, direct push is prohibited(Unless permitted to bypass the rules) |
-| `upload` | Delivery branch | Active delivery branch used by CI (android-ci.yml, codeql, mobsf, semgrep, etc.) and release workflows; not deleted |
-| `upload` | Delivery branch | Integration branch for feature development (replaces `dev` since round-162) |
+| `upload` | Delivery branch | Active delivery/integration branch (replaces `dev` since round-162), used by CI (android-ci.yml, codeql, mobsf, semgrep, etc.) and release workflows; not deleted |
 | `feature/*` | Feature branches | Branched from `upload`, e.g. `feature/pgn-import` |
 | `fix/*` | Fix branches | Branched from `upload`, e.g. `fix/engine-crash` |
 | `hotfix/*` | Emergency fixes | Branched from `main`, for urgent fixes |

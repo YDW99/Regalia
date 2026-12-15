@@ -1484,15 +1484,21 @@ public class StockfishNative {
         //   round-49/52 fen identity checks. Real residue is already cleared by
         //   the latch-consumption path, the reader discard path, and
         //   resetEngineRuntimeState() on engine restart.
-        if (currentState == STATE_NONE && !_isPondering) {
+        // v1.2.4 round-163 (C3-2): read and clear _isPondering under the same ownership
+        //   lock used by the reader, so a stale bestmove can never clear a newer ponder.
+        boolean _wasPondering;
+        synchronized (_discardFlagLock) {
+            _wasPondering = _isPondering;
+            if (_wasPondering) _isPondering = false;
+        }
+        if (currentState == STATE_NONE && !_wasPondering) {
             synchronized (_discardFlagLock) {
                 _goSetupSeq++;
             }
             return;
         }
 
-        if (_isPondering) {
-            _isPondering = false;
+        if (_wasPondering) {
             // v1.2.1 round-10 (review-D P2): set _discardingPonderBestmove under
             //   _discardFlagLock so the reader thread's check-and-clear is
             //   atomic w.r.t. this set. Previously the bare write raced with
@@ -3346,7 +3352,6 @@ public class StockfishNative {
      *     callers querying during teardown.
      */
     private void resetEngineRuntimeState() {
-        _isPondering = false;
         // round-96 (R96-X1): the go-issued marker is per-runtime state too.
         _goIssuedForCurrentState = false;
         _evalDeepBatchActive = false;
@@ -3366,6 +3371,7 @@ public class StockfishNative {
             _evalOptionEpoch.incrementAndGet();
         }
         synchronized (_discardFlagLock) {
+            _isPondering = false;
             _discardingPonderBestmove = false;
         }
         _multiPVData.clear();
@@ -3871,6 +3877,8 @@ public class StockfishNative {
                 //   discarded bestmove's ponder move does not leak into the
                 //   next search (same effect as the discard branch above).
                 long claimedJsRequestId = 0L;
+                long claimedAckOwner = 0L;
+                boolean claimedAckPending = false;
                 long claimedGoSeq;
                 long claimedSetupSeq;
                 synchronized (_discardFlagLock) {
@@ -3911,9 +3919,14 @@ public class StockfishNative {
                   //   Lock order: _discardFlagLock -> _goStartAckLock (never the reverse).
                   synchronized (_goStartAckLock) {
                     claimedJsRequestId = _goJsRequestId;
+                    // v1.2.4 round-163 (C3-1): bind the held-move slot to THIS go's ack
+                    // owner; a newer beginGoStartAck() must never receive this old move.
+                    claimedAckPending = _goStartAckPending;
+                    claimedAckOwner = _goStartAckOwner;
                   }
                 }
-                handleBestMove(bestMove, claimedJsRequestId, claimedGoSeq, claimedSetupSeq);
+                handleBestMove(bestMove, claimedJsRequestId, claimedAckPending,
+                        claimedAckOwner, claimedGoSeq, claimedSetupSeq);
                 // v1.2.4 round-158 (N92/N93/N94): only the search this result belongs to may
                 //   clear the state — a go that superseded it already owns currentState, and
                 //   an unconditional clear wiped the new search's state (its bestmove was
@@ -4374,6 +4387,13 @@ public class StockfishNative {
     private String _heldBestMoveMultiPV = null;
     private long _heldBestMoveRequestId = 0L;
 
+    // v1.2.4 round-163 (C3-2): all non-reader ponder clears go through the ownership lock.
+    private void _clearPonderingFlag() {
+        synchronized (_discardFlagLock) {
+            _isPondering = false;
+        }
+    }
+
     private void beginGoStartAck(long owner, long jsRequestId) {
         synchronized (_goStartAckLock) {
             if (_goStartAckOwner > owner) return; // a newer go request already owns the receipt
@@ -4418,8 +4438,8 @@ public class StockfishNative {
         }
     }
 
-    private void handleBestMove(String uciMove, long jsRequestId, long claimedGoSeq,
-                                long claimedSetupSeq) {
+    private void handleBestMove(String uciMove, long jsRequestId, boolean claimedAckPending,
+                                long claimedAckOwner, long claimedGoSeq, long claimedSetupSeq) {
         int state;
         // v1.2.4 round-161 (N33): the eval receipt must read ONE search's fields. The old
         //   code released _discardFlagLock after capturing only `state`, so a new search's
@@ -4471,14 +4491,25 @@ public class StockfishNative {
                 _storedEvalMate = null;
                 _storedWdlW = -1; _storedWdlD = -1; _storedWdlL = -1;
             }
+            // v1.2.4 round-163 (C3-2): only the still-owning search clears pondering, inside
+            //   the same ownership boundary (a newer startPonder bumps _goSetupSeq under this
+            //   lock, so it either runs before this flag clear -> this check fails, or after ->
+            //   its true is preserved).
+            _isPondering = false;
         }
-
-        _isPondering = false;
 
         switch (state) {
             case STATE_GO:
                 synchronized (_goStartAckLock) {
                     if (_goStartAckPending) {
+                        // v1.2.4 round-163 (C3-1): hold only for the ack owner captured at
+                        //   claim time. A newer go replaced pending/owner in between: drop this
+                        //   superseded move instead of polluting the new request's held slot.
+                        if (!claimedAckPending || claimedAckOwner == 0L
+                                || _goStartAckOwner != claimedAckOwner) {
+                            Log.d(TAG, "Discarding bestmove superseded during go-start ack");
+                            return;
+                        }
                         // v1.2.4 round-125: the start receipt for this search has not been
                         //   posted yet — hold the move so JS does not drop it.
                         _heldBestMoveUci = uciMove;
@@ -6181,12 +6212,15 @@ public class StockfishNative {
                     Log.d(TAG, "startPonder: stop raced ahead (seq=" + enqSeq + "), skipping ponder start"); // mobsf-ignore: android_logging
                     return;
                 }
-                if (_isPondering) {
-                    Log.w(TAG, "Already pondering, skipping startPonder");
-                    return;
-                }
-                _isPondering = true;
+                // v1.2.4 round-163 (C3-2): publish the ponder flag and its setup generation
+                //   in ONE ownership-lock section; a retiring reader validates against the
+                //   same section and can no longer clear a freshly-started ponder.
                 synchronized (_discardFlagLock) {
+                    if (_isPondering) {
+                        Log.w(TAG, "Already pondering, skipping startPonder");
+                        return;
+                    }
+                    _isPondering = true;
                     _goSetupSeq++;
                 }
                 synchronized (stateLock) {
@@ -6194,7 +6228,7 @@ public class StockfishNative {
                 }
                 Log.i(TAG, "Starting ponder on position: " + fenWithPonderMove); // mobsf-ignore: android_logging
                 if (!sendPositionFen(fenWithPonderMove)) {
-                    _isPondering = false;
+                    _clearPonderingFlag();
                     synchronized (stateLock) { currentState = STATE_NONE; }
                     return;
                 }
@@ -6210,7 +6244,7 @@ public class StockfishNative {
                 //   keep the heartbeat zombie detector alive. The engine would sit on an
                 //   unowned ponder forever and the AI would never move again.
                 if (stopArrivedDuringSetup(enqSeq, "startPonder")) {
-                    _isPondering = false;
+                    _clearPonderingFlag();
                     synchronized (stateLock) { currentState = STATE_NONE; }
                     return;
                 }
@@ -6222,7 +6256,7 @@ public class StockfishNative {
                 //   the pre-write check nor the post-write compensation sees it and
                 //   `go ponder` is still issued. Re-check immediately before the send.
                 if (stopArrivedDuringSetup(enqSeq, "startPonder")) {
-                    _isPondering = false;
+                    _clearPonderingFlag();
                     synchronized (stateLock) { currentState = STATE_NONE; }
                     return;
                 }
@@ -6240,7 +6274,7 @@ public class StockfishNative {
                 //   nothing ponders, so the compensation/replay below must not run and _isPondering
                 //   must not claim a search that does not exist.
                 if (!_ponderWritten) {
-                    _isPondering = false;
+                    _clearPonderingFlag();
                     synchronized (stateLock) { currentState = STATE_NONE; }
                     return;
                 }
@@ -6264,7 +6298,7 @@ public class StockfishNative {
                             _discardingPonderBestmove = true;
                         }
                     }
-                    _isPondering = false;
+                    _clearPonderingFlag();
                     synchronized (stateLock) { currentState = STATE_NONE; }
                     if (_armDiscard) {
                         _multiPVData.clear();
@@ -6279,7 +6313,7 @@ public class StockfishNative {
                 //   to normal timed search; local state mirrors ponderHit().
                 if (_lastPonderHitSeq >= enqSeq) {
                     Log.d(TAG, "startPonder: ponderhit raced ahead (seq=" + enqSeq + ") — re-applying ponderhit"); // mobsf-ignore: android_logging
-                    _isPondering = false;
+                    _clearPonderingFlag();
                     synchronized (stateLock) {
                         currentState = STATE_GO;
                     }
@@ -6314,9 +6348,13 @@ public class StockfishNative {
         // v1.2.3 round-44 (A3/A4): a queued startPonder with seq <= this
         //   snapshot re-applies ponderhit after its "go ponder" (see _cmdSeq).
         _lastPonderHitSeq = _cmdSeq.get();
-        if (!_isPondering) return;
+        boolean _wasPondering;
+        synchronized (_discardFlagLock) {
+            _wasPondering = _isPondering;
+            if (_wasPondering) _isPondering = false;
+        }
+        if (!_wasPondering) return;
         Log.i(TAG, "ponderhit — opponent played expected move");
-        _isPondering = false;
         // FIX: Set state to STATE_GO so that the resulting bestmove is processed
         // correctly as the AI's move response, not dropped. Previously STATE_NONE
         // caused the bestmove handler to skip execution, missing the ponder result.
@@ -6345,9 +6383,15 @@ public class StockfishNative {
         //   "stop" write are one atomic step against the go writer (see engineStop).
         synchronized (_writerLock) {
         _lastStopSeq = _cmdSeq.get();
-        if (!_isPondering) return;
+        // v1.2.4 round-163 (C3-2): check/clear under the ownership lock; the same lock still
+        //   guards the discard-flag decision below (writerLock -> discardFlagLock order).
+        boolean _wasPondering;
+        synchronized (_discardFlagLock) {
+            _wasPondering = _isPondering;
+            if (_wasPondering) _isPondering = false;
+        }
+        if (!_wasPondering) return;
         Log.i(TAG, "Stopping ponder — opponent played unexpected move");
-        _isPondering = false;
         // v1.2.4 round-117 (R117-19): mirror engineStop()'s round-95 C9 /
         //   round-103 T-10 decision. startPonder() sets _isPondering BEFORE its
         //   late stopArrivedDuringSetup() re-check and BEFORE "go ponder" is
@@ -6450,7 +6494,6 @@ public class StockfishNative {
             stateBefore = currentState;
             currentState = STATE_NONE;
         }
-        _isPondering = false;
         // v1.2.4 round-95 (C9 / CodeRabbit Major): stateBefore != NONE is
         //   NOT sufficient. A go-task sets STATE_EVAL during setup BEFORE the
         //   "go" is sent; stopping in that window produces no bestmove, so an
@@ -6465,6 +6508,7 @@ public class StockfishNative {
         boolean _armDiscard;
         synchronized (_discardFlagLock) {
           _stopRequestedSeq++;
+          _isPondering = false;
           _armDiscard = stateBefore != STATE_NONE && _goIssuedForCurrentState;
           if (_armDiscard) {
             _discardingPonderBestmove = true;

@@ -384,8 +384,9 @@ function symbolToNag(sym){
 function formatNagToken(nag){
   if(!nag)return '';
   if(typeof nag==='number'){
-    // Standard range only (see NAG_STANDARD_MAX).
-    if(nag<0||nag>NAG_STANDARD_MAX)return '';
+    // Standard range only (see NAG_STANDARD_MAX); v1.2.4 round-163 (C2-4):
+    //   non-integers (1.5 / NaN / Infinity) must never leak as "$1.5"/"$NaN".
+    if(!Number.isInteger(nag)||nag<0||nag>NAG_STANDARD_MAX)return '';
     return '$'+nag;
   }
   if(typeof nag==='string'){
@@ -447,18 +448,38 @@ function formatCslTag(highlights){
  * @param {Array} arrows — array of {color:'G'|'R'|'B'|'Y', from:'e2', to:'e4'}
  * @returns {string} e.g. "[%cal Ge2e4,Rg1f3]" or "" if empty
  */
-function formatCalTag(arrows){
-  if(!arrows||!arrows.length)return '';
-  const parts=[];
+// v1.2.4 round-163 (A1 / CR #3): a Blue arrow duplicating a non-Blue arrow on the
+// same directed from->to pair is redundant noise; filter it ONLY on the export
+// boundary (parseCalTag, the visual cache and the renderer are unchanged).
+function _filterDuplicateBlueArrows(arrows){
+  if(!Array.isArray(arrows)||!arrows.length)return [];
+  const valid=[];
+  const nonBluePairs=new Set();
   for(const a of arrows){
     if(!a||!a.color||!a.from||!a.to)continue;
     const code=_CSL_COLOR_CODES[a.color];
     if(!code)continue;
     if(!/^[a-h][1-8]$/.test(a.from)||!/^[a-h][1-8]$/.test(a.to))continue;
-    if(a.from===a.to)continue; // zero-length arrow
-    parts.push(code+a.from+a.to);
+    if(a.from===a.to)continue;
+    valid.push(a);
+    if(code!=='B')nonBluePairs.add(a.from+'->'+a.to);
   }
-  if(!parts.length)return '';
+  const seen=new Set();
+  const out=[];
+  for(const a of valid){
+    const code=_CSL_COLOR_CODES[a.color];
+    if(code==='B'&&nonBluePairs.has(a.from+'->'+a.to))continue;
+    const key=code+a.from+a.to;
+    if(seen.has(key))continue;
+    seen.add(key);
+    out.push(a);
+  }
+  return out;
+}
+function formatCalTag(arrows){
+  const kept=_filterDuplicateBlueArrows(arrows);
+  if(!kept.length)return '';
+  const parts=kept.map(a=>_CSL_COLOR_CODES[a.color]+a.from+a.to);
   return '[%cal '+parts.join(',')+']';
 }
 

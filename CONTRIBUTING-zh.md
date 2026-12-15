@@ -103,8 +103,7 @@ cd Regalia
 | 分支 | 用途 | 说明 |
 |------|------|------|
 | `main` | 稳定分支 | 仅通过 PR 合并，直接推送禁止(除非受许绕过规则) |
-| `upload` | 交付分支 | CI（android-ci.yml、codeql、mobsf、semgrep 等）与发布工作流使用的活跃交付分支；未删除 |
-| `upload` | 交付分支 | 功能开发的集成分支（自 round-162 起替代 `dev`） |
+| `upload` | 交付分支 | 活跃交付/功能集成分支（自 round-162 起替代 `dev`），供 CI（android-ci.yml、codeql、mobsf、semgrep 等）与发布工作流使用；未删除 |
 | `feature/*` | 功能分支 | 从 `upload` 切出，如 `feature/pgn-import` |
 | `fix/*` | 修复分支 | 从 `upload` 切出，如 `fix/engine-crash` |
 | `hotfix/*` | 紧急修复 | 从 `main` 切出，用于紧急修复 |

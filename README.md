@@ -1,11 +1,11 @@
-> **交付轮次**：本树实施 **round-162**（2026-12-16）：第十批评审 32 条分诊落地、交互与恢复收口（「从此处继续」、弹窗取消/返回层级、恢复快照 schema v3、AI 强度水合、棋谱库文案与标签多选、缺引擎终端态），版本保持 1.2.4／10204。历史记录保持 append-only。
+> **交付轮次**：本树实施 **round-163**（2026-12-16）：PR #68 评审清单 50 条分诊（29 条采纳归并为 21 个工作项、21 条剔除不改），涵盖 A 生成端导出蓝黄箭头去重、C1 数据链/续弈/保存/退出/摆棋确认、C2 统计批次与 NAG、C3 引擎并发/设置/选择器、C4 验证器与文档、B1–B4 测试补全与文档清理，版本保持 1.2.4／10204。本轮不出 APK，历史记录保持 append-only。
 
 # Regalia ♔
 
 <!-- AI-GEN: AI assisted
      This document was AI-assisted and has been reviewed for AGPL v3 compliance. -->
 
-A standalone, open-source chess app for Android — play offline against Stockfish 19, analyze your games, and explore openings. No account, no tracking; offline-first — the only network access is the optional Lichess tablebase probe (certificate-pinned, on explicit user request; auto-disabled when offline). Now with **Chess960 (Fischer Random Chess)** support (v1.0.4). The optional tablebase lookup has **two network paths** (both limited to ≤7 pieces): a user-triggered manual query, and an automatic AI-move probe at **AI level 7** when the position has ≤7 pieces. Other levels and larger positions never query it. A cache hit issues no request, and repeated failures arm a 60 s offline flag. Certificate pinning via `network_security_config.xml` is enforced in **release builds on API 24+ only, until the pins expire on 2028-12-31**; API 23 falls back to the system trust store, and **debug builds bypass the pin-set** via `<debug-overrides>` (system + user CAs, `overridePins` defaults to true).
+A standalone, open-source chess app for Android — play offline against Stockfish 19, analyze your games, and explore openings. No account, no tracking; offline-first — the only network access is the optional Lichess tablebase probe (certificate-pinned, on explicit user request; auto-disabled when offline). Now with **Chess960 (Fischer Random Chess)** support (v1.0.4). The optional tablebase lookup has **two network paths** (both limited to ≤7 pieces): a user-triggered manual query, and an automatic AI-move probe at **AI level 7** when the position has ≤7 pieces. Other levels and larger positions never query it automatically (a manual query remains available). A cache hit issues no request, and repeated failures arm a 60 s offline flag. Certificate pinning via `network_security_config.xml` is enforced in **release builds on API 24+ only, until the pins expire on 2028-12-31**; API 23 falls back to the system trust store, and **debug builds bypass the pin-set** via `<debug-overrides>` (system + user CAs, `overridePins` defaults to true).
 
 "Regalia" is used solely as a project name for this open-source chess app. No trademark rights are claimed. Anyone is free to fork and rename their own version.
 

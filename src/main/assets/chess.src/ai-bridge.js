@@ -712,18 +712,39 @@ let _reviewAnalyzeStep=-1;
 let _reviewAnalyzedCountCache=-1;
 let _reviewAnalyzedCountGen=-1;
 let _reviewAnalyzedCountLen=-1;
+let _reviewAnalyzedCountSet=null;
+let _reviewAnalyzedCountSetSize=-1;
+// v1.2.4 round-163 (C2-2): single funnel for "this step completed in the CURRENT batch".
+// Keeps the set in sync with every cache write path so LRU eviction cannot lose completion.
+function _markReviewBatchStepCompleted(step){
+  if(typeof step!=='number'||!Number.isInteger(step))return;
+  if(step<0)return;
+  const _max=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:-1;
+  if(_max>=0&&step>_max)return;
+  if(!_reviewBatchCompletedSteps||typeof _reviewBatchCompletedSteps.add!=='function')return;
+  if(!_reviewBatchCompletedSteps.has(step)){
+    _reviewBatchCompletedSteps.add(step);
+    _reviewAnalyzedCountCache=-1;
+  }
+}
 function _reviewAnalyzedCount(){
   try{
     if(_reviewEvalCache===undefined||!_reviewEvalCache||typeof _reviewEvalCache.has!=='function')return 0;
     const _n=(typeof reviewStates!=='undefined'&&reviewStates&&reviewStates.length>0)?reviewStates.length:0;
     if(_n===0)return 0;
     const _gen=(typeof _reviewEvalCache._mutGen==='function')?_reviewEvalCache._mutGen():-1;
-    if(_reviewAnalyzedCountCache>=0&&_reviewAnalyzedCountGen===_gen&&_reviewAnalyzedCountLen===_n){
+    const _set=(typeof _reviewBatchCompletedSteps!=='undefined')?_reviewBatchCompletedSteps:null;
+    const _setSize=(_set&&typeof _set.size==='number')?_set.size:0;
+    if(_reviewAnalyzedCountCache>=0&&_reviewAnalyzedCountGen===_gen&&_reviewAnalyzedCountLen===_n
+       &&_reviewAnalyzedCountSet===_set&&_reviewAnalyzedCountSetSize===_setSize){
       return _reviewAnalyzedCountCache;
     }
     let _c=0;
-    for(let i=0;i<_n;i++){if(_reviewEvalCache.has(i))_c++;}
+    for(let i=0;i<_n;i++){
+      if(_reviewEvalCache.has(i)||(_set&&typeof _set.has==='function'&&_set.has(i)))_c++;
+    }
     _reviewAnalyzedCountCache=_c;_reviewAnalyzedCountGen=_gen;_reviewAnalyzedCountLen=_n;
+    _reviewAnalyzedCountSet=_set;_reviewAnalyzedCountSetSize=_setSize;
     return _c;
   }catch(e){console.warn('[AIBridge] _reviewAnalyzedCount failed:',e?.message?e.message:e);return 0;}
 }
@@ -2217,7 +2238,13 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
         //   no mate → use cur.eval directly.
         // v1.2.3 round-29 (PR52 S3358): extract _evalOrMate helper to flatten
         //   the previously-nested ternary `mate!=null?(mate>0?90000:-90000):eval`.
-        const curEv=_evalOrMate(cur.mate,cur.eval);
+        // v1.2.4 round-163 (C2-3): a CONFIRMED terminal mate carries the display sentinel
+        //   ±99999 (mate:0), while a foreseen mate uses ±90000. Map the confirmed mate to the
+        //   same ±90000 scale HERE only: an actual mate stays $3/$4, while a foreseen conversion
+        //   (prev mate 1 -> delivered mate) has delta 0 and is not mislabelled as a brilliant move.
+        const _curConfirmedMate=cur.kind==='terminal'&&cur.mateConfirmed===true
+          &&(cur.result==='1-0'||cur.result==='0-1');
+        const curEv=_curConfirmedMate?(cur.result==='1-0'?90000:-90000):_evalOrMate(cur.mate,cur.eval);
         const prevEv=_evalOrMate(prev.mate,prev.eval);
         const delta=curEv-prevEv;
         const isW=(color==='white');
@@ -2296,11 +2323,18 @@ function copyMoveHistory(){
 let _pgnExportNoSafSeq=0;
 // v1.0.2 FEATURE (audit): export the current game's PGN to a user-chosen file
 // via Android SAF (ACTION_CREATE_DOCUMENT). Mirrors the settings-export flow.
-function exportPGNToFile(){
+function exportPGNToFile(forceVariations, saveToken){
   // v1.1.1 Phase 63: Ask whether to include annotations
   _showPGNExportAnnotationDialog(function(includeAnn){
     if(includeAnn===null)return; // cancelled
-    const pgn=_buildPGNString(false,includeAnn);
+    // v1.2.4 round-163 (C1-5): save-then-continue explicitly forces variations on
+    //   (the global showVariations preference is never modified).
+    // v1.2.4 round-163 (C1-6): refresh the save receipt snapshot immediately before
+    //   building the PGN, i.e. at the same stable instant as the content itself.
+    if(saveToken!==undefined&&saveToken!==null&&typeof _pgnSaveRefreshSnapshot==='function'){
+      try{_pgnSaveRefreshSnapshot(saveToken);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    }
+    const pgn=_buildPGNString(forceVariations===true,includeAnn);
     if(!pgn){showToast(T('no_move_records'));return}
     // v1.2.4 round-91 (P1-8): exporting a PGN does not depend on the engine.
     //   Without requireEngine=false the whole callback was skipped while the
@@ -2373,7 +2407,7 @@ function onPGNExportCancelled(requestId){
 // The stats page is a separate HTML file (assets/stats.html) loaded into a new
 // WebView activity by the Java side. The PGN is passed via the bridge and
 // stored in a JS variable that stats.html reads on load.
-function openStatsPage(){
+function openStatsPage(bypassCompletenessCheck){
   // v1.2.1 round-11 (Bug #2 fix): In review mode, ensure ALL moves have been
   //   evaluated before opening the stats page. Previously, if the user opened
   //   📊 after navigating through only some moves, the stats page received an
@@ -2388,9 +2422,10 @@ function openStatsPage(){
   //   If every step is already cached (or we're not in review mode), fall
   //   through to the normal open-stats flow.
   // v1.2.4 round-162 (N02/N04): a just-completed batch opens stats directly once; the
-// completeness gate must not demand that every step of a big game stay resident in the LRU.
-  const _statsBypass=(typeof window!=='undefined'&&window._statsBatchCompleteBypass===true);
-  if(typeof window!=='undefined')window._statsBatchCompleteBypass=false;
+  // completeness gate must not demand that every step of a big game stay resident in the LRU.
+  // v1.2.4 round-163 (C2-1): explicit per-call argument only — no mutable window global that a
+  // later manual open could inherit after a cancelled/teardown timer.
+  const _statsBypass=(bypassCompletenessCheck===true);
   if(!_statsBypass&&typeof reviewMode!=='undefined'&&reviewMode
      &&typeof reviewStates!=='undefined'&&reviewStates&&reviewStates.length>0
      &&typeof moveRecords!=='undefined'&&moveRecords){
@@ -4278,6 +4313,7 @@ function _cacheStaleReviewEvalByFen(_cbFenNav,scoreCp,scoreMate,bgW,bgD,bgL,bgDe
           }else{_mEval=_mBlack?-scoreCp:scoreCp;_mMate=0;}
         }else{_mEval=_mBlack?-scoreCp:scoreCp;_mMate=0;}
         _reviewEvalCache.set(_d.step,{eval:_mEval,mate:_mMate,wdlW:_mW,wdlD:_mD,wdlL:_mL,depth:bgDepth,seldepth:bgSeldepth});
+        _markReviewBatchStepCompleted(_d.step);
         try{if(typeof _updateReviewAnalyzeBtn==='function')_updateReviewAnalyzeBtn();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
         try{if(typeof _refreshEvalTrendChart==='function')_refreshEvalTrendChart();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
         // v1.2.3 round-58b: refresh the move list's per-step eval annotations
@@ -4410,7 +4446,7 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
     //   done even if the eval cache later evicts the entry (games longer than
     //   MAX_ENTRIES). Marked BEFORE the cache write: the recovery path below advances
     //   the batch too, and a step that advanced must never be re-dispatched.
-    try{if(_reviewBatchCompletedSteps)_reviewBatchCompletedSteps.add(_reviewAnalyzeStep);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    _markReviewBatchStepCompleted(_reviewAnalyzeStep);
     // v1.2.3 round-44 (T4): successful batch callback — the engine is alive
     //   and responding, so reset the consecutive-failure counter.
     _batchConsecutiveFail=0;
@@ -4625,7 +4661,7 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
 function renderEngineConfig(){
   if(!showEngineConfig)return '';
   const info=engineConfigData||{};
-  const settings=engineSettingsData||{};
+  const settings=engineSettingsData;
   let h='<div id="_engineConfigOverlay" class="dov" role="dialog" aria-modal="true" aria-label="'+T('engine_config')+'" onclick="if(event.target===this){closeEngineConfig()}"><div class="dlg" style="max-width:520px"><h2>⚙️ '+T('engine_config')+'</h2>';
   // Tabs
   h+='<div style="display:flex;gap:2px;margin-bottom:14px;border-bottom:1px solid var(--border);padding-bottom:8px">';
@@ -4651,6 +4687,10 @@ function renderEngineConfig(){
     h+='<div class="dlg-sec"><div class="btn-row" style="display:flex;gap:6px;flex-wrap:wrap">';
     h+='<button class="btn-compact" style="padding:4px 10px;font-size:.78rem;border-radius:4px;border:1px solid var(--border);cursor:pointer;background:var(--btn-bg);color:var(--text)" onclick="restartCurrentEngine()">'+T('engine_restart')+'</button>';
     h+='</div></div>';
+  }else if(!settings){
+    // v1.2.4 round-163 (B2): native settings unavailable — show a loading state instead
+    //   of a fabricated 2800-Elo/100%-strength panel, and offer no writable controls.
+    h+='<div class="dlg-sec"><div style="color:var(--muted);font-size:.8rem;text-align:center;padding:18px">'+_esc(T('loading_prefix')+'…')+'</div></div>';
   }else{
     // Settings tab
     const auto=!!settings.autoConfig;
@@ -4749,11 +4789,11 @@ function openEngineConfig(){
     engineConfigData=_bridgeJsonQuery(()=>AndroidBridge.getEngineInfo(),{name:'Stockfish 19',author:'T. Romstad, M. Costalba, J. Kiiski, G. Linscott'});
     engineSettingsData=_bridgeJsonQuery(()=>AndroidBridge.getEngineSettings(),null);
   }
-  if(!engineSettingsData){
-    engineSettingsData={threads:2,hash:128,moveOverhead:60,multiPV:1,ponder:false,showWDL:true,skillLevel:20,limitStrength:false,elo:2800,autoConfig:true};
-  }
+  // v1.2.4 round-163 (B2): never fabricate a 2800-Elo / 100%-strength settings object
+  //   when the native read failed. Keep engineSettingsData null; the settings tab renders
+  //   a loading state and mutators refuse to write a fake Elo back to native.
   // FIX: Cache multiPV setting to avoid per-tick JNI calls in onEngineProgress
-  _cachedMultiPV=engineSettingsData.multiPV||1;
+  _cachedMultiPV=(engineSettingsData&&engineSettingsData.multiPV)||1;
   render();
 }
 function closeEngineConfig(){showEngineConfig=false;render();}
@@ -5055,8 +5095,9 @@ function setConfigSkillLevel(v){
   const _p=Number.parseInt(v,10);
   v=Math.max(0,Math.min(20,Number.isNaN(_p)?20:_p));if(engineSettingsData){engineSettingsData.skillLevel=v;}_bridgeCall(function(bridge){bridge.setEngineSkillLevel(v);},null,false);renderEngineConfigAndUpdate();}
 function toggleLimitElo(){
-  const newVal=!engineSettingsData||!engineSettingsData.limitStrength;
-  if(engineSettingsData)engineSettingsData.limitStrength=newVal;
+  if(!engineSettingsData)return;
+  const newVal=!engineSettingsData.limitStrength;
+  engineSettingsData.limitStrength=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
   _bridgeCall(function(bridge){bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);},null,false);renderEngineConfigAndUpdate();
 }
@@ -5066,6 +5107,7 @@ function toggleLimitElo(){
 //   exactly that range (see docs/wiki/Engine-Integration.md).
 const _ELO_MIN=1320,_ELO_MAX=3190;
 function _commitEloInput(el){
+  if(!engineSettingsData)return;
   // v1.2.4 round-131: read the field's NUMERIC value — parseInt('2e3',10) is 2 while
   //   valueAsNumber is 2000 — then require an integer inside the declared range. An empty
   //   field is NaN and takes the explicit fallback to the current value.
@@ -5078,12 +5120,13 @@ function _commitEloInput(el){
   //   replace the button under the pointer (the click would be lost and the panel would not close).
   _applyConfigElo(v);
 }
-function _applyConfigElo(v){const _p=Number.parseInt(v,10);v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);},null,false);}
+function _applyConfigElo(v){if(!engineSettingsData)return;const _p=Number.parseInt(v,10);v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));engineSettingsData.elo=v;_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData.limitStrength,v);},null,false);}
 function setConfigElo(v){_applyConfigElo(v);renderEngineConfigAndUpdate();}
 // v1.2.4 round-137b: the +/- buttons must read the value that was JUST committed — the input no
 //   longer re-renders the panel on blur (round-136), so a render-time literal wrote the stale value.
 function _stepConfigElo(delta){
-  const _cur=(engineSettingsData&&Number.isFinite(Number(engineSettingsData.elo)))?Number(engineSettingsData.elo):2800;
+  if(!engineSettingsData)return;
+  const _cur=(Number.isFinite(Number(engineSettingsData.elo)))?Number(engineSettingsData.elo):2800;
   setConfigElo(_cur+delta);
 }
 function toggleAutoConfig(){
@@ -5284,6 +5327,16 @@ function onSettingsImported(result){
     //   conventions (same fix already used at onMultiPVResult below).
     const r=(typeof result==='string')?JSON.parse(result):result;
     if(!r||typeof r!=='object')throw new Error('bad import payload');
+    // v1.2.4 round-163 (C3-4): capture the pre-import committed Elo and any uncommitted
+    //   input draft BEFORE the success branch re-hydrates and re-renders the panel.
+    const _eloBeforeImport=(engineSettingsData&&engineSettingsData.elo!==undefined&&engineSettingsData.elo!==null)
+      ?String(engineSettingsData.elo):null;
+    const _aeBeforeImport=(typeof document!=='undefined')?document.activeElement:null;
+    const _eloNodeBeforeImport=(typeof document!=='undefined'&&typeof document.getElementById==='function')
+      ?document.getElementById('cfgEloInput'):null;
+    const _eloDraftBeforeImport=(_eloNodeBeforeImport&&_eloNodeBeforeImport.value!==undefined)
+      ?String(_eloNodeBeforeImport.value)
+      :((_aeBeforeImport&&_aeBeforeImport.id==='cfgEloInput')?String(_aeBeforeImport.value):null);
     if(r.success){
       // v1.2.4 round-162 (D): a settings import reprofiles the engine — re-hydrate strength.
       try{if(typeof _resetStrengthHydrated==='function')_resetStrengthHydrated();if(typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
@@ -5382,8 +5435,6 @@ function onSettingsImported(result){
     //   engineSettingsData below, so afterwards there is no way to tell "the user edited the
     //   field" from "the user merely focused it" — and restoring the old value in the latter
     //   case wrote the OLD Elo back over the imported one.
-    const _eloBeforeImport=(engineSettingsData&&engineSettingsData.elo!==undefined&&engineSettingsData.elo!==null)
-      ?String(engineSettingsData.elo):null;
     if(typeof AndroidBridge!=='undefined'){
       try{const info=AndroidBridge.getEngineInfo();if(info)engineConfigData=JSON.parse(info);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
       try{const s=AndroidBridge.getEngineSettings();if(s)engineSettingsData=JSON.parse(s);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
@@ -5404,8 +5455,7 @@ function onSettingsImported(result){
     }
     // v1.2.4 round-158 (N34/N35): an uncommitted Elo draft lives only in the input node, so the
     //   repaint must not discard it (or its focus) when the panel was reopened mid-import.
-    const _ae=(typeof document!=='undefined')?document.activeElement:null;
-    const _eloDraft=(_ae&&_ae.id==='cfgEloInput')?_ae.value:null;
+    const _eloDraft=_eloDraftBeforeImport;
     if(typeof renderInternal==='function'){
       renderInternal();
     }else{
@@ -6270,6 +6320,14 @@ function onEngineError(msg){
   // persistent notice on the board.
   const _missingEngine=(_errorCode==='engine_file_missing');
   if(_missingEngine){
+    // v1.2.4 round-163 (C3-3): a missing engine file is terminal — a previously queued
+    //   JS restart timer must not fire afterwards and overwrite this state with a retry.
+    try{
+      if(typeof window!=='undefined'&&window._engineErrorRestartTimer){
+        clearTimeout(window._engineErrorRestartTimer);
+        window._engineErrorRestartTimer=null;
+      }
+    }catch(e){}
     try{if(typeof window!=='undefined')window._engineUnavailable=true;}catch(e){}
     try{if(typeof render==='function')render();}catch(e){}
   }
@@ -6653,6 +6711,7 @@ function _requestBatchEval(step){
     // v1.2.3 round-57c: a cache-hit skip completes the step instantly —
     //   re-arm the crash-loop wall clock.
     _batchLastStepCompletedAt=performance.now();
+    _markReviewBatchStepCompleted(step);
     // Advance to next step directly
     if(typeof _reviewAnalyzeAdvance==='function'){
       try{_reviewAnalyzeAdvance();}catch(e){console.error('Analyze-all advance (cached) failed:',e);}
@@ -6667,6 +6726,7 @@ function _requestBatchEval(step){
     const _eval=_isBlackTurn?99999:-99999;
     _reviewEvalCache.set(step,_terminalReviewEvalEntry(
       _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000,true));
+    _markReviewBatchStepCompleted(step);
     _batchLastStepCompletedAt=performance.now(); // v1.2.3 round-57c
     if(typeof _reviewAnalyzeAdvance==='function'){
       try{_reviewAnalyzeAdvance();}catch(e){console.error('Analyze-all advance (checkmate) failed:',e);}
@@ -6675,6 +6735,7 @@ function _requestBatchEval(step){
   }
   if(_termStatus==='draw_stalemate'||_termStatus==='draw_insufficient'||_termStatus==='draw_5fold'||_termStatus==='draw_75move'||_termStatus==='draw_50move'||_termStatus==='draw_repetition'){
     _reviewEvalCache.set(step,_terminalReviewEvalEntry('1/2-1/2',0,0,0,1000,0));
+    _markReviewBatchStepCompleted(step);
     _batchLastStepCompletedAt=performance.now(); // v1.2.3 round-57c
     if(typeof _reviewAnalyzeAdvance==='function'){
       try{_reviewAnalyzeAdvance();}catch(e){console.error('Analyze-all advance (draw) failed:',e);}

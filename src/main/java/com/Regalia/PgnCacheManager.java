@@ -62,8 +62,9 @@ import java.util.Map;
  *     读取字符上限（写前检查、读取循环内追加前检查）；
  *   - MAX_TAGS_FILE_BYTES: 标签文件对称上限（getTags 文件级 + 读取循环级，
  *     setTags 序列化字节级 — 超限保留旧文件并返回 false）；
- *   - evictIfNeeded 的预算只统计受管文件（.pgn 与 .tags.json），孤儿
- *     .tags.json 成为第二优先淘汰候选，杂散文件受控忽略（不统计、不淘汰）。
+ *   - v1.2.4 round-162 (D2): there is NO automatic total-size eviction — PGN entries
+ *     are removed only by explicit user deletion; orphan .tags.json sidecars are
+ *     cleaned on explicit reuse/rename paths, and stray files are ignored.
  *   读取循环一律使用 sw.getBuffer().length() —— java.io.StringWriter 没有
  *   size() 方法（round-78 曾误用，属编译阻断级错误）。
  */
@@ -74,12 +75,12 @@ public class PgnCacheManager {
 
 
     // v1.2.3 round-79 (ROB-03): 单个 PGN 条目的写上限（UTF-8 字节，写前检查）。
-    //   32MB = 预算上限的 64%；足以容纳预算内最大合法 PGN，同时阻止超大
-    //   输入在"写完才淘汰"的窗口里绕过预算语义。
+    //   32MB covers any legitimate single PGN while keeping oversized input rejected
+    //   before it can bypass the per-file cap.
     private static final long MAX_PGN_WRITE_BYTES = 32L * 1024 * 1024; // 32MB
 
     // v1.2.3 round-79 (ROB-03): 单个 PGN 条目的读取字符上限（读取循环内、
-    //   追加前检查）。64M chars 覆盖 50MB 预算内所有合法 PGN 的 UTF-8 解码。
+    //   追加前检查）。64M chars covers UTF-8 decoding of any PGN up to the 32MB cap.
     private static final int MAX_PGN_READ_CHARS = 64 * 1024 * 1024;
 
     // v1.2.3 round-79 (ROB-03): 标签文件的对称上限（1 MiB）。getTags 在
@@ -120,8 +121,8 @@ public class PgnCacheManager {
 
     // round-160 (N32): an Activity recreate (or a deferred cleanup from an old WebView) keeps two
     //   managers alive on the SAME cache directory. With per-instance monitors one manager's
-    //   eviction classification+delete interleaved with the other's save/setTags/rename/delete and
-    //   deleted a just-saved sidecar. Every manager in the process shares this one monitor.
+    //   file operations interleaved with the other's save/setTags/rename/delete and deleted a
+    //   just-saved sidecar. Every manager in the process shares this one monitor.
     private static final Object CACHE_LOCK = new Object();
 
     public PgnCacheManager(Context context) {
@@ -230,9 +231,9 @@ public class PgnCacheManager {
     /**
      * 保存 PGN 缓存。返回 true 表示成功。
      *
-     * v1.2.4 round-158 (N84): save() / setTags() share a monitor so the eviction pass
-     *   (run at the end of save()) cannot observe a half-updated entry — the orphan-tags
-     *   recheck before delete is only sound while no save/setTags can run in between.
+     * v1.2.4 round-158 (N84): save() / setTags() share a monitor so file operations cannot
+     *   observe a half-updated entry — the orphan-tags recheck before delete is only sound
+     *   while no save/setTags can run in between.
      * round-160 (N32): that monitor is the static CACHE_LOCK, so it also holds across the
      *   two managers an Activity recreate (or a deferred old-WebView cleanup) keeps alive.
      */
@@ -245,7 +246,7 @@ public class PgnCacheManager {
         if (cacheDir == null) return false;
         try {
             // v1.2.3 round-79 (ROB-03): 单文件写上限 —— 写前检查 UTF-8 字节数，
-            //   超限拒绝写入（旧文件保持原样），避免超大输入直接绕过预算语义。
+            //   超限拒绝写入（旧文件保持原样），避免超大输入直接绕过单条上限语义。
             // v1.2.4 round-158 (N82/N83): the cap is enforced in BYTES by the streaming
             //   writer, so the char count alone is not enough — a multi-byte PGN passed
             //   this check, the orphan tags were removed first and only then the write
@@ -409,8 +410,8 @@ public class PgnCacheManager {
      * v1.2.4 round-112 (F-03): 两条 sidecar 不变量在改名「之前」落地 ——
      *   1) 源无标签 + 目标存在孤儿 <newSafe>.tags.json → 先删孤儿；
      *      删不掉则在改名发生前返回 FAILED（旧名原样保留，可重试）。
-     *      否则孤儿标签会被永久绑定到新名字上（evictIfNeeded 只回收
-     *      「同名 .pgn 不存在」的孤儿，此时 .pgn 已经存在）。
+     *      否则孤儿标签会被永久绑定到新名字上（没有自动淘汰会清理孤儿，
+     *      且此时同名 .pgn 已经存在）。
      *   2) 源有标签时，目标标签必须被源标签完整替换（孤儿先删，再迁移）。
      *   另：外层 catch 不再谎报 FAILED —— 若异常发生时改名已提交
      *      （newFile 存在且 oldFile 已消失），返回 PARTIAL。
@@ -435,8 +436,8 @@ public class PgnCacheManager {
                 //   <name>.tags.json must never outlive its <name>.pgn. The new
                 //   name has no .pgn (checked above), so a <newSafe>.tags.json
                 //   found here is an ORPHAN: left in place it would be bound to
-                //   the renamed game and show the WRONG tag set (evictIfNeeded
-                //   only reclaims an orphan while the .pgn is still missing).
+                //   the renamed game and show the WRONG tag set (there is no automatic
+                //   eviction to clear it — once the .pgn exists it is no longer an orphan).
                 //   The orphan is removed BEFORE the rename commits; if it cannot
                 //   be removed the rename is REFUSED while the old name is still
                 //   intact — a refused rename is recoverable, a rename that binds
@@ -555,7 +556,8 @@ public class PgnCacheManager {
      *   old-file cleanup result are recorded SEPARATELY — a copy that
      *   succeeded while the old-file delete failed is a SUCCESSFUL migration
      *   (the new-name tags file is complete; the leftover old-name file is an
-     *   orphan that evictIfNeeded eventually reclaims), NOT a lost-tags
+     *   orphan left on disk for explicit cleanup — there is no automatic eviction),
+     *   NOT a lost-tags
      *   PARTIAL. PARTIAL is reported only when the new-name tags file is
      *   genuinely unavailable.
      */
@@ -583,7 +585,7 @@ public class PgnCacheManager {
                 Log.i(TAG, "rename: tags moved via copy-delete fallback " + oldSafe); // mobsf-ignore: android_logging
             } else {
                 // v1.2.3 round-79 (ROB-09): 旧名 tags 残留成为孤儿；
-                //   evictIfNeeded 的孤儿候选最终会回收。
+                //   round-162 (D2) 起无自动淘汰，保留在磁盘等待显式清理/复用路径。
                 Log.w(TAG, "rename: tags copied, old-file cleanup failed (orphan retained) " + oldSafe); // mobsf-ignore: android_logging
             }
             return false;
@@ -591,7 +593,7 @@ public class PgnCacheManager {
         Log.w(TAG, "rename: tags copy-delete failed, deleting original tags " + oldSafe); // mobsf-ignore: android_logging
         if (!oldTags.delete()) {
             // v1.2.3 round-79 (ROB-09): 旧名 tags 残留成为孤儿；
-            //   evictIfNeeded 的孤儿候选最终会回收。
+            //   round-162 (D2) 起无自动淘汰，保留在磁盘等待显式清理/复用路径。
             Log.w(TAG, "rename: failed to delete original tags file (orphan retained) " + oldSafe); // mobsf-ignore: android_logging
         }
         // v1.2.3 round-79 (ROB-09) → v1.2.4 round-84 (BUG-10):
