@@ -412,7 +412,21 @@ jobs:
           #   actually commit; the working-tree bit can be masked by a
           #   core.fileMode=false checkout or by the zip upload channel.
           ORIG_MODE=$(git ls-files -s gradlew | awk 'NR==1{print $1}')
-          if [ "$ZIP_EXISTS" = "true" ]; then
+          # v1.2.4 round-161 (N05): the repair gate must match the commit job's own
+          #   event/confirm conditions. ZIP_EXISTS=true also holds for a PR that carries
+          #   upload.zip and for a read-only workflow_dispatch, but NEITHER runs the commit
+          #   job — repairing there chmod'ed the candidate tree to 0755 and the gate then
+          #   verified the repaired mode, laundering a 100644 regression into a green run
+          #   while the real repository stayed at 100644. Only a push, or a dispatch with
+          #   confirm_overwrite=='true', may repair; everything else takes the smoke path
+          #   and fails closed on a non-100755 ORIGINAL index mode.
+          REPAIR_OK="false"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            REPAIR_OK="true"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.confirm_overwrite }}" = "true" ]; then
+            REPAIR_OK="true"
+          fi
+          if [ "$ZIP_EXISTS" = "true" ] && [ "$REPAIR_OK" = "true" ]; then
             # FIX-16: `git update-index --chmod=+x` changes ONLY the index.
             #   v13/v11 integration-tests pack() reads the WORKING-TREE mode
             #   and require exactly 0755. Repair here once: the gate tree
@@ -1594,6 +1608,18 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
+            // v1.2.4 round-161 (N07): `github.ref_name == 'upload'` in the step's `if`
+            //   is a GitHub expression comparison, which IGNORES CASE. A branch named
+            //   `Upload` therefore passed the guard, this job pushed the ZIP there and
+            //   dispatched publish-wiki.yml — whose receiving guard (round-159 N03) is a
+            //   full-ref, case-sensitive check and refuses. The ZIP was already consumed.
+            //   Compare the full ref case-sensitively here and do not dispatch at all
+            //   when it is not exactly refs/heads/upload.
+            if (process.env.GITHUB_REF !== 'refs/heads/upload') {
+              core.notice('wiki publish dispatch skipped: GITHUB_REF=' + process.env.GITHUB_REF +
+                ' is not exactly refs/heads/upload (case-sensitive guard)');
+              return;
+            }
             const ref = process.env.GITHUB_REF_NAME; // a branch name containing ' would end the JS string
             await github.rest.actions.createWorkflowDispatch({
               owner: context.repo.owner,

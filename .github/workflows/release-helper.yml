@@ -388,8 +388,23 @@ jobs:
             const bodyIsUntouchedOurs = !!match && match[1] === sha256(match[2]);
             // N07: a degraded fallback must not overwrite an existing exact
             //   auto body; a later run with a working compare will refresh it.
-            const existingIsDegraded =
-              !!match && match[2].includes('> ⚠️ **Degraded changelog**');
+            // v1.2.4 round-161 (N03): judge the degraded marker ONLY at its generated
+            //   position — the banner directly after the `## What's New in <tag>`
+            //   heading and before the `**Full Changelog**` line. The old whole-body
+            //   includes() matched a commit SUBJECT that quoted the phrase, so an exact
+            //   auto body was misread as degraded and a later degraded fallback could
+            //   overwrite it.
+            const existingIsDegraded = (() => {
+              if (!match) return false;
+              const body = match[2];
+              const heading = `## What's New in ${release.tag_name}`;
+              const start = body.indexOf(heading);
+              if (start === -1) return false;
+              const afterHeading = body.slice(start + heading.length);
+              const fullChangelog = afterHeading.indexOf('**Full Changelog**');
+              const bannerRegion = fullChangelog === -1 ? afterHeading : afterHeading.slice(0, fullChangelog);
+              return bannerRegion.includes('> ⚠️ **Degraded changelog**');
+            })();
             const canReplaceExisting =
               bodyIsEmpty || (bodyIsUntouchedOurs && (!degraded || existingIsDegraded));
 
