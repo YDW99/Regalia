@@ -421,7 +421,9 @@ jobs:
           #   confirm_overwrite=='true', may repair; everything else takes the smoke path
           #   and fails closed on a non-100755 ORIGINAL index mode.
           REPAIR_OK="false"
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "branch" ]; then
+            # v1.2.4 round-162 (N25): only a branch push may repair gradlew — a tag push
+            #   never runs the commit job for a branch tree.
             REPAIR_OK="true"
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.confirm_overwrite }}" = "true" ]; then
             REPAIR_OK="true"
