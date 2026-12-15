@@ -134,5 +134,81 @@ H.check(ok(nag)&&nag.bogus==='','an unknown symbolic NAG is dropped');
 H.check(ok(nag)&&nag.bad==='','a malformed $ token is dropped');
 H.check(ok(nag)&&nag.obj===''&&nag.undef==='','a non-number/non-string NAG is dropped');
 
+
+// ------------------------------------------------- round-163 (A1 + C2-4)
+// A1: formatCalTag() filters a BLUE arrow only when the same directed pair is
+// already drawn by a non-blue arrow; duplicates of an identical arrow keep the
+// first occurrence; the input arrays are never mutated and %csl is untouched.
+const a1=inBundle([
+ 'const mk=(c,f,t)=>({color:c,from:f,to:t});',
+ 'const out=(arr)=>formatCalTag(arr);',
+ 'const one=_filterDuplicateBlueArrows([mk("Y","f6","d8"),mk("B","f6","d8")]);',
+ 'const two=_filterDuplicateBlueArrows([mk("B","f6","d8"),mk("Y","f6","d8")]);',
+ 'const three=_filterDuplicateBlueArrows([mk("Y","f6","d8"),mk("B","f6","d8"),mk("B","f6","f7")]);',
+ 'const red=_filterDuplicateBlueArrows([mk("R","f2","e1"),mk("B","f2","e1")]);',
+ 'const green=_filterDuplicateBlueArrows([mk("G","f2","e1"),mk("B","f2","e1")]);',
+ 'const dir=_filterDuplicateBlueArrows([mk("Y","f6","d8"),mk("B","d8","f6")]);',
+ 'const dup=_filterDuplicateBlueArrows([mk("B","f6","d8"),mk("B","f6","d8")]);',
+ 'const both=_filterDuplicateBlueArrows([mk("B","f6","d8"),mk("B","f6","f7")]);',
+ 'const yr=_filterDuplicateBlueArrows([mk("Y","f6","d8"),mk("R","f6","d8"),mk("B","f6","d8")]);',
+ 'const illegal=_filterDuplicateBlueArrows([mk("X","f6","d8"),mk("B","z9","d8"),mk("B","f6","f6"),mk("B","f6","d8")]);',
+ 'const src=[mk("Y","f6","d8"),mk("B","f6","d8")];const srcSnap=JSON.stringify(src);const filtered=_filterDuplicateBlueArrows(src);',
+ 'const cache={0:src};const cacheSnap=JSON.stringify(cache);',
+ 'const csl=formatCslTag([{color:"G",square:"f6"},{color:"R",square:"d8"},{color:"B",square:"f6"}]);',
+ 'return {',
+ '  one:one.map(a=>a.color+a.from+a.to).join(","),',
+ '  two:two.map(a=>a.color+a.from+a.to).join(","),',
+ '  three:three.map(a=>a.color+a.from+a.to).join(","),',
+ '  red:red.map(a=>a.color+a.from+a.to).join(","),',
+ '  green:green.map(a=>a.color+a.from+a.to).join(","),',
+ '  dir:dir.map(a=>a.color+a.from+a.to).join(","),',
+ '  dup:dup.map(a=>a.color+a.from+a.to).join(","),',
+ '  both:both.map(a=>a.color+a.from+a.to).join(","),',
+ '  yr:yr.map(a=>a.color+a.from+a.to).join(","),',
+ '  illegal:illegal.map(a=>a.color+a.from+a.to).join(","),',
+ '  mutated:JSON.stringify(src)!==srcSnap||JSON.stringify(cache)!==cacheSnap||filtered.length!==1,',
+ '  calEmpty:formatCalTag([]),csl:csl,cslRed:formatCslTag([{color:"R",square:"f6"}])',
+ '};'
+]);
+console.log('A1 cal probe: '+JSON.stringify(a1));
+H.check(ok(a1),'A1 the cal formatting probe ran without an error'+(a1.__error?(' ('+a1.__error+')'):''));
+H.check(ok(a1)&&a1.one==='Yf6d8','A1 Yf6d8,Bf6d8 exports only Yf6d8');
+H.check(ok(a1)&&a1.two==='Yf6d8','A1 Bf6d8,Yf6d8 is order-independent and exports only Yf6d8');
+H.check(ok(a1)&&a1.three==='Yf6d8,Bf6f7','A1 Yf6d8,Bf6d8,Bf6f7 keeps the unrelated blue arrow');
+H.check(ok(a1)&&a1.red==='Rf2e1'&&a1.green==='Gf2e1','A1 red/green arrows suppress the same directed blue arrow');
+H.check(ok(a1)&&a1.dir==='Yf6d8,Bd8f6','A1 the opposite directed blue arrow is kept (direction sensitive)');
+H.check(ok(a1)&&a1.dup==='Bf6d8'&&a1.both==='Bf6d8,Bf6f7','A1 identical arrows keep only the first occurrence');
+H.check(ok(a1)&&a1.yr==='Yf6d8,Rf6d8','A1 two non-blue arrows on the same pair both survive, blue is dropped');
+H.check(ok(a1)&&a1.illegal==='Bf6d8','A1 illegal color/square/zero-length arrows are still discarded');
+H.check(ok(a1)&&a1.mutated===false&&a1.calEmpty==='','A1 the filter is pure and an empty arrow list still exports empty');
+H.check(ok(a1)&&a1.csl==='[%csl Gf6,Rd8,Bf6]'&&a1.cslRed==='[%csl Rf6]','A1 %csl formatting is unchanged');
+
+// Uploaded-PGN shape: both annotations carry Yf6d8 + Bf6d8 (plus other blue
+// arrows). Export must drop only Bf6d8 and keep Yf6d8, %csl untouched, and a
+// second export must be byte-identical.
+const roundtrip=inBundle([
+ 'const pgn=\'[Event "A1"]\\n\\n1. e4 {[%cal Yd8f6,Yg7f6,Yf6d8,Bf6d8,Bf6f7,Bf6g7,Bf6c6][%csl Gf6,Rd8]} e5 {[%cal Rf2e1,Ge1d2,Ge1e2,Ge1f2,Ge1d1,Yd8f6,Yf6d8,Yg7f6,Bf6d8,Bf6f7,Bf6g7,Bf6c6][%csl Rf2]} 2. Nf3 *\';',
+ 'const imported=importPGN(pgn);',
+ 'const out1=_buildPGNString(false,true);',
+ 'const out2=_buildPGNString(false,true);',
+ 'return {imported:imported,out1:out1,out2:out2,',
+ '  cal1:(out1.match(/\\[%cal [^\\]]*\\]/g)||[]),',
+ '  csl1:(out1.match(/\\[%csl [^\\]]*\\]/g)||[]) };'
+]);
+console.log('A1 import/export probe: '+JSON.stringify(roundtrip&&{imported:roundtrip.imported,cal1:roundtrip.cal1,csl1:roundtrip.csl1}).slice(0,1000));
+H.check(ok(roundtrip)&&roundtrip.imported===true,'A1 the annotated PGN imports successfully'+(roundtrip.__error?(' ('+roundtrip.__error+')'):''));
+H.check(ok(roundtrip)&&roundtrip.cal1.length===2,'A1 the re-export still has both move annotations');
+H.check(ok(roundtrip)&&roundtrip.cal1[0]==='[%cal Yd8f6,Yg7f6,Yf6d8,Bf6f7,Bf6g7,Bf6c6]','A1 move 1 drops exactly Bf6d8 and keeps Yf6d8 and the other blue arrows',roundtrip&&roundtrip.cal1&&roundtrip.cal1[0]);
+H.check(ok(roundtrip)&&roundtrip.cal1[1]==='[%cal Rf2e1,Ge1d2,Ge1e2,Ge1f2,Ge1d1,Yd8f6,Yf6d8,Yg7f6,Bf6f7,Bf6g7,Bf6c6]','A1 move 2 drops exactly Bf6d8 and keeps order',roundtrip&&roundtrip.cal1&&roundtrip.cal1[1]);
+H.check(ok(roundtrip)&&roundtrip.csl1[0]==='[%csl Gf6,Rd8]'&&roundtrip.csl1[1]==='[%csl Rf2]','A1 %csl annotations are unchanged',roundtrip&&roundtrip.csl1);
+H.check(ok(roundtrip)&&roundtrip.out1===roundtrip.out2,'A1 re-exporting the filtered PGN is idempotent');
+
+// C2-4: numeric NAGs must be integers; existing ranges/text stay unchanged.
+const nagint=inBundle([
+ 'return {frac:formatNagToken(1.5),nan:formatNagToken(NaN),inf:formatNagToken(Infinity),ninf:formatNagToken(-Infinity),str:formatNagToken("x"),bool:formatNagToken(true),n139:formatNagToken(139)};'
+]);
+console.log('NAG integer probe: '+JSON.stringify(nagint));
+H.check(ok(nagint)&&nagint.frac===''&&nagint.nan===''&&nagint.inf===''&&nagint.ninf===''&&nagint.str===''&&nagint.bool===''&&nagint.n139==='$139','C2-4 non-integer / NaN / Infinity / non-number NAGs fall back safely while 139 still exports $139');
+
 H.summary('pgn-clock-nag');
 process.stdout.write('',()=>process.exit(process.exitCode||0));
