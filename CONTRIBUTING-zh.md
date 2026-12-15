@@ -104,15 +104,15 @@ cd Regalia
 |------|------|------|
 | `main` | 稳定分支 | 仅通过 PR 合并，直接推送禁止(除非受许绕过规则) |
 | `upload` | 交付分支 | CI（android-ci.yml、codeql、mobsf、semgrep 等）与发布工作流使用的活跃交付分支；未删除 |
-| `dev` | 开发分支 | 功能开发的集成分支 |
-| `feature/*` | 功能分支 | 从 `dev` 切出，如 `feature/pgn-import` |
-| `fix/*` | 修复分支 | 从 `dev` 切出，如 `fix/engine-crash` |
+| `upload` | 交付分支 | 功能开发的集成分支（自 round-162 起替代 `dev`） |
+| `feature/*` | 功能分支 | 从 `upload` 切出，如 `feature/pgn-import` |
+| `fix/*` | 修复分支 | 从 `upload` 切出，如 `fix/engine-crash` |
 | `hotfix/*` | 紧急修复 | 从 `main` 切出，用于紧急修复 |
 
 ```bash
 # 创建功能分支示例
-git checkout dev
-git pull origin dev
+git checkout upload
+git pull origin upload
 git checkout -b feature/your-feature-name
 ```
 
@@ -174,7 +174,7 @@ refactor(android): 将 BoardActivity 拆分为多个 Fragment
 - [ ] 代码符合项目代码风格（见 [代码风格指南](#-代码风格指南)）
 - [ ] 所有变更在物理 Android 设备上经过测试（见 [测试要求](#-测试要求)）
 - [ ] Commit 历史清晰，遵循 Commit 规范
-- [ ] 分支已同步最新 `dev` 分支（`git rebase dev`）
+- [ ] 分支已同步最新 `upload` 分支（`git rebase upload`）
 - [ ] 无硬编码密钥、密码等敏感信息
 - [ ] 新增第三方库已在 NOTICE 文件中声明
 - [ ] 我理解并同意本项目的 AGPL v3 + GPL v3 双许可

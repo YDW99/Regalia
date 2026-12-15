@@ -322,6 +322,9 @@ function _tickGameClock(){
   //   (five early-returns a second); clear it once the game is over.
   if(gameOver){if(typeof gameClockTimerId!=='undefined'&&gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}return;}
   if(setupMode||reviewMode)return;
+  // v1.2.4 round-162 (N01): the tick must respect the pause marker (review/setup/draw-claim
+  // pauses set window._clockPauseStart). Without this the frozen interval still deducted time.
+  if(typeof window!=='undefined'&&window._clockPauseStart!=null)return;
   // v1.2.4 round-87 (T-02, IN-03 Major): the FIDE 9.2 / 9.3 draw-claim
   //   prompt freezes the game while the player decides. _pauseGameClock()
   //   only records the pause marker and rebases on resume — the tick itself

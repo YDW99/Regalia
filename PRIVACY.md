@@ -1,6 +1,26 @@
-> **交付轮次**：2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储中，但 schema v2 会保存下述更多对局状态；新增／补全的 Toast 与对话框只显示本地结果。当前清单见 `PATCH-NOTES.md` 顶部，历史记录保持 append-only。
+> **交付轮次**：2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储中，但 schema v2/v3 会保存下述更多对局状态（v3 另外只保存「当时在复盘第几步」的整数）；新增／补全的 Toast 与对话框只显示本地结果。当前清单见 `PATCH-NOTES.md` 顶部，历史记录保持 append-only。
 
 # Privacy Policy — Regalia
+
+## v1.2.4 round-162 (2026-12-16)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** All changes stay local to the device.
+
+- **Crash-recovery snapshot schema v3** keeps the same local-only storage as
+  v2. It adds one field: whether review mode was open and at which step
+  (an integer index). Old v2 snapshots are still accepted. Snapshots may be
+  written on exit and the save result is now checked so a failed dual write
+  asks the user before leaving.
+- **PGN game library**: saved games stay on the device and are no longer
+  auto-deleted by a total-size cap; only the per-file write/read safety limit
+  remains. No data leaves the device, and the UI wording changes from "cache"
+  to "game library" without changing storage paths or files.
+- **Engine settings hydration** reads the already-stored strength pair from
+  the local engine settings; nothing is uploaded.
+- **Engine-unavailable state**: when the engine file is missing, the app
+  shows a local notice and disables AI entry points; no network request is
+  made. Settings-export cancellation callbacks only release local page state.
 
 ## v1.2.4 round-116 (2026-12-07)
 

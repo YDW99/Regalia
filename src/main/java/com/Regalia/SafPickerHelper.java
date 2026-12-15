@@ -501,11 +501,11 @@ public class SafPickerHelper {
      */
     public void releasePendingExport(int requestCode) {
         PendingExport dropped = _pendingExportByCode.remove(requestCode);
-        if (dropped != null && "pgn".equals(dropped.type)) {
-            // v1.2.4 round-158 (N81): the PGN export has its own request identity and the
-            //   page waits for its receipt; dropping the record silently left the parked
-            //   save-then-continue action waiting for its 60s timeout. N85: settle without
-            //   the failure toast — the caller already posted onFilePickerError.
+        if (dropped != null) {
+            // v1.2.4 round-158 (N81): both exports have their own request identity and the
+            //   page waits for a receipt; dropping the record silently left the parked
+            //   save-then-continue action / settings attempt waiting. N85 + round-162 (N20):
+            //   settle without the failure toast — the caller already posted onFilePickerError.
             notifyExportCancelled(dropped.type, dropped.requestId);
         }
     }
@@ -573,7 +573,14 @@ public class SafPickerHelper {
             } else {
                 failedType = (exportType != null) ? exportType : "settings";
             }
-            notifyExportFailure(failedType, pendingRequestId);
+            // v1.2.4 round-162 (N20): an EMPTY Intent means the user dismissed the picker —
+            //   settle the page request as a CANCELLED one carrying this export's id (no
+            //   failure toast). Only a missing pending record is a real failure.
+            if (content != null && (data == null || data.getData() == null)) {
+                notifyExportCancelled(failedType, pendingRequestId);
+            } else {
+                notifyExportFailure(failedType, pendingRequestId);
+            }
             return;
         }
         // v1.2.4 round-96 (ROB-02 / Kimi K3.1 Pro): openOutputStream,
@@ -755,6 +762,10 @@ public class SafPickerHelper {
     private void notifyExportCancelled(String exportType, String requestId) {
         if (exportType.equals("pgn")) {
             callbacks.postJsCallback("if(typeof onPGNExportCancelled==='function')onPGNExportCancelled("
+                    + jsRequestIdLiteral(requestId) + ")");
+        } else {
+            // v1.2.4 round-162 (N20): settle the settings page request by id (silent release).
+            callbacks.postJsCallback("if(typeof onSettingsExportCancelled==='function')onSettingsExportCancelled("
                     + jsRequestIdLiteral(requestId) + ")");
         }
     }

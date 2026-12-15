@@ -292,8 +292,12 @@ public class MainActivity extends Activity {
                     "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackMainBackHandledForGeneration){" +
                     "try{AndroidBridge.ackMainBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}" +
                     "catch(e){" +
-                    "if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){" +
-                    "try{AndroidBridge.exitApp();}catch(e2){}}}}",
+                    // v1.2.4 round-162 (N23): a stale BACK script's exception must not finish the
+                    //   activity — only the CURRENT generation may close the page this way.
+                    "if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitAppForBackGeneration==='function'){" +
+                    "try{AndroidBridge.exitAppForBackGeneration(" + backGeneration + ");}catch(e2){}" +
+                    "}else if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){" +
+                    "try{AndroidBridge.exitApp();}catch(e3){}}}}",
                     null);
             } catch (Throwable e) {
                 // v1.2.3 round-48 (ROB-5): the JS bridge is broken — do NOT

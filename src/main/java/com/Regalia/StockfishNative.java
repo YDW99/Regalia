@@ -1623,6 +1623,13 @@ public class StockfishNative {
             }
         }
         synchronized (_discardFlagLock) {
+            // v1.2.4 round-162 (N05): the stop/wait has CONCLUDED the in-flight search —
+            // either the reader claimed its bestmove during the wait, or the timeout path
+            // armed the discard flag for a late one. Mark that dispatch consumed so a later
+            // stop-timeout cannot misread the old _goClaimSeq < _goDispatchSeq as unclaimed.
+            if (_goClaimSeq < _goDispatchSeq) {
+                _goClaimSeq = _goDispatchSeq;
+            }
             _goSetupSeq++;
         }
         // v1.0.8 PHASE 49: removed the dead `_timedOut` local boolean (was
@@ -1837,8 +1844,14 @@ public class StockfishNative {
                     Log.w(TAG, "engineGoTimed: setup took " + setupElapsedMs + "ms (>6s) — deducting full amount from clock"); // mobsf-ignore: android_logging
                 } // mobsf-ignore: android_logging
                 long safetyMarginMs = Math.max(50, engineMoveOverhead); // at least 50ms
-                long _wtime = Math.max(0, wtimeMs - setupElapsedMs - safetyMarginMs);
-                long _btime = Math.max(0, btimeMs - setupElapsedMs - safetyMarginMs);
+                // v1.2.4 round-162 (N09): only the SIDE TO MOVE loses time while the native
+                //   setup waits (stop/ucinewgame/isready) — the opponent's clock is frozen.
+                //   Deduct the elapsed setup from the mover only; the other side keeps the
+                //   value JS computed.
+                final String[] _fenParts = (fen != null) ? fen.trim().split("\\s+") : new String[0];
+                final boolean _whiteToMove = _fenParts.length > 1 && "w".equals(_fenParts[1]);
+                long _wtime = Math.max(0, wtimeMs - (_whiteToMove ? (setupElapsedMs + safetyMarginMs) : 0L));
+                long _btime = Math.max(0, btimeMs - (_whiteToMove ? 0L : (setupElapsedMs + safetyMarginMs)));
                 long _winc = Math.max(0, wincMs);
                 long _binc = Math.max(0, bincMs);
                 // UCI go command with time management. Stockfish 18 will allocate
@@ -3077,7 +3090,7 @@ public class StockfishNative {
         // v1.2.4 round-94 (P1-15): surface a deferred foreground-service
         //   start (Android 12+ background restriction) instead of silently
         //   losing the engine keep-alive. Bilingual, same T() mechanism.
-        if (EngineService.consumeDeferredNotice()) {
+        if (EngineService.consumeDeferredNotice(this)) {
             postJsCallback("if(typeof showToast==='function')showToast(T('engine_service_deferred'));");
         }
 
@@ -5943,6 +5956,21 @@ public class StockfishNative {
                 }
             }
         });
+    }
+
+    /**
+     * v1.2.4 round-162 (N23): the JS BACK wrapper's exception path may only close the
+     *   activity when its generation is still the CURRENT one (a stale script error from an
+     *   earlier press must not finish the page).
+     */
+    @JavascriptInterface
+    public void exitAppForBackGeneration(int gen) {
+        Activity activity = activityRef.get();
+        if (activity instanceof MainActivity mainActivity && mainActivity.currentBackGeneration() != gen) {
+            Log.i(TAG, "stale BACK exception exit ignored (gen=" + gen + ")"); // mobsf-ignore: android_logging
+            return;
+        }
+        exitApp();
     }
 
     /**

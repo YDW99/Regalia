@@ -418,11 +418,13 @@ let _reviewEvalCache=new function(){
 // v1.0.4 Round-5 Rev20: Expose _flushReviewEvalCache globally so Java can call it
 // via evaluateJavascript("if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache()").
 window._flushReviewEvalCache=function(){
+  // v1.2.4 round-162 (B-03): return a boolean (false when the sync flush failed).
   try{
     if(_reviewEvalCache !== undefined&&_reviewEvalCache&&typeof _reviewEvalCache._flushSync==='function'){
-      _reviewEvalCache._flushSync();
+      return _reviewEvalCache._flushSync()!==false;
     }
-  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    return true;
+  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);return false;}
 };
 // Critical event handlers — flush synchronously before app can be killed
 (function(){
@@ -569,8 +571,41 @@ let _pgnCacheSelected=new Set(); // set of names selected for deletion
 // Empty string = no filter (show all entries).
 let _pgnCacheFilter='';
 let _pgnCacheFilterInput='';
+// v1.2.4 round-162 (A6): tag selection is a separate AND-filter from the text search.
+let _pgnCacheTagSel=new Set();
+let _pgnCacheTagSpecial='';
+function getPgnCacheTagSel(){return _pgnCacheTagSel;}
+function setPgnCacheTagSel(v){_pgnCacheTagSel=(v instanceof Set)?v:new Set();}
+function getPgnCacheTagSpecial(){return _pgnCacheTagSpecial;}
+function setPgnCacheTagSpecial(v){_pgnCacheTagSpecial=String(v||'');}
 let engineConfigData=null;
 let engineSettingsData=null;
+// v1.2.4 round-162 (D): the native store persists (limitStrength, elo); JS starts with
+// engineSettingsData=null on a cold start, so getEffectiveAILevel() fell back to aiLevel=4
+// and the first dispatch overwrote the user's saved strength with Elo 2442.
+let _strengthHydrated=false;
+let _strengthHydrateAttemptAt=0;
+function _isStrengthKnown(){return _strengthHydrated===true;}
+// v1.2.4 round-162 (D7): true after onEngineError('engine_file_missing'); cleared by onEngineReady.
+function _engineUnavailableNow(){return typeof window!=='undefined'&&window._engineUnavailable===true;}
+function _resetStrengthHydrated(){_strengthHydrated=false;_strengthHydrateAttemptAt=0;}
+function _hydrateStrengthFromNative(force){
+  if(_strengthHydrated===true)return true;
+  try{
+    const _now=Date.now();
+    if(force!==true&&_strengthHydrateAttemptAt&&_now-_strengthHydrateAttemptAt<30000)return false;
+    _strengthHydrateAttemptAt=_now;
+    if(typeof AndroidBridge==='undefined'||typeof AndroidBridge.getEngineSettings!=='function')return false;
+    const raw=AndroidBridge.getEngineSettings();
+    if(typeof raw!=='string'||!raw)return false;
+    const s=JSON.parse(raw);
+    if(!s||typeof s.limitStrength!=='boolean'||typeof s.elo!=='number'||!Number.isFinite(s.elo)||s.elo<=0)return false;
+    engineSettingsData=Object.assign({},engineSettingsData||{},s);
+    _strengthHydrated=true;
+    try{if(typeof render==='function')render();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    return true;
+  }catch(e){console.warn('[AIBridge] strength hydrate failed:',e?.message?e.message:e);return false;}
+}
 let engineConfigTab='engine';
 // v1.0.3: Cache the original PGN text from imports so the stats page can
 // access the complete PGN with all headers ([FEN], [SetUp], [TimeControl],
@@ -1336,18 +1371,16 @@ function _isLightMode(){
   }
 }
 function _loadingKingIconHTML(){
-  // Same piece styling as .sq .pc.w (white) / .sq .pc.bk (black) in index.html.tpl.
-  // round-60 (F-1): uses the shared _KING_PIECE_STYLE from game-logic.js —
-  // the first module in the bundle, initialized before this top-level call
-  // runs. (Previously the constant lived in ui.js and the typeof guard here
-  // could NOT see it: typeof on a TDZ const throws ReferenceError, the catch
-  // swallowed it, and this function silently used the inline fallback copy
-  // on every app start — the dedup was void. Verifier V1-30 pins the fix.)
-  // \uFE0E is Variation Selector-15 (text-presentation).
-  const ps=_isLightMode()?_KING_PIECE_STYLE.black:_KING_PIECE_STYLE.white;
-  return '<div style="font-size:4rem;margin-bottom:16px;font-weight:400;color:'+ps.color+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;font-variant-emoji:text">'+ps.sym+'\uFE0E</div>';
+  // v1.2.4 round-162 (A1): shared _kingGlyphHTML() from game-logic.js — one renderer
+  // for board pieces, header crests and the loading overlay (full font stack,
+  // weight 400, -webkit-font-variant-emoji).
+  const color=_isLightMode()?'black':'white';
+  return '<div style="margin-bottom:16px;line-height:1">'+_kingGlyphHTML(color,'4')+'</div>';
 }
 function _showLoadingOverlay(){
+  // v1.2.4 round-162 (G): reset the one-way latch so a re-shown overlay can hide again.
+  _loadingOverlayHiding=false;
+  if(typeof window!=='undefined'&&window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);window._loadingErrorHideTimer=null;}
   if(document.getElementById('_loadingOverlay'))return;
   const lo=document.createElement('div');lo.id='_loadingOverlay';
   // v1.0.8 PHASE 22: overlay background uses CSS var so it follows light/dark theme
@@ -1369,8 +1402,10 @@ function _updateLoadingStatus(msg,pct){
 }
 let _loadingOverlayHiding=false;
 function _hideLoadingOverlay(){
+  // v1.2.4 round-162 (G): this function no longer writes "engine ready / 100%".
+  // The success status is written ONLY by onEngineReady(); every terminal error /
+  // timeout / skip path sets its own status text before calling this.
   if(_loadingOverlayHiding){return;}_loadingOverlayHiding=true;
-  _updateLoadingStatus(T('engine_ready'),100);
   const lo=document.getElementById('_loadingOverlay');
   if(lo){lo.style.opacity='0';lo.style.transition='opacity .5s';setTimeout(()=>{if(lo.parentNode)lo.remove();},500);}
   // v1.2.3 round-19: the board becomes visible once the overlay finishes
@@ -1419,7 +1454,9 @@ function _attemptEngineInit(){
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.initEngine==='function'){
       AndroidBridge.initEngine();
-      // v1.1.2 Phase 70: removed debug console.log (production cleanup)
+      // v1.2.4 round-162 (D): hydrate the persisted strength right after the bridge
+      // is confirmed present (never fabricate a fallback on failure).
+      try{if(typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     }else{
       console.warn('AndroidBridge.initEngine not available');
       // v1.2.4 round-95 (C4): the bridge was absent. Re-arm the guard so a
@@ -1464,6 +1501,8 @@ let _loadingFallbackTimerId=setTimeout(function(){
   _loadingFallbackTimerId=null;
   if(!_loadingOverlayHiding&&document.getElementById('_loadingOverlay')){
     console.warn('Engine init timeout (25s) — hiding loading overlay');
+    // v1.2.4 round-162 (G): a timeout is NOT "engine ready" — show the timeout text first.
+    try{_updateLoadingStatus(T('engine_loading_timeout'),_loadingPct);}catch(e){}
     _hideLoadingOverlay();
     // Render UI after hiding loading overlay
     render();
@@ -2348,7 +2387,11 @@ function openStatsPage(){
   //   (in ui.js) to re-invoke openStatsPage() once every step is cached.
   //   If every step is already cached (or we're not in review mode), fall
   //   through to the normal open-stats flow.
-  if(typeof reviewMode!=='undefined'&&reviewMode
+  // v1.2.4 round-162 (N02/N04): a just-completed batch opens stats directly once; the
+// completeness gate must not demand that every step of a big game stay resident in the LRU.
+  const _statsBypass=(typeof window!=='undefined'&&window._statsBatchCompleteBypass===true);
+  if(typeof window!=='undefined')window._statsBatchCompleteBypass=false;
+  if(!_statsBypass&&typeof reviewMode!=='undefined'&&reviewMode
      &&typeof reviewStates!=='undefined'&&reviewStates&&reviewStates.length>0
      &&typeof moveRecords!=='undefined'&&moveRecords){
     // Mirror reviewAnalyzeAll()'s coverage check: 0..moveRecords.length inclusive.
@@ -3533,6 +3576,11 @@ function onEngineRestarting(){
 function onEngineReady(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=true;
+  // v1.2.4 round-162 (D): hydrate the native strength before any eval/AI dispatch.
+  // (Returning false keeps engineSettingsData null — never a fabricated 2800/4.)
+  try{if(typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  if(typeof window!=='undefined'&&window._engineUnavailable===true){try{window._engineUnavailable=false;}catch(e){}}
+  try{if(typeof render==='function')render();}catch(e){}
   // v1.2.4 round-84 (R77 BUG-01/P0): a ready engine is a new epoch — any
   //   request dispatched to the pre-crash engine instance is void.
   if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-ready');
@@ -3569,6 +3617,9 @@ function onEngineReady(){
   // path where onEngineRestarting → onEngineReady fires). Ensures the next
   // doAIMove() starts with a fresh retry budget.
   _aiRetryCount=0;
+  // v1.2.4 round-162 (G): cancel a pending error-status delayed hide; success text below.
+  if(typeof window!=='undefined'&&window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);window._loadingErrorHideTimer=null;}
+  if(typeof window!=='undefined'&&window._engineUnavailable===true){window._engineUnavailable=false;}
   _updateLoadingStatus(T('engine_ready'),100);
   // Sync language preference to SharedPreferences for notification i18n
   try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveLangPref)AndroidBridge.saveLangPref(_lang);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
@@ -5071,6 +5122,18 @@ function _applyToggleAutoConfig(newVal){
 let _settingsExportAwaitingStart=[];
 const _settingsExportAttempts={};
 let _settingsExportAttemptLast=null;
+// v1.2.4 round-162 (N10/N15/N20): the picker was dismissed or the record was dropped —
+//   release the page-side attempt bound to THIS request id (no toast; a settings export
+//   has no pending UI). Older APKs never send it, so the map simply keeps its entry.
+function onSettingsExportCancelled(requestId){
+  if(typeof requestId!=='string')return;
+  const a=_settingsExportAttempts[requestId]||null;
+  if(a){
+    delete _settingsExportAttempts[requestId];
+    const _i=_settingsExportAwaitingStart.indexOf(a);
+    if(_i>=0)_settingsExportAwaitingStart.splice(_i,1);
+  }
+}
 function onSettingsExportStarted(requestId){
   const a=_settingsExportAwaitingStart.shift();
   if(a&&requestId!=null)_settingsExportAttempts[requestId]=a;
@@ -5222,6 +5285,8 @@ function onSettingsImported(result){
     const r=(typeof result==='string')?JSON.parse(result):result;
     if(!r||typeof r!=='object')throw new Error('bad import payload');
     if(r.success){
+      // v1.2.4 round-162 (D): a settings import reprofiles the engine — re-hydrate strength.
+      try{if(typeof _resetStrengthHydrated==='function')_resetStrengthHydrated();if(typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
       const baseMsg=T('settings_imported');
       let suffix='';
       if(r.message){
@@ -6141,9 +6206,10 @@ function onGameDifficultyChanged(limitStrength,elo){
   //   start, where engineSettingsData is still null. Clearing AFTER the early return left
   //   the pending level pinned for the whole game, so a later custom Elo was ignored.
   if(typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(null);
-  if(!engineSettingsData)return;
-  engineSettingsData.limitStrength=!!limitStrength;
-  if(elo>0)engineSettingsData.elo=Number.parseInt(elo)||2800;
+  // v1.2.4 round-162 (D): a Java receipt carrying a valid pair proves the strength is known.
+  if(!engineSettingsData)engineSettingsData={};
+  if(typeof limitStrength==='boolean'&&typeof elo==='number'&&Number.isFinite(elo)&&elo>0){_strengthHydrated=true;engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);}
+  else return;
   // If config panel is open, refresh its display
   if(document.querySelector('.dov[role="dialog"]'))renderEngineConfigAndUpdate();
   // Re-render toolbar to reflect updated difficulty level immediately
@@ -6192,7 +6258,21 @@ function onEngineError(msg){
   //   a search against an engine that just errored (and poison the
   //   in-flight dedup signal in the meantime).
   if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
-  _hideLoadingOverlay();
+  // v1.2.4 round-162 (G): show the localized ERROR text as the loading terminal state
+  // (never "engine ready"), then fade out ~700 ms later. onEngineReady cancels the timer.
+  try{_updateLoadingStatus(_errorText,_loadingPct);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  if(typeof window!=='undefined'){
+    if(window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);}
+    window._loadingErrorHideTimer=setTimeout(function(){window._loadingErrorHideTimer=null;_hideLoadingOverlay();},700);
+  }
+  // v1.2.4 round-162 (G/D7): a missing engine file is a DETERMINISTIC terminal state:
+  // no restart retry (it could never succeed — APK has no .so), AI entry points disabled,
+  // persistent notice on the board.
+  const _missingEngine=(_errorCode==='engine_file_missing');
+  if(_missingEngine){
+    try{if(typeof window!=='undefined')window._engineUnavailable=true;}catch(e){}
+    try{if(typeof render==='function')render();}catch(e){}
+  }
   if(showEngineConfig){renderEngineConfigAndUpdate();}
   // Clear loading fallback timers since engine responded (with error)
   if(_loadingFallbackTimerId){clearTimeout(_loadingFallbackTimerId);_loadingFallbackTimerId=null;}
@@ -6228,7 +6308,11 @@ function onEngineError(msg){
   window._engineErrorTimestamps=window._engineErrorTimestamps.filter(function(ts){return _nowErr-ts<300000;});
   window._engineErrorTimestamps.push(_nowErr);
   const _engineRestartCount=window._engineErrorTimestamps.length;
-  if(_engineRestartCount<=3){
+  // v1.2.4 round-162 (G/D7): engine_file_missing is deterministic — skip the JS-side
+  // restart retry block entirely (no toast, no restartEngine).
+  if(_missingEngine){
+    // leave _engineReady=false; render() above already greyed the AI entry points.
+  }else if(_engineRestartCount<=3){
     showToast(T('engine_error_restart')+' ('+_engineRestartCount+'/3)...');
     // v1.0.7 PHASE 19 (bug fix): Track this timer so onEngineReady can cancel it.
     // Without this, if the engine auto-recovers (Java recoverEngine → onEngineReady)
@@ -7038,7 +7122,7 @@ function _updateAIThinkDisplay(){
 // `export {...}` line via regex, so there was no production impact, but
 // the list was misleading. Verified each removal by grep — none of these
 // symbols are declared in ai-bridge.js.
-export {_applyToggleAutoConfig,showToast,onPGNExportStarted,onSettingsExportStarted,onSettingsImportReadStarted,onSettingsImportReadFailed,_bridgeCall,_showLoadingOverlay,_updateLoadingStatus,_hideLoadingOverlay,_attemptEngineInit,onInitProgress,onEngineReady,onBestMove,onHintMove,onEngineProgress,onPonderProgress,onEngineEval,onEngineInfo,onEngineSwitched,onSettingsImported,onSettingsExported,onImportCancelled,onPGNExported,onStatsHTMLExported,onFilePickerError,onStatsRequestReview,onGameDifficultyChanged,onEngineError,onMultiPVProgress,onMultiPVResult,copyMoveHistory,copyReviewPGN,exportPGNToFile,openStatsPage,renderEngineConfig,renderEngineConfigAndUpdate,openEngineConfig,closeEngineConfig,switchEngine,importExternalEngine,restartCurrentEngine,setConfigThreads,setConfigHash,setConfigMultiPV,setConfigMoveOverhead,togglePonder,toggleShowWDL,setConfigSkillLevel,toggleLimitElo,setConfigElo,toggleAutoConfig,exportEngineSettings,importEngineSettings,requestEngineEval,_requestBatchEval,_showPGNExportAnnotationDialog,_pgnExportDialogActive,_pgnExportDialogDismiss,_updateEvalDisplay,_updateReviewEvalUI,_resetEvalState,_updateAllEvalDisplays,_formatVariationGroups,_commentHasText,
+export {_applyToggleAutoConfig,showToast,onPGNExportStarted,onSettingsExportStarted,onSettingsImportReadStarted,onSettingsImportReadFailed,_bridgeCall,_showLoadingOverlay,_updateLoadingStatus,_hideLoadingOverlay,_attemptEngineInit,onInitProgress,onEngineReady,onBestMove,onHintMove,onEngineProgress,onPonderProgress,onEngineEval,onEngineInfo,onEngineSwitched,onSettingsImported,onSettingsExported,onSettingsExportCancelled,onImportCancelled,onPGNExported,onStatsHTMLExported,onFilePickerError,onStatsRequestReview,onGameDifficultyChanged,onEngineError,onMultiPVProgress,onMultiPVResult,copyMoveHistory,copyReviewPGN,exportPGNToFile,openStatsPage,renderEngineConfig,renderEngineConfigAndUpdate,openEngineConfig,closeEngineConfig,switchEngine,importExternalEngine,restartCurrentEngine,setConfigThreads,setConfigHash,setConfigMultiPV,setConfigMoveOverhead,togglePonder,toggleShowWDL,setConfigSkillLevel,toggleLimitElo,setConfigElo,toggleAutoConfig,exportEngineSettings,importEngineSettings,requestEngineEval,_requestBatchEval,_showPGNExportAnnotationDialog,_pgnExportDialogActive,_pgnExportDialogDismiss,_updateEvalDisplay,_updateReviewEvalUI,_resetEvalState,_updateAllEvalDisplays,_formatVariationGroups,_commentHasText,
 // v1.2.3 round-18: added generateFEN/uciToCoords/_esc — defined in this
 //   module and previously (incorrectly) exported from game-logic.js.
 generateFEN,uciToCoords,_esc};

@@ -409,7 +409,10 @@ function _recoveryBuildSnapshot(src){
   const _ac=(typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;
   const _accClaim=_ac?{key:_ac.key,status:_ac.status,count:_ac.count,step:_ac.step}:null;
   return {
-    schemaVersion:2,
+    schemaVersion:3,
+    // v1.2.4 round-162 (D5): schema v3 restores the review position. Read from the
+    // LIVE globals (not from _src, which is the pre-review snapshot in review mode).
+    review:(typeof reviewMode!=='undefined'&&reviewMode===true)?{active:true,step:(typeof reviewStep==='number'?reviewStep:0)}:null,
     gameState:_recoveryEncodeState(_gs),
     moveRecords:_recoveryJsonClone(_mr),
     stateHistory:(Array.isArray(_sh)?_sh:[]).map(function(entry){
@@ -478,9 +481,16 @@ function _recoveryBuildSnapshot(src){
  *   being applied (a half-applied state must never be captured).
  */
 function _recoverySaveSnapshotNow(exitSave){
+  // v1.2.4 round-162 (B-03): return {attempted, skipped, nativeOk, localOk} so the
+  // exit-confirm dialog can tell the user when BOTH backends failed.
   try{
+    // v1.2.4 round-162 (B-03): after the user cancels the exit dialog, do not
+    // write an exit-save for the next 6 seconds (cleared by new game/restore/discard).
+    if(exitSave===true&&typeof window!=='undefined'&&window._exitSaveSuppressedUntil&&Date.now()<window._exitSaveSuppressedUntil){
+      return{attempted:false,skipped:true,reason:'exit-suppressed',nativeOk:false,localOk:false};
+    }
     const R=(typeof window!=='undefined')?window._recovery:null;
-    if(R&&R.applying)return;
+    if(R&&R.applying)return{attempted:false,skipped:true,reason:'applying',nativeOk:false,localOk:false};
     // v1.2.4 round-125: only an UNTOUCHED default position is skipped. A custom start,
     //   a started timed game and a setup position still waiting for its start choice
     //   have no moves yet, but they are real games the player would want back.
@@ -491,7 +501,7 @@ function _recoverySaveSnapshotNow(exitSave){
     // v1.2.4 round-136: a game undone back to its start still has a redo stack — it is not an
     //   untouched default position, so the snapshot must be written.
     if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted
-       &&(typeof _redoStack==='undefined'||!_redoStack||_redoStack.length===0))return;
+       &&(typeof _redoStack==='undefined'||!_redoStack||_redoStack.length===0))return{attempted:false,skipped:true,reason:'untouched',nativeOk:false,localOk:false};
     const _src=(typeof reviewMode!=='undefined'&&reviewMode&&typeof _preReviewSnapshot!=='undefined'&&_preReviewSnapshot)?_preReviewSnapshot:null;
     const snap=_recoveryBuildSnapshot(_src);
     // v1.2.4 round-125: a normal EXIT save is not a crash snapshot — it must outlive
@@ -527,12 +537,14 @@ function _recoverySaveSnapshotNow(exitSave){
         else if(AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);
       }
     }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-    try{localStorage.setItem('Regalia_recovery',json);}catch(e){
+    let _localOk=false;
+    try{localStorage.setItem('Regalia_recovery',json);_localOk=true;}catch(e){
       console.warn('[UI]',e?.message?e.message:e);
       // (round-152 B03) a stale localStorage key would shadow the newer native copy.
       if(_nativeOk){try{localStorage.removeItem('Regalia_recovery');}catch(e2){}}
     }
-  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return{attempted:true,skipped:false,nativeOk:_nativeOk,localOk:_localOk};
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);return{attempted:false,skipped:true,reason:'error',nativeOk:false,localOk:false};}
 }
 if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapshotNow;
 /**
@@ -1030,6 +1042,20 @@ function _recoveryApplySnapshot(snap){
       try{if(typeof _askSetupGameStart==='function')_askSetupGameStart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       return true;
     }
+    // v1.2.4 round-162 (D5): schema v3 restores the review position. enterReview()
+    // rebuilds reviewStates from moveRecords and starts its own eval request, so the
+    // live position is NOT dispatched here (return before requestEngineEval/doAIMove).
+    if(snap.review&&snap.review.active===true){
+      try{
+        if(typeof enterReview==='function'&&typeof reviewGoTo==='function'){
+          enterReview();
+          const _maxStep=Math.max(0,reviewStates.length-1);
+          const _want=Math.max(0,Math.min(Number(snap.review.step)||0,_maxStep));
+          reviewGoTo(_want);
+          return true;
+        }
+      }catch(e){console.warn('[UI] review restore failed:',e?.message?e.message:e);}
+    }
     try{if(typeof requestEngineEval==='function')requestEngineEval();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     // If the engine is already up and it is the AI's turn, let the AI move.
     // (When the engine is not up yet, onEngineReady() does it instead.)
@@ -1050,6 +1076,7 @@ function _recoveryDecision(kind){
   const R=(typeof window!=='undefined')?window._recovery:null;
   if(!R||!R.active)return false;
   R.active=false;
+  if(typeof window!=='undefined')window._exitSaveSuppressedUntil=0;
   if(R.timerId){clearTimeout(R.timerId);R.timerId=0;}
   const snap=R.snapshot;
   const stateRef=R.stateRef;
@@ -1097,7 +1124,7 @@ function _showRecoveryPrompt(snap){
     negative:function(){_recoveryDecision('discard');},
     buttons:[
       {key:'recovery_btn_restore',primary:true,action:function(){_recoveryDecision('restore');}},
-      {key:'btn_discard',primary:false,action:function(){_recoveryDecision('discard');}}
+      {key:'recovery_btn_discard',primary:false,action:function(){_recoveryDecision('discard');}}
     ]
   });
   // The shared framework refuses to open a second dialog on top of an open
@@ -3262,10 +3289,9 @@ function _hdrKingIconHTML(){
   // Gold gradient border + piece-styled king. Same border in both modes; only
   // the king symbol + piece color/stroke/glow differ.
   const borderStyle='border:3px solid transparent;border-image:linear-gradient(145deg,#8b6914,#d4a017,#ffd700,#fff8dc,#ffd700,#d4a017,#8b6914) 1;padding:3px 6px;background:linear-gradient(145deg,rgba(139,105,20,.18),rgba(255,215,0,.08),rgba(139,105,20,.18));box-shadow:0 0 6px rgba(212,160,23,.35),0 0 12px rgba(255,215,0,.12),inset 0 0 3px rgba(255,215,0,.1),inset 0 1px 0 rgba(255,248,220,.15);position:relative';
-  const fontSpec='font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;font-variant-emoji:text';
   // Dark mode → white king ♔; Light mode → black king ♚
-  const ps=_isLightMode()?_KING_PIECE_STYLE.black:_KING_PIECE_STYLE.white;
-  return '<span style="font-size:1.3rem;color:'+ps.color+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';'+fontSpec+';'+borderStyle+'">'+ps.sym+'\uFE0E</span>';
+  const color=_isLightMode()?'black':'white';
+  return _kingGlyphHTML(color,'1.3',borderStyle);
 }
 // v1.0.4 ROUND-5 REV12: Unified render throttle — 8ms (120fps cap), single
 // renderInternal per frame (removed the double-renderInternal that caused
@@ -3719,7 +3745,7 @@ return h;
 function _renderAboutDialog(h){
 let _gplSvgSrc='';
 try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.loadAssetAsBase64){const b64=AndroidBridge.loadAssetAsBase64('AGPLv3_Logo.svg');if(b64)_gplSvgSrc='data:image/svg+xml;base64,'+b64;}}catch(e){console.warn('[About] AGPL SVG load failed:',e.message);_gplSvgSrc='';}
-h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('about_title')}"><div class="dlg" style="max-width:460px"><h2>${T('about_title')}</h2><div class="dlg-sec"><div class="crow"><span class="lb">${T('about_app')}</span><span class="vl">${T("app_name")} v1.2.4</span></div><div class="crow"><span class="lb">${T('about_engine')}</span><span class="vl">Stockfish 19 (arm64-v8a universal)</span></div><div class="crow"><span class="lb">${T('about_platform')}</span><span class="vl">Android arm64-v8a</span></div></div><div class="dlg-sec"><h3>${T('copyright_license')}</h3>`+(_gplSvgSrc?`<div style="text-align:center;margin-bottom:10px"><img src="${_gplSvgSrc}" alt="AGPL v3 Logo" style="width:120px;height:auto;opacity:.9" /></div>`:'')+`<div style="font-size:.75rem;color:var(--text);line-height:1.6"><p style="margin-bottom:8px">${T('about_copyright')}</p><p style="margin-bottom:8px">${T('about_source_code_prefix')}<a href="${T('about_source_code_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_source_code_url')}</a></p><p style="margin-bottom:8px">${T('about_agpl')} <a href="https://www.gnu.org/licenses/agpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GNU AGPL v3</a>${T('about_agpl_desc')}</p><p style="margin-bottom:8px">${T('about_droidfish')}<a href="https://github.com/peterosterlund2/droidfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">DroidFish</a>${T('about_droidfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a>${T('about_droidfish_tail')}</p><p style="margin-bottom:8px">${T('about_stockfish')}<a href="https://github.com/official-stockfish/Stockfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">Stockfish</a>${T('about_stockfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a> ${T('about_gplv3')}</p><p style="margin-bottom:8px">${T('about_stockfish_build')}</p><p style="margin-bottom:8px">${T('about_rules_prefix')}<a href="${T('about_rules_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_rules_link')}</a></p><p style="margin-bottom:8px;color:var(--muted)">${T('about_disclaimer')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_ai')}</p></div></div><div class="dlg-btns"><button type="button" class="btn btn-p" onclick="showAboutPage=false;render()" style="flex:1;justify-content:center">${T('close')}</button></div></div></div>`;
+h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('about_title_aria')}" onclick="if(event.target===this){showAboutPage=false;render()}"><div class="dlg" style="max-width:460px"><h2>${T('about_title')}</h2><div class="dlg-sec"><div class="crow"><span class="lb">${T('about_app')}</span><span class="vl">${T("app_name")} v1.2.4</span></div><div class="crow"><span class="lb">${T('about_engine')}</span><span class="vl">Stockfish 19 (arm64-v8a universal)</span></div><div class="crow"><span class="lb">${T('about_platform')}</span><span class="vl">Android arm64-v8a</span></div></div><div class="dlg-sec"><h3>${T('copyright_license')}</h3>`+(_gplSvgSrc?`<div style="text-align:center;margin-bottom:10px"><img src="${_gplSvgSrc}" alt="AGPL v3 Logo" style="width:120px;height:auto;opacity:.9" /></div>`:'')+`<div style="font-size:.75rem;color:var(--text);line-height:1.6"><p style="margin-bottom:8px">${T('about_copyright')}</p><p style="margin-bottom:8px">${T('about_source_code_prefix')}<a href="${T('about_source_code_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_source_code_url')}</a></p><p style="margin-bottom:8px">${T('about_agpl')} <a href="https://www.gnu.org/licenses/agpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GNU AGPL v3</a>${T('about_agpl_desc')}</p><p style="margin-bottom:8px">${T('about_droidfish')}<a href="https://github.com/peterosterlund2/droidfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">DroidFish</a>${T('about_droidfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a>${T('about_droidfish_tail')}</p><p style="margin-bottom:8px">${T('about_stockfish')}<a href="https://github.com/official-stockfish/Stockfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">Stockfish</a>${T('about_stockfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a> ${T('about_gplv3')}</p><p style="margin-bottom:8px">${T('about_stockfish_build')}</p><p style="margin-bottom:8px">${T('about_rules_prefix')}<a href="${T('about_rules_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_rules_link')}</a></p><p style="margin-bottom:8px;color:var(--muted)">${T('about_disclaimer')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_ai')}</p></div></div><div class="dlg-btns"><button type="button" class="btn btn-p" onclick="showAboutPage=false;render()" style="flex:1;justify-content:center">${T('close')}</button></div></div></div>`;
 return h;
 }
 
@@ -4094,7 +4120,9 @@ function _buildRvNavHTML(){
 // Build the analyze-all button HTML. Reads _reviewEvalCache and moveRecords
 // (module globals) to compute the cached/total counts. Returns the button HTML.
 function _buildRvAnalyzeBtnHTML(){
-  return '<button id="review-analyze-btn" class="btn" style="margin-top:4px;width:100%;font-size:.8rem;min-height:34px;padding:6px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px" onclick="reviewAnalyzeAll()">'+_rvAnalyzeBtnInnerHTML()+'</button>';
+  // v1.2.4 round-162 (D7): greyed + inert while the engine file is missing.
+  const _dis=(typeof _engineUnavailableNow==='function'&&_engineUnavailableNow());
+  return '<button id="review-analyze-btn" class="btn"'+(_dis?' disabled':'')+' style="margin-top:4px;width:100%;font-size:.8rem;min-height:34px;padding:6px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px'+(_dis?';opacity:.4;cursor:not-allowed':'')+'" onclick="reviewAnalyzeAll()">'+_rvAnalyzeBtnInnerHTML()+'</button>';
 }
 
 
@@ -4137,7 +4165,14 @@ render();return{h,done:true}}
 //   last move is displayed via the move list, not the board renderer).
 const rBoard=rs.state.board;
 h+='<div class="review-overlay">';
-h+=`<div class="review-hdr"><h2>${T('review_analysis')}</h2><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="toggle" style="padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div><button class="btn" onclick="showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" title="${T('ctrl_range')}">${showCtrlMap?'🌈':'🌗'}</button><button class="btn" onclick="copyReviewPGN()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" onclick="openPGNCacheManager()" title="${T('pgn_cache_manager')}" style="font-weight:700">📚</button><button class="btn" onclick="copyReviewFEN()" title="${T('copy_review_fen')}">📝 FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="${T('import_label')}">🗃️</button><button class="btn" onclick="openStatsPage()" title="${T('stats')}">📊</button><button class="btn" onclick="exitReview()">${T('return_game')}</button></div></div>`;
+// v1.2.4 round-162 (A1): "continue from here" — the king glyph follows the PLAYER'S
+// own color (same source as the header "Free Play" button: playerColor), not the side
+// to move on the board; disabled on the live position (last step) and while the AI is
+// thinking. D1: no confirmation.
+const _contTurn=(typeof playerColor!=='undefined'&&playerColor==='black')?'black':'white';
+const _contDisabled=(safeStep>=reviewStates.length-1)||(typeof isAIThinking!=='undefined'&&isAIThinking===true);
+const _continueBtn='<button class="btn" onclick="continueFromReview('+safeStep+')" title="'+T('continue_from_here_hint')+'"'+( _contDisabled?' disabled style="opacity:.45;cursor:not-allowed"':'')+'>'+_kingGlyphHTML(_contTurn,'1.2')+' '+T('continue_from_here')+'</button>';
+h+=`<div class="review-hdr"><h2>${T('review_analysis')}</h2><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="toggle" style="padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div><button class="btn" onclick="showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" title="${T('ctrl_range')}">${showCtrlMap?'🌈':'🌗'}</button><button class="btn" onclick="copyReviewPGN()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" onclick="openPGNCacheManager()" title="${T('pgn_cache_manager')}" style="font-weight:700">📚</button><button class="btn" onclick="copyReviewFEN()" title="${T('copy_review_fen')}">📝 FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="${T('import_label')}">🗃️</button><button class="btn" onclick="openStatsPage()" title="${T('stats')}">📊</button>${_continueBtn}<button class="btn" onclick="exitReview()">${T('return_game')}</button></div></div>`;
 // v1.2.3 round-24 (God Function split): board metrics extracted to
 //   _computeRvBoardMetrics() — pure function, no side effects.
 const _rvM=_computeRvBoardMetrics();
@@ -4761,7 +4796,7 @@ const _mvStartOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStart
 // compute the correct reviewStep (= i + 1, since reviewStates[0] is the
 // starting position) regardless of the FEN-based move-number offset.
 const pairs=[];for(let i=0;i<moveRecords.length;i+=2){pairs.push({n:Math.floor(i/2)+_mvStartOffset,wi:i,bi:i+1,w:moveRecords[i],b:moveRecords[i+1]})}
-for(const pr of pairs){h+='<div class="mrow"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){h+='<span class="mw" style="opacity:.55;font-style:italic" title="'+T('white_concedes_move')+'">...</span>';}}if(pr.b){h+='<span class="mb" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
+for(const pr of pairs){h+='<div class="mrow"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){h+='<span class="mw" style="opacity:.55;font-style:italic;cursor:pointer;border-bottom:1px dotted rgba(100,116,139,.45)" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="'+T('white_concedes_move')+' · '+T('enter_review_hint')+'">...</span>';}}if(pr.b){h+='<span class="mb" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
 if(!pairs.length)h+=`<div style="color:#64748b;font-size:.85rem;cursor:pointer;padding:4px 0;text-decoration:underline dotted rgba(100,116,139,.4);text-underline-offset:3px" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="${T('enter_review_hint')}">${T('no_moves')}</div>`;
 h+=`</div></div>`;
 // Tips
@@ -4884,14 +4919,17 @@ else{_hdrEvalHtml='<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span styl
 //   above) — still lazily evaluated only when the SL7 button is rendered.
 let _hdrDiffSelHtml='';
 if(!setupMode){
-  _hdrDiffSelHtml='<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>';
+  const _strengthKnown=(typeof _isStrengthKnown==='function')?_isStrengthKnown():true;
+const _aiUnavail=(typeof _engineUnavailableNow==='function')&&_engineUnavailableNow();
+const _effDisplayLevel=_strengthKnown?getEffectiveAILevel():-1;
+_hdrDiffSelHtml='<div class="diff-sel" role="radiogroup" aria-label="AI">'+( _strengthKnown?'':'<span class="diff-loading" role="status" style="font-size:.62rem;color:var(--muted);margin-right:4px">'+T('strength_loading')+'</span>')+getAI_LEVELS().map(l=>'<button class="diff-b'+( _effDisplayLevel===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(_effDisplayLevel===l.id)+'"'+(_aiUnavail?' disabled style="opacity:.4;cursor:not-allowed"':'')+'>'+_hdrLevelBadge(l)+'</button>').join('')+'</div>';
 }
 let _hdrSoundBtnHtml='';
 if(!setupMode){
   _hdrSoundBtnHtml='<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>';
 }
-const _hdrKingW='<span style="font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text">♔&#xFE0E;</span>';
-const _hdrKingB='<span style="font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text">♚&#xFE0E;</span>';
+const _hdrKingW=_kingGlyphHTML('white','1.4');
+const _hdrKingB=_kingGlyphHTML('black','1.4');
 let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
 return h;
 } // end _renderHeader
@@ -5228,6 +5266,8 @@ return h;
 function _buildRenderHTML(_rs){
 const {cm, infoSq, infoCtrl, oppC, flip}=_rs;
 let h=_renderHeader();
+// v1.2.4 round-162 (D7): persistent notice when the engine file is missing.
+if(typeof _engineUnavailableNow==='function'&&_engineUnavailableNow())h+='<div role="status" style="margin:6px 8px;padding:8px 12px;border-radius:8px;background:rgba(192,57,43,.18);border:1px solid rgba(192,57,43,.5);color:var(--text);font-size:.8rem;line-height:1.5">'+T('engine_unavailable_banner')+'</div>';
 h+=`<div class="main" role="main"><div class="bsec">`;
 h=_renderAIBar(h, oppC);
 h=_renderBoardGrid(h, flip, cm);
@@ -6887,6 +6927,9 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
 }
 
 function _resetGameUIState(keepReviewEval){
+  // v1.2.4 round-162 (B-03): a new game (or restore/import) clears the exit-save
+  // suppression window armed by a cancelled exit dialog.
+  if(typeof window!=='undefined')window._exitSaveSuppressedUntil=0;
   // v1.2.4 round-137: an accepted draw claim belongs to the game it ended — a fresh game must not
   //   inherit it (the same position recurring would be judged a terminal draw at once).
   if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(null,null);
@@ -7793,6 +7836,10 @@ function _triggerPendingPostBatchActions(_pendingSave, _pendingStats){
     const _statsGen=(typeof _pgnImportGeneration==='undefined')?0:_pgnImportGeneration;
     try{
       if(window._pendingStatsOpenTimer)clearTimeout(window._pendingStatsOpenTimer);
+      // v1.2.4 round-162 (N02/N04): the batch just completed — do NOT re-run the
+      // completeness gate (LRU cannot hold every step of a big game, so the gate would
+      // start a fresh batch again and again). One-shot bypass consumed by openStatsPage().
+      window._statsBatchCompleteBypass=true;
       window._pendingStatsOpenTimer=setTimeout(function(){
         window._pendingStatsOpenTimer=0;
         if(typeof _pgnImportGeneration!=='undefined'&&_pgnImportGeneration!==_statsGen)return;
@@ -8018,9 +8065,9 @@ function _reviewAnalyzeAdvance(){
 /**
  * Exit review mode and restore the game state.
  */
-function exitReview(skipResume){
-  // v1.0.8 PHASE 22 supplement: exit-review sound (归位音)
-  try{if(typeof playSound==='function')playSound('exitReview');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+// v1.2.4 round-162 (A1): session cleanup only — no state restore. Shared by
+// exitReview() and continueFromReview() so the 40-line cleanup list cannot drift.
+function _teardownReviewSession(){
   // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation.
   _clearAnimationState();
   reviewMode=false;
@@ -8069,6 +8116,12 @@ function exitReview(skipResume){
   //   list pipeline is disabled by design (RV_VIRTUAL_THRESHOLD=Infinity) and
   //   its per-session bookkeeping was deleted.
   if(_reviewAnalyzeSafetyTimer){clearTimeout(_reviewAnalyzeSafetyTimer);_reviewAnalyzeSafetyTimer=null;}
+}
+
+function exitReview(skipResume){
+  // v1.0.8 PHASE 22 supplement: exit-review sound (归位音)
+  try{if(typeof playSound==='function')playSound('exitReview');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  _teardownReviewSession();
   // Restore the complete game state from the pre-review snapshot.
   // Previously, exitReview() only restored gameState from reviewBaseState (the
   // initial position), which caused all moves to be lost when returning from
@@ -8132,6 +8185,75 @@ function _resumeGameAfterReviewExit(){
   }
 }
 
+// v1.2.4 round-162 (A1): "continue from here" — truncate the game at review
+// step k and keep playing from that position. D1: no confirmation dialog.
+// The button is disabled at the live step and while the AI is thinking.
+function continueFromReview(k){
+  if(typeof reviewMode==='undefined'||reviewMode!==true)return;
+  if(typeof isAIThinking!=='undefined'&&isAIThinking===true)return;
+  if(typeof k!=='number'||!isFinite(k))return;
+  k=Math.floor(k);
+  if(k<0||k>=reviewStates.length-1)return;
+  if(!reviewStates[k]||!reviewStates[k].state)return;
+  const _keepState=cloneS(reviewStates[k].state);
+  const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
+  const _prevReviewStep=reviewStep;
+  try{if(typeof playSound==='function')playSound('exitReview');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  _teardownReviewSession();
+  // Truncate the game record at k moves.
+  gameState=_keepState;
+  lastMove=_keepLM;
+  moveRecords=Array.isArray(moveRecords)?moveRecords.slice(0,k):[];
+  _redoStack=[];
+  // stateHistory entries store the position BEFORE each move (moveRecords length
+  // equals the entry index for a healthy linear history). Keep only a prefix whose
+  // tail is still consistent: entry i must carry i earlier moves.
+  let _sh=Array.isArray(stateHistory)?stateHistory.slice(0,k):[];
+  while(_sh.length>0&&!(_sh[_sh.length-1]&&Array.isArray(_sh[_sh.length-1].moveRecords)&&_sh[_sh.length-1].moveRecords.length===_sh.length-1))_sh.pop();
+  stateHistory=_sh;
+  // A kept skipped-move placeholder keeps the repetition history unknown.
+  try{
+    if(typeof _getSkippedMoveRecordIdx==='function'){
+      const _sk=_getSkippedMoveRecordIdx();
+      if(_sk&&typeof _sk.forEach==='function'){
+        const _drop=[];
+        _sk.forEach(function(v,i){if(typeof v==='number'&&v>=k)_drop.push(v);else if(typeof i==='number'&&i>=k)_drop.push(i);});
+        for(const _i of _drop)_sk.delete(_i);
+        if(_sk.size>0)gameState.repetitionUnknown=true;
+      }
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  // Clear every terminal marker: continuing from BEFORE the end must not carry
+  // "this game is over" residue into the live game.
+  gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
+  if(typeof _resignWinnerColor!=='undefined')_resignWinnerColor=null;
+  if(typeof _timeoutWinnerColor!=='undefined')_timeoutWinnerColor=null;
+  if(typeof window!=='undefined')window._importedGameResult=null;
+  if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
+  selectedSquare=null;legalMvs=[];legalSet=new Set();
+  if(typeof pendingPromotion!=='undefined')pendingPromotion=null;
+  // Void every in-flight AI / hint / eval request for the old branch.
+  try{if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('continue-from-review');}catch(e){}
+  try{if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();}catch(e){}
+  if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
+  if(typeof isHintLoading!=='undefined'&&isHintLoading){if(typeof setHintLoading==='function')setHintLoading(false);if(typeof setHintText==='function')setHintText('');if(typeof setHintBarInfo==='function')setHintBarInfo('');}
+  reviewBaseState=_deriveReviewBaseState();
+  _preReviewSnapshot=null;
+  // Invalidate eval/annotation caches for the discarded suffix (also recomputes reviewCritical).
+  if(typeof _invalidateCachesForUndoneMoves==='function')_invalidateCachesForUndoneMoves(moveRecords.length);
+  if(typeof _resetEvalState==='function')_resetEvalState();
+  _cachedBwrap=null;_cachedStatus=null;_cachedStatusKey='';
+  // Resume the clock: rebase the side-to-move timestamp so the review time is not deducted.
+  try{if(typeof _resumeGameClock==='function')_resumeGameClock();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  if(typeof setTurnStartTime==='function'&&typeof _monoNow==='function')setTurnStartTime(_monoNow());
+  render();
+  requestEngineEval();
+  if(!gameOver&&gameState.currentTurn!==playerColor){
+    doAIMove();
+  }
+  return true;
+}
+
 // ===================== PGN CACHE MANAGER (v1.0.4 Round-5 Rev18) =====================
 // Modal dialog that lets the user:
 //   - View all saved PGN cache entries (name, size, mtime)
@@ -8155,6 +8277,8 @@ function openPGNCacheManager(){
   // v1.0.4 Rev21: Reset filter state when (re)opening the manager.
   _pgnCacheFilter='';
   _pgnCacheFilterInput='';
+  setPgnCacheTagSel(new Set());
+  setPgnCacheTagSpecial('');
   _refreshPGNCacheList();
   showPGNCacheManager=true;
   render();
@@ -8179,6 +8303,17 @@ function _refreshPGNCacheList(){
       return;
     }
     _pgnCacheList=parsed;
+    // v1.2.4 round-162 (A6): drop selected tags whose tag no longer exists on any entry.
+    try{
+      const _all=new Set();
+      for(const _e of _pgnCacheList)if(Array.isArray(_e.tags))for(const _t of _e.tags)if(_t)_all.add(_t);
+      const _ts=getPgnCacheTagSel();
+      if(_ts&&_ts.size>0){
+        let _changed=false;
+        for(const _t of [..._ts])if(!_all.has(_t)){_ts.delete(_t);_changed=true;}
+        if(_changed){setPgnCacheTagSel(_ts);_pgnCacheSelected.clear();}
+      }
+    }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }catch(e){
     _pgnCacheList=[];
     _pgnCacheListError=true;
@@ -8219,9 +8354,7 @@ function _pgnCacheSelectAll(){
   // Rationale: if a filter is active, "select all" should mean "select all
   // visible" — selecting hidden entries would be confusing (the delete count
   // wouldn't match what the user sees).
-  const list=_pgnCacheFilter
-    ? _pgnCacheList.filter(e=>_pgnCacheEntryMatchesFilter(e,_pgnCacheFilter))
-    : _pgnCacheList;
+  const list=_pgnCacheVisibleEntries();
   for(const e of list)_pgnCacheSelected.add(e.name);
   render();
 }
@@ -8728,6 +8861,8 @@ function _pgnCacheClose(){
   // v1.0.4 Rev21: Reset filter state on close so next open shows all entries.
   _pgnCacheFilter='';
   _pgnCacheFilterInput='';
+  setPgnCacheTagSel(new Set());
+  setPgnCacheTagSpecial('');
   render();
 }
 
@@ -8860,49 +8995,51 @@ function _pgnCacheApplyFilter(){
 function _pgnCacheClearFilter(){
   _pgnCacheFilter='';
   _pgnCacheFilterInput='';
+  setPgnCacheTagSel(new Set());
+  setPgnCacheTagSpecial('');
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   render();
 }
+// v1.2.4 round-162 (A6): chip click toggles a tag in the AND-filter set. It no
+// longer writes the tag into the search box (text search is name-only now).
 function _pgnCacheFilterByTag(tag){
   if(!tag)return;
-  _pgnCacheFilter=String(tag);
-  _pgnCacheFilterInput=String(tag);
+  setPgnCacheTagSpecial('');
+  const ts=new Set(getPgnCacheTagSel());
+  if(ts.has(tag))ts.delete(tag);else ts.add(tag);
+  setPgnCacheTagSel(ts);
   _pgnCacheSelected.clear();
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   render();
 }
-// v1.0.8 PHASE 39: Filter by tag presence (has any tags / has no tags)
+// v1.0.8 PHASE 39: Filter by tag presence (has any tags / has no tags).
+// v1.2.4 round-162 (A6): mutually exclusive with the multi-tag selection.
 function _pgnCacheFilterByTagPresence(hasTags){
-  _pgnCacheFilter=hasTags?'__has_tags__':'__no_tags__';
-  _pgnCacheFilterInput='';
+  setPgnCacheTagSpecial(hasTags?'__has_tags__':'__no_tags__');
+  setPgnCacheTagSel(new Set());
   _pgnCacheSelected.clear();
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   render();
 }
-// Returns true if an entry matches the current filter.
-// Filter matches if any tag matches case-insensitively OR the entry name
-// contains the filter (case-insensitive substring match).
-// v1.0.8 PHASE 39: special filter values '__has_tags__' and '__no_tags__'
-//   filter by tag presence rather than tag content.
-function _pgnCacheEntryMatchesFilter(entry,filter){
-  if(!filter)return true; // No filter = match all
-  // v1.0.8 PHASE 39: tag-presence filters
-  if(filter==='__has_tags__'){
-    return Array.isArray(entry.tags)&&entry.tags.length>0;
+// v1.2.4 round-162 (A6): text search matches the NAME only; tag chips filter tags
+// (all selected tags must be present — AND). Presence special value is exclusive.
+function _pgnCacheEntryMatchesFilter(entry,filter,tagSel,tagSpecial){
+  if(filter){
+    if(!(entry.name&&String(entry.name).toLowerCase().includes(String(filter).toLowerCase())))return false;
   }
-  if(filter==='__no_tags__'){
-    return !Array.isArray(entry.tags)||entry.tags.length===0;
+  const ts=(tagSel instanceof Set)?tagSel:new Set();
+  if(ts.size>0){
+    const tags=Array.isArray(entry.tags)?entry.tags:[];
+    for(const t of ts){if(!tags.includes(t))return false;}
   }
-  const fl=filter.toLowerCase();
-  // Check name (substring)
-  if(entry.name&&String(entry.name).toLowerCase().includes(fl))return true;
-  // Check tags (exact match preferred, but substring also works for partial typing)
-  if(Array.isArray(entry.tags)){
-    for(const t of entry.tags){
-      if(String(t).toLowerCase().includes(fl))return true;
-    }
-  }
-  return false;
+  if(tagSpecial==='__has_tags__')return Array.isArray(entry.tags)&&entry.tags.length>0;
+  if(tagSpecial==='__no_tags__')return !Array.isArray(entry.tags)||entry.tags.length===0;
+  return true;
+}
+function _pgnCacheVisibleEntries(){
+  const f=_pgnCacheFilter, ts=getPgnCacheTagSel(), sp=getPgnCacheTagSpecial();
+  if(!f&&(!ts||ts.size===0)&&!sp)return _pgnCacheList;
+  return _pgnCacheList.filter(e=>_pgnCacheEntryMatchesFilter(e,f,ts,sp));
 }
 // Collect all unique tags across all entries (for the tag-chips quick filter row).
 function _pgnCacheCollectAllTags(){
@@ -8923,11 +9060,12 @@ function _renderPGNCacheManager(){
   const total=_pgnCacheList.length;
   const selCount=_pgnCacheSelected.size;
   // v1.0.4 Rev21: Apply filter to get the visible subset.
-  const filtered=_pgnCacheFilter
-    ? _pgnCacheList.filter(e=>_pgnCacheEntryMatchesFilter(e,_pgnCacheFilter))
-    : _pgnCacheList;
+  // v1.2.4 round-162 (A6): name text search AND all selected tags (AND).
+  const filtered=_pgnCacheVisibleEntries();
   const visibleCount=filtered.length;
   const allTags=_pgnCacheCollectAllTags();
+  const _tsSel=getPgnCacheTagSel();
+  const _tsSpecial=getPgnCacheTagSpecial();
   // Build search/filter row HTML (Rev21)
   let filterHtml='';
   if(total>0){
@@ -8937,7 +9075,7 @@ function _renderPGNCacheManager(){
     // input's enterkeyhint="search" attribute which makes the IME show a search
     // icon instead of "Enter"). The ✕ clear button still appears when a filter
     // is active.
-    const filterActive=_pgnCacheFilter!=='';
+    const filterActive=_pgnCacheFilter!==''||_tsSel.size>0||_tsSpecial!=='';
     // Encode current filter input for safe embedding in the input value attribute
     const filterInputEsc=_escapeHTML(_pgnCacheFilterInput);
     // round-108 (7.4): S4624 — the conditional clear button is built first.
@@ -8953,29 +9091,32 @@ function _renderPGNCacheManager(){
     {
       let chipsHtml=`<div class="btn-row" style="display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px;font-size:.68rem;align-items:center">`;
       // "All" chip to clear the filter
-      const allActive=_pgnCacheFilter==='';
+      const allActive=_pgnCacheFilter===''&&_tsSel.size===0&&_tsSpecial==='';
       chipsHtml+=`<button class="btn-compact ${allActive?'chip-active':'chip-inactive'}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheClearFilter()">${T('pgn_cache_filter_all')}</button>`;
       // v1.0.8 PHASE 39: "Tagged" and "Untagged" buttons
-      const hasTagsActive=_pgnCacheFilter==='__has_tags__';
-      const noTagsActive=_pgnCacheFilter==='__no_tags__';
-      chipsHtml+=`<button class="btn-compact ${hasTagsActive?'chip-active':'chip-inactive'}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTagPresence(true)">${T('pgn_cache_filter_has_tags')}</button>`;
-      chipsHtml+=`<button class="btn-compact ${noTagsActive?'chip-active':'chip-inactive'}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTagPresence(false)">${T('pgn_cache_filter_no_tags')}</button>`;
-      // Individual tag chips (only if there are tags)
+      const hasTagsActive=_tsSpecial==='__has_tags__';
+      const noTagsActive=_tsSpecial==='__no_tags__';
+      chipsHtml+=`<button class="btn-compact ${hasTagsActive?'chip-active':'chip-inactive'}" aria-pressed="${hasTagsActive}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTagPresence(true)">${T('pgn_cache_filter_has_tags')}</button>`;
+      chipsHtml+=`<button class="btn-compact ${noTagsActive?'chip-active':'chip-inactive'}" aria-pressed="${noTagsActive}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTagPresence(false)">${T('pgn_cache_filter_no_tags')}</button>`;
+      // Individual tag chips (only if there are tags); v1.2.4 round-162 (A6): multi-select toggle
       for(const t of allTags){
         // Encode tag for safe embedding in onclick attribute
         const tagJs=_jsAttrEncode(t);
-        const isActive=_pgnCacheFilter===t;
-        chipsHtml+=`<button class="btn-compact ${isActive?'chip-active':'chip-inactive'}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTag(${tagJs})" title="${T('pgn_cache_filter_by_tag')}">${_escapeHTML(t)}</button>`;
+        const isActive=_tsSel.has(t);
+        chipsHtml+=`<button class="btn-compact ${isActive?'chip-active':'chip-inactive'}" aria-pressed="${isActive}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTag(${tagJs})" title="${T('pgn_cache_filter_by_tag')}">${_escapeHTML(t)}</button>`;
       }
       chipsHtml+=`</div>`;
       filterHtml+=chipsHtml;
     }
     // Filter status line (when filter active)
     if(filterActive){
-      // v1.0.8 PHASE 39: show localized label for tag-presence filters
-      let filterLabel=_pgnCacheFilter;
-      if(filterLabel==='__has_tags__')filterLabel=T('pgn_cache_filter_has_tags');
-      else if(filterLabel==='__no_tags__')filterLabel=T('pgn_cache_filter_no_tags');
+      // v1.2.4 round-162 (A6): segmented label — text term, presence filter, tags (AND).
+      const _fp=[];
+      if(_pgnCacheFilter)_fp.push(_pgnCacheFilter);
+      if(_tsSpecial==='__has_tags__')_fp.push(T('pgn_cache_filter_has_tags'));
+      else if(_tsSpecial==='__no_tags__')_fp.push(T('pgn_cache_filter_no_tags'));
+      if(_tsSel.size>0)_fp.push(T('pgn_cache_tag_prefix')+[..._tsSel].join(' + '));
+      const filterLabel=_fp.join(' · ');
       filterHtml+=`<div style="font-size:.72rem;color:var(--muted);margin:0 0 6px;padding:3px 8px;background:rgba(212,160,23,.08);border-radius:3px;border-left:2px solid var(--accent)">${T('pgn_cache_filter_status').replace('{count}',visibleCount).replace('{total}',total).replace('{filter}',_escapeHTML(filterLabel))}</div>`;
     }
   }
@@ -9048,7 +9189,7 @@ function _renderPGNCacheManager(){
     bottomBtns+=`<button type="button" class="btn" onclick="_pgnCacheDeleteSelected()" style="flex:1;justify-content:center;color:#ff8080;border-color:rgba(255,100,100,.4)"><span style="font-size:1.1rem">🗑️</span> ${T('pgn_cache_delete_sel')} (${selCount})</button>`;
   }
   bottomBtns+=`<button type="button" class="btn btn-s" onclick="_pgnCacheClose()" style="flex:1;justify-content:center">${T('pgn_cache_close')}</button>`;
-  return `<div class="dov" role="dialog" aria-modal="true" aria-label="${T('pgn_cache_manager')}" onclick="if(event.target===this){_pgnCacheClose()}"><div class="dlg" style="max-width:520px"><h2>${T('pgn_cache_manager')}</h2><div class="dlg-sec" style="padding-top:8px">${filterHtml}${toolbarHtml}${listHtml}</div><div class="dlg-btns" style="flex-wrap:wrap;gap:6px">${bottomBtns}</div></div></div>`;
+  return `<div class="dov" role="dialog" aria-modal="true" aria-label="${T('pgn_cache_manager')}" onclick="if(event.target===this){_pgnCacheClose()}"><div class="dlg" style="max-width:520px"><h2>${T('pgn_cache_manager')}</h2><div class="dlg-sec" style="padding-top:8px">${filterHtml}${toolbarHtml}${listHtml}</div><div style="font-size:.68rem;color:var(--muted);margin-top:6px;text-align:center">${T('pgn_cache_retention_note')}</div><div class="dlg-btns" style="flex-wrap:wrap;gap:6px">${bottomBtns}</div></div></div>`;
 }
 
 // Simple HTML escape for cache names (prevent XSS from user-controlled strings)

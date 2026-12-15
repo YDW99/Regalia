@@ -173,7 +173,7 @@ const _i18n={
 'opening_rec':{zh:'开局推荐',en:'Opening Rec.'},
 'move_history':{zh:'走法记录',en:'Move History'},
 'no_moves':{zh:'暂无走法记录',en:'No moves yet'},
-'enter_review_hint':{zh:'点击进入复盘界面（可使用 📚 缓存管理器或 🗃️ 导入 PGN）',en:'Click to enter review mode (use 📚 Cache Manager or 🗃️ to import PGN)'},
+'enter_review_hint':{zh:'点击进入复盘界面（可使用 📚 棋谱库或 🗃️ 导入 PGN）',en:'Click to enter review mode (use 📚 Game Library or 🗃️ to import PGN)'},
 'stats':{zh:'统计',en:'Stats'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
 'stats_open_failed':{zh:'统计页打开失败',en:'Stats page failed to open'},
@@ -230,7 +230,8 @@ const _i18n={
 'all_categories':{zh:'所有分类',en:'All Categories'},
 'load_more':{zh:'加载更多',en:'Load More'},
 'ai_book':{zh:'AI开局库',en:'AI Opening Book'},
-'about_title':{zh:'关于 Regalia',en:'About Regalia'},
+'about_title':{zh:'ℹ️ 关于 Regalia',en:'ℹ️ About Regalia'},
+'about_title_aria':{zh:'关于 Regalia',en:'About Regalia'},
 // v1.2.3 P1 (Round 18 i18n-P1-1): short aria-label for the ℹ️ header button.
 'about':{zh:'关于',en:'About'},
 'about_app':{zh:'应用',en:'App'},
@@ -290,9 +291,9 @@ const _i18n={
 'castle_rook_hint':{zh:'可点击这辆车进行易位',en:'Tap this rook to castle'},
 // v1.2.4 round-124 (P14): a setup commit fixes the position only — the game
 //   starts after an explicit time-control choice (untimed by default).
-'setup_start_title':{zh:'开始对局',en:'Start the game'},
+'setup_start_title':{zh:'🏹 开始对局',en:'🏹 Start the game'},
 'setup_start_msg':{zh:'摆棋已完成。请确认这一局的计时方式：默认不限时，不会沿用上一局的设置。',en:'The position is set. Choose this game time control: untimed by default — the previous setting is never inherited.'},
-'setup_start_begin':{zh:'开始对局',en:'Start'},
+'setup_start_begin':{zh:'↗️ 开始对局',en:'↗️ Start'},
 // v1.2.4 round-87 (T-11): SafPickerHelper.java asks for this key, but it was
 //   in NO i18n table -- the toast fell back to a raw English literal even in
 //   the Chinese UI.
@@ -377,7 +378,7 @@ const _i18n={
 'engine_restart_failed':{zh:'引擎重启失败，请稍后重试',en:'Engine restart failed; please try again later'},
 'engine_busy':{zh:'引擎正忙，请稍后重试',en:'Engine is busy; please try again later'},
 'shutdown_in_progress':{zh:'引擎正在关闭，请稍后重试',en:'Engine is shutting down; please try again later'},
-'engine_file_missing':{zh:'未找到引擎文件，将以离线模式运行',en:'Engine file not found; running in offline mode'},
+'engine_file_missing':{zh:'未找到引擎文件，AI 功能不可用',en:'Engine file not found; AI features are unavailable'},
 'engine_init_timeout':{zh:'引擎初始化超时，请重试',en:'Engine initialization timed out; please retry'},
 'engine_init_interrupted':{zh:'引擎初始化被中断，请重试',en:'Engine initialization was interrupted; please retry'},
 'engine_recovery_failed':{zh:'引擎自动恢复失败，请手动重启',en:'Automatic engine recovery failed; please restart it manually'},
@@ -400,6 +401,9 @@ const _i18n={
 //   implementation cannot restore — say exactly what is saved.
 'exit_confirm_msg':{zh:'当前对局与已缓存的分析会尽力自动保存（保存失败时最新对局可能无法恢复）。确定要退出应用吗？',en:'Your game and cached analysis are saved automatically on a best-effort basis (if the save fails, the latest game may not be recoverable). Exit the app?'},
 'exit_confirm_yes':{zh:'退出',en:'Exit'},
+'exit_save_failed_title':{zh:'⚠️ 存档写入失败',en:'⚠️ Save failed'},
+'exit_save_failed_msg':{zh:'对局存档未能写入本地存储，现在退出可能无法恢复本局。仍要退出吗？',en:'The game snapshot could not be written to local storage. If you exit now, this game may not be recoverable. Exit anyway?'},
+'btn_exit_anyway':{zh:'仍要退出',en:'Exit anyway'},
 // v1.2.1 round-16: Clarify that 📊 in review mode opens the stats page
 //   automatically once the background batch analysis completes. Without this
 //   hint, users see only "正在分析..." and may not realize they need to wait
@@ -502,23 +506,25 @@ const _i18n={
 'copy_review_pgn':{zh:'复制走法记录PGN',en:'Copy PGN'},
 'copy_review_fen':{zh:'复制当前复盘局面的FEN',en:'Copy FEN'},
 'return_game':{zh:'返回对局',en:'Return to Game'},
-'pgn_cache_manager':{zh:'📚 PGN缓存管理',en:'📚 PGN Cache Manager'},
-'pgn_cache_empty':{zh:'暂无缓存的PGN对局。点击下方"保存当前PGN到缓存"按钮以创建。',en:'No cached PGN games yet. Click "Save current PGN to cache" below to create one.'},
-'pgn_cache_read_failed':{zh:'缓存列表读取失败，请关闭后重试。',en:'Could not read the cache list. Close this dialog and try again.'},
-'pgn_cache_name_prompt':{zh:'请输入缓存名称（如：经典对局1）：',en:'Enter cache name (e.g.: Classic Game 1):'},
+'continue_from_here':{zh:'从此处继续',en:'Continue from here'},
+'continue_from_here_hint':{zh:'以此局面继续对局（不可撤销）',en:'Continue the game from this position (irreversible)'},
+'pgn_cache_manager':{zh:'📚 PGN 棋谱库',en:'📚 PGN Library'},
+'pgn_cache_empty':{zh:'暂无已保存的棋谱。点击下方"保存当前PGN到棋谱库"按钮以创建。',en:'No saved games yet. Click "Save current PGN to library" below to create one.'},
+'pgn_cache_read_failed':{zh:'棋谱列表读取失败，请关闭后重试。',en:'Could not read the game list. Close this dialog and try again.'},
+'pgn_cache_name_prompt':{zh:'请输入棋谱名称（如：经典对局1）：',en:'Enter game name (e.g.: Classic Game 1):'},
 'pgn_cache_save_default':{zh:'我的对局',en:'My Game'},
 'pgn_cache_name_too_long':{zh:'名称过长（最多60字符）',en:'Name too long (max 60 chars)'},
 'pgn_cache_name_invalid':{zh:'名称包含非法字符（/ \\ : * ? \" < > |）',en:'Name contains invalid chars (/ \\ : * ? \" < > |)'},
-'pgn_cache_save_current':{zh:'保存当前PGN到缓存',en:'Save current PGN to cache'},
+'pgn_cache_save_current':{zh:'保存当前PGN到棋谱库',en:'Save current PGN to library'},
 'pgn_cache_delete_sel':{zh:'删除选中',en:'Delete Selected'},
 'pgn_cache_close':{zh:'关闭',en:'Close'},
 'pgn_cache_select_all':{zh:'全选',en:'Select All'},
 'pgn_cache_select_none':{zh:'全不选',en:'Select None'},
-'pgn_cache_count':{zh:'个缓存',en:'cache(s)'},
-'pgn_cache_confirm_delete':{zh:'确定要删除选中的缓存吗？此操作不可撤销。',en:'Delete selected cache entries? This cannot be undone.'},
-'pgn_cache_saved':{zh:'已保存到缓存',en:'Saved to cache'},
+'pgn_cache_count':{zh:'个棋谱',en:'game(s)'},
+'pgn_cache_confirm_delete':{zh:'确定要删除选中的棋谱吗？此操作不可撤销。',en:'Delete selected games? This cannot be undone.'},
+'pgn_cache_saved':{zh:'已保存',en:'Saved'},
 'pgn_cache_deleted':{zh:'已删除',en:'deleted'},
-'pgn_cache_imported':{zh:'已导入PGN缓存',en:'PGN cache imported'},
+'pgn_cache_imported':{zh:'已导入棋谱',en:'Game imported'},
 'pgn_cache_save_failed':{zh:'保存失败',en:'Save failed'},
 // v1.1.2 Phase 67 Task 67.2: New i18n keys for incomplete-eval-coverage prompt
 'pgn_cache_partial_eval_title':{zh:'💾 部分步骤尚未评估',en:'💾 Some steps not yet analyzed'},
@@ -526,10 +532,10 @@ const _i18n={
 'pgn_cache_partial_eval_analyze_first':{zh:'先分析全部（推荐）',en:'Analyze All first (recommended)'},
 'pgn_cache_partial_eval_save_as_is':{zh:'仍要保存（注释将缺失）',en:'Save anyway (evals will be missing)'},
 'pgn_cache_analyze_then_save':{zh:'分析完成后将自动保存...',en:'Analysis will complete, then auto-save...'},
-'pgn_cache_import_failed':{zh:'导入失败：缓存不存在或为空',en:'Import failed: cache not found or empty'},
+'pgn_cache_import_failed':{zh:'导入失败：棋谱不存在或为空',en:'Import failed: game not found or empty'},
 // v1.0.4 Round-5 Rev20: Rename and Tag features
 'pgn_cache_rename':{zh:'重命名',en:'Rename'},
-'pgn_cache_rename_prompt':{zh:'请输入新的缓存名称：',en:'Enter new cache name:'},
+'pgn_cache_rename_prompt':{zh:'请输入新的棋谱名称：',en:'Enter new game name:'},
 'pgn_cache_renamed':{zh:'已重命名为',en:'Renamed to'},
 'pgn_cache_rename_failed':{zh:'重命名失败：名称已存在或无效',en:'Rename failed: name already exists or invalid'},
 'pgn_cache_tags':{zh:'标签',en:'Tags'},
@@ -538,6 +544,7 @@ const _i18n={
 'pgn_cache_tags_save_failed':{zh:'标签保存失败',en:'Failed to save tags'},
 // v1.0.4 Round-5 Rev21: Tag filter / search
 'pgn_cache_search_placeholder':{zh:'搜索名称或标签…',en:'Search name or tags…'},
+'pgn_cache_retention_note':{zh:'已保存的棋谱会一直保留，除非你手动删除',en:'Saved games stay until you delete them'},
 'pgn_cache_search_clear':{zh:'清除筛选',en:'Clear filter'},
 'pgn_cache_filter_all':{zh:'全部',en:'All'},
 // v1.0.8 PHASE 39: tag-presence filter buttons
@@ -545,7 +552,10 @@ const _i18n={
 'pgn_cache_filter_no_tags':{zh:'无标签',en:'Untagged'},
 'pgn_cache_filter_by_tag':{zh:'点击按此标签筛选',en:'Click to filter by this tag'},
 'pgn_cache_filter_status':{zh:'筛选中：{count}/{total} 个匹配「{filter}」',en:'Filtering: {count}/{total} match "{filter}"'},
-'pgn_cache_filter_no_match':{zh:'没有匹配的缓存条目。请尝试其他关键词或清除筛选。',en:'No matching cache entries. Try a different keyword or clear the filter.'},
+'pgn_cache_tag_prefix':{zh:'标签：',en:'Tags: '},
+'strength_loading':{zh:'强度读取中',en:'Reading strength…'},
+'engine_unavailable_banner':{zh:'⚠️ 引擎文件缺失，AI 功能不可用',en:'⚠️ Engine file is missing; AI features are unavailable'},
+'pgn_cache_filter_no_match':{zh:'没有匹配的棋谱。请尝试其他关键词或清除筛选。',en:'No matching games. Try a different keyword or clear the filter.'},
 // v1.0.4 Rev24 NEW: Human player rename feature i18n keys
 'rename_player_hint':{zh:'点击重命名',en:'Click to rename'},
 'rename_player_prompt':{zh:'输入你的名字（留空重置为"你"）：',en:'Enter your name (empty to reset to "You"):'},
@@ -699,9 +709,9 @@ const _i18n={
 'white_short':{zh:'⚪ 白方',en:'⚪ White'},
 // v1.0.4 Round-5 Rev27: Resign feature (DeepSeek review 2.1)
 'resign_btn':{zh:'🏳️ 认输',en:'🏳️ Resign'},
-'resign_confirm_title':{zh:'确认认输',en:'Confirm Resignation'},
+'resign_confirm_title':{zh:'🏳️ 确认认输',en:'🏳️ Confirm Resignation'},
 'resign_confirm_msg':{zh:'你确定要认输吗？这将结束当前对局，对方获胜。',en:'Are you sure you want to resign? This ends the current game; your opponent wins.'},
-'resign_yes':{zh:'确认认输',en:'Yes, Resign'},
+'resign_yes':{zh:'🗡️ 确认认输',en:'🗡️ Yes, Resign'},
 'resign_no':{zh:'取消',en:'Cancel'},
 // v1.2.3 round-48 (BUG-11): leading space added to the English values, same
 //   convention as 'wins_excl' (' wins!') — the concatenation sites
@@ -763,8 +773,8 @@ const _i18n={
 'bridge_unavailable_msg':{zh:'页面可浏览但功能不可用。是否重新连接引擎？',en:'The page is readable but not functional. Reconnect the engine?'},
 'flip_mode_title':{zh:'🔃 翻转方式',en:'🔃 Flip mode'},
 'flip_mode_msg':{zh:'仅翻转视角不会改变执子方；换边会让引擎替你走棋。',en:'View-only keeps your side; switching sides lets the engine move for you.'},
-'flip_view_only':{zh:'仅翻转视角',en:'Flip view only'},
-'flip_switch_side':{zh:'换边（引擎接手）',en:'Switch side (engine plays)'},
+'flip_view_only':{zh:'👁️ 仅翻转视角',en:'👁️ Flip view only'},
+'flip_switch_side':{zh:'↕️ 换边（引擎接手）',en:'↕️ Switch side (engine plays)'},
 'autoconfig_overwrite_title':{zh:'⚙️ 开启自动配置？',en:'⚙️ Enable auto config?'},
 'autoconfig_overwrite_msg':{zh:'开启后将用硬件检测值覆盖手动设置的线程数与哈希，是否继续？',en:'This replaces your manual Threads/Hash with detected values. Continue?'},
 'autoconfig_recomputed':{zh:'已导入；自动配置已重新计算线程/哈希',en:'Imported; auto config recomputed Threads/Hash'},
@@ -796,6 +806,7 @@ const _i18n={
 'recovery_prompt_title_exit':{zh:'上次退出时保存的对局',en:'Game saved at your last exit'},
 'recovery_prompt_msg_exit':{zh:'检测到上次正常退出时保存的对局存档，是否恢复？（主动选择不恢复会丢弃该存档；提示超时会保留，下次启动仍会询问）',en:'A snapshot of the game from your previous normal exit was found. Restore it? (Choosing not to restore discards it; letting the prompt time out keeps it for the next start.)'},
 'recovery_btn_restore':{zh:'恢复对局',en:'Restore game'},
+'recovery_btn_discard':{zh:'放弃并清除存档',en:'Discard and delete snapshot'},
 'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
 // Auto-detect language on startup
@@ -862,6 +873,13 @@ const _KING_PIECE_STYLE={
   white:{color:'#E8E8F0',stroke:'rgba(30,15,0,.85)',shadow:'rgba(30,15,0,.55)',sym:'\u2654'},
   black:{color:'#1A1A2E',stroke:'rgba(255,230,150,.85)',shadow:'rgba(255,230,150,.55)',sym:'\u265A'}
 };
+// v1.2.4 round-162 (A1): single source of truth for the king glyph rendering.
+// Mirrors the board-piece CSS (.sq .pc.w / .sq .pc.bk) attribute-for-attribute:
+// same font stack, weight 400, text emoji presentation, stroke and glow.
+function _kingGlyphHTML(color,fontSizeRem,extraStyle){
+  const ps=_KING_PIECE_STYLE[color==='black'?'black':'white'];
+  return '<span style="font-size:'+fontSizeRem+'rem;font-weight:400;font-variant-emoji:text;-webkit-font-variant-emoji:text;color:'+ps.color+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;'+(extraStyle||'')+'">'+ps.sym+'\uFE0E</span>';
+}
 function pieceName(type){return _lang==='en'?(PN_EN[type]||type):(PN[type]||type);}
 function _principlesHTML(){
 const zh='<div class="tip-item"><b>中心控制</b>：尽早控制中心格(d4,d5,e4,e5)，这是棋盘各方向的交叉点。马在中心控制8格，在边角仅2-4格。控制中心能最大化子力效能，限制对手发展，迫其在局促边翼行棋</div><div class="tip-item"><b>快速出子</b>：尽快出动轻子（马、象）投入战斗，避免重复走同一子或过早出后。让全军协同作战，而非让个别棋子成为"孤狼"</div><div class="tip-item"><b>王的安全</b>：不要轻率推进王城兵（f,g,h兵），兵墙是王翼的坚固堡垒，推进会破坏兵链暴露致命斜线和开放线。尽早易位将王藏于兵盾之后</div><div class="tip-item"><b>兵链完整</b>：孤兵、叠兵和落后兵机动性受限且极易成为攻击靶子。维持相互保护的兵链是确保阵地稳固的关键，正如卡斯帕罗夫所言："兵的结构决定局面的长期优劣"</div><div class="tip-item"><b>空间优势</b>：用稳健的兵链向前推进挤压对手生存空间，使其子力互相干涉、协调困难，从而为你创造致命的战术漏洞</div><div class="tip-item"><b>通路兵</b>：制造并推进通路兵（尤其是连接通路兵），它是中残局的终极武器。通路兵能牵制对手大量子力防守，逼近底线升变将直接决定胜负</div><div class="tip-item"><b>子力协调</b>：单个棋子无论多强都无法独自赢棋。优秀的协调意味着子力间相互支援、合力攻击同一目标，并避免"孤狼综合征"</div><div class="tip-item"><b>开放线</b>：一旦出现开放线或半开放线，迅速用车（或双车重叠）占领，这是重子入侵敌方底线的最有效途径</div><div class="tip-item"><b>侧翼突破</b>：中心封闭时，沿兵链指向的侧翼发起兵突破打开战线。例如：白方兵链d4-e5指向王翼应在王翼突破；黑方d5-e6指向后翼应在后翼突破</div><div class="tip-item"><b>兑换原则</b>："优势时简化，劣势时复杂"。占优时主动兑换导入胜势残局；劣势时保留复杂以寻找战术反击（如长将、陷阱）的机会</div>';
@@ -3727,7 +3745,11 @@ const _goRequestId=_aiMoveRequestId;
 //   the engine actually holds. `aiLevel` is only the last explicitly selected preset, so
 //   a manually set Elo (3500 → ⚙️) was overwritten by the next dispatch with
 //   ELO_MAP[aiLevel] (level 4 → 2442). Level 8 keeps the stored pair (Java side).
-const _dispatchLevel=getDispatchAILevel();
+// v1.2.4 round-162 (D): before the first dispatch, try to hydrate the persisted
+// strength once more (30 s backoff on failure). While unknown, dispatch level 8 =
+// "re-send the stored (limitStrength, elo) unchanged" — never level 4.
+try{if(typeof _isStrengthKnown==='function'&&!_isStrengthKnown()&&typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){}
+const _dispatchLevel=(typeof _isStrengthKnown==='function'&&!_isStrengthKnown())?8:getDispatchAILevel();
 // v1.2.4 round-100 (T-29): arm the bounded ack watchdog for this dispatch.
 //   Java may skip the onEngineGoStarted ack (compensateRacedStop abandons
 //   a queued go) — the watchdog then treats the request as cancelled

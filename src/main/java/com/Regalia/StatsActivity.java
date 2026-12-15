@@ -115,6 +115,21 @@ public class StatsActivity extends Activity {
      *  and both receipts are indistinguishable, so a late failure could overwrite the
      *  other export's success toast. exportStatsHTML refuses while either flag is set. */
     private volatile boolean _statsExportWriting = false;
+    /** v1.2.4 round-162 (N18/N19/N22): the write-ownership token. The flag above may only be
+     *  released by the worker that OWNS it, and the handoff happens inside _statsExportLock. */
+    private long _statsExportWriteSeq = 0;
+    private volatile long _statsExportWriteOwner = 0;
+
+    /** v1.2.4 round-162 (N18): release only our own write claim (a late reply from an older
+     *  worker must not clear a newer export's in-flight flag). */
+    private void releaseStatsExportWriting(long token) {
+        synchronized (_statsExportLock) {
+            if (_statsExportWriteOwner == token && _statsExportWriting) {
+                _statsExportWriting = false;
+                _statsExportWriteOwner = 0;
+            }
+        }
+    }
     // v1.2.3 round-30 (redundant): lazily-initialized HapticManager for the
     //   stats page's performHaptic @JavascriptInterface. Volatile for the
     //   same cross-thread reason as pendingExportHTML.
@@ -997,43 +1012,48 @@ public class StatsActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_CODE_EXPORT_HTML) {
-            // v1.2.4 round-100 (T-52): consume the pending HTML under the same
-            //   lock that claims it, and clear the in-flight flag so the next
-            //   export can start.
-            String html;
-            synchronized (_statsExportLock) {
-                html = pendingExportHTML;
-                pendingExportHTML = null;
-                _statsExportInFlight = false;
-            }
             if (resultCode != RESULT_OK) {
-                // A cancelled system picker is a deliberate user choice, not an
-                // I/O failure.  Still consume the pending slot above, then send
-                // an explicit receipt so the page can clear any busy UI quietly.
+                // v1.2.4 round-162 (N22): consume the pending slot atomically; no write claim.
+                synchronized (_statsExportLock) {
+                    pendingExportHTML = null;
+                    _statsExportInFlight = false;
+                }
                 evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'','cancelled')");
                 return;
             }
             if (data == null || data.getData() == null) {
-                // RESULT_OK without a usable URI is a provider/protocol failure.
+                synchronized (_statsExportLock) {
+                    pendingExportHTML = null;
+                    _statsExportInFlight = false;
+                }
                 evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'','empty_uri')");
                 return;
+            }
+            // v1.2.4 round-162 (N22): consume the pending HTML AND hand over the write claim in
+            //   ONE critical section — a second export can no longer slip in between them.
+            final String html;
+            final long writeToken;
+            synchronized (_statsExportLock) {
+                html = pendingExportHTML;
+                pendingExportHTML = null;
+                _statsExportInFlight = false;
+                if (html != null) {
+                    writeToken = ++_statsExportWriteSeq;
+                    _statsExportWriting = true;
+                    _statsExportWriteOwner = writeToken;
+                } else {
+                    writeToken = 0;
+                }
             }
             if (html == null) {
                 evalJs("if(typeof onStatsHTMLExported==='function')onStatsHTMLExported(false,'','no_data')");
                 return;
             }
-            // v1.2.4 round-96 (ROB-02): the same UI-thread SAF write as the
-            //   main page's export path. pendingExportHTML was consumed on the
-            //   UI thread above; the worker only owns the write + query and
-            //   hops back through evalJs() (runOnUiThread) for the callback.
             final Uri htmlUri = data.getData();
             final String htmlToWrite = html;
             final Thread htmlExport = new Thread(new Runnable() {
                 @Override public void run() {
                     try {
-                        // v1.2.1 round-9: openOutputStream can return null per
-                        //   Android docs. Without this check the writer ctor
-                        //   would throw NPE with a confusing message.
                         OutputStream os = getContentResolver().openOutputStream(htmlUri);
                         if (os == null) {
                             throw new IOException("openOutputStream returned null for " + htmlUri);
@@ -1055,15 +1075,6 @@ public class StatsActivity extends Activity {
                                 } finally { cursor.close(); }
                             }
                         } catch (Throwable ignored) {}
-                        // v1.0.2 FIX: JSON-encode displayName for safe JS
-                        //   string passing (handles backslash + quote + newline).
-                        // round-97 (B03, CRITICAL): `final` made this a Java
-                        //   definite-assignment error — an uninitialised final
-                        //   local is assigned in BOTH the try and the catch, and
-                        //   the compiler cannot prove they are mutually
-                        //   exclusive. It is not captured by an inner callback
-                        //   (the worker only builds an evalJs string), so the
-                        //   modifier buys nothing and blocks the whole build.
                         String jsonName;
                         try {
                             jsonName = new org.json.JSONObject().put("name", displayName).toString();
@@ -1071,35 +1082,33 @@ public class StatsActivity extends Activity {
                             jsonName = "{\"name\":\"Regalia_stats.html\"}";
                         }
                         if (!_statsDestroyed) {
-                            // v1.2.4 round-161 (N30): release the "background write in progress"
-                            //   flag BEFORE the receipt — the page may start the next export from
-                            //   the receipt handler, and it must not be refused.
-                            _statsExportWriting = false;
+                            // v1.2.4 round-161 (N30) + round-162 (N18): release only OUR claim,
+                            //   before the receipt.
+                            releaseStatsExportWriting(writeToken);
                             evalJs("if(typeof onStatsHTMLExported==='function'){try{var _d=" + jsonName + ";onStatsHTMLExported(true,_d.name,'ok');}catch(e){console.error('stats HTML export callback error:',e);}}");
                         }
                     } catch (Throwable e) {
                         Log.e(TAG, "Stats HTML export failed", e);
                         if (!_statsDestroyed) {
-                            // v1.2.4 round-161 (N30): same release-before-receipt rule.
-                            _statsExportWriting = false;
+                            releaseStatsExportWriting(writeToken);
                             evalJs(JS_EXPORT_FAILED_RECEIPT);
                         }
                     } finally {
-                        // v1.2.4 round-161 (N30): no path may leave the write flag set.
-                        _statsExportWriting = false;
+                        releaseStatsExportWriting(writeToken);
                     }
                 }
             }, "regalia-stats-html-export");
             htmlExport.setDaemon(true);
-            // v1.2.4 round-161 (N30): arm the "background write in progress" flag BEFORE the
-            //   thread starts, so exportStatsHTML refuses a second export for the whole
-            //   write window (the flag is cleared before the receipt in the worker).
-            _statsExportWriting = true;
             try {
                 htmlExport.start();
             } catch (RuntimeException re) {
-                _statsExportWriting = false;
-                throw re;
+                // v1.2.4 round-162 (N19): thread start is inside the same failure boundary —
+                //   release the claim and tell the page the export failed instead of throwing.
+                Log.e(TAG, "Stats HTML export thread failed to start", re);
+                releaseStatsExportWriting(writeToken);
+                if (!_statsDestroyed) {
+                    evalJs(JS_EXPORT_FAILED_RECEIPT);
+                }
             }
         } else if (requestCode == REQUEST_CODE_IMPORT_PGN) {
             // v1.0.2 FIX: Read PGN file content and pass back to stats.html

@@ -166,6 +166,8 @@ public class EngineConfigHelper {
     //   but whose readyok has not arrived yet.
     private volatile int _dispatchedThreads = 0;
     private volatile int _dispatchedHash = 0;
+    /** v1.2.4 round-162 (N17): whether the latest detection publish actually SENT Threads+Hash. */
+    private volatile boolean _lastDetectDispatched = false;
     private volatile OptionBatchResult _lastBatch = null;
     private volatile int _lastBatchThreadsIdx = -1;
     private volatile int _lastBatchHashIdx = -1;
@@ -660,6 +662,7 @@ public class EngineConfigHelper {
      * ceiling avoids OOM on low-RAM devices.
      */
     public void detectHardwareAndConfigure() {
+        _lastDetectDispatched = false;
         // round-99 (Sonar S1172): the old private overload took a `gen`
         //   parameter that round-97 (A05) stopped using when it replaced the
         //   generation check with isAutoConfigEnabled() under _autoConfigLock.
@@ -759,6 +762,8 @@ public class EngineConfigHelper {
                         _lastBatchThreadsIdx = 0;
                         _lastBatchHashIdx = 1;
                         if (published != null && published.isSent(0)) _dispatchedThreads = optimalThreads;
+                        // v1.2.4 round-162 (N17): report what was REALLY written — both options must have been sent.
+                        _lastDetectDispatched = published != null && published.isSent(0) && published.isSent(1);
                         if (published != null && published.isSent(1)) _dispatchedHash = (int) optimalHashMB;
                     }
                     // v1.2.4 round-94 (P1-11): NEVER persist detected values
@@ -1061,7 +1066,9 @@ public class EngineConfigHelper {
         //   The detection ran iff the entry snapshot was on; the in-lock re-read below can
         //   still switch to the manual branch (round-123 window), in which case the detected
         //   values are NOT live and the caller must not report a deferral.
-        boolean autoConfigDispatched = autoConfig;
+        // v1.2.4 round-162 (N17): the auto branch reports dispatch only when the detection
+        //   publish ACTUALLY wrote Threads+Hash (not when the switch was merely ON).
+        boolean autoConfigDispatched = autoConfig && _lastDetectDispatched;
         // v1.2.4 round-108 (B-03): every option's read-then-send is atomic
         //   against its explicit setter. round-105 T-03 gave Threads/Hash that
         //   treatment and left these seven bare, on the assumption that "manual

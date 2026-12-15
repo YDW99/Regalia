@@ -286,7 +286,8 @@ function _askCastleDisambiguation(from,to,cands){
     msgKey:'castle_ambiguity_msg',
     buttons:[
       {key:'castle_ambiguity_plain',primary:true,action:function(){executeMove(from,to,null,plainEntry);}},
-      {key:'castle_ambiguity_castle',action:function(){executeMove(from,to,null,castleEntry);}}
+      {key:'castle_ambiguity_castle',action:function(){executeMove(from,to,null,castleEntry);}},
+      {key:'btn_cancel',wide:true}
     ]
   });
 }
@@ -321,14 +322,29 @@ function _askSetupGameStart(){
     +'<select id="setupStartType" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;margin-bottom:10px" onchange="window._setupStartCfg.type=this.value;_refreshSetupStartFields()">';
   for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]==='off'?' selected':'')+'>'+T(pair[1])+'</option>';}
   html+='</select><div id="setupStartFields"></div>'
-    +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-p" style="flex:1 1 100%;justify-content:center;margin-top:4px" onclick="_confirmSetupGameStart()">'+T('setup_start_begin')+'</button></div>';
+    +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-s" style="flex:1 1 auto;justify-content:center;margin-top:4px" onclick="_cancelSetupGameStart()">'+T('btn_cancel')+'</button><button type="button" class="btn btn-p" style="flex:1 1 auto;justify-content:center;margin-top:4px" onclick="_confirmSetupGameStart()">'+T('setup_start_begin')+'</button></div>';
   dlg.innerHTML=html;ov.appendChild(dlg);
-  // v1.2.4 round-124 (B5-11): go through _openModal() so the dialog owns the
-  //   initial focus and the Tab trap. Escape must NOT start the game and must
-  //   not close the dialog without a choice — hence the no-op handler.
-  _openModal(ov,dlg,function(){});
+  // v1.2.4 round-162 (B1): the player can now back out of the start dialog and
+  //   stay in setup mode. Backdrop click and Escape both cancel.
+  ov.addEventListener('click',function(e){if(e.target===ov)_cancelSetupGameStart();});
+  _openModal(ov,dlg,function(){_cancelSetupGameStart();});
   window._setupStartOverlay=ov;
   _refreshSetupStartFields();
+}
+// v1.2.4 round-162 (B1): cancel the setup-start dialog WITHOUT leaving setup mode.
+// Keeps setupMode and _setupFEN so the board stays in the editor.
+function _cancelSetupGameStart(){
+  const ov=(typeof window!=='undefined')?window._setupStartOverlay:null;
+  if(ov){
+    if(typeof _closeModal==='function')_closeModal(ov);
+    else if(ov.parentNode)ov.parentNode.removeChild(ov);
+  }
+  if(typeof window!=='undefined'){
+    window._setupStartOverlay=null;window._setupStartCfg=null;
+    window._setupStartBaseDraft=null;window._setupStartIncDraft=null;window._setupStartDelayDraft=null;
+  }
+  if(typeof setSetupStartPending==='function')setSetupStartPending(false);
+  try{if(typeof render==='function')render();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
 // v1.2.4 round-139e: the draft read and the listener wiring moved out of
 //   _refreshSetupStartFields — the round-139b/139d drafts pushed it past the cognitive
@@ -1246,7 +1262,7 @@ function _showFlipModeDialog(){
     msgKey:'flip_mode_msg',
     negative:function(){/* 消极：不翻转 */},
     buttons:[
-      {key:'flip_view_only',primary:true,action:function(){_applyFlipViewOnly();}},
+      {key:'flip_view_only',primary:false,action:function(){_applyFlipViewOnly();}},
       {key:'flip_switch_side',primary:false,action:function(){_applyFlipSwitchSide();}},
       {key:'btn_cancel',primary:false,wide:true,action:function(){}}
     ]
@@ -2479,6 +2495,12 @@ function handleBackPress(){
     if(typeof _pgnPartialEvalDialogDismiss==='function')_pgnPartialEvalDialogDismiss();
     return;
   }
+  // v1.2.4 round-162 (B-03): save-failed second confirmation sits above the exit dialog.
+  //   BACK = Cancel (stay in the game), matching its visible Cancel button.
+  if(typeof window!=='undefined'&&typeof window._exitSaveFailDialogDismiss==='function'){
+    window._exitSaveFailDialogDismiss();
+    return;
+  }
   // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — body-appended
   //   z-index:10000 overlay. BACK = Cancel (stay in the app), matching its
   //   visible Cancel button and the backdrop click.
@@ -2506,10 +2528,10 @@ function handleBackPress(){
     window._setupExitDialogDismiss();
     return;
   }
-  // v1.2.4 round-124 (B5-11): the setup-start dialog has exactly ONE action
-  //   ("start"), so BACK must neither start the game nor fall through to the
-  //   exit confirmation — it stays on the dialog until the player chooses.
+  // v1.2.4 round-162 (B1): BACK cancels the setup-start dialog (stays in setup
+//   mode) instead of being a no-op. Level ordering around this branch is unchanged.
   if(typeof window!=='undefined'&&window._setupStartOverlay){
+    if(typeof _cancelSetupGameStart==='function')_cancelSetupGameStart();
     return;
   }
   // Promotion (z-index:320) paints above the draw-claim prompt (z-index:300).
@@ -2692,18 +2714,30 @@ function _showExitConfirmDialog(){
       try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       // v1.2.4 round-124 (exit save): the dialog promises the game is saved — write
       //   the recovery snapshot before the Activity is finished.
-      try{if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot(true);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      // v1.2.4 round-162 (B-03): when BOTH backends failed (nativeOk===false && localOk===false)
+      //   show a SECOND confirmation ("存档写入失败，仍要退出？") instead of exiting silently.
+      //   The same failure never re-prompts within 6 seconds.
+      let _sr=null;
       try{
-        if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){
-          AndroidBridge.exitApp();
-        }else{
-          // Bridge unavailable (broken page) — nothing else to do; stay put.
-          console.error('[UI] AndroidBridge.exitApp unavailable — cannot exit');
+        if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function'){
+          _sr=window._saveRecoverySnapshot(true);
         }
-      }catch(e){console.error('[UI] exitApp failed:',e);}
+      }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      if(_sr&&_sr.attempted===true&&_sr.nativeOk!==true&&_sr.localOk!==true){
+        const _now=Date.now();
+        if(!(typeof window!=='undefined'&&window._exitSaveFailedPromptSuppressUntil&&_now<window._exitSaveFailedPromptSuppressUntil)){
+          if(typeof window!=='undefined')window._exitSaveFailedPromptSuppressUntil=_now+6000;
+          _showExitSaveFailedDialog();
+          return;
+        }
+      }
+      _doExitAppNow();
       return;
     }
-    // Cancel: stay in the app — nothing else to do (the overlay is gone).
+    // Cancel: stay in the app — suppress a follow-up exit-save for 6 seconds
+    // (v1.2.4 round-162 B-03) so a stray exit-trigger cannot silently overwrite
+    // the crash snapshot the user just declined to exit with.
+    if(typeof window!=='undefined')window._exitSaveSuppressedUntil=Date.now()+6000;
     render();
   }
   overlay._cb=_dismiss;
@@ -2716,6 +2750,52 @@ function _showExitConfirmDialog(){
   window._exitConfirmDialogOverlay=overlay;
   _openModal(overlay,dlg,function(){_dismiss(false);});
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+}
+
+// v1.2.4 round-162 (B-03): shared exitApp call (also used after the save-failed confirm).
+function _doExitAppNow(){
+  try{
+    if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){
+      AndroidBridge.exitApp();
+    }else{
+      console.error('[UI] AndroidBridge.exitApp unavailable — cannot exit');
+    }
+  }catch(e){console.error('[UI] exitApp failed:',e);}
+}
+
+// v1.2.4 round-162 (B-03): second confirmation when the exit snapshot failed on BOTH
+// backends. Its own overlay + own BACK hook (the first dialog's hook is already null).
+// BACK / backdrop / Cancel = stay in the game; "仍要退出" = exitApp directly (no recursion).
+function _showExitSaveFailedDialog(){
+  if(typeof window!=='undefined'&&typeof window._exitSaveFailDialogDismiss==='function')return;
+  const overlay=document.createElement('div');
+  overlay.className='dov app-modal';
+  overlay.setAttribute('role','dialog');
+  overlay.setAttribute('aria-modal','true');
+  overlay.setAttribute('aria-label',T('exit_save_failed_title'));
+  const dlg=document.createElement('div');
+  dlg.className='dlg';
+  dlg.style.maxWidth='380px';
+  let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:14px;font-size:1.05rem">'+_esc(T('exit_save_failed_title'))+'</h2>';
+  html+='<p style="font-size:.85rem;line-height:1.6;margin-bottom:16px">'+_esc(T('exit_save_failed_msg'))+'</p>';
+  html+='<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  html+='<button class="btn btn-p" style="flex:1;justify-content:center;padding:12px;font-size:.9rem;background:#c0392b;border-color:#a93226" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(true)">'+_esc(T('btn_exit_anyway'))+'</button>';
+  html+='<button class="btn" style="flex:1;justify-content:center;padding:12px;font-size:.9rem" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(false)">'+_esc(T('btn_cancel'))+'</button>';
+  html+='</div>';
+  dlg.innerHTML=html;
+  overlay.appendChild(dlg);
+  function _dismiss(exitAnyway){
+    window._exitSaveFailDialogDismiss=null;
+    window._exitSaveFailDialogOverlay=null;
+    _closeModal(overlay);
+    if(exitAnyway){_doExitAppNow();return;}
+    if(typeof render==='function')render();
+  }
+  overlay._cb=_dismiss;
+  overlay.onclick=function(e){if(e.target===overlay)_dismiss(false);};
+  window._exitSaveFailDialogDismiss=function(){_dismiss(false);};
+  window._exitSaveFailDialogOverlay=overlay;
+  _openModal(overlay,dlg,function(){_dismiss(false);});
 }
 
 /**

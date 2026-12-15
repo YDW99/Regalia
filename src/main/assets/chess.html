@@ -1480,7 +1480,7 @@ const _i18n={
 'opening_rec':{zh:'开局推荐',en:'Opening Rec.'},
 'move_history':{zh:'走法记录',en:'Move History'},
 'no_moves':{zh:'暂无走法记录',en:'No moves yet'},
-'enter_review_hint':{zh:'点击进入复盘界面（可使用 📚 缓存管理器或 🗃️ 导入 PGN）',en:'Click to enter review mode (use 📚 Cache Manager or 🗃️ to import PGN)'},
+'enter_review_hint':{zh:'点击进入复盘界面（可使用 📚 棋谱库或 🗃️ 导入 PGN）',en:'Click to enter review mode (use 📚 Game Library or 🗃️ to import PGN)'},
 'stats':{zh:'统计',en:'Stats'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
 'stats_open_failed':{zh:'统计页打开失败',en:'Stats page failed to open'},
@@ -1537,7 +1537,8 @@ const _i18n={
 'all_categories':{zh:'所有分类',en:'All Categories'},
 'load_more':{zh:'加载更多',en:'Load More'},
 'ai_book':{zh:'AI开局库',en:'AI Opening Book'},
-'about_title':{zh:'关于 Regalia',en:'About Regalia'},
+'about_title':{zh:'ℹ️ 关于 Regalia',en:'ℹ️ About Regalia'},
+'about_title_aria':{zh:'关于 Regalia',en:'About Regalia'},
 // v1.2.3 P1 (Round 18 i18n-P1-1): short aria-label for the ℹ️ header button.
 'about':{zh:'关于',en:'About'},
 'about_app':{zh:'应用',en:'App'},
@@ -1597,9 +1598,9 @@ const _i18n={
 'castle_rook_hint':{zh:'可点击这辆车进行易位',en:'Tap this rook to castle'},
 // v1.2.4 round-124 (P14): a setup commit fixes the position only — the game
 //   starts after an explicit time-control choice (untimed by default).
-'setup_start_title':{zh:'开始对局',en:'Start the game'},
+'setup_start_title':{zh:'🏹 开始对局',en:'🏹 Start the game'},
 'setup_start_msg':{zh:'摆棋已完成。请确认这一局的计时方式：默认不限时，不会沿用上一局的设置。',en:'The position is set. Choose this game time control: untimed by default — the previous setting is never inherited.'},
-'setup_start_begin':{zh:'开始对局',en:'Start'},
+'setup_start_begin':{zh:'↗️ 开始对局',en:'↗️ Start'},
 // v1.2.4 round-87 (T-11): SafPickerHelper.java asks for this key, but it was
 //   in NO i18n table -- the toast fell back to a raw English literal even in
 //   the Chinese UI.
@@ -1684,7 +1685,7 @@ const _i18n={
 'engine_restart_failed':{zh:'引擎重启失败，请稍后重试',en:'Engine restart failed; please try again later'},
 'engine_busy':{zh:'引擎正忙，请稍后重试',en:'Engine is busy; please try again later'},
 'shutdown_in_progress':{zh:'引擎正在关闭，请稍后重试',en:'Engine is shutting down; please try again later'},
-'engine_file_missing':{zh:'未找到引擎文件，将以离线模式运行',en:'Engine file not found; running in offline mode'},
+'engine_file_missing':{zh:'未找到引擎文件，AI 功能不可用',en:'Engine file not found; AI features are unavailable'},
 'engine_init_timeout':{zh:'引擎初始化超时，请重试',en:'Engine initialization timed out; please retry'},
 'engine_init_interrupted':{zh:'引擎初始化被中断，请重试',en:'Engine initialization was interrupted; please retry'},
 'engine_recovery_failed':{zh:'引擎自动恢复失败，请手动重启',en:'Automatic engine recovery failed; please restart it manually'},
@@ -1707,6 +1708,9 @@ const _i18n={
 //   implementation cannot restore — say exactly what is saved.
 'exit_confirm_msg':{zh:'当前对局与已缓存的分析会尽力自动保存（保存失败时最新对局可能无法恢复）。确定要退出应用吗？',en:'Your game and cached analysis are saved automatically on a best-effort basis (if the save fails, the latest game may not be recoverable). Exit the app?'},
 'exit_confirm_yes':{zh:'退出',en:'Exit'},
+'exit_save_failed_title':{zh:'⚠️ 存档写入失败',en:'⚠️ Save failed'},
+'exit_save_failed_msg':{zh:'对局存档未能写入本地存储，现在退出可能无法恢复本局。仍要退出吗？',en:'The game snapshot could not be written to local storage. If you exit now, this game may not be recoverable. Exit anyway?'},
+'btn_exit_anyway':{zh:'仍要退出',en:'Exit anyway'},
 // v1.2.1 round-16: Clarify that 📊 in review mode opens the stats page
 //   automatically once the background batch analysis completes. Without this
 //   hint, users see only "正在分析..." and may not realize they need to wait
@@ -1809,23 +1813,25 @@ const _i18n={
 'copy_review_pgn':{zh:'复制走法记录PGN',en:'Copy PGN'},
 'copy_review_fen':{zh:'复制当前复盘局面的FEN',en:'Copy FEN'},
 'return_game':{zh:'返回对局',en:'Return to Game'},
-'pgn_cache_manager':{zh:'📚 PGN缓存管理',en:'📚 PGN Cache Manager'},
-'pgn_cache_empty':{zh:'暂无缓存的PGN对局。点击下方"保存当前PGN到缓存"按钮以创建。',en:'No cached PGN games yet. Click "Save current PGN to cache" below to create one.'},
-'pgn_cache_read_failed':{zh:'缓存列表读取失败，请关闭后重试。',en:'Could not read the cache list. Close this dialog and try again.'},
-'pgn_cache_name_prompt':{zh:'请输入缓存名称（如：经典对局1）：',en:'Enter cache name (e.g.: Classic Game 1):'},
+'continue_from_here':{zh:'从此处继续',en:'Continue from here'},
+'continue_from_here_hint':{zh:'以此局面继续对局（不可撤销）',en:'Continue the game from this position (irreversible)'},
+'pgn_cache_manager':{zh:'📚 PGN 棋谱库',en:'📚 PGN Library'},
+'pgn_cache_empty':{zh:'暂无已保存的棋谱。点击下方"保存当前PGN到棋谱库"按钮以创建。',en:'No saved games yet. Click "Save current PGN to library" below to create one.'},
+'pgn_cache_read_failed':{zh:'棋谱列表读取失败，请关闭后重试。',en:'Could not read the game list. Close this dialog and try again.'},
+'pgn_cache_name_prompt':{zh:'请输入棋谱名称（如：经典对局1）：',en:'Enter game name (e.g.: Classic Game 1):'},
 'pgn_cache_save_default':{zh:'我的对局',en:'My Game'},
 'pgn_cache_name_too_long':{zh:'名称过长（最多60字符）',en:'Name too long (max 60 chars)'},
 'pgn_cache_name_invalid':{zh:'名称包含非法字符（/ \\ : * ? \" < > |）',en:'Name contains invalid chars (/ \\ : * ? \" < > |)'},
-'pgn_cache_save_current':{zh:'保存当前PGN到缓存',en:'Save current PGN to cache'},
+'pgn_cache_save_current':{zh:'保存当前PGN到棋谱库',en:'Save current PGN to library'},
 'pgn_cache_delete_sel':{zh:'删除选中',en:'Delete Selected'},
 'pgn_cache_close':{zh:'关闭',en:'Close'},
 'pgn_cache_select_all':{zh:'全选',en:'Select All'},
 'pgn_cache_select_none':{zh:'全不选',en:'Select None'},
-'pgn_cache_count':{zh:'个缓存',en:'cache(s)'},
-'pgn_cache_confirm_delete':{zh:'确定要删除选中的缓存吗？此操作不可撤销。',en:'Delete selected cache entries? This cannot be undone.'},
-'pgn_cache_saved':{zh:'已保存到缓存',en:'Saved to cache'},
+'pgn_cache_count':{zh:'个棋谱',en:'game(s)'},
+'pgn_cache_confirm_delete':{zh:'确定要删除选中的棋谱吗？此操作不可撤销。',en:'Delete selected games? This cannot be undone.'},
+'pgn_cache_saved':{zh:'已保存',en:'Saved'},
 'pgn_cache_deleted':{zh:'已删除',en:'deleted'},
-'pgn_cache_imported':{zh:'已导入PGN缓存',en:'PGN cache imported'},
+'pgn_cache_imported':{zh:'已导入棋谱',en:'Game imported'},
 'pgn_cache_save_failed':{zh:'保存失败',en:'Save failed'},
 // v1.1.2 Phase 67 Task 67.2: New i18n keys for incomplete-eval-coverage prompt
 'pgn_cache_partial_eval_title':{zh:'💾 部分步骤尚未评估',en:'💾 Some steps not yet analyzed'},
@@ -1833,10 +1839,10 @@ const _i18n={
 'pgn_cache_partial_eval_analyze_first':{zh:'先分析全部（推荐）',en:'Analyze All first (recommended)'},
 'pgn_cache_partial_eval_save_as_is':{zh:'仍要保存（注释将缺失）',en:'Save anyway (evals will be missing)'},
 'pgn_cache_analyze_then_save':{zh:'分析完成后将自动保存...',en:'Analysis will complete, then auto-save...'},
-'pgn_cache_import_failed':{zh:'导入失败：缓存不存在或为空',en:'Import failed: cache not found or empty'},
+'pgn_cache_import_failed':{zh:'导入失败：棋谱不存在或为空',en:'Import failed: game not found or empty'},
 // v1.0.4 Round-5 Rev20: Rename and Tag features
 'pgn_cache_rename':{zh:'重命名',en:'Rename'},
-'pgn_cache_rename_prompt':{zh:'请输入新的缓存名称：',en:'Enter new cache name:'},
+'pgn_cache_rename_prompt':{zh:'请输入新的棋谱名称：',en:'Enter new game name:'},
 'pgn_cache_renamed':{zh:'已重命名为',en:'Renamed to'},
 'pgn_cache_rename_failed':{zh:'重命名失败：名称已存在或无效',en:'Rename failed: name already exists or invalid'},
 'pgn_cache_tags':{zh:'标签',en:'Tags'},
@@ -1845,6 +1851,7 @@ const _i18n={
 'pgn_cache_tags_save_failed':{zh:'标签保存失败',en:'Failed to save tags'},
 // v1.0.4 Round-5 Rev21: Tag filter / search
 'pgn_cache_search_placeholder':{zh:'搜索名称或标签…',en:'Search name or tags…'},
+'pgn_cache_retention_note':{zh:'已保存的棋谱会一直保留，除非你手动删除',en:'Saved games stay until you delete them'},
 'pgn_cache_search_clear':{zh:'清除筛选',en:'Clear filter'},
 'pgn_cache_filter_all':{zh:'全部',en:'All'},
 // v1.0.8 PHASE 39: tag-presence filter buttons
@@ -1852,7 +1859,10 @@ const _i18n={
 'pgn_cache_filter_no_tags':{zh:'无标签',en:'Untagged'},
 'pgn_cache_filter_by_tag':{zh:'点击按此标签筛选',en:'Click to filter by this tag'},
 'pgn_cache_filter_status':{zh:'筛选中：{count}/{total} 个匹配「{filter}」',en:'Filtering: {count}/{total} match "{filter}"'},
-'pgn_cache_filter_no_match':{zh:'没有匹配的缓存条目。请尝试其他关键词或清除筛选。',en:'No matching cache entries. Try a different keyword or clear the filter.'},
+'pgn_cache_tag_prefix':{zh:'标签：',en:'Tags: '},
+'strength_loading':{zh:'强度读取中',en:'Reading strength…'},
+'engine_unavailable_banner':{zh:'⚠️ 引擎文件缺失，AI 功能不可用',en:'⚠️ Engine file is missing; AI features are unavailable'},
+'pgn_cache_filter_no_match':{zh:'没有匹配的棋谱。请尝试其他关键词或清除筛选。',en:'No matching games. Try a different keyword or clear the filter.'},
 // v1.0.4 Rev24 NEW: Human player rename feature i18n keys
 'rename_player_hint':{zh:'点击重命名',en:'Click to rename'},
 'rename_player_prompt':{zh:'输入你的名字（留空重置为"你"）：',en:'Enter your name (empty to reset to "You"):'},
@@ -2006,9 +2016,9 @@ const _i18n={
 'white_short':{zh:'⚪ 白方',en:'⚪ White'},
 // v1.0.4 Round-5 Rev27: Resign feature (DeepSeek review 2.1)
 'resign_btn':{zh:'🏳️ 认输',en:'🏳️ Resign'},
-'resign_confirm_title':{zh:'确认认输',en:'Confirm Resignation'},
+'resign_confirm_title':{zh:'🏳️ 确认认输',en:'🏳️ Confirm Resignation'},
 'resign_confirm_msg':{zh:'你确定要认输吗？这将结束当前对局，对方获胜。',en:'Are you sure you want to resign? This ends the current game; your opponent wins.'},
-'resign_yes':{zh:'确认认输',en:'Yes, Resign'},
+'resign_yes':{zh:'🗡️ 确认认输',en:'🗡️ Yes, Resign'},
 'resign_no':{zh:'取消',en:'Cancel'},
 // v1.2.3 round-48 (BUG-11): leading space added to the English values, same
 //   convention as 'wins_excl' (' wins!') — the concatenation sites
@@ -2070,8 +2080,8 @@ const _i18n={
 'bridge_unavailable_msg':{zh:'页面可浏览但功能不可用。是否重新连接引擎？',en:'The page is readable but not functional. Reconnect the engine?'},
 'flip_mode_title':{zh:'🔃 翻转方式',en:'🔃 Flip mode'},
 'flip_mode_msg':{zh:'仅翻转视角不会改变执子方；换边会让引擎替你走棋。',en:'View-only keeps your side; switching sides lets the engine move for you.'},
-'flip_view_only':{zh:'仅翻转视角',en:'Flip view only'},
-'flip_switch_side':{zh:'换边（引擎接手）',en:'Switch side (engine plays)'},
+'flip_view_only':{zh:'👁️ 仅翻转视角',en:'👁️ Flip view only'},
+'flip_switch_side':{zh:'↕️ 换边（引擎接手）',en:'↕️ Switch side (engine plays)'},
 'autoconfig_overwrite_title':{zh:'⚙️ 开启自动配置？',en:'⚙️ Enable auto config?'},
 'autoconfig_overwrite_msg':{zh:'开启后将用硬件检测值覆盖手动设置的线程数与哈希，是否继续？',en:'This replaces your manual Threads/Hash with detected values. Continue?'},
 'autoconfig_recomputed':{zh:'已导入；自动配置已重新计算线程/哈希',en:'Imported; auto config recomputed Threads/Hash'},
@@ -2103,6 +2113,7 @@ const _i18n={
 'recovery_prompt_title_exit':{zh:'上次退出时保存的对局',en:'Game saved at your last exit'},
 'recovery_prompt_msg_exit':{zh:'检测到上次正常退出时保存的对局存档，是否恢复？（主动选择不恢复会丢弃该存档；提示超时会保留，下次启动仍会询问）',en:'A snapshot of the game from your previous normal exit was found. Restore it? (Choosing not to restore discards it; letting the prompt time out keeps it for the next start.)'},
 'recovery_btn_restore':{zh:'恢复对局',en:'Restore game'},
+'recovery_btn_discard':{zh:'放弃并清除存档',en:'Discard and delete snapshot'},
 'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
 // Auto-detect language on startup
@@ -2169,6 +2180,13 @@ const _KING_PIECE_STYLE={
   white:{color:'#E8E8F0',stroke:'rgba(30,15,0,.85)',shadow:'rgba(30,15,0,.55)',sym:'\u2654'},
   black:{color:'#1A1A2E',stroke:'rgba(255,230,150,.85)',shadow:'rgba(255,230,150,.55)',sym:'\u265A'}
 };
+// v1.2.4 round-162 (A1): single source of truth for the king glyph rendering.
+// Mirrors the board-piece CSS (.sq .pc.w / .sq .pc.bk) attribute-for-attribute:
+// same font stack, weight 400, text emoji presentation, stroke and glow.
+function _kingGlyphHTML(color,fontSizeRem,extraStyle){
+  const ps=_KING_PIECE_STYLE[color==='black'?'black':'white'];
+  return '<span style="font-size:'+fontSizeRem+'rem;font-weight:400;font-variant-emoji:text;-webkit-font-variant-emoji:text;color:'+ps.color+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;'+(extraStyle||'')+'">'+ps.sym+'\uFE0E</span>';
+}
 function pieceName(type){return _lang==='en'?(PN_EN[type]||type):(PN[type]||type);}
 function _principlesHTML(){
 const zh='<div class="tip-item"><b>中心控制</b>：尽早控制中心格(d4,d5,e4,e5)，这是棋盘各方向的交叉点。马在中心控制8格，在边角仅2-4格。控制中心能最大化子力效能，限制对手发展，迫其在局促边翼行棋</div><div class="tip-item"><b>快速出子</b>：尽快出动轻子（马、象）投入战斗，避免重复走同一子或过早出后。让全军协同作战，而非让个别棋子成为"孤狼"</div><div class="tip-item"><b>王的安全</b>：不要轻率推进王城兵（f,g,h兵），兵墙是王翼的坚固堡垒，推进会破坏兵链暴露致命斜线和开放线。尽早易位将王藏于兵盾之后</div><div class="tip-item"><b>兵链完整</b>：孤兵、叠兵和落后兵机动性受限且极易成为攻击靶子。维持相互保护的兵链是确保阵地稳固的关键，正如卡斯帕罗夫所言："兵的结构决定局面的长期优劣"</div><div class="tip-item"><b>空间优势</b>：用稳健的兵链向前推进挤压对手生存空间，使其子力互相干涉、协调困难，从而为你创造致命的战术漏洞</div><div class="tip-item"><b>通路兵</b>：制造并推进通路兵（尤其是连接通路兵），它是中残局的终极武器。通路兵能牵制对手大量子力防守，逼近底线升变将直接决定胜负</div><div class="tip-item"><b>子力协调</b>：单个棋子无论多强都无法独自赢棋。优秀的协调意味着子力间相互支援、合力攻击同一目标，并避免"孤狼综合征"</div><div class="tip-item"><b>开放线</b>：一旦出现开放线或半开放线，迅速用车（或双车重叠）占领，这是重子入侵敌方底线的最有效途径</div><div class="tip-item"><b>侧翼突破</b>：中心封闭时，沿兵链指向的侧翼发起兵突破打开战线。例如：白方兵链d4-e5指向王翼应在王翼突破；黑方d5-e6指向后翼应在后翼突破</div><div class="tip-item"><b>兑换原则</b>："优势时简化，劣势时复杂"。占优时主动兑换导入胜势残局；劣势时保留复杂以寻找战术反击（如长将、陷阱）的机会</div>';
@@ -5034,7 +5052,11 @@ const _goRequestId=_aiMoveRequestId;
 //   the engine actually holds. `aiLevel` is only the last explicitly selected preset, so
 //   a manually set Elo (3500 → ⚙️) was overwritten by the next dispatch with
 //   ELO_MAP[aiLevel] (level 4 → 2442). Level 8 keeps the stored pair (Java side).
-const _dispatchLevel=getDispatchAILevel();
+// v1.2.4 round-162 (D): before the first dispatch, try to hydrate the persisted
+// strength once more (30 s backoff on failure). While unknown, dispatch level 8 =
+// "re-send the stored (limitStrength, elo) unchanged" — never level 4.
+try{if(typeof _isStrengthKnown==='function'&&!_isStrengthKnown()&&typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){}
+const _dispatchLevel=(typeof _isStrengthKnown==='function'&&!_isStrengthKnown())?8:getDispatchAILevel();
 // v1.2.4 round-100 (T-29): arm the bounded ack watchdog for this dispatch.
 //   Java may skip the onEngineGoStarted ack (compensateRacedStop abandons
 //   a queued go) — the watchdog then treats the request as cancelled
@@ -8281,11 +8303,13 @@ let _reviewEvalCache=new function(){
 // v1.0.4 Round-5 Rev20: Expose _flushReviewEvalCache globally so Java can call it
 // via evaluateJavascript("if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache()").
 window._flushReviewEvalCache=function(){
+  // v1.2.4 round-162 (B-03): return a boolean (false when the sync flush failed).
   try{
     if(_reviewEvalCache !== undefined&&_reviewEvalCache&&typeof _reviewEvalCache._flushSync==='function'){
-      _reviewEvalCache._flushSync();
+      return _reviewEvalCache._flushSync()!==false;
     }
-  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    return true;
+  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);return false;}
 };
 // Critical event handlers — flush synchronously before app can be killed
 (function(){
@@ -8432,8 +8456,41 @@ let _pgnCacheSelected=new Set(); // set of names selected for deletion
 // Empty string = no filter (show all entries).
 let _pgnCacheFilter='';
 let _pgnCacheFilterInput='';
+// v1.2.4 round-162 (A6): tag selection is a separate AND-filter from the text search.
+let _pgnCacheTagSel=new Set();
+let _pgnCacheTagSpecial='';
+function getPgnCacheTagSel(){return _pgnCacheTagSel;}
+function setPgnCacheTagSel(v){_pgnCacheTagSel=(v instanceof Set)?v:new Set();}
+function getPgnCacheTagSpecial(){return _pgnCacheTagSpecial;}
+function setPgnCacheTagSpecial(v){_pgnCacheTagSpecial=String(v||'');}
 let engineConfigData=null;
 let engineSettingsData=null;
+// v1.2.4 round-162 (D): the native store persists (limitStrength, elo); JS starts with
+// engineSettingsData=null on a cold start, so getEffectiveAILevel() fell back to aiLevel=4
+// and the first dispatch overwrote the user's saved strength with Elo 2442.
+let _strengthHydrated=false;
+let _strengthHydrateAttemptAt=0;
+function _isStrengthKnown(){return _strengthHydrated===true;}
+// v1.2.4 round-162 (D7): true after onEngineError('engine_file_missing'); cleared by onEngineReady.
+function _engineUnavailableNow(){return typeof window!=='undefined'&&window._engineUnavailable===true;}
+function _resetStrengthHydrated(){_strengthHydrated=false;_strengthHydrateAttemptAt=0;}
+function _hydrateStrengthFromNative(force){
+  if(_strengthHydrated===true)return true;
+  try{
+    const _now=Date.now();
+    if(force!==true&&_strengthHydrateAttemptAt&&_now-_strengthHydrateAttemptAt<30000)return false;
+    _strengthHydrateAttemptAt=_now;
+    if(typeof AndroidBridge==='undefined'||typeof AndroidBridge.getEngineSettings!=='function')return false;
+    const raw=AndroidBridge.getEngineSettings();
+    if(typeof raw!=='string'||!raw)return false;
+    const s=JSON.parse(raw);
+    if(!s||typeof s.limitStrength!=='boolean'||typeof s.elo!=='number'||!Number.isFinite(s.elo)||s.elo<=0)return false;
+    engineSettingsData=Object.assign({},engineSettingsData||{},s);
+    _strengthHydrated=true;
+    try{if(typeof render==='function')render();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    return true;
+  }catch(e){console.warn('[AIBridge] strength hydrate failed:',e?.message?e.message:e);return false;}
+}
 let engineConfigTab='engine';
 // v1.0.3: Cache the original PGN text from imports so the stats page can
 // access the complete PGN with all headers ([FEN], [SetUp], [TimeControl],
@@ -9199,18 +9256,16 @@ function _isLightMode(){
   }
 }
 function _loadingKingIconHTML(){
-  // Same piece styling as .sq .pc.w (white) / .sq .pc.bk (black) in index.html.tpl.
-  // round-60 (F-1): uses the shared _KING_PIECE_STYLE from game-logic.js —
-  // the first module in the bundle, initialized before this top-level call
-  // runs. (Previously the constant lived in ui.js and the typeof guard here
-  // could NOT see it: typeof on a TDZ const throws ReferenceError, the catch
-  // swallowed it, and this function silently used the inline fallback copy
-  // on every app start — the dedup was void. Verifier V1-30 pins the fix.)
-  // \uFE0E is Variation Selector-15 (text-presentation).
-  const ps=_isLightMode()?_KING_PIECE_STYLE.black:_KING_PIECE_STYLE.white;
-  return '<div style="font-size:4rem;margin-bottom:16px;font-weight:400;color:'+ps.color+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;font-variant-emoji:text">'+ps.sym+'\uFE0E</div>';
+  // v1.2.4 round-162 (A1): shared _kingGlyphHTML() from game-logic.js — one renderer
+  // for board pieces, header crests and the loading overlay (full font stack,
+  // weight 400, -webkit-font-variant-emoji).
+  const color=_isLightMode()?'black':'white';
+  return '<div style="margin-bottom:16px;line-height:1">'+_kingGlyphHTML(color,'4')+'</div>';
 }
 function _showLoadingOverlay(){
+  // v1.2.4 round-162 (G): reset the one-way latch so a re-shown overlay can hide again.
+  _loadingOverlayHiding=false;
+  if(typeof window!=='undefined'&&window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);window._loadingErrorHideTimer=null;}
   if(document.getElementById('_loadingOverlay'))return;
   const lo=document.createElement('div');lo.id='_loadingOverlay';
   // v1.0.8 PHASE 22: overlay background uses CSS var so it follows light/dark theme
@@ -9232,8 +9287,10 @@ function _updateLoadingStatus(msg,pct){
 }
 let _loadingOverlayHiding=false;
 function _hideLoadingOverlay(){
+  // v1.2.4 round-162 (G): this function no longer writes "engine ready / 100%".
+  // The success status is written ONLY by onEngineReady(); every terminal error /
+  // timeout / skip path sets its own status text before calling this.
   if(_loadingOverlayHiding){return;}_loadingOverlayHiding=true;
-  _updateLoadingStatus(T('engine_ready'),100);
   const lo=document.getElementById('_loadingOverlay');
   if(lo){lo.style.opacity='0';lo.style.transition='opacity .5s';setTimeout(()=>{if(lo.parentNode)lo.remove();},500);}
   // v1.2.3 round-19: the board becomes visible once the overlay finishes
@@ -9282,7 +9339,9 @@ function _attemptEngineInit(){
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.initEngine==='function'){
       AndroidBridge.initEngine();
-      // v1.1.2 Phase 70: removed debug console.log (production cleanup)
+      // v1.2.4 round-162 (D): hydrate the persisted strength right after the bridge
+      // is confirmed present (never fabricate a fallback on failure).
+      try{if(typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     }else{
       console.warn('AndroidBridge.initEngine not available');
       // v1.2.4 round-95 (C4): the bridge was absent. Re-arm the guard so a
@@ -9327,6 +9386,8 @@ let _loadingFallbackTimerId=setTimeout(function(){
   _loadingFallbackTimerId=null;
   if(!_loadingOverlayHiding&&document.getElementById('_loadingOverlay')){
     console.warn('Engine init timeout (25s) — hiding loading overlay');
+    // v1.2.4 round-162 (G): a timeout is NOT "engine ready" — show the timeout text first.
+    try{_updateLoadingStatus(T('engine_loading_timeout'),_loadingPct);}catch(e){}
     _hideLoadingOverlay();
     // Render UI after hiding loading overlay
     render();
@@ -10211,7 +10272,11 @@ function openStatsPage(){
   //   (in ui.js) to re-invoke openStatsPage() once every step is cached.
   //   If every step is already cached (or we're not in review mode), fall
   //   through to the normal open-stats flow.
-  if(typeof reviewMode!=='undefined'&&reviewMode
+  // v1.2.4 round-162 (N02/N04): a just-completed batch opens stats directly once; the
+// completeness gate must not demand that every step of a big game stay resident in the LRU.
+  const _statsBypass=(typeof window!=='undefined'&&window._statsBatchCompleteBypass===true);
+  if(typeof window!=='undefined')window._statsBatchCompleteBypass=false;
+  if(!_statsBypass&&typeof reviewMode!=='undefined'&&reviewMode
      &&typeof reviewStates!=='undefined'&&reviewStates&&reviewStates.length>0
      &&typeof moveRecords!=='undefined'&&moveRecords){
     // Mirror reviewAnalyzeAll()'s coverage check: 0..moveRecords.length inclusive.
@@ -11396,6 +11461,11 @@ function onEngineRestarting(){
 function onEngineReady(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=true;
+  // v1.2.4 round-162 (D): hydrate the native strength before any eval/AI dispatch.
+  // (Returning false keeps engineSettingsData null — never a fabricated 2800/4.)
+  try{if(typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  if(typeof window!=='undefined'&&window._engineUnavailable===true){try{window._engineUnavailable=false;}catch(e){}}
+  try{if(typeof render==='function')render();}catch(e){}
   // v1.2.4 round-84 (R77 BUG-01/P0): a ready engine is a new epoch — any
   //   request dispatched to the pre-crash engine instance is void.
   if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-ready');
@@ -11432,6 +11502,9 @@ function onEngineReady(){
   // path where onEngineRestarting → onEngineReady fires). Ensures the next
   // doAIMove() starts with a fresh retry budget.
   _aiRetryCount=0;
+  // v1.2.4 round-162 (G): cancel a pending error-status delayed hide; success text below.
+  if(typeof window!=='undefined'&&window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);window._loadingErrorHideTimer=null;}
+  if(typeof window!=='undefined'&&window._engineUnavailable===true){window._engineUnavailable=false;}
   _updateLoadingStatus(T('engine_ready'),100);
   // Sync language preference to SharedPreferences for notification i18n
   try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveLangPref)AndroidBridge.saveLangPref(_lang);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
@@ -12934,6 +13007,18 @@ function _applyToggleAutoConfig(newVal){
 let _settingsExportAwaitingStart=[];
 const _settingsExportAttempts={};
 let _settingsExportAttemptLast=null;
+// v1.2.4 round-162 (N10/N15/N20): the picker was dismissed or the record was dropped —
+//   release the page-side attempt bound to THIS request id (no toast; a settings export
+//   has no pending UI). Older APKs never send it, so the map simply keeps its entry.
+function onSettingsExportCancelled(requestId){
+  if(typeof requestId!=='string')return;
+  const a=_settingsExportAttempts[requestId]||null;
+  if(a){
+    delete _settingsExportAttempts[requestId];
+    const _i=_settingsExportAwaitingStart.indexOf(a);
+    if(_i>=0)_settingsExportAwaitingStart.splice(_i,1);
+  }
+}
 function onSettingsExportStarted(requestId){
   const a=_settingsExportAwaitingStart.shift();
   if(a&&requestId!=null)_settingsExportAttempts[requestId]=a;
@@ -13085,6 +13170,8 @@ function onSettingsImported(result){
     const r=(typeof result==='string')?JSON.parse(result):result;
     if(!r||typeof r!=='object')throw new Error('bad import payload');
     if(r.success){
+      // v1.2.4 round-162 (D): a settings import reprofiles the engine — re-hydrate strength.
+      try{if(typeof _resetStrengthHydrated==='function')_resetStrengthHydrated();if(typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
       const baseMsg=T('settings_imported');
       let suffix='';
       if(r.message){
@@ -14004,9 +14091,10 @@ function onGameDifficultyChanged(limitStrength,elo){
   //   start, where engineSettingsData is still null. Clearing AFTER the early return left
   //   the pending level pinned for the whole game, so a later custom Elo was ignored.
   if(typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(null);
-  if(!engineSettingsData)return;
-  engineSettingsData.limitStrength=!!limitStrength;
-  if(elo>0)engineSettingsData.elo=Number.parseInt(elo)||2800;
+  // v1.2.4 round-162 (D): a Java receipt carrying a valid pair proves the strength is known.
+  if(!engineSettingsData)engineSettingsData={};
+  if(typeof limitStrength==='boolean'&&typeof elo==='number'&&Number.isFinite(elo)&&elo>0){_strengthHydrated=true;engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);}
+  else return;
   // If config panel is open, refresh its display
   if(document.querySelector('.dov[role="dialog"]'))renderEngineConfigAndUpdate();
   // Re-render toolbar to reflect updated difficulty level immediately
@@ -14055,7 +14143,21 @@ function onEngineError(msg){
   //   a search against an engine that just errored (and poison the
   //   in-flight dedup signal in the meantime).
   if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
-  _hideLoadingOverlay();
+  // v1.2.4 round-162 (G): show the localized ERROR text as the loading terminal state
+  // (never "engine ready"), then fade out ~700 ms later. onEngineReady cancels the timer.
+  try{_updateLoadingStatus(_errorText,_loadingPct);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  if(typeof window!=='undefined'){
+    if(window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);}
+    window._loadingErrorHideTimer=setTimeout(function(){window._loadingErrorHideTimer=null;_hideLoadingOverlay();},700);
+  }
+  // v1.2.4 round-162 (G/D7): a missing engine file is a DETERMINISTIC terminal state:
+  // no restart retry (it could never succeed — APK has no .so), AI entry points disabled,
+  // persistent notice on the board.
+  const _missingEngine=(_errorCode==='engine_file_missing');
+  if(_missingEngine){
+    try{if(typeof window!=='undefined')window._engineUnavailable=true;}catch(e){}
+    try{if(typeof render==='function')render();}catch(e){}
+  }
   if(showEngineConfig){renderEngineConfigAndUpdate();}
   // Clear loading fallback timers since engine responded (with error)
   if(_loadingFallbackTimerId){clearTimeout(_loadingFallbackTimerId);_loadingFallbackTimerId=null;}
@@ -14091,7 +14193,11 @@ function onEngineError(msg){
   window._engineErrorTimestamps=window._engineErrorTimestamps.filter(function(ts){return _nowErr-ts<300000;});
   window._engineErrorTimestamps.push(_nowErr);
   const _engineRestartCount=window._engineErrorTimestamps.length;
-  if(_engineRestartCount<=3){
+  // v1.2.4 round-162 (G/D7): engine_file_missing is deterministic — skip the JS-side
+  // restart retry block entirely (no toast, no restartEngine).
+  if(_missingEngine){
+    // leave _engineReady=false; render() above already greyed the AI entry points.
+  }else if(_engineRestartCount<=3){
     showToast(T('engine_error_restart')+' ('+_engineRestartCount+'/3)...');
     // v1.0.7 PHASE 19 (bug fix): Track this timer so onEngineReady can cancel it.
     // Without this, if the engine auto-recovers (Java recoverEngine → onEngineReady)
@@ -19371,6 +19477,9 @@ function _tickGameClock(){
   //   (five early-returns a second); clear it once the game is over.
   if(gameOver){if(typeof gameClockTimerId!=='undefined'&&gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}return;}
   if(setupMode||reviewMode)return;
+  // v1.2.4 round-162 (N01): the tick must respect the pause marker (review/setup/draw-claim
+  // pauses set window._clockPauseStart). Without this the frozen interval still deducted time.
+  if(typeof window!=='undefined'&&window._clockPauseStart!=null)return;
   // v1.2.4 round-87 (T-02, IN-03 Major): the FIDE 9.2 / 9.3 draw-claim
   //   prompt freezes the game while the player decides. _pauseGameClock()
   //   only records the pause marker and rebases on resume — the tick itself
@@ -19974,7 +20083,8 @@ function _askCastleDisambiguation(from,to,cands){
     msgKey:'castle_ambiguity_msg',
     buttons:[
       {key:'castle_ambiguity_plain',primary:true,action:function(){executeMove(from,to,null,plainEntry);}},
-      {key:'castle_ambiguity_castle',action:function(){executeMove(from,to,null,castleEntry);}}
+      {key:'castle_ambiguity_castle',action:function(){executeMove(from,to,null,castleEntry);}},
+      {key:'btn_cancel',wide:true}
     ]
   });
 }
@@ -20009,14 +20119,29 @@ function _askSetupGameStart(){
     +'<select id="setupStartType" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;margin-bottom:10px" onchange="window._setupStartCfg.type=this.value;_refreshSetupStartFields()">';
   for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]==='off'?' selected':'')+'>'+T(pair[1])+'</option>';}
   html+='</select><div id="setupStartFields"></div>'
-    +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-p" style="flex:1 1 100%;justify-content:center;margin-top:4px" onclick="_confirmSetupGameStart()">'+T('setup_start_begin')+'</button></div>';
+    +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-s" style="flex:1 1 auto;justify-content:center;margin-top:4px" onclick="_cancelSetupGameStart()">'+T('btn_cancel')+'</button><button type="button" class="btn btn-p" style="flex:1 1 auto;justify-content:center;margin-top:4px" onclick="_confirmSetupGameStart()">'+T('setup_start_begin')+'</button></div>';
   dlg.innerHTML=html;ov.appendChild(dlg);
-  // v1.2.4 round-124 (B5-11): go through _openModal() so the dialog owns the
-  //   initial focus and the Tab trap. Escape must NOT start the game and must
-  //   not close the dialog without a choice — hence the no-op handler.
-  _openModal(ov,dlg,function(){});
+  // v1.2.4 round-162 (B1): the player can now back out of the start dialog and
+  //   stay in setup mode. Backdrop click and Escape both cancel.
+  ov.addEventListener('click',function(e){if(e.target===ov)_cancelSetupGameStart();});
+  _openModal(ov,dlg,function(){_cancelSetupGameStart();});
   window._setupStartOverlay=ov;
   _refreshSetupStartFields();
+}
+// v1.2.4 round-162 (B1): cancel the setup-start dialog WITHOUT leaving setup mode.
+// Keeps setupMode and _setupFEN so the board stays in the editor.
+function _cancelSetupGameStart(){
+  const ov=(typeof window!=='undefined')?window._setupStartOverlay:null;
+  if(ov){
+    if(typeof _closeModal==='function')_closeModal(ov);
+    else if(ov.parentNode)ov.parentNode.removeChild(ov);
+  }
+  if(typeof window!=='undefined'){
+    window._setupStartOverlay=null;window._setupStartCfg=null;
+    window._setupStartBaseDraft=null;window._setupStartIncDraft=null;window._setupStartDelayDraft=null;
+  }
+  if(typeof setSetupStartPending==='function')setSetupStartPending(false);
+  try{if(typeof render==='function')render();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
 // v1.2.4 round-139e: the draft read and the listener wiring moved out of
 //   _refreshSetupStartFields — the round-139b/139d drafts pushed it past the cognitive
@@ -20934,7 +21059,7 @@ function _showFlipModeDialog(){
     msgKey:'flip_mode_msg',
     negative:function(){/* 消极：不翻转 */},
     buttons:[
-      {key:'flip_view_only',primary:true,action:function(){_applyFlipViewOnly();}},
+      {key:'flip_view_only',primary:false,action:function(){_applyFlipViewOnly();}},
       {key:'flip_switch_side',primary:false,action:function(){_applyFlipSwitchSide();}},
       {key:'btn_cancel',primary:false,wide:true,action:function(){}}
     ]
@@ -22167,6 +22292,12 @@ function handleBackPress(){
     if(typeof _pgnPartialEvalDialogDismiss==='function')_pgnPartialEvalDialogDismiss();
     return;
   }
+  // v1.2.4 round-162 (B-03): save-failed second confirmation sits above the exit dialog.
+  //   BACK = Cancel (stay in the game), matching its visible Cancel button.
+  if(typeof window!=='undefined'&&typeof window._exitSaveFailDialogDismiss==='function'){
+    window._exitSaveFailDialogDismiss();
+    return;
+  }
   // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — body-appended
   //   z-index:10000 overlay. BACK = Cancel (stay in the app), matching its
   //   visible Cancel button and the backdrop click.
@@ -22194,10 +22325,10 @@ function handleBackPress(){
     window._setupExitDialogDismiss();
     return;
   }
-  // v1.2.4 round-124 (B5-11): the setup-start dialog has exactly ONE action
-  //   ("start"), so BACK must neither start the game nor fall through to the
-  //   exit confirmation — it stays on the dialog until the player chooses.
+  // v1.2.4 round-162 (B1): BACK cancels the setup-start dialog (stays in setup
+//   mode) instead of being a no-op. Level ordering around this branch is unchanged.
   if(typeof window!=='undefined'&&window._setupStartOverlay){
+    if(typeof _cancelSetupGameStart==='function')_cancelSetupGameStart();
     return;
   }
   // Promotion (z-index:320) paints above the draw-claim prompt (z-index:300).
@@ -22380,18 +22511,30 @@ function _showExitConfirmDialog(){
       try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       // v1.2.4 round-124 (exit save): the dialog promises the game is saved — write
       //   the recovery snapshot before the Activity is finished.
-      try{if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot(true);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      // v1.2.4 round-162 (B-03): when BOTH backends failed (nativeOk===false && localOk===false)
+      //   show a SECOND confirmation ("存档写入失败，仍要退出？") instead of exiting silently.
+      //   The same failure never re-prompts within 6 seconds.
+      let _sr=null;
       try{
-        if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){
-          AndroidBridge.exitApp();
-        }else{
-          // Bridge unavailable (broken page) — nothing else to do; stay put.
-          console.error('[UI] AndroidBridge.exitApp unavailable — cannot exit');
+        if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function'){
+          _sr=window._saveRecoverySnapshot(true);
         }
-      }catch(e){console.error('[UI] exitApp failed:',e);}
+      }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      if(_sr&&_sr.attempted===true&&_sr.nativeOk!==true&&_sr.localOk!==true){
+        const _now=Date.now();
+        if(!(typeof window!=='undefined'&&window._exitSaveFailedPromptSuppressUntil&&_now<window._exitSaveFailedPromptSuppressUntil)){
+          if(typeof window!=='undefined')window._exitSaveFailedPromptSuppressUntil=_now+6000;
+          _showExitSaveFailedDialog();
+          return;
+        }
+      }
+      _doExitAppNow();
       return;
     }
-    // Cancel: stay in the app — nothing else to do (the overlay is gone).
+    // Cancel: stay in the app — suppress a follow-up exit-save for 6 seconds
+    // (v1.2.4 round-162 B-03) so a stray exit-trigger cannot silently overwrite
+    // the crash snapshot the user just declined to exit with.
+    if(typeof window!=='undefined')window._exitSaveSuppressedUntil=Date.now()+6000;
     render();
   }
   overlay._cb=_dismiss;
@@ -22404,6 +22547,52 @@ function _showExitConfirmDialog(){
   window._exitConfirmDialogOverlay=overlay;
   _openModal(overlay,dlg,function(){_dismiss(false);});
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+}
+
+// v1.2.4 round-162 (B-03): shared exitApp call (also used after the save-failed confirm).
+function _doExitAppNow(){
+  try{
+    if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){
+      AndroidBridge.exitApp();
+    }else{
+      console.error('[UI] AndroidBridge.exitApp unavailable — cannot exit');
+    }
+  }catch(e){console.error('[UI] exitApp failed:',e);}
+}
+
+// v1.2.4 round-162 (B-03): second confirmation when the exit snapshot failed on BOTH
+// backends. Its own overlay + own BACK hook (the first dialog's hook is already null).
+// BACK / backdrop / Cancel = stay in the game; "仍要退出" = exitApp directly (no recursion).
+function _showExitSaveFailedDialog(){
+  if(typeof window!=='undefined'&&typeof window._exitSaveFailDialogDismiss==='function')return;
+  const overlay=document.createElement('div');
+  overlay.className='dov app-modal';
+  overlay.setAttribute('role','dialog');
+  overlay.setAttribute('aria-modal','true');
+  overlay.setAttribute('aria-label',T('exit_save_failed_title'));
+  const dlg=document.createElement('div');
+  dlg.className='dlg';
+  dlg.style.maxWidth='380px';
+  let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:14px;font-size:1.05rem">'+_esc(T('exit_save_failed_title'))+'</h2>';
+  html+='<p style="font-size:.85rem;line-height:1.6;margin-bottom:16px">'+_esc(T('exit_save_failed_msg'))+'</p>';
+  html+='<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  html+='<button class="btn btn-p" style="flex:1;justify-content:center;padding:12px;font-size:.9rem;background:#c0392b;border-color:#a93226" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(true)">'+_esc(T('btn_exit_anyway'))+'</button>';
+  html+='<button class="btn" style="flex:1;justify-content:center;padding:12px;font-size:.9rem" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(false)">'+_esc(T('btn_cancel'))+'</button>';
+  html+='</div>';
+  dlg.innerHTML=html;
+  overlay.appendChild(dlg);
+  function _dismiss(exitAnyway){
+    window._exitSaveFailDialogDismiss=null;
+    window._exitSaveFailDialogOverlay=null;
+    _closeModal(overlay);
+    if(exitAnyway){_doExitAppNow();return;}
+    if(typeof render==='function')render();
+  }
+  overlay._cb=_dismiss;
+  overlay.onclick=function(e){if(e.target===overlay)_dismiss(false);};
+  window._exitSaveFailDialogDismiss=function(){_dismiss(false);};
+  window._exitSaveFailDialogOverlay=overlay;
+  _openModal(overlay,dlg,function(){_dismiss(false);});
 }
 
 /**
@@ -23049,7 +23238,10 @@ function _recoveryBuildSnapshot(src){
   const _ac=(typeof _getAcceptedDrawClaim==='function')?_getAcceptedDrawClaim():null;
   const _accClaim=_ac?{key:_ac.key,status:_ac.status,count:_ac.count,step:_ac.step}:null;
   return {
-    schemaVersion:2,
+    schemaVersion:3,
+    // v1.2.4 round-162 (D5): schema v3 restores the review position. Read from the
+    // LIVE globals (not from _src, which is the pre-review snapshot in review mode).
+    review:(typeof reviewMode!=='undefined'&&reviewMode===true)?{active:true,step:(typeof reviewStep==='number'?reviewStep:0)}:null,
     gameState:_recoveryEncodeState(_gs),
     moveRecords:_recoveryJsonClone(_mr),
     stateHistory:(Array.isArray(_sh)?_sh:[]).map(function(entry){
@@ -23118,9 +23310,16 @@ function _recoveryBuildSnapshot(src){
  *   being applied (a half-applied state must never be captured).
  */
 function _recoverySaveSnapshotNow(exitSave){
+  // v1.2.4 round-162 (B-03): return {attempted, skipped, nativeOk, localOk} so the
+  // exit-confirm dialog can tell the user when BOTH backends failed.
   try{
+    // v1.2.4 round-162 (B-03): after the user cancels the exit dialog, do not
+    // write an exit-save for the next 6 seconds (cleared by new game/restore/discard).
+    if(exitSave===true&&typeof window!=='undefined'&&window._exitSaveSuppressedUntil&&Date.now()<window._exitSaveSuppressedUntil){
+      return{attempted:false,skipped:true,reason:'exit-suppressed',nativeOk:false,localOk:false};
+    }
     const R=(typeof window!=='undefined')?window._recovery:null;
-    if(R&&R.applying)return;
+    if(R&&R.applying)return{attempted:false,skipped:true,reason:'applying',nativeOk:false,localOk:false};
     // v1.2.4 round-125: only an UNTOUCHED default position is skipped. A custom start,
     //   a started timed game and a setup position still waiting for its start choice
     //   have no moves yet, but they are real games the player would want back.
@@ -23131,7 +23330,7 @@ function _recoverySaveSnapshotNow(exitSave){
     // v1.2.4 round-136: a game undone back to its start still has a redo stack — it is not an
     //   untouched default position, so the snapshot must be written.
     if(!setupMode&&moveRecords.length===0&&!gameOver&&!_pendingStart&&!_customStart&&!_clockStarted
-       &&(typeof _redoStack==='undefined'||!_redoStack||_redoStack.length===0))return;
+       &&(typeof _redoStack==='undefined'||!_redoStack||_redoStack.length===0))return{attempted:false,skipped:true,reason:'untouched',nativeOk:false,localOk:false};
     const _src=(typeof reviewMode!=='undefined'&&reviewMode&&typeof _preReviewSnapshot!=='undefined'&&_preReviewSnapshot)?_preReviewSnapshot:null;
     const snap=_recoveryBuildSnapshot(_src);
     // v1.2.4 round-125: a normal EXIT save is not a crash snapshot — it must outlive
@@ -23167,12 +23366,14 @@ function _recoverySaveSnapshotNow(exitSave){
         else if(AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_recovery',json);
       }
     }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-    try{localStorage.setItem('Regalia_recovery',json);}catch(e){
+    let _localOk=false;
+    try{localStorage.setItem('Regalia_recovery',json);_localOk=true;}catch(e){
       console.warn('[UI]',e?.message?e.message:e);
       // (round-152 B03) a stale localStorage key would shadow the newer native copy.
       if(_nativeOk){try{localStorage.removeItem('Regalia_recovery');}catch(e2){}}
     }
-  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return{attempted:true,skipped:false,nativeOk:_nativeOk,localOk:_localOk};
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);return{attempted:false,skipped:true,reason:'error',nativeOk:false,localOk:false};}
 }
 if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapshotNow;
 /**
@@ -23670,6 +23871,20 @@ function _recoveryApplySnapshot(snap){
       try{if(typeof _askSetupGameStart==='function')_askSetupGameStart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       return true;
     }
+    // v1.2.4 round-162 (D5): schema v3 restores the review position. enterReview()
+    // rebuilds reviewStates from moveRecords and starts its own eval request, so the
+    // live position is NOT dispatched here (return before requestEngineEval/doAIMove).
+    if(snap.review&&snap.review.active===true){
+      try{
+        if(typeof enterReview==='function'&&typeof reviewGoTo==='function'){
+          enterReview();
+          const _maxStep=Math.max(0,reviewStates.length-1);
+          const _want=Math.max(0,Math.min(Number(snap.review.step)||0,_maxStep));
+          reviewGoTo(_want);
+          return true;
+        }
+      }catch(e){console.warn('[UI] review restore failed:',e?.message?e.message:e);}
+    }
     try{if(typeof requestEngineEval==='function')requestEngineEval();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     // If the engine is already up and it is the AI's turn, let the AI move.
     // (When the engine is not up yet, onEngineReady() does it instead.)
@@ -23690,6 +23905,7 @@ function _recoveryDecision(kind){
   const R=(typeof window!=='undefined')?window._recovery:null;
   if(!R||!R.active)return false;
   R.active=false;
+  if(typeof window!=='undefined')window._exitSaveSuppressedUntil=0;
   if(R.timerId){clearTimeout(R.timerId);R.timerId=0;}
   const snap=R.snapshot;
   const stateRef=R.stateRef;
@@ -23737,7 +23953,7 @@ function _showRecoveryPrompt(snap){
     negative:function(){_recoveryDecision('discard');},
     buttons:[
       {key:'recovery_btn_restore',primary:true,action:function(){_recoveryDecision('restore');}},
-      {key:'btn_discard',primary:false,action:function(){_recoveryDecision('discard');}}
+      {key:'recovery_btn_discard',primary:false,action:function(){_recoveryDecision('discard');}}
     ]
   });
   // The shared framework refuses to open a second dialog on top of an open
@@ -25902,10 +26118,9 @@ function _hdrKingIconHTML(){
   // Gold gradient border + piece-styled king. Same border in both modes; only
   // the king symbol + piece color/stroke/glow differ.
   const borderStyle='border:3px solid transparent;border-image:linear-gradient(145deg,#8b6914,#d4a017,#ffd700,#fff8dc,#ffd700,#d4a017,#8b6914) 1;padding:3px 6px;background:linear-gradient(145deg,rgba(139,105,20,.18),rgba(255,215,0,.08),rgba(139,105,20,.18));box-shadow:0 0 6px rgba(212,160,23,.35),0 0 12px rgba(255,215,0,.12),inset 0 0 3px rgba(255,215,0,.1),inset 0 1px 0 rgba(255,248,220,.15);position:relative';
-  const fontSpec='font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;font-variant-emoji:text';
   // Dark mode → white king ♔; Light mode → black king ♚
-  const ps=_isLightMode()?_KING_PIECE_STYLE.black:_KING_PIECE_STYLE.white;
-  return '<span style="font-size:1.3rem;color:'+ps.color+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';'+fontSpec+';'+borderStyle+'">'+ps.sym+'\uFE0E</span>';
+  const color=_isLightMode()?'black':'white';
+  return _kingGlyphHTML(color,'1.3',borderStyle);
 }
 // v1.0.4 ROUND-5 REV12: Unified render throttle — 8ms (120fps cap), single
 // renderInternal per frame (removed the double-renderInternal that caused
@@ -26359,7 +26574,7 @@ return h;
 function _renderAboutDialog(h){
 let _gplSvgSrc='';
 try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.loadAssetAsBase64){const b64=AndroidBridge.loadAssetAsBase64('AGPLv3_Logo.svg');if(b64)_gplSvgSrc='data:image/svg+xml;base64,'+b64;}}catch(e){console.warn('[About] AGPL SVG load failed:',e.message);_gplSvgSrc='';}
-h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('about_title')}"><div class="dlg" style="max-width:460px"><h2>${T('about_title')}</h2><div class="dlg-sec"><div class="crow"><span class="lb">${T('about_app')}</span><span class="vl">${T("app_name")} v1.2.4</span></div><div class="crow"><span class="lb">${T('about_engine')}</span><span class="vl">Stockfish 19 (arm64-v8a universal)</span></div><div class="crow"><span class="lb">${T('about_platform')}</span><span class="vl">Android arm64-v8a</span></div></div><div class="dlg-sec"><h3>${T('copyright_license')}</h3>`+(_gplSvgSrc?`<div style="text-align:center;margin-bottom:10px"><img src="${_gplSvgSrc}" alt="AGPL v3 Logo" style="width:120px;height:auto;opacity:.9" /></div>`:'')+`<div style="font-size:.75rem;color:var(--text);line-height:1.6"><p style="margin-bottom:8px">${T('about_copyright')}</p><p style="margin-bottom:8px">${T('about_source_code_prefix')}<a href="${T('about_source_code_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_source_code_url')}</a></p><p style="margin-bottom:8px">${T('about_agpl')} <a href="https://www.gnu.org/licenses/agpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GNU AGPL v3</a>${T('about_agpl_desc')}</p><p style="margin-bottom:8px">${T('about_droidfish')}<a href="https://github.com/peterosterlund2/droidfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">DroidFish</a>${T('about_droidfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a>${T('about_droidfish_tail')}</p><p style="margin-bottom:8px">${T('about_stockfish')}<a href="https://github.com/official-stockfish/Stockfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">Stockfish</a>${T('about_stockfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a> ${T('about_gplv3')}</p><p style="margin-bottom:8px">${T('about_stockfish_build')}</p><p style="margin-bottom:8px">${T('about_rules_prefix')}<a href="${T('about_rules_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_rules_link')}</a></p><p style="margin-bottom:8px;color:var(--muted)">${T('about_disclaimer')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_ai')}</p></div></div><div class="dlg-btns"><button type="button" class="btn btn-p" onclick="showAboutPage=false;render()" style="flex:1;justify-content:center">${T('close')}</button></div></div></div>`;
+h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('about_title_aria')}" onclick="if(event.target===this){showAboutPage=false;render()}"><div class="dlg" style="max-width:460px"><h2>${T('about_title')}</h2><div class="dlg-sec"><div class="crow"><span class="lb">${T('about_app')}</span><span class="vl">${T("app_name")} v1.2.4</span></div><div class="crow"><span class="lb">${T('about_engine')}</span><span class="vl">Stockfish 19 (arm64-v8a universal)</span></div><div class="crow"><span class="lb">${T('about_platform')}</span><span class="vl">Android arm64-v8a</span></div></div><div class="dlg-sec"><h3>${T('copyright_license')}</h3>`+(_gplSvgSrc?`<div style="text-align:center;margin-bottom:10px"><img src="${_gplSvgSrc}" alt="AGPL v3 Logo" style="width:120px;height:auto;opacity:.9" /></div>`:'')+`<div style="font-size:.75rem;color:var(--text);line-height:1.6"><p style="margin-bottom:8px">${T('about_copyright')}</p><p style="margin-bottom:8px">${T('about_source_code_prefix')}<a href="${T('about_source_code_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_source_code_url')}</a></p><p style="margin-bottom:8px">${T('about_agpl')} <a href="https://www.gnu.org/licenses/agpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GNU AGPL v3</a>${T('about_agpl_desc')}</p><p style="margin-bottom:8px">${T('about_droidfish')}<a href="https://github.com/peterosterlund2/droidfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">DroidFish</a>${T('about_droidfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a>${T('about_droidfish_tail')}</p><p style="margin-bottom:8px">${T('about_stockfish')}<a href="https://github.com/official-stockfish/Stockfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">Stockfish</a>${T('about_stockfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a> ${T('about_gplv3')}</p><p style="margin-bottom:8px">${T('about_stockfish_build')}</p><p style="margin-bottom:8px">${T('about_rules_prefix')}<a href="${T('about_rules_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_rules_link')}</a></p><p style="margin-bottom:8px;color:var(--muted)">${T('about_disclaimer')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_ai')}</p></div></div><div class="dlg-btns"><button type="button" class="btn btn-p" onclick="showAboutPage=false;render()" style="flex:1;justify-content:center">${T('close')}</button></div></div></div>`;
 return h;
 }
 
@@ -26734,7 +26949,9 @@ function _buildRvNavHTML(){
 // Build the analyze-all button HTML. Reads _reviewEvalCache and moveRecords
 // (module globals) to compute the cached/total counts. Returns the button HTML.
 function _buildRvAnalyzeBtnHTML(){
-  return '<button id="review-analyze-btn" class="btn" style="margin-top:4px;width:100%;font-size:.8rem;min-height:34px;padding:6px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px" onclick="reviewAnalyzeAll()">'+_rvAnalyzeBtnInnerHTML()+'</button>';
+  // v1.2.4 round-162 (D7): greyed + inert while the engine file is missing.
+  const _dis=(typeof _engineUnavailableNow==='function'&&_engineUnavailableNow());
+  return '<button id="review-analyze-btn" class="btn"'+(_dis?' disabled':'')+' style="margin-top:4px;width:100%;font-size:.8rem;min-height:34px;padding:6px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px'+(_dis?';opacity:.4;cursor:not-allowed':'')+'" onclick="reviewAnalyzeAll()">'+_rvAnalyzeBtnInnerHTML()+'</button>';
 }
 
 
@@ -26777,7 +26994,14 @@ render();return{h,done:true}}
 //   last move is displayed via the move list, not the board renderer).
 const rBoard=rs.state.board;
 h+='<div class="review-overlay">';
-h+=`<div class="review-hdr"><h2>${T('review_analysis')}</h2><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="toggle" style="padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div><button class="btn" onclick="showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" title="${T('ctrl_range')}">${showCtrlMap?'🌈':'🌗'}</button><button class="btn" onclick="copyReviewPGN()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" onclick="openPGNCacheManager()" title="${T('pgn_cache_manager')}" style="font-weight:700">📚</button><button class="btn" onclick="copyReviewFEN()" title="${T('copy_review_fen')}">📝 FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="${T('import_label')}">🗃️</button><button class="btn" onclick="openStatsPage()" title="${T('stats')}">📊</button><button class="btn" onclick="exitReview()">${T('return_game')}</button></div></div>`;
+// v1.2.4 round-162 (A1): "continue from here" — the king glyph follows the PLAYER'S
+// own color (same source as the header "Free Play" button: playerColor), not the side
+// to move on the board; disabled on the live position (last step) and while the AI is
+// thinking. D1: no confirmation.
+const _contTurn=(typeof playerColor!=='undefined'&&playerColor==='black')?'black':'white';
+const _contDisabled=(safeStep>=reviewStates.length-1)||(typeof isAIThinking!=='undefined'&&isAIThinking===true);
+const _continueBtn='<button class="btn" onclick="continueFromReview('+safeStep+')" title="'+T('continue_from_here_hint')+'"'+( _contDisabled?' disabled style="opacity:.45;cursor:not-allowed"':'')+'>'+_kingGlyphHTML(_contTurn,'1.2')+' '+T('continue_from_here')+'</button>';
+h+=`<div class="review-hdr"><h2>${T('review_analysis')}</h2><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="toggle" style="padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div><button class="btn" onclick="showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" title="${T('ctrl_range')}">${showCtrlMap?'🌈':'🌗'}</button><button class="btn" onclick="copyReviewPGN()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" onclick="openPGNCacheManager()" title="${T('pgn_cache_manager')}" style="font-weight:700">📚</button><button class="btn" onclick="copyReviewFEN()" title="${T('copy_review_fen')}">📝 FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="${T('import_label')}">🗃️</button><button class="btn" onclick="openStatsPage()" title="${T('stats')}">📊</button>${_continueBtn}<button class="btn" onclick="exitReview()">${T('return_game')}</button></div></div>`;
 // v1.2.3 round-24 (God Function split): board metrics extracted to
 //   _computeRvBoardMetrics() — pure function, no side effects.
 const _rvM=_computeRvBoardMetrics();
@@ -27401,7 +27625,7 @@ const _mvStartOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStart
 // compute the correct reviewStep (= i + 1, since reviewStates[0] is the
 // starting position) regardless of the FEN-based move-number offset.
 const pairs=[];for(let i=0;i<moveRecords.length;i+=2){pairs.push({n:Math.floor(i/2)+_mvStartOffset,wi:i,bi:i+1,w:moveRecords[i],b:moveRecords[i+1]})}
-for(const pr of pairs){h+='<div class="mrow"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){h+='<span class="mw" style="opacity:.55;font-style:italic" title="'+T('white_concedes_move')+'">...</span>';}}if(pr.b){h+='<span class="mb" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
+for(const pr of pairs){h+='<div class="mrow"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){h+='<span class="mw" style="opacity:.55;font-style:italic;cursor:pointer;border-bottom:1px dotted rgba(100,116,139,.45)" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="'+T('white_concedes_move')+' · '+T('enter_review_hint')+'">...</span>';}}if(pr.b){h+='<span class="mb" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
 if(!pairs.length)h+=`<div style="color:#64748b;font-size:.85rem;cursor:pointer;padding:4px 0;text-decoration:underline dotted rgba(100,116,139,.4);text-underline-offset:3px" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="${T('enter_review_hint')}">${T('no_moves')}</div>`;
 h+=`</div></div>`;
 // Tips
@@ -27524,14 +27748,17 @@ else{_hdrEvalHtml='<span class="ev-e">'+pe+'</span><span>'+pd+'</span><span styl
 //   above) — still lazily evaluated only when the SL7 button is rendered.
 let _hdrDiffSelHtml='';
 if(!setupMode){
-  _hdrDiffSelHtml='<div class="diff-sel" role="radiogroup" aria-label="AI">'+getAI_LEVELS().map(l=>'<button class="diff-b'+(getEffectiveAILevel()===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(getEffectiveAILevel()===l.id)+'">'+_hdrLevelBadge(l)+'</button>').join('')+'</div>';
+  const _strengthKnown=(typeof _isStrengthKnown==='function')?_isStrengthKnown():true;
+const _aiUnavail=(typeof _engineUnavailableNow==='function')&&_engineUnavailableNow();
+const _effDisplayLevel=_strengthKnown?getEffectiveAILevel():-1;
+_hdrDiffSelHtml='<div class="diff-sel" role="radiogroup" aria-label="AI">'+( _strengthKnown?'':'<span class="diff-loading" role="status" style="font-size:.62rem;color:var(--muted);margin-right:4px">'+T('strength_loading')+'</span>')+getAI_LEVELS().map(l=>'<button class="diff-b'+( _effDisplayLevel===l.id?' act':'')+'" onclick="setDifficultyLevel('+l.id+')" title="'+l.desc+'" role="radio" aria-checked="'+(_effDisplayLevel===l.id)+'"'+(_aiUnavail?' disabled style="opacity:.4;cursor:not-allowed"':'')+'>'+_hdrLevelBadge(l)+'</button>').join('')+'</div>';
 }
 let _hdrSoundBtnHtml='';
 if(!setupMode){
   _hdrSoundBtnHtml='<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>';
 }
-const _hdrKingW='<span style="font-size:1.4rem;font-weight:400;color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text">♔&#xFE0E;</span>';
-const _hdrKingB='<span style="font-size:1.4rem;font-weight:400;color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans Symbol&#x27;,sans-serif;font-variant-emoji:text">♚&#xFE0E;</span>';
+const _hdrKingW=_kingGlyphHTML('white','1.4');
+const _hdrKingB=_kingGlyphHTML('black','1.4');
 let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
 return h;
 } // end _renderHeader
@@ -27868,6 +28095,8 @@ return h;
 function _buildRenderHTML(_rs){
 const {cm, infoSq, infoCtrl, oppC, flip}=_rs;
 let h=_renderHeader();
+// v1.2.4 round-162 (D7): persistent notice when the engine file is missing.
+if(typeof _engineUnavailableNow==='function'&&_engineUnavailableNow())h+='<div role="status" style="margin:6px 8px;padding:8px 12px;border-radius:8px;background:rgba(192,57,43,.18);border:1px solid rgba(192,57,43,.5);color:var(--text);font-size:.8rem;line-height:1.5">'+T('engine_unavailable_banner')+'</div>';
 h+=`<div class="main" role="main"><div class="bsec">`;
 h=_renderAIBar(h, oppC);
 h=_renderBoardGrid(h, flip, cm);
@@ -29527,6 +29756,9 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
 }
 
 function _resetGameUIState(keepReviewEval){
+  // v1.2.4 round-162 (B-03): a new game (or restore/import) clears the exit-save
+  // suppression window armed by a cancelled exit dialog.
+  if(typeof window!=='undefined')window._exitSaveSuppressedUntil=0;
   // v1.2.4 round-137: an accepted draw claim belongs to the game it ended — a fresh game must not
   //   inherit it (the same position recurring would be judged a terminal draw at once).
   if(typeof _setAcceptedDrawClaim==='function')_setAcceptedDrawClaim(null,null);
@@ -30433,6 +30665,10 @@ function _triggerPendingPostBatchActions(_pendingSave, _pendingStats){
     const _statsGen=(typeof _pgnImportGeneration==='undefined')?0:_pgnImportGeneration;
     try{
       if(window._pendingStatsOpenTimer)clearTimeout(window._pendingStatsOpenTimer);
+      // v1.2.4 round-162 (N02/N04): the batch just completed — do NOT re-run the
+      // completeness gate (LRU cannot hold every step of a big game, so the gate would
+      // start a fresh batch again and again). One-shot bypass consumed by openStatsPage().
+      window._statsBatchCompleteBypass=true;
       window._pendingStatsOpenTimer=setTimeout(function(){
         window._pendingStatsOpenTimer=0;
         if(typeof _pgnImportGeneration!=='undefined'&&_pgnImportGeneration!==_statsGen)return;
@@ -30658,9 +30894,9 @@ function _reviewAnalyzeAdvance(){
 /**
  * Exit review mode and restore the game state.
  */
-function exitReview(skipResume){
-  // v1.0.8 PHASE 22 supplement: exit-review sound (归位音)
-  try{if(typeof playSound==='function')playSound('exitReview');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+// v1.2.4 round-162 (A1): session cleanup only — no state restore. Shared by
+// exitReview() and continueFromReview() so the 40-line cleanup list cannot drift.
+function _teardownReviewSession(){
   // v1.0.8 PHASE 24 (bug fix): clear any in-progress animation.
   _clearAnimationState();
   reviewMode=false;
@@ -30709,6 +30945,12 @@ function exitReview(skipResume){
   //   list pipeline is disabled by design (RV_VIRTUAL_THRESHOLD=Infinity) and
   //   its per-session bookkeeping was deleted.
   if(_reviewAnalyzeSafetyTimer){clearTimeout(_reviewAnalyzeSafetyTimer);_reviewAnalyzeSafetyTimer=null;}
+}
+
+function exitReview(skipResume){
+  // v1.0.8 PHASE 22 supplement: exit-review sound (归位音)
+  try{if(typeof playSound==='function')playSound('exitReview');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  _teardownReviewSession();
   // Restore the complete game state from the pre-review snapshot.
   // Previously, exitReview() only restored gameState from reviewBaseState (the
   // initial position), which caused all moves to be lost when returning from
@@ -30772,6 +31014,75 @@ function _resumeGameAfterReviewExit(){
   }
 }
 
+// v1.2.4 round-162 (A1): "continue from here" — truncate the game at review
+// step k and keep playing from that position. D1: no confirmation dialog.
+// The button is disabled at the live step and while the AI is thinking.
+function continueFromReview(k){
+  if(typeof reviewMode==='undefined'||reviewMode!==true)return;
+  if(typeof isAIThinking!=='undefined'&&isAIThinking===true)return;
+  if(typeof k!=='number'||!isFinite(k))return;
+  k=Math.floor(k);
+  if(k<0||k>=reviewStates.length-1)return;
+  if(!reviewStates[k]||!reviewStates[k].state)return;
+  const _keepState=cloneS(reviewStates[k].state);
+  const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
+  const _prevReviewStep=reviewStep;
+  try{if(typeof playSound==='function')playSound('exitReview');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  _teardownReviewSession();
+  // Truncate the game record at k moves.
+  gameState=_keepState;
+  lastMove=_keepLM;
+  moveRecords=Array.isArray(moveRecords)?moveRecords.slice(0,k):[];
+  _redoStack=[];
+  // stateHistory entries store the position BEFORE each move (moveRecords length
+  // equals the entry index for a healthy linear history). Keep only a prefix whose
+  // tail is still consistent: entry i must carry i earlier moves.
+  let _sh=Array.isArray(stateHistory)?stateHistory.slice(0,k):[];
+  while(_sh.length>0&&!(_sh[_sh.length-1]&&Array.isArray(_sh[_sh.length-1].moveRecords)&&_sh[_sh.length-1].moveRecords.length===_sh.length-1))_sh.pop();
+  stateHistory=_sh;
+  // A kept skipped-move placeholder keeps the repetition history unknown.
+  try{
+    if(typeof _getSkippedMoveRecordIdx==='function'){
+      const _sk=_getSkippedMoveRecordIdx();
+      if(_sk&&typeof _sk.forEach==='function'){
+        const _drop=[];
+        _sk.forEach(function(v,i){if(typeof v==='number'&&v>=k)_drop.push(v);else if(typeof i==='number'&&i>=k)_drop.push(i);});
+        for(const _i of _drop)_sk.delete(_i);
+        if(_sk.size>0)gameState.repetitionUnknown=true;
+      }
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  // Clear every terminal marker: continuing from BEFORE the end must not carry
+  // "this game is over" residue into the live game.
+  gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
+  if(typeof _resignWinnerColor!=='undefined')_resignWinnerColor=null;
+  if(typeof _timeoutWinnerColor!=='undefined')_timeoutWinnerColor=null;
+  if(typeof window!=='undefined')window._importedGameResult=null;
+  if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
+  selectedSquare=null;legalMvs=[];legalSet=new Set();
+  if(typeof pendingPromotion!=='undefined')pendingPromotion=null;
+  // Void every in-flight AI / hint / eval request for the old branch.
+  try{if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('continue-from-review');}catch(e){}
+  try{if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();}catch(e){}
+  if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
+  if(typeof isHintLoading!=='undefined'&&isHintLoading){if(typeof setHintLoading==='function')setHintLoading(false);if(typeof setHintText==='function')setHintText('');if(typeof setHintBarInfo==='function')setHintBarInfo('');}
+  reviewBaseState=_deriveReviewBaseState();
+  _preReviewSnapshot=null;
+  // Invalidate eval/annotation caches for the discarded suffix (also recomputes reviewCritical).
+  if(typeof _invalidateCachesForUndoneMoves==='function')_invalidateCachesForUndoneMoves(moveRecords.length);
+  if(typeof _resetEvalState==='function')_resetEvalState();
+  _cachedBwrap=null;_cachedStatus=null;_cachedStatusKey='';
+  // Resume the clock: rebase the side-to-move timestamp so the review time is not deducted.
+  try{if(typeof _resumeGameClock==='function')_resumeGameClock();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  if(typeof setTurnStartTime==='function'&&typeof _monoNow==='function')setTurnStartTime(_monoNow());
+  render();
+  requestEngineEval();
+  if(!gameOver&&gameState.currentTurn!==playerColor){
+    doAIMove();
+  }
+  return true;
+}
+
 // ===================== PGN CACHE MANAGER (v1.0.4 Round-5 Rev18) =====================
 // Modal dialog that lets the user:
 //   - View all saved PGN cache entries (name, size, mtime)
@@ -30795,6 +31106,8 @@ function openPGNCacheManager(){
   // v1.0.4 Rev21: Reset filter state when (re)opening the manager.
   _pgnCacheFilter='';
   _pgnCacheFilterInput='';
+  setPgnCacheTagSel(new Set());
+  setPgnCacheTagSpecial('');
   _refreshPGNCacheList();
   showPGNCacheManager=true;
   render();
@@ -30819,6 +31132,17 @@ function _refreshPGNCacheList(){
       return;
     }
     _pgnCacheList=parsed;
+    // v1.2.4 round-162 (A6): drop selected tags whose tag no longer exists on any entry.
+    try{
+      const _all=new Set();
+      for(const _e of _pgnCacheList)if(Array.isArray(_e.tags))for(const _t of _e.tags)if(_t)_all.add(_t);
+      const _ts=getPgnCacheTagSel();
+      if(_ts&&_ts.size>0){
+        let _changed=false;
+        for(const _t of [..._ts])if(!_all.has(_t)){_ts.delete(_t);_changed=true;}
+        if(_changed){setPgnCacheTagSel(_ts);_pgnCacheSelected.clear();}
+      }
+    }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }catch(e){
     _pgnCacheList=[];
     _pgnCacheListError=true;
@@ -30859,9 +31183,7 @@ function _pgnCacheSelectAll(){
   // Rationale: if a filter is active, "select all" should mean "select all
   // visible" — selecting hidden entries would be confusing (the delete count
   // wouldn't match what the user sees).
-  const list=_pgnCacheFilter
-    ? _pgnCacheList.filter(e=>_pgnCacheEntryMatchesFilter(e,_pgnCacheFilter))
-    : _pgnCacheList;
+  const list=_pgnCacheVisibleEntries();
   for(const e of list)_pgnCacheSelected.add(e.name);
   render();
 }
@@ -31368,6 +31690,8 @@ function _pgnCacheClose(){
   // v1.0.4 Rev21: Reset filter state on close so next open shows all entries.
   _pgnCacheFilter='';
   _pgnCacheFilterInput='';
+  setPgnCacheTagSel(new Set());
+  setPgnCacheTagSpecial('');
   render();
 }
 
@@ -31500,49 +31824,51 @@ function _pgnCacheApplyFilter(){
 function _pgnCacheClearFilter(){
   _pgnCacheFilter='';
   _pgnCacheFilterInput='';
+  setPgnCacheTagSel(new Set());
+  setPgnCacheTagSpecial('');
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   render();
 }
+// v1.2.4 round-162 (A6): chip click toggles a tag in the AND-filter set. It no
+// longer writes the tag into the search box (text search is name-only now).
 function _pgnCacheFilterByTag(tag){
   if(!tag)return;
-  _pgnCacheFilter=String(tag);
-  _pgnCacheFilterInput=String(tag);
+  setPgnCacheTagSpecial('');
+  const ts=new Set(getPgnCacheTagSel());
+  if(ts.has(tag))ts.delete(tag);else ts.add(tag);
+  setPgnCacheTagSel(ts);
   _pgnCacheSelected.clear();
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   render();
 }
-// v1.0.8 PHASE 39: Filter by tag presence (has any tags / has no tags)
+// v1.0.8 PHASE 39: Filter by tag presence (has any tags / has no tags).
+// v1.2.4 round-162 (A6): mutually exclusive with the multi-tag selection.
 function _pgnCacheFilterByTagPresence(hasTags){
-  _pgnCacheFilter=hasTags?'__has_tags__':'__no_tags__';
-  _pgnCacheFilterInput='';
+  setPgnCacheTagSpecial(hasTags?'__has_tags__':'__no_tags__');
+  setPgnCacheTagSel(new Set());
   _pgnCacheSelected.clear();
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   render();
 }
-// Returns true if an entry matches the current filter.
-// Filter matches if any tag matches case-insensitively OR the entry name
-// contains the filter (case-insensitive substring match).
-// v1.0.8 PHASE 39: special filter values '__has_tags__' and '__no_tags__'
-//   filter by tag presence rather than tag content.
-function _pgnCacheEntryMatchesFilter(entry,filter){
-  if(!filter)return true; // No filter = match all
-  // v1.0.8 PHASE 39: tag-presence filters
-  if(filter==='__has_tags__'){
-    return Array.isArray(entry.tags)&&entry.tags.length>0;
+// v1.2.4 round-162 (A6): text search matches the NAME only; tag chips filter tags
+// (all selected tags must be present — AND). Presence special value is exclusive.
+function _pgnCacheEntryMatchesFilter(entry,filter,tagSel,tagSpecial){
+  if(filter){
+    if(!(entry.name&&String(entry.name).toLowerCase().includes(String(filter).toLowerCase())))return false;
   }
-  if(filter==='__no_tags__'){
-    return !Array.isArray(entry.tags)||entry.tags.length===0;
+  const ts=(tagSel instanceof Set)?tagSel:new Set();
+  if(ts.size>0){
+    const tags=Array.isArray(entry.tags)?entry.tags:[];
+    for(const t of ts){if(!tags.includes(t))return false;}
   }
-  const fl=filter.toLowerCase();
-  // Check name (substring)
-  if(entry.name&&String(entry.name).toLowerCase().includes(fl))return true;
-  // Check tags (exact match preferred, but substring also works for partial typing)
-  if(Array.isArray(entry.tags)){
-    for(const t of entry.tags){
-      if(String(t).toLowerCase().includes(fl))return true;
-    }
-  }
-  return false;
+  if(tagSpecial==='__has_tags__')return Array.isArray(entry.tags)&&entry.tags.length>0;
+  if(tagSpecial==='__no_tags__')return !Array.isArray(entry.tags)||entry.tags.length===0;
+  return true;
+}
+function _pgnCacheVisibleEntries(){
+  const f=_pgnCacheFilter, ts=getPgnCacheTagSel(), sp=getPgnCacheTagSpecial();
+  if(!f&&(!ts||ts.size===0)&&!sp)return _pgnCacheList;
+  return _pgnCacheList.filter(e=>_pgnCacheEntryMatchesFilter(e,f,ts,sp));
 }
 // Collect all unique tags across all entries (for the tag-chips quick filter row).
 function _pgnCacheCollectAllTags(){
@@ -31563,11 +31889,12 @@ function _renderPGNCacheManager(){
   const total=_pgnCacheList.length;
   const selCount=_pgnCacheSelected.size;
   // v1.0.4 Rev21: Apply filter to get the visible subset.
-  const filtered=_pgnCacheFilter
-    ? _pgnCacheList.filter(e=>_pgnCacheEntryMatchesFilter(e,_pgnCacheFilter))
-    : _pgnCacheList;
+  // v1.2.4 round-162 (A6): name text search AND all selected tags (AND).
+  const filtered=_pgnCacheVisibleEntries();
   const visibleCount=filtered.length;
   const allTags=_pgnCacheCollectAllTags();
+  const _tsSel=getPgnCacheTagSel();
+  const _tsSpecial=getPgnCacheTagSpecial();
   // Build search/filter row HTML (Rev21)
   let filterHtml='';
   if(total>0){
@@ -31577,7 +31904,7 @@ function _renderPGNCacheManager(){
     // input's enterkeyhint="search" attribute which makes the IME show a search
     // icon instead of "Enter"). The ✕ clear button still appears when a filter
     // is active.
-    const filterActive=_pgnCacheFilter!=='';
+    const filterActive=_pgnCacheFilter!==''||_tsSel.size>0||_tsSpecial!=='';
     // Encode current filter input for safe embedding in the input value attribute
     const filterInputEsc=_escapeHTML(_pgnCacheFilterInput);
     // round-108 (7.4): S4624 — the conditional clear button is built first.
@@ -31593,29 +31920,32 @@ function _renderPGNCacheManager(){
     {
       let chipsHtml=`<div class="btn-row" style="display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px;font-size:.68rem;align-items:center">`;
       // "All" chip to clear the filter
-      const allActive=_pgnCacheFilter==='';
+      const allActive=_pgnCacheFilter===''&&_tsSel.size===0&&_tsSpecial==='';
       chipsHtml+=`<button class="btn-compact ${allActive?'chip-active':'chip-inactive'}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheClearFilter()">${T('pgn_cache_filter_all')}</button>`;
       // v1.0.8 PHASE 39: "Tagged" and "Untagged" buttons
-      const hasTagsActive=_pgnCacheFilter==='__has_tags__';
-      const noTagsActive=_pgnCacheFilter==='__no_tags__';
-      chipsHtml+=`<button class="btn-compact ${hasTagsActive?'chip-active':'chip-inactive'}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTagPresence(true)">${T('pgn_cache_filter_has_tags')}</button>`;
-      chipsHtml+=`<button class="btn-compact ${noTagsActive?'chip-active':'chip-inactive'}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTagPresence(false)">${T('pgn_cache_filter_no_tags')}</button>`;
-      // Individual tag chips (only if there are tags)
+      const hasTagsActive=_tsSpecial==='__has_tags__';
+      const noTagsActive=_tsSpecial==='__no_tags__';
+      chipsHtml+=`<button class="btn-compact ${hasTagsActive?'chip-active':'chip-inactive'}" aria-pressed="${hasTagsActive}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTagPresence(true)">${T('pgn_cache_filter_has_tags')}</button>`;
+      chipsHtml+=`<button class="btn-compact ${noTagsActive?'chip-active':'chip-inactive'}" aria-pressed="${noTagsActive}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTagPresence(false)">${T('pgn_cache_filter_no_tags')}</button>`;
+      // Individual tag chips (only if there are tags); v1.2.4 round-162 (A6): multi-select toggle
       for(const t of allTags){
         // Encode tag for safe embedding in onclick attribute
         const tagJs=_jsAttrEncode(t);
-        const isActive=_pgnCacheFilter===t;
-        chipsHtml+=`<button class="btn-compact ${isActive?'chip-active':'chip-inactive'}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTag(${tagJs})" title="${T('pgn_cache_filter_by_tag')}">${_escapeHTML(t)}</button>`;
+        const isActive=_tsSel.has(t);
+        chipsHtml+=`<button class="btn-compact ${isActive?'chip-active':'chip-inactive'}" aria-pressed="${isActive}" style="padding:2px 8px;font-size:.68rem;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="_pgnCacheFilterByTag(${tagJs})" title="${T('pgn_cache_filter_by_tag')}">${_escapeHTML(t)}</button>`;
       }
       chipsHtml+=`</div>`;
       filterHtml+=chipsHtml;
     }
     // Filter status line (when filter active)
     if(filterActive){
-      // v1.0.8 PHASE 39: show localized label for tag-presence filters
-      let filterLabel=_pgnCacheFilter;
-      if(filterLabel==='__has_tags__')filterLabel=T('pgn_cache_filter_has_tags');
-      else if(filterLabel==='__no_tags__')filterLabel=T('pgn_cache_filter_no_tags');
+      // v1.2.4 round-162 (A6): segmented label — text term, presence filter, tags (AND).
+      const _fp=[];
+      if(_pgnCacheFilter)_fp.push(_pgnCacheFilter);
+      if(_tsSpecial==='__has_tags__')_fp.push(T('pgn_cache_filter_has_tags'));
+      else if(_tsSpecial==='__no_tags__')_fp.push(T('pgn_cache_filter_no_tags'));
+      if(_tsSel.size>0)_fp.push(T('pgn_cache_tag_prefix')+[..._tsSel].join(' + '));
+      const filterLabel=_fp.join(' · ');
       filterHtml+=`<div style="font-size:.72rem;color:var(--muted);margin:0 0 6px;padding:3px 8px;background:rgba(212,160,23,.08);border-radius:3px;border-left:2px solid var(--accent)">${T('pgn_cache_filter_status').replace('{count}',visibleCount).replace('{total}',total).replace('{filter}',_escapeHTML(filterLabel))}</div>`;
     }
   }
@@ -31688,7 +32018,7 @@ function _renderPGNCacheManager(){
     bottomBtns+=`<button type="button" class="btn" onclick="_pgnCacheDeleteSelected()" style="flex:1;justify-content:center;color:#ff8080;border-color:rgba(255,100,100,.4)"><span style="font-size:1.1rem">🗑️</span> ${T('pgn_cache_delete_sel')} (${selCount})</button>`;
   }
   bottomBtns+=`<button type="button" class="btn btn-s" onclick="_pgnCacheClose()" style="flex:1;justify-content:center">${T('pgn_cache_close')}</button>`;
-  return `<div class="dov" role="dialog" aria-modal="true" aria-label="${T('pgn_cache_manager')}" onclick="if(event.target===this){_pgnCacheClose()}"><div class="dlg" style="max-width:520px"><h2>${T('pgn_cache_manager')}</h2><div class="dlg-sec" style="padding-top:8px">${filterHtml}${toolbarHtml}${listHtml}</div><div class="dlg-btns" style="flex-wrap:wrap;gap:6px">${bottomBtns}</div></div></div>`;
+  return `<div class="dov" role="dialog" aria-modal="true" aria-label="${T('pgn_cache_manager')}" onclick="if(event.target===this){_pgnCacheClose()}"><div class="dlg" style="max-width:520px"><h2>${T('pgn_cache_manager')}</h2><div class="dlg-sec" style="padding-top:8px">${filterHtml}${toolbarHtml}${listHtml}</div><div style="font-size:.68rem;color:var(--muted);margin-top:6px;text-align:center">${T('pgn_cache_retention_note')}</div><div class="dlg-btns" style="flex-wrap:wrap;gap:6px">${bottomBtns}</div></div></div>`;
 }
 
 // Simple HTML escape for cache names (prevent XSS from user-controlled strings)

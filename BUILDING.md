@@ -4555,3 +4555,48 @@ build, v1+v2+v3 signatures, certificate `45bc6d36…`, `versionCode='10204'` /
 `compileSdkVersion:'35'`, ABI `native-code: 'arm64-v8a'`, the eight baseline
 permissions, signing blocks, the **round-109 bundle** (`dcbc83f8…`, 1,684,305 B)
 and the **exact engine** (100,695,968 B / `ffd8fc20…`); `zip_entries=34 crc_ok=true`.
+
+## round-162 (2026-12-16) — tenth review batch + interaction/recovery closure + D6 release
+
+### N28/N29 notes (build.gradle intentionally unchanged)
+
+- **N28 — release keystore missing: tell the two failures apart.** `build.gradle`
+  refuses a release build when no signing config is present. If the error names
+  the configured path as missing, the environment variable
+  `RELEASE_KEYSTORE_PATH` (or `../keystore.properties` `storeFile`) points to a
+  file that does not exist — check the path and that the keystore backup was
+  extracted. If it says "Release keystore not configured", none of
+  `RELEASE_KEYSTORE_PATH` / `RELEASE_KEYSTORE_PASSWORD` / `RELEASE_KEY_ALIAS` /
+  `RELEASE_KEY_PASSWORD` (or `../keystore.properties`) was provided — export all
+  four variables (or create the properties file beside the project). Never
+  substitute a debug keystore for a release build.
+- **N29 — migrating from an existing debug install.** A device that already has
+  a debug-signed Regalia installed cannot receive an update signed with the
+  release key (Android refuses the signature mismatch). Uninstall the debug
+  build first (this removes app-private data such as PGN library and eval cache;
+  export anything you need before uninstalling), then install the release APK.
+  Because the release certificate (`45bc6d36…`) is the long-lived project key,
+  later release builds install over it normally.
+
+### round-162 release APK checkpoint
+
+| field | value |
+|---|---|
+| apk | `build/outputs/apk/release/Regalia-release.apk` |
+| apk_bytes | 81968605 |
+| apk_sha256 | `fd0190eca817e673c7bd6b4259846cb4ec3deaa03873bdfbe8bd79e703df189a` |
+| bundle_bytes | 1988840 |
+| bundle_lines | 32164 |
+| bundle_sha256 | `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215` |
+| engine_bytes | 100695968 |
+| engine_sha256 | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| certificate_sha256 | `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` |
+| signatures | v1 + v2 + v3 |
+| versionCode / versionName | 10204 / 1.2.4 |
+
+`./gradlew clean assembleRelease` BUILD SUCCESSFUL; `verifier/v13/verify-apk.py`
+and `verifier/v11/verify-apk.py` both report `APK-V13-GATE OK` /
+`APK-V11-GATE OK` on the delivered bytes, and `apksigner verify --verbose
+--print-certs` reports v1/v2/v3 all true with the release certificate above.
+HyperOS 4 compatibility is validated statically only (targetSdk 35, no
+debuggable flag, v2/v3 signing); no physical HyperOS 4 device test was run.

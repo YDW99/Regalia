@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-15）**：本工作树实施 **round-161**（第九批 CodeRabbit 评审分诊 33 条：采纳 28 / 不值得 5）；版本保持 1.2.4／10204。逐条记录按 append-only 台账保留在本文件末尾；历史段落中的「未做」清单不代表当前状态。
+> **当前状态（2026-12-16）**：本工作树实施 **round-162**（第十批评审 32 条分诊：代码落地 25、并入同源 2、仅文档 3、被 D2 取消 1、不采纳 1；另有交互/恢复/文案/缺引擎与 D6 出包）；版本保持 1.2.4／10204。逐条记录按 append-only 台账保留在本文件末尾；历史段落中的「未做」清单不代表当前状态。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1750,3 +1750,22 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **已实跑验证**：round112 全量 7 个子脚本；round113 eval 48/48、workflow 12/12；round114 共 11 脚本 477 断言；round115 共 5 脚本 111 断言；round116 共 3 脚本 30 断言；JS 独立定向测试 118/118；38 个修改过的 JS／Python 文件语法检查通过。独立 JS／集成验收为 40/40 + 1/1 PASS。
 - **bundle 已重建**：`build-chess.py` 连续两次且 `cmp` 逐字节一致，**1,886,381 B / 30,623 LF / 301cc65615799b2457c7d0648c642380be221f6d945dbfd878e802a302a6a48e**；9 处当前台账头、Wiki `fact:bundle-*` 与 v11/v13 pin 同批推进。
 - 边界：host-Java 17 编译与行为测试不替代完整 Android／Gradle 构建、Android WebView 或真机故障注入；本轮未执行 push、PR、release 或远端 label 创建。
+
+
+## v1.2.4 round-161（2026-12-15）— 第九批评审后续与进度恢复（逐条台账补记）
+
+- 进度恢复指南（round161-进度恢复指南.md）记录：第九批 33 条采纳 28 条，round-161 已闭合 PGN 审计 4 个 P0（C-01/N18、C-02/N24、C-03/N25、C-04/N29），并完成 `_reviewBatchCompletedSteps`（N09）、`_pgnExportPendingResult`（N12）、id 绑定回执（N10/N30）、PgnCacheManager 引用计数/原子替换加固等；版本保持 1.2.4／10204，bundle 1,966,048 B / 31,834 LF / `1b2bfda7af60e425a862e7eec164bb4759c63de5d7c15e30c279a30530825e5a`。
+
+## v1.2.4 round-162（2026-12-16）— 第十批评审 32 条 + 交互/恢复/文案/缺引擎 + D6 出包
+
+- 交互（A1–A7 + B1–B4）：复盘「从此处继续」（无确认框，末步/思考中禁用）；认输/翻转/开始对局/关于弹窗 emoji 与文案；摆棋后开始对局弹窗补取消（按钮/背景/BACK）；易位歧义补取消；关于支持背景关闭；棋盘王字渲染统一为 `_kingGlyphHTML`；棋谱库标签多选 AND 过滤与文本叠加；仅「…」占位走法可点入复盘。
+- 恢复与保存（D5 + B-03）：恢复快照 schema v3 记录复盘位置，apply 继续接受 v2；`_recoverySaveSnapshotNow` 返回 `{attempted,skipped,reason,nativeOk,localOk}`，退出前双落盘失败触发二次确认（6 秒抑制）。
+- 引擎与缺 `.so`（D + G + D7）：`_hydrateStrengthFromNative()` 启动/onEngineReady/首次派发前水合，未知强度派发 level 8 不改写持久化；`_hideLoadingOverlay()` 不再宣告就绪，错误/超时各带终态文案；缺引擎跳过重试并置 `_engineUnavailable`（难度条与分析按钮置灰 + 常驻提示条）。
+- 评审（N01–N32）：N01 棋钟遵守暂停标记；N02/N04 批次完成后一次性跳过完成度门禁（大棋谱不重复起批、不要求全驻留 LRU）；N05 stop 等待结束消费序号；N08/N07/N09 等按报告落点处理；N10/N15/N20 设置导出取消按 ID 释放（`onSettingsExportCancelled`）；N13/N14 统计页终局/无引号 FEN；N16 FileIoHelper 路径规范化比较；N17 EngineConfigHelper 按实际发送结果报告派发；N18/N19/N22 StatsActivity 写入资格按 token 交接与失败回执；N20 SafPickerHelper 取消/空 Intent 带 ID 结算；N23 BACK 异常退出按代次校验；N24 summary.yml 全角化 `#`/`GH-`；N25 仅 branch push 修复 gradlew；N26/N27 build-chess.py 共享 JS 空白集与 `export$` 边界；N28/N29 见 BUILDING.md；N30 四份文档统一到 `upload`；N31 本台账；N32 EngineService 按实例消费延迟提示。N06 不采纳。
+- 文档：README/README.license 复核；中英文 HTML 说明书更新日志顶部补 round-162 条目（更新日志保持新→旧）；README/BUILDING/PRIVACY/PATCH-NOTES 同步。
+- 构建：bundle 两次重建一致，3,2163 LF / 1,988,771 B / `7a3b8c6e9791faeac74f3517b25231772b240424ff108a942729870b32b261c6`；v11/v13 `BUNDLE_SHA256` 与 wiki `fact:*` 同批推进。release APK 使用上传 key 签名（`45bc6d36…`），v1/v2/v3 齐全。
+
+
+### round-162 修订（实测修复）
+
+- 「♔ 从此处继续」按钮的王字图标改为跟随玩家自己的行棋颜色（`playerColor`，与顶栏「♔ 自由开局」按钮同源），不再取复盘步面的行棋方。bundle 重建为 3,2164 LF / 1,988,840 B / `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215`。

@@ -49,7 +49,7 @@ PY
 
 ## 四、桥接面审计是持续任务
 
-当前共有 **<!-- fact:bridge-methods -->106<!-- /fact --> 个** `@JavascriptInterface` 方法声明，按唯一方法名计 **<!-- fact:bridge-method-names -->100<!-- /fact --> 个**。主对页 `StockfishNative` 为 **<!-- fact:bridge-methods-stockfish -->93<!-- /fact -->** 个，统计页 `StatsActivity` 为 **<!-- fact:bridge-methods-stats -->13<!-- /fact -->** 个；复算：`python3 verifier/v13/wiki-facts.py`。
+当前共有 **<!-- fact:bridge-methods -->107<!-- /fact --> 个** `@JavascriptInterface` 方法声明，按唯一方法名计 **<!-- fact:bridge-method-names -->101<!-- /fact --> 个**。主对页 `StockfishNative` 为 **<!-- fact:bridge-methods-stockfish -->94<!-- /fact -->** 个，统计页 `StatsActivity` 为 **<!-- fact:bridge-methods-stats -->13<!-- /fact -->** 个；复算：`python3 verifier/v13/wiki-facts.py`。
 
 **口径**：直接 `grep -o` 会把注释里的注解名也计入，不能当作方法声明数。JS 没有调用点也只是审计线索——方法可能由 Java 内部调用或供未来页面使用，不据此直接删除。任何新增桥接方法都应复核输入校验、线程、持久化与页面暴露范围，见 [架构](Architecture) 的「跨域契约」。
 
@@ -57,7 +57,7 @@ PY
 
 根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-<!-- fact:bundle-sha256 -->1b2bfda7af60e425a862e7eec164bb4759c63de5d7c15e30c279a30530825e5a<!-- /fact -->
+<!-- fact:bundle-sha256 -->ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html

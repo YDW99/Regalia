@@ -72,11 +72,6 @@ public class PgnCacheManager {
 
     static final String PGN_CACHE_DIR = "pgn_cache";
 
-    // v1.2.3 round-44 (E9): LRU 淘汰上限。PGN 缓存此前无界增长（用户长期
-    //   使用后 pgn_cache/ 可占数百 MB）。超过上限时按访问时间（SharedPreferences
-    //   的 at_<name>，无记录者按 lastModified）升序
-    //   删除最旧的 .pgn 及其关联 .tags.json，直到回到上限以内。
-    private static final long MAX_CACHE_BYTES = 50L * 1024 * 1024; // 50MB
 
     // v1.2.3 round-79 (ROB-03): 单个 PGN 条目的写上限（UTF-8 字节，写前检查）。
     //   32MB = 预算上限的 64%；足以容纳预算内最大合法 PGN，同时阻止超大
@@ -123,27 +118,11 @@ public class PgnCacheManager {
     //   都会走一到两遍）。
     private final File cacheDir;
 
-    // v1.2.4 round-86 (P0-32): the eviction policy was documented as LRU but
-    //   implemented as "oldest write first": the ordering used
-    //   File.lastModified(), which only changes when the entry is SAVED, and
-    //   get() did not refresh it. An entry the user opened every day but wrote
-    //   a year ago was therefore evicted before one written last week.
-    //   The access time is tracked SEPARATELY in SharedPreferences so that:
-    //     - the UI list order (by lastModified, descending) is UNCHANGED,
-    //     - the .tags.json mtime is NOT rewritten,
-    //     - File.setLastModified() is NOT called (it would move the entry in
-    //       the visible list and change the file's identity metadata).
-    private static final String ACCESS_PREFS = "RegaliaPgnCacheAccess";
-    private static final String ACCESS_KEY_PREFIX = "at_";
-    // v1.2.4 round-154 (C13): the high-water read-modify-write below is shared by EVERY
-    //   manager in the process (an Activity recreate keeps two alive), so the lock is static.
-    private static final Object ACCESS_SEQ_LOCK = new Object();
     // round-160 (N32): an Activity recreate (or a deferred cleanup from an old WebView) keeps two
     //   managers alive on the SAME cache directory. With per-instance monitors one manager's
     //   eviction classification+delete interleaved with the other's save/setTags/rename/delete and
     //   deleted a just-saved sidecar. Every manager in the process shares this one monitor.
     private static final Object CACHE_LOCK = new Object();
-    private final android.content.SharedPreferences accessPrefs;
 
     public PgnCacheManager(Context context) {
         this.context = context.getApplicationContext();
@@ -154,7 +133,6 @@ public class PgnCacheManager {
         } else {
             this.cacheDir = new File(base, PGN_CACHE_DIR);
         }
-        this.accessPrefs = this.context.getSharedPreferences(ACCESS_PREFS, Context.MODE_PRIVATE);
         // v1.2.3 round-45 (PR53 R4, java:S1066): collapsed nested if.
         if (cacheDir != null && !cacheDir.exists() && !cacheDir.mkdirs()) {
             Log.w(TAG, "PgnCacheManager: mkdirs failed for " + cacheDir.getAbsolutePath()); // mobsf-ignore: android_logging
@@ -298,34 +276,6 @@ public class PgnCacheManager {
                     return false;
                 } // mobsf-ignore: android_logging
                 AtomicFileStore.writeUtf8(file, pgn, MAX_PGN_WRITE_BYTES);
-                // v1.2.4 round-89 (CodeRabbit PR#68 review 10:59, Minor): an
-                //   OVERWRITE save is itself a fresh access. The round-86 LRU
-                //   records touch time only in get(), so a file read long ago and
-                //   just re-saved kept its OLD access time and could be evicted
-                //   ahead of a genuinely stale entry. The just-saved exemption in
-                //   evictIfNeeded() only protected it for ONE call.
-                //   The file's own mtime is still NOT touched (that would reorder
-                //   the visible list and change the entry's identity metadata).
-                // v1.2.4 round-161 (N29): the access touch and the LRU eviction must share
-                //   the write's CACHE_LOCK section. Between the two blocks another
-                //   PgnCacheManager instance could evict the just-overwritten file by its
-                //   OLD access order; this manager then stamped an access time for a file
-                //   that no longer existed and still reported success — the exact
-                //   "saved successfully, file gone" window round-160 N32 meant to close
-                //   across instances. _touchAccess only takes the leaf ACCESS_SEQ_LOCK, so
-                //   there is no reverse lock order.
-                _touchAccess(safe);
-                // v1.2.4 round-84 (R77 BUG-06/P1): pass the JUST-SAVED file into the
-                //   LRU eviction so it can never be the file this save deletes.
-                //   Previously a fresh entry could be evicted in the same call when
-                //   the budget was already exhausted (or the entry itself exceeded
-                //   it): the API reported success and the file the user JUST saved
-                //   vanished from disk — the exact "successful save, missing file"
-                //   R77 charged. The over-budget warning at the end of
-                //   evictIfNeeded is the honest outcome for an oversized fresh
-                //   entry (the old comment already promised this behavior; the
-                //   LRU order only delivered it by luck).
-                evictIfNeeded(file); // v1.2.3 round-44 (E9): 保存成功后做 LRU 淘汰
             }
             Log.i(TAG, "PGN cache saved: " + safe + " (" + pgn.length() + " chars)"); // mobsf-ignore: android_logging
             return true;
@@ -361,11 +311,6 @@ public class PgnCacheManager {
                     } // mobsf-ignore: android_logging
                     sw.write(buf, 0, n);
                 }
-                // v1.2.4 round-86 (P0-32): record the access time so the
-                //   eviction order is a real LRU. The file's own mtime is
-                //   deliberately NOT touched (that would reorder the visible
-                //   list and change the entry's identity metadata).
-                _touchAccess(safe);
                 return sw.toString();
             }
         } catch (Exception e) {
@@ -374,94 +319,6 @@ public class PgnCacheManager {
         } // mobsf-ignore: android_logging
     }
 
-    /**
-     * v1.2.4 round-86 (P0-32): record / read / clear the independent access
-     * time of a cache entry. Stored in SharedPreferences (not in the file's
-     * mtime) so that the visible list order and the .tags.json timestamps are
-     * left untouched.
-     */
-    private void _touchAccess(String safeName) {
-        try {
-            // v1.2.4 round-120 (R120-21): the wall clock can jump BACKWARDS (NTP
-            //   correction, a manual change, a timezone/DST edit on some OEM
-            //   builds). A read stamped with the rolled-back value then looked
-            //   OLDER than entries touched before the jump, so the next eviction
-            //   deleted the entry that had just been read. The stamp is therefore
-            //   clamped to a monotonically increasing high-water mark: it stays
-            //   in the epoch-millisecond domain (the eviction sort still falls
-            //   back to File.lastModified() for never-touched entries) and can
-            //   never be smaller than a stamp handed out earlier.
-            // v1.2.4 round-121 (R121-08): the high-water key must NOT live in
-            //   the ACCESS_KEY_PREFIX namespace — "__seq_high_water__" is a
-            //   legal cache name, so touching any other entry would have
-            //   rewritten that entry's access record through this key.
-            final String seqKey = "regalia_pgn_access_seq_high_water";
-            synchronized (ACCESS_SEQ_LOCK) {
-                long prevMax = accessPrefs.getLong(seqKey, 0L);
-                if (prevMax == 0L) {
-                    // v1.2.4 round-126: the high-water key is missing — seed it from the existing
-                    //   access records so a new stamp can never go below one already handed out.
-                    try {
-                        for (String k : accessPrefs.getAll().keySet()) {
-                            if (k != null && k.startsWith(ACCESS_KEY_PREFIX)) {
-                                prevMax = Math.max(prevMax, accessPrefs.getLong(k, 0L));
-                            }
-                        }
-                    } catch (Exception ignored) { /* best-effort */ }
-                }
-                final long stamp = Math.max(System.currentTimeMillis(), prevMax + 1L);
-                accessPrefs.edit()
-                        .putLong(ACCESS_KEY_PREFIX + safeName, stamp)
-                        .putLong(seqKey, stamp)
-                        .apply();
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "could not record access time for " + safeName, e); // mobsf-ignore: android_logging
-        }
-    }
-
-    /** Last access time of an entry (0 = never accessed since the feature existed). */
-    private long _accessTime(File pgn) {
-        if (accessPrefs == null || pgn == null) return 0L;
-        try {
-            String base = pgn.getName();
-            if (base.endsWith(".pgn")) base = base.substring(0, base.length() - 4);
-            return accessPrefs.getLong(ACCESS_KEY_PREFIX + base, 0L);
-        } catch (Exception e) {
-            return 0L;
-        }
-    }
-
-    /**
-     * v1.2.4 round-87 (T-17): move an entry's access time to its new name and
-     * drop the old key. Without this a renamed entry lost its LRU position
-     * (it fell back to its write time) and the old key lingered forever.
-     */
-    private void _migrateAccess(String oldSafe, String newSafe) {
-        try {
-            if (accessPrefs == null) return;
-            long at = accessPrefs.getLong(ACCESS_KEY_PREFIX + oldSafe, 0L);
-            android.content.SharedPreferences.Editor ed = accessPrefs.edit();
-            if (at > 0L) ed.putLong(ACCESS_KEY_PREFIX + newSafe, at);
-            // v1.2.4 round-154 (N87): the source was never accessed — the TARGET name can still
-            //   carry a stale record (its old .pgn went away out of band), which would rank the
-            //   renamed entry as recently used and evict untouched games first.
-            else ed.remove(ACCESS_KEY_PREFIX + newSafe);
-            ed.remove(ACCESS_KEY_PREFIX + oldSafe);
-            ed.apply();
-        } catch (Exception ignored) {
-            // best-effort cleanup
-        }
-    }
-
-    /** Forget the access time of an entry that no longer exists. */
-    private void _clearAccess(String safeName) {
-        try {
-            if (accessPrefs != null) accessPrefs.edit().remove(ACCESS_KEY_PREFIX + safeName).apply();
-        } catch (Exception ignored) {
-            // best-effort cleanup
-        }
-    }
 
     /** 删除单个 PGN 缓存条目（同时删除关联的标签文件）。返回 true 表示至少一项删除成功 */
     public boolean delete(String name) {
@@ -495,23 +352,6 @@ public class PgnCacheManager {
                     }
                     anyDeleted = anyDeleted || tagsDeleted;
                 }
-            }
-            // v1.2.4 round-87 (T-16): the access-time record is dropped ONLY
-            //   when the entry is really gone — the PGN was deleted, or it was
-            //   already absent. It used to be cleared BEFORE the delete was
-            //   attempted, so a FAILED delete lost the access time of a
-            //   surviving entry: the LRU order then treated it as never
-            //   accessed and evicted it first.
-            // v1.2.4 round-100 (T-31, CodeRabbit 12-03): the round-87 comment
-            //   described a guarantee the code did NOT provide. `anyDeleted` is
-            //   also true when only the .tags.json sidecar was removed, so a
-            //   FAILED PGN delete plus a SUCCESSFUL tags delete cleared the
-            //   access record of a still-present game; eviction then fell back to
-            //   lastModified(), which only advances on save, and a game still in
-            //   use could be evicted ahead of genuinely stale entries.
-            //   The condition now depends on the PGN file alone.
-            synchronized (CACHE_LOCK) {
-                if (!file.exists()) _clearAccess(safe);
             }
             return anyDeleted;
         } catch (Throwable e) {
@@ -617,10 +457,6 @@ public class PgnCacheManager {
                 //   vanishes). AtomicFileStore already fsyncs the parent for its own
                 //   tmp+rename writes — the cache rename path did not.
                 AtomicFileStore.fsyncDirectoryBestEffort(getCacheDir());
-                // v1.2.4 round-87 (T-17): the PGN file HAS been renamed, so the
-                //   access-time record must follow it — including the PARTIAL
-                //   outcome below (the tags were lost, the entry itself moved).
-                _migrateAccess(oldSafe, newSafe);
                 // 同时重命名标签文件（v1.2.4 round-85/SonarCloud S3776: 迁移逻辑
                 //   抽取到 migrateTagsOnRename，返回标签是否丢失）
                 File oldTags = new File(getCacheDir(), oldSafe + ".tags.json");
@@ -865,232 +701,6 @@ public class PgnCacheManager {
             }
             return false;
         }
-    }
-
-    /**
-     * v1.2.3 round-44 (E9): LRU 淘汰 —— 缓存目录的受管文件（.pgn 与
-     *   .tags.json）总大小超过 MAX_CACHE_BYTES 时，按访问时间（SharedPreferences
-     *   的 at_<name>，无记录者按 lastModified）升序删除
-     *   最旧的 .pgn（含关联 .tags.json），直到回到上限以内；若仍超限，
-     *   继续淘汰最旧的孤儿 .tags.json（其 .pgn 已不存在的残留标签）。
-     *   在 save() 成功后调用；best-effort，失败仅记录日志。
-     *
-     * v1.2.3 round-79 (ROB-03): 预算语义修正 —— 此前统计**全部**文件总量
-     *   （含杂散文件）却只淘汰 .pgn，杂散文件（备份、半成品临时文件）会让
-     *   总量永远降不回预算。现在：受管文件计入预算并参与淘汰（孤儿标签为
-     *   第二优先候选）；杂散文件显式"受控忽略"（不计入预算、不被本方法
-     *   删除——清理策略属用户决策，见 listCaches 的 E2 过滤注释）。淘汰排空
-     *   后仍超限（单个受管文件超过预算自身）输出警告。
-     *
-     * v1.2.4 round-84 (R77 BUG-06/P1): LRU eviction with an EXEMPTION for the
-     *   file that was just saved by the caller. A fresh entry has the newest
-     *   lastModified, so plain LRU order only deletes it LAST — but when the
-     *   budget is already exhausted (or the new entry alone exceeds it), the
-     *   loop would still reach it within the same save() call: the API
-     *   reported success and the file the user JUST saved vanished from disk.
-     *   With the exemption, an oversized fresh entry survives over budget
-     *   and the trailing warning tells the truth (the old comment already
-     *   promised exactly this outcome — the code just never guaranteed it).
-     *
-     * v1.2.4 round-85 (SonarCloud S3776 + S1144, PR #64): the unused no-arg
-     *   wrapper (it only forwarded to evictIfNeeded(null)) was removed, and
-     *   the monolithic body was decomposed into collectManagedBudget() /
-     *   evictOldestPgns() / evictOldestOrphanTags() — identical behavior and
-     *   ordering, each helper under the cognitive-complexity ceiling.
-     */
-    private void evictIfNeeded(File justSaved) {
-        try {
-            File dir = getCacheDir();
-            File[] files = dir.listFiles();
-            if (files == null) return;
-            java.util.List<File> pgns = new java.util.ArrayList<>();
-            java.util.List<File> orphanTags = new java.util.ArrayList<>();
-            long total = collectManagedBudget(files, dir, pgns, orphanTags);
-            if (total <= MAX_CACHE_BYTES) return;
-            // v1.2.3 round-81 (CodeRabbit PR#60 outside-diff Minor): sort via
-            //   Collections.sort() — List.sort() is a java.util.List DEFAULT
-            //   interface method added in API 24; on minSdk 23 devices the call
-            //   raises NoSuchMethodError at runtime. The round-80 S9412 cleanup
-            //   swapped Collections.sort for List.sort here, silently raising
-            //   the floor above minSdk. Collections.sort works on every API
-            //   level; the S9412 finding is accepted as a deliberate
-            //   false positive for this project while minSdk is 23
-            //   (bootclasspath default methods are never desugared).
-            // v1.2.4 round-86 (P0-32): REAL LRU order. The previous sort used
-            //   File.lastModified(), which only changes on SAVE, so an entry
-            //   opened every day but written long ago was evicted before one
-            //   written recently and never opened. The access time is tracked
-            //   separately (see _accessTime) so that this ordering decision
-            //   does NOT rewrite any file's mtime and does NOT change the
-            //   visible list order (which stays by lastModified, descending).
-            //   Entries never accessed since the feature existed fall back to
-            //   their write time, so the previous behaviour is preserved for
-            //   them.
-            Collections.sort(pgns, (a, b) -> {
-                long ta = _accessTime(a);
-                long tb = _accessTime(b);
-                // v1.2.4 round-124 (B8-12): the two groups live on different clocks. An
-                //   access stamp is a monotonically clamped epoch value, a file mtime is
-                //   whatever the filesystem says — after a clock rollback (or right after
-                //   the upgrade, when no access record exists yet) a just-read entry could
-                //   sort BEHIND an unread old one and be evicted first. Entries with no
-                //   access record have not been saved or read since the feature existed, so
-                //   they are the least recently used: they come first, ordered among
-                //   themselves by mtime; entries with a record follow in access order.
-                if (ta == 0L && tb == 0L) return Long.compare(a.lastModified(), b.lastModified());
-                if (ta == 0L) return -1;
-                if (tb == 0L) return 1;
-                return Long.compare(ta, tb);
-            });
-            total = evictOldestPgns(dir, pgns, justSaved, total);
-            if (total > MAX_CACHE_BYTES) {
-                // v1.2.3 round-79 (ROB-03): 受管 PGN 已排空仍超限 —— 淘汰最旧
-                //   的孤儿标签（其 .pgn 已不存在的残留）。
-                // v1.2.3 round-81 (CodeRabbit PR#60 outside-diff Minor): same
-                //   Collections.sort() reasoning as the pgns sort above —
-                //   List.sort() needs API 24, minSdk is 23.
-                Collections.sort(orphanTags, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-                total = evictOldestOrphanTags(orphanTags, total);
-            }
-            if (total > MAX_CACHE_BYTES) {
-                // 单个受管文件超过预算自身（或删除全部失败）—— 无法靠淘汰回到
-                //   上限，输出警告供用户察觉；新保存的巨型条目会保留在预算外。
-                Log.w(TAG, "evictIfNeeded: still over budget after LRU drain (total=" + total + " bytes); a single managed entry exceeds the budget"); // mobsf-ignore: android_logging
-            }
-        } catch (Throwable e) {
-            Log.w(TAG, "evictIfNeeded failed", e);
-        }
-    }
-
-    /**
-     * v1.2.4 round-85 (SonarCloud S3776, PR #64): budget/classification pass —
-     *   sums MANAGED files (.pgn + .tags.json) into the budget, collects the
-     *   LRU candidates (pgns) and the orphan tags (a .tags.json whose .pgn is
-     *   gone). Stray files are deliberately "controlled-ignored" (ROB-03):
-     *   not budgeted, never deleted by eviction — user files are the user's
-     *   to clean (see listCaches's E2 filter note), and budgeting them would
-     *   deadlock LRU above the cap forever.
-     */
-    private long collectManagedBudget(File[] files, File dir,
-                                      java.util.List<File> pgns, java.util.List<File> orphanTags) {
-        long total = 0;
-        for (File f : files) {
-            if (!f.isFile()) continue;
-            String fn = f.getName();
-            if (fn.endsWith(".pgn")) {
-                // 受管：计入预算，作为第一优先淘汰候选
-                total += f.length();
-                pgns.add(f);
-            } else if (fn.endsWith(".tags.json")) {
-                // 受管：计入预算；是否孤儿稍后判定（其 .pgn 可能存在）
-                total += f.length();
-            }
-            // 其余杂散文件：ROB-03 受控忽略 —— 不计入预算、不被本方法
-            //   删除（避免删除用户自置文件，同时杜绝杂散体积使 LRU 永远
-            //   超预算的死锁）。
-        }
-        if (total <= MAX_CACHE_BYTES) return total;
-        // 收集孤儿标签（.tags.json 存在而同名 .pgn 不存在）——第二优先候选
-        for (File f : files) {
-            if (!f.isFile()) continue;
-            String fn = f.getName();
-            if (fn.endsWith(".tags.json")) {
-                String base = fn.substring(0, fn.length() - ".tags.json".length());
-                File pgn = new File(dir, base + ".pgn");
-                if (!pgn.exists()) {
-                    orphanTags.add(f);
-                }
-            }
-        }
-        return total;
-    }
-
-    /**
-     * v1.2.4 round-85 (SonarCloud S3776, PR #64): LRU drain of managed .pgn
-     *   entries (caller has already sorted pgns oldest-first). Deletes the
-     *   .pgn and its companion .tags.json, budget first, until the total is
-     *   back under the cap. The just-saved entry is exempt (BUG-06). Returns
-     *   the updated total.
-     */
-    private long evictOldestPgns(File dir, java.util.List<File> pgns, File justSaved, long total) {
-        for (File f : pgns) {
-            if (total <= MAX_CACHE_BYTES) break;
-            // v1.2.4 round-84 (R77 BUG-06): the just-saved entry is exempt —
-            //   a save() must never delete the very file it just wrote.
-            if (justSaved != null && f.getAbsolutePath().equals(justSaved.getAbsolutePath())) {
-                Log.w(TAG, "evictIfNeeded: just-saved entry exempt from LRU eviction (kept over budget): " + f.getName()); // mobsf-ignore: android_logging
-                continue;
-            }
-            // v1.2.4 round-85 review-2 (SonarCloud S3776): the per-entry
-            //   delete+companion-tags accounting moved to evictOnePgn so this
-            //   loop only walks the LRU list and guards budget/exemption —
-            //   both methods stay under the cognitive-complexity cap.
-            total = evictOnePgn(dir, f, total);
-        }
-        return total;
-    }
-
-    /**
-     * v1.2.4 round-85 review-2 (SonarCloud S3776): evicts ONE managed .pgn
-     *   entry plus its companion .tags.json (best-effort; a failed delete of
-     *   the tags companion only skips its byte accounting). Returns the
-     *   updated running total.
-     */
-    private long evictOnePgn(File dir, File f, long total) {
-        String fn = f.getName();
-        String base = fn.substring(0, fn.length() - 4);
-        long len = f.length();
-        File tags = new File(dir, base + ".tags.json");
-        long tagsLen = tags.exists() ? tags.length() : 0;
-        if (f.delete()) {
-            total -= len;
-            // v1.2.4 round-87 (T-19): the evicted entry is gone, so its
-            //   access-time record must go with it — otherwise the
-            //   SharedPreferences map keeps an entry for a name that no
-            //   longer exists, and a later file with that name inherits a
-            //   stale LRU position.
-            _clearAccess(base);
-        } else {
-            Log.w(TAG, "evictIfNeeded: failed to delete " + fn); // mobsf-ignore: android_logging
-            return total;
-        } // mobsf-ignore: android_logging
-        if (tags.exists()) {
-            if (tags.delete()) {
-                total -= tagsLen;
-            } else {
-                Log.w(TAG, "evictIfNeeded: failed to delete tags " + base); // mobsf-ignore: android_logging
-            }
-        } // mobsf-ignore: android_logging
-        Log.i(TAG, "evictIfNeeded: evicted LRU cache entry " + base); // mobsf-ignore: android_logging
-        return total;
-    }
-
-    /**
-     * v1.2.4 round-85 (SonarCloud S3776, PR #64): second-priority drain —
-     *   oldest-first orphan tags (caller has already sorted). Returns the
-     *   updated total.
-     */
-    private long evictOldestOrphanTags(java.util.List<File> orphanTags, long total) {
-        for (File tags : orphanTags) {
-            if (total <= MAX_CACHE_BYTES) break;
-            long tagsLen = tags.length();
-            // v1.2.4 round-158 (N84): the scan snapshot can be stale — a concurrent save()
-            //   may have created this entry's .pgn (and its own sidecar) since then; never
-            //   delete a tags file that now belongs to a live entry. (save()/setTags() hold
-            //   this instance's monitor, so no save can interleave with this check+delete.)
-            String tagsName = tags.getName();
-            if (tagsName.endsWith(".tags.json")) {
-                String base = tagsName.substring(0, tagsName.length() - ".tags.json".length());
-                if (new File(getCacheDir(), base + ".pgn").exists()) continue;
-            }
-            if (tags.delete()) {
-                total -= tagsLen;
-                Log.i(TAG, "evictIfNeeded: evicted orphan tags " + tags.getName()); // mobsf-ignore: android_logging
-            } else {
-                Log.w(TAG, "evictIfNeeded: failed to delete orphan tags " + tags.getName()); // mobsf-ignore: android_logging
-            } // mobsf-ignore: android_logging
-        }
-        return total;
     }
 
     /**

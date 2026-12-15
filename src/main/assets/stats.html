@@ -2238,9 +2238,14 @@ function extractMoveTimes(pgnText){
   // v1.0.3: Detect Black-to-move start for correct White/Black identification
   // in the increment-based clock calculation.
   let isBlackToMoveStart=false;
-  const fenMatch=text.match(/\[FEN\s+"([^"]+)"\]/);
+  // v1.2.4 round-162 (N14): parsePGN accepts UNQUOTED [FEN ...] headers too — the
+  //   quoted-only match here gave a Black-to-move start with an unquoted FEN a different
+  //   side than the game replay. Same value semantics as the header scanner (quoted with
+  //   \" escapes, or the unquoted text up to ']').
+  const fenMatch=text.match(/\[FEN\s+(?:"((?:[^"\\]|\\.)*)"|([^\]\n]*?))\s*\]/);
   if(fenMatch){
-    const fenParts=fenMatch[1].split(/\s+/);
+    const fenVal=fenMatch[1]!==undefined?fenMatch[1]:fenMatch[2];
+    const fenParts=fenVal.split(/\s+/);
     if(fenParts.length>=2&&fenParts[1]==='b')isBlackToMoveStart=true;
   }
   // v1.2.4 round-160 (N28): same FEN precedence as parsePGN.

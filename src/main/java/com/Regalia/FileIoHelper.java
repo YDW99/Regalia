@@ -231,7 +231,18 @@ public class FileIoHelper {
                     // v1.2.4 round-131: success is judged by WHERE the content actually landed —
                     //   only the requested path counts as delivered; a different location must
                     //   still report failure so the caller uses its clipboard fallback.
-                    if (fallbackPath.equals(path)) return true;
+                    // v1.2.4 round-162 (N16): compare NORMALIZED file locations (canonical when
+                    //   resolvable, otherwise the normalized path) — the raw strings may differ
+                    //   (`//`, `.`, a symlinked /data prefix) while naming the SAME file.
+                    boolean _sameNormalized=false;
+                    try {
+                        _sameNormalized = new java.io.File(fallbackPath).getCanonicalPath()
+                                .equals(new java.io.File(path).getCanonicalPath());
+                    } catch (Throwable _nt) {
+                        _sameNormalized = new java.io.File(fallbackPath).toPath().normalize().toString()
+                                .equals(new java.io.File(path).toPath().normalize().toString());
+                    }
+                    if (_sameNormalized) return true;
                     Log.w(TAG, "writeTextFile: primary path failed, content written to app-private "
                             + "fallback instead — reporting failure so the caller can use its own "
                             + "clipboard fallback rather than announce the wrong path"); // mobsf-ignore: android_logging

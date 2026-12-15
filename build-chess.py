@@ -177,15 +177,19 @@ def main():
         #   whitespace terminator there), so both checks below used to miss it, the build
         #   reported success, and chess.html then contained an `export` token that a classic
         #   script cannot parse. Both checks share this one definition.
-        _gap = r'(?:[ \t\n\r\u00a0\u1680\u2000-\u200a\u2028\u2029\ufeff]|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*\n?)*'
-        _boundary = r'(?:^|(?<=[;{}]))[ \t]*'
-        if re.search(_boundary + r'export\b' + _gap + r'default\b', content, flags=re.MULTILINE | re.DOTALL):
+        # v1.2.4 round-162 (N26): one JS-whitespace class (including \v \f NBSP …) shared
+        #   by both the gap and the statement boundary. v1.2.4 round-162 (N27): identifier
+        #   boundary uses a negative lookahead — \b matched `export$` (an identifier ending in $).
+        _js_ws = r'[\t\n\u000b\u000c\r \u00a0\u1680\u2000-\u200a\u2028\u2029\ufeff]'
+        _gap = r'(?:' + _js_ws + r'|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*\n?)*'
+        _boundary = r'(?:^|(?<=[;{}]))' + _js_ws + r'*'
+        if re.search(_boundary + r'export(?![\w$])' + _gap + r'default\b', content, flags=re.MULTILINE | re.DOTALL):
             print(f"ERROR: unsupported 'export default' in module {mod}; use a named export or classic-script declaration", file=sys.stderr)
             sys.exit(3)
         # v1.2.3 round-41: fail the build if any `export ` survived stripping
         #   (e.g. a new export form the regexes above don't cover). A leftover
         #   export in the bundled inline <script> is a runtime SyntaxError.
-        if re.search(_boundary + r'export\b' + _gap + r'(?:\{|\*|[A-Za-z_$])', content, flags=re.MULTILINE | re.DOTALL):
+        if re.search(_boundary + r'export(?![\w$])' + _gap + r'(?:\{|\*|[A-Za-z_$])', content, flags=re.MULTILINE | re.DOTALL):
             print(f"ERROR: residual 'export' statement in module {mod} after stripping", file=sys.stderr)
             sys.exit(3)
         # v1.2.3 round-49 (R5-8): fail the build if a module contains

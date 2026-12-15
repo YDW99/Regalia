@@ -104,15 +104,15 @@ cd Regalia
 |--------|---------|------|
 | `main` | Stable branch | Only merge via PR, direct push is prohibited(Unless permitted to bypass the rules) |
 | `upload` | Delivery branch | Active delivery branch used by CI (android-ci.yml, codeql, mobsf, semgrep, etc.) and release workflows; not deleted |
-| `dev` | Development branch | Integration branch for feature development |
-| `feature/*` | Feature branches | Branched from `dev`, e.g. `feature/pgn-import` |
-| `fix/*` | Fix branches | Branched from `dev`, e.g. `fix/engine-crash` |
+| `upload` | Delivery branch | Integration branch for feature development (replaces `dev` since round-162) |
+| `feature/*` | Feature branches | Branched from `upload`, e.g. `feature/pgn-import` |
+| `fix/*` | Fix branches | Branched from `upload`, e.g. `fix/engine-crash` |
 | `hotfix/*` | Emergency fixes | Branched from `main`, for urgent fixes |
 
 ```bash
 # Example: creating a feature branch
-git checkout dev
-git pull origin dev
+git checkout upload
+git pull origin upload
 git checkout -b feature/your-feature-name
 ```
 
@@ -175,7 +175,7 @@ Improve code maintainability and lay groundwork for tablet layouts.
 - [ ] Code follows the project code style (see [Code Style Guide](#code-style-guide))
 - [ ] All changes have been tested on a physical Android device (see [Testing Requirements](#testing-requirements))
 - [ ] Commit history is clear and follows the commit convention
-- [ ] Branch is synced with the latest `dev` branch (`git rebase dev`)
+- [ ] Branch is synced with the latest `upload` branch (`git rebase upload`)
 - [ ] No hardcoded keys, passwords, or other sensitive information
 - [ ] New third-party libraries are declared in the NOTICE file
 - [ ] I understand and agree to the project's AGPL v3 + GPL v3 dual license
