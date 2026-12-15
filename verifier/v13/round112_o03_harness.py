@@ -555,6 +555,9 @@ def build_transport(stockfish_src, has_batch):
             extract_method(code, 'private void failPendingReadyOkRequests()'),
             extract_method(code, 'private EngineConfigHelper.OptionBatchResult sendSetOptionBatch('),
             extract_method(code, 'private void onEngineReadyOk()'),
+            extract_method(code, 'private ReadyOkRequest dequeueReadyOkRequest()'),
+            extract_method(code, 'private boolean confirmReadyOkRequest('),
+            extract_method(code, 'private void invalidateEngineSession()'),
             extract_method(code, 'private void scheduleOptionBatchWatchdog('),
             extract_method(code, 'private void awaitReadyAfterNewGame(String callerTag)'),
         ])
@@ -582,6 +585,14 @@ def build_transport(stockfish_src, has_batch):
     }
     void respondReadyOk() { _readyOkOwnerReader = Thread.currentThread(); onEngineReadyOk(); }
     void respondReadyOkFromRetiredReader() { onEngineReadyOk(); }
+    /** round-164: dequeue the head, invalidate the session, then exercise production confirmation. */
+    void respondReadyOkAfterDequeueInvalidated() {
+        _readyOkOwnerReader = Thread.currentThread();
+        ReadyOkRequest request = dequeueReadyOkRequest();
+        if (request == null) return;
+        invalidateEngineSession();
+        confirmReadyOkRequest(request);
+    }
     int pendingReadyCount() {
         synchronized (_readyOkLock) { return _pendingReadyOkRequests.size(); }
     }
@@ -725,6 +736,25 @@ def build_transport(stockfish_src, has_batch):
                 + " pending=" + transport.pendingReadyCount()
                 + " refresh=" + transport.engineInfoRefreshRequests);
 
+        // round-164: invalidation after dequeue but before confirmation must release a
+        // blocking waiter as cancelled and must not confirm the batch or refresh the panel.
+        reset(-1, false);
+        boolean[] invalidatedBlockingResult = new boolean[]{true};
+        Thread invalidatedBlockingWaiter = startBlockingWaiter(invalidatedBlockingResult);
+        waitForQueue(1);
+        transport.respondReadyOkAfterDequeueInvalidated();
+        invalidatedBlockingWaiter.join(1000L);
+        System.out.println("FIFO_INVALIDATED_BLOCKING result=" + invalidatedBlockingResult[0]
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
+
+        reset(-1, false);
+        helper.applySettings();
+        transport.respondReadyOkAfterDequeueInvalidated();
+        System.out.println("FIFO_INVALIDATED_BATCH batchConfirmed=" + lastResult.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
+
         // R-02 E: teardown releases waiters as cancelled, never as confirmed.
         reset(-1, false);
         boolean[] teardownResult = new boolean[]{true};
@@ -776,6 +806,8 @@ def build_transport(stockfish_src, has_batch):
                                  '    static EngineConfigHelper.OptionBatchResult lastResult = null;')
         harness = harness.replace('__BATCH_RESET__',
                                  '        transport._pendingReadyOkRequests.clear();\n'
+                                 '        transport._engineSessionId = 1;\n'
+                                 '        transport._readyOkOwnerReader = null;\n'
                                  '        transport.engineInfoRefreshRequests = 0;\n'
                                  '        lastResult = null;')
         harness = harness.replace('__BATCH_RESULT_PRINT__',
