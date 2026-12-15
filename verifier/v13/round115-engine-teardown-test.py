@@ -396,6 +396,61 @@ def main() -> int:
         "the discard paths must release the stale MultiPV rows (found %d)" % clears
     print("PASS the three discard paths release the stale MultiPV rows (%d clears)" % clears)
 
+    # v1.2.4 round-163 (C3-1): the reader must bind the held-move slot to the ack
+    # owner captured at claim time and drop a superseded bestmove instead of
+    # polluting the newer request's held slot.
+    assert "boolean claimedAckPending = false;" in production and "long claimedAckOwner = 0L;" in production, \
+        "C3-1: the reader does not capture the go-start ack owner"
+    assert "handleBestMove(bestMove, claimedJsRequestId, claimedAckPending," in production, \
+        "C3-1: the captured ack owner/pending flag is not passed to handleBestMove"
+    handle_claim = production.find("claimedAckPending = _goStartAckPending;")
+    assert handle_claim > 0 and production.find("claimedAckOwner = _goStartAckOwner;") > handle_claim, \
+        "C3-1: the ack owner is not claimed under _goStartAckLock with the pending flag"
+    best = method(production, "private void handleBestMove(String uciMove, long jsRequestId, boolean claimedAckPending,")
+    assert "long claimedAckOwner, long claimedGoSeq, long claimedSetupSeq)" in production, \
+        "C3-1: handleBestMove signature lost the claimed ack owner"
+    owner_guard = best.find("_goStartAckOwner != claimedAckOwner")
+    hold = best.find("_heldBestMoveUci = uciMove;")
+    assert owner_guard > 0 and hold > owner_guard, \
+        "C3-1: the ack-owner guard must run BEFORE the held-move slot is written"
+    assert "if (!claimedAckPending || claimedAckOwner == 0L" in best, \
+        "C3-1: an unpending/zero owner bestmove can still be held for a newer request"
+    print("PASS C3-1 the held bestmove slot is bound to the go-start ack owner")
+
+    # v1.2.4 round-163 (C3-2): every ponder clear goes through the ownership lock;
+    # startPonder publishes _isPondering and its setup generation together.
+    assert "private void _clearPonderingFlag()" in production, \
+        "C3-2: the locked ponder-clear helper disappeared"
+    clear_helper = method(production, "private void _clearPonderingFlag()")
+    assert "synchronized (_discardFlagLock)" in clear_helper and "_isPondering = false;" in clear_helper, \
+        "C3-2: _clearPonderingFlag must clear the flag under _discardFlagLock"
+    start_ponder = method(production, "public void startPonder(")
+    sp_lock = start_ponder.find("synchronized (_discardFlagLock)")
+    sp_if = start_ponder.find("if (_isPondering)", sp_lock)
+    sp_set = start_ponder.find("_isPondering = true;", sp_lock)
+    sp_seq = start_ponder.find("_goSetupSeq++;", sp_lock)
+    assert sp_lock > 0 and sp_if > sp_lock and sp_set > sp_if and sp_seq > sp_set, \
+        "C3-2: startPonder must check/set _isPondering and bump _goSetupSeq in one locked section"
+    assert start_ponder.count("_isPondering = true;") == 1, \
+        "C3-2: startPonder has an unlocked _isPondering=true assignment"
+    ponderhit = method(production, "public void ponderHit()")
+    assert "synchronized (_discardFlagLock)" in ponderhit and "if (_wasPondering) _isPondering = false;" in ponderhit, \
+        "C3-2: ponderhit must check/clear _isPondering under _discardFlagLock"
+    stop_p = method(production, "public void stopPonder()")
+    assert "synchronized (_discardFlagLock)" in stop_p and "if (_wasPondering) _isPondering = false;" in stop_p, \
+        "C3-2: stopPonder must check/clear _isPondering under _discardFlagLock"
+    reset_m = method(production, "private void resetEngineRuntimeState()")
+    r_lock = reset_m.find("synchronized (_discardFlagLock)")
+    r_clear = reset_m.find("_isPondering = false;")
+    assert r_lock > 0 and r_clear > r_lock, \
+        "C3-2: resetEngineRuntimeState must clear _isPondering under _discardFlagLock"
+    handle_best = method(production, "private void handleBestMove(String uciMove, long jsRequestId, boolean claimedAckPending,")
+    hb_clear = handle_best.find("_isPondering = false;")
+    hb_lock = handle_best.rfind("synchronized (_discardFlagLock)", 0, hb_clear)
+    assert hb_lock > 0, \
+        "C3-2: handleBestMove can clear _isPondering outside the ownership lock"
+    print("PASS C3-2 every ponder state transition is serialized under _discardFlagLock")
+
     restart = method(production, "public void restartEngine()")
     assert "catch (Throwable t)" in restart and "clearRestartInProgress();" in restart, \
         "restartEngine lost its failure path"
