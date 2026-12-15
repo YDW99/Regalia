@@ -248,6 +248,115 @@ public final class SweepHarness {
 """
 
 
+D2_CONTEXT_STUB = """package android.content;
+import java.io.File;
+public class Context {
+  public File filesDir;
+  public Context getApplicationContext() { return this; }
+  public File getFilesDir() { return filesDir; }
+}
+"""
+D2_ERRNO_STUB = """package android.system;
+public class ErrnoException extends Exception {
+  public ErrnoException(String message) { super(message); }
+}
+"""
+D2_OSCONSTANTS_STUB = """package android.system;
+public final class OsConstants { public static final int O_RDONLY = 0; }
+"""
+D2_OS_STUB = """package android.system;
+import java.io.File;
+import java.io.FileDescriptor;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+public final class Os {
+  private Os() {}
+  public static FileDescriptor open(String path, int flags, int mode) throws ErrnoException {
+    try { return new FileInputStream(new File(path)).getFD(); }
+    catch (IOException e) { throw new ErrnoException(e.getMessage()); }
+  }
+  public static void fsync(FileDescriptor fd) throws ErrnoException { }
+  public static void close(FileDescriptor fd) throws ErrnoException { }
+  public static void rename(String oldPath, String newPath) throws ErrnoException {
+    try { Files.move(Paths.get(oldPath), Paths.get(newPath), StandardCopyOption.REPLACE_EXISTING); }
+    catch (IOException e) { throw new ErrnoException(e.getMessage()); }
+  }
+}
+"""
+D2_JSONARRAY_STUB = """package org.json;
+import java.util.ArrayList;
+import java.util.List;
+public class JSONArray {
+  private final List<Object> items = new ArrayList<Object>();
+  public JSONArray() {}
+  public JSONArray(String text) {}
+  public int length() { return items.size(); }
+  public JSONArray put(Object value) { items.add(value); return this; }
+  public String optString(int index, String fallback) {
+    return index >= 0 && index < items.size() ? String.valueOf(items.get(index)) : fallback;
+  }
+  public String toString() { return "[]"; }
+}
+"""
+D2_JSONOBJECT_STUB = """package org.json;
+public class JSONObject {
+  public JSONObject() {}
+  public JSONObject put(String key, Object value) { return this; }
+  public String toString() { return "{}"; }
+}
+"""
+D2_HARNESS = """package com.Regalia;
+import android.content.Context;
+import java.io.File;
+public final class D2Harness {
+  static int passed = 0, failed = 0;
+  static void report(String label, boolean ok, String detail) {
+    if (ok) { passed++; System.out.println("PASS " + label + " :: " + detail); }
+    else { failed++; System.out.println("FAIL " + label + " :: " + detail); }
+  }
+  public static void main(String[] args) throws Exception {
+    File filesDir = new File(args[0]);
+    filesDir.mkdirs();
+    Context ctx = new Context();
+    ctx.filesDir = filesDir;
+    PgnCacheManager cache = new PgnCacheManager(ctx);
+    StringBuilder body = new StringBuilder();
+    for (int i = 0; i < 120000; i++) body.append((char) ('a' + (i % 26)));
+    String content = body.toString();
+    int count = 30;
+    boolean saved = true;
+    for (int i = 0; i < count; i++) {
+      saved &= cache.save("game-" + i, content + "-" + i);
+    }
+    File dir = cache.getCacheDir();
+    int pgnFiles = 0;
+    File[] files = dir == null ? null : dir.listFiles();
+    if (files != null) for (File f : files) if (f.getName().endsWith(".pgn")) pgnFiles++;
+    report("D2 saving 30 large entries keeps every PGN on disk (no eviction)",
+           saved && pgnFiles == count, "saved=" + saved + " files=" + pgnFiles);
+    boolean allReadable = true;
+    for (int i = 0; i < count; i++) {
+      String got = cache.get("game-" + i);
+      allReadable &= got != null && got.equals(content + "-" + i);
+    }
+    PgnCacheManager reopened = new PgnCacheManager(ctx);
+    boolean allAfterReopen = true;
+    for (int i = 0; i < count; i++) {
+      String got = reopened.get("game-" + i);
+      allAfterReopen &= got != null && got.equals(content + "-" + i);
+    }
+    report("D2 all stored entries remain readable after a new manager instance",
+           allReadable && allAfterReopen, "readable=" + allReadable + " reopened=" + allAfterReopen);
+    System.out.println("D2Harness: passed=" + passed + " failed=" + failed);
+    if (failed != 0) throw new AssertionError("D2 PGN cache no-eviction contract failed");
+  }
+}
+"""
+
+
 def main() -> int:
     javac, java = toolchain()
     main_source = read_source(MAIN, None)
@@ -296,6 +405,16 @@ def main() -> int:
         "the PGN cache must not sweep per instance — a second engine instance could delete a live temp"
     print("PASS the PGN cache fsyncs its renames and leaves the residue sweep to the process-level entry")
 
+    # v1.2.4 round-163 (D2): the PGN cache has NO automatic total-size eviction — entries
+    # are removed only by explicit user deletion; the per-file write cap stays.
+    assert "evictIfNeeded" not in pgn_source, "D2: the old eviction helper must stay gone"
+    assert "MAX_TOTAL" not in pgn_source and "MAX_CACHE_BYTES" not in pgn_source, \
+        "D2: no total-size cap constant may reintroduce automatic eviction"
+    save_m = method(pgn_source, "public boolean save(String name, String pgn)")
+    assert ".delete(" not in save_m, "D2: save() must not delete cached PGN entries"
+    assert "listCaches(" not in save_m, "D2: save() must not scan entries for eviction"
+    print("PASS D2 PGN cache keeps no automatic total-size eviction (explicit delete only)")
+
     assert "static int sweepStaleTemps" in atomic_source, "the residue sweep disappeared"
     native_source = read_source("src/main/java/com/Regalia/StockfishNative.java", None)
     assert "AtomicFileStore.sweepStartupResidue" in native_source, \
@@ -341,6 +460,22 @@ def main() -> int:
         (root / "src" / "com" / "Regalia" / "AtomicFileStoreHarness.java").write_text(
             atomic_class, encoding="utf-8")
         (root / "src" / "com" / "Regalia" / "SweepHarness.java").write_text(sweep_harness, encoding="utf-8")
+        # v1.2.4 round-163 (D2): compile the REAL PgnCacheManager + AtomicFileStore
+        # against host stubs and verify no automatic eviction happens.
+        for rel, text in (
+            ("android/content/Context.java", D2_CONTEXT_STUB),
+            ("android/system/ErrnoException.java", D2_ERRNO_STUB),
+            ("android/system/OsConstants.java", D2_OSCONSTANTS_STUB),
+            ("android/system/Os.java", D2_OS_STUB),
+            ("org/json/JSONArray.java", D2_JSONARRAY_STUB),
+            ("org/json/JSONObject.java", D2_JSONOBJECT_STUB),
+            ("com/Regalia/AtomicFileStore.java", atomic_source),
+            ("com/Regalia/PgnCacheManager.java", pgn_source),
+            ("com/Regalia/D2Harness.java", D2_HARNESS),
+        ):
+            dst = root / "src" / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(text, encoding="utf-8")
         classes = root / "classes"
         classes.mkdir()
         sources = sorted(str(p) for p in (root / "src").rglob("*.java"))
@@ -361,6 +496,8 @@ def main() -> int:
                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60),
             subprocess.run([java, "-cp", str(classes), "com.Regalia.SweepHarness", str(sweep_dir)],
                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60),
+            subprocess.run([java, "-cp", str(classes), "com.Regalia.D2Harness", str(root / "pgn-dir")],
+                           text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120),
         ]
     for result in results:
         print(result.stdout, end="")
