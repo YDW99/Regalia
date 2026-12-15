@@ -1948,3 +1948,11 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 已实跑：round112 7 子脚本、round113 eval 48/48 与 workflow 12/12、round114 477 断言、round115 111 断言、round116 30 断言、JS 独立定向 118/118；38 个修改 JS／Python 文件语法检查通过。
 - bundle 重建两次 `cmp` 一致：1,886,381 B / 30,623 LF / `301cc656…`；9 处台账头、Wiki 事实与 v11/v13 pin 同批推进。
 - 未以 host 测试替代 Android／Gradle、WebView 或真机验证；文档信任锚记录不推断未核验的 GitHub 平台设置。
+
+## round-164 PR #68 最新 CodeRabbit 评审 21 项（2026-12-16）：bundle 重建
+
+- 采纳 21 项、剔除 23 项不采纳与 1 项误报；不改 `.github/*`、版本号与 `build.gradle`；无 APK 构建。
+- 前端：复盘精确棋钟/合成基底门禁、摆棋弹窗焦点/草稿清理/输入范围文案、设置强度缓存、PGN 快照代次防污染、统计页 PGN 编号映射与 FEN trim。
+- Java：position 写失败回滚校验会话/setup 归属；ponder 建议归属后发布；readyok 出队与确认分离并在失效时取消；autoConfig 导入文案不再承诺下次应用手动 Threads/Hash。
+- 文档/验证器：BUILDING 恢复 round-162 APK 摘要并单列 round-163 bundle；Home 补全 pin 过期条件；round116 symlink 异常范围收窄；round112 harness 补失效交错场景；round114 复盘契约按新行为更新。
+- 门禁全绿（见 PATCH-NOTES）；bundle 32,521 LF / 2,009,534 B / `9a09a3c4…`，台账/wiki/v11/v13 pin 同步。

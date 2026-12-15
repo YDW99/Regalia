@@ -356,6 +356,13 @@ public class EngineSettingsHelper {
                         //   and no push attempted (engine not ready) means no deferral.
                         boolean autoConfigTookOver = false;
                         boolean deferredToAutoConfig = false;
+                        // v1.2.4 round-164: remember whether an explicitly imported autoConfig=ON
+                        //   owns the imported Threads/Hash values even when the engine is not ready.
+                        //   The not-ready message must not promise that those manual values will be
+                        //   applied on next start — autoConfig will choose the live values then.
+                        final boolean autoConfigOwnsImportedThreadsHash = autoConfigRequestedOn
+                                && !autoConfigSaveFailed
+                                && (explicitlySet.contains(KEY_THREADS) || explicitlySet.contains(KEY_HASH));
 
                         // 引擎就绪时下发 UCI 命令
                         if (callbacks.isEngineReady()) {
@@ -414,7 +421,8 @@ public class EngineSettingsHelper {
                             // v1.2.4 round-155 (N46): nothing persisted — never claim an import success.
                             message = "Import failed: none of the " + appliedCount + " setting(s) could be saved";
                         } else {
-                            message = buildImportMessage(savedCount, skippedAutoConfigCount, clampedCount, deferredToAutoConfig)
+                            message = buildImportMessage(savedCount, skippedAutoConfigCount, clampedCount,
+                                    deferredToAutoConfig, autoConfigOwnsImportedThreadsHash)
                                     + (notSavedCount > 0 ? " (partial: " + notSavedCount + " setting(s) not saved)" : "");
                         }
                         // round-159 (N63): a refused autoConfig=false leaves the old mode on — say so.
@@ -781,7 +789,8 @@ public class EngineSettingsHelper {
 
     /** 构建导入结果消息 */
     private String buildImportMessage(int appliedCount, int skippedAutoConfigCount, int clampedCount,
-                                      boolean deferredToAutoConfig) {
+                                      boolean deferredToAutoConfig,
+                                      boolean autoConfigOwnsImportedThreadsHash) {
         String message = "Imported " + appliedCount + " settings successfully";
         if (clampedCount > 0) {
             message += " (" + clampedCount + " clamped to safe ranges)";
@@ -796,7 +805,13 @@ public class EngineSettingsHelper {
             message += " (threads/hash deferred to autoConfig — live engine uses detected values)";
         }
         if (!callbacks.isEngineReady()) {
-            message += " (engine not ready — will apply on next start)";
+            if (autoConfigOwnsImportedThreadsHash) {
+                // v1.2.4 round-164: the values are saved, but the live engine is not running and
+                //   autoConfig remains responsible for choosing Threads/Hash when it starts.
+                message += " (engine not ready — threads/hash saved; autoConfig will choose live values on next start)";
+            } else {
+                message += " (engine not ready — will apply on next start)";
+            }
         }
         return message;
     }

@@ -921,7 +921,9 @@ function parsePGN(pgnText){
     if(!_matched)_hs=_b+1;
   }
   // Extract FEN if present
-  let startFEN=headers.FEN||null;
+  // v1.2.4 round-164: trim quoted-FEN leading/trailing whitespace before any split(\s+)
+  //   side-to-move check or replay, so " b ..." still identifies Black to move.
+  let startFEN=(typeof headers.FEN==='string'&&headers.FEN.trim())?headers.FEN.trim():null;
   // v1.2.3 round-49 (F3): reset gameVariant at the start of every parse. The
   //   [Variant] header below only ever SET gameVariant (never cleared it), so
   //   a Chess960 paste/import leaked into the next standard-rules import, and
@@ -1135,6 +1137,8 @@ function parsePGN(pgnText){
 // but stats.html's executeMove expects {row, col} objects. Convert here.
 function parseFromMoveRecords(records,startFEN,headers,comments,isBlackToMoveStart){
   const moves=[];
+  // v1.2.4 round-164: normalize a caller-supplied FEN before detecting the start side/replay.
+  if(typeof startFEN==='string')startFEN=startFEN.trim()||null;
   let state=startFEN?fenToState(startFEN):initState();
   if(!state)return null;
   if(typeof isBlackToMoveStart!=='boolean'){
@@ -2244,7 +2248,8 @@ function extractMoveTimes(pgnText){
   //   \" escapes, or the unquoted text up to ']').
   const fenMatch=text.match(/\[FEN\s+(?:"((?:[^"\\]|\\.)*)"|([^\]\n]*?))\s*\]/);
   if(fenMatch){
-    const fenVal=fenMatch[1]!==undefined?fenMatch[1]:fenMatch[2];
+    // v1.2.4 round-164: trim quoted-FEN padding identically in the time extractor.
+    const fenVal=(fenMatch[1]!==undefined?fenMatch[1]:fenMatch[2]).trim();
     const fenParts=fenVal.split(/\s+/);
     if(fenParts.length>=2&&fenParts[1]==='b')isBlackToMoveStart=true;
   }
@@ -4575,6 +4580,10 @@ function _flattenNestedRavToParallel(text){
     }
     var header=text.slice(0,_hp),body=text.slice(_hp);
     if(!body.includes('('))return text;
+    // v1.2.4 round-164: first-column `%` escape lines stay in the displayed header but are
+    //   not PGN tags; strip them for FEN lookup so a fake '[FEN ...]' inside an escape line
+    //   cannot override the real tag after it.
+    var _fenHeader=header.replace(/^%[^\n]*\n?/gm,'');
 
     // --- the trailing termination marker is not a move -------------------
     var resultMarker='';
@@ -4612,22 +4621,22 @@ function _flattenNestedRavToParallel(text){
     //   classes below are EXACTLY the ones the original regex used
     //   ("([^"]*)" / ([^\]\n]*)), so the captured FEN is byte-identical;
     //   fm[1] holds it in both cases, so fp below is unchanged.
-    var fm=/\[FEN\s+"([^"]*)"\]/.exec(header);
+    var fm=/\[FEN\s+"([^"]*)"\]/.exec(_fenHeader);
     // v1.2.4 round-93 (Sonar #27, super-linear regex): the old unquoted
     //   form /\[FEN\s+([^\]\n]*)\]/ lets \s+ and [^\]\n]* overlap on
     //   long whitespace runs. Scan for the tag linearly instead. The quoted
     //   branch above is unchanged; fm keeps the same {1,2} shape.
     if(!fm){
-      var _fs=header.indexOf('[FEN');
+      var _fs=_fenHeader.indexOf('[FEN');
       while(_fs>=0){
         var _fenIdx=_fs+4;
-        if(_fenIdx<header.length&&/\s/.test(header.charAt(_fenIdx))){
-          while(_fenIdx<header.length&&/\s/.test(header.charAt(_fenIdx)))_fenIdx++;
-          var _fe=header.indexOf(']',_fenIdx);
-          var _fnl=header.indexOf('\n',_fenIdx);
-          if(_fe>=0&&(_fnl<0||_fe<_fnl)){fm={1:undefined,2:header.slice(_fenIdx,_fe)};break;}
+        if(_fenIdx<_fenHeader.length&&/\s/.test(_fenHeader.charAt(_fenIdx))){
+          while(_fenIdx<_fenHeader.length&&/\s/.test(_fenHeader.charAt(_fenIdx)))_fenIdx++;
+          var _fe=_fenHeader.indexOf(']',_fenIdx);
+          var _fnl=_fenHeader.indexOf('\n',_fenIdx);
+          if(_fe>=0&&(_fnl<0||_fe<_fnl)){fm={1:undefined,2:_fenHeader.slice(_fenIdx,_fe)};break;}
         }
-        _fs=header.indexOf('[FEN',_fs+4);
+        _fs=_fenHeader.indexOf('[FEN',_fs+4);
       }
     }
     if(fm){
@@ -4893,7 +4902,19 @@ function renderPGNText(parsed,evalData,comments){
   let nextSide='white'; // default: first move is White's
   let result='';
   let i=0;
-  let _moveIdx=0; // v1.0.2: track move index for click selection
+  let _moveIdx=0; // v1.2.4 round-164: SAN-token ordinal in the parsed stream (includes rejected tokens)
+  // Map a rendered SAN ordinal to its replay-array index. parsed.moves is compressed (rejected
+  // tokens have no entry), so the ordinal must never be used as an array subscript directly.
+  const _sanOrdOfMove=function(m){
+    return (m&&typeof m.timeIdx==='number')?m.timeIdx:((m&&typeof m.tokenIdx==='number')?m.tokenIdx:null);
+  };
+  const _arrIdxBySan=new Map();
+  if(Array.isArray(parsed.moves)){
+    for(let _mi=0;_mi<parsed.moves.length;_mi++){
+      const _ord=_sanOrdOfMove(parsed.moves[_mi]);
+      if(_ord!==null)_arrIdxBySan.set(_ord,_mi);
+    }
+  }
   // v1.0.2 FIX: renderSAN now returns HTML with the piece symbol wrapped in its
   // own <span class="piece-white/piece-black"> so the symbol gets the correct
   // color/stroke/glow (matching the main board), while the rest of the move
@@ -5187,27 +5208,52 @@ function renderPGNText(parsed,evalData,comments){
     // the capture), but plain "e8=Q" fell through to the non-capture alt.
     _sanSticky.lastIndex=i;
     let moveMatch=_sanSticky.exec(movetext);
-    if(moveMatch){
+    // v1.2.4 round-164: only accept the match at a token boundary. Otherwise a longer
+    // malformed token (e.g. "e4foo") would render as two tokens while the parser counts one.
+    const _sanEnd=i+(moveMatch?moveMatch[0].length:0);
+    const _sanNext=moveMatch?movetext.charAt(_sanEnd):'';
+    const _sanBoundary=!moveMatch||_sanNext===''||/[\s(){;\$!?]/.test(_sanNext);
+    if(moveMatch&&_sanBoundary){
       let renderedSAN=renderSAN(moveMatch[0],nextSide);
-      // v1.0.2 FIX: Don't put piece-white/piece-black on the move span —
-      // renderSAN now wraps the piece symbol in its own styled span. The move
-      // span keeps the default text color for destination/capture/check text.
-      result+='<span class="move'+(_moveIdx===_selectedMoveIdx?' selected':'')+'" onclick="selectMove('+_moveIdx+')">'+renderedSAN+'</span> ';
+      // v1.2.4 round-164: link to the replay-array slot for this SAN ordinal. A rejected
+      // token (no slot) is still displayed but gets no onclick, so it cannot select a
+      // different move; navigation buttons still use replay-array indices.
+      const _arrIdx=_arrIdxBySan.has(_moveIdx)?_arrIdxBySan.get(_moveIdx):-1;
+      const _isSelected=_arrIdx>=0&&_arrIdx===_selectedMoveIdx;
+      if(_arrIdx>=0){
+        result+='<span class="move'+(_isSelected?' selected':'')+'" onclick="selectMove('+_arrIdx+')">'+renderedSAN+'</span> ';
+      }else{
+        result+='<span class="move">'+renderedSAN+'</span> ';
+      }
+      let _suffixEnd=_sanEnd;
+      while(movetext.charAt(_suffixEnd)==='!'||movetext.charAt(_suffixEnd)==='?')_suffixEnd++;
+      if(_suffixEnd>_sanEnd)result+=_escFEN(movetext.substring(_sanEnd,_suffixEnd));
       _moveIdx++;
       nextSide=nextSide==='white'?'black':'white';
-      i+=moveMatch[0].length;
+      i=_suffixEnd;
       continue;
     }
     // Pass through other characters
-    // v1.1.2 PHASE 71 (security): Escape unrecognized movetext characters via
-    // _escFEN before appending to the HTML string. Previously they were
-    // appended raw, which — combined with the CSP switch to 'unsafe-inline'
-    // for onclick support — allowed a malicious PGN movetext payload such as
-    // `<img src=x onerror="...">` to execute arbitrary JavaScript with full
-    // AndroidBridge access. _escFEN neutralizes &<>"'` so any injected tag
-    // becomes inert text.
-    result+=_escFEN(movetext[i]);
-    i++;
+    // v1.2.4 round-164: an unrecognized non-whitespace token still occupies ONE SAN
+    // ordinal in parsePGN (which rejects it but increments tokenIdx). Consume the whole
+    // token as one display unit and advance _moveIdx so later variation anchors and
+    // click mappings do not shift. Stop at structural characters handled by the loop.
+    // v1.1.2 PHASE 71 (security): Escape unrecognized movetext characters via _escFEN
+    // before appending to the HTML string (CSP allows inline handlers; escaping prevents
+    // a malicious movetext payload from injecting active markup).
+    const _rawStart=i;
+    while(i<movetext.length){
+      const _rc=movetext[i];
+      if(/\s/.test(_rc)||_rc==='{'||_rc==='('||_rc===')'||_rc===';'||_rc==='$')break;
+      i++;
+    }
+    if(i>_rawStart){
+      result+=_escFEN(movetext.substring(_rawStart,i));
+      _moveIdx++;
+    }else{
+      result+=_escFEN(movetext[i]);
+      i++;
+    }
   }
   h+=result;
   h+='</div></div></div>';

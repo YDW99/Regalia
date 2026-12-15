@@ -178,7 +178,8 @@ if(window._suppressNextBoardClick){
 }
 if(setupMode){setupClick(r,c);return}
 const pos={row:r,col:c};const p=gameState.board[r][c];
-const canMove=!gameOver&&!isAIThinking&&!pendingPromotion&&!reviewMode&&gameState.currentTurn===playerColor;
+const _reviewExitWaiting=(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState);
+const canMove=!gameOver&&!isAIThinking&&!pendingPromotion&&!reviewMode&&!_reviewExitWaiting&&gameState.currentTurn===playerColor;
 // v1.0.6 NEW: King-then-rook castling gesture.
 // When the user has selected a king that can castle, the castling-capable
 // rooks are visually marked (see _getCastlingRookSquares() below). Clicking
@@ -339,6 +340,11 @@ function _askSetupGameStart(){
 // Keeps setupMode and _setupFEN so the board stays in the editor.
 function _cancelSetupGameStart(){
   const ov=(typeof window!=='undefined')?window._setupStartOverlay:null;
+  // v1.2.4 round-164: render() below replaces the setup panel button that opened this
+  //   dialog; remember the modal's return-focus selector before closing and restore it
+  //   on the NEW node (the same pattern as _showSetupModifiedDialog).
+  const _reopenSel=(ov&&typeof _appModalStates!=='undefined'&&_appModalStates.get(ov))
+    ?_appModalStates.get(ov).previousSelector:null;
   if(ov){
     if(typeof _closeModal==='function')_closeModal(ov);
     else if(ov.parentNode)ov.parentNode.removeChild(ov);
@@ -350,6 +356,17 @@ function _cancelSetupGameStart(){
     //   mode, the board, pieces and the pending flag are left exactly as they were.
   }
   try{if(typeof render==='function')render();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  if(_reopenSel&&typeof _restoreFocusBySelector==='function')_restoreFocusBySelector(_reopenSel);
+}
+// v1.2.4 round-164: drop the setup-start time-control selection and its raw field drafts.
+//   Cancel deliberately preserves them within the setup session (C1-3); this helper runs
+//   when the session itself ends (commit, reset/import, or leaving setup mode).
+function _clearSetupStartDraftState(){
+  if(typeof window==='undefined')return;
+  window._setupStartCfg=null;
+  window._setupStartBaseDraft=null;
+  window._setupStartIncDraft=null;
+  window._setupStartDelayDraft=null;
 }
 // v1.2.4 round-139e: the draft read and the listener wiring moved out of
 //   _refreshSetupStartFields — the round-139b/139d drafts pushed it past the cognitive
@@ -392,29 +409,47 @@ function _confirmSetupGameStart(){
   //   a decimal entry — validate the REAL value here and refuse to start until it is whole.
   // v1.2.4 round-133: the clock config is built from the VALIDATED field values, not from
   //   the parseInt-derived cfg the oninput handler left behind.
-  const _fieldNum=function(id,fallback){
-    if(typeof document==='undefined')return fallback;
+  const _readField=function(id,fallback){
+    if(typeof document==='undefined')return {present:false,value:fallback};
     const _el=document.getElementById(id);
-    if(!_el)return fallback;
+    if(!_el)return {present:false,value:fallback};
     const _n=(typeof _el.valueAsNumber==='number')?_el.valueAsNumber:Number.parseFloat(_el.value);
-    return (Number.isFinite(_n)&&Number.isInteger(_n))?_n:null;
+    return {present:true,value:_n};
   };
   // v1.2.4 round-134: the range belongs to the SAME parsed value the clock is built from.
   //   The oninput clamp reads parseInt, which turns "1e3" into 1 and leaves the raw text in the
   //   field, so the confirm step used to see 1000 and start a 1000-minute game. Only a value that
   //   came from a real field is range-checked; a field-less type (off) keeps the stored config.
-  const _hasField=function(id){return typeof document!=='undefined'&&!!document.getElementById(id);};
-  const _baseMin=_fieldNum('setupStartBase',Math.round(cfg.baseSec/60));
-  const _incSec=_fieldNum('setupStartInc',cfg.incrementSec);
-  const _delaySec=_fieldNum('setupStartDelay',cfg.delaySec);
-  for(const _pair of [[_baseMin,'setupStartBase',1,600],[_incSec,'setupStartInc',0,60],[_delaySec,'setupStartDelay',0,60]]){
-    const _outOfRange=_pair[0]!==null&&_hasField(_pair[1])&&(_pair[0]<_pair[2]||_pair[0]>_pair[3]);
-    if(_pair[0]===null||_outOfRange){
-      try{showToast(T('time_control_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-      try{if(typeof document!=='undefined')document.getElementById(_pair[1]).focus();}catch(e){}
+  // v1.2.4 round-164: report a non-integer value and an out-of-range value separately, naming
+  //   the offending field's allowed range instead of reusing the generic whole-number message.
+  const _fieldSpecs=[
+    [_readField('setupStartBase',Math.round(cfg.baseSec/60)),'setupStartBase',1,600,'time_control_base_range'],
+    [_readField('setupStartInc',cfg.incrementSec),'setupStartInc',0,60,'time_control_inc_range'],
+    [_readField('setupStartDelay',cfg.delaySec),'setupStartDelay',0,60,'time_control_delay_range']
+  ];
+  if(!_fieldSpecs[0][0].present||!_fieldSpecs[1][0].present||!_fieldSpecs[2][0].present){
+    // Field-less time-control types keep their stored defaults; still reject non-integers.
+    for(const _sp of _fieldSpecs){
+      if(!_sp[0].present&&!Number.isInteger(_sp[0].value)){
+        try{showToast(T('time_control_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+        return;
+      }
+    }
+  }
+  for(const _sp of _fieldSpecs){
+    const _info=_sp[0];
+    if(!_info.present)continue;
+    const _badInt=!(Number.isFinite(_info.value)&&Number.isInteger(_info.value));
+    const _badRange=!_badInt&&(_info.value<_sp[2]||_info.value>_sp[3]);
+    if(_badInt||_badRange){
+      try{showToast(T(_badInt?'time_control_invalid':_sp[4]));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      try{if(typeof document!=='undefined')document.getElementById(_sp[1]).focus();}catch(e){}
       return;
     }
   }
+  const _baseMin=_fieldSpecs[0][0].value;
+  const _incSec=_fieldSpecs[1][0].value;
+  const _delaySec=_fieldSpecs[2][0].value;
   // v1.2.4 round-163 (C1-3): re-validate the position before committing. An invalid
   //   position stays in setup mode and shows the editor errors (dialog closed).
   setupErrors=validateSetupPosition(gameState);
@@ -427,8 +462,8 @@ function _confirmSetupGameStart(){
   const ov=window._setupStartOverlay;
   if(ov&&typeof _closeModal==='function')_closeModal(ov);
   else if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
-  window._setupStartOverlay=null;window._setupStartCfg=null;
-  if(typeof window!=='undefined'){window._setupStartBaseDraft=null;window._setupStartIncDraft=null;window._setupStartDelayDraft=null;}
+  window._setupStartOverlay=null;
+  _clearSetupStartDraftState();
   // v1.2.4 round-163 (C1-3): destructive commit + toggleSetup now happen only here,
   // after both the time fields and the position validated.
   _commitSetupGameStart({type:cfg.type,baseSec:_baseMin*60,incrementSec:_incSec,delaySec:_delaySec});
@@ -466,6 +501,13 @@ try{
 // bestmove must not create a promotion overlay (or touch ponder state) after
 // the game has already ended.
 if(gameOver){console.warn('[executeMove] rejected: the game is already over');return;}
+// v1.2.4 round-164: while exitReview(true) waits for an import to settle, the old game
+//   is paused and must not accept a move (which would otherwise mutate the board and
+//   race the import rollback). The AI dispatch path already has the same guard.
+if(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState){
+  console.warn('[executeMove] rejected: review exit import is still settling');
+  return;
+}
 // v1.2.4 round-120 (R120-09): FIDE 9.3.1 — the side to move may claim the
 //   fifty-move draw before playing the move that completes the 50 moves. The
 //   gate runs before any side effect of this call (ponder handling, promotion
@@ -1690,6 +1732,7 @@ _finishToggleSetupExit(_entryOver)}render()}
 //   mode, so this helper is only the fall-through epilogue of the silent
 //   (unmodified-position) toggle exit above.
 function _finishToggleSetupExit(entryOver){
+if(typeof _clearSetupStartDraftState==='function')_clearSetupStartDraftState();
 // v1.2.3 round-48 (BUG-1): resume the game clock — rebase the side-to-move's
 //   lastMoveTimestamp before the next 200ms tick, otherwise the whole setup
 //   session is deducted in one lump. This tail is ALSO the exit path for
@@ -1737,7 +1780,8 @@ function _tSetupExit(key){
     setup_exit_modified_title:{zh:'♟️ 棋盘已被改动',en:'♟️ Position modified'},
     setup_exit_modified_msg:{zh:'你在摆棋模式中修改了局面，但当前对局已有棋谱记录。直接继续对局会让棋盘与棋谱不再对应（PGN 导出将缺少 [FEN] 标记）。',en:'You modified the position in setup mode, but this game already has a move history. Resuming directly would desync the board from the recorded moves (PGN export would lack a [FEN] tag).'},
     setup_exit_restart:{zh:'🔄 重开新局（以此局面）',en:'🔄 New game from this position'},
-    setup_exit_restore:{zh:'↩️ 还原棋盘，继续本局',en:'↩️ Restore board, continue game'}
+    setup_exit_restore:{zh:'↩️ 还原棋盘，继续本局',en:'↩️ Restore board, continue game'},
+    setup_exit_restore_unavailable:{zh:'此存档未记录摆棋前的原始棋盘，无法自动还原。你可以取消后手动调整，或直接以此局面开始新局。',en:'This saved game did not record the pre-setup position, so the board cannot be restored automatically. Cancel to adjust it manually, or start a new game from this position.'}
   };
   const cur=(typeof _lang!=='undefined')?_lang:'zh';
   const e=local[key];
@@ -1808,11 +1852,16 @@ function _showSetupModifiedDialog(snap){
   //   把没有内联 max-width 的弹窗拉成通栏全屏；这三个 JS 建的弹窗按 round-114
   //   的约定写成 380px 卡片。
   dlg.style.maxWidth='380px';
+  // v1.2.4 round-164: an old snapshot may carry a sentinel baseline with state:null
+  //   (no original board to restore). Hiding the no-op restore button avoids a dead choice;
+  //   restart-from-this-position and cancel stay available unchanged.
+  const _canRestore=!!(snap&&snap.state);
   let html='<h2 style="color:var(--accent2,#7eb8da);margin-bottom:14px;font-size:1.05rem">'+_tSetupExit('setup_exit_modified_title')+'</h2>';
   html+='<p style="font-size:.82rem;line-height:1.6;margin-bottom:16px">'+_tSetupExit('setup_exit_modified_msg')+'</p>';
+  if(!_canRestore)html+='<p style="font-size:.78rem;line-height:1.55;color:var(--muted);margin:-6px 0 14px">'+_tSetupExit('setup_exit_restore_unavailable')+'</p>';
   html+='<div style="display:flex;flex-direction:column;gap:8px">';
   html+='<button class="btn btn-p" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(\'restart\')">'+_tSetupExit('setup_exit_restart')+'</button>';
-  html+='<button class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(\'restore\')">'+_tSetupExit('setup_exit_restore')+'</button>';
+  if(_canRestore)html+='<button class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(\'restore\')">'+_tSetupExit('setup_exit_restore')+'</button>';
   html+='</div>';
   html+='<div style="margin-top:10px;text-align:center"><button class="btn" style="font-size:.78rem;padding:6px 14px" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(null)">'+T('cancel')+'</button></div>';
   dlg.innerHTML=html;
@@ -1841,7 +1890,7 @@ function _showSetupModifiedDialog(snap){
       if(setupMode)window._setupEntrySnap=snap;
       return;
     }
-    if(choice==='restore'){
+    if(choice==='restore'&&_canRestore){
       // v1.2.3 round-49 Stage-3 (review-2 P1): roll the board back to the
       //   pre-setup snapshot and STAY in setup mode (the old "exit and resume
       //   the game" behavior was only safe on the non-destructive toggle

@@ -4164,8 +4164,11 @@ h+='<div class="review-overlay">';
 // to move on the board; disabled on the live position (last step) and while the AI is
 // thinking. D1: no confirmation.
 const _contTurn=(typeof playerColor!=='undefined'&&playerColor==='black')?'black':'white';
-const _contDisabled=(safeStep>=reviewStates.length-1)||(typeof isAIThinking!=='undefined'&&isAIThinking===true);
-const _continueBtn='<button class="btn" onclick="continueFromReview('+safeStep+')" title="'+T('continue_from_here_hint')+'"'+( _contDisabled?' disabled style="opacity:.45;cursor:not-allowed"':'')+'>'+_kingGlyphHTML(_contTurn,'1.2')+' '+T('continue_from_here')+'</button>';
+const _contBaseBad=!_reviewContinueBaseReplayable();
+const _contNoClocks=_reviewContinueClockBlocked(safeStep);
+const _contDisabled=(safeStep>=reviewStates.length-1)||(typeof isAIThinking!=='undefined'&&isAIThinking===true)||_contBaseBad||_contNoClocks;
+const _contTitle=_contBaseBad?T('continue_base_unavailable'):(_contNoClocks?T('continue_clocks_unavailable'):T('continue_from_here_hint'));
+const _continueBtn='<button class="btn" onclick="continueFromReview('+safeStep+')" title="'+_contTitle+'"'+( _contDisabled?' disabled style="opacity:.45;cursor:not-allowed"':'')+'>'+_kingGlyphHTML(_contTurn,'1.2')+' '+T('continue_from_here')+'</button>';
 h+=`<div class="review-hdr"><h2>${T('review_analysis')}</h2><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="toggle" style="padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div><button class="btn" onclick="showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" title="${T('ctrl_range')}">${showCtrlMap?'🌈':'🌗'}</button><button class="btn" onclick="copyReviewPGN()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" onclick="openPGNCacheManager()" title="${T('pgn_cache_manager')}" style="font-weight:700">📚</button><button class="btn" onclick="copyReviewFEN()" title="${T('copy_review_fen')}">📝 FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="${T('import_label')}">🗃️</button><button class="btn" onclick="openStatsPage()" title="${T('stats')}">📊</button>${_continueBtn}<button class="btn" onclick="exitReview()">${T('return_game')}</button></div></div>`;
 // v1.2.3 round-24 (God Function split): board metrics extracted to
 //   _computeRvBoardMetrics() — pure function, no side effects.
@@ -6962,11 +6965,21 @@ function _resetGameUIState(keepReviewEval){
   //   dialog removed by any other path would block engine dispatch forever —
   //   doAIMove() now checks it at its entry (B5-03).
   if(typeof setSetupStartPending==='function')setSetupStartPending(false);
-  if(typeof window!=='undefined'&&window._setupStartOverlay){
+  // v1.2.4 round-164: the setup-start config/drafts belong to one setup session. A reset
+  //   or import clears them even when the start dialog was already cancelled (overlay null);
+  //   otherwise the abandoned time-control choice leaked into the next setup session.
+  if(typeof window!=='undefined'){
     const _ov=window._setupStartOverlay;
-    window._setupStartOverlay=null;window._setupStartCfg=null;
-    if(typeof _closeModal==='function')_closeModal(_ov);
-    else if(_ov.parentNode)_ov.parentNode.removeChild(_ov);
+    if(_ov){
+      window._setupStartOverlay=null;
+      if(typeof _closeModal==='function')_closeModal(_ov);
+      else if(_ov.parentNode)_ov.parentNode.removeChild(_ov);
+    }
+    if(typeof _clearSetupStartDraftState==='function')_clearSetupStartDraftState();
+    else{
+      window._setupStartOverlay=null;window._setupStartCfg=null;
+      window._setupStartBaseDraft=null;window._setupStartIncDraft=null;window._setupStartDelayDraft=null;
+    }
   }
   selectedSquare=null;
   legalMvs=[];
@@ -8190,6 +8203,11 @@ function exitReview(skipResume){
 //   still live, so the caller must resume it explicitly — otherwise its engine eval and the
 //   AI's turn stay stopped while the clock keeps running.
 function _resumeGameAfterReviewExit(){
+  // v1.2.4 round-164: a failed import may settle while the user has already re-entered
+  //   review mode. Keep the pause marker and stay idle until exitReview() resumes; calling
+  //   _resumeGameClock()/requestEngineEval() here would let the review interval tick.
+  if(typeof reviewMode!=='undefined'&&reviewMode===true)return;
+  if(typeof _resumeGameClock==='function')_resumeGameClock();
   requestEngineEval();
   if(!gameOver&&gameState.currentTurn!==playerColor){
     doAIMove();
@@ -8253,16 +8271,26 @@ function _findReviewContinueClocks(history,fullRecords,k){
       return entry.clocks;
     }
   }
-  // 2) Nearest shorter matching prefix that still carries clocks.
-  let best=null;
-  for(const entry of history){
-    if(!entry||!Array.isArray(entry.moveRecords))continue;
-    const len=entry.moveRecords.length;
-    if(len>k||!entry.clocks)continue;
-    if(!_recordsPrefixMatch(entry.moveRecords,target))continue;
-    if(!best||len>best.len)best={len:len,clocks:entry.clocks};
-  }
-  return best?best.clocks:null;
+  // v1.2.4 round-164: never fall back to an earlier step's clock snapshot (it belongs to
+  //   a different position and gave a timed continuation the wrong remaining time). A
+  //   timed game requires an EXACT snapshot; callers turn null into a user-visible block.
+  return null;
+}
+// v1.2.4 round-164: helpers for the review "Continue from here" gate.
+function _reviewContinueTimedGame(){
+  return typeof gameClocks!=='undefined'&&!!gameClocks&&gameClocks.type!=='off';
+}
+function _reviewContinueBaseReplayable(){
+  if(typeof stateHistory==='undefined'||!Array.isArray(stateHistory)||!stateHistory.length)return true;
+  const _b=stateHistory[0];
+  // A recovery snapshot without a replayable pre-setup baseline arms a synthetic sentinel
+  // base (stateHistory[0].recoveryBase && !replayBase). Continuing from it would resume an
+  // unverified board reconstructed from an unknown position.
+  return !(_b&&_b.recoveryBase===true&&_b.replayBase!==true);
+}
+function _reviewContinueClockBlocked(k){
+  if(!_reviewContinueTimedGame())return false;
+  return !_findReviewContinueClocks(stateHistory,Array.isArray(moveRecords)?moveRecords:[],k);
 }
 
 // v1.2.4 round-162 (A1): "continue from here" — truncate the game at review
@@ -8275,6 +8303,17 @@ function continueFromReview(k){
   k=Math.floor(k);
   if(k<0||k>=reviewStates.length-1)return;
   if(!reviewStates[k]||!reviewStates[k].state)return;
+  // v1.2.4 round-164: a synthetic recovery base is not a verified replayable starting point.
+  if(!_reviewContinueBaseReplayable()){
+    try{showToast(T('continue_base_unavailable'),3750);}catch(e){}
+    return false;
+  }
+  // v1.2.4 round-164: a timed game needs the exact clock snapshot for this step; do not
+  //   silently reuse an earlier step's clock.
+  if(_reviewContinueClockBlocked(k)){
+    try{showToast(T('continue_clocks_unavailable'),3750);}catch(e){}
+    return false;
+  }
   const _keepState=cloneS(reviewStates[k].state);
   const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
   const _prevReviewStep=reviewStep;
@@ -8878,7 +8917,8 @@ function _pgnCacheImport(name){
         // v1.2.4 round-161 (N22): the skipped clock resume is part of the same obligation —
         //   the old game stays live after this failure, so its clock is rebased here too.
         if(wasReviewMode){
-          if(typeof _resumeGameClock==='function')_resumeGameClock();
+          // v1.2.4 round-164: _resumeGameAfterReviewExit() resumes the clock itself, and
+          //   only when not still in review mode (preserving the pause marker otherwise).
           _resumeGameAfterReviewExit();
         }
       });
@@ -8890,7 +8930,6 @@ function _pgnCacheImport(name){
       // v1.2.4 round-161 (N22): same as the async failure path — resume the old game's clock
       //   together with its eval/AI when the synchronous import failed and the game is live.
       if(!_syncOk&&wasReviewMode){
-        if(typeof _resumeGameClock==='function')_resumeGameClock();
         _resumeGameAfterReviewExit();
       }
     }

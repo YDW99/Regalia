@@ -1423,6 +1423,8 @@ public class StockfishNative {
                 if (compensateRacedStop(enqSeq, TAG_GO_DEPTH)) return; // v1.2.4 round-94 (P1-03)
                 stopAndWaitForBestmove(TAG_GO_DEPTH);
 
+                final long sessionAtStart = _engineSessionId;
+                final long setupSeqAtStart = captureSetupSeq();
                 synchronized (stateLock) {
                     currentState = STATE_EVAL;
                 }
@@ -1453,8 +1455,7 @@ public class StockfishNative {
                     return;
                 }
                 if (!sendPositionFen(fen)) {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
-                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, true);
                     return;
                 }
                 // v1.2.4 round-154 (B34): a go that never reached the engine leaves no search — the
@@ -1683,6 +1684,8 @@ public class StockfishNative {
                 if (compensateRacedStop(enqSeq, TAG_GO_INTERNAL)) return; // v1.2.4 round-94 (P1-03)
                 stopAndWaitForBestmove(TAG_GO_INTERNAL);
 
+                final long sessionAtStart = _engineSessionId;
+                final long setupSeqAtStart = captureSetupSeq();
                 synchronized (stateLock) {
                     currentState = STATE_GO;
                 }
@@ -1715,7 +1718,7 @@ public class StockfishNative {
                 // v1.2.4 round-139i: a failed position write ends the request here — the engine
                 //   would otherwise search the previous position under this request id.
                 if (!sendPositionFen(fen)) {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, false);
                     postGoFailedUnlessCancelled(requestId, enqSeq);
                     return;
                 }
@@ -1800,6 +1803,8 @@ public class StockfishNative {
                 if (compensateRacedStop(enqSeq, TAG_GO_TIMED)) return; // v1.2.4 round-94 (P1-03)
                 stopAndWaitForBestmove(TAG_GO_TIMED);
 
+                final long sessionAtStart = _engineSessionId;
+                final long setupSeqAtStart = captureSetupSeq();
                 synchronized (stateLock) {
                     currentState = STATE_GO;
                 }
@@ -1829,7 +1834,7 @@ public class StockfishNative {
                 setGameDifficulty(level);
                 // v1.2.4 round-139i: same guard as engineGoInternal.
                 if (!sendPositionFen(fen)) {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, false);
                     postGoFailedUnlessCancelled(requestId, enqSeq);
                     return;
                 }
@@ -1899,14 +1904,15 @@ public class StockfishNative {
                 if (compensateRacedStop(enqSeq, TAG_HINT)) return; // v1.2.4 round-94 (P1-03)
                 stopAndWaitForBestmove(TAG_HINT);
 
+                final long sessionAtStart = _engineSessionId;
+                final long setupSeqAtStart = captureSetupSeq();
                 synchronized (stateLock) {
                     currentState = STATE_HINT;
                 }
                 forceFullStrength();
                 if (stopArrivedDuringSetup(enqSeq, TAG_HINT)) return;
                 if (!sendPositionFen(fen)) {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
-                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, true);
                     return;
                 }
                 // v1.2.4 round-154 (B34): same failed-go rollback as the eval paths.
@@ -1931,6 +1937,8 @@ public class StockfishNative {
                 if (compensateRacedStop(enqSeq, TAG_EVAL)) return; // v1.2.4 round-94 (P1-03)
                 stopAndWaitForBestmove(TAG_EVAL);
 
+                final long sessionAtStart = _engineSessionId;
+                final long setupSeqAtStart = captureSetupSeq();
                 synchronized (stateLock) {
                     currentState = STATE_EVAL;
                 }
@@ -1966,8 +1974,7 @@ public class StockfishNative {
                     return;
                 }
                 if (!sendPositionFen(fen)) {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
-                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, true);
                     return;
                 }
                 // v1.2.4 round-154 (B34): same failed-go rollback as engineGoDepth.
@@ -1992,6 +1999,8 @@ public class StockfishNative {
                 if (compensateRacedStop(enqSeq, TAG_EVAL_DEEP)) return; // v1.2.4 round-94 (P1-03)
                 stopAndWaitForBestmove(TAG_EVAL_DEEP);
 
+                final long sessionAtStart = _engineSessionId;
+                final long setupSeqAtStart = captureSetupSeq();
                 synchronized (stateLock) {
                     currentState = STATE_EVAL;
                 }
@@ -2032,8 +2041,7 @@ public class StockfishNative {
                     return;
                 }
                 if (!sendPositionFen(fen)) {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
-                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, true);
                     return;
                 }
                 // v1.2.4 round-138: a stop that landed at the write boundary makes sendUciCommand
@@ -3860,12 +3868,11 @@ public class StockfishNative {
                 }
                 String bestMove = bestMoveMatcher.group(1);
                 String ponderMove = bestMoveMatcher.group(2);
-                if (ponderMove != null && !ponderMove.isEmpty()) {
-                    _lastPonderMove = ponderMove;
-                    Log.i(TAG, "Ponder move received: " + ponderMove); // mobsf-ignore: android_logging
-                } else {
-                    _lastPonderMove = null;
-                } // mobsf-ignore: android_logging
+                // v1.2.4 round-164: keep the suggested move local until the reader/session/search
+                //   ownership check below has accepted THIS result. Publishing it here let a
+                //   retired reader overwrite the new search's valid ponder suggestion.
+                final String pendingPonderMove = (ponderMove != null && !ponderMove.isEmpty())
+                        ? ponderMove : null;
                 // v1.2.4 round-100 (T-08 / D-03=B): re-check the discard flag
                 //   IMMEDIATELY before the bestmove is consumed. The check
                 //   above is NOT atomic with the consumption: an engineStop()
@@ -3906,6 +3913,12 @@ public class StockfishNative {
                   //   flag and sent "stop" to an already-idle engine — the flag then survived
                   //   and swallowed the NEXT legitimate bestmove.
                   _goIssuedForCurrentState = false;
+                  // v1.2.4 round-164: publish the accepted result's ponder suggestion (or clear
+                  //   it when this search has none) inside the ownership boundary.
+                  _lastPonderMove = pendingPonderMove;
+                  if (pendingPonderMove != null) {
+                    Log.i(TAG, "Ponder move received: " + pendingPonderMove); // mobsf-ignore: android_logging
+                  }
                   // v1.2.4 round-105 (T-04): this go result is now CLAIMED, so the
                   //   sender must not publish the marker for it afterwards.
                   _goClaimSeq = _goDispatchSeq;
@@ -4392,6 +4405,40 @@ public class StockfishNative {
         synchronized (_discardFlagLock) {
             _isPondering = false;
         }
+    }
+
+    /** v1.2.4 round-164: snapshot the engine session / setup generation a task is about to own. */
+    private long captureSetupSeq() {
+        synchronized (_discardFlagLock) {
+            return _goSetupSeq;
+        }
+    }
+
+    /**
+     * v1.2.4 round-164: roll back a failed position setup only while THIS task still owns the
+     * current engine session and setup generation. A retirement/restart or a superseding
+     * search may have installed newer state; an old task must never overwrite it.
+     */
+    private boolean rollbackFailedPositionSetup(long sessionId, long setupSeq,
+                                                boolean clearPonder, boolean restoreGameplayOptions) {
+        boolean owned;
+        synchronized (_discardFlagLock) {
+            owned = sessionId != 0 && _engineSessionId == sessionId && _goSetupSeq == setupSeq;
+            if (!owned) {
+                Log.w(TAG, "Failed position setup no longer owns the engine state — skipping rollback");
+                return false;
+            }
+            if (clearPonder) {
+                _isPondering = false;
+            }
+            synchronized (stateLock) {
+                currentState = STATE_NONE;
+            }
+        }
+        if (restoreGameplayOptions && !_evalDeepBatchActive) {
+            restoreGameplayOptions();
+        }
+        return true;
     }
 
     private void beginGoStartAck(long owner, long jsRequestId) {
@@ -4993,8 +5040,7 @@ public class StockfishNative {
      * Resolve exactly the oldest isready request. There is deliberately no
      * second latch consumer in processEngineLine(): one readyok, one owner.
      */
-    private void onEngineReadyOk() {
-        final ReadyOkRequest request;
+    private ReadyOkRequest dequeueReadyOkRequest() {
         synchronized (_readyOkLock) {
             // v1.2.4 round-124 (B22): the callback must match the CURRENT instance's
             //   reader, the CURRENT session and the CURRENT (FIFO head) request. The
@@ -5003,12 +5049,12 @@ public class StockfishNative {
             final Thread owner = _readyOkOwnerReader;
             if (owner == null || Thread.currentThread() != owner) {
                 Log.w(TAG, "Retired engine reader received readyok — not confirming a pending request"); // mobsf-ignore: android_logging
-                return;
+                return null;
             }
-            request = _pendingReadyOkRequests.peekFirst();
+            final ReadyOkRequest request = _pendingReadyOkRequests.peekFirst();
             if (request == null) {
                 Log.d(TAG, "readyok received with no pending request");
-                return;
+                return null;
             }
             if (request.sessionId != _engineSessionId) {
                 // A request of a retired session can never be confirmed by this
@@ -5016,11 +5062,37 @@ public class StockfishNative {
                 _pendingReadyOkRequests.pollFirst();
                 Log.w(TAG, "readyok for a retired engine session — dropping the stale request"); // mobsf-ignore: android_logging
                 request.cancelForTeardown();
-                return;
+                return null;
             }
             _pendingReadyOkRequests.pollFirst();
+            return request;
         }
-        request.confirm();
+    }
+
+    /**
+     * v1.2.4 round-164: confirm a dequeued request only while its reader and session are still
+     * current. The dequeue and this confirmation are separate lock sections, so teardown can
+     * invalidate the session in between; in that case release the waiter as cancelled without
+     * marking the request/batch confirmed or refreshing the config panel.
+     */
+    private boolean confirmReadyOkRequest(ReadyOkRequest request) {
+        synchronized (_readyOkLock) {
+            final Thread owner = _readyOkOwnerReader;
+            if (owner == null || Thread.currentThread() != owner
+                    || request.sessionId != _engineSessionId) {
+                Log.w(TAG, "readyok request invalidated before confirmation — cancelling it"); // mobsf-ignore: android_logging
+                request.cancelForTeardown();
+                return false;
+            }
+            request.confirm();
+            return true;
+        }
+    }
+
+    private void onEngineReadyOk() {
+        final ReadyOkRequest request = dequeueReadyOkRequest();
+        if (request == null) return;
+        if (!confirmReadyOkRequest(request)) return;
         // v1.2.4 round-134: an option BATCH that just turned confirmed must refresh an open
         //   config panel — the auto-config push ran BEFORE the readyok and left it showing
         //   "unconfirmed". Only a real pending->confirmed transition pushes (confirm() leaves
@@ -6215,6 +6287,8 @@ public class StockfishNative {
                 // v1.2.4 round-163 (C3-2): publish the ponder flag and its setup generation
                 //   in ONE ownership-lock section; a retiring reader validates against the
                 //   same section and can no longer clear a freshly-started ponder.
+                final long sessionAtStart = _engineSessionId;
+                final long setupSeqAtStart;
                 synchronized (_discardFlagLock) {
                     if (_isPondering) {
                         Log.w(TAG, "Already pondering, skipping startPonder");
@@ -6222,14 +6296,14 @@ public class StockfishNative {
                     }
                     _isPondering = true;
                     _goSetupSeq++;
+                    setupSeqAtStart = _goSetupSeq;
                 }
                 synchronized (stateLock) {
                     currentState = STATE_PONDER;
                 }
                 Log.i(TAG, "Starting ponder on position: " + fenWithPonderMove); // mobsf-ignore: android_logging
                 if (!sendPositionFen(fenWithPonderMove)) {
-                    _clearPonderingFlag();
-                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, true, false);
                     return;
                 }
                 // v1.2.4 round-100 (T-06): the SECOND stop-race re-check that every

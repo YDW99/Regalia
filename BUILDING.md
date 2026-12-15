@@ -4588,9 +4588,9 @@ and the **exact engine** (100,695,968 B / `ffd8fc20…`); `zip_entries=34 crc_ok
 | apk | `build/outputs/apk/release/Regalia-release.apk` |
 | apk_bytes | 81968605 |
 | apk_sha256 | `fd0190eca817e673c7bd6b4259846cb4ec3deaa03873bdfbe8bd79e703df189a` |
-| bundle_bytes | 2000863 |
-| bundle_lines | 32391 |
-| bundle_sha256 | `86d215565b5734f396786dc412ee2efc60a3c66aa643fe187bd1411e7e230ff9` |
+| bundle_bytes | 1988840 |
+| bundle_lines | 32164 |
+| bundle_sha256 | `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215` |
 | engine_bytes | 100695968 |
 | engine_sha256 | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
 | certificate_sha256 | `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` |
@@ -4603,3 +4603,18 @@ and `verifier/v11/verify-apk.py` both report `APK-V13-GATE OK` /
 --print-certs` reports v1/v2/v3 all true with the release certificate above.
 HyperOS 4 compatibility is validated statically only (targetSdk 35, no
 debuggable flag, v2/v3 signing); no physical HyperOS 4 device test was run.
+
+### round-163 bundle checkpoint (no APK build)
+
+The round-162 APK above embeds the round-162 bundle (`ea2e35d7…`, 1,988,840 B /
+32,164 LF). Round-163 advanced only the source bundle and built no APK:
+
+| field | value |
+|---|---|
+| bundle_bytes | 2000863 |
+| bundle_lines | 32391 |
+| bundle_sha256 | `86d215565b5734f396786dc412ee2efc60a3c66aa643fe187bd1411e7e230ff9` |
+
+The APK row above is therefore a historical round-162 release record, not a
+verification of the round-163 source bundle; the source pin and ledger headers
+track the round-163 bundle until the next release APK is built.

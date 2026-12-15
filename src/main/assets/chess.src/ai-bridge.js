@@ -585,10 +585,25 @@ let engineSettingsData=null;
 // and the first dispatch overwrote the user's saved strength with Elo 2442.
 let _strengthHydrated=false;
 let _strengthHydrateAttemptAt=0;
+// v1.2.4 round-164: the last verified (limitStrength, elo) pair survives a failed
+//   settings-panel reload. engineSettingsData stays null for the panel's loading state,
+//   while dispatch still reads this cached strength instead of falling back to aiLevel.
+let _verifiedStrength=null;
+function _rememberVerifiedStrength(limitStrength,elo){
+  if(typeof limitStrength!=='boolean'||typeof elo!=='number'||!Number.isFinite(elo)||elo<=0)return false;
+  _verifiedStrength={limitStrength:limitStrength,elo:Math.round(elo)};
+  _strengthHydrated=true;
+  return true;
+}
+function _getStrengthSettings(){
+  const _cur=engineSettingsData;
+  if(_cur&&typeof _cur.limitStrength==='boolean'&&typeof _cur.elo==='number'&&Number.isFinite(_cur.elo)&&_cur.elo>0)return _cur;
+  return _verifiedStrength||_cur||null;
+}
 function _isStrengthKnown(){return _strengthHydrated===true;}
 // v1.2.4 round-162 (D7): true after onEngineError('engine_file_missing'); cleared by onEngineReady.
 function _engineUnavailableNow(){return typeof window!=='undefined'&&window._engineUnavailable===true;}
-function _resetStrengthHydrated(){_strengthHydrated=false;_strengthHydrateAttemptAt=0;}
+function _resetStrengthHydrated(){_strengthHydrated=false;_strengthHydrateAttemptAt=0;_verifiedStrength=null;}
 function _hydrateStrengthFromNative(force){
   if(_strengthHydrated===true)return true;
   try{
@@ -601,6 +616,7 @@ function _hydrateStrengthFromNative(force){
     const s=JSON.parse(raw);
     if(!s||typeof s.limitStrength!=='boolean'||typeof s.elo!=='number'||!Number.isFinite(s.elo)||s.elo<=0)return false;
     engineSettingsData=Object.assign({},engineSettingsData||{},s);
+    _rememberVerifiedStrength(s.limitStrength,s.elo);
     _strengthHydrated=true;
     try{if(typeof render==='function')render();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     return true;
@@ -4780,6 +4796,8 @@ function openEngineConfig(){
   _bumpSettingsImportGen();
   showEngineConfig=true;
   engineConfigData=null;
+  const _prevEngineSettings=engineSettingsData;
+  if(_prevEngineSettings)_rememberVerifiedStrength(_prevEngineSettings.limitStrength,_prevEngineSettings.elo);
   engineSettingsData=null;
   // No engine scanning/import — only built-in engine info
   if(typeof AndroidBridge!=='undefined'){
@@ -4787,7 +4805,19 @@ function openEngineConfig(){
     //   we fall back to the built-in engine metadata; the exception is logged
     //   (not silently swallowed) so bridge failures remain diagnosable.
     engineConfigData=_bridgeJsonQuery(()=>AndroidBridge.getEngineInfo(),{name:'Stockfish 19',author:'T. Romstad, M. Costalba, J. Kiiski, G. Linscott'});
-    engineSettingsData=_bridgeJsonQuery(()=>AndroidBridge.getEngineSettings(),null);
+    const _freshSettings=_bridgeJsonQuery(()=>AndroidBridge.getEngineSettings(),null);
+    if(_freshSettings){
+      engineSettingsData=_freshSettings;
+      _rememberVerifiedStrength(_freshSettings.limitStrength,_freshSettings.elo);
+    }
+  }
+  // v1.2.4 round-164: if the refresh failed, keep the panel in its loading state but do NOT
+  //   leave _strengthHydrated stale without a verified strength. With a cached pair the
+  //   getter above still drives dispatch; without one mark strength unknown so the next
+  //   dispatch cannot overwrite native settings with aiLevel.
+  if(!engineSettingsData){
+    if(_verifiedStrength)_strengthHydrated=true;
+    else _resetStrengthHydrated();
   }
   // v1.2.4 round-163 (B2): never fabricate a 2800-Elo / 100%-strength settings object
   //   when the native read failed. Keep engineSettingsData null; the settings tab renders
@@ -6258,7 +6288,7 @@ function onGameDifficultyChanged(limitStrength,elo){
   if(typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(null);
   // v1.2.4 round-162 (D): a Java receipt carrying a valid pair proves the strength is known.
   if(!engineSettingsData)engineSettingsData={};
-  if(typeof limitStrength==='boolean'&&typeof elo==='number'&&Number.isFinite(elo)&&elo>0){_strengthHydrated=true;engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);}
+  if(typeof limitStrength==='boolean'&&typeof elo==='number'&&Number.isFinite(elo)&&elo>0){_rememberVerifiedStrength(limitStrength,elo);engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);}
   else return;
   // If config panel is open, refresh its display
   if(document.querySelector('.dov[role="dialog"]'))renderEngineConfigAndUpdate();

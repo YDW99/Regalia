@@ -215,6 +215,10 @@ const _i18n={
 'time_control_type':{zh:'计时方式',en:'Time control'},
   // v1.2.4 round-132: a decimal entry must be corrected, not silently truncated.
   'time_control_invalid':{zh:'计时数值必须是整数，请修正后再开始',en:'Time values must be whole numbers — fix them before starting'},
+  // v1.2.4 round-164: field-specific range hints for setup-start time controls.
+  'time_control_base_range':{zh:'基础时间须为 1–600 分钟（整数）',en:'Base time must be a whole number from 1 to 600 minutes'},
+  'time_control_inc_range':{zh:'每步加秒须为 0–60 秒（整数）',en:'Increment must be a whole number from 0 to 60 seconds'},
+  'time_control_delay_range':{zh:'每步延迟须为 0–60 秒（整数）',en:'Delay must be a whole number from 0 to 60 seconds'},
 'time_control_off':{zh:'不计时（日常对局）',en:'Untimed (casual)'},
 'time_control_sudden':{zh:'突然死亡制',en:'Sudden Death'},
 'time_control_fischer':{zh:'菲舍尔加秒制',en:'Fischer Increment'},
@@ -508,6 +512,9 @@ const _i18n={
 'return_game':{zh:'返回对局',en:'Return to Game'},
 'continue_from_here':{zh:'从此处继续',en:'Continue from here'},
 'continue_from_here_hint':{zh:'以此局面继续对局（不可撤销）',en:'Continue the game from this position (irreversible)'},
+  // v1.2.4 round-164: exact-clock / replayable-base gates for "Continue from here".
+  'continue_clocks_unavailable':{zh:'此步缺少精确的棋钟快照，无法按计时方式从此处继续',en:'This step has no exact clock snapshot, so a timed continuation is not available'},
+  'continue_base_unavailable':{zh:'该存档缺少可重放的起始局面，无法从此处继续',en:'This saved game has no replayable starting position, so it cannot be continued from here'},
 'pgn_cache_manager':{zh:'📚 PGN 棋谱库',en:'📚 PGN Library'},
 'pgn_cache_empty':{zh:'暂无已保存的棋谱。点击下方"保存当前PGN到棋谱库"按钮以创建。',en:'No saved games yet. Click "Save current PGN to library" below to create one.'},
 'pgn_cache_read_failed':{zh:'棋谱列表读取失败，请关闭后重试。',en:'Could not read the game list. Close this dialog and try again.'},
@@ -3561,11 +3568,15 @@ function getDispatchAILevel(){
   return (typeof getEffectiveAILevel==='function')?getEffectiveAILevel():aiLevel;
 }
 function getEffectiveAILevel(){
-  if(!engineSettingsData)return aiLevel;
+  // v1.2.4 round-164: prefer a cached, last-verified strength pair when a settings-panel
+  //   reopen failed to read native settings (engineSettingsData is null for the panel's
+  //   loading state, but the known native strength must still drive dispatch).
+  const _st=(typeof _getStrengthSettings==='function')?_getStrengthSettings():engineSettingsData;
+  if(!_st)return aiLevel;
   // Level 7: UCI_LimitStrength explicitly disabled
-  if(engineSettingsData.limitStrength===false)return 7;
+  if(_st.limitStrength===false)return 7;
   // Levels 1-6: find matching preset Elo (undefined limitStrength treated as ON)
-  const e=engineSettingsData.elo||0;
+  const e=_st.elo||0;
   for(var i=1;i<=6;i++){
     if(e===ELO_MATCH[i])return i;
   }

@@ -3058,7 +3058,8 @@ function _pgnSettleReviewExitResume(ok,superseded){
   //   obligation — when the failed import leaves the old game live, its clock must be
   //   rebased here too, or _tickGameClock deducts the whole parse window at once.
   if(!ok&&typeof _resumeGameAfterReviewExit==='function'){
-    if(typeof _resumeGameClock==='function')_resumeGameClock();
+    // v1.2.4 round-164: the helper guards reviewMode and resumes the clock only when the
+    //   old game is actually live (not when the user re-entered review while importing).
     _resumeGameAfterReviewExit();
   }
 }
