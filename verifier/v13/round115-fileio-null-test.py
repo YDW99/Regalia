@@ -386,6 +386,12 @@ def main() -> int:
         "the null/blank guard disappeared from writeTextFile"
     assert "String fallbackPath = null;" in write_text_file, \
         "the fallback-path computation is no longer defensive"
+    # v1.2.4 round-163 (C1-1): the canonical-exception fallback must stay on
+    # minSdk-23 APIs — java.nio.file.Path#toPath (API 26) is forbidden there.
+    assert ".toPath().normalize()" not in helper_source, \
+        "C1-1: java.nio.file.Path#toPath (API 26) is not allowed (minSdk 23)"
+    assert "toURI().normalize().getPath()" in write_text_file, \
+        "C1-1: fallback normalization must use the java.io.File URI normalizer"
     print("PASS the production method keeps the null/blank guard and the defensive fallback path")
 
     try:
