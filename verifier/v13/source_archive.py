@@ -297,9 +297,13 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   719439b5bc4cbf8f17676fd49daa8d9bbfa0ba517e84015489ae8cd31163ce8c / 1938323 B / 31437 LF is retained here as history.
 # v1.2.4 round-160: rebuilt after the round-160 review-fix batch; the round-159 pin
 #   9e54c65a4adda8b1563569d6baae296e8b6a7fc44934a792f69325745fe31fd0 / 1943825 B / 31504 LF is retained here as history.
-# v1.2.4 round-162: rebuilt after the round-162 batch; the round-160 pin
+# v1.2.4 round-161: rebuilt after the round-161 batch; the round-160 pin
+#   9e54c65a4adda8b1563569d6baae296e8b6a7fc44934a792f69325745fe31fd0 / 1943825 B / 31504 LF is retained here as history.
+# v1.2.4 round-162: rebuilt after the round-162 batch; the round-161 pin
 #   1b2bfda7af60e425a862e7eec164bb4759c63de5d7c15e30c279a30530825e5a / 1966048 B / 31834 LF is retained here as history.
-BUNDLE_SHA256 = "ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215"
+# v1.2.4 round-163: rebuilt after the round-163 review-fix batch; the round-162 pin
+#   ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215 / 1988840 B / 32164 LF is retained here as history.
+BUNDLE_SHA256 = "86d215565b5734f396786dc412ee2efc60a3c66aa643fe187bd1411e7e230ff9"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
@@ -389,6 +393,10 @@ def payload_files(root: Path, output: Path | None = None) -> list[Path]:
             kept.append(dirname)
         dirnames[:] = kept
         for filename in sorted(filenames):
+            # v1.2.4 round-163 (C4-1): a linked worktree root has a regular-file .git
+            #   pointer; never include it in the payload (nor fail on a .git symlink).
+            if filename == ".git":
+                continue
             path = current / filename
             rel = path.relative_to(root)
             if path.is_symlink() or not path.is_file():
