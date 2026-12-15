@@ -218,19 +218,25 @@ for value in sorted(expected_codes):
 # render, so it must be translated as well.
 check(bilingual_entry(game_logic, 'engine_error') is not None,
       'the generic engine_error fallback entry is bilingual and translated')
+# v1.2.4 round-163 (C3-3/D7): the missing-engine text and persistent notice are bilingual.
+check(bilingual_entry(game_logic, 'engine_file_missing') == (
+    '未找到引擎文件，AI 功能不可用', 'Engine file not found; AI features are unavailable'),
+      'round-163 D7 engine_file_missing has the new bilingual terminal text')
+check(bilingual_entry(game_logic, 'engine_unavailable_banner') is not None,
+      'round-163 D7 the persistent missing-engine banner is bilingual and translated')
 # round-115 (V-06): the gate must actually REJECT a duplicated translation.
 # These fixtures never touch production files; they prove the checker fails
 # closed, so relaxing the helper back to "both sides non-empty" would redden
 # the gate instead of silently blessing an untranslated entry.
-check(bilingual_entry("'engine_busy':{zh:'\u5f15\u64ce\u6b63\u5fd9',en:'Engine is busy'}",
-                      'engine_busy') == ('\u5f15\u64ce\u6b63\u5fd9', 'Engine is busy'),
+check(bilingual_entry("'engine_busy':{zh:'引擎正忙',en:'Engine is busy'}",
+                      'engine_busy') == ('引擎正忙', 'Engine is busy'),
       'V-06 positive fixture: a distinct zh/en pair is accepted')
 for label, fixture in (
         ('identical zh/en text', "'engine_busy':{zh:'Engine is busy',en:'Engine is busy'}"),
         ('empty zh text', "'engine_busy':{zh:'',en:'Engine is busy'}"),
-        ('empty en text', "'engine_busy':{zh:'\u5f15\u64ce\u6b63\u5fd9',en:''}"),
-        ('missing en field', "'engine_busy':{zh:'\u5f15\u64ce\u6b63\u5fd9'}"),
-        ('missing entry', "'engine_ready':{zh:'\u5c31\u7eea',en:'Ready'}")):
+        ('empty en text', "'engine_busy':{zh:'引擎正忙',en:''}"),
+        ('missing en field', "'engine_busy':{zh:'引擎正忙'}"),
+        ('missing entry', "'engine_ready':{zh:'就绪',en:'Ready'}")):
     check(bilingual_entry(fixture, 'engine_busy') is None,
           'V-06 negative fixture is rejected: ' + label)
 check("?msg:'engine_error'" in ai_bridge,
