@@ -119,6 +119,15 @@ check('T(' in source and '_i18n[' in source,
 check('showLocalizedToast(I18N_ACTIVITY_UNAVAILABLE' in source,
       'the new helper follows the export_already_in_progress pattern')
 
+# v1.2.4 round-163 (C3-5): the SAF import callback must remove ONLY its own
+# overlay by id; the generic first-dialog selector deleted unrelated modals.
+check("document.querySelector('.dov[role=\"dialog\"]')" not in source,
+      'C3-5 the import callback no longer deletes the first generic .dov dialog')
+check("document.getElementById('_engineConfigOverlay')" in source,
+      'C3-5 the import callback removes the engine-config overlay by its exact id')
+check("if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay')" in source,
+      'C3-5 the engine-config overlay removal stays null-safe and keeps the file-browser cleanup')
+
 if failures:
     raise SystemExit('round112-saf-i18n-test: source gate FAILED')
 
