@@ -152,6 +152,210 @@ public final class SystemClock {
 }
 """
 
+# v1.2.4 round-168 (B04): the production defersToAutoConfig() decision, executed on
+# host Java for the race (switch turned off before applySettings -> manual branch),
+# full-auto, partial-auto and not-owned vectors.
+DEFER_HARNESS = '''public final class DeferDecisionHarness {
+  static int passed=0,failed=0;
+  static void check(boolean ok,String label){
+    if(ok){passed++;System.out.println("PASS "+label);}
+    else{failed++;System.out.println("FAIL "+label);}
+  }
+@@HELPER@@
+  public static void main(String[] args){
+    check(!defersToAutoConfig(false,true,false),"B04 the switch turned off before applySettings (manual branch) is NOT reported as deferred");
+    check(defersToAutoConfig(true,true,true),"B04 a full autoConfig detection dispatch is reported as deferred");
+    check(defersToAutoConfig(false,true,true),"B04 a partial autoConfig detection dispatch (switch still ON) is reported as deferred");
+    check(!defersToAutoConfig(false,false,true),"B04 threads/hash not owned by an imported autoConfig are NOT deferred");
+    check(!defersToAutoConfig(false,false,false),"B04 nothing is deferred when autoConfig is off");
+    System.out.println("DeferDecisionHarness passed="+passed+" failed="+failed);
+    if(failed!=0) throw new AssertionError("B04 deferral decision matrix failed");
+  }
+}
+'''
+
+# v1.2.4 round-168 (C07): host-Java ELO clamp matrix. The REAL EngineConfigHelper /
+# EngineSettingsHelper classes are compiled against minimal Android/org.json stubs and
+# executed: panel setters clamp 0/500/1320/3190/3500 to 1320..3190; the import validator
+# clamps the same numbers and rejects non-integer / NaN strings.
+ELO_CONTEXT_STUB = '''package android.content;
+public class Context {
+  public Context getApplicationContext() { return this; }
+}
+'''
+
+ELO_LOG_STUB = '''package android.util;
+public final class Log {
+  public static int d(String t,String m){return 0;}
+  public static int i(String t,String m){return 0;}
+  public static int w(String t,String m){return 0;}
+  public static int w(String t,String m,Throwable x){return 0;}
+  public static int e(String t,String m){return 0;}
+  public static int e(String t,String m,Throwable x){return 0;}
+}
+'''
+
+ELO_JSONOBJECT_STUB = '''package org.json;
+public class JSONObject {
+  public JSONObject(){}
+  public JSONObject put(String k,Object v){return this;}
+  public JSONObject put(String k,int v){return this;}
+  public JSONObject put(String k,boolean v){return this;}
+  public JSONObject put(String k,double v){return this;}
+  public JSONObject put(String k,long v){return this;}
+  public String optString(String k,String def){return def;}
+  public JSONObject optJSONObject(String k){return null;}
+  public JSONObject getJSONObject(String k){return new JSONObject();}
+  public String toString(){return "{}";}
+}
+'''
+
+ELO_JSONARRAY_STUB = '''package org.json;
+public class JSONArray {
+  public JSONArray(){}
+  public JSONArray(String s){}
+  public JSONArray put(Object o){return this;}
+  public JSONArray put(int i){return this;}
+  public int length(){return 0;}
+  public JSONObject optJSONObject(int i){return null;}
+  public JSONObject getJSONObject(int i){return new JSONObject();}
+  public String toString(){return "[]";}
+}
+'''
+
+ELO_JSONEX_STUB = '''package org.json;
+public class JSONException extends Exception {
+  public JSONException(String m){super(m);}
+}
+'''
+
+ELO_HARNESS = r"""import com.Regalia.EngineConfigHelper;
+import com.Regalia.EngineSettingsHelper;
+import android.content.Context;
+
+public final class EloClampHarness {
+  static int passed=0, failed=0;
+  static void check(boolean ok,String label){
+    if(ok){passed++;System.out.println("PASS "+label);}
+    else{failed++;System.out.println("FAIL "+label);}
+  }
+  static final class CfgCb implements EngineConfigHelper.Callbacks {
+    boolean ready=false;
+    boolean limitEnabled=false;
+    int lastElo=-1;
+    java.util.List<String> uci=new java.util.ArrayList<String>();
+    public boolean isEngineReady(){return ready;}
+    public boolean isAutoConfigEnabled(){return false;}
+    public int getEngineThreads(){return 4;}
+    public int getEngineHash(){return 64;}
+    public int getEngineMoveOverhead(){return 30;}
+    public int getEngineMultiPV(){return 1;}
+    public boolean getEnginePonder(){return false;}
+    public boolean getEngineShowWDL(){return false;}
+    public int getEngineSkillLevel(){return 20;}
+    public boolean getEngineLimitElo(){return limitEnabled;}
+    public int getEngineElo(){return lastElo;}
+    public boolean setThreadsField(int v){return true;}
+    public boolean setHashField(int v){return true;}
+    public boolean setMoveOverheadField(int v){return true;}
+    public boolean setMultiPVField(int v){return true;}
+    public boolean setPonderField(boolean v){return true;}
+    public boolean setShowWDLField(boolean v){return true;}
+    public boolean setSkillLevelField(int v){return true;}
+    public boolean setLimitEloField(boolean v){limitEnabled=v;return true;}
+    public boolean setEloField(int v){lastElo=v;return true;}
+    public boolean setAutoConfigField(boolean v){return true;}
+    public boolean engineSupportsOption(String name){return true;}
+    public boolean sendSetOptionAndWait(String name,String value){return true;}
+    public EngineConfigHelper.OptionBatchResult sendSetOptionBatch(java.util.List<EngineConfigHelper.OptionRequest> options){return null;}
+    public void sendUciCommand(String command){uci.add(command);}
+    public void notifyEngineInfo(){}
+    public void postJsCallback(String jsExpression){}
+    public void postJsCallback(String eventName,Object... args){}
+  }
+  static final class SetCb implements EngineSettingsHelper.Callbacks {
+    public String getEngineName(){return "Stockfish";}
+    public String getEngineAuthor(){return "A";}
+    public String getCurrentEnginePath(){return "";}
+    public String getEngineVersion(){return "1";}
+    public int getEngineThreads(){return 4;}
+    public int getEngineHash(){return 64;}
+    public int getEngineMoveOverhead(){return 30;}
+    public int getEngineMultiPV(){return 1;}
+    public boolean getEnginePonder(){return false;}
+    public boolean getEngineShowWDL(){return false;}
+    public int getEngineSkillLevel(){return 20;}
+    public boolean getEngineLimitElo(){return false;}
+    public int getEngineElo(){return 2800;}
+    public boolean isAutoConfigEnabled(){return false;}
+    public boolean isEngineReady(){return false;}
+    public void setEngineThreads(int v){}
+    public void setEngineHash(int v){}
+    public void setEngineMoveOverhead(int v){}
+    public void setEngineMultiPV(int v){}
+    public void setEnginePonder(boolean v){}
+    public void setEngineShowWDL(boolean v){}
+    public void setEngineSkillLevel(int v){}
+    public void setEngineLimitElo(boolean v){}
+    public void setEngineElo(int v){}
+    public boolean[] setEngineLimitEloPair(Boolean enabled,Integer elo){return new boolean[]{true,true};}
+    public boolean setAutoConfigEnabled(boolean v){return true;}
+    public void stopAndWaitForBestmove(String callerTag){}
+    public boolean applySettings(){return false;}
+    public void notifyEngineInfo(){}
+    public void postJsCallback(String jsExpression){}
+    public void safeExecute(Runnable r,String tag){}
+    public void reassertEngineOption(String name,String value){}
+  }
+  static int readInt(Object o,String f) throws Exception {
+    java.lang.reflect.Field ff=o.getClass().getDeclaredField(f); ff.setAccessible(true); return ff.getInt(o);
+  }
+  static boolean readBool(Object o,String f) throws Exception {
+    java.lang.reflect.Field ff=o.getClass().getDeclaredField(f); ff.setAccessible(true); return ff.getBoolean(o);
+  }
+  public static void main(String[] args) throws Exception {
+    Context ctx=new Context();
+    int[] inputs={0,500,1320,3190,3500};
+    int[] want={1320,1320,1320,3190,3190};
+    for(int i=0;i<inputs.length;i++){
+      CfgCb cb=new CfgCb();
+      new EngineConfigHelper(ctx,cb).setEngineLimitElo(true,inputs[i]);
+      check(cb.lastElo==want[i],"java setEngineLimitElo(true,"+inputs[i]+") persists elo "+want[i]);
+      CfgCb cbU=new CfgCb(); cbU.ready=true;
+      new EngineConfigHelper(ctx,cbU).setEngineLimitElo(true,inputs[i]);
+      check(cbU.uci.contains("setoption name UCI_Elo value "+want[i]),"java setEngineLimitElo(true,"+inputs[i]+") sends UCI_Elo "+want[i]);
+      CfgCb cb2=new CfgCb();
+      new EngineConfigHelper(ctx,cb2).setElo(inputs[i]);
+      check(cb2.lastElo==want[i],"java setElo("+inputs[i]+") persists elo "+want[i]);
+      CfgCb cb3=new CfgCb();
+      boolean[] res=new EngineConfigHelper(ctx,cb3).setLimitEloPairFromImport(null,Integer.valueOf(inputs[i]));
+      check(res.length==2&&res[1]&&cb3.lastElo==want[i],"java setLimitEloPairFromImport(null,"+inputs[i]+") persists elo "+want[i]);
+    }
+    EngineSettingsHelper sh=new EngineSettingsHelper(ctx,new SetCb());
+    java.lang.reflect.Method m=EngineSettingsHelper.class.getDeclaredMethod("validateSetting",String.class,String.class,int.class);
+    m.setAccessible(true);
+    String[] svals={"0","500","1320","3190","3500"};
+    for(int i=0;i<svals.length;i++){
+      Object ps=m.invoke(sh,"engine.elo",svals[i],Integer.valueOf(1));
+      int v=readInt(ps,"intValue");
+      boolean cl=readBool(ps,"clamped");
+      check(v==want[i]&&cl==(want[i]!=Integer.parseInt(svals[i])),"java import engine.elo="+svals[i]+" clamps to "+want[i]);
+    }
+    String[] bad={"2800.5","NaN","abc",""};
+    for(String b:bad){
+      boolean rejected=false;
+      try{ m.invoke(sh,"engine.elo",b,Integer.valueOf(1)); }
+      catch(java.lang.reflect.InvocationTargetException e){
+        rejected=e.getCause()!=null&&e.getCause().getClass().getSimpleName().equals("ImportRejectException");
+      }
+      check(rejected,"java import engine.elo='"+b+"' is rejected as not-an-integer");
+    }
+    System.out.println("EloClampHarness passed="+passed+" failed="+failed);
+    if(failed!=0) throw new AssertionError("ELO clamp matrix failed");
+  }
+}
+"""
+
 WRITE_BOUNDARY_HARNESS = """import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
@@ -567,8 +771,13 @@ def main() -> int:
         "C3-1: the reader does not capture the go-start ack owner"
     assert "handleBestMove(bestMove, claimedJsRequestId, claimedAckPending," in production, \
         "C3-1: the captured ack owner/pending flag is not passed to handleBestMove"
-    handle_claim = production.find("claimedAckPending = _goStartAckPending;")
-    assert handle_claim > 0 and production.find("claimedAckOwner = _goStartAckOwner;") > handle_claim, \
+    # v1.2.4 round-168 (C05): the two reads must be INSIDE the SAME synchronized
+    #   (_goStartAckLock) body. Comparing text offsets accepted a lock that ended before
+    #   the reads; lock_bodies() extracts the real brace-matched bodies.
+    ack_locked = any("claimedAckPending = _goStartAckPending;" in body
+                     and "claimedAckOwner = _goStartAckOwner;" in body
+                     for body in lock_bodies(production, "synchronized (_goStartAckLock)"))
+    assert ack_locked, \
         "C3-1: the ack owner is not claimed under _goStartAckLock with the pending flag"
     best = method(production, "private void handleBestMove(String uciMove, long jsRequestId, boolean claimedAckPending,")
     assert "long claimedAckOwner, long claimedGoSeq, long claimedSetupSeq)" in production, \
@@ -639,6 +848,22 @@ def main() -> int:
         "C01: readyok dequeue must be FIFO (pollFirst) under the readyok lock"
     print("PASS C01 engine cancel interleaving contract (compensation, setup stop, readyok FIFO)")
 
+    # v1.2.4 round-168 (B04): extract the pure deferral-decision helper from the production
+    # settings importer and execute its matrix on host Java.
+    settings_source = read_source("src/main/java/com/Regalia/EngineSettingsHelper.java", None)
+    defer_helper = method(settings_source, "static boolean defersToAutoConfig(")
+    assert "autoConfigOwnsImportedThreadsHash && autoConfigEnabled" in defer_helper, \
+        "B04: the deferral decision must require autoConfig to be enabled at dispatch time"
+    source_import = method(settings_source, "private void markDeferredToAutoConfig(")
+    assert "defersToAutoConfig(deferredToAutoConfig, autoConfigOwnsImportedThreadsHash," in settings_source, \
+        "B04: the deferral report must use the dispatch-time decision, not the file flag alone"
+    defer_harness = DEFER_HARNESS.replace("@@HELPER@@", defer_helper)
+
+    # v1.2.4 round-168 (C07): the two real config/settings classes are compiled with the
+    # host stubs below and their ELO clamp matrices executed by EloClampHarness.
+    elo_config_src = read_source("src/main/java/com/Regalia/EngineConfigHelper.java", None)
+    elo_settings_src = read_source("src/main/java/com/Regalia/EngineSettingsHelper.java", None)
+
     try:
         baseline_source = read_source(NATIVE, BASELINE_REF)
     except Exception:
@@ -671,6 +896,19 @@ def main() -> int:
         (root / "src" / "TeardownHarness.java").write_text(candidate, encoding="utf-8")
         (root / "src" / "TeardownBaselineHarness.java").write_text(control, encoding="utf-8")
         (root / "src" / "WriteBoundaryHarness.java").write_text(boundary_src, encoding="utf-8")
+        (root / "src" / "DeferDecisionHarness.java").write_text(defer_harness, encoding="utf-8")
+        (root / "src" / "android" / "content").mkdir(parents=True)
+        (root / "src" / "android" / "util").mkdir(parents=True)
+        (root / "src" / "org" / "json").mkdir(parents=True)
+        (root / "src" / "com" / "Regalia").mkdir(parents=True)
+        (root / "src" / "android" / "content" / "Context.java").write_text(ELO_CONTEXT_STUB, encoding="utf-8")
+        (root / "src" / "android" / "util" / "Log.java").write_text(ELO_LOG_STUB, encoding="utf-8")
+        (root / "src" / "org" / "json" / "JSONObject.java").write_text(ELO_JSONOBJECT_STUB, encoding="utf-8")
+        (root / "src" / "org" / "json" / "JSONArray.java").write_text(ELO_JSONARRAY_STUB, encoding="utf-8")
+        (root / "src" / "org" / "json" / "JSONException.java").write_text(ELO_JSONEX_STUB, encoding="utf-8")
+        (root / "src" / "com" / "Regalia" / "EngineConfigHelper.java").write_text(elo_config_src, encoding="utf-8")
+        (root / "src" / "com" / "Regalia" / "EngineSettingsHelper.java").write_text(elo_settings_src, encoding="utf-8")
+        (root / "src" / "EloClampHarness.java").write_text(ELO_HARNESS, encoding="utf-8")
         classes = root / "classes"
         classes.mkdir()
         compiled = subprocess.run(
@@ -679,7 +917,16 @@ def main() -> int:
              str(root / "src" / "android" / "os" / "SystemClock.java"),
              str(root / "src" / "TeardownHarness.java"),
              str(root / "src" / "TeardownBaselineHarness.java"),
-             str(root / "src" / "WriteBoundaryHarness.java")],
+             str(root / "src" / "WriteBoundaryHarness.java"),
+             str(root / "src" / "DeferDecisionHarness.java"),
+             str(root / "src" / "android" / "content" / "Context.java"),
+             str(root / "src" / "android" / "util" / "Log.java"),
+             str(root / "src" / "org" / "json" / "JSONObject.java"),
+             str(root / "src" / "org" / "json" / "JSONArray.java"),
+             str(root / "src" / "org" / "json" / "JSONException.java"),
+             str(root / "src" / "com" / "Regalia" / "EngineConfigHelper.java"),
+             str(root / "src" / "com" / "Regalia" / "EngineSettingsHelper.java"),
+             str(root / "src" / "EloClampHarness.java")],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
         if compiled.returncode:
@@ -690,7 +937,7 @@ def main() -> int:
             subprocess.run([java, "-cp", str(classes), name],
                            text=True, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=120)
-            for name in ("TeardownHarness", "TeardownBaselineHarness", "WriteBoundaryHarness")
+            for name in ("TeardownHarness", "TeardownBaselineHarness", "WriteBoundaryHarness", "DeferDecisionHarness", "EloClampHarness")
         ]
     for result in results:
         print(result.stdout, end="")

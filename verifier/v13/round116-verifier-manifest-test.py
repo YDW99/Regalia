@@ -140,9 +140,13 @@ def main() -> int:
 
     # v1.2.4 round-163 (C4-2..C4-4): documentation contracts only (no build.gradle edits).
     building = (ROOT / "BUILDING.md").read_text(encoding="utf-8")
-    check("releaseKeystorePath=/absolute/path/to/debug.keystore" in building
+    # v1.2.4 round-168 (D02): BUILDING.md now uses release-key placeholders instead of the
+    #   debug keystore as the release example; pin the safe placeholder and the absence of
+    #   both debug-keystore examples.
+    check("releaseKeystorePath=/absolute/path/to/your-release.keystore" in building
+          and "releaseKeystorePath=/absolute/path/to/debug.keystore" not in building
           and "storeFile=/absolute/path/to/debug.keystore" not in building,
-          "C4-2 BUILDING.md documents the real keystore key releaseKeystorePath")
+          "C4-2 BUILDING.md documents the real keystore key releaseKeystorePath with a release-key placeholder")
     check("com.Regalia.debug" in building and "does not require uninstalling the debug build" in building
           and "signed with a different key" in building,
           "C4-3 BUILDING.md explains debug coexistence and same-package signature mismatch")

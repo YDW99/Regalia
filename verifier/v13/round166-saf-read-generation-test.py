@@ -219,14 +219,17 @@ public final class SafReadGenerationHarness {
   public static void main(String[] args) throws Exception {
     // 1) consecutive picks: A starts and blocks; B starts, interrupts A, and wins.
     final SafReadGenerationHarness h = new SafReadGenerationHarness();
-    blockSet.add("A"); contentByReq.put("A", "PGN_A"); contentByReq.put("B", "PGN_B");
+    blockSet.add("A"); blockSet.add("B"); contentByReq.put("A", "PGN_A"); contentByReq.put("B", "PGN_B");
     h._pendingPgnRequestId = "A"; h._pendingPgnRequestClaimed = false;
     h.handlePGNImportResult(new Intent());
     waitFor(() -> started.contains("A"), 2000L);
     final Thread workerA = h._pgnReadThread; // v1.2.4 round-167 (K103): keep it, a fixed sleep proves nothing
     h._pendingPgnRequestId = "B"; h._pendingPgnRequestClaimed = false;
     h.handlePGNImportResult(new Intent());
-    final Thread workerB = h._pgnReadThread;
+    waitFor(() -> started.contains("B"), 2000L);
+    final Thread workerB = h._pgnReadThread; // v1.2.4 round-168 (C06): B is blocked until this
+    //   reference is saved; an unblocked B could finish and clear _pgnReadThread first (random NPE).
+    released.add("B");
     waitFor(() -> h.posted.size() >= 1, 2000L);
     released.add("A"); // A ignores the interrupt and returns late
     workerA.join(2000L);
@@ -295,6 +298,24 @@ public final class SafReadGenerationHarness {
            g.posted.size() == 2 && g.posted.get(1).contains("PGN_G"),
            "posted=" + g.posted);
 
+    // 6) v1.2.4 round-168 (B06): an empty result (the NEW picker was cancelled) releases only
+    //    the new slot; the earlier picked PGN read keeps running and still delivers.
+    final SafReadGenerationHarness k = new SafReadGenerationHarness();
+    blockSet.add("H"); contentByReq.put("H", "PGN_H");
+    k._pendingPgnRequestId = "H"; k._pendingPgnRequestClaimed = false;
+    k.handlePGNImportResult(new Intent());
+    waitFor(() -> started.contains("H"), 2000L);
+    final Thread workerH = k._pgnReadThread;
+    final long genBefore = k._pgnReadGeneration.get();
+    k._pendingPgnRequestId = "I"; k._pendingPgnRequestClaimed = false;
+    k.handlePGNImportResult(null); // the user cancelled the new picker
+    boolean stillAlive = workerH.isAlive() && k._pgnReadGeneration.get() == genBefore;
+    released.add("H");
+    workerH.join(2000L);
+    report("B06 cancelling the new picker keeps the earlier picked PGN read alive and delivers it",
+           stillAlive && k.posted.size() == 1 && k.posted.get(0).contains("PGN_H") && !workerH.isAlive(),
+           "aliveAfterCancel=" + stillAlive + " gen=" + genBefore + "->" + k._pgnReadGeneration.get()
+           + " posted=" + k.posted);
     System.out.println("SafReadGenerationHarness: passed=" + passed + " failed=" + failed);
     if (failed != 0) throw new AssertionError("round166 SAF read generation contract failed");
   }
