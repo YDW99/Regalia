@@ -56,7 +56,11 @@ jobs:
               // v1.2.4 round-161 (N04): strip ANY scheme URL, not only http(s)/www. A model
               //   returning `ftp://…` (or any other `[a-z][a-z0-9+.-]*://`) passed the old
               //   pattern and the Markdown escaping left the plain address in the comment.
-              .replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+/gi, '[link omitted]')
+              // v1.2.4 round-168 (E03): RFC 3986 schemes do not require "//" after the colon
+              //   (data:text/plain,hello / mailto: / javascript:). A colon followed by
+              //   whitespace stays ordinary text ("错误:无法打开文件" / "Note: ..."), so the
+              //   match still needs at least one non-space character right after the scheme.
+              .replace(/(?:[a-z][a-z0-9+.-]*:(?:\/\/)?|www\.)\S+/gi, '[link omitted]')
               .replace(/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}\b/gi, '[commit omitted]')
               .replace(/&/g, '&amp;')
               .replace(/</g, '&lt;')
