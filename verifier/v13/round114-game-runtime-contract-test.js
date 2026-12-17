@@ -1140,7 +1140,9 @@ async function exercise(name,body){
     check(run(s,'__c18Busy===false&&__c18BusyTaken===null'),'C1-8 a busy save slot returns false and does not mark the request taken',run(s,'({v:__c18Busy,t:__c18BusyTaken})'));
     check(run(s,'__c18Ok===true&&__c18Taken===11&&__c18Dup===true&&__c18Counts.imported===1'),'C1-8 a taken request returns true once and duplicate receipts stay true without re-import',run(s,'__c18Counts'));
     check(run(s,'__c18NoPgn===false'),'C1-8 an empty PGN returns false');
-    const src=require('fs').readFileSync(require('path').join(H.root,'src/main/java/com/Regalia/MainActivity.java'),'utf8');
+    // v1.2.4 round-167 (K89): --git-rev must read the Java from that SAME revision, not the worktree.
+    const src=rev?execFileSync('git',['show',rev+':src/main/java/com/Regalia/MainActivity.java'],{cwd:H.root,encoding:'utf8'})
+      :require('fs').readFileSync(require('path').join(H.root,'src/main/java/com/Regalia/MainActivity.java'),'utf8');
     run(s,`
       window.__origDialog=_r94ShowDialog;
       _r94ShowDialog=function(){return {id:'fake'};};
@@ -1200,20 +1202,22 @@ async function exercise(name,body){
     // P1-05: undo guards — white new game no-op; black opening AI e4 undo keeps baseline;
     // normal player undo still works; recovery base still protected.
     run(s,`
-      __newGame();window.__aim=0;
+      // v1.2.4 round-167 (K90): count AI dispatches through the doAIMove() stub in load() —
+      //   __aim was never written by anything and could never fail.
+      __newGame();window.__aiBefore=__aiMoves;
       window.__r165WhiteBefore={h:stateHistory.length,m:moveRecords.length};
       undoMove();
-      window.__r165WhiteAfter={h:stateHistory.length,m:moveRecords.length,redo:_redoStack.length,aim:__aim};
+      window.__r165WhiteAfter={h:stateHistory.length,m:moveRecords.length,redo:_redoStack.length,ai:__aiMoves-__aiBefore};
       dlgPlayerColor='black';dlgChess960=false;dlgChess960SPID=-1;dlgBookMoves=false;dlgOpeningId=null;
       dlgTimeControl={type:'off',baseSec:300,incrementSec:0,delaySec:0};_startGameImpl();
-      window.__aim=0;executeMove({row:6,col:4},{row:4,col:4});
+      window.__aiBefore=__aiMoves;executeMove({row:6,col:4},{row:4,col:4});
       window.__r165BlackBefore={h:stateHistory.length,m:moveRecords.length};
       undoMove();
-      window.__r165BlackAfter={h:stateHistory.length,m:moveRecords.length,redo:_redoStack.length,aim:__aim};
+      window.__r165BlackAfter={h:stateHistory.length,m:moveRecords.length,redo:_redoStack.length,ai:__aiMoves-__aiBefore};
     `);
-    check(run(s,'__r165WhiteBefore.h===1&&__r165WhiteAfter.h===1&&__r165WhiteAfter.m===0&&__r165WhiteAfter.redo===0&&__r165WhiteAfter.aim===0'),
+    check(run(s,'__r165WhiteBefore.h===1&&__r165WhiteAfter.h===1&&__r165WhiteAfter.m===0&&__r165WhiteAfter.redo===0&&__r165WhiteAfter.ai===0'),
       'P1-05 a white new game undo is a no-op',run(s,'({b:__r165WhiteBefore,a:__r165WhiteAfter})'));
-    check(run(s,'__r165BlackBefore.h===2&&__r165BlackAfter.h===1&&__r165BlackAfter.m===0&&__r165BlackAfter.redo===0&&__r165BlackAfter.aim===0'),
+    check(run(s,'__r165BlackBefore.h===2&&__r165BlackAfter.h===1&&__r165BlackAfter.m===0&&__r165BlackAfter.redo===0&&__r165BlackAfter.ai===0'),
       'P1-05 black-opening AI move undo keeps the baseline, redo empty and AI not retriggered',run(s,'({b:__r165BlackBefore,a:__r165BlackAfter})'));
     run(s,`
       playerColor='white';gameState=initState();stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null}];moveRecords=[];gameOver=null;_redoStack=[];window.__aim=0;
@@ -1365,15 +1369,18 @@ async function exercise(name,body){
       onPGNFileRead('[Event "A-late"]\\n\\n1. c4 *',__a);
       onPGNFileReadFailed(__a);
       window.__afterLate={imports:__imports,texts:__texts.slice(),toasts:__toasts.slice()};
-      window.__c=__started[2];
+      // v1.2.4 round-167 (K91): C must be a real bridge request of its own — __started[2]
+      //   was undefined, so this exercised the legacy id-less path instead.
+      importPGNFile();window.__c=__started[2];
+      window.__cActiveBefore=_pgnFileRequestActive;
       onPGNFileReadFailed(__c);
-      window.__afterCurrentFail={toasts:__toasts.slice()};
+      window.__afterCurrentFail={toasts:__toasts.slice(),started:__started.slice(),c:__c,before:__cActiveBefore};
     `);
     check(run(s,"__afterB.imports===1&&__afterB.texts.length===1&&__afterB.texts[0].indexOf('B')>=0"),
       'B18 JS two consecutive picks: the newer file wins',run(s,'__afterB'));
     check(run(s,'__afterLate.imports===1&&__afterLate.toasts.length===0'),
       'B18 JS late old read/failure cannot replace the newer import or overwrite feedback',run(s,'__afterLate'));
-    check(run(s,'__afterCurrentFail.toasts.length===1'),
+    check(run(s,'__afterCurrentFail.toasts.length===1&&__afterCurrentFail.started.length===3&&__afterCurrentFail.c===__afterCurrentFail.started[2]&&__afterCurrentFail.c===__afterCurrentFail.before&&__afterCurrentFail.c!==__a&&__afterCurrentFail.c!==__b'),
       'B18 JS a failure for the active request still notifies the user',run(s,'__afterCurrentFail'));
 
     // B19: while an analyze-first save is pending, save/import re-entry is rejected;
@@ -1474,20 +1481,22 @@ async function exercise(name,body){
       window.__c7MakeMoves=function(){moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},notation:'e4',isCastling:false,promotion:null,time:null,clockSec:300}];};
       window.__c7Clocks=function(){gameClocks={type:'fischer',baseSec:300,incrementSec:0,delaySec:0,white:{remainingSec:250,displayRemainingSec:250,lastMoveTimestamp:performance.now()},black:{remainingSec:300,displayRemainingSec:300,lastMoveTimestamp:performance.now()}};};
       window.__c7Eval={size:1,keys:function(){return [1];},peek:function(){return {eval:50,mate:0};},has:function(){return true;},clear:function(){this.size=0;},set:function(){},delete:function(){},get:function(){return null;}};
-      window.__c7Run=function(pgn){
+      window.__c7Run=function(pgn,init){
         __c7MakeMoves();__c7Clocks();_reviewEvalCache=__c7Eval;
+        // v1.2.4 round-167 (K92/K93): each case configures its own clocks / move time /
+        //   eval source AFTER the defaults, instead of mutating state the helper resets.
+        if(typeof init==='function')init();
         _buildPGNString=function(){return pgn;};
         __c7Runs=0;_pendingActionAfterSave=function(){__c7Runs++;};
         _savePGNYes();__c7AnnCb(true);
         onPGNExportStarted('req-c7');_pgnExportReceipt(true,'req-c7');
-        return {runs:__c7Runs,pending:!!_pgnExportPendingAction,built:window.__c7Pgn};
+        return {runs:__c7Runs,pending:!!_pgnExportPendingAction,built:window.__c7Pgn,
+                timed:!!gameClocks,time:(moveRecords[0]||{}).time||null};
       };
       window.__c7Good=__c7Run('[Event "T"]\\n[%clk 0:05:00]\\n1. e4 {[%clk 0:05:00] [%eval 0.50]} *');
       window.__c7NoClk=__c7Run('[Event "T"]\\n1. e4 {[%eval 0.50]} *');
-      gameClocks=null;moveRecords[0].time='3.0';
-      window.__c7NoEmt=__c7Run('[Event "T"]\\n\\n1. e4 *');
-      moveRecords[0].time=null;
-      window.__c7NoEval=__c7Run('[Event "T"]\\n\\n1. e4 *');
+      window.__c7NoEmt=__c7Run('[Event "T"]\\n1. e4 {[%eval 0.50]} *',function(){gameClocks=null;moveRecords[0].time='3.0';});
+      window.__c7NoEval=__c7Run('[Event "T"]\\n1. e4 {[%clk 0:05:00]} *');
       // source change between build and receipt: mutate clockSec after construction
       __c7MakeMoves();__c7Clocks();_reviewEvalCache=__c7Eval;
       _buildPGNString=function(){return '[Event "T"]\\n1. e4 {[%clk 0:05:00] [%eval 0.50]} *';};
@@ -1498,8 +1507,8 @@ async function exercise(name,body){
     `);
     check(run(s,'__c7Good.runs===1&&__c7Good.pending===false'),'CR#07 a complete timed PGN with clocks/eval annotations is accepted by the receipt',run(s,'__c7Good'));
     check(run(s,'__c7NoClk.runs===0&&__c7NoClk.pending===false'),'CR#07 a PGN truncated of [%clk] data fails the receipt and cancels the follow-up',run(s,'__c7NoClk'));
-    check(run(s,'__c7NoEmt.runs===0&&__c7NoEmt.pending===false'),'CR#07 an untimed PGN truncated of [%emt] data fails the receipt',run(s,'__c7NoEmt'));
-    check(run(s,'__c7NoEval.runs===0&&__c7NoEval.pending===false'),'CR#07 a PGN truncated of [%eval] annotations fails the receipt',run(s,'__c7NoEval'));
+    check(run(s,'__c7NoEmt.runs===0&&__c7NoEmt.pending===false&&__c7NoEmt.timed===false&&__c7NoEmt.time===\'3.0\''),'CR#07 an untimed PGN truncated of [%emt] data fails the receipt',run(s,'__c7NoEmt'));
+    check(run(s,'__c7NoEval.runs===0&&__c7NoEval.pending===false&&__c7NoEval.timed===true'),'CR#07 a PGN truncated of [%eval] annotations fails the receipt',run(s,'__c7NoEval'));
     check(run(s,'__c7Changed.runs===0&&__c7Changed.pending===false'),'CR#07 changing the clock/time source after construction fails the receipt',run(s,'__c7Changed'));
 
     // CR#01: cancel receipts settle the page attempt / pending save immediately.
