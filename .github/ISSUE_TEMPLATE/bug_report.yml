@@ -1,7 +1,7 @@
 name: Bug 报告
 description: 报告 Regalia 应用中的 Bug 或异常行为
 title: "[Bug] "
-labels: ["bug", "triage"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:

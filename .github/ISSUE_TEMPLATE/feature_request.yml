@@ -1,7 +1,7 @@
 name: 功能请求
 description: 为 Regalia 提出新功能或改进建议
 title: "[Feature] "
-labels: ["enhancement", "triage"]
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
