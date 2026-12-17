@@ -1028,8 +1028,8 @@ jobs:
             exit 1
           fi
           # FIX-18 / V-01: every fixed oracle must be present in this fresh
-          # gate repository. A no-op fetch or an unreadable object is fatal,
-          # never a zero-check success.
+          #   gate repository. A no-op fetch or an unreadable object is fatal,
+          #   never a zero-check success.
           for OBJECT in "$BASE" "$R112_BASE"; do
             if ! git rev-parse --verify -q "$OBJECT^{commit}" >/dev/null; then
               echo "::error::fixed baseline object $OBJECT is not reachable in the gate tree"
@@ -1272,12 +1272,12 @@ jobs:
           run_guard verifier/v13/o07-recovery-prompt-test.js node
           run_guard verifier/v13/o04-pgn-worker-test.js node
           # v1.2.4 round-113: the evaluation contract also loads the production
-          # bundle, which fails unless committed HTML, full in-memory assembly
-          # and real build-chess.py output are byte-identical (AGPL header included).
+          #   bundle, which fails unless committed HTML, full in-memory assembly
+          #   and real build-chess.py output are byte-identical (AGPL header included).
           run_guard verifier/v13/round113-eval-contract-test.js node
           # v1.2.4 round-113: execute the workflow's real github-script bodies
-          # against local fixtures (no network): manual issue-number validation,
-          # bounded/sanitized public AI output, fork 403 fallback and job timeouts.
+          #   against local fixtures (no network): manual issue-number validation,
+          #   bounded/sanitized public AI output, fork 403 fallback and job timeouts.
           run_guard verifier/v13/round113-workflow-contract-test.js node
 
           # v1.2.4 round-112: the Java guardrails need the setup-java step
@@ -1303,11 +1303,11 @@ jobs:
           defer_guardrails=0
 
           # v1.2.4 round-115: the Java conditional-risk battery. V-06's bilingual
-          # negative fixtures live in round112-engine-error-test.py, which
-          # round112-run-all already runs; this runner adds the P2-22 / P2-13
-          # host-Java contracts with their fixed-baseline A/B controls. Same
-          # fail-closed contract: every script must exist, exit zero and emit a
-          # real PASS assertion. Host Java uses JDK 17.
+          #   negative fixtures live in round112-engine-error-test.py, which
+          #   round112-run-all already runs; this runner adds the P2-22 / P2-13
+          #   host-Java contracts with their fixed-baseline A/B controls. Same
+          #   fail-closed contract: every script must exist, exit zero and emit a
+          #   real PASS assertion. Host Java uses JDK 17.
           run_guard verifier/v13/round115-run-all.py python3
 
           # v1.2.4 round-116: performance contracts, the streaming eval-cache write
@@ -1324,6 +1324,13 @@ jobs:
           run_guard verifier/v13/wiki-facts.py python3
           run_guard verifier/v13/wiki-links.py python3
           run_guard verifier/v13/wiki-ledger.py python3
+          # v1.2.4 round-165 (A04): twin/linearity gates join the live battery.
+          #   run_guard only ::notice::s a missing file, so the existence check
+          #   below is explicit and fail-closed.
+          test -f verifier/runs/r67-bench.js
+          test -f verifier/runs/round96-behavior-checks.js
+          run_guard verifier/runs/r67-bench.js node
+          run_guard verifier/runs/round96-behavior-checks.js node
           defer_guardrails=0
           # v1.2.4 round-139o: the deferred read-only guardrails run HERE, after every
           #   tree-writing guardrail has finished, so no reader can observe a half-written
@@ -1493,8 +1500,8 @@ jobs:
           fi
 
           # FIX-16 (T-33 for this branch): cp -a brought the 0755 working-tree
-          #   mode, but gradlew is NOT in add-pathspecs.txt (protected), so
-          #   the INDEX still says 100644. Stage the mode-only change
+          #   mode, but gradlew is NOT in add-pathspecs.txt (protected), so the
+          #   INDEX still says 100644. Stage the mode-only change
           #   explicitly; the resulting commit records 100755 for real.
           #   This is why issue 65 no longer needs a separate manual push
           #   on whichever branch this workflow commits to.
