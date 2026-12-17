@@ -54,8 +54,10 @@ jobs:
           days-before-pr-close: 7
 
           # --- Exemptions ---
-          exempt-issue-labels: 'pinned,help wanted,bug,enhancement,in-progress'
-          exempt-pr-labels: 'pinned,in-progress,wip'
+          # Issue #75 (scheme B): reference only labels that exist in this repository.
+          # No repository label is designated for PR exemptions, so keep that list empty.
+          exempt-issue-labels: 'help wanted,bug,enhancement'
+          exempt-pr-labels: ''
           exempt-all-milestones: true
           exempt-all-assignees: false
 
