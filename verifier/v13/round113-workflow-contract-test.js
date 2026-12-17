@@ -56,6 +56,54 @@ function actionScript(name, stepName) {
   return body.join('\n');
 }
 
+// The verifier battery is a `run: |` shell step (not a github-script step), so it needs
+// its own extractor.
+function batteryScript() {
+  const lines = workflow('unzip-folder-optimized.yml').split('\n');
+  const step = lines.findIndex((line) => line.trim() === '- name: Run verifier battery');
+  assert.notEqual(step, -1, 'missing step Run verifier battery');
+  const run = lines.findIndex((line, index) => index > step && line.trim() === 'run: |');
+  assert.notEqual(run, -1, 'missing run body for Run verifier battery');
+  const indent = lines[run].match(/^\s*/)[0].length + 2;
+  const body = [];
+  for (let i = run + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.trim() && line.match(/^\s*/)[0].length < indent) break;
+    body.push(line.trim() ? line.slice(indent) : '');
+  }
+  return body.join('\n');
+}
+
+// Replay the battery's run_guard() sequence: which files it would invoke, whether the call
+// sits inside a branch/loop/function (depth > 0) and whether a deferred call is flushed.
+function scanBattery(script) {
+  const calls = [];
+  let depth = 0;
+  let inFunction = false;
+  let deferred = false;
+  let flushAt = -1;
+  const lines = script.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (!line || line.startsWith('#')) continue;
+    if (inFunction) { if (line === '}') inFunction = false; continue; }
+    if (/^[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{$/.test(line)) { inFunction = true; continue; }
+    const opener = /^(if|for|while|until|case)\b/.test(line);
+    const closer = /^(fi|done|esac)\b/.test(line);
+    if (opener || closer) {
+      const inlinePops = (line.match(/;\s*(fi|done|esac)\s*$/g) || []).length;
+      depth += (opener ? 1 : 0) - (closer ? 1 : 0) - inlinePops;
+      continue;
+    }
+    if (line === 'defer_guardrails=1') { deferred = true; continue; }
+    if (line === 'defer_guardrails=0') { deferred = false; continue; }
+    if (line === 'run_queued') { if (flushAt < 0) flushAt = i; continue; }
+    const match = line.match(/^run_guard\s+(\S+)\s+(\S+)$/);
+    if (match) calls.push({ file: match[1], runner: match[2], depth, deferred, at: i });
+  }
+  return { calls, flushAt };
+}
+
 async function execute(script, sandbox) {
   const quiet = { log() {}, info() {}, warn() {}, error() {} };
   const context = vm.createContext({ console: quiet, ...sandbox });
@@ -160,10 +208,15 @@ function checkDocumentationContracts() {
     assert.equal(count, file === 'verifier/v13/source-gate.py' ? 2 : 1,
       `${file} is invoked ${count} times on the battery path`);
   }
+  // v1.2.4 round-167 (K85): the old pattern accepted ANY tail, so a leftover `|| true`
+  //   still counted as a call while swallowing the gate's failure. Require the complete
+  //   invocation shape, including its one allowed argument.
   const gateBranches = [...unzip.matchAll(
-    /^\s+(?:REGALIA_STAGE_MANIFEST="\$STAGE_MANIFEST"\s+)?python3\s+verifier\/v13\/source-gate\.py[^\n]*$/gm,
+    /^\s+(REGALIA_STAGE_MANIFEST="\$STAGE_MANIFEST"\s+)?python3\s+verifier\/v13\/source-gate\.py\s+--base\s+"\$REGALIA_R77_BASE"\s*$/gm,
   )];
-  assert.equal(gateBranches.length, 2, 'the v13 source-gate if/else branches changed shape');
+  assert.equal(gateBranches.length, 2, 'the v13 source-gate if/else branches lost their exact invocation shape');
+  assert.equal(gateBranches.filter((match) => match[1]).length, 1,
+    'exactly one v13 source-gate branch may carry REGALIA_STAGE_MANIFEST');
   const gateBefore = unzip.slice(0, gateBranches[0].index).trimEnd().split('\n').pop();
   assert.match(gateBefore, /^\s*if \[ -n "\$STAGE_MANIFEST" \]; then\s*$/,
     'the first v13 source-gate call is not directly the then-branch of STAGE_MANIFEST');
@@ -185,6 +238,17 @@ function checkDocumentationContracts() {
   // v1.2.4 round-152: forbidden-suffix-test.py joins the battery (32 -> 33).
   // v1.2.4 round-165: r67-bench.js + round96-behavior-checks.js join (33 -> 35).
   assert.equal(batteryCount, 35, 'documented verifier battery size is stale');
+  // v1.2.4 round-167 (K86): a count cannot see a required entry parked in a branch that
+  //   never runs (e.g. `if false`), or a deferred one that no run_queued call flushes.
+  const battery = scanBattery(batteryScript());
+  for (const required of ['verifier/runs/r67-bench.js', 'verifier/runs/round96-behavior-checks.js']) {
+    const hits = battery.calls.filter((call) => call.file === required);
+    assert.equal(hits.length, 1, `${required} is not invoked exactly once on the battery path`);
+    assert.equal(hits[0].depth, 0, `${required} sits inside a branch that may never run`);
+    assert.ok(!hits[0].deferred || battery.flushAt > hits[0].at,
+      `${required} is deferred and never flushed by run_queued`);
+  }
+  pass('the two verifier/runs harnesses are reached once each on the normal gate path');
   assert.ok(verification.includes(`上跑 **${batteryCount} 项**`));
   assert.ok(verification.includes(`实际执行的 ${batteryCount} 个顶层检查项`));
   const known = fs.readFileSync(path.join(ROOT, 'docs/wiki/Known-Issues.md'), 'utf8');
@@ -275,6 +339,15 @@ async function main() {
   assert.ok(publicBody.includes('＠maintainer'));
   assert.ok(publicBody.includes('&lt;script&gt;'));
   pass('harmless prompt-injection fixture cannot publish active links, mentions, HTML or Markdown');
+
+  // v1.2.4 round-167 (K87): the mixed fixture above cannot tell "address removed" from
+  //   "address Markdown-escaped" — a www-only answer pins the replaced text itself.
+  const wwwOnly = summarySandbox('www.evil.example');
+  await execute(summaryScript, wwwOnly.sandbox);
+  assert.equal(wwwOnly.calls.comments.length, 1);
+  assert.equal(wwwOnly.calls.comments[0].body,
+    'AI summary (automated; links and mentions removed): \\[link omitted\\]');
+  pass('a www.-only answer becomes the exact escaped placeholder instead of a Markdown-escaped address');
 
   const long = summarySandbox('A'.repeat(5000));
   await execute(summaryScript, long.sandbox);

@@ -211,6 +211,12 @@ for(const [input,want] of [[500,1320],[3190,3190],[3500,3190],[NaN,2800]]){
   check(run('__r165Elo')===want&&run('engineSettingsData.elo')===want,
     `B03 JS _applyConfigElo(${Number.isNaN(input)?'NaN':input}) clamps to ${want}`,run('__r165Elo'));
 }
+// round-167 (K84): the field goes through _commitEloInput(); emptying it must keep the
+//   committed 3190, not fall back to the helper's 2800 default.
+run("engineSettingsData={elo:3190,limitStrength:true};window.__eloSent=[];window.__eloInput={value:'',valueAsNumber:NaN};");
+run("_commitEloInput(window.__eloInput);window.__r167Elo=__eloSent[__eloSent.length-1];");
+check(run('__eloInput.value')===3190&&run('engineSettingsData.elo')===3190&&run('__r167Elo')===3190,
+  'K84 _commitEloInput() on an emptied field keeps the committed 3190 in the field, the config and the bridge');
 
 console.log(`round113-eval-contract: passed=${passed} total=${total}`);
 if(passed!==total)process.exitCode=1;
