@@ -111,6 +111,20 @@ def method(source: str, signature: str) -> str:
     raise AssertionError(f"unterminated production method: {signature}")
 
 
+def lock_bodies(source: str, lock: str) -> list[str]:
+    """Every `lock` block in source, brace-for-brace.
+
+    The lock text existing (or sitting before a write) proves nothing: an empty
+    `synchronized (lock) {}` followed by an unlocked write keeps every offset
+    ordered. Callers must look INSIDE these bodies.
+    """
+    bodies, index = [], source.find(lock)
+    while index >= 0:
+        bodies.append(method(source[index:], lock))
+        index = source.find(lock, index + len(lock))
+    return bodies
+
+
 def toolchain() -> tuple[str, str]:
     # round-122 (R122-16): Path("") is truthy (PosixPath('.')), so the PATH
     #   fallback was dead code — judge the raw env string before building a Path.
@@ -569,36 +583,43 @@ def main() -> int:
 
     # v1.2.4 round-163 (C3-2): every ponder clear goes through the ownership lock;
     # startPonder publishes _isPondering and its setup generation together.
+    # v1.2.4 round-167 (K99/K100): every check below runs on the lock BODY — the lock
+    #   text existing (or an offset being ordered) accepted an empty lock block.
     assert "private void _clearPonderingFlag()" in production, \
         "C3-2: the locked ponder-clear helper disappeared"
     clear_helper = method(production, "private void _clearPonderingFlag()")
-    assert "synchronized (_discardFlagLock)" in clear_helper and "_isPondering = false;" in clear_helper, \
-        "C3-2: _clearPonderingFlag must clear the flag under _discardFlagLock"
+    clear_locks = lock_bodies(clear_helper, "synchronized (_discardFlagLock)")
+    assert any("_isPondering = false;" in body for body in clear_locks), \
+        "C3-2: _clearPonderingFlag must clear the flag INSIDE the _discardFlagLock body"
+    assert clear_helper.count("_isPondering = false;") == \
+        sum(body.count("_isPondering = false;") for body in clear_locks), \
+        "C3-2: _clearPonderingFlag writes _isPondering outside the _discardFlagLock body"
     start_ponder = method(production, "public void startPonder(")
-    sp_lock = start_ponder.find("synchronized (_discardFlagLock)")
-    sp_if = start_ponder.find("if (_isPondering)", sp_lock)
-    sp_set = start_ponder.find("_isPondering = true;", sp_lock)
-    sp_seq = start_ponder.find("_goSetupSeq++;", sp_lock)
-    assert sp_lock > 0 and sp_if > sp_lock and sp_set > sp_if and sp_seq > sp_set, \
-        "C3-2: startPonder must check/set _isPondering and bump _goSetupSeq in one locked section"
     assert start_ponder.count("_isPondering = true;") == 1, \
         "C3-2: startPonder has an unlocked _isPondering=true assignment"
+    sp_body = next((body for body in lock_bodies(start_ponder, "synchronized (_discardFlagLock)")
+                    if "_isPondering = true;" in body), "")
+    sp_if = sp_body.find("if (_isPondering)")
+    sp_set = sp_body.find("_isPondering = true;")
+    sp_seq = sp_body.find("_goSetupSeq++;")
+    assert sp_body and 0 <= sp_if < sp_set < sp_seq, \
+        "C3-2: startPonder must check/set _isPondering and bump _goSetupSeq inside one lock body"
     ponderhit = method(production, "public void ponderHit()")
-    assert "synchronized (_discardFlagLock)" in ponderhit and "if (_wasPondering) _isPondering = false;" in ponderhit, \
-        "C3-2: ponderhit must check/clear _isPondering under _discardFlagLock"
+    assert any("if (_wasPondering) _isPondering = false;" in body
+               for body in lock_bodies(ponderhit, "synchronized (_discardFlagLock)")), \
+        "C3-2: ponderhit must check/clear _isPondering INSIDE the _discardFlagLock body"
     stop_p = method(production, "public void stopPonder()")
-    assert "synchronized (_discardFlagLock)" in stop_p and "if (_wasPondering) _isPondering = false;" in stop_p, \
-        "C3-2: stopPonder must check/clear _isPondering under _discardFlagLock"
+    assert any("if (_wasPondering) _isPondering = false;" in body
+               for body in lock_bodies(stop_p, "synchronized (_discardFlagLock)")), \
+        "C3-2: stopPonder must check/clear _isPondering INSIDE the _discardFlagLock body"
     reset_m = method(production, "private void resetEngineRuntimeState()")
-    r_lock = reset_m.find("synchronized (_discardFlagLock)")
-    r_clear = reset_m.find("_isPondering = false;")
-    assert r_lock > 0 and r_clear > r_lock, \
-        "C3-2: resetEngineRuntimeState must clear _isPondering under _discardFlagLock"
+    assert any("_isPondering = false;" in body
+               for body in lock_bodies(reset_m, "synchronized (_discardFlagLock)")), \
+        "C3-2: resetEngineRuntimeState must clear _isPondering INSIDE the _discardFlagLock body"
     handle_best = method(production, "private void handleBestMove(String uciMove, long jsRequestId, boolean claimedAckPending,")
-    hb_clear = handle_best.find("_isPondering = false;")
-    hb_lock = handle_best.rfind("synchronized (_discardFlagLock)", 0, hb_clear)
-    assert hb_lock > 0, \
-        "C3-2: handleBestMove can clear _isPondering outside the ownership lock"
+    assert any("_isPondering = false;" in body
+               for body in lock_bodies(handle_best, "synchronized (_discardFlagLock)")), \
+        "C3-2: handleBestMove clears _isPondering outside the ownership lock body"
     print("PASS C3-2 every ponder state transition is serialized under _discardFlagLock")
 
     restart = method(production, "public void restartEngine()")

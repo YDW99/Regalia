@@ -416,9 +416,14 @@ exercise('round-163 B1 review step survives save/restore; v2 snapshots stay comp
     stateHistory=[{state:cloneS(initState()),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:null}];
     moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},notation:'e4',san:'e4',color:'white'},{from:{row:1,col:4},to:{row:3,col:4},notation:'e5',san:'e5',color:'black'}];
     gameState=_m2;_redoStack=[];
+    window.__liveFen=generateFEN(gameState);
     enterReview();reviewGoTo(1);
     window.__reviewFen=generateFEN(reviewStates[1].state);
-    window.__snapReview=_recoveryBuildSnapshot();
+    // v1.2.4 round-167 (K98): save through the REAL entry point and read the serialized
+    //   record, so a save that writes the review board as the live board cannot hide
+    //   behind a direct _recoveryBuildSnapshot() call.
+    window.__saveResult=window._saveRecoverySnapshot(true);
+    window.__snapReview=JSON.parse(localStorage.getItem('Regalia_recovery')||'null');
     exitReview();
     reviewMode=false;reviewStep=undefined;reviewStates=[];
     window.__evalsBefore=__liveEvals;window.__aiBefore=__ai;
@@ -428,6 +433,9 @@ exercise('round-163 B1 review step survives save/restore; v2 snapshots stay comp
   check(run(s,'__snapReview.schemaVersion===3&&__snapReview.review&&__snapReview.review.active===true&&__snapReview.review.step===1'),'B1 a review at step 1 saves schema v3 with review.active/step',run(s,'__snapReview.review'));
   check(run(s,'__appliedReview===true&&__afterReview.mode===true&&__afterReview.step===1&&__afterReview.liveFen===__reviewFen'),'B1 restore re-enters review at the saved step k',run(s,'__afterReview'));
   check(run(s,'__afterReview.evals===0&&__afterReview.ai===0'),'B1 review restore does not dispatch a live-position eval or AI move',run(s,'__afterReview'));
+  check(run(s,'__saveResult.attempted===true&&__saveResult.localOk===true&&__snapReview.exitSave===true'),'B1 the real save entry point wrote the exit snapshot',run(s,'({save:__saveResult,exitSave:__snapReview&&__snapReview.exitSave})'));
+  run(s,`exitReview();window.__afterRestoreExit=generateFEN(gameState);`);
+  check(run(s,'__afterRestoreExit===__liveFen'),'B1 leaving the restored review returns to the live position after 1... e5',run(s,'({got:__afterRestoreExit,want:__liveFen})'));
   // v2 compatibility: a snapshot without schemaVersion/review restores as a live game.
   run(s,`
     window.__snapV2=JSON.parse(JSON.stringify(__snapReview));delete __snapV2.schemaVersion;delete __snapV2.review;
