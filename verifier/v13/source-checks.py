@@ -87,6 +87,16 @@ engine_path=ROOT/engine_rel
 tracked=subprocess.check_output(['git','ls-files','--',engine_rel],cwd=ROOT,text=True).strip()
 ignored=subprocess.run(['git','check-ignore','-q',engine_rel],cwd=ROOT).returncode==0
 check(not engine_path.exists() or (not tracked and ignored),'engine build input absent or untracked and ignored')
+# v1.2.4 round-170 (WebView 84 baseline): shipped page JS must not call APIs
+#   newer than Chrome 84 (Array.at / String.replaceAll / structuredClone /
+#   Object.hasOwn). Negative guard for the ai-bridge plain-object fallback.
+_asset_js = '\n'.join(p.read_text(encoding='utf-8') for p in sorted((ROOT/'src/main/assets/chess.src').glob('*.js')))
+_asset_js += '\n' + read('src/main/assets/stats.html')
+_forbidden_api = re.compile(r'Object\.hasOwn\s*\(|structuredClone\s*\(|\.replaceAll\s*\(|\.at\s*\(')
+# Negative self-test: spaced call forms must also be caught (CodeRabbit PR #77).
+_forbidden_samples = ('Object.hasOwn (o, k)', 'structuredClone (o)', 's.replaceAll (/a/, "b")', 'a.at (0)')
+check(not _forbidden_api.search(_asset_js) and all(_forbidden_api.search(s) for s in _forbidden_samples),
+      'shipped page JS stays within WebView 84 API floor')
 
 for label,ok in checks: print(('PASS ' if ok else 'FAIL ')+label)
 print('source-checks passed=%d total=%d'%(sum(ok for _,ok in checks),len(checks)))

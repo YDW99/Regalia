@@ -10629,9 +10629,11 @@ function openStatsPage(bypassCompletenessCheck){
     }else{
       // Plain-object fallback (defensive — current code always uses Map)
       for(const k in _visualAnnotationsCache){
-        // v1.2.3 round-38 (SonarCloud S6653): use Object.hasOwn instead of
-        //   .hasOwnProperty (safer against shadowed hasOwnProperty, ES2022).
-        if(!Object.hasOwn(_visualAnnotationsCache,k))continue;
+        // v1.2.4 round-170 (WebView 84 baseline): Object.hasOwn needs Chrome
+        //   93+ and throws on the supported WebView 84-92 floor (same fix as
+        //   state-store.js round-46 PR53 CR#8). Use the ES3-safe, shadow-proof
+        //   Object.prototype.hasOwnProperty.call instead.
+        if(!Object.prototype.hasOwnProperty.call(_visualAnnotationsCache,k))continue;
         if(k==='_initial')continue;
         const v=_visualAnnotationsCache[k];
         if(!v||(!v.csl&&!v.cal))continue;
