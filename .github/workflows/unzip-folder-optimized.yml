@@ -483,12 +483,43 @@ jobs:
           #   `set -e` and the whole verifier_gate job exits 1 before the battery
           #   ever runs (observed on run 47741692985).
           # v1.2.4 round-167 (N08): the battery EXECUTES two verifier/runs
-          #   harnesses that FIX-19 did not cover; take them from the same
-          #   trusted object, they stay at verifier/runs/ in the gate tree.
+          #   harnesses that FIX-19 did not cover; they stay at verifier/runs/
+          #   in the gate tree.
+          # v1.2.4 round-169 (idx 85): a pull_request base predates a newly
+          #   added harness, so archiving it from TRUSTED_SHA exited 128 and the
+          #   whole gate failed BEFORE the battery. Bootstrap path, PR events
+          #   ONLY: when (and only when) the base lacks either harness, take both
+          #   from this pinned, already-reviewed commit. v11/v13 keep using
+          #   TRUSTED_SHA and nothing is ever read from the PR head; push and
+          #   workflow_dispatch keep the single TRUSTED_SHA source unchanged.
+          #   Update this pin only after a reviewed harness revision has landed
+          #   on the default branch (direct push, per FIX-19) and is reachable
+          #   by git cat-file; the bootstrap fails closed if it is not.
+          HARNESS_SHA="$TRUSTED_SHA"
+          if [ "${{ github.event_name }}" = "pull_request" ] \
+              && { ! git cat-file -e "$TRUSTED_SHA:verifier/runs/r67-bench.js" 2>/dev/null \
+                   || ! git cat-file -e "$TRUSTED_SHA:verifier/runs/round96-behavior-checks.js" 2>/dev/null; }; then
+            HARNESS_SHA='1b1edab3163a6d05f1a22d5cf1872a93d67f122e'
+            if ! printf '%s' "$HARNESS_SHA" | grep -Eq '^[0-9a-f]{40}$' \
+                || printf '%s' "$HARNESS_SHA" | grep -Eq '^0{40}$'; then
+              echo "::error::harness bootstrap pin is missing or invalid"
+              exit 1
+            fi
+            if ! git cat-file -e "$HARNESS_SHA^{commit}" 2>/dev/null; then
+              git fetch --no-tags https://github.com/YDW99/Regalia.git "$HARNESS_SHA"
+            fi
+            git cat-file -e "$HARNESS_SHA^{commit}"
+            echo "ℹ️ PR base $TRUSTED_SHA lacks the verifier/runs harnesses; using pinned reviewed commit $HARNESS_SHA"
+          fi
           if ! git archive "$TRUSTED_SHA" verifier/v11 verifier/v13 \
+              | tar -x --strip-components=1 -C /tmp/trusted-verifier; then
+            echo "::error::trusted object $TRUSTED_SHA has no complete verifier/v11 + verifier/v13 archive"
+            exit 1
+          fi
+          if ! git archive "$HARNESS_SHA" \
               verifier/runs/r67-bench.js verifier/runs/round96-behavior-checks.js \
               | tar -x --strip-components=1 -C /tmp/trusted-verifier; then
-            echo "::error::trusted object $TRUSTED_SHA has no complete verifier/v11 + verifier/v13 + verifier/runs harness archive"
+            echo "::error::harness object $HARNESS_SHA has no complete verifier/runs archive"
             exit 1
           fi
           test -f /tmp/trusted-verifier/v11/source-gate.py
@@ -1351,9 +1382,11 @@ jobs:
           #   below is explicit and fail-closed.
           test -f verifier/runs/r67-bench.js
           test -f verifier/runs/round96-behavior-checks.js
+          # v1.2.4 round-169: r67-bench.js asserts wall-clock parse/child timings, so it
+          #   must run serially; flush the queued wiki gates after these two harnesses.
+          defer_guardrails=0
           run_guard verifier/runs/r67-bench.js node
           run_guard verifier/runs/round96-behavior-checks.js node
-          defer_guardrails=0
           # v1.2.4 round-139o: the deferred read-only guardrails run HERE, after every
           #   tree-writing guardrail has finished, so no reader can observe a half-written
           #   chess.html. A failure here fails the step exactly like a serial one.
