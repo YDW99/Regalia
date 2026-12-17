@@ -427,6 +427,9 @@ exercise('round-163 B1 review step survives save/restore; v2 snapshots stay comp
     exitReview();
     reviewMode=false;reviewStep=undefined;reviewStates=[];
     window.__evalsBefore=__liveEvals;window.__aiBefore=__ai;
+    // v1.2.4 round-168 (C02): the ready state is EXPLICIT. Without it doAIMove()'s
+    //   _engineReady guard masked a restore that dispatched the live position before review.
+    _engineReady=true;
     window.__appliedReview=_recoveryApplySnapshot(__snapReview);
     window.__afterReview={mode:reviewMode,step:reviewStep,fens:reviewStates&&reviewStates.length?generateFEN(gameState):'',liveFen:generateFEN(gameState),evals:__liveEvals-__evalsBefore,ai:__ai-__aiBefore};
   `);
@@ -434,15 +437,19 @@ exercise('round-163 B1 review step survives save/restore; v2 snapshots stay comp
   check(run(s,'__appliedReview===true&&__afterReview.mode===true&&__afterReview.step===1&&__afterReview.liveFen===__reviewFen'),'B1 restore re-enters review at the saved step k',run(s,'__afterReview'));
   check(run(s,'__afterReview.evals===0&&__afterReview.ai===0'),'B1 review restore does not dispatch a live-position eval or AI move',run(s,'__afterReview'));
   check(run(s,'__saveResult.attempted===true&&__saveResult.localOk===true&&__snapReview.exitSave===true'),'B1 the real save entry point wrote the exit snapshot',run(s,'({save:__saveResult,exitSave:__snapReview&&__snapReview.exitSave})'));
+  check(run(s,'_engineReady===true'),'C02 the review-restore fixture ran with the engine READY (not masked by the guard)');
   run(s,`exitReview();window.__afterRestoreExit=generateFEN(gameState);`);
   check(run(s,'__afterRestoreExit===__liveFen'),'B1 leaving the restored review returns to the live position after 1... e5',run(s,'({got:__afterRestoreExit,want:__liveFen})'));
   // v2 compatibility: a snapshot without schemaVersion/review restores as a live game.
   run(s,`
     window.__snapV2=JSON.parse(JSON.stringify(__snapReview));delete __snapV2.schemaVersion;delete __snapV2.review;
-    reviewMode=false;window.__appliedV2=_recoveryApplySnapshot(__snapV2);
-    window.__v2Mode=reviewMode;window.__v2Step=reviewStep;
+    reviewMode=false;window.__aiBeforeV2=__ai;_engineReady=true;window.__appliedV2=_recoveryApplySnapshot(__snapV2);
+    window.__v2Mode=reviewMode;window.__v2Step=reviewStep;window.__aiAfterV2=__ai-__aiBeforeV2;
   `);
   check(run(s,'__appliedV2===true&&__v2Mode===false&&(__v2Step===undefined||__v2Step===0)'),'B1 a legacy schema v2 snapshot applies as a live game (no review restore)',run(s,'({applied:__appliedV2,mode:__v2Mode,step:__v2Step})'));
+  // v1.2.4 round-168 (C02) control: with the SAME position, colour and ready state, a
+  //   non-review restore DOES dispatch one AI move — so the review case's __ai===0 is real.
+  check(run(s,'__aiAfterV2===1'),'C02 control: the same live position without a review restore dispatches exactly one AI move',run(s,'({ai:__aiAfterV2})'));
 });
 
 console.log('round114-recovery-v2-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));

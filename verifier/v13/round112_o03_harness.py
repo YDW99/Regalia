@@ -274,6 +274,9 @@ import java.util.regex.Pattern;
  */
 final class EngineTransport {
     static final String TAG = "StockfishNative";
+    // v1.2.4 round-168 (B07d): the production methods now share these constants.
+    static final String UCI_ISREADY = "isready";
+    static final String JS_CB_MULTIPV_PREFIX = "onMultiPVResult(";
 
 __NEWLINE_PATTERN__
 

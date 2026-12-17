@@ -400,7 +400,9 @@ public final class StockfishNative {
         // v1.2.4 round-167 (K94/K95): the readiness publish is the PRODUCTION block spliced
         //   in below — a dropped `_initInFlight = false;` must fail here, not be masked by a
         //   stub that clears the marker itself.
-        publishReadyForTest();
+        final int genAtStart = _lifecycleGeneration.get();
+        final long sessionAtStart = _engineSessionId;
+        publishReadyForTest(genAtStart, sessionAtStart);
     }
     private void postEngineError(String code, Throwable error) { errors.add(code); }
 
@@ -410,9 +412,7 @@ public final class StockfishNative {
     private boolean shutdownLandedSince(final int genAtStart) {
         return genAtStart != _lifecycleGeneration.get() || shutdownRequested;
     }
-    void publishReadyForTest() {
-        final int genAtStart = _lifecycleGeneration.get();
-        final long sessionAtStart = _engineSessionId;
+    void publishReadyForTest(final int genAtStart, final long sessionAtStart) {
         @@PUBLISH@@
     }
 
@@ -527,6 +527,31 @@ public final class StockfishNative {
             StockfishNative n = fixture(new ScriptExecutor(0)); n.initEngine();
             check(!n.isEngineInitInProgress(), "in-progress stayed true after publish");
             check(n.initStarted && n.engineReady, "initStarted/engineReady semantics changed");
+        });
+        // v1.2.4 round-168 (C01): the identities are captured at START and passed into the
+        //   publish. Advancing the generation or replacing the session in between must make
+        //   this start stale (no engineReady); the unchanged pair must still publish.
+        run("stale generation at publish refuses readiness", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.shutdownRequested = false; n._externalShutdownRequested = false;
+            final int genAtStart = n._lifecycleGeneration.get();
+            n._lifecycleGeneration.incrementAndGet();
+            n.publishReadyForTest(genAtStart, n._engineSessionId);
+            check(!n.engineReady, "stale generation marked the engine ready");
+        });
+        run("replaced engine session at publish refuses readiness", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.shutdownRequested = false; n._externalShutdownRequested = false;
+            final long sessionAtStart = n._engineSessionId;
+            n._engineSessionId = sessionAtStart + 1L;
+            n.publishReadyForTest(n._lifecycleGeneration.get(), sessionAtStart);
+            check(!n.engineReady, "replaced session marked the engine ready");
+        });
+        run("unchanged identity at publish marks the engine ready", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.shutdownRequested = false; n._externalShutdownRequested = false;
+            n.publishReadyForTest(n._lifecycleGeneration.get(), n._engineSessionId);
+            check(n.engineReady && !n._initInFlight, "unchanged identity did not publish");
         });
         System.out.println("native-contract: passed=" + passed + " failed=" + failures);
         if (failures != 0) throw new AssertionError("native initialization contract failed");

@@ -39,8 +39,30 @@ function render(pgn,lang){
 }
 function stat(html,label){
   const escaped=label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-  const found=html.match(new RegExp('<div class="label">'+escaped+'</div><div class="value">([^<]+)</div>'));
+  // v1.2.4 round-168 (C03): the coloured stats render class="value white" / "value black";
+  //   the old reader matched only class="value", returned null for BOTH sides and the
+  //   null===null comparison was a false green. Accept the optional colour class.
+  const found=html.match(new RegExp('<div class="label">'+escaped+'</div><div class="value(?: white| black)?">([^<]+)</div>'));
   return found?found[1]:null;
+}
+// v1.2.4 round-168 (A01/A02): workload assertions replace the wall-clock thresholds that
+//   flaked under the 4-way parallel battery. Count the characters scanned by the sandbox's
+//   own String primitives (charAt/indexOf/slice/substr/substring) and require a doubled
+//   input to grow the work near-linearly; a quadratic branch grows ~4x and still fails.
+function scanWork(fnExpr,input){
+  run("globalThis.__scanWork=0;globalThis.__scanRestore=(function(){var p=''.__proto__;"
+    +"var c=p.charAt,ix=p.indexOf,sl=p.slice,sb=p.substr,su=p.substring;"
+    +"p.charAt=function(x){__scanWork++;return c.call(this,x);};"
+    +"p.indexOf=function(q,f){var st=(f===undefined||f<0)?0:(f|0);var r=ix.call(this,q,st);__scanWork+=(r>=0?r-st+1:this.length-st+1);return r;};"
+    +"p.slice=function(a,b){var r=sl.call(this,a,b);__scanWork+=r.length+1;return r;};"
+    +"p.substr=function(a,b){var r=sb.call(this,a,b);__scanWork+=r.length+1;return r;};"
+    +"p.substring=function(a,b){var r=su.call(this,a,b);__scanWork+=r.length+1;return r;};"
+    +"return function(){p.charAt=c;p.indexOf=ix;p.slice=sl;p.substr=sb;p.substring=su;};})();");
+  sandbox.__scanInput=input;
+  let out;
+  try{ out=run(fnExpr+'(__scanInput)'); }
+  finally{ run('__scanRestore()'); }
+  return {out,work:run('__scanWork')};
 }
 for(const [lang,checksLabel,matesLabel] of [['zh','将军','将杀'],['en','Checks','Checkmates']]){
   const mate=render('1. f3 e5 2. g4 Qh4#',lang);
@@ -120,18 +142,42 @@ function renderWithEvals(pgn,evals){
   check(baseVol!==null&&Number.parseFloat(baseVol)<1000&&termVol===baseVol&&mateVol===baseVol,
     'P1-07 terminal/mate entries are filtered so volatility stays bounded and unchanged',
     JSON.stringify({baseVol,termVol,mateVol}));
-  check(stat(termHtml,'W Advantage Ply')===stat(baseHtml,'W Advantage Ply')
-    &&stat(mateHtml,'W Advantage Ply')===stat(baseHtml,'W Advantage Ply'),
-    'P1-07 terminal/mate entries never count as a White or Black advantage ply');
+  // v1.2.4 round-168 (C03): require REAL baseline numbers for both coloured advantage
+  //   counters (not null===null) and compare both sides against the sentinel runs.
+  const baseW=stat(baseHtml,'W Advantage Ply'),baseB=stat(baseHtml,'B Advantage Ply');
+  const termW=stat(termHtml,'W Advantage Ply'),termB=stat(termHtml,'B Advantage Ply');
+  const mateW=stat(mateHtml,'W Advantage Ply'),mateB=stat(mateHtml,'B Advantage Ply');
+  check(baseW!==null&&baseB!==null&&Number.parseInt(baseW,10)>=0&&Number.parseInt(baseB,10)>=0
+    &&Number.parseInt(baseW,10)<1000&&Number.parseInt(baseB,10)<1000,
+    'P1-07 White and Black advantage-ply baselines are real bounded numbers',
+    JSON.stringify({baseW,baseB}));
+  check(termW===baseW&&termB===baseB&&mateW===baseW&&mateB===baseB,
+    'P1-07 terminal/mate entries never count as a White or Black advantage ply',
+    JSON.stringify({baseW,baseB,termW,termB,mateW,mateB}));
 }
 // v1.2.4 round-166 (C07/B14): linear FEN scan, suffix helper, time attribution.
 {
-  const t0=Date.now();
+  const longFenSmall='[FEN '+' '.repeat(4000);
   const longFen='[FEN '+' '.repeat(8000);
   const mtLong=run('extractMoveTimes('+JSON.stringify(longFen)+')');
-  check(!!mtLong&&Date.now()-t0<1500,'R-01 long malformed [FEN stays linear without timeout');
-  const pgnQuoted='[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23"]\n\n23... e5 *';
-  const pgnUnquoted='[FEN 4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23]\n\n23... e5 *';
+  const longFenA=scanWork('extractMoveTimes',longFenSmall).work,longFenB=scanWork('extractMoveTimes',longFen).work;
+  check(!!mtLong&&longFenA>0&&longFenB<=longFenA*3+200,
+    'R-01 long malformed [FEN stays linear (doubling the input grows scan work at most 3x)',{a:longFenA,b:longFenB});
+  const fenValue='4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23';
+  const pgnQuoted='[FEN "'+fenValue+'"]\n\n23... e5 *';
+  const pgnUnquoted='[FEN '+fenValue+']\n\n23... e5 *';
+  // v1.2.4 round-168 (C04): assert the SCANNER's return directly. Both samples end with a
+  //   "23... e5" body that also triggers the body fall-back, so isBlackToMoveStart alone
+  //   passed even when the FEN scan failed. The ellipsis-free bodies below prove that the
+  //   final flag really comes from the FEN header.
+  check(run('_statsFindFenHeader('+JSON.stringify(pgnQuoted)+')')===fenValue
+    &&run('_statsFindFenHeader('+JSON.stringify(pgnUnquoted)+')')===fenValue,
+    'R-01 the FEN header scanner returns the FEN for the quoted and the unquoted form');
+  const pgnQuotedBody='[FEN "'+fenValue+'"]\n\ne5 *';
+  const pgnUnquotedBody='[FEN '+fenValue+']\n\ne5 *';
+  check(run('extractMoveTimes('+JSON.stringify(pgnQuotedBody)+').isBlackToMoveStart===true')
+    &&run('extractMoveTimes('+JSON.stringify(pgnUnquotedBody)+').isBlackToMoveStart===true'),
+    'R-01 quoted and unquoted FEN headers set Black-to-move without a 23... ellipsis in the body');
   check(run('extractMoveTimes('+JSON.stringify(pgnQuoted)+').isBlackToMoveStart===true')
     &&run('extractMoveTimes('+JSON.stringify(pgnUnquoted)+').isBlackToMoveStart===true'),
     'R-01 quoted/escaped and unquoted FEN header both keep Black-to-move semantics');
@@ -150,9 +196,48 @@ function renderWithEvals(pgn,evals){
   for(const t of stripSamples){if(run('_statsStripLegacyTags('+JSON.stringify(t)+')')!==sandbox.__r166OldStrip(t))stripBad++;}
   check(stripBad===0,'R-01 linear tag stripper matches the old regex on every differential sample',stripBad);
   for(const [label,base] of [['[A ', '[A '.repeat(8000)],['[FEN "x','[FEN "x'.repeat(8000)]]){
-    const t0=Date.now();run('extractMoveTimes('+JSON.stringify(base)+')');
-    check(Date.now()-t0<1500,'R-01 extractMoveTimes stays linear on malformed '+label+' x8000');
+    const small=base.slice(0,base.length/2);
+    const wa=scanWork('extractMoveTimes',small).work,wb=scanWork('extractMoveTimes',base).work;
+    check(wa>0&&wb<=wa*3+200,'R-01 extractMoveTimes stays linear on malformed '+label+' x8000 (scan work)',{a:wa,b:wb});
   }
+  // v1.2.4 round-168 (A02): repeated unquoted "[FEN x" without a closing ']' — cached ']' /
+  //   newline positions keep the work linear; the old branch rescanned to the end per
+  //   candidate (input doubled -> ~4x work).
+  for(const base of ['[FEN x'.repeat(4000),'[FEN x]x'.repeat(4000)]) {
+    const small=base.slice(0,base.length/2);
+    const wa=scanWork('_statsFindFenHeader',small).work,wb=scanWork('_statsFindFenHeader',base).work;
+    check(wa>0&&wb<=wa*3+200,'R-01 repeated unquoted [FEN input grows scan work near-linearly',{a:wa,b:wb});
+  }
+  check(run('_statsFindFenHeader('+JSON.stringify('[FEN x'.repeat(8000))+')')===null,
+    'R-01 repeated unquoted [FEN x without ] still yields no FEN');
+  // A02 differential: the linearised scanner returns EXACTLY what the previous one returned.
+  sandbox.__r168OldFindFen=function(text){
+    let i=0;const n=text.length;
+    while(i<n){
+      const b=text.indexOf('[',i);if(b<0)return null;
+      let j=b+1;while(j<n&&/\s/.test(text.charAt(j)))j++;
+      if(text.substr(j,3)==='FEN'&&j+3<n&&/\s/.test(text.charAt(j+3))){
+        j+=3;while(j<n&&/\s/.test(text.charAt(j)))j++;
+        if(text.charAt(j)==='"'){
+          let k=j+1,val='',closed=false;
+          while(k<n){const c=text.charAt(k);
+            if(c==='\\'&&k+1<n){const nx=text.charAt(k+1);if(nx==='\n'||nx==='\r'||nx==='\u2028'||nx==='\u2029')break;val+=c+nx;k+=2;continue;}
+            if(c==='"'){closed=true;k++;break;}
+            val+=c;k++;
+          }
+          if(closed){while(k<n&&/\s/.test(text.charAt(k)))k++;if(text.charAt(k)===']')return val;}
+        }else{const e=text.indexOf(']',j);if(e>=0){const v=text.slice(j,e);if(v.indexOf('\n')<0)return v;}}
+      }
+      i=b+1;
+    }
+    return null;
+  };
+  const fenDiffSamples=['[FEN "abc"]','[FEN 4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23]','x[FEN x','[FEN x]','[FEN "a\\"b"]','[FEN "x\n"]','[ FEN  abc def ]','[FENx]','[FENx 1]','[A "[FEN x]"]','[FEN "unterminated','[FEN "a\\\nb"]','[FEN x\n]','[FEN  abc  ]','\n\n[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23"]\n\n23... e5 *','[FEN x'.repeat(50)];
+  let fenDiffBad=0;
+  for(const t of fenDiffSamples){
+    if(run('_statsFindFenHeader('+JSON.stringify(t)+')')!==run('__r168OldFindFen('+JSON.stringify(t)+')'))fenDiffBad++;
+  }
+  check(fenDiffBad===0,'R-01 linearised FEN scanner matches the previous implementation on every differential sample',fenDiffBad);
   const oldCore=x=>x.replace(/[!?]+$/,'').replace(/[+#]+$/,'');
   const oldSuf=x=>(x.replace(/[!?]+$/,'').match(/[+#]+$/)||[''])[0];
   const oldRaw=x=>(x.match(/[+#]+$/)||[''])[0];
@@ -168,10 +253,14 @@ function renderWithEvals(pgn,evals){
   }
   check(sufBad===0,'R-04 suffix helper matches the old regex outputs for every +/-/!/? combination up to length 3',sufBad);
   check(run("_splitSanSuffix('e4+!').core==='e4'&&_splitSanSuffix('e4+!').suffix==='+'&&_splitSanSuffix('e4+!').rawSuffix===''"),'R-04 e4+! keeps the token suffix + while the raw fallback suffix stays empty like the old regex');
-  const big='e4'+'!'.repeat(100000);const t0=Date.now();run('_splitSanSuffix('+JSON.stringify(big)+')');
-  check(Date.now()-t0<500,'R-04 100k annotation suffix stays under the time bound');
-  const big2='e4+'+'#'.repeat(100000);const t1=Date.now();run('_splitSanSuffix('+JSON.stringify(big2)+')');
-  check(Date.now()-t1<500,'R-04 100k check suffix stays under the time bound');
+  const big='e4'+'!'.repeat(100000),bigHalf='e4'+'!'.repeat(50000);
+  const sa=scanWork('_splitSanSuffix',bigHalf).work,sb=scanWork('_splitSanSuffix',big).work;
+  check(sa>0&&sb<=sa*3+200&&run('_splitSanSuffix('+JSON.stringify(big)+').core')==='e4',
+    'R-04 100k annotation suffix stays linear (scan work)',{a:sa,b:sb});
+  const big2='e4+'+'#'.repeat(100000),big2Half='e4+'+'#'.repeat(50000);
+  const sc=scanWork('_splitSanSuffix',big2Half).work,sd=scanWork('_splitSanSuffix',big2).work;
+  check(sc>0&&sd<=sc*3+200&&run('_splitSanSuffix('+JSON.stringify(big2)+').core')==='e4'&&run('_splitSanSuffix('+JSON.stringify(big2)+').suffix').charAt(0)==='+',
+    'R-04 100k check suffix stays linear (scan work)',{a:sc,b:sd});
   const emt=run("extractMoveTimes('{ [%emt 0:00:09] } 1. e4 { [%emt 0:00:03] } e5 { [%emt 0:00:02] } 1-0 { [%emt 0:00:05] }')");
   check(emt.usedTimes.length===2&&emt.usedTimes[0]===3&&emt.usedTimes[1]===2,
     'B14 %emt before the first move and after the result is discarded; per-move %emt stays aligned',emt.usedTimes);
@@ -188,6 +277,50 @@ function renderWithEvals(pgn,evals){
   run("onStatsPGNFileRead('1. e4 e5 *',false,'b15-current');");
   check(run("_fenSelected===false&&_selectedMoveIdx===-1&&_payload.pgn==='1. e4 e5 *'&&__b15RenderCalls===2"),
     'B15 file import clears FEN selection and resets move selection');
+}
+// v1.2.4 round-168 (C07): independent click-index mapping samples for the round-167
+//   K56/K57/K60/K61 boundaries: newline between number and dots, '*' glued to the SAN,
+//   and standalone !/?/!! annotation runs.
+{
+  const _r168Clicks=function(pgn){
+    sandbox._r168Pgn=pgn;
+    run("_payload={pgn:_r168Pgn,moveRecords:null,evals:null,visualAnnotations:null,gameVariant:null};");
+    const out=String(run('renderPGNText(parsePGN(_payload.pgn),null,null)'));
+    const all=[];const re=/selectMove\((\d+)\)/g;let m;
+    while((m=re.exec(out)))all.push(m[1]);
+    return all.join(',');
+  };
+  check(_r168Clicks('1. e4 e5*')==='0,1','C07 a result marker glued to the SAN (1. e4 e5*) keeps both moves clickable at 0,1',_r168Clicks('1. e4 e5*'));
+  check(_r168Clicks('1. e4 e5 *')==='0,1','C07 the spaced result marker keeps click indexes 0,1');
+  check(_r168Clicks('1\n. e4 e5 *')==='0,1','C07 a move number split by a newline keeps click indexes 0,1',_r168Clicks('1\n. e4 e5 *'));
+  for(const mark of ['!','?','!!']){
+    const pgn='1. e4 '+mark+' e5 2. Nf3 *';
+    check(_r168Clicks(pgn)==='0,1,2','C07 a standalone '+mark+' annotation does not consume a move index',_r168Clicks(pgn));
+  }
+}
+// v1.2.4 round-168 (A00 pre-fix, Sonar S8786): the linear _pgmStripTrailingComments must
+//   match the former /;.*$/ regex output on every sample and stay linear on a long line.
+{
+  sandbox.__r168OldStrip2=function(rest){
+    let out='',i=0;
+    for(;;){
+      const b=rest.indexOf('{',i);
+      if(b<0){out+=rest.slice(i);break;}
+      const e=rest.indexOf('}',b+1);
+      if(e<0){out+=rest.slice(i);break;}
+      out+=rest.slice(i,b)+' ';i=e+1;
+    }
+    return out.replace(/;.*$/,' ');
+  };
+  const strip2Samples=['a;b','a;b\nc;d','a;b\nc',';','x\n;y','a\r;b','a\u2028;b','a\u2029;b','rest','{c};d','a{b}c;d','a;b;c\n','a;b\n',';a\n;b','x'.repeat(100)+';tail','a{b;c}d;e',';','\n;','x;y\r\n;z'];
+  let strip2Bad=0;
+  for(const tt of strip2Samples){
+    if(run('_pgmStripTrailingComments('+JSON.stringify(tt)+')')!==run('__r168OldStrip2('+JSON.stringify(tt)+')'))strip2Bad++;
+  }
+  check(strip2Bad===0,'A00 _pgmStripTrailingComments linear form matches the old regex on every differential sample',strip2Bad);
+  const stripSmall='a;'.repeat(2000)+'\n', stripBig='a;'.repeat(4000)+'\n';
+  const sw1=scanWork('_pgmStripTrailingComments',stripSmall).work, sw2=scanWork('_pgmStripTrailingComments',stripBig).work;
+  check(sw1>0&&sw2<=sw1*3+200,'A00 _pgmStripTrailingComments stays linear on a long ; line followed by a newline (scan work)',{a:sw1,b:sw2});
 }
 if(failed){console.error(`round114-stats-tactics-contract: passed=${passed} failed=${failed}`);process.exitCode=1;}
 else console.log(`round114-stats-tactics-contract: OK passed=${passed}`);

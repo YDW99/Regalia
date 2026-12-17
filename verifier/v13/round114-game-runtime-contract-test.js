@@ -92,6 +92,24 @@ function load(){
   return s;
 }
 function run(s,code){return vm.runInContext(code,s,{filename:'round114.fixture.js'});}
+// v1.2.4 round-168 (A01): workload assertion replaces the wall-clock thresholds. Count the
+//   characters scanned by the sandbox's own String primitives; doubling the input must grow
+//   the work near-linearly (a quadratic branch grows ~4x and still fails).
+function scanWork(s,fnExpr,input){
+  run(s,"globalThis.__scanWork=0;globalThis.__scanRestore=(function(){var p=''.__proto__;"
+    +"var c=p.charAt,ix=p.indexOf,sl=p.slice,sb=p.substr,su=p.substring;"
+    +"p.charAt=function(x){__scanWork++;return c.call(this,x);};"
+    +"p.indexOf=function(q,f){var st=(f===undefined||f<0)?0:(f|0);var r=ix.call(this,q,st);__scanWork+=(r>=0?r-st+1:this.length-st+1);return r;};"
+    +"p.slice=function(a,b){var r=sl.call(this,a,b);__scanWork+=r.length+1;return r;};"
+    +"p.substr=function(a,b){var r=sb.call(this,a,b);__scanWork+=r.length+1;return r;};"
+    +"p.substring=function(a,b){var r=su.call(this,a,b);__scanWork+=r.length+1;return r;};"
+    +"return function(){p.charAt=c;p.indexOf=ix;p.slice=sl;p.substr=sb;p.substring=su;};})();");
+  s.__scanInput=input;
+  let out;
+  try{ out=run(s,fnExpr+'(__scanInput)'); }
+  finally{ run(s,'__scanRestore()'); }
+  return {out,work:run(s,'__scanWork')};
+}
 async function exercise(name,body){
   const s=load();
   try{await body(s);}catch(e){check(false,name+' completes without a production exception');console.log('DETAIL '+name+': '+(e&&e.stack||e));}
@@ -621,6 +639,35 @@ async function exercise(name,body){
     check(run(s,'__after2.dispatches===2&&__after2.budget===2'),'R134 the second failure re-dispatches again',run(s,'__after2'));
     check(run(s,'__after3.dispatches===2'),'R134 the third failure gives up — the invalidation no longer resets the budget',run(s,'__after3'));
     check(run(s,'__afterWait.dispatches===0&&__afterWait.budget===0&&__afterWait.toasts.length===1'),'R134 a turn that cannot re-dispatch shows no retry and spends nothing',run(s,'__afterWait'));
+  });
+
+  await exercise('R168 B02 flag-fall invalidates the engine request epoch',async s=>{
+    const fixture=[
+      "__newGame();",
+      "gameState.currentTurn='black';playerColor='white';",
+      "AndroidBridge.isEngineReady=function(){return true;};",
+      "_engineReady=true;",
+      "window.__toasts=[];showToast=function(t){__toasts.push(t);};",
+      "window.__dispatches=0;doAIMove=function(){__dispatches++;};",
+      "_goAckRetryCount=0;",
+      "window.__lateId=_aiMoveRequestId;",
+      "window.__epochBefore=_aiMoveRequestId;",
+      "gameClocks={type:'sudden',baseSec:300,incrementSec:0,delaySec:0,white:{remainingSec:0,displayRemainingSec:0},black:{remainingSec:300,displayRemainingSec:300}};",
+      "_onGameClockExpired('white');",
+      "window.__afterFall={epoch:_aiMoveRequestId,over:gameOver,toasts:__toasts.slice()};",
+      "onEngineGoFailed(__lateId);",
+      "window.__afterLate={toasts:__toasts.slice(),dispatches:__dispatches,over:gameOver};",
+      "gameOver=null;_goAckRetryCount=0;__dispatches=0;__toasts=[];",
+      "_aiMoveRequestId=__lateId+100;",
+      "onEngineGoFailed(_aiMoveRequestId);",
+      "window.__liveRetry={dispatches:__dispatches,budget:_goAckRetryCount};",
+    ].join('\n');
+    run(s,fixture);
+    check(run(s,'__afterFall.epoch>__epochBefore'),'B02 flag-fall advances the engine request epoch',run(s,'__afterFall'));
+    check(run(s,'__afterLate.toasts.length===__afterFall.toasts.length&&__afterLate.over===__afterFall.over&&__afterLate.dispatches===0'),
+      'B02 a late go-write failure after flag-fall cannot rewrite the terminal state or re-dispatch',run(s,'__afterLate'));
+    check(run(s,'__liveRetry.dispatches===1&&__liveRetry.budget===1'),
+      'B02 a go-write failure in a live game still retries and spends one retry',run(s,'__liveRetry'));
   });
 
   await exercise('R134 cancelling the third pick keeps the request chain',async s=>{
@@ -1272,11 +1319,19 @@ async function exercise(name,body){
       'B17 a valid move after the old 64-probe boundary is accepted by the pre-check');
     check(run(s,"_pgnLooksParseable('1. e4 {unfinished')===true&&_pgnLooksParseable('{unfinished')===false"),
       'B17 normal precheck positives/negatives are unchanged');
-    const tagRaw='A\\"B';
+    // v1.2.4 round-168 (B01): export ONLY encodes; the single decode lives at the import
+    //   boundary (_pgnDecodeTagValue). A player-typed name with two backslashes survives
+    //   import -> export -> import unchanged.
+    const BSL=String.fromCharCode(92);
+    const tagRaw='A'+BSL+BSL+'B';                       // player-typed A\\B (two backslashes)
     const tagOnce=run(s,'normalizeTagValue('+JSON.stringify(tagRaw)+')');
-    const tagTwice=run(s,'normalizeTagValue('+JSON.stringify(tagOnce)+')');
-    check(tagOnce==='A\\"B'&&tagTwice===tagOnce,
-      'CR#20 tag values are unescaped once and exported with one escape layer',{tagRaw,tagOnce,tagTwice});
+    check(tagOnce==='A'+BSL.repeat(4)+'B','B01 a player-typed A\\B (two backslashes) is exported with one escape layer (four backslashes)',tagOnce);
+    check(run(s,'_pgnDecodeTagValue('+JSON.stringify(tagOnce)+')')===tagRaw,'B01 the import boundary decodes exactly the exported layer back to the player-typed name');
+    const tagPgn='[White "'+tagOnce+'"]\n\n1. e4 *';
+    run(s,'__newGame();importPGN('+JSON.stringify(tagPgn)+');');
+    check(run(s,'playerWhite')===tagRaw,'B01 importPGN stores the decoded player-typed name, not the escaped PGN text',run(s,'playerWhite'));
+    const tagAgain=String(run(s,'_buildPGNString(false,false)'));
+    check(tagAgain.indexOf('[White "'+tagOnce+'"]')>=0,'B01 re-export writes the same one-layer escaped [White] tag');
     check(run(s,"window.__r166Dec=_recoveryDecodeState({hash:'bogus',board:initState().board,posCount:[['real-key',2]],repetitionUnknown:false});window.__r166DecKey=Array.from(__r166Dec.posCount.keys())[0];__r166DecKey==='real-key'&&__r166Dec.posCount.get('bogus')===undefined"),
       'C02 snapshot hash is not admitted into the repetition map');
     // v1.2.4 round-166 (C07/R-02): new header scanner must be byte-equivalent to the
@@ -1306,14 +1361,18 @@ async function exercise(name,body){
     check(hdrBad===0,'R-02 header scanner matches the old regex on every differential sample (continuation, trailing junk, bracket, trim)',hdrBad);
     check(JSON.stringify(run(s,'_pgnHeaderTags(\'[A [x]\\n[Site "B"]\\n1. e4\')'))==='{"a":"[x","site":"B"}',
       'R-02 unquoted value may START with [ (leading \\S allows it) and later tags still parse');
+    const longHdrSmall='[A '.repeat(2500);
     const longHdr='[A '.repeat(5000);
-    const tHdr=Date.now();const hdrOut=run(s,'_pgnHeaderTags('+JSON.stringify(longHdr)+')');
-    check(Date.now()-tHdr<800&&Object.keys(hdrOut).length===0,'R-02 16k malformed header input stays linear and yields no tags');
+    const hdrOut=run(s,'_pgnHeaderTags('+JSON.stringify(longHdr)+')');
+    const hdrWorkA=scanWork(s,'_pgnHeaderTags',longHdrSmall).work,hdrWorkB=scanWork(s,'_pgnHeaderTags',longHdr).work;
+    check(hdrWorkA>0&&hdrWorkB<=hdrWorkA*3+200&&Object.keys(hdrOut).length===0,'R-02 16k malformed header input stays linear (scan work) and yields no tags',{a:hdrWorkA,b:hdrWorkB});
     check(run(s,"_spaceAfterMoveNumDots('1...a')==='1... a'&&_spaceAfterMoveNumDots('12..b')==='12.. b'&&_spaceAfterMoveNumDots('1... ') === '1... '&&_spaceAfterMoveNumDots('x1..Z')==='x1.. Z'"),
       'R-03 move-number spacing keeps the old regex semantics');
     const bigMove='1'.repeat(16000)+'.'.repeat(100)+'a';
-    const tMv=Date.now();const mvOut=run(s,'_spaceAfterMoveNumDots('+JSON.stringify(bigMove)+')');
-    check(Date.now()-tMv<500&&mvOut.indexOf('a')===bigMove.length&&mvOut.charAt(mvOut.length-2)===' ','R-03 16k-digit move number stays linear and inserts one space');
+    const bigMoveHalf='1'.repeat(8000)+'.'.repeat(100)+'a';
+    const mvOut=run(s,'_spaceAfterMoveNumDots('+JSON.stringify(bigMove)+')');
+    const mvWorkA=scanWork(s,'_spaceAfterMoveNumDots',bigMoveHalf).work,mvWorkB=scanWork(s,'_spaceAfterMoveNumDots',bigMove).work;
+    check(mvWorkA>0&&mvWorkB<=mvWorkA*3+200&&mvOut.indexOf('a')===bigMove.length&&mvOut.charAt(mvOut.length-2)===' ','R-03 16k-digit move number stays linear (scan work) and inserts one space',{a:mvWorkA,b:mvWorkB});
     // B17 dual entry: the 69-invalid-token sample imports through BOTH the file callback
     //   and the paste entry, not just through _pgnLooksParseable.
     run(s,`

@@ -195,21 +195,14 @@ check((drawMidChart.match(/<circle /g)||[]).length===2&&drawMidChart.includes('<
 sr("_selectedMoveIdx=1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_parsedCacheKey=null;_parsedCacheResult=null;render();");
 check(contentEl.innerHTML.includes('Move Quality')&&contentEl.innerHTML.includes('>90</div>')&&!contentEl.innerHTML.includes('>130</div>'),'stats selection render retains only the selected White move and its correctly mapped 90cp loss');
 
-// v1.2.4 round-165 (B03): the UI strength-slider domain and Java clamps share
-//   one 1320-3190 range (Stockfish's declared UCI_Elo range).
-const abSrc=fs.readFileSync(path.join(root,'src/main/assets/chess.src/ai-bridge.js'),'utf8');
-const ecSrc=fs.readFileSync(path.join(root,'src/main/java/com/Regalia/EngineConfigHelper.java'),'utf8');
-const esSrc=fs.readFileSync(path.join(root,'src/main/java/com/Regalia/EngineSettingsHelper.java'),'utf8');
-check(/const _ELO_MIN=1320,_ELO_MAX=3190;/.test(abSrc),'B03 JS UI Elo domain constants are 1320/3190');
-check(/private static final int ELO_MIN = 1320;/.test(ecSrc)&&/private static final int ELO_MAX = 3190;/.test(ecSrc)
-  &&!/if \(elo < 500\)/.test(ecSrc)&&!/if \(elo > 3500\)/.test(ecSrc)
-  &&/int clampedValue = Math\.max\(1320, Math\.min\(3190, v\)\);/.test(esSrc),
-  'B03 Java setters and import clamp share the 1320-3190 domain');
+// v1.2.4 round-168 (C07): behaviour assertions replace the former source-string regex
+//   assertions for the ELO domain (round-165 B03). JS clamp first; the Java side runs in
+//   round115-engine-teardown-test.py's host-Java EloClampHarness.
 run("engineSettingsData={elo:2800,limitStrength:true};window.__eloSent=[];_bridgeCall=function(f){f({setEngineLimitElo:function(en,elo){window.__eloSent.push(elo);}});};renderEngineConfigAndUpdate=function(){};");
-for(const [input,want] of [[500,1320],[3190,3190],[3500,3190],[NaN,2800]]){
-  run(`_applyConfigElo(${Number.isNaN(input)?'NaN':input});window.__r165Elo=__eloSent[__eloSent.length-1];`);
-  check(run('__r165Elo')===want&&run('engineSettingsData.elo')===want,
-    `B03 JS _applyConfigElo(${Number.isNaN(input)?'NaN':input}) clamps to ${want}`,run('__r165Elo'));
+for(const [input,want] of [[0,1320],[500,1320],[1320,1320],[3190,3190],[3500,3190],[2800.7,2800],[NaN,2800],[Infinity,2800]]){
+  const lit=Number.isNaN(input)?'NaN':(input===Infinity?'Infinity':String(input));
+  run('_applyConfigElo('+lit+');window.__r165Elo=__eloSent[__eloSent.length-1];');
+  check(run('__r165Elo')===want&&run('engineSettingsData.elo')===want,'B03 JS _applyConfigElo('+lit+') clamps to '+want,run('__r165Elo'));
 }
 // round-167 (K84): the field goes through _commitEloInput(); emptying it must keep the
 //   committed 3190, not fall back to the helper's 2800 default.
