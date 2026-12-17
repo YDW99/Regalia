@@ -83,6 +83,12 @@ def _run_check(check, env):
         return {"label": label, "script": script, "state": "timeout",
                 "stdout": _text(exc.stdout), "stderr": _text(exc.stderr),
                 "elapsed": time.time() - started, "rc": None}
+    except OSError as exc:
+        # round-169 (#116): a missing node/python on PATH must become a per-check
+        #   failure, not an exception that aborts the whole report.
+        return {"label": label, "script": script, "state": "error",
+                "stdout": "", "stderr": f"{script}: {exc}",
+                "elapsed": time.time() - started, "rc": None}
     return {"label": label, "script": script, "state": "done",
             "stdout": proc.stdout, "stderr": proc.stderr,
             "elapsed": time.time() - started, "rc": proc.returncode}
@@ -118,6 +124,10 @@ def main() -> int:
                     sys.stdout.write(result["stdout"][-3000:])
                 if result["stderr"]:
                     sys.stderr.write(result["stderr"][-3000:])
+                failed.append(label)
+                continue
+            if result["state"] == "error":
+                print(f"FAIL {label} ({script}: could not start: {result['stderr']})")
                 failed.append(label)
                 continue
             proc_stdout, proc_stderr = result["stdout"], result["stderr"]

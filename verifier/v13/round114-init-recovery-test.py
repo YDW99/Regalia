@@ -583,6 +583,43 @@ def main() -> int:
     main_source = read_source(MAIN, args.git_rev)
     native_source = read_source(NATIVE, args.git_rev)
 
+    # round-169: a historical revision must be checked for the fixture
+    #   dependencies BEFORE any extraction/compilation. Missing production methods or
+    #   Native helpers the fixture does not stub (postJsCallback/escapeJsString) mean
+    #   the revision cannot produce a behavioral comparison: report it explicitly as an
+    #   unsupported baseline (exit 78, never PASS) instead of surfacing the extraction
+    #   or javac failure as a behavior regression. Default mode still fails loudly in
+    #   method() below.
+    if args.git_rev is not None:
+        required_activity = (
+            "private void scheduleInitRetry()",
+            "void initEngineAfterPermissions()",
+            "void initStockfishEngine()",
+            "void notifyBackHandled()",
+            "void notifyBackHandled(int gen)",
+            "int currentBackGeneration()",
+            "private boolean handleBackKeyPress()",
+        )
+        missing_deps = []
+        for signature in required_activity:
+            try:
+                method(main_source, signature)
+            except AssertionError:
+                missing_deps.append("MainActivity." + signature)
+        try:
+            init_body = method(native_source, "public void initEngine()")
+        except AssertionError:
+            missing_deps.append("StockfishNative.public void initEngine()")
+            init_body = ""
+        for helper in ("postJsCallback", "escapeJsString"):
+            if re.search(r"\b%s\s*\(" % helper, init_body):
+                missing_deps.append("StockfishNative." + helper + "()")
+        if missing_deps:
+            print("SKIPPED: revision " + args.git_rev + " is not supported "
+                  "(unsupported historical baseline): missing fixture dependencies: "
+                  + ", ".join(missing_deps))
+            return 78
+
     # v1.2.4 round-117 (R117-05): the stats-page handoff guard is a pure static
     #   helper, so it is executed against injected timestamps. A --git-rev
     #   baseline predates it: keep the harness shape and skip the case there.
@@ -594,6 +631,18 @@ def main() -> int:
     #   silently substituting a constant-false stub.
     try:
         handoff_src = method(main_source, "static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs)")
+    except AssertionError:
+        if args.git_rev is None:
+            raise
+        handoff_src = ("    static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs) {\n"
+                       "        return false;\n"
+                       "    }")
+        handoff_timeout = "10000"
+        handoff_case = ""
+    else:
+        # round-169 (#108): constant parsing is deliberately OUTSIDE the missing-method
+        #   fallback; an existing method with a non-decimal (e.g. octal 010L) literal
+        #   must report the real parse error instead of looking like a missing method.
         handoff_timeout = str(production_int(main_source, "STATS_IMPORT_HANDOFF_TIMEOUT_MS"))
         handoff_case = """run("stats import handoff suppresses only a still-pending dispatch", () -> {
             final long T = MainActivity.STATS_IMPORT_HANDOFF_TIMEOUT_MS;
@@ -603,14 +652,6 @@ def main() -> int:
             check(!MainActivity.statsImportHandoffInFlight(1000L, 1000L + T), "a callback that never arrived must not block later handoffs");
             check(!MainActivity.statsImportHandoffInFlight(1000L, 900L), "a backwards clock must not suppress a retry");
         });"""
-    except AssertionError:
-        if args.git_rev is None:
-            raise
-        handoff_src = ("    static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs) {\n"
-                       "        return false;\n"
-                       "    }")
-        handoff_timeout = "10000"
-        handoff_case = ""
 
     init_max_retries = production_int(main_source, "INIT_MAX_RETRIES")
     init_retry_delay = production_int(main_source, "INIT_RETRY_DELAY_MS")
@@ -675,6 +716,8 @@ def main() -> int:
         assert "initRetryCount = 0;" in main_source
         assert "statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)" in main_source, \
             "the stats import handoff is no longer guarded against a duplicate dispatch"
+        assert "pendingStatsPgnReq == _statsImportHandoffDispatchedPgnReq" in main_source, \
+            "the stats import handoff no longer compares the request number before skipping a duplicate dispatch"
         # v1.2.4 round-118 (R118-07): the marker must be released in the COMPLETION
         #   callback, not merely somewhere in the file — a field initializer would
         #   otherwise satisfy a whole-file search while the callback never resets it.

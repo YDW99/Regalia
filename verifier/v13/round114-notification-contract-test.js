@@ -97,6 +97,17 @@ function harness(){
   check(b.delivered.filter(function(x){return x.endsWith(' · Busy');}).length===1&&h.run('_lastNotificationInfo')==='Busy','false then true commits on the retry');
 }
 {
+  // round-169 (#112): explicit true receipt must also dedup a pending value that
+  //   returns to the already-delivered state during the throttle window.
+  const h=harness(),b=h.sandbox.AndroidBridge;b.explicitTrue=true;
+  h.run("_updateEngineNotification('Ready');_updateEngineNotification('Busy');_updateEngineNotification('Ready');");
+  check(b.attempts.length===1&&b.delivered.length===1&&b.delivered[0].endsWith(' · Ready'),
+    'explicit true: Ready -> Busy -> Ready during throttle delivers only the first Ready');
+  h.tick();
+  check(b.attempts.length===1&&b.delivered.length===1&&b.delivered[0].endsWith(' · Ready')&&h.run('_pendingNotificationInfo')==='',
+    'explicit true: flush drops the stale Busy and consumes the pending slot');
+}
+{
   const h=harness(),b=h.sandbox.AndroidBridge;b.failures=1;
   h.run("_updateEngineNotification('Ready');_updateEngineNotification('Ready');");
   check(h.run('_pendingNotificationInfo')==='Ready','same failed info can enter the pending retry slot during throttle');

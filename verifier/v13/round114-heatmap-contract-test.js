@@ -80,13 +80,20 @@ const A='1. e4 e5 2. Nf3 Nc6',B='1. d4 d5 2. c4 e6';
       // round-153: the current file-import path always carries a token — a foreign one must be
       //   dropped before it can touch the PGN or the heatmap generation.
       const importedBefore=h.run('_statsImportedPGN');
+      // round-169 (#107): give the previous game real records/evals so the stale
+      //   token check can prove they survive, and the matching token clears them.
+      h.run("_payload.moveRecords=[{notation:'old-move'}];_payload.evals=[{eval:42}];");
       h.run("_statsSetImportToken('r153-current');onStatsPGNFileRead('1. c4 e5 *','','r153-stale');");
       check(h.run('_payload.pgn')===A&&h.run('_heatmapGeneration')===generation,'a result carrying a foreign import token changes neither the PGN nor the heatmap generation');
       check(h.run('_statsImportedPGN')===importedBefore,'a result carrying a foreign import token leaves the return-to-game PGN untouched');
+      check(h.run("_payload.moveRecords&&_payload.moveRecords.length===1&&_payload.moveRecords[0].notation==='old-move'&&_payload.evals&&_payload.evals.length===1&&_payload.evals[0].eval===42"),
+        'a result carrying a foreign import token leaves the previous moveRecords and evals untouched');
       h.run("onStatsPGNFileRead('1. d4 d5 *','','r153-current')");
       // v1.2.4 round-154: check the import RESULT before renderPgn(A) rebuilds _payload —
       //   a token-matching read that no longer writes the PGN would otherwise stay green.
       check(h.run('_payload.pgn')==='1. d4 d5 *','a token-matching import commits its PGN to the payload');
+      check(h.run('_payload.moveRecords===null&&_payload.evals===null'),
+        'a token-matching import clears the previous moveRecords and evals');
       check(h.run('_statsImportedPGN')==='1. d4 d5 *','a token-matching import commits the same PGN to the return-to-game path');
       h.run('_r114RenderCalls=0');h.renderPgn(A);
       check(h.requests.length===before+1&&h.run('_heatmapGeneration')===generation+1,'new PGN generation restarts the same content key without reusing its old task');
@@ -95,6 +102,15 @@ const A='1. e4 e5 2. Nf3 Nc6',B='1. d4 d5 2. c4 e6';
       h.requests[1].resolve({result:{owner:'post-import'}});await flush();
       check(h.run("_heatmapCacheResult&&_heatmapCacheResult.owner")==='post-import','post-import request remains valid');
     }
+  }
+  {
+    // round-169 (#106): a foreign-token file receipt must not cancel the current
+    //   heatmap task; the current task still commits and re-renders once.
+    const h=harness();h.renderPgn(A);
+    h.run("_statsSetImportToken('r153-current');onStatsPGNFileRead('1. c4 e5 *','','r153-stale');");
+    h.requests[0].resolve({result:{owner:'still-current'}});await flush();
+    check(h.run("_heatmapCacheResult&&_heatmapCacheResult.owner")==='still-current'&&h.run('_r114RenderCalls')===1,
+      'a foreign import token does not cancel the in-flight heatmap task');
   }
   {
     const h=harness();h.renderPgn(A);h.renderPgn('*');

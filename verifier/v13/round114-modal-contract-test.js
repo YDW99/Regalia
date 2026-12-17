@@ -306,11 +306,13 @@ check(tpl.includes('.app-modal>.dlg')&&/\.dov\{[^}]*background:var\(--overlay-bg
   `);
   const ov=s.window.__c13Overlay;
   check(!!ov&&ov.isConnected,'C1-3 the setup-start dialog opens as a connected overlay');
+  // round-169 (#111): observe doAIMove and clock-interval registration across BACK.
+  H.run(s,"globalThis.__c13Ai=0;window.__c13ClockIntervals=0;doAIMove=function(){__c13Ai++;};const __c13OrigSI=setInterval;setInterval=function(fn,ms){window.__c13ClockIntervals++;return __c13OrigSI(fn,ms);};");
   H.run(s,'handleBackPress()');
-  const after=H.run(s,'({mode:setupMode,moves:moveRecords.length,board:JSON.stringify(gameState.board),cfg:JSON.stringify(window._setupStartCfg),base:_setupStartBaseDraft,inc:_setupStartIncDraft,overlay:window._setupStartOverlay,pending:isSetupStartPending(),clocksSame:gameClocks===__c13Before.clocks,connected:__c13Overlay.isConnected})');
+  const after=H.run(s,'({mode:setupMode,moves:moveRecords.length,board:JSON.stringify(gameState.board),cfg:JSON.stringify(window._setupStartCfg),base:_setupStartBaseDraft,inc:_setupStartIncDraft,overlay:window._setupStartOverlay,pending:isSetupStartPending(),clocksSame:gameClocks===__c13Before.clocks,connected:__c13Overlay.isConnected,ai:__c13Ai,clockIntervals:__c13ClockIntervals})');
   check(after.connected===false&&after.overlay===null,'C1-3 BACK closes the setup-start dialog');
   check(after.mode===true&&after.moves===1&&after.board===H.run(s,'__c13Before.board'),'C1-3 BACK-cancel keeps the setup panel, pieces and history untouched');
-  check(after.pending===false&&after.clocksSame===true&&!s.window._setupStartOverlay,'C1-3 BACK-cancel starts no clock or AI and leaves no pending start flag');
+  check(after.pending===false&&after.clocksSame===true&&after.ai===0&&after.clockIntervals===0&&!s.window._setupStartOverlay,'C1-3 BACK-cancel starts no clock or AI and leaves no pending start flag',after);
   check(after.cfg===JSON.stringify({type:'fischer',baseSec:600,incrementSec:5,delaySec:0})&&after.base==='10'&&after.inc==='5','C1-3 BACK-cancel preserves the time-control selection and drafts');
 }
 

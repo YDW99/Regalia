@@ -46,13 +46,17 @@ function installWorkers(s){
 }
 
 let SOURCE=null;
+// round-169 (#102/#103): one revision-aware reader shared by the behaviour
+//   fixture and every source assertion; default mode reads the working tree.
+function sourceAt(rel){
+  return rev?execFileSync('git',['show',rev+':'+rel],{cwd:H.root,encoding:'utf8'})
+    :require('fs').readFileSync(require('path').join(H.root,rel),'utf8');
+}
 function productionSource(){
   if(SOURCE)return SOURCE;
   if(rev){
     const overrides={};
-    for(const name of ['ui.js','ui-interactions.js']){
-      overrides[name]=execFileSync('git',['show',rev+':src/main/assets/chess.src/'+name],{cwd:H.root,encoding:'utf8'});
-    }
+    for(const name of H.MODULES)overrides[name]=sourceAt('src/main/assets/chess.src/'+name);
     SOURCE=H.extractInlineScript(H.assembleBundleHtml(overrides));
   }else{
     // This also enforces committed bundle == source assembly == real builder output.
@@ -97,13 +101,14 @@ function run(s,code){return vm.runInContext(code,s,{filename:'round114.fixture.j
 //   the work near-linearly (a quadratic branch grows ~4x and still fails).
 function scanWork(s,fnExpr,input){
   run(s,"globalThis.__scanWork=0;globalThis.__scanRestore=(function(){var p=''.__proto__;"
-    +"var c=p.charAt,ix=p.indexOf,sl=p.slice,sb=p.substr,su=p.substring;"
+    +"var c=p.charAt,cc=p.charCodeAt,ix=p.indexOf,sl=p.slice,sb=p.substr,su=p.substring;"
     +"p.charAt=function(x){__scanWork++;return c.call(this,x);};"
+    +"p.charCodeAt=function(x){__scanWork++;return cc.call(this,x);};"
     +"p.indexOf=function(q,f){var st=(f===undefined||f<0)?0:(f|0);var r=ix.call(this,q,st);__scanWork+=(r>=0?r-st+1:this.length-st+1);return r;};"
     +"p.slice=function(a,b){var r=sl.call(this,a,b);__scanWork+=r.length+1;return r;};"
     +"p.substr=function(a,b){var r=sb.call(this,a,b);__scanWork+=r.length+1;return r;};"
     +"p.substring=function(a,b){var r=su.call(this,a,b);__scanWork+=r.length+1;return r;};"
-    +"return function(){p.charAt=c;p.indexOf=ix;p.slice=sl;p.substr=sb;p.substring=su;};})();");
+    +"return function(){p.charAt=c;p.charCodeAt=cc;p.indexOf=ix;p.slice=sl;p.substr=sb;p.substring=su;};})();");
   s.__scanInput=input;
   let out;
   try{ out=run(s,fnExpr+'(__scanInput)'); }
@@ -442,12 +447,12 @@ async function exercise(name,body){
       setConfigElo(2000); window.__c=engineSettingsData.elo;
       // v1.2.4 round-131: the commit reads valueAsNumber, exactly like a real
       //   <input type="number"> (parseInt('2e3',10) would give 2).
-      window.__d={value:'900',valueAsNumber:900};_commitEloInput(__d);
+      window.__d={_v:'900',valueAsNumber:900,get value(){return this._v;},set value(v){this._v=String(v);}};_commitEloInput(__d);
     `);
     check(run(s,'__a===1320'),'R128 a value below the minimum becomes the minimum (1320)');
     check(run(s,'__b===3190'),'R128 a value above the maximum becomes the maximum (3190)');
     check(run(s,'__c===2000'),'R128 an in-range value is kept');
-    check(run(s,'engineSettingsData.elo===1320&&__d.value===1320'),'R128 the typed field is clamped and written back');
+    check(run(s,'engineSettingsData.elo===1320&&__d.value==="1320"'),'R128 the typed field is clamped and written back as the DOM string "1320"');
   });
 
   await exercise('R127 a manual Elo profile dispatches the effective level, not the stale preset',async s=>{
@@ -851,6 +856,8 @@ async function exercise(name,body){
     // White-first, normal history with clocks at the branch point (step 2).
     run(s,`
       window.__tks=[0,1,2,3].map(__mkToken);
+      // v1.2.4 round-169 (#14/#32/#33/#38/#39): the handoff clock lives on the record itself.
+      window.__tks[1].turnClocks=_r2;
       window.__c14Setup(__tks,[
         {recs:[],clocks:_r0},
         {recs:[__tks[0]],clocks:_r1},
@@ -866,6 +873,7 @@ async function exercise(name,body){
     run(s,`
       var b0=__mkToken(20),w0=__mkToken(21),b1=__mkToken(22),w1=__mkToken(23);
       window.__blackTks=[null,b0,w0,b1,w1];
+      window.__blackTks[2].turnClocks=_r3;
       window.__c14Setup(__blackTks,[
         {recs:[null],clocks:_r1},
         {recs:[null,b0],clocks:_r2},
@@ -922,12 +930,18 @@ async function exercise(name,body){
       _pgnExportPendingAction=null;_pgnExportStaleTimer=0;
       _pendingActionAfterSave=function(){window.__c15Cont++;};
       _savePGNYes();
+      // round-169 (#105): an earlier normal export's start+success receipts arrive
+      //   before THIS annotation answer; they must not bind or settle the pending save.
+      onPGNExportStarted('req-old-export');
+      _pgnExportReceipt(true,'req-old-export');
+      window.__c15Old={cont:__c15Cont,pending:!!_pgnExportPendingAction,id:_pgnExportPendingId,requested:_pgnExportPendingRequested,dialogOpen:!!window.__c15AnnCb};
       // AI moves while the annotation dialog is still open: append a second move.
       moveRecords.push({from:{row:1,col:4},to:{row:3,col:4},promotion:null,isCastling:false,notation:'e5',variations:[]});
       window.__c15BeforeCb={cont:__c15Cont,dialogOpen:!!window.__c15AnnCb,showVar:showVariations};
       __c15AnnCb(true);
     `);
     check(run(s,'__c15BeforeCb.cont===0&&__c15BeforeCb.dialogOpen===true&&__c15BeforeCb.showVar===false'),'C1-5/C1-6 the pending follow-up waits for the export and leaves showVariations off');
+    check(run(s,'__c15Old.cont===0&&__c15Old.pending===true&&__c15Old.id===null&&__c15Old.requested===false&&__c15Old.dialogOpen===true'),'C1-5/C1-6 an older export start/success receipt cannot bind or settle the parked save',run(s,'__c15Old'));
     check(run(s,'!!__c15Captured&&__c15Captured.indexOf("e4")>=0&&__c15Captured.indexOf("d5")>=0&&showVariations===false'),'C1-5 save-then-continue PGN contains the variation without changing the global preference',run(s,'__c15Captured'));
     check(run(s,'__c15Captured.indexOf("e5")>=0'),'C1-6 a move played while the dialog is open is included in the built PGN');
     run(s,`
@@ -943,12 +957,16 @@ async function exercise(name,body){
       _showPGNExportAnnotationDialog=function(cb){window.__c15AnnCb2=cb;};
       _pendingActionAfterSave=function(){window.__c15Cont++;};
       _savePGNYes();
+      onPGNExportStarted('req-old-late');
+      _pgnExportReceipt(true,'req-old-late');
+      window.__c15Old2={runs:__c15Cont,pending:!!_pgnExportPendingAction,id:_pgnExportPendingId,requested:_pgnExportPendingRequested};
       __c15AnnCb2(true);
       moveRecords.push({from:{row:1,col:4},to:{row:3,col:4},promotion:null,isCastling:false,notation:'e5'});
       onPGNExportStarted('req-c15b');
       _pgnExportReceipt(true,'req-c15b');
       window.__c15Late=__c15Cont;
     `);
+    check(run(s,'__c15Old2.runs===0&&__c15Old2.pending===true&&__c15Old2.id===null&&__c15Old2.requested===false'),'C1-6 an older export start/success receipt cannot bind or settle the parked save',run(s,'__c15Old2'));
     check(run(s,'__c15Late===0'),'C1-6 a move after PGN construction still rejects the follow-up (validation not relaxed)');
   });
 
@@ -1063,12 +1081,12 @@ async function exercise(name,body){
       window.__edgeMate={kind:'mate',eval:0,mate:1,wdlW:1000,wdlD:0,wdlL:0};
       window.__termWin={kind:'terminal',eval:99999,mate:0,result:'1-0',mateConfirmed:true,wdlW:1000,wdlD:0,wdlL:0};
       window.__termLose={kind:'terminal',eval:-99999,mate:0,result:'0-1',mateConfirmed:true,wdlW:0,wdlD:0,wdlL:1000};
-      window.__cpBlunder={kind:'eval',eval:0,mate:0,wdlW:500,wdlD:0,wdlL:500};
+      window.__cpBrilliant={kind:'eval',eval:0,mate:0,wdlW:500,wdlD:0,wdlL:500};
       window.__c23a=__c23Run([[0,__edgeMate],[1,__termWin]]);
-      window.__c23b=__c23Run([[0,__cpBlunder],[1,__termWin]]);
+      window.__c23b=__c23Run([[0,__cpBrilliant],[1,__termWin]]);
     `);
     check(run(s,'__c23a.indexOf("$3")<0&&__c23a.indexOf("$4")<0'),'C2-3 a foreseen conversion mate (mate=1 → confirmed mate) is not mislabelled as a brilliant move',run(s,'__c23a'));
-    check(run(s,'__c23b.indexOf("$3")>=0'),'C2-3 a genuine blunder into a confirmed mate is still classified as $3',run(s,'__c23b'));
+    check(run(s,'__c23b.indexOf("$3")>=0'),'C2-3 an ordinary-eval conversion into a confirmed mate is still tagged $3 (!!)',run(s,'__c23b'));
     run(s,`
       moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},promotion:null,isCastling:false,notation:'e4'},{from:{row:1,col:4},to:{row:3,col:4},promotion:null,isCastling:false,notation:'e5'}];
       stateHistory=[{state:initState(),moveRecords:[]}];
@@ -1076,7 +1094,7 @@ async function exercise(name,body){
       window.__c23d=__c23Run([[1,{kind:'eval',eval:100,wdlW:600,wdlD:0,wdlL:400}],[2,__termLose]]);
     `);
     check(run(s,'__c23c.indexOf("$3")<0&&__c23c.indexOf("$4")<0'),'C2-3 black foreseen conversion mate is not mislabelled',run(s,'__c23c'));
-    check(run(s,'__c23d.indexOf("$3")>=0'),'C2-3 black blunder into confirmed mate remains $3',run(s,'__c23d'));
+    check(run(s,'__c23d.indexOf("$3")>=0'),'C2-3 a Black conversion into a confirmed mate is still tagged $3 (!!)',run(s,'__c23d'));
   });
 
   await exercise('C3-3 missing engine clears pending restart timer',async s=>{
@@ -1188,8 +1206,7 @@ async function exercise(name,body){
     check(run(s,'__c18Ok===true&&__c18Taken===11&&__c18Dup===true&&__c18Counts.imported===1'),'C1-8 a taken request returns true once and duplicate receipts stay true without re-import',run(s,'__c18Counts'));
     check(run(s,'__c18NoPgn===false'),'C1-8 an empty PGN returns false');
     // v1.2.4 round-167 (K89): --git-rev must read the Java from that SAME revision, not the worktree.
-    const src=rev?execFileSync('git',['show',rev+':src/main/java/com/Regalia/MainActivity.java'],{cwd:H.root,encoding:'utf8'})
-      :require('fs').readFileSync(require('path').join(H.root,'src/main/java/com/Regalia/MainActivity.java'),'utf8');
+    const src=sourceAt('src/main/java/com/Regalia/MainActivity.java');
     run(s,`
       window.__origDialog=_r94ShowDialog;
       _r94ShowDialog=function(){return {id:'fake'};};
@@ -1222,7 +1239,7 @@ async function exercise(name,body){
     `);
     check(run(s,'__r165Bg1==="hsl(220,60%,45%)"&&__r165Bg2==="hsl(220,80%,39%)"&&__r165Sig1!==__r165Sig2'),
       'P1-03 a same-square control-count change rewrites the background',run(s,'({a:__r165Bg1,b:__r165Bg2,s1:__r165Sig1,s2:__r165Sig2})'));
-    const uiSrc=require('fs').readFileSync(require('path').join(H.root,'src/main/assets/chess.src/ui.js'),'utf8');
+    const uiSrc=sourceAt('src/main/assets/chess.src/ui.js');
     check((uiSrc.match(/white\.length\+'\.'\+.*black\.length/g)||[]).length>=2,
       'P1-03 both incremental signature sites encode white.length.black.length');
     // P1-04: setup markers do not resurrect from rights / enPassantTarget.
@@ -1278,15 +1295,15 @@ async function exercise(name,body){
   });
 
   await exercise('R166 C06a/C07 runtime contracts',async s=>{
-    const abSrc=require('fs').readFileSync(require('path').join(H.root,'src/main/assets/chess.src/ai-bridge.js'),'utf8');
-    const glSrc=require('fs').readFileSync(require('path').join(H.root,'src/main/assets/chess.src/game-logic.js'),'utf8');
-    const uiSrc=require('fs').readFileSync(require('path').join(H.root,'src/main/assets/chess.src/ui.js'),'utf8');
+    const abSrc=sourceAt('src/main/assets/chess.src/ai-bridge.js');
+    const glSrc=sourceAt('src/main/assets/chess.src/game-logic.js');
+    const uiSrc=sourceAt('src/main/assets/chess.src/ui.js');
     check(abSrc.indexOf('let _batchWriteMode=false;')>=0&&abSrc.indexOf('let _batchWriteMode=false;')<abSrc.indexOf('let _reviewEvalCache=new function()'),
       'B11 batch-write binding is declared before the eval-cache constructor');
     check(glSrc.includes('const _needNewBeforeTimed=_needNewGameForEngine;')&&glSrc.includes('if(_needNewBeforeTimed){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame'),
       'B13 timed-dispatch catch reads the pre-try need-new snapshot so engineGoNewGame fallback is reachable');
-    check(uiSrc.includes('if(_installedLocal)_lsRaw=_persisted;'),
-      'CR15 a failed localStorage setItem no longer marks _lsRaw as the installed copy');
+    check(uiSrc.includes('if(_olderLocalValid&&_lsRaw&&_lsRaw!==_persisted)_olderLocalRaw=_lsRaw;')&&!uiSrc.includes("localStorage.setItem('Regalia_recovery',_persisted)"),
+      'CR15 a persisted recovery copy is not installed over an older local copy before restore');
     check(!glSrc.includes("aiThinkInfo=T('thinking');")&&!glSrc.includes("_aiBarInfo=T('thinking');"),
       'S-01 translated thinking placeholder is no longer persisted in aiThinkInfo/_aiBarInfo');
     run(s,`
@@ -1563,12 +1580,34 @@ async function exercise(name,body){
       _savePGNYes();__c7AnnCb(true);onPGNExportStarted('req-c7e');
       moveRecords[0].clockSec=250;_pgnExportReceipt(true,'req-c7e');
       window.__c7Changed={runs:__c7Runs,pending:!!_pgnExportPendingAction};
+      // round-169 (#104): eval-cache-only change between build and receipt
+      //   (moves, clocks and request id stay identical).
+      __c7MakeMoves();__c7Clocks();
+      window.__c7EvalMutable={val:{eval:50,mate:0},size:1,keys:function(){return [1];},
+        peek:function(){return __c7EvalMutable.val;},has:function(){return true;},
+        clear:function(){this.size=0;},set:function(){},delete:function(){},get:function(){return null;}};
+      _reviewEvalCache=__c7EvalMutable;
+      _buildPGNString=function(){return '[Event "T"]\\n1. e4 {[%clk 0:05:00] [%eval 0.50]} *';};
+      __c7Runs=0;_pendingActionAfterSave=function(){__c7Runs++;};
+      _savePGNYes();__c7AnnCb(true);onPGNExportStarted('req-c7eval');
+      __c7EvalMutable.val={eval:80,mate:0};
+      _pgnExportReceipt(true,'req-c7eval');
+      window.__c7EvalChanged={runs:__c7Runs,pending:!!_pgnExportPendingAction};
+      // unchanged-eval control with the same fixture
+      __c7MakeMoves();__c7Clocks();__c7EvalMutable.val={eval:50,mate:0};
+      _reviewEvalCache=__c7EvalMutable;
+      __c7Runs=0;_pendingActionAfterSave=function(){__c7Runs++;};
+      _savePGNYes();__c7AnnCb(true);onPGNExportStarted('req-c7eval-ok');
+      _pgnExportReceipt(true,'req-c7eval-ok');
+      window.__c7EvalSame={runs:__c7Runs,pending:!!_pgnExportPendingAction};
     `);
     check(run(s,'__c7Good.runs===1&&__c7Good.pending===false'),'CR#07 a complete timed PGN with clocks/eval annotations is accepted by the receipt',run(s,'__c7Good'));
     check(run(s,'__c7NoClk.runs===0&&__c7NoClk.pending===false'),'CR#07 a PGN truncated of [%clk] data fails the receipt and cancels the follow-up',run(s,'__c7NoClk'));
     check(run(s,'__c7NoEmt.runs===0&&__c7NoEmt.pending===false&&__c7NoEmt.timed===false&&__c7NoEmt.time===\'3.0\''),'CR#07 an untimed PGN truncated of [%emt] data fails the receipt',run(s,'__c7NoEmt'));
     check(run(s,'__c7NoEval.runs===0&&__c7NoEval.pending===false&&__c7NoEval.timed===true'),'CR#07 a PGN truncated of [%eval] annotations fails the receipt',run(s,'__c7NoEval'));
     check(run(s,'__c7Changed.runs===0&&__c7Changed.pending===false'),'CR#07 changing the clock/time source after construction fails the receipt',run(s,'__c7Changed'));
+    check(run(s,'__c7EvalChanged.runs===0&&__c7EvalChanged.pending===false'),'CR#07 changing only the eval cache after construction fails the receipt',run(s,'__c7EvalChanged'));
+    check(run(s,'__c7EvalSame.runs===1&&__c7EvalSame.pending===false'),'CR#07 an unchanged eval cache still accepts the follow-up exactly once',run(s,'__c7EvalSame'));
 
     // CR#01: cancel receipts settle the page attempt / pending save immediately.
     run(s,`
@@ -1591,11 +1630,16 @@ async function exercise(name,body){
       _buildPGNString=function(){return '[Event "T"]\\n\\n1. e4 *';};
       _skipPGNSavePrompt=true;_pgnExportPendingAction=null;_pgnExportStaleTimer=0;
       window.__c1Runs=0;_pendingActionAfterSave=function(){__c1Runs++;};
-      _savePGNYes();__c1AnnCb(true);
+      _savePGNYes();
+      onPGNExportStarted('pgncr-old');
+      _pgnExportReceipt(true,'pgncr-old');
+      window.__c1Old={runs:__c1Runs,pending:!!_pgnExportPendingAction,id:_pgnExportPendingId,requested:_pgnExportPendingRequested,dialogOpen:!!window.__c1AnnCb};
+      __c1AnnCb(true);
       onPGNExportStarted('pgncr1');
       onPGNExportCancelled('pgncr1');
       window.__c1AfterCancel={runs:__c1Runs,pending:!!_pgnExportPendingAction,timer:_pgnExportPendingTimer};
     `);
+    check(run(s,'__c1Old.runs===0&&__c1Old.pending===true&&__c1Old.id===null&&__c1Old.requested===false&&__c1Old.dialogOpen===true'),'CR#01 an older export start/success receipt cannot bind or settle the parked save during annotation selection',run(s,'__c1Old'));
     check(run(s,'__c1AfterCancel.runs===0&&__c1AfterCancel.pending===false&&__c1AfterCancel.timer===0'),
       'CR#01 PGN export cancel settles the parked save immediately without running the follow-up',run(s,'__c1AfterCancel'));
   });

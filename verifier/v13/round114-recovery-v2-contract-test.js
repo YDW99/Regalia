@@ -85,15 +85,15 @@ exercise('schema v2 round trip',s=>{
     dlgTimeControl={type:'bronstein',baseSec:600,incrementSec:5,delaySec:3};
     gameClocks={type:'bronstein',baseSec:600,incrementSec:5,delaySec:3,
       white:{remainingSec:321.25,displayRemainingSec:320.5,lastMoveTimestamp:100},
-      black:{remainingSec:222.75,displayRemainingSec:221.5,lastMoveTimestamp:200}};
+      black:{remainingSec:222.75,displayRemainingSec:221.7,lastMoveTimestamp:200}};
     if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
     gameClockTimerId=setInterval(_tickGameClock,200);
     gameVariant='chess960';gameSPID=518;playerWhite='Alice';playerBlack='Bob';
-    // v1.2.4 round-123 (R123-14): _snapshotClocks() now derives the side to move's
-    //   effective balance from ONE clock read, so the fixture must be self-consistent:
-    //   black's display (221.5) is 1.25 s below its committed 222.75, which is exactly
-    //   max(0, elapsed - delaySec) at elapsed = 4.25 s => now = 4450 (ts 200 + 4250 ms).
-    //   Assertions are unchanged; only the impossible clock state is made possible.
+    // v1.2.4 round-123 (R123-14): _snapshotClocks() derives the side to move's
+    //   effective balance from ONE clock read at now=4450 (ts 200 + 4250 ms):
+    //   222.75 - max(0, 4.25 - 3) = 221.5. round-169 (#114): the last displayed
+    //   tick is deliberately 221.7 (an earlier tick), so a regression that copies
+    //   displayRemainingSec instead of recomputing the saved balance is caught.
     __setNow(4450);
     window.__snap=JSON.parse(JSON.stringify(_recoveryBuildSnapshot()));
   `);
@@ -450,6 +450,17 @@ exercise('round-163 B1 review step survives save/restore; v2 snapshots stay comp
   // v1.2.4 round-168 (C02) control: with the SAME position, colour and ready state, a
   //   non-review restore DOES dispatch one AI move — so the review case's __ai===0 is real.
   check(run(s,'__aiAfterV2===1'),'C02 control: the same live position without a review restore dispatches exactly one AI move',run(s,'({ai:__aiAfterV2})'));
+  // round-169 (#113): explicit schemaVersion: 2 (no review field) is the documented
+  //   compatibility shape; it must restore as a live game and dispatch one AI move too.
+  run(s,`
+    window.__snapV2Explicit=JSON.parse(JSON.stringify(__snapReview));
+    __snapV2Explicit.schemaVersion=2;delete __snapV2Explicit.review;
+    reviewMode=false;window.__aiBeforeV2E=__ai;_engineReady=true;
+    window.__appliedV2E=_recoveryApplySnapshot(__snapV2Explicit);
+    window.__v2EMode=reviewMode;window.__v2EStep=reviewStep;window.__aiAfterV2E=__ai-__aiBeforeV2E;
+  `);
+  check(run(s,'__appliedV2E===true&&__v2EMode===false&&(__v2EStep===undefined||__v2EStep===0)'),'B1 an explicit schemaVersion 2 snapshot applies as a live game',run(s,'({applied:__appliedV2E,mode:__v2EMode,step:__v2EStep})'));
+  check(run(s,'__aiAfterV2E===1'),'C02 control: the explicit schemaVersion 2 restore dispatches exactly one AI move',run(s,'({ai:__aiAfterV2E})'));
 });
 
 console.log('round114-recovery-v2-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
