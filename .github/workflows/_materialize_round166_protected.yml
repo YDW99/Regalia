@@ -22,13 +22,12 @@ jobs:
           curl -fsSL --retry 3 -o /tmp/files.tar.xz "https://aka.doubaocdn.com/s/uRrOj4oSBU"
           echo "e659dab5783da8763fd79942ff1470a16ea03926c66727e38bc5f72cc71461ab  /tmp/files.tar.xz" | sha256sum -c -
           tar -xJf /tmp/files.tar.xz -C .
-      - name: Commit protected files and remove helper
+      - name: Commit verifier protected files
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git rm .github/workflows/_materialize_round166_protected.yml
-          git add .github/workflows/unzip-folder-optimized.yml verifier/v11 verifier/v13
+          git add verifier/v11 verifier/v13
           git status --short
-          git commit -m "v1.2.4 round-166: direct-push protected verifier and workflow closeout"
+          git commit -m "v1.2.4 round-166: direct-push protected verifier closeout"
           git push origin HEAD:upload
