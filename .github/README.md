@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树实施 **round-166（含验收复核修正）**（2026-12-17）：round-165 遗留的 C01/C02/C06a/C06b/C07/D05 收口；**C05 lint 未本地验证，D06-B/C 因缺少原始主审查报告阻塞/未完成**；验收修正修复 B19 分析优先路径同步抛错时的护栏释放，并同步文档口径；最终收尾补齐 B15 文件导入复位与行为断言、B05a deferred i18n 断言、8 处许可台账 round-165/166 条目，round114 断言数更新为 626（Chromium opt-in 650）；版本保持 1.2.4／10204。本轮不出 APK，历史记录保持 append-only。
+> **交付轮次**：本树实施 **round-168**（2026-12-17）：PR #68 第三批评审（CodeRabbit 主批 45 inline + 续批 5 条，21 条具名项全部处置）与 Sonar 10 条建议采纳项；A01 并行门禁墙钟断言改扫描字符数工作量断言、A02 `_statsFindFenHeader` 无引号分支线性化、A00 扫描前本地修正（S2871 显式排序比较器 / S8786 线性化）、B01–B07 生产定点（PGN 标签转义边界、落旗请求代次、旧临时文件清扫、延后标记按实际派发、列表同锁采集、取消选择器保留旧 PGN、9 条行为等价清理）、C01–C06/C08 夹具补强与 `r62` 基线债务隔离、D01–D06 文档/台账（D06 用主审查报告回填 311 条来源编号级台账）、E01–E03 workflow 专项；C07 可选加强已完成（host-Java ELO 夹取矩阵 + 点击序号样例）；F01 lint 已在本地跑通（0 errors / 43 warnings，与基线一致）；**SonarCloud 重扫 / 真机与 `workflow_dispatch` 真实验证属外部/条件项（未本地验证）**；版本保持 1.2.4／10204。本轮不出 APK，历史记录保持 append-only。
 
 # Regalia ♔
 
