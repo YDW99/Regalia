@@ -453,6 +453,29 @@ public final class PgnRenameHarness {
       "B05 listCaches pairs the old tag with the old size and blocks a concurrent save");
     check(mgr.getTags("race-a").equals(tags("newtag"))&&mgr.get("race-a").contains("d4"),
       "B05 the blocked save commits after listCaches releases the lock");
+
+    // ---- v1.2.4 round-170: same-name overwrite keeps tags; per-entry write cap ----
+    check(mgr.save("reuse-x","1. e4"),"R170 save reuse-x");
+    check(mgr.setTags("reuse-x",tags("keep")),"R170 setTags reuse-x");
+    check(mgr.save("reuse-x","1. d4 d5"),"R170 overwrite reuse-x");
+    check(mgr.get("reuse-x").contains("d4")&&tags("keep").equals(mgr.getTags("reuse-x")),
+      "R170 same-name overwrite updates the PGN and keeps the existing tags");
+    java.lang.reflect.Field capField=PgnCacheManager.class.getDeclaredField("MAX_PGN_WRITE_BYTES");
+    capField.setAccessible(true);
+    long cap=((Long)capField.get(null)).longValue();
+    String charOver="a".repeat((int)cap+1);
+    check(!mgr.save("reuse-x",charOver),"R170 save refuses a PGN over the char cap");
+    check(mgr.get("reuse-x").contains("d4")&&tags("keep").equals(mgr.getTags("reuse-x")),
+      "R170 a char-cap refusal preserves the existing PGN and tags");
+    File orphanCap=new File(cache,"cap-orphan.tags.json");
+    write(orphanCap,tags("orphan"));
+    check(!mgr.save("cap-orphan",charOver)&&orphanCap.isFile()&&tags("orphan").equals(read(orphanCap)),
+      "R170 a cap refusal happens before an orphan sidecar can be removed");
+    String byteOver="中".repeat((int)(cap/3)+2);
+    check(byteOver.length()<=cap&&!mgr.save("reuse-x",byteOver),
+      "R170 save refuses a multi-byte PGN over the byte cap");
+    check(mgr.get("reuse-x").contains("d4")&&tags("keep").equals(mgr.getTags("reuse-x")),
+      "R170 a byte-cap refusal preserves the existing PGN and tags");
     System.out.println("pgn-rename-checks passed="+passed+" total="+total);
   }
 }

@@ -353,5 +353,30 @@ function renderWithEvals(pgn,evals){
   const brokenPerf=perfWatchdog(run('__r168BrokenStrip.toString()'));
   check(!brokenPerf.ok&&!brokenPerf.timedOut&&brokenPerf.status!==0&&brokenPerf.status!==null,'A00 independent watchdog fails closed on a child exception',brokenPerf);
 }
+// v1.2.4 round-170: the shared 99999 mate scale and truncation contract.
+{
+  run(`
+    window.__r170Eval={
+      zero:_statsEvalWhiteValue({eval:0,mate:0}),
+      pos:_statsEvalWhiteValue({eval:150.9,mate:0}),
+      neg:_statsEvalWhiteValue({eval:-150.9,mate:0}),
+      matePos:_statsEvalWhiteValue({eval:0,mate:1}),
+      mateNeg:_statsEvalWhiteValue({eval:0,mate:-2}),
+      high:_statsEvalWhiteValue({eval:95000,mate:0}),
+      low:_statsEvalWhiteValue({eval:-95000,mate:0}),
+      nan:_statsEvalWhiteValue({eval:NaN,mate:0}),
+      str:_statsEvalWhiteValue({eval:'x',mate:0}),
+      missing:_statsEvalWhiteValue(null)
+    };
+  `);
+  check(run('__r170Eval.zero===0&&__r170Eval.pos===150&&__r170Eval.neg===-150'),
+    'eval values truncate toward zero without changing sign',run('__r170Eval'));
+  check(run('__r170Eval.matePos===99999&&__r170Eval.mateNeg===-99999'),
+    'announced mates collapse onto the same +/-99999 scale as delivered mates');
+  check(run('__r170Eval.high===99999&&__r170Eval.low===-99999'),
+    'cp values at or above the 90000 threshold collapse onto +/-99999');
+  check(run('__r170Eval.nan===null&&__r170Eval.str===null&&__r170Eval.missing===null'),
+    'non-finite, non-numeric and missing evals return null');
+}
 if(failed){console.error(`round114-stats-tactics-contract: passed=${passed} failed=${failed}`);process.exitCode=1;}
 else console.log(`round114-stats-tactics-contract: OK passed=${passed}`);

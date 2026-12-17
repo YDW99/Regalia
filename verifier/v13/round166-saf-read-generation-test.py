@@ -453,6 +453,170 @@ with tempfile.TemporaryDirectory(prefix='regalia-r166-saf-gen-') as tmp:
             # Count each Java scenario as a PASS assertion for the battery.
             pass
 
+# v1.2.4 round-170: the shared 10M-char / 200k-line bounded PGN reader is the
+#   single cap enforcement point for BOTH SAF and stats imports. Execute the
+#   production readCappedText() against scripted streams (host-Java).
+FILE_IO = ROOT / 'src/main/java/com/Regalia/FileIoHelper.java'
+file_io_source = FILE_IO.read_text(encoding='utf-8')
+check('public static final int PGN_MAX_CHARS = 10_000_000;' in file_io_source,
+      'the shared PGN import char cap is 10,000,000 characters')
+check('public static final int PGN_MAX_LINES = 200_000;' in file_io_source,
+      'the shared PGN import line cap is 200,000 lines')
+capped_method = extract_method(file_io_source, 'public static String readCappedText(')
+
+STUB_RESOLVER = '''package android.content;
+import android.net.Uri;
+import java.io.IOException;
+import java.io.InputStream;
+public class ContentResolver {
+  public static InputStream next = null;
+  public InputStream openInputStream(Uri uri) throws IOException { InputStream s = next; next = null; return s; }
+}
+'''
+STUB_URI = '''package android.net;
+public class Uri {
+  public String toString() { return "fixture://uri"; }
+}
+'''
+STUB_LOG2 = '''package android.util;
+public final class Log {
+  public static int w(String tag, String msg, Throwable tr) { return 0; }
+}
+'''
+CAPPED_HARNESS = r'''package com.Regalia;
+import android.content.ContentResolver;
+import android.net.Uri;
+import android.util.Log;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+
+public final class CappedReadHarness {
+  private static final String TAG = "FileIoHelper";
+  static int passed = 0, total = 0;
+  static void check(boolean ok, String label) {
+    total++;
+    if (!ok) throw new AssertionError(label);
+    passed++;
+    System.out.println("PASS " + label);
+  }
+  static final class ScriptedStream extends InputStream {
+    final byte[] data;
+    int pos = 0;
+    final String failAtEnd;
+    ScriptedStream(String text, String failAtEnd) {
+      this.data = text.getBytes(StandardCharsets.UTF_8);
+      this.failAtEnd = failAtEnd;
+    }
+    void maybeFail() throws IOException {
+      if ("timeout".equals(failAtEnd)) throw new SocketTimeoutException("fixture timeout");
+      if ("io".equals(failAtEnd)) throw new IOException("fixture io");
+    }
+    public int read() throws IOException {
+      if (pos >= data.length) { maybeFail(); return -1; }
+      return data[pos++] & 0xff;
+    }
+    public int read(byte[] b, int off, int len) throws IOException {
+      if (pos >= data.length) { maybeFail(); return -1; }
+      int n = Math.min(len, data.length - pos);
+      System.arraycopy(data, pos, b, off, n);
+      pos += n;
+      return n;
+    }
+  }
+  static final Uri URI = new Uri();
+  static final ContentResolver CR = new ContentResolver();
+  static String read(String text, int maxChars, int maxLines, String label, String failAtEnd, boolean[] out) throws Exception {
+    ContentResolver.next = text == null ? null : new ScriptedStream(text, failAtEnd);
+    return readCappedText(CR, URI, maxChars, maxLines, label, out);
+  }
+  static boolean throwsIo(String text, int maxChars, int maxLines, String failAtEnd) throws Exception {
+    try { read(text, maxChars, maxLines, "fixture", failAtEnd, null); return false; }
+    catch (IOException expected) { return true; }
+  }
+  public static void main(String[] args) throws Exception {
+    boolean nullRejected = false;
+    ContentResolver.next = null;
+    try { readCappedText(CR, URI, 100, 10, "fixture", null); }
+    catch (IOException e) { nullRejected = e.getMessage() != null && e.getMessage().contains("openInputStream returned null"); }
+    check(nullRejected, "a null input stream is rejected with an openInputStream error");
+    boolean[] t1 = new boolean[1];
+    check(read("abc", 3, 0, "fixture", null, t1).equals("abc") && !t1[0],
+          "an exact char-cap payload is accepted without truncation");
+    boolean overRejected = false;
+    try { read("abcd", 3, 0, "fixture", null, null); }
+    catch (IOException e) { overRejected = e.getMessage() != null && e.getMessage().contains("fixture too large (>3 chars)"); }
+    check(overRejected, "one char over the char cap throws the labelled too-large error");
+    boolean[] t2 = new boolean[1];
+    String two = read("a\nb\nc\n", 100, 2, "fixture", null, t2);
+    check(two.equals("a\nb\n") && t2[0], "the line cap stops after the capped line and reports truncation");
+    boolean[] t3 = new boolean[1];
+    String exact = read("a\nb", 100, 2, "fixture", null, t3);
+    check(exact.equals("a\nb") && !t3[0], "a file with exactly maxLines lines is not truncated");
+    boolean[] t4 = new boolean[1];
+    String crlf = read("a\r\nb\r\n", 100, 2, "fixture", null, t4);
+    check(crlf.equals("a\r\nb\r\n") && !t4[0], "a CRLF pair at the line cap boundary is folded and not truncated");
+    boolean[] t5 = new boolean[1];
+    String cappedCr = read("a\r\nb\r\n", 5, 2, "fixture", null, t5);
+    check(cappedCr.equals("a\r\nb\r") && t5[0], "when the paired LF no longer fits maxChars the read stops at CR and truncates");
+    boolean[] t6 = new boolean[1];
+    String noLineCap = read("a\nb\nc\n", 100, 0, "fixture", null, t6);
+    check(noLineCap.equals("a\nb\nc\n") && !t6[0], "maxLines <= 0 disables the line cap");
+    boolean[] t7 = new boolean[1];
+    String timeoutAfter = read("a\nb\n", 100, 2, "fixture", "timeout", t7);
+    check(timeoutAfter.equals("a\nb\n") && t7[0], "a read timeout after the line cap keeps the prefix as truncated");
+    check(throwsIo("a\n", 100, 5, "timeout"), "a read timeout before the line cap still throws");
+    check(!throwsIo("a\nb\n", 100, 2, "io"), "an IO failure after the line cap is treated as truncation");
+    check(throwsIo("a\n", 100, 5, "io"), "an IO failure before the line cap still throws");
+    Thread.currentThread().interrupt();
+    boolean interrupted = false;
+    try { read("abc", 100, 10, "fixture", null, null); }
+    catch (IOException e) { interrupted = e.getMessage() != null && e.getMessage().contains("read cancelled"); }
+    finally { Thread.interrupted(); }
+    check(interrupted, "an interrupted thread cancels the capped read");
+    check(read("abc", 100, 0, "fixture", null, null).equals("abc"), "a null truncatedOut slot is tolerated");
+    System.out.println("CappedReadHarness: passed=" + passed + " total=" + total);
+    if (passed != total) throw new AssertionError("capped read contract failed");
+  }
+  @@METHOD@@
+}
+'''.replace('@@METHOD@@', capped_method)
+
+with tempfile.TemporaryDirectory(prefix='regalia-r166-capped-') as tmp2:
+    base2 = Path(tmp2)
+    for d in ('android/content', 'android/net', 'android/util', 'com/Regalia'):
+        (base2 / d).mkdir(parents=True, exist_ok=True)
+    (base2 / 'android/content/ContentResolver.java').write_text(STUB_RESOLVER, encoding='utf-8')
+    (base2 / 'android/net/Uri.java').write_text(STUB_URI, encoding='utf-8')
+    (base2 / 'android/util/Log.java').write_text(STUB_LOG2, encoding='utf-8')
+    (base2 / 'com/Regalia/CappedReadHarness.java').write_text(CAPPED_HARNESS, encoding='utf-8')
+    javac = os.path.join(os.environ.get('JAVA_HOME', ''), 'bin', 'javac')
+    java = os.path.join(os.environ.get('JAVA_HOME', ''), 'bin', 'java')
+    if not os.path.isfile(javac):
+        javac, java = 'javac', 'java'
+    sources2 = [
+        str(base2 / 'android/content/ContentResolver.java'),
+        str(base2 / 'android/net/Uri.java'),
+        str(base2 / 'android/util/Log.java'),
+        str(base2 / 'com/Regalia/CappedReadHarness.java'),
+    ]
+    comp2 = subprocess.run([javac, '-encoding', 'UTF-8', '-nowarn', '-d', str(base2), *sources2],
+                           capture_output=True, text=True)
+    if comp2.returncode:
+        print(comp2.stdout)
+        print(comp2.stderr)
+        raise SystemExit('FAIL capped-read harness did not compile')
+    proc2 = subprocess.run([java, '-cp', str(base2), 'com.Regalia.CappedReadHarness'],
+                           capture_output=True, text=True, timeout=60)
+    print(proc2.stdout, end='')
+    if proc2.stderr:
+        print(proc2.stderr, end='')
+    check(proc2.returncode == 0, 'host-Java capped PGN reader harness exits zero')
+
 if failures:
     raise SystemExit('round166-saf-read-generation-test: FAILED ' + ', '.join(failures))
 print('round166-saf-read-generation-test: OK')

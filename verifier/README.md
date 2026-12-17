@@ -607,16 +607,21 @@ asserted here.
   when supported; stdin source; minimal env/cwd; random-token single-line JSON
   result channel; original 1000/3000/5000ms bounds retained; parent decides).
   workflow-contract asserts the pull_request harness bootstrap fallback (pin
-  1b1edab3…, v11/v13 still from base, never PR head) -> 15 checks. init-recovery
+  1b1edab3…, v11/v13 still from base, never PR head) -> 25 checks (round-170
+  adds publish-wiki guard/concurrency, summary non-:// schemes, release-helper
+  pagination/truncation markers, trusted gate-tree overwrite). init-recovery
   prechecks fixture dependencies and reports unsupported historical revisions
   as SKIPPED (78) instead of a behavioral failure; stats-tactics adds a
-  spawnSync watchdog proving the old /;.*$/ implementation is rejected.
-  round166-saf-read-generation-test now asserts the two-phase PGN read contract
-  (new selection does not kill the earlier read; explicit cancel still does).
-- Counts: round114 11 scripts / 670 (Chromium opt-in 12 / 696, 26 checks);
-  round115 5/157; round116 3/37; round113-eval 58/58; workflow 15; round96
-  49/49; atomic 16/16; round112 8/8 (pgn-rename 46/46); r62 exit 0; source-gates
-  40/40 & 27/27; integration 20/20 & 19/19; lint 0 errors / 43 warnings.
+  spawnSync watchdog proving the old /;.*$/ implementation is rejected plus
+  the shared 99999 eval-scale contract. round166-saf-read-generation-test now
+  asserts the two-phase PGN read contract (new selection does not kill the
+  earlier read; explicit cancel still does) and executes the production
+  readCappedText() 10M-char / 200k-line reader with host-Java fixtures.
+- Counts: round114 11 scripts / 688 (Chromium opt-in 12 / 714, 26 checks);
+  round115 5/157; round116 3/37; round113-eval 58/58; workflow 25; round96
+  49/49; atomic 20/20; round112 8/8 (pgn-rename 55/55); round166 36; r62 exit
+  0; source-gates 40/40 & 27/27; integration 20/20 & 19/19; lint 0 errors / 43
+  warnings.
 - Bundle rebuilt deterministically: 33,154 LF / 2,046,502 B / SHA-256
   0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15;
   v11/v13 pins, nine ledger headers and wiki bundle facts updated
