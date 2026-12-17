@@ -140,9 +140,15 @@ check(source.indexOf('while(top.parent&&top.parent!==root)top=top.parent')===-1&
 
 // ---- the negative space: without the ";" branch the comment becomes moves --
 {
-  const mutated=source.replace(
+  // v1.2.4 round-166: the PGN Worker source near the top of stats.html now also
+  //   contains `if(c===';'){...continue;\n...}`. Mutating the whole file would
+  //   hit that embedded copy and leave the real flattener untouched, turning the
+  //   negative-space assertion into a false alarm. Anchor the mutation inside
+  //   the extracted flattener slice only.
+  const _tokStart=source.indexOf('function _pgnTokenizeBody(body){');
+  const mutated=_tokStart<0?source:(source.slice(0,_tokStart)+source.slice(_tokStart).replace(
     /if\(c===';'\)\{[\s\S]*?continue;\n(\s*)\}/,
-    'if(false){/* the ";" branch was removed */}');
+    'if(false){/* the ";" branch was removed */}'));
   if(mutated===source){
     check(false,'NEGATIVE SPACE: the ";" branch could be removed (the mutation did not apply)');
   }else{
