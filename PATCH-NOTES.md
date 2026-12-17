@@ -1418,10 +1418,8 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮未新增顶层门禁（电池仍为 32 项），workflow 未改。
 - **未做**：P1 的 7 项（2 个 Major）、P2 的 3 项、P3 的 11 项、P4 的 4 项 workflow（需你手动推送）、中英文 HTML 说明书的匹配度与示意图（**本沙箱无 Chromium，无法重新渲染**）、新增 Toast/弹窗、APK 重建（工具链需重下约 2 GB）。
 - **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。
-- **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。
 - **文档 6 项**：`BUILDING.md` 补 Node.js 与 round-115 固定基线 `git fetch` 前置；`docs/wiki/README.license` 更正"三个 wiki 门禁并非每次推送都跑"；`README.md` 删除已移除的 `../version.properties` 回退说明；`network_security_config.xml` 注释补"独立测试配置也必须移除 debug 信任锚或设 `overridePins=false`"（只改注释，有效 XML 不变）；`Home.md` 明确证书固定保证只对 release 成立；`Troubleshooting.md` 说明"先选等级 7 再启用 Elo 限制"时 ⚙️ 不代表自动残局库查询已关闭。
 - **不变量**：版本 1.2.4 / 10204、固定 Stockfish、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；本轮未新增顶层门禁（电池仍为 32 项），workflow 未改。
-- **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。
 - **边界**：以上为本地 Node／host-Java／静态证据，不是 GitHub Actions、Android WebView、模拟器或真机验收；未执行任何远端写操作。
 - **round-124 A 批（沙箱可完整验证批，2026-12-09）**：`stats.html` T09——`moverIsWhite()` 优先读 `piece.color`（新增 `parityIsWhite()` 作回退），掉招（null 占位）后不再黑白翻转；编号改由 `tokenIdx` 推 ply 号（新增 `_statsMoveNumber()`），时间区按 `_aligned` 选择 moves 序或 SAN 记号序；`ai-bridge.js` T06——旧版 `{eval:±99999,mate:0}` 哨兵在迁移闸门 `_normaliseReviewEvalEntry()` 转为 `kind:'terminal'`（要求 `v.kind==null`，`{kind:'mate',mate:0}` 仍被拒），复盘不再把「完成将杀」染绿；`ui.js`＋`game-logic.js` USR-01——关于页补 Stockfish `sf_19` 官方预编译未修改声明、非官方声明与 FIDE Handbook《Laws of Chess》（2023-01-01 生效，`https://handbook.fide.com/chapter/E012023`）链接，中英双语；`StockfishNative.java` T14——uciok 握手屏障的安装与「身份复核＋读取」同在 `_readyOkLock` 内（消除退役 reader 释放新引擎屏障的 TOCTOU）；T13——引擎不支持 `UCI_Chess960` 时也检测配置批次写失败并走既有启动失败清理；`Manual/*` T02——标题栏评分与节点/NPS 进度改为「通常互斥」并写明复盘例外（中英四处同步）；`verifier/README.license` T01——350/17 改标为 round-114 实测值；§12.6 文档（`.github/README.md`、根 `README.md`、`docs/wiki/Installation.md`、`BUILDING.md` 两段、`CMakeLists.txt` 注释）改为「不支持 16 KB 页设备、不上架 Google Play」。
 - **不变量**：版本 1.2.4 / 10204、固定 Stockfish（SHA-256 `ffd8fc20…` 未动）、ABI、SDK／NDK／AGP 不变；`LICENSE&NOTICE.zip` 未动；workflow 未改；未新增依赖。
@@ -1763,12 +1761,12 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - 引擎与缺 `.so`（D + G + D7）：`_hydrateStrengthFromNative()` 启动/onEngineReady/首次派发前水合，未知强度派发 level 8 不改写持久化；`_hideLoadingOverlay()` 不再宣告就绪，错误/超时各带终态文案；缺引擎跳过重试并置 `_engineUnavailable`（难度条与分析按钮置灰 + 常驻提示条）。
 - 评审（N01–N32）：N01 棋钟遵守暂停标记；N02/N04 批次完成后一次性跳过完成度门禁（大棋谱不重复起批、不要求全驻留 LRU）；N05 stop 等待结束消费序号；N08/N07/N09 等按报告落点处理；N10/N15/N20 设置导出取消按 ID 释放（`onSettingsExportCancelled`）；N13/N14 统计页终局/无引号 FEN；N16 FileIoHelper 路径规范化比较；N17 EngineConfigHelper 按实际发送结果报告派发；N18/N19/N22 StatsActivity 写入资格按 token 交接与失败回执；N20 SafPickerHelper 取消/空 Intent 带 ID 结算；N23 BACK 异常退出按代次校验；N24 summary.yml 全角化 `#`/`GH-`；N25 仅 branch push 修复 gradlew；N26/N27 build-chess.py 共享 JS 空白集与 `export$` 边界；N28/N29 见 BUILDING.md；N30 四份文档统一到 `upload`；N31 本台账；N32 EngineService 按实例消费延迟提示。N06 不采纳。
 - 文档：README/README.license 复核；中英文 HTML 说明书更新日志顶部补 round-162 条目（更新日志保持新→旧）；README/BUILDING/PRIVACY/PATCH-NOTES 同步。
-- 构建：bundle 两次重建一致，3,2164 LF / 1,988,840 B / `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215`；v11/v13 `BUNDLE_SHA256` 与 wiki `fact:*` 同批推进。release APK 使用上传 key 签名（`45bc6d36…`），v1/v2/v3 齐全。
+- 构建：bundle 两次重建一致，32,164 LF / 1,988,840 B / `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215`；v11/v13 `BUNDLE_SHA256` 与 wiki `fact:*` 同批推进。release APK 使用上传 key 签名（`45bc6d36…`），v1/v2/v3 齐全。
 
 
 ### round-162 修订（实测修复）
 
-- 「♔ 从此处继续」按钮的王字图标改为跟随玩家自己的行棋颜色（`playerColor`，与顶栏「♔ 自由开局」按钮同源），不再取复盘步面的行棋方。bundle 重建为 3,2164 LF / 1,988,840 B / `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215`。
+- 「♔ 从此处继续」按钮的王字图标改为跟随玩家自己的行棋颜色（`playerColor`，与顶栏「♔ 自由开局」按钮同源），不再取复盘步面的行棋方。bundle 重建为 32,164 LF / 1,988,840 B / `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215`。
 
 ## v1.2.4 round-163（2026-12-16）— PR #68 评审清单分诊（29 条采纳 / 21 条剔除）+ 测试补全
 

@@ -4185,7 +4185,11 @@ if(typeof window!=='undefined'&&window._reviewExitResumeState&&window._reviewExi
 //   available once the engine is ready).
 // v1.2.4 round-136: the probe must follow the EFFECTIVE level, exactly like the dispatch in
 //   _requestStockfishMove() — a custom Elo (⚙️ / level 8) is not level 7.
-if(getDispatchAILevel()===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
+// v1.2.4 round-167 (K26): an unconfirmed strength dispatches level 8 (see _requestStockfishMove),
+//   so it must not fall into the level-7 tablebase probe either; _requestStockfishMove retries the
+//   native read and, if still unknown, keeps the stored strength.
+const _tbStrengthKnown=(typeof _isStrengthKnown==='function')?_isStrengthKnown():true;
+if(_tbStrengthKnown&&getDispatchAILevel()===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
 // v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): bare cross-module
 //   assignment routed through tablebase.js's accessor.
 setTbLoading(true);

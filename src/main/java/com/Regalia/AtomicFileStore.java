@@ -64,6 +64,12 @@ final class AtomicFileStore {
         if (parent == null || !parent.isDirectory()) {
             throw new IOException("Target directory is unavailable");
         }
+        // round-167 (K62): the in-loop cap check never runs for an empty payload, so a
+        //   negative cap would slip through and still replace the target. Reject it up front;
+        //   a cap of 0 still allows writing an empty value.
+        if (maxBytes < 0) {
+            throw new IOException("Negative write cap: " + maxBytes);
+        }
 
         // v1.2.4 round-108 (R-12): java.io.File.createTempFile 要求 prefix 至少
         //   3 个字符，否则抛 IllegalArgumentException（不是 IOException）。原实现

@@ -583,7 +583,10 @@ public class SafPickerHelper {
             // v1.2.4 round-162 (N20): an EMPTY Intent means the user dismissed the picker —
             //   settle the page request as a CANCELLED one carrying this export's id (no
             //   failure toast). Only a missing pending record is a real failure.
-            if (content != null && (data == null || data.getData() == null)) {
+            // round-167 (K68/K69): a RESULT_OK Intent with no target URI wrote NOTHING —
+            //   that is a failure receipt (with the request id), not a cancellation; a real
+            //   cancel never reaches here (MainActivity handles the non-RESULT_OK branch).
+            if (content != null && data == null) {
                 notifyExportCancelled(failedType, pendingRequestId);
             } else {
                 notifyExportFailure(failedType, pendingRequestId);
@@ -1115,20 +1118,29 @@ public class SafPickerHelper {
                     }
                     notifyPgnReadFailed(requestId, readGeneration);
                 } finally {
-                    if (Thread.currentThread() == _pgnReadThread) _pgnReadThread = null;
+                    // round-167 (K70): the check and the clear share the registration lock, so a
+                    //   pause between them can no longer let this thread wipe a newer read's handle.
+                    synchronized (_pgnRequestLock) {
+                        if (Thread.currentThread() == _pgnReadThread) _pgnReadThread = null;
+                    }
                 }
             }
         }, "regalia-saf-pgn-read");
-        _pgnReadThread = readWorker;
+        synchronized (_pgnRequestLock) {
+            _pgnReadThread = readWorker;
+        }
         readWorker.start();
     }
 
     /** v1.2.4 round-166 (B18): cancel an in-flight main-app PGN read worker. */
     public void cancelPendingPgnRead() {
         _pgnReadGeneration.incrementAndGet();
-        Thread inflight = _pgnReadThread;
+        Thread inflight;
+        synchronized (_pgnRequestLock) {
+            inflight = _pgnReadThread;
+            _pgnReadThread = null;
+        }
         if (inflight != null && inflight.isAlive()) inflight.interrupt();
-        _pgnReadThread = null;
     }
 
     /**

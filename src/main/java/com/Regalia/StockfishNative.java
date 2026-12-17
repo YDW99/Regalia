@@ -1186,7 +1186,9 @@ public class StockfishNative {
         engineShowWDL = prefs.getBoolean("engineShowWDL", true);
         engineSkillLevel = prefs.getInt("engineSkillLevel", 20);
         engineLimitElo = prefs.getBoolean("engineLimitElo", false);
-        engineElo = prefs.getInt("engineElo", 2800);
+        // round-167 (K64): older builds could persist an out-of-range Elo (e.g. 800); clamp on
+        //   load so both the setoption path and the level-8 page echo only ever see 1320-3190.
+        engineElo = Math.max(1320, Math.min(3190, prefs.getInt("engineElo", 2800)));
         Log.i(TAG, "Settings loaded from prefs: threads=" + engineThreads
                 + " hash=" + engineHash + " autoConfig=" + autoConfigEnabled); // mobsf-ignore: android_logging
     }
@@ -1470,9 +1472,10 @@ public class StockfishNative {
                 }
                 // v1.2.4 round-154 (B34): a go that never reached the engine leaves no search — the
                 //   EVAL state must not survive it (its results/restore bookkeeping would misfire).
+                // round-167 (K72): the rollback only runs while this task still owns the session
+                //   and setup generation, so it cannot clear a newer search's state.
                 if (!sendUciCommand("go depth " + safeDepth, enqSeq)) {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
-                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, true);
                 }
             }
         }, TAG_GO_DEPTH);
@@ -1740,7 +1743,8 @@ public class StockfishNative {
                         endGoStartAckAndDeliverEarly(enqSeq);
                     } else {
                         cancelGoStartAck(enqSeq);
-                        synchronized (stateLock) { currentState = STATE_NONE; }
+                        // round-167 (K72): only a search that still owns the session may clear its state.
+                        rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, false);
                         // v1.2.4 round-134: a go CANCELLED by a stop never reached the engine —
                         //   reporting it as a write failure shows a bogus toast (e.g. on resign).
                         //   Both cancel paths inside sendUciCommand() need a stop that landed after
@@ -1886,7 +1890,8 @@ public class StockfishNative {
                         endGoStartAckAndDeliverEarly(enqSeq);
                     } else {
                         cancelGoStartAck(enqSeq);
-                        synchronized (stateLock) { currentState = STATE_NONE; }
+                        // round-167 (K72): ownership-guarded failed-go rollback (see engineGoInternal).
+                        rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, false);
                         // v1.2.4 round-134: see engineGoInternal — a stop-cancelled go is not a
                         //   write failure.
                         postGoFailedUnlessCancelled(requestId, enqSeq);
@@ -1926,9 +1931,9 @@ public class StockfishNative {
                     return;
                 }
                 // v1.2.4 round-154 (B34): same failed-go rollback as the eval paths.
+                // round-167 (K72): ownership-guarded like the other failed-go rollbacks.
                 if (!sendUciCommand("go movetime 5000", enqSeq)) {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
-                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, true);
                 }
             }
         }, TAG_HINT);
@@ -1988,9 +1993,9 @@ public class StockfishNative {
                     return;
                 }
                 // v1.2.4 round-154 (B34): same failed-go rollback as engineGoDepth.
+                // round-167 (K72): ownership-guarded like the other failed-go rollbacks.
                 if (!sendUciCommand("go depth 15", enqSeq)) {
-                    synchronized (stateLock) { currentState = STATE_NONE; }
-                    if (!_evalDeepBatchActive) { restoreGameplayOptions(); }
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, false, true);
                 }
             }
         }, TAG_EVAL);
@@ -2778,12 +2783,22 @@ public class StockfishNative {
         postJsCallback("onInitProgress(5, " + escapeJsString(isEnglishMode() ? "Starting engine initialization..." : "\u5f00\u59cb\u521d\u59cb\u5316\u5f15\u64ce...") + ")");
 
         if (engineProcess != null && isProcessAlive()) {
-            Log.w(TAG, "Engine already running");
-            postJsCallback("onInitProgress(100, " + escapeJsString(isEnglishMode() ? "Engine already running" : "\u5f15\u64ce\u5df2\u8fd0\u884c") + ")");
-            postJsCallback("onEngineReady()");
-            engineReady = true;
-            _initInFlight = false;
-            return;
+            // round-167 (K73): a live process alone is not a ready engine. A session invalidated by a
+            //   failed UCI write or a dead reader must not be published as ready; only a healthy,
+            //   already-ready session takes the fast path, anything else is torn down and restarted
+            //   through the normal start + handshake below.
+            final Thread readerNow = readerThread;
+            if (engineReady && engineWriter != null && !_lastUciWriteFailed
+                    && readerNow != null && readerNow.isAlive()) {
+                Log.w(TAG, "Engine already running");
+                postJsCallback("onInitProgress(100, " + escapeJsString(isEnglishMode() ? "Engine already running" : "\u5f15\u64ce\u5df2\u8fd0\u884c") + ")");
+                postJsCallback("onEngineReady()");
+                engineReady = true;
+                _initInFlight = false;
+                return;
+            }
+            Log.w(TAG, "Engine process alive but the session is not healthy — restarting the engine"); // mobsf-ignore: android_logging
+            cleanupFailedEngine();
         }
 
         try {
@@ -3819,6 +3834,17 @@ public class StockfishNative {
                             Log.w(TAG, "Retired engine reader dropped a late bestmove"); // mobsf-ignore: android_logging
                             return;
                         }
+                        // round-167 (K74): a bestmove still owed to an already-stopped search must not
+                        //   release the CURRENT stop wait. Consume its discard flag and drop it; the
+                        //   latch stays armed for the answer to its own "stop".
+                        if (_discardingPonderBestmove) {
+                            _discardingPonderBestmove = false;
+                            _lastPonderMove = null;
+                            _multiPVData.clear();
+                            clearPendingMultiPvJs();
+                            Log.d(TAG, "Discarding a stale bestmove instead of releasing the current stop wait");
+                            return;
+                        }
                         stopLatch = _stopLatch;
                         if (stopLatch != null) {
                             _stopLatch = null;  // claim ownership; stopAndWaitForBestmove sees null
@@ -4463,7 +4489,16 @@ public class StockfishNative {
             }
         }
         if (restoreGameplayOptions && !_evalDeepBatchActive) {
-            restoreGameplayOptions();
+            // round-167 (K72): re-check right before the UCI write — a restart in the window must
+            //   not receive gameplay setoptions from the retired task. Not held across the send:
+            //   _discardFlagLock is a leaf lock and sendUciCommand() takes the instance monitor.
+            boolean stillOwned;
+            synchronized (_discardFlagLock) {
+                stillOwned = _engineSessionId == sessionId && _goSetupSeq == setupSeq;
+            }
+            if (stillOwned) {
+                restoreGameplayOptions();
+            }
         }
         return true;
     }
@@ -6073,10 +6108,31 @@ public class StockfishNative {
      */
     @JavascriptInterface
     public void exitApp() {
+        postExitApp(null);
+    }
+
+    /**
+     * v1.2.4 round-162 (N23) / round-167 (K75/K76): the JS BACK wrapper's exception path may only
+     *   close the activity while its generation is still the CURRENT one. The check runs in the
+     *   posted main-thread task, where finish() runs, so a BACK press armed in between still wins;
+     *   the plain exitApp() path stays generation-independent.
+     */
+    @JavascriptInterface
+    public void exitAppForBackGeneration(final int gen) {
+        postExitApp(Integer.valueOf(gen));
+    }
+
+    /** round-167 (K75/K76): close the activity on the main thread, honouring an optional BACK gen. */
+    private void postExitApp(final Integer expectedGen) {
         mainHandler.post(new Runnable() {
             public void run() {
                 try {
                     Activity activity = activityRef.get();
+                    if (expectedGen != null && activity instanceof MainActivity mainActivity
+                            && mainActivity.currentBackGeneration() != expectedGen.intValue()) {
+                        Log.i(TAG, "stale BACK exception exit ignored (gen=" + expectedGen + ")"); // mobsf-ignore: android_logging
+                        return;
+                    }
                     if (activity != null && !activity.isFinishing()) {
                         activity.finish();
                     } else {
@@ -6087,21 +6143,6 @@ public class StockfishNative {
                 }
             }
         });
-    }
-
-    /**
-     * v1.2.4 round-162 (N23): the JS BACK wrapper's exception path may only close the
-     *   activity when its generation is still the CURRENT one (a stale script error from an
-     *   earlier press must not finish the page).
-     */
-    @JavascriptInterface
-    public void exitAppForBackGeneration(int gen) {
-        Activity activity = activityRef.get();
-        if (activity instanceof MainActivity mainActivity && mainActivity.currentBackGeneration() != gen) {
-            Log.i(TAG, "stale BACK exception exit ignored (gen=" + gen + ")"); // mobsf-ignore: android_logging
-            return;
-        }
-        exitApp();
     }
 
     /**
@@ -6376,8 +6417,9 @@ public class StockfishNative {
                 //   nothing ponders, so the compensation/replay below must not run and _isPondering
                 //   must not claim a search that does not exist.
                 if (!_ponderWritten) {
-                    _clearPonderingFlag();
-                    synchronized (stateLock) { currentState = STATE_NONE; }
+                    // round-167 (K72): the ponder flag and state belong to THIS task only while the
+                    //   session and setup generation are still its own.
+                    rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, true, false);
                     return;
                 }
                 // v1.2.4 round-123 (R123-04): a stop that landed BEFORE the go

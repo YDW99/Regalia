@@ -5492,7 +5492,11 @@ if(typeof window!=='undefined'&&window._reviewExitResumeState&&window._reviewExi
 //   available once the engine is ready).
 // v1.2.4 round-136: the probe must follow the EFFECTIVE level, exactly like the dispatch in
 //   _requestStockfishMove() — a custom Elo (⚙️ / level 8) is not level 7.
-if(getDispatchAILevel()===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
+// v1.2.4 round-167 (K26): an unconfirmed strength dispatches level 8 (see _requestStockfishMove),
+//   so it must not fall into the level-7 tablebase probe either; _requestStockfishMove retries the
+//   native read and, if still unknown, keeps the stored strength.
+const _tbStrengthKnown=(typeof _isStrengthKnown==='function')?_isStrengthKnown():true;
+if(_tbStrengthKnown&&getDispatchAILevel()===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
 // v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): bare cross-module
 //   assignment routed through tablebase.js's accessor.
 setTbLoading(true);
@@ -8127,6 +8131,11 @@ let _reviewEvalCache=new function(){
     //   without a token is adopted by _reviewEvalCacheBindGame through the separate token key,
     //   so the trim still lands on disk (P2-33) without poisoning the next launch.
     if(token==='0:')token=null;
+    // v1.2.4 round-167 (K22): the constructor trim runs while _reviewGameToken() still hits its
+    //   TDZ sentinel, but the record it is re-writing already carries the game it belongs to —
+    //   keep that token. Legacy (pre-B9 array) records have none, so the separate token key
+    //   stays the fallback in _reviewEvalCacheBindGame.
+    if(token===null&&typeof _loadedRecordToken==='string')token=_loadedRecordToken;
     return JSON.stringify({recordSchema:_RECORD_SCHEMA,generation:++_recordGeneration,
       checksum:_recordChecksum(entriesJson,token),token:token,entries:entries});
   }
@@ -12767,7 +12776,12 @@ function openEngineConfig(){
   //   when the native read failed. Keep engineSettingsData null; the settings tab renders
   //   a loading state and mutators refuse to write a fake Elo back to native.
   // FIX: Cache multiPV setting to avoid per-tick JNI calls in onEngineProgress
-  if(engineSettingsData)_cachedMultiPV=engineSettingsData.multiPV||1;
+  // v1.2.4 round-167 (K24): a read that yielded no valid MultiPV (a failed native read returns
+  //   "{}") must keep the previously synced cap instead of clobbering it to the default 1.
+  if(engineSettingsData){
+    const _freshMpv=Number(engineSettingsData.multiPV);
+    if(Number.isFinite(_freshMpv)&&_freshMpv>0)_cachedMultiPV=_freshMpv;
+  }
   render();
 }
 function closeEngineConfig(){showEngineConfig=false;render();}
@@ -13415,7 +13429,9 @@ function onSettingsImported(result){
     }
     if(engineSettingsData){
       const _oldMultiPV=_cachedMultiPV;
-      _cachedMultiPV=engineSettingsData.multiPV||1;
+      // v1.2.4 round-167 (K24): same rule as openEngineConfig — only a valid MultiPV moves the cap.
+      const _impMpv=Number(engineSettingsData.multiPV);
+      if(Number.isFinite(_impMpv)&&_impMpv>0)_cachedMultiPV=_impMpv;
       _multiPVCapSynced=true;
       // v1.2.4 round-158 (N33): an imported LOWER cap must drop the phantom lines above it,
       //   exactly as setConfigMultiPV() does for a UI downgrade.
@@ -14232,8 +14248,10 @@ function onGameDifficultyChanged(limitStrength,elo){
   if(typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(null);
   // v1.2.4 round-162 (D): a Java receipt carrying a valid pair proves the strength is known.
   if(!(typeof limitStrength==='boolean'&&typeof elo==='number'&&Number.isFinite(elo)&&elo>0))return;
-  if(!engineSettingsData)engineSettingsData={};
-  _rememberVerifiedStrength(limitStrength,elo);engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);
+  // v1.2.4 round-167 (K25): only a fully read settings object may be updated — an empty {}
+  //   here made the panel look loaded/writable while native settings were still unread.
+  _rememberVerifiedStrength(limitStrength,elo);
+  if(engineSettingsData){engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);}
   // If config panel is open, refresh its display
   if(document.querySelector('.dov[role="dialog"]'))renderEngineConfigAndUpdate();
   // Re-render toolbar to reflect updated difficulty level immediately
@@ -15334,7 +15352,9 @@ function _pgmLeadingTagsEnd(line){
     // v1.2.4 round-134: accept the SAME unquoted form the movetext cleaner strips (round-40),
     //   so a file carrying [Event A] still ends its tag section and the next game is split.
     // v1.2.4 round-136: the body parser accepts whitespace after '[' (\[\s*); the splitter must too.
-  const m=/^\[\s*[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/.exec(line.slice(i));
+    // v1.2.4 round-167 (N23): a quoted value may follow the tag name with NO whitespace
+    //   ([Event"A"]); an unquoted compat value still needs its separator.
+  const m=/^\[\s*[A-Za-z0-9_]+(?:\s*"(?:[^"\\]|\\.)*"\s*|\s+\S[^\]\n]*?)\]/.exec(line.slice(i));
     if(!m)break;
     i+=m[0].length;end=i;
   }
@@ -15414,6 +15434,21 @@ function _pgnFirstGameSplit(text){
   //   without tags; a following blank line + move-number line starts a new game.
   //   A single game's trailing '*' has no following line, so it never splits.
   let _gameOver=false;
+  // v1.2.4 round-167 (N25/N26/N40/N59): the game-over marker is read from the line's
+  //   MAIN-LINE tokens only — comments and variations are dropped first, and the spaced
+  //   result forms the mainline result parser accepts ("1 - 0") count too.
+  const _hasGameResult=(s)=>{
+    let _m='',_d=0;
+    for(let _k=0;_k<s.length;_k++){
+      const _ch=s.charAt(_k);
+      if(_ch==='{'){const _e=s.indexOf('}',_k+1);if(_e<0)break;_k=_e;continue;}
+      if(_ch===';')break;
+      if(_ch==='('){_d++;continue;}
+      if(_ch===')'){if(_d>0)_d--;continue;}
+      if(_d===0)_m+=_ch;
+    }
+    return /(?:^|\s)(?:\*|1-0|0-1|1\/2-1\/2|1\s+-\s+0|0\s+-\s+1|1\/2\s+-\s+1\/2)(?=\s|$)/.test(_m);
+  };
   for(_i=0;_i<_ls.length;_i++){
     const _raw=_ls[_i];
     const _isEscape=_raw.charAt(0)==='%';
@@ -15424,7 +15459,9 @@ function _pgnFirstGameSplit(text){
     //   also be skipped as a whole. Scanning it as tag content let a `]` on that line close
     //   the tag early, so the first game lost its tags and moves. The tag state is kept
     //   as-is: the tag continues on the following line, exactly as before.
-    if(_isEscape&&!_startedInComment){
+    // v1.2.4 round-167 (N24/N39): a '%' line is skipped whatever state it starts in —
+    //   scanning it inside an unclosed comment let a '}' on that line close the comment.
+    if(_isEscape){
       // A '%' escape line IS a comment line — its text is never scanned for braces.
       _vis=_raw;_c=_raw.length;
     }else{
@@ -15438,7 +15475,7 @@ function _pgnFirstGameSplit(text){
         // An unclosed tag pair may continue on the next line(s).
         let _p=_c;
         while(_p<_raw.length&&(_raw.charAt(_p)===' '||_raw.charAt(_p)==='\t'))_p++;
-        if(_raw.charAt(_p)==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|$)/.test(_raw.slice(_p))&&_pgmLeadingTagsEnd(_raw.slice(_p))<0){
+        if(_raw.charAt(_p)==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|"|$)/.test(_raw.slice(_p))&&_pgmLeadingTagsEnd(_raw.slice(_p))<0){
           let _q=false,_e=false;
           for(let _k=_p+1;_k<_raw.length;_k++){
             const _t=_raw.charAt(_k);
@@ -15469,7 +15506,7 @@ function _pgnFirstGameSplit(text){
         // v1.2.4 round-160 (N09/N19): the tag may also start after a leading comment, or
         //   with a lone '[' whose name/value continue on the next lines; enter tag state
         //   before '[' is scanned as movetext so a '{' inside a tag value stays literal.
-        if(!_sawBodyAfterTag&&_ch==='['&&/^\[\s*(?:[A-Za-z0-9_]+(?:\s|$)|$)/.test(_raw.slice(_c))){
+        if(!_sawBodyAfterTag&&_ch==='['&&/^\[\s*(?:[A-Za-z0-9_]+(?:\s|"|$)|$)/.test(_raw.slice(_c))){
           _inTag=true;_closedTag=false;_tagQuote=false;_tagEsc=false;_startsTag=true;
           _vis+=_ch;_c++;continue;
         }
@@ -15512,6 +15549,9 @@ function _pgnFirstGameSplit(text){
       const _tagEnd=_pgmLeadingTagsEnd(_ln);
       if(_inTags&&!_inTag&&_tagEnd>=0&&/\S/.test(_pgmStripTrailingComments(_ln.slice(_tagEnd))))_inTags=false;
       if(_inTags&&_closedTag&&_sawBodyAfterTag)_inTags=false;
+      // v1.2.4 round-167 (N25/N59): tags and movetext on ONE line — only the body after
+      //   the tags is the main line, so its result token ends the game for a tagless next game.
+      if(_tagEnd>=0&&_hasGameResult(_ln.slice(_tagEnd)))_gameOver=true;
     }else if(!_isBlank){
       // v1.2.4 round-165 (A03/CR #02): a tagless next game starts with a move
       //   number after a completed game's result token and a blank line.
@@ -15523,7 +15563,7 @@ function _pgnFirstGameSplit(text){
         // Movetext (any other non-blank content) ends the tag section.
         _inTags=false;
       }
-      if(!_isEscape&&/(?:^|\s)(?:\*|1-0|0-1|1\/2-1\/2)(?=\s|$)/.test(_ln))_gameOver=true;
+      if(_hasGameResult(_ln))_gameOver=true;
     }
     // v1.2.4 round-104 (T-21): the nested ternary is split (SonarJS S3358).
     //   Same values: a blank line starts a run at _i unless one is already
@@ -15552,7 +15592,7 @@ function _pgnCleanMoveText(text){
   let _out='',_i=0;
   // v1.2.4 round-159 (N16/N17/N43): same tag syntax as _pgnHeaderTags / the splitter; 's' lets a
   //   backslash-newline continuation inside a quoted tag value still match as one tag.
-  const _tagRe=/\[\s*[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\[\]\n]*?)\]/sy;
+  const _tagRe=/\[\s*[A-Za-z0-9_]+(?:\s*"(?:[^"\\]|\\.)*"\s*|\s+\S[^\[\]\n]*?)\]/sy;
   while(_i<text.length){
     const _c=text.charAt(_i);
     if(_c===';'){
@@ -15610,6 +15650,25 @@ function _spaceAfterMoveNumDots(s){
   }
   return out;
 }
+// v1.2.4 round-167 (K33): linear replacement for the comment-pass /(\d+\.+)(?=[a-hKQRBNO])/gi
+//   scan (quadratic on a long digit run). Same insertion rule — digit run + dot run followed by
+//   a SAN-initial letter (a-h files plus the KQRBNO piece letters, either case) gets one space.
+function _spaceAfterMoveNumDotsPgn(s){
+  let out='',i=0,n=s.length;
+  while(i<n){
+    const c=s.charCodeAt(i);
+    if(c>=48&&c<=57){
+      let j=i+1;while(j<n&&s.charCodeAt(j)>=48&&s.charCodeAt(j)<=57)j++;
+      let k=j;while(k<n&&s.charCodeAt(k)===46)k++;
+      if(k>j&&k<n&&'abcdefghknqor'.indexOf(s.charAt(k).toLowerCase())>=0){
+        out+=s.slice(i,k)+' ';i=k;continue;
+      }
+      out+=s.slice(i,k);i=k;continue;
+    }
+    out+=s.charAt(i);i++;
+  }
+  return out;
+}
 // v1.2.4 round-166 (R-04): unified linear tail-suffix splitter. Replaces the
 //   chained /[!?]+$/ and /[+#]+$/ regex strips at every call site.
 function _splitSanSuffix(s){
@@ -15629,7 +15688,8 @@ function _splitSanSuffix(s){
 function _pgnHeaderTags(text){
   // v1.2.4 round-166 (R-02): deterministic single-pass scanner equivalent to
   //   the old anchored regex
-  //   /^\[\s*([A-Za-z0-9_]+)\s+(?:"((?:[^"\\]|\\.)*)"\s*|(\S[^\[\]\n]*?))\s*\]/s
+  //   /^\[\s*([A-Za-z0-9_]+)(?:\s*"((?:[^"\\]|\\.)*)"\s*|\s+(\S[^\[\]\n]*?))\s*\]/s
+  //   v1.2.4 round-167 (N23): a quoted value may follow the name with no whitespace.
   //   (quoted escapes include a backslash+newline continuation, unquoted values
   //   keep the leading-quote/trailing-junk fallback, and the value stops before
   //   '[' / '\n' / ']').  Every branch advances monotonically, so malformed
@@ -15647,7 +15707,7 @@ function _pgnHeaderTags(text){
     while(_j<_n&&/\s/.test(text.charAt(_j)))_j++;
     const _ks=_j;
     while(_j<_n&&/[A-Za-z0-9_]/.test(text.charAt(_j)))_j++;
-    if(_j===_ks||_j>=_n||!/\s/.test(text.charAt(_j)))break;
+    if(_j===_ks||_j>=_n||(!/\s/.test(text.charAt(_j))&&text.charAt(_j)!=='"'))break;
     const _key=text.slice(_ks,_j).toLowerCase();
     while(_j<_n&&/\s/.test(text.charAt(_j)))_j++;
     if(_j>=_n)break;
@@ -15721,7 +15781,7 @@ function _pgnGameResult(text){
       const _ns=_j;
       while(_j<text.length&&/[A-Za-z0-9_]/.test(text.charAt(_j)))_j++;
       let _tagOk=false;
-      if(_j>_ns&&_j<text.length&&/\s/.test(text.charAt(_j))){
+      if(_j>_ns&&_j<text.length&&(/\s/.test(text.charAt(_j))||text.charAt(_j)==='"')){
         while(_j<text.length&&/\s/.test(text.charAt(_j)))_j++;
         if(text.charAt(_j)==='"'){
           let _k=_j+1,_closed=false;
@@ -15882,7 +15942,8 @@ function _parsePGNText(pgnText){
   //   class [a-hKQRBNBO] → [a-hKQRBNO]. The second 'B' was redundant (the
   //   first 'B' already matches white Bishop; with /i flag it also matches
   //   black bishop 'b'). 'O' is for castling notation (O-O / O-O-O).
-  moveText=moveText.replace(/(\d+\.+)(?=[a-hKQRBNO])/gi,'$1 ');
+  // v1.2.4 round-167 (K33): that letter set now lives in the linear scanner.
+  moveText=_spaceAfterMoveNumDotsPgn(moveText);
 
   // v1.0.4 Rev24 NEW: Extract [%eval ...] tags from comments BEFORE stripping
   // them, so we can populate the review eval cache and skip engine analysis
@@ -17333,8 +17394,12 @@ function importPGN(pgnText,preText){
     //   this move (same compensation as the F2 skip-branch fix).
     if(!piece){
       console.warn('importPGN: board diverged at index',moveIdx,'from=',from,'— pushing null placeholder');
-      replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
+      // v1.2.4 round-167 (K34): same order as the skipped-token branch — snapshot BEFORE the
+      //   flag (the pre-move state was repetition-verifiable) and register the skipped index so
+      //   the review rebuild does not read this null as the black-to-move placeholder.
       stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
+      replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
+      _skippedMoveRecordIdx.add(moveRecords.length);
       moveRecords.push(null);
       if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
       replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
@@ -18094,6 +18159,8 @@ function _pgnWorkerSource(){
     //   a worker source list without it made every worker parse fail with
     //   "_spaceAfterMoveNumDots is not defined" and fall back to the sync parser (o04).
     _spaceAfterMoveNumDots.toString(),
+    // v1.2.4 round-167 (K33): _parsePGNText's comment pass scans move numbers with this helper.
+    _spaceAfterMoveNumDotsPgn.toString(),
     // v1.2.4 round-156 (N01/N02/N18/N19): the text stage reads its metadata through this
     //   shared header-tag parser, so the worker must carry its source text as well.
     _pgnHeaderTags.toString(),
@@ -20742,6 +20809,15 @@ if(typeof window!=='undefined')window._importedGameResult=null;
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
+// v1.2.4 round-167 (K50): the clock state right AFTER this move completed (the turn change) is
+//   stored on the record itself, so a review continuation restores the exact post-move balances
+//   and delay state. The pre-move undo snapshot pushed into stateHistory above is unchanged.
+try{
+  if(typeof _snapshotClocks==='function'&&typeof gameClocks!=='undefined'&&gameClocks&&moveRecords.length){
+    const _clkRec=moveRecords[moveRecords.length-1];
+    if(_clkRec&&typeof _clkRec==='object'&&!_clkRec.turnClocks)_clkRec.turnClocks=_snapshotClocks();
+  }
+}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 // v1.2.4 round-123 (R123-11): 拒绝记录只在本回合有效 —— 落子提交后清空，
 //   否则同一局面以后再出现时会被旧记录挡住（函数由 game-logic.js 提供）。
 if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
@@ -20863,6 +20939,13 @@ function _clearAnimationState(){
 
 function undoMove(){
 if(isAIThinking&&!setupMode)return;
+// v1.2.4 round-167 (K36): while exitReview(true) waits for an import to settle, the old game is
+//   paused — an undo would mutate the state the import is about to replace or roll back.
+//   Same gate as executeMove().
+if(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState){
+  console.warn('[undoMove] rejected: review exit import is still settling');
+  return;
+}
 // v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
 // feedback instead of the normal undo (PIECE_SELECT) feedback.
 // v1.2.4 round-120 (R120-10): a crash-recovered snapshot without a real
@@ -21017,6 +21100,11 @@ render();requestEngineEval();if(steps>0&&!_aiOpeningUndo&&!gameOver&&!setupMode&
 
 function redoMove(){
 if(isAIThinking)return;
+// v1.2.4 round-167 (K36): a redo during a settling review-exit import would mutate the paused game.
+if(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState){
+  console.warn('[redoMove] rejected: review exit import is still settling');
+  return;
+}
 // v1.0.2 FIX: When redo is at the end (empty redo stack), give BUTTON_PRESS
 // feedback instead of the normal redo feedback — consistent with undo behavior.
 if(_redoStack.length===0){
@@ -22498,11 +22586,22 @@ let _pgnExportPendingToken=0;
 //   tags + their source signatures). The receipt rejects a truncated export and a game
 //   whose clock/time/annotation source changed after construction.
 let _pgnExportPendingIntegrity=null;
+// v1.2.4 round-167 (K41): whether THIS parked action's own export has been requested yet (set
+//   when its annotation answer actually builds the PGN). A start receipt that arrives earlier
+//   belongs to a normal export still in flight and must not bind the parked action.
+let _pgnExportPendingRequested=false;
 function _pgnExportMoveSeq(){
   if(typeof moveRecords==='undefined'||!Array.isArray(moveRecords))return null;
   // v1.2.4 round-160 (N24): isCastling separates a plain king move from a Chess960 castle
   //   with the same from/to/promotion.
-  return moveRecords.map(function(r){return r==null?'-':JSON.stringify([r.from,r.to,r.promotion||null,!!r.isCastling]);}).join('|');
+  // v1.2.4 round-167 (K37/K40): every field the serializer reads from a record travels in the
+  //   signature, so a variation/comment added after construction also invalidates it.
+  return moveRecords.map(function(r){
+    if(r==null)return '-';
+    return JSON.stringify([r.from,r.to,r.promotion||null,!!r.isCastling,
+      r.notation||null,r.comment||null,r.time==null?null:String(r.time),
+      typeof r.clockSec==='number'?r.clockSec:null,r.variations||null]);
+  }).join('|');
 }
 function _pgnExportResultNow(){
   try{return (typeof _deriveGameResult==='function')?_deriveGameResult():null;}catch(e){return null;}
@@ -22514,18 +22613,63 @@ function _pgnExportClockTimeSig(){
   }).join('|');
 }
 function _pgnExportAnnotationsSig(){
+  const parts=[];
   try{
     if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
-      const parts=[];
       for(const k of _reviewEvalCache.keys()){
         const e=typeof _reviewEvalCache.peek==='function'?_reviewEvalCache.peek(k):null;
-        parts.push(String(k)+':'+(e?JSON.stringify([e.eval,e.mate]):'null'));
+        parts.push('e'+String(k)+':'+(e?JSON.stringify([e.eval,e.mate]):'null'));
       }
-      parts.sort();
-      return parts.join(';');
     }
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  return '';
+  try{
+    // v1.2.4 round-167 (K38): [%csl]/[%cal] come from the visual-annotation cache, not from a
+    //   move record — a change there must invalidate the receipt too.
+    if(typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache&&typeof _visualAnnotationsCache.keys==='function'){
+      for(const k of _visualAnnotationsCache.keys()){
+        const va=_visualAnnotationsCache.get(k)||null;
+        if(!va&&k!=='_initial')continue;
+        parts.push('v'+String(k)+':'+(va?JSON.stringify([va.csl||null,va.cal||null]):'null'));
+      }
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  parts.sort();
+  return parts.join(';');
+}
+function _pgnExportHasSerializableEval(recs){
+  try{
+    if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache)return false;
+    if(!(typeof _reviewEvalCache.size==='number'&&_reviewEvalCache.size>0))return false;
+    if(typeof _reviewEvalCache.peek!=='function'||typeof formatEvalTag!=='function')return true;
+    // v1.2.4 round-167 (K39): a terminal entry (draw / resignation / timeout) writes no
+    //   [%eval] tag at all, so only an entry the serializer can actually tag makes it required.
+    //   Step 0 is the pre-move comment, steps 1..len are the per-move ones.
+    for(let i=0;i<=recs.length;i++){
+      if(formatEvalTag(_reviewEvalCache.peek(i)))return true;
+    }
+    return false;
+  }catch(e){return false;}
+}
+function _pgnExportStepTagsOk(text,recs,timed){
+  // v1.2.4 round-167 (K37): compare the built text with the tags the serializer must write for
+  //   each record that carries source data. A record without source data (imported / older draw)
+  //   legitimately has no tag and is skipped.
+  try{
+    for(let i=0;i<recs.length;i++){
+      const r=recs[i];
+      if(!r)continue;
+      if(timed){
+        if(typeof r.clockSec==='number'&&typeof formatClkTag==='function'){
+          const t=formatClkTag(r.clockSec);
+          if(t&&text.indexOf(t)<0)return false;
+        }
+      }else if(r.time&&typeof formatEmtTag==='function'){
+        const t=formatEmtTag(Number.parseFloat(r.time));
+        if(t&&text.indexOf(t)<0)return false;
+      }
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  return true;
 }
 function _pgnSaveRecordBuilt(token,pgn,includeAnn){
   if(token===undefined||token===null)return false;
@@ -22535,15 +22679,14 @@ function _pgnSaveRecordBuilt(token,pgn,includeAnn){
   const timed=typeof gameClocks!=='undefined'&&!!gameClocks;
   const needClk=timed&&hasMoves;
   const needEmt=!timed&&recs.some(function(r){return r&&r.time;});
-  let hasEvals=false;
-  try{hasEvals=typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&_reviewEvalCache.size>0;}catch(e){}
-  const needEval=!!includeAnn&&hasEvals;
+  const needEval=!!includeAnn&&_pgnExportHasSerializableEval(recs);
   const text=typeof pgn==='string'?pgn:'';
   _pgnExportPendingIntegrity={
     pgnOk:text.length>0&&/^\s*\[Event\s+"/.test(text),
     clockOk:!needClk||text.indexOf('[%clk ')>=0,
     timeOk:!needEmt||text.indexOf('[%emt ')>=0,
     annOk:!needEval||text.indexOf('[%eval ')>=0,
+    stepOk:_pgnExportStepTagsOk(text,recs,timed),
     clockSig:_pgnExportClockTimeSig(),
     annSig:_pgnExportAnnotationsSig()
   };
@@ -22553,6 +22696,7 @@ function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingAction=cb;
   _pgnExportPendingIntegrity=null;
   _pgnExportPendingId=null;
+  _pgnExportPendingRequested=false;
   _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
   _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
   _pgnExportPendingSeq=_pgnExportMoveSeq();
@@ -22583,6 +22727,8 @@ function _pgnSaveAwaitReceipt(cb){
 function _pgnSaveRefreshSnapshot(token){
   if(token===undefined||token===null)return false;
   if(token!==_pgnExportPendingToken||!_pgnExportPendingAction)return false;
+  // v1.2.4 round-167 (K41): the annotation answer is in — THIS action's picker request follows.
+  _pgnExportPendingRequested=true;
   _pgnExportPendingIntegrity=null;
   _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
   _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
@@ -22592,6 +22738,10 @@ function _pgnSaveRefreshSnapshot(token){
 }
 function _pgnExportStarted(requestId){
   if(requestId==null)return;
+  // v1.2.4 round-167 (K41): a start receipt that arrives before THIS parked action's own
+  //   export was requested belongs to a normal export still in flight — binding it would let
+  //   that export's receipt run the follow-up and discard the current game.
+  if(!_pgnExportPendingRequested)return;
   // v1.2.4 round-158 (N22/N23): a normal export started while a save-then-continue
   //   export is already identified must not replace its id.
   if(_pgnExportPendingAction&&_pgnExportPendingId==null)_pgnExportPendingId=requestId;
@@ -22626,6 +22776,7 @@ function _pgnExportReceipt(ok,requestId){
   _pgnExportPendingSeq=null;
   _pgnExportPendingResult=null;
   _pgnExportPendingIntegrity=null;
+  _pgnExportPendingRequested=false;
   _pgnExportPendingToken++;
   _skipPGNSavePrompt=false;
   if(!cb)return;
@@ -22656,7 +22807,7 @@ function _pgnExportReceipt(ok,requestId){
   // v1.2.4 round-166 (CR#07): a receipt must also reject an export whose built PGN
   //   lost its clock/time/annotation tags (truncated build) or whose clock/time/eval
   //   source changed between construction and the receipt.
-  if(!_integ||!_integ.pgnOk||!_integ.clockOk||!_integ.timeOk||!_integ.annOk
+  if(!_integ||!_integ.pgnOk||!_integ.clockOk||!_integ.timeOk||!_integ.annOk||!_integ.stepOk
      ||_integ.clockSig!==_pgnExportClockTimeSig()
      ||_integ.annSig!==_pgnExportAnnotationsSig()){
     console.warn('[UI] _pgnExportReceipt: clock/time/annotation data was truncated or changed — follow-up skipped.');
@@ -22958,7 +23109,9 @@ function _showExitConfirmDialog(){
         console.warn('[UI]',e?.message?e.message:e);
         _sr={attempted:true,skipped:false,nativeOk:false,localOk:false,reason:'error'};
       }
-      if(_sr&&_sr.attempted===true&&_sr.nativeOk!==true&&_sr.localOk!==true){
+      // v1.2.4 round-167 (K43): a snapshot BUILD failure (reason:'error') is a save failure even
+      //   when the result reports attempted:false — untouched / applying stay normal skips.
+      if(_sr&&((_sr.attempted===true&&_sr.nativeOk!==true&&_sr.localOk!==true)||_sr.reason==='error')){
         _showExitSaveFailedDialog();
         return;
       }
@@ -23805,7 +23958,12 @@ function _recoverySaveSnapshotNow(exitSave){
       if(_nativeOk){try{localStorage.removeItem('Regalia_recovery');}catch(e2){}}
     }
     return{attempted:true,skipped:false,nativeOk:_nativeOk,localOk:_localOk};
-  }catch(e){console.warn('[UI]',e?.message?e.message:e);return{attempted:false,skipped:true,reason:'error',nativeOk:false,localOk:false};}
+  }catch(e){
+    // v1.2.4 round-167 (K42/K44): a throw while building/serialising the snapshot IS a save
+    //   failure — it must enter the exit second confirmation, never report a normal skip.
+    console.warn('[UI]',e?.message?e.message:e);
+    return{attempted:true,skipped:false,reason:'error',nativeOk:false,localOk:false};
+  }
 }
 if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapshotNow;
 /**
@@ -24076,6 +24234,10 @@ function _recoveryApplySnapshot(snap){
               const _base=stateHistory[0];
               _base.state=_candStart;
               _base.lastMove=null;
+              // v1.2.4 round-167 (K45): the synthetic base's clocks describe the FINAL position, so
+              //   they cannot travel to the start position — a timed continuation from step 0 would
+              //   restore the end-of-game balances. Keep replayBase for review / untimed continue.
+              _base.clocks=null;
               _base.replayBase=true;
             }
           }catch(e){console.warn('[UI]',e&&e.message?e.message:e);}
@@ -30181,6 +30343,16 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
     //    _buildPGNString() (which reads the current, shorter moveRecords).
     if(typeof _cachedOriginalPGN!=='undefined')_cachedOriginalPGN=null;
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  try{
+    // v1.2.4 round-167 (K53): the last batch's completed-step set is keyed by step too — steps
+    //   past the truncation point no longer exist, the untouched prefix keeps its marks.
+    if(typeof _reviewBatchCompletedSteps!=='undefined'&&_reviewBatchCompletedSteps
+       &&typeof _reviewBatchCompletedSteps.delete==='function'){
+      for(const _s of Array.from(_reviewBatchCompletedSteps)){
+        if(typeof _s==='number'&&_s>currentMoveCount)_reviewBatchCompletedSteps.delete(_s);
+      }
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   // v1.0.8 BUG FIX:
   // After undo, the critical-moves list (reviewCritical) still contained
   // entries for the now-undone moves, causing misaligned critical-move
@@ -31536,6 +31708,12 @@ function _rebuildReviewContinueHistory(history,keptRecords,keepState,keepLM,cloc
 }
 function _findReviewContinueClocks(history,fullRecords,k){
   if(!Array.isArray(history))return null;
+  // v1.2.4 round-167 (K50): the move record's own turn-change snapshot is the exact clock state
+  //   right after that move completed — prefer it over the next move's pre-move history snapshot.
+  if(Array.isArray(fullRecords)&&k>0){
+    const _clkRec=fullRecords[k-1];
+    if(_clkRec&&_clkRec.turnClocks)return _clkRec.turnClocks;
+  }
   const target=Array.isArray(fullRecords)?fullRecords.slice(0,k):[];
   // 1) Exact record-prefix entry (snapshot taken right after k moves).
   for(const entry of history){
@@ -31590,6 +31768,9 @@ function continueFromReview(k){
   // v1.2.4 round-166 (CR#05): committing a new branch invalidates any pending
   //   PGN import; cancel it before the branch replaces the game state.
   try{if(typeof cancelPGNImport==='function')cancelPGNImport();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  // v1.2.4 round-167 (K51/K54): a SAF file read that has not been delivered yet belongs to the
+  //   old branch — its late result would otherwise overwrite the committed one.
+  try{if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   const _keepState=cloneS(reviewStates[k].state);
   const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
   const _prevReviewStep=reviewStep;
@@ -31603,7 +31784,11 @@ function continueFromReview(k){
   // Truncate the game record at k moves (keeping [null]/skipped placeholders).
   gameState=_keepState;
   lastMove=_keepLM;
-  moveRecords=_fullRecords.slice(0,k);
+  // v1.2.4 round-167 (K52): a black-first game keeps its leading [null] placeholder at step 0,
+  //   so the resumed records keep the same index convention; a white-first step 0 stays empty.
+  const _keepLeadingNull=k===0&&Array.isArray(_fullRecords)&&_fullRecords.length>0
+    &&_fullRecords[0]===null&&_keepState&&_keepState.currentTurn==='black';
+  moveRecords=_keepLeadingNull?[null]:_fullRecords.slice(0,k);
   _redoStack=[];
   stateHistory=_rebuildReviewContinueHistory(_origHistory,moveRecords,_keepState,_keepLM,_branchClocks);
   // A kept skipped-move placeholder keeps the repetition history unknown.

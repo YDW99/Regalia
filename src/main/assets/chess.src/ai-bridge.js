@@ -197,6 +197,11 @@ let _reviewEvalCache=new function(){
     //   without a token is adopted by _reviewEvalCacheBindGame through the separate token key,
     //   so the trim still lands on disk (P2-33) without poisoning the next launch.
     if(token==='0:')token=null;
+    // v1.2.4 round-167 (K22): the constructor trim runs while _reviewGameToken() still hits its
+    //   TDZ sentinel, but the record it is re-writing already carries the game it belongs to —
+    //   keep that token. Legacy (pre-B9 array) records have none, so the separate token key
+    //   stays the fallback in _reviewEvalCacheBindGame.
+    if(token===null&&typeof _loadedRecordToken==='string')token=_loadedRecordToken;
     return JSON.stringify({recordSchema:_RECORD_SCHEMA,generation:++_recordGeneration,
       checksum:_recordChecksum(entriesJson,token),token:token,entries:entries});
   }
@@ -4837,7 +4842,12 @@ function openEngineConfig(){
   //   when the native read failed. Keep engineSettingsData null; the settings tab renders
   //   a loading state and mutators refuse to write a fake Elo back to native.
   // FIX: Cache multiPV setting to avoid per-tick JNI calls in onEngineProgress
-  if(engineSettingsData)_cachedMultiPV=engineSettingsData.multiPV||1;
+  // v1.2.4 round-167 (K24): a read that yielded no valid MultiPV (a failed native read returns
+  //   "{}") must keep the previously synced cap instead of clobbering it to the default 1.
+  if(engineSettingsData){
+    const _freshMpv=Number(engineSettingsData.multiPV);
+    if(Number.isFinite(_freshMpv)&&_freshMpv>0)_cachedMultiPV=_freshMpv;
+  }
   render();
 }
 function closeEngineConfig(){showEngineConfig=false;render();}
@@ -5485,7 +5495,9 @@ function onSettingsImported(result){
     }
     if(engineSettingsData){
       const _oldMultiPV=_cachedMultiPV;
-      _cachedMultiPV=engineSettingsData.multiPV||1;
+      // v1.2.4 round-167 (K24): same rule as openEngineConfig — only a valid MultiPV moves the cap.
+      const _impMpv=Number(engineSettingsData.multiPV);
+      if(Number.isFinite(_impMpv)&&_impMpv>0)_cachedMultiPV=_impMpv;
       _multiPVCapSynced=true;
       // v1.2.4 round-158 (N33): an imported LOWER cap must drop the phantom lines above it,
       //   exactly as setConfigMultiPV() does for a UI downgrade.
@@ -6302,8 +6314,10 @@ function onGameDifficultyChanged(limitStrength,elo){
   if(typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(null);
   // v1.2.4 round-162 (D): a Java receipt carrying a valid pair proves the strength is known.
   if(!(typeof limitStrength==='boolean'&&typeof elo==='number'&&Number.isFinite(elo)&&elo>0))return;
-  if(!engineSettingsData)engineSettingsData={};
-  _rememberVerifiedStrength(limitStrength,elo);engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);
+  // v1.2.4 round-167 (K25): only a fully read settings object may be updated — an empty {}
+  //   here made the panel look loaded/writable while native settings were still unread.
+  _rememberVerifiedStrength(limitStrength,elo);
+  if(engineSettingsData){engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);}
   // If config panel is open, refresh its display
   if(document.querySelector('.dov[role="dialog"]'))renderEngineConfigAndUpdate();
   // Re-render toolbar to reflect updated difficulty level immediately

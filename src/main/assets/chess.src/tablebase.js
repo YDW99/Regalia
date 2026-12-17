@@ -174,7 +174,9 @@ function _pgmLeadingTagsEnd(line){
     // v1.2.4 round-134: accept the SAME unquoted form the movetext cleaner strips (round-40),
     //   so a file carrying [Event A] still ends its tag section and the next game is split.
     // v1.2.4 round-136: the body parser accepts whitespace after '[' (\[\s*); the splitter must too.
-  const m=/^\[\s*[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/.exec(line.slice(i));
+    // v1.2.4 round-167 (N23): a quoted value may follow the tag name with NO whitespace
+    //   ([Event"A"]); an unquoted compat value still needs its separator.
+  const m=/^\[\s*[A-Za-z0-9_]+(?:\s*"(?:[^"\\]|\\.)*"\s*|\s+\S[^\]\n]*?)\]/.exec(line.slice(i));
     if(!m)break;
     i+=m[0].length;end=i;
   }
@@ -254,6 +256,21 @@ function _pgnFirstGameSplit(text){
   //   without tags; a following blank line + move-number line starts a new game.
   //   A single game's trailing '*' has no following line, so it never splits.
   let _gameOver=false;
+  // v1.2.4 round-167 (N25/N26/N40/N59): the game-over marker is read from the line's
+  //   MAIN-LINE tokens only — comments and variations are dropped first, and the spaced
+  //   result forms the mainline result parser accepts ("1 - 0") count too.
+  const _hasGameResult=(s)=>{
+    let _m='',_d=0;
+    for(let _k=0;_k<s.length;_k++){
+      const _ch=s.charAt(_k);
+      if(_ch==='{'){const _e=s.indexOf('}',_k+1);if(_e<0)break;_k=_e;continue;}
+      if(_ch===';')break;
+      if(_ch==='('){_d++;continue;}
+      if(_ch===')'){if(_d>0)_d--;continue;}
+      if(_d===0)_m+=_ch;
+    }
+    return /(?:^|\s)(?:\*|1-0|0-1|1\/2-1\/2|1\s+-\s+0|0\s+-\s+1|1\/2\s+-\s+1\/2)(?=\s|$)/.test(_m);
+  };
   for(_i=0;_i<_ls.length;_i++){
     const _raw=_ls[_i];
     const _isEscape=_raw.charAt(0)==='%';
@@ -264,7 +281,9 @@ function _pgnFirstGameSplit(text){
     //   also be skipped as a whole. Scanning it as tag content let a `]` on that line close
     //   the tag early, so the first game lost its tags and moves. The tag state is kept
     //   as-is: the tag continues on the following line, exactly as before.
-    if(_isEscape&&!_startedInComment){
+    // v1.2.4 round-167 (N24/N39): a '%' line is skipped whatever state it starts in —
+    //   scanning it inside an unclosed comment let a '}' on that line close the comment.
+    if(_isEscape){
       // A '%' escape line IS a comment line — its text is never scanned for braces.
       _vis=_raw;_c=_raw.length;
     }else{
@@ -278,7 +297,7 @@ function _pgnFirstGameSplit(text){
         // An unclosed tag pair may continue on the next line(s).
         let _p=_c;
         while(_p<_raw.length&&(_raw.charAt(_p)===' '||_raw.charAt(_p)==='\t'))_p++;
-        if(_raw.charAt(_p)==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|$)/.test(_raw.slice(_p))&&_pgmLeadingTagsEnd(_raw.slice(_p))<0){
+        if(_raw.charAt(_p)==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|"|$)/.test(_raw.slice(_p))&&_pgmLeadingTagsEnd(_raw.slice(_p))<0){
           let _q=false,_e=false;
           for(let _k=_p+1;_k<_raw.length;_k++){
             const _t=_raw.charAt(_k);
@@ -309,7 +328,7 @@ function _pgnFirstGameSplit(text){
         // v1.2.4 round-160 (N09/N19): the tag may also start after a leading comment, or
         //   with a lone '[' whose name/value continue on the next lines; enter tag state
         //   before '[' is scanned as movetext so a '{' inside a tag value stays literal.
-        if(!_sawBodyAfterTag&&_ch==='['&&/^\[\s*(?:[A-Za-z0-9_]+(?:\s|$)|$)/.test(_raw.slice(_c))){
+        if(!_sawBodyAfterTag&&_ch==='['&&/^\[\s*(?:[A-Za-z0-9_]+(?:\s|"|$)|$)/.test(_raw.slice(_c))){
           _inTag=true;_closedTag=false;_tagQuote=false;_tagEsc=false;_startsTag=true;
           _vis+=_ch;_c++;continue;
         }
@@ -352,6 +371,9 @@ function _pgnFirstGameSplit(text){
       const _tagEnd=_pgmLeadingTagsEnd(_ln);
       if(_inTags&&!_inTag&&_tagEnd>=0&&/\S/.test(_pgmStripTrailingComments(_ln.slice(_tagEnd))))_inTags=false;
       if(_inTags&&_closedTag&&_sawBodyAfterTag)_inTags=false;
+      // v1.2.4 round-167 (N25/N59): tags and movetext on ONE line — only the body after
+      //   the tags is the main line, so its result token ends the game for a tagless next game.
+      if(_tagEnd>=0&&_hasGameResult(_ln.slice(_tagEnd)))_gameOver=true;
     }else if(!_isBlank){
       // v1.2.4 round-165 (A03/CR #02): a tagless next game starts with a move
       //   number after a completed game's result token and a blank line.
@@ -363,7 +385,7 @@ function _pgnFirstGameSplit(text){
         // Movetext (any other non-blank content) ends the tag section.
         _inTags=false;
       }
-      if(!_isEscape&&/(?:^|\s)(?:\*|1-0|0-1|1\/2-1\/2)(?=\s|$)/.test(_ln))_gameOver=true;
+      if(_hasGameResult(_ln))_gameOver=true;
     }
     // v1.2.4 round-104 (T-21): the nested ternary is split (SonarJS S3358).
     //   Same values: a blank line starts a run at _i unless one is already
@@ -392,7 +414,7 @@ function _pgnCleanMoveText(text){
   let _out='',_i=0;
   // v1.2.4 round-159 (N16/N17/N43): same tag syntax as _pgnHeaderTags / the splitter; 's' lets a
   //   backslash-newline continuation inside a quoted tag value still match as one tag.
-  const _tagRe=/\[\s*[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\[\]\n]*?)\]/sy;
+  const _tagRe=/\[\s*[A-Za-z0-9_]+(?:\s*"(?:[^"\\]|\\.)*"\s*|\s+\S[^\[\]\n]*?)\]/sy;
   while(_i<text.length){
     const _c=text.charAt(_i);
     if(_c===';'){
@@ -450,6 +472,25 @@ function _spaceAfterMoveNumDots(s){
   }
   return out;
 }
+// v1.2.4 round-167 (K33): linear replacement for the comment-pass /(\d+\.+)(?=[a-hKQRBNO])/gi
+//   scan (quadratic on a long digit run). Same insertion rule — digit run + dot run followed by
+//   a SAN-initial letter (a-h files plus the KQRBNO piece letters, either case) gets one space.
+function _spaceAfterMoveNumDotsPgn(s){
+  let out='',i=0,n=s.length;
+  while(i<n){
+    const c=s.charCodeAt(i);
+    if(c>=48&&c<=57){
+      let j=i+1;while(j<n&&s.charCodeAt(j)>=48&&s.charCodeAt(j)<=57)j++;
+      let k=j;while(k<n&&s.charCodeAt(k)===46)k++;
+      if(k>j&&k<n&&'abcdefghknqor'.indexOf(s.charAt(k).toLowerCase())>=0){
+        out+=s.slice(i,k)+' ';i=k;continue;
+      }
+      out+=s.slice(i,k);i=k;continue;
+    }
+    out+=s.charAt(i);i++;
+  }
+  return out;
+}
 // v1.2.4 round-166 (R-04): unified linear tail-suffix splitter. Replaces the
 //   chained /[!?]+$/ and /[+#]+$/ regex strips at every call site.
 function _splitSanSuffix(s){
@@ -469,7 +510,8 @@ function _splitSanSuffix(s){
 function _pgnHeaderTags(text){
   // v1.2.4 round-166 (R-02): deterministic single-pass scanner equivalent to
   //   the old anchored regex
-  //   /^\[\s*([A-Za-z0-9_]+)\s+(?:"((?:[^"\\]|\\.)*)"\s*|(\S[^\[\]\n]*?))\s*\]/s
+  //   /^\[\s*([A-Za-z0-9_]+)(?:\s*"((?:[^"\\]|\\.)*)"\s*|\s+(\S[^\[\]\n]*?))\s*\]/s
+  //   v1.2.4 round-167 (N23): a quoted value may follow the name with no whitespace.
   //   (quoted escapes include a backslash+newline continuation, unquoted values
   //   keep the leading-quote/trailing-junk fallback, and the value stops before
   //   '[' / '\n' / ']').  Every branch advances monotonically, so malformed
@@ -487,7 +529,7 @@ function _pgnHeaderTags(text){
     while(_j<_n&&/\s/.test(text.charAt(_j)))_j++;
     const _ks=_j;
     while(_j<_n&&/[A-Za-z0-9_]/.test(text.charAt(_j)))_j++;
-    if(_j===_ks||_j>=_n||!/\s/.test(text.charAt(_j)))break;
+    if(_j===_ks||_j>=_n||(!/\s/.test(text.charAt(_j))&&text.charAt(_j)!=='"'))break;
     const _key=text.slice(_ks,_j).toLowerCase();
     while(_j<_n&&/\s/.test(text.charAt(_j)))_j++;
     if(_j>=_n)break;
@@ -561,7 +603,7 @@ function _pgnGameResult(text){
       const _ns=_j;
       while(_j<text.length&&/[A-Za-z0-9_]/.test(text.charAt(_j)))_j++;
       let _tagOk=false;
-      if(_j>_ns&&_j<text.length&&/\s/.test(text.charAt(_j))){
+      if(_j>_ns&&_j<text.length&&(/\s/.test(text.charAt(_j))||text.charAt(_j)==='"')){
         while(_j<text.length&&/\s/.test(text.charAt(_j)))_j++;
         if(text.charAt(_j)==='"'){
           let _k=_j+1,_closed=false;
@@ -722,7 +764,8 @@ function _parsePGNText(pgnText){
   //   class [a-hKQRBNBO] → [a-hKQRBNO]. The second 'B' was redundant (the
   //   first 'B' already matches white Bishop; with /i flag it also matches
   //   black bishop 'b'). 'O' is for castling notation (O-O / O-O-O).
-  moveText=moveText.replace(/(\d+\.+)(?=[a-hKQRBNO])/gi,'$1 ');
+  // v1.2.4 round-167 (K33): that letter set now lives in the linear scanner.
+  moveText=_spaceAfterMoveNumDotsPgn(moveText);
 
   // v1.0.4 Rev24 NEW: Extract [%eval ...] tags from comments BEFORE stripping
   // them, so we can populate the review eval cache and skip engine analysis
@@ -2173,8 +2216,12 @@ function importPGN(pgnText,preText){
     //   this move (same compensation as the F2 skip-branch fix).
     if(!piece){
       console.warn('importPGN: board diverged at index',moveIdx,'from=',from,'— pushing null placeholder');
-      replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
+      // v1.2.4 round-167 (K34): same order as the skipped-token branch — snapshot BEFORE the
+      //   flag (the pre-move state was repetition-verifiable) and register the skipped index so
+      //   the review rebuild does not read this null as the black-to-move placeholder.
       stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
+      replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
+      _skippedMoveRecordIdx.add(moveRecords.length);
       moveRecords.push(null);
       if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
       replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
@@ -2934,6 +2981,8 @@ function _pgnWorkerSource(){
     //   a worker source list without it made every worker parse fail with
     //   "_spaceAfterMoveNumDots is not defined" and fall back to the sync parser (o04).
     _spaceAfterMoveNumDots.toString(),
+    // v1.2.4 round-167 (K33): _parsePGNText's comment pass scans move numbers with this helper.
+    _spaceAfterMoveNumDotsPgn.toString(),
     // v1.2.4 round-156 (N01/N02/N18/N19): the text stage reads its metadata through this
     //   shared header-tag parser, so the worker must carry its source text as well.
     _pgnHeaderTags.toString(),

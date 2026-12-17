@@ -166,8 +166,6 @@ public class EngineConfigHelper {
     //   but whose readyok has not arrived yet.
     private volatile int _dispatchedThreads = 0;
     private volatile int _dispatchedHash = 0;
-    /** v1.2.4 round-162 (N17): whether the latest detection publish actually SENT Threads+Hash. */
-    private volatile boolean _lastDetectDispatched = false;
     private volatile OptionBatchResult _lastBatch = null;
     private volatile int _lastBatchThreadsIdx = -1;
     private volatile int _lastBatchHashIdx = -1;
@@ -661,8 +659,7 @@ public class EngineConfigHelper {
      * 50%-of-heap cap (v1.1.2 Phase 69 UCI guide section 1.2); the 128MB
      * ceiling avoids OOM on low-RAM devices.
      */
-    public void detectHardwareAndConfigure() {
-        _lastDetectDispatched = false;
+    public boolean detectHardwareAndConfigure() {
         // round-99 (Sonar S1172): the old private overload took a `gen`
         //   parameter that round-97 (A05) stopped using when it replaced the
         //   generation check with isAutoConfigEnabled() under _autoConfigLock.
@@ -670,11 +667,14 @@ public class EngineConfigHelper {
         // v1.2.4 round-100 (T-13): the async overload's `gen` parameter and
         //   the _detectGeneration counter it fed are removed as well — same
         //   reason (dead code), same behaviour.
-        doDetectHardwareAndConfigure();
+        // round-167 (K63): the dispatch result is returned to THIS caller; the old shared field
+        //   let a concurrent background detection report success for a call that sent nothing.
+        return doDetectHardwareAndConfigure();
     }
 
     /** round-95 (C5) / round-99 (S1172): detection body, no dead parameter. */
-    private void doDetectHardwareAndConfigure() {
+    private boolean doDetectHardwareAndConfigure() {
+        boolean dispatched = false;
         try {
             int availableProcessors = Runtime.getRuntime().availableProcessors();
 
@@ -726,7 +726,7 @@ public class EngineConfigHelper {
                 //   was dead code); this switch re-read is the ONLY guard.
                 if (!callbacks.isAutoConfigEnabled()) {
                     Log.i(TAG, "Hardware detection discarded (autoConfig OFF)");
-                    return;
+                    return false;
                 }
                 if (callbacks.isEngineReady()) {
                     // v1.2.4 round-108 (B-02): 探测发布也必须走
@@ -763,7 +763,7 @@ public class EngineConfigHelper {
                         _lastBatchHashIdx = 1;
                         if (published != null && published.isSent(0)) _dispatchedThreads = optimalThreads;
                         // v1.2.4 round-162 (N17): report what was REALLY written — both options must have been sent.
-                        _lastDetectDispatched = published != null && published.isSent(0) && published.isSent(1);
+                        dispatched = published != null && published.isSent(0) && published.isSent(1);
                         if (published != null && published.isSent(1)) _dispatchedHash = (int) optimalHashMB;
                     }
                     // v1.2.4 round-94 (P1-11): NEVER persist detected values
@@ -775,6 +775,7 @@ public class EngineConfigHelper {
         } catch (Throwable e) {
             Log.e(TAG, "Hardware detection failed", e);
         }
+        return dispatched;
     }
 
     /**
@@ -1053,12 +1054,13 @@ public class EngineConfigHelper {
         Log.i(TAG, "Applying engine settings (autoConfig=" + autoConfig + ")");
 
         // Threads + Hash: source depends on autoConfig
+        boolean detectDispatched = false;
         if (autoConfig) {
             // The detection publishes Threads/Hash itself — it MUST publish
             //   under _autoConfigLock (round-95 C5) — and it now does that
             //   with a batch of its own, so this path costs ONE round trip
             //   instead of two.
-            detectHardwareAndConfigure();
+            detectDispatched = detectHardwareAndConfigure();
             if (!callbacks.isEngineReady()) return false;
         }
         //
@@ -1068,7 +1070,7 @@ public class EngineConfigHelper {
         //   values are NOT live and the caller must not report a deferral.
         // v1.2.4 round-162 (N17): the auto branch reports dispatch only when the detection
         //   publish ACTUALLY wrote Threads+Hash (not when the switch was merely ON).
-        boolean autoConfigDispatched = autoConfig && _lastDetectDispatched;
+        boolean autoConfigDispatched = autoConfig && detectDispatched;
         // v1.2.4 round-108 (B-03): every option's read-then-send is atomic
         //   against its explicit setter. round-105 T-03 gave Threads/Hash that
         //   treatment and left these seven bare, on the assumption that "manual

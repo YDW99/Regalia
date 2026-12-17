@@ -1051,6 +1051,7 @@ public class StatsActivity extends Activity {
             }
             final Uri htmlUri = data.getData();
             final String htmlToWrite = html;
+            try {
             final Thread htmlExport = new Thread(new Runnable() {
                 @Override public void run() {
                     try {
@@ -1099,12 +1100,13 @@ public class StatsActivity extends Activity {
                 }
             }, "regalia-stats-html-export");
             htmlExport.setDaemon(true);
-            try {
-                htmlExport.start();
-            } catch (RuntimeException re) {
-                // v1.2.4 round-162 (N19): thread start is inside the same failure boundary —
+            htmlExport.start();
+            } catch (RuntimeException | OutOfMemoryError startError) {
+                // v1.2.4 round-162 (N19) / round-167 (K71): creation, setDaemon and start share ONE
+                //   failure boundary (a native thread start failure surfaces as OutOfMemoryError) —
                 //   release the claim and tell the page the export failed instead of throwing.
-                Log.e(TAG, "Stats HTML export thread failed to start", re);
+                //   After a normal start the worker owns the release.
+                Log.e(TAG, "Stats HTML export thread failed to start", startError);
                 releaseStatsExportWriting(writeToken);
                 if (!_statsDestroyed) {
                     evalJs(JS_EXPORT_FAILED_RECEIPT);

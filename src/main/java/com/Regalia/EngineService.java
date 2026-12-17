@@ -383,19 +383,14 @@ public class EngineService extends Service {
      *  v1.2.4 round-100 (T-22): renamed from consumeStartPending() — it
      *  consumes the deferred NOTICE flag, never the startPending obligation.
      *  Both the old and the new name are kept so an out-of-tree caller still
-     *  compiles; the old one is @Deprecated and delegates. */
-    public static boolean consumeDeferredNotice() {
-        return consumeDeferredNotice(null);
-    }
-
-    /**
-     * v1.2.4 round-162 (N32): only the engine instance that OWNS the service may consume
-     * the deferred-start notice — a superseded/null instance must not swallow (or surface)
-     * a notice that belongs to another engine.
-     */
+     *  compiles; the old one is @Deprecated and delegates.
+     *
+     *  round-167 (K65): the no-arg entry is gone — it could only pass a null owner and thereby
+     *  bypass the ownership check, swallowing a notice that belongs to the registered engine.
+     *  A null instance is now refused like any other non-owner. */
     public static boolean consumeDeferredNotice(StockfishNative instance) {
         synchronized (serviceOwnerLock) {
-            if (instance != null && serviceOwner != instance) {
+            if (instance == null || serviceOwner != instance) {
                 return false;
             }
             boolean notify = startDeferredNotified;

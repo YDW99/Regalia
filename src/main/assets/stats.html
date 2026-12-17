@@ -759,7 +759,9 @@ function _pgmLeadingTagsEnd(line){
     // v1.2.4 round-134: accept the SAME unquoted form the movetext cleaner strips (round-40),
     //   so a file carrying [Event A] still ends its tag section and the next game is split.
     // v1.2.4 round-136: the body parser accepts whitespace after '[' (\[\s*); the splitter must too.
-  const m=/^\[\s*[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/.exec(line.slice(i));
+    // v1.2.4 round-167 (N23): a quoted value may follow the tag name with NO whitespace
+    //   ([Event"A"]); an unquoted compat value still needs its separator.
+  const m=/^\[\s*[A-Za-z0-9_]+(?:\s*"(?:[^"\\]|\\.)*"\s*|\s+\S[^\]\n]*?)\]/.exec(line.slice(i));
     if(!m)break;
     i+=m[0].length;end=i;
   }
@@ -839,6 +841,21 @@ function _pgnFirstGameSplit(text){
   //   without tags; a following blank line + move-number line starts a new game.
   //   A single game's trailing '*' has no following line, so it never splits.
   let _gameOver=false;
+  // v1.2.4 round-167 (N25/N26/N40/N59): the game-over marker is read from the line's
+  //   MAIN-LINE tokens only — comments and variations are dropped first, and the spaced
+  //   result forms the mainline result parser accepts ("1 - 0") count too.
+  const _hasGameResult=(s)=>{
+    let _m='',_d=0;
+    for(let _k=0;_k<s.length;_k++){
+      const _ch=s.charAt(_k);
+      if(_ch==='{'){const _e=s.indexOf('}',_k+1);if(_e<0)break;_k=_e;continue;}
+      if(_ch===';')break;
+      if(_ch==='('){_d++;continue;}
+      if(_ch===')'){if(_d>0)_d--;continue;}
+      if(_d===0)_m+=_ch;
+    }
+    return /(?:^|\s)(?:\*|1-0|0-1|1\/2-1\/2|1\s+-\s+0|0\s+-\s+1|1\/2\s+-\s+1\/2)(?=\s|$)/.test(_m);
+  };
   for(_i=0;_i<_ls.length;_i++){
     const _raw=_ls[_i];
     const _isEscape=_raw.charAt(0)==='%';
@@ -849,7 +866,9 @@ function _pgnFirstGameSplit(text){
     //   also be skipped as a whole. Scanning it as tag content let a `]` on that line close
     //   the tag early, so the first game lost its tags and moves. The tag state is kept
     //   as-is: the tag continues on the following line, exactly as before.
-    if(_isEscape&&!_startedInComment){
+    // v1.2.4 round-167 (N24/N39): a '%' line is skipped whatever state it starts in —
+    //   scanning it inside an unclosed comment let a '}' on that line close the comment.
+    if(_isEscape){
       // A '%' escape line IS a comment line — its text is never scanned for braces.
       _vis=_raw;_c=_raw.length;
     }else{
@@ -863,7 +882,7 @@ function _pgnFirstGameSplit(text){
         // An unclosed tag pair may continue on the next line(s).
         let _p=_c;
         while(_p<_raw.length&&(_raw.charAt(_p)===' '||_raw.charAt(_p)==='\t'))_p++;
-        if(_raw.charAt(_p)==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|$)/.test(_raw.slice(_p))&&_pgmLeadingTagsEnd(_raw.slice(_p))<0){
+        if(_raw.charAt(_p)==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|"|$)/.test(_raw.slice(_p))&&_pgmLeadingTagsEnd(_raw.slice(_p))<0){
           let _q=false,_e=false;
           for(let _k=_p+1;_k<_raw.length;_k++){
             const _t=_raw.charAt(_k);
@@ -894,7 +913,7 @@ function _pgnFirstGameSplit(text){
         // v1.2.4 round-160 (N09/N19): the tag may also start after a leading comment, or
         //   with a lone '[' whose name/value continue on the next lines; enter tag state
         //   before '[' is scanned as movetext so a '{' inside a tag value stays literal.
-        if(!_sawBodyAfterTag&&_ch==='['&&/^\[\s*(?:[A-Za-z0-9_]+(?:\s|$)|$)/.test(_raw.slice(_c))){
+        if(!_sawBodyAfterTag&&_ch==='['&&/^\[\s*(?:[A-Za-z0-9_]+(?:\s|"|$)|$)/.test(_raw.slice(_c))){
           _inTag=true;_closedTag=false;_tagQuote=false;_tagEsc=false;_startsTag=true;
           _vis+=_ch;_c++;continue;
         }
@@ -937,6 +956,9 @@ function _pgnFirstGameSplit(text){
       const _tagEnd=_pgmLeadingTagsEnd(_ln);
       if(_inTags&&!_inTag&&_tagEnd>=0&&/\S/.test(_pgmStripTrailingComments(_ln.slice(_tagEnd))))_inTags=false;
       if(_inTags&&_closedTag&&_sawBodyAfterTag)_inTags=false;
+      // v1.2.4 round-167 (N25/N59): tags and movetext on ONE line — only the body after
+      //   the tags is the main line, so its result token ends the game for a tagless next game.
+      if(_tagEnd>=0&&_hasGameResult(_ln.slice(_tagEnd)))_gameOver=true;
     }else if(!_isBlank){
       // v1.2.4 round-165 (A03/CR #02): a tagless next game starts with a move
       //   number after a completed game's result token and a blank line.
@@ -948,7 +970,7 @@ function _pgnFirstGameSplit(text){
         // Movetext (any other non-blank content) ends the tag section.
         _inTags=false;
       }
-      if(!_isEscape&&/(?:^|\s)(?:\*|1-0|0-1|1\/2-1\/2)(?=\s|$)/.test(_ln))_gameOver=true;
+      if(_hasGameResult(_ln))_gameOver=true;
     }
     // v1.2.4 round-104 (T-21): the nested ternary is split (SonarJS S3358).
     //   Same values: a blank line starts a run at _i unless one is already
@@ -2681,7 +2703,7 @@ function extractMoveTimes(pgnText){
   //   anchors at lastIndex, exactly like ^ anchors the substring) without
   //   constructing an O(n) substring per token (O(n²) total on long PGNs).
   const sanRe=/([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?=?[QRBN]?|O-O(?:-O)?|0-0(?:-0)?|[a-h]x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][1-8][+#]?)/y;
-  const moveNumRe=/(\d+[ \t]*\.+)/y; // v1.2.4 round-154 (C05): same shape as parsePGN's "1 ."/"1 ..."
+  const moveNumRe=/(\d+\s*\.+)/y; // v1.2.4 round-154 (C05): same shape as parsePGN's "1 ."/"1 ..."; round-167: parsePGN splits tokens on whitespace, so a newline between the number and its dots is still a move number
   const resultRe=/(1-0|0-1|1\/2-1\/2|\*)/y; // v1.2.3 round-49 (F4): dropped the trailing \b (same fix as renderPGNText's _resTestSticky) — a bare `*` could never match at a whitespace/EOS boundary; behavior here was equivalent either way (the `i++` skip consumed it), this just removes the dead test/capture asymmetry.
   // Track each player's PREVIOUS remaining clock, for increment-based used-time
   // calculation. Initialized to baseTime when the first [%clk] is seen.
@@ -5226,7 +5248,7 @@ function renderPGNText(parsed,evalData,comments){
     //   that sat inside a ';' comment in the body TOGETHER with the newline after it, so
     //   the renderer swallowed the next move as comment text ("1. e4 ; [note]" / "e5 *").
     let _i=0;
-    const _escLines=[];                      // leading '%' escape lines, re-attached below
+    const _escLines=[];                      // kept leading text ('%' lines, tag-gap comments), re-attached below
     let _stripped=false;
     for(;;){
       let _j=_i;
@@ -5240,6 +5262,22 @@ function renderPGNText(parsed,evalData,comments){
         const _pctNl=s.indexOf('\n',_j);
         _escLines.push(s.slice(_i,(_pctNl<0?s.length:_pctNl+1)));
         _i=(_pctNl<0?s.length:_pctNl+1);
+        continue;
+      }
+      // v1.2.4 round-167 (K59): parsePGN's header scan skips comments between tags and keeps
+      //   reading tags, so this scan must too — the comment text stays in the display.
+      if(s.charAt(_j)==='{'){
+        const _cEnd=s.indexOf('}',_j+1);
+        if(_cEnd<0)break;                     // unclosed comment: leave the rest untouched
+        _escLines.push(s.slice(_i,_cEnd+1));
+        _i=_cEnd+1;
+        continue;
+      }
+      if(s.charAt(_j)===';'){
+        const _cNl=s.indexOf('\n',_j+1);
+        const _cEnd=_cNl<0?s.length:_cNl+1;
+        _escLines.push(s.slice(_i,_cEnd));
+        _i=_cEnd;
         continue;
       }
       if(s.charAt(_j)!=='[')break;            // first non-tag line = movetext
@@ -5366,7 +5404,7 @@ function renderPGNText(parsed,evalData,comments){
   //   intentionally left as-is — minimal diff.)
   const _resTestSticky=/(1-0|0-1|1\/2-1\/2|\*)/y; // v1.2.3 round-49 (F4): dropped the trailing \b — `*` is a non-word char, so at a whitespace/EOS boundary there is no word boundary and a bare `*` (in-progress game) NEVER matched, losing its result-marker highlight. Tokens here are whitespace-delimited, so \b had no protective value; this also re-aligns the test regex with _resCapSticky below (no \b).
   const _resCapSticky=/(1-0|0-1|1\/2-1\/2|\*)/y;
-  const _moveNumSticky=/(\d+[ \t]*\.+)/y; // v1.2.4 round-136: the parser accepts "1 ..." — number it the same way
+  const _moveNumSticky=/(\d+\s*\.+)/y; // v1.2.4 round-136: the parser accepts "1 ..." — number it the same way; round-167: \s* also spans the newline parsePGN's whitespace tokenizer allows between number and dots
   const _sanSticky=/([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?=?[QRBN]?|O-O(?:-O)?[+#]?|0-0(?:-0)?[+#]?|[a-h]x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][1-8](?:=[QRBN])?[+#]?)/y; // v1.2.4 round-124 (B4-03): the castling branches now keep the +/# suffix the variation branch already kept — otherwise renderSAN() received "O-O" and the # landed outside the clickable move.
   while(i<movetext.length){
     // Comment block {...} — display as-is (原文)
@@ -5590,13 +5628,18 @@ function renderPGNText(parsed,evalData,comments){
     // malformed token (e.g. "e4foo") would render as two tokens while the parser counts one.
     const _sanEnd=i+(moveMatch?moveMatch[0].length:0);
     const _sanNext=moveMatch?movetext.charAt(_sanEnd):'';
-    const _sanBoundary=!moveMatch||_sanNext===''||/[\s(){;\$!?]/.test(_sanNext);
+    // v1.2.4 round-167 (K57): a '*' glued to the SAN is a result marker (parsePGN strips it), so it is a token boundary too.
+    const _sanBoundary=!moveMatch||_sanNext===''||/[\s(){;\$!?*]/.test(_sanNext);
     if(moveMatch&&_sanBoundary){
-      let renderedSAN=renderSAN(moveMatch[0],nextSide);
       // v1.2.4 round-164: link to the replay-array slot for this SAN ordinal. A rejected
       // token (no slot) is still displayed but gets no onclick, so it cannot select a
       // different move; navigation buttons still use replay-array indices.
       const _arrIdx=_arrIdxBySan.has(_moveIdx)?_arrIdxBySan.get(_moveIdx):-1;
+      // v1.2.4 round-167 (K58): the replayed record's piece colour wins — the text-inferred
+      // side is only a guess (a missing/duplicated move number flips it).
+      const _arrMove=_arrIdx>=0?parsed.moves[_arrIdx]:null;
+      const _side=(_arrMove&&_arrMove.piece&&_arrMove.piece.color)?_arrMove.piece.color:nextSide;
+      let renderedSAN=renderSAN(moveMatch[0],_side);
       const _isSelected=_arrIdx>=0&&_arrIdx===_selectedMoveIdx;
       if(_arrIdx>=0){
         result+='<span class="move'+(_isSelected?' selected':'')+'" onclick="selectMove('+_arrIdx+')">'+renderedSAN+'</span> ';
@@ -5609,6 +5652,16 @@ function renderPGNText(parsed,evalData,comments){
       _moveIdx++;
       nextSide=nextSide==='white'?'black':'white';
       i=_suffixEnd;
+      continue;
+    }
+    // v1.2.4 round-167 (K60/K61): a standalone !/? annotation run is not a SAN token —
+    //   parsePGN strips it to an empty core and allocates no token index, so display it
+    //   without advancing _moveIdx (a genuinely rejected SAN below still occupies a slot).
+    if(movetext[i]==='!'||movetext[i]==='?'){
+      let _nagEnd=i+1;
+      while(_nagEnd<movetext.length&&(movetext[_nagEnd]==='!'||movetext[_nagEnd]==='?'))_nagEnd++;
+      result+=_escFEN(movetext.substring(i,_nagEnd));
+      i=_nagEnd;
       continue;
     }
     // Pass through other characters

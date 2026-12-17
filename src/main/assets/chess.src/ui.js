@@ -539,7 +539,12 @@ function _recoverySaveSnapshotNow(exitSave){
       if(_nativeOk){try{localStorage.removeItem('Regalia_recovery');}catch(e2){}}
     }
     return{attempted:true,skipped:false,nativeOk:_nativeOk,localOk:_localOk};
-  }catch(e){console.warn('[UI]',e?.message?e.message:e);return{attempted:false,skipped:true,reason:'error',nativeOk:false,localOk:false};}
+  }catch(e){
+    // v1.2.4 round-167 (K42/K44): a throw while building/serialising the snapshot IS a save
+    //   failure — it must enter the exit second confirmation, never report a normal skip.
+    console.warn('[UI]',e?.message?e.message:e);
+    return{attempted:true,skipped:false,reason:'error',nativeOk:false,localOk:false};
+  }
 }
 if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapshotNow;
 /**
@@ -810,6 +815,10 @@ function _recoveryApplySnapshot(snap){
               const _base=stateHistory[0];
               _base.state=_candStart;
               _base.lastMove=null;
+              // v1.2.4 round-167 (K45): the synthetic base's clocks describe the FINAL position, so
+              //   they cannot travel to the start position — a timed continuation from step 0 would
+              //   restore the end-of-game balances. Keep replayBase for review / untimed continue.
+              _base.clocks=null;
               _base.replayBase=true;
             }
           }catch(e){console.warn('[UI]',e&&e.message?e.message:e);}
@@ -6915,6 +6924,16 @@ function _invalidateCachesForUndoneMoves(currentMoveCount){
     //    _buildPGNString() (which reads the current, shorter moveRecords).
     if(typeof _cachedOriginalPGN!=='undefined')_cachedOriginalPGN=null;
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  try{
+    // v1.2.4 round-167 (K53): the last batch's completed-step set is keyed by step too — steps
+    //   past the truncation point no longer exist, the untouched prefix keeps its marks.
+    if(typeof _reviewBatchCompletedSteps!=='undefined'&&_reviewBatchCompletedSteps
+       &&typeof _reviewBatchCompletedSteps.delete==='function'){
+      for(const _s of Array.from(_reviewBatchCompletedSteps)){
+        if(typeof _s==='number'&&_s>currentMoveCount)_reviewBatchCompletedSteps.delete(_s);
+      }
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   // v1.0.8 BUG FIX:
   // After undo, the critical-moves list (reviewCritical) still contained
   // entries for the now-undone moves, causing misaligned critical-move
@@ -8270,6 +8289,12 @@ function _rebuildReviewContinueHistory(history,keptRecords,keepState,keepLM,cloc
 }
 function _findReviewContinueClocks(history,fullRecords,k){
   if(!Array.isArray(history))return null;
+  // v1.2.4 round-167 (K50): the move record's own turn-change snapshot is the exact clock state
+  //   right after that move completed — prefer it over the next move's pre-move history snapshot.
+  if(Array.isArray(fullRecords)&&k>0){
+    const _clkRec=fullRecords[k-1];
+    if(_clkRec&&_clkRec.turnClocks)return _clkRec.turnClocks;
+  }
   const target=Array.isArray(fullRecords)?fullRecords.slice(0,k):[];
   // 1) Exact record-prefix entry (snapshot taken right after k moves).
   for(const entry of history){
@@ -8324,6 +8349,9 @@ function continueFromReview(k){
   // v1.2.4 round-166 (CR#05): committing a new branch invalidates any pending
   //   PGN import; cancel it before the branch replaces the game state.
   try{if(typeof cancelPGNImport==='function')cancelPGNImport();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  // v1.2.4 round-167 (K51/K54): a SAF file read that has not been delivered yet belongs to the
+  //   old branch — its late result would otherwise overwrite the committed one.
+  try{if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   const _keepState=cloneS(reviewStates[k].state);
   const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
   const _prevReviewStep=reviewStep;
@@ -8337,7 +8365,11 @@ function continueFromReview(k){
   // Truncate the game record at k moves (keeping [null]/skipped placeholders).
   gameState=_keepState;
   lastMove=_keepLM;
-  moveRecords=_fullRecords.slice(0,k);
+  // v1.2.4 round-167 (K52): a black-first game keeps its leading [null] placeholder at step 0,
+  //   so the resumed records keep the same index convention; a white-first step 0 stays empty.
+  const _keepLeadingNull=k===0&&Array.isArray(_fullRecords)&&_fullRecords.length>0
+    &&_fullRecords[0]===null&&_keepState&&_keepState.currentTurn==='black';
+  moveRecords=_keepLeadingNull?[null]:_fullRecords.slice(0,k);
   _redoStack=[];
   stateHistory=_rebuildReviewContinueHistory(_origHistory,moveRecords,_keepState,_keepLM,_branchClocks);
   // A kept skipped-move placeholder keeps the repetition history unknown.

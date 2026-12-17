@@ -381,14 +381,19 @@ public class EngineSettingsHelper {
                             deferredToAutoConfig = autoConfigRequestedOn && !autoConfigSaveFailed
                                     && autoConfigTookOver
                                     && (explicitlySet.contains(KEY_THREADS) || explicitlySet.contains(KEY_HASH));
-                            if (deferredToAutoConfig) {
+                            // round-167 (K66): the file's explicit autoConfig mode owns these values even
+                            //   when the detection dispatch was only partial, so report the deferral then too.
+                            if (autoConfigOwnsImportedThreadsHash) {
                                 markDeferredToAutoConfig(perKey);
                             }
                             // v1.2.4 round-139g: re-assert ONLY when the AUTO branch ran and
                             //   overwrote the live Threads/Hash. In manual mode applySettings()
                             //   already sent the CURRENT values, so replaying the imported
                             //   ones would undo a change the player made during the import.
-                            if (!deferredToAutoConfig && callbacks.isAutoConfigEnabled()) {
+                            // round-167 (K66): a file that explicitly chose autoConfig never re-sends its
+                            //   manual Threads/Hash — not even when applySettings() dispatched only one of them.
+                            if (!deferredToAutoConfig && !autoConfigOwnsImportedThreadsHash
+                                    && callbacks.isAutoConfigEnabled()) {
                                 // v1.2.4 round-94 (P1-12): applySettings() with
                                 //   autoConfig=true calls detectHardwareAndConfigure(),
                                 //   which overwrites the LIVE Threads/Hash with
@@ -803,6 +808,10 @@ public class EngineSettingsHelper {
             //   threads/hash, so the values are stored but the live engine keeps
             //   the detected ones. Say so instead of reporting a plain success.
             message += " (threads/hash deferred to autoConfig — live engine uses detected values)";
+        } else if (autoConfigOwnsImportedThreadsHash && callbacks.isEngineReady()) {
+            // round-167 (K66): the file chose autoConfig but the detection dispatch was incomplete —
+            //   report the partial dispatch instead of implying both options own the live engine.
+            message += " (threads/hash deferred to autoConfig — detection dispatched only partially)";
         }
         if (!callbacks.isEngineReady()) {
             if (autoConfigOwnsImportedThreadsHash) {

@@ -684,6 +684,15 @@ if(typeof window!=='undefined')window._importedGameResult=null;
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
+// v1.2.4 round-167 (K50): the clock state right AFTER this move completed (the turn change) is
+//   stored on the record itself, so a review continuation restores the exact post-move balances
+//   and delay state. The pre-move undo snapshot pushed into stateHistory above is unchanged.
+try{
+  if(typeof _snapshotClocks==='function'&&typeof gameClocks!=='undefined'&&gameClocks&&moveRecords.length){
+    const _clkRec=moveRecords[moveRecords.length-1];
+    if(_clkRec&&typeof _clkRec==='object'&&!_clkRec.turnClocks)_clkRec.turnClocks=_snapshotClocks();
+  }
+}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 // v1.2.4 round-123 (R123-11): 拒绝记录只在本回合有效 —— 落子提交后清空，
 //   否则同一局面以后再出现时会被旧记录挡住（函数由 game-logic.js 提供）。
 if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
@@ -805,6 +814,13 @@ function _clearAnimationState(){
 
 function undoMove(){
 if(isAIThinking&&!setupMode)return;
+// v1.2.4 round-167 (K36): while exitReview(true) waits for an import to settle, the old game is
+//   paused — an undo would mutate the state the import is about to replace or roll back.
+//   Same gate as executeMove().
+if(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState){
+  console.warn('[undoMove] rejected: review exit import is still settling');
+  return;
+}
 // v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
 // feedback instead of the normal undo (PIECE_SELECT) feedback.
 // v1.2.4 round-120 (R120-10): a crash-recovered snapshot without a real
@@ -959,6 +975,11 @@ render();requestEngineEval();if(steps>0&&!_aiOpeningUndo&&!gameOver&&!setupMode&
 
 function redoMove(){
 if(isAIThinking)return;
+// v1.2.4 round-167 (K36): a redo during a settling review-exit import would mutate the paused game.
+if(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState){
+  console.warn('[redoMove] rejected: review exit import is still settling');
+  return;
+}
 // v1.0.2 FIX: When redo is at the end (empty redo stack), give BUTTON_PRESS
 // feedback instead of the normal redo feedback — consistent with undo behavior.
 if(_redoStack.length===0){
@@ -2440,11 +2461,22 @@ let _pgnExportPendingToken=0;
 //   tags + their source signatures). The receipt rejects a truncated export and a game
 //   whose clock/time/annotation source changed after construction.
 let _pgnExportPendingIntegrity=null;
+// v1.2.4 round-167 (K41): whether THIS parked action's own export has been requested yet (set
+//   when its annotation answer actually builds the PGN). A start receipt that arrives earlier
+//   belongs to a normal export still in flight and must not bind the parked action.
+let _pgnExportPendingRequested=false;
 function _pgnExportMoveSeq(){
   if(typeof moveRecords==='undefined'||!Array.isArray(moveRecords))return null;
   // v1.2.4 round-160 (N24): isCastling separates a plain king move from a Chess960 castle
   //   with the same from/to/promotion.
-  return moveRecords.map(function(r){return r==null?'-':JSON.stringify([r.from,r.to,r.promotion||null,!!r.isCastling]);}).join('|');
+  // v1.2.4 round-167 (K37/K40): every field the serializer reads from a record travels in the
+  //   signature, so a variation/comment added after construction also invalidates it.
+  return moveRecords.map(function(r){
+    if(r==null)return '-';
+    return JSON.stringify([r.from,r.to,r.promotion||null,!!r.isCastling,
+      r.notation||null,r.comment||null,r.time==null?null:String(r.time),
+      typeof r.clockSec==='number'?r.clockSec:null,r.variations||null]);
+  }).join('|');
 }
 function _pgnExportResultNow(){
   try{return (typeof _deriveGameResult==='function')?_deriveGameResult():null;}catch(e){return null;}
@@ -2456,18 +2488,63 @@ function _pgnExportClockTimeSig(){
   }).join('|');
 }
 function _pgnExportAnnotationsSig(){
+  const parts=[];
   try{
     if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
-      const parts=[];
       for(const k of _reviewEvalCache.keys()){
         const e=typeof _reviewEvalCache.peek==='function'?_reviewEvalCache.peek(k):null;
-        parts.push(String(k)+':'+(e?JSON.stringify([e.eval,e.mate]):'null'));
+        parts.push('e'+String(k)+':'+(e?JSON.stringify([e.eval,e.mate]):'null'));
       }
-      parts.sort();
-      return parts.join(';');
     }
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  return '';
+  try{
+    // v1.2.4 round-167 (K38): [%csl]/[%cal] come from the visual-annotation cache, not from a
+    //   move record — a change there must invalidate the receipt too.
+    if(typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache&&typeof _visualAnnotationsCache.keys==='function'){
+      for(const k of _visualAnnotationsCache.keys()){
+        const va=_visualAnnotationsCache.get(k)||null;
+        if(!va&&k!=='_initial')continue;
+        parts.push('v'+String(k)+':'+(va?JSON.stringify([va.csl||null,va.cal||null]):'null'));
+      }
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  parts.sort();
+  return parts.join(';');
+}
+function _pgnExportHasSerializableEval(recs){
+  try{
+    if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache)return false;
+    if(!(typeof _reviewEvalCache.size==='number'&&_reviewEvalCache.size>0))return false;
+    if(typeof _reviewEvalCache.peek!=='function'||typeof formatEvalTag!=='function')return true;
+    // v1.2.4 round-167 (K39): a terminal entry (draw / resignation / timeout) writes no
+    //   [%eval] tag at all, so only an entry the serializer can actually tag makes it required.
+    //   Step 0 is the pre-move comment, steps 1..len are the per-move ones.
+    for(let i=0;i<=recs.length;i++){
+      if(formatEvalTag(_reviewEvalCache.peek(i)))return true;
+    }
+    return false;
+  }catch(e){return false;}
+}
+function _pgnExportStepTagsOk(text,recs,timed){
+  // v1.2.4 round-167 (K37): compare the built text with the tags the serializer must write for
+  //   each record that carries source data. A record without source data (imported / older draw)
+  //   legitimately has no tag and is skipped.
+  try{
+    for(let i=0;i<recs.length;i++){
+      const r=recs[i];
+      if(!r)continue;
+      if(timed){
+        if(typeof r.clockSec==='number'&&typeof formatClkTag==='function'){
+          const t=formatClkTag(r.clockSec);
+          if(t&&text.indexOf(t)<0)return false;
+        }
+      }else if(r.time&&typeof formatEmtTag==='function'){
+        const t=formatEmtTag(Number.parseFloat(r.time));
+        if(t&&text.indexOf(t)<0)return false;
+      }
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  return true;
 }
 function _pgnSaveRecordBuilt(token,pgn,includeAnn){
   if(token===undefined||token===null)return false;
@@ -2477,15 +2554,14 @@ function _pgnSaveRecordBuilt(token,pgn,includeAnn){
   const timed=typeof gameClocks!=='undefined'&&!!gameClocks;
   const needClk=timed&&hasMoves;
   const needEmt=!timed&&recs.some(function(r){return r&&r.time;});
-  let hasEvals=false;
-  try{hasEvals=typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&_reviewEvalCache.size>0;}catch(e){}
-  const needEval=!!includeAnn&&hasEvals;
+  const needEval=!!includeAnn&&_pgnExportHasSerializableEval(recs);
   const text=typeof pgn==='string'?pgn:'';
   _pgnExportPendingIntegrity={
     pgnOk:text.length>0&&/^\s*\[Event\s+"/.test(text),
     clockOk:!needClk||text.indexOf('[%clk ')>=0,
     timeOk:!needEmt||text.indexOf('[%emt ')>=0,
     annOk:!needEval||text.indexOf('[%eval ')>=0,
+    stepOk:_pgnExportStepTagsOk(text,recs,timed),
     clockSig:_pgnExportClockTimeSig(),
     annSig:_pgnExportAnnotationsSig()
   };
@@ -2495,6 +2571,7 @@ function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingAction=cb;
   _pgnExportPendingIntegrity=null;
   _pgnExportPendingId=null;
+  _pgnExportPendingRequested=false;
   _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
   _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
   _pgnExportPendingSeq=_pgnExportMoveSeq();
@@ -2525,6 +2602,8 @@ function _pgnSaveAwaitReceipt(cb){
 function _pgnSaveRefreshSnapshot(token){
   if(token===undefined||token===null)return false;
   if(token!==_pgnExportPendingToken||!_pgnExportPendingAction)return false;
+  // v1.2.4 round-167 (K41): the annotation answer is in — THIS action's picker request follows.
+  _pgnExportPendingRequested=true;
   _pgnExportPendingIntegrity=null;
   _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
   _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
@@ -2534,6 +2613,10 @@ function _pgnSaveRefreshSnapshot(token){
 }
 function _pgnExportStarted(requestId){
   if(requestId==null)return;
+  // v1.2.4 round-167 (K41): a start receipt that arrives before THIS parked action's own
+  //   export was requested belongs to a normal export still in flight — binding it would let
+  //   that export's receipt run the follow-up and discard the current game.
+  if(!_pgnExportPendingRequested)return;
   // v1.2.4 round-158 (N22/N23): a normal export started while a save-then-continue
   //   export is already identified must not replace its id.
   if(_pgnExportPendingAction&&_pgnExportPendingId==null)_pgnExportPendingId=requestId;
@@ -2568,6 +2651,7 @@ function _pgnExportReceipt(ok,requestId){
   _pgnExportPendingSeq=null;
   _pgnExportPendingResult=null;
   _pgnExportPendingIntegrity=null;
+  _pgnExportPendingRequested=false;
   _pgnExportPendingToken++;
   _skipPGNSavePrompt=false;
   if(!cb)return;
@@ -2598,7 +2682,7 @@ function _pgnExportReceipt(ok,requestId){
   // v1.2.4 round-166 (CR#07): a receipt must also reject an export whose built PGN
   //   lost its clock/time/annotation tags (truncated build) or whose clock/time/eval
   //   source changed between construction and the receipt.
-  if(!_integ||!_integ.pgnOk||!_integ.clockOk||!_integ.timeOk||!_integ.annOk
+  if(!_integ||!_integ.pgnOk||!_integ.clockOk||!_integ.timeOk||!_integ.annOk||!_integ.stepOk
      ||_integ.clockSig!==_pgnExportClockTimeSig()
      ||_integ.annSig!==_pgnExportAnnotationsSig()){
     console.warn('[UI] _pgnExportReceipt: clock/time/annotation data was truncated or changed — follow-up skipped.');
@@ -2900,7 +2984,9 @@ function _showExitConfirmDialog(){
         console.warn('[UI]',e?.message?e.message:e);
         _sr={attempted:true,skipped:false,nativeOk:false,localOk:false,reason:'error'};
       }
-      if(_sr&&_sr.attempted===true&&_sr.nativeOk!==true&&_sr.localOk!==true){
+      // v1.2.4 round-167 (K43): a snapshot BUILD failure (reason:'error') is a save failure even
+      //   when the result reports attempted:false — untouched / applying stay normal skips.
+      if(_sr&&((_sr.attempted===true&&_sr.nativeOk!==true&&_sr.localOk!==true)||_sr.reason==='error')){
         _showExitSaveFailedDialog();
         return;
       }

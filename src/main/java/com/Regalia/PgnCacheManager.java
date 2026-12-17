@@ -421,7 +421,6 @@ public class PgnCacheManager {
         String oldSafe = sanitizeName(oldName);
         String newSafe = sanitizeName(newName);
         if (oldSafe == null || newSafe == null) return STATUS_FAILED;
-        if (oldSafe.equals(newSafe)) return STATUS_OK; // 空操作
         if (cacheDir == null) return STATUS_FAILED; // round-154 (N85): no directory, no rename
         // v1.2.4 round-112 (F-03): declared OUTSIDE the try block so the
         //   catch block below can tell whether the rename already happened
@@ -431,6 +430,8 @@ public class PgnCacheManager {
         try {
             synchronized (CACHE_LOCK) {
                 if (!oldFile.exists()) return STATUS_FAILED;
+                // round-167 (K67): a same-name no-op is only OK when the source entry exists.
+                if (oldSafe.equals(newSafe)) return STATUS_OK; // 空操作
                 if (newFile.exists()) return STATUS_FAILED; // 拒绝覆盖
                 // v1.2.4 round-112 (F-03): the SHARED sidecar invariant — a
                 //   <name>.tags.json must never outlive its <name>.pgn. The new

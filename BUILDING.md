@@ -4643,4 +4643,5 @@ The round-162 APK above embeds the round-162 bundle (`ea2e35d7…`, 1,988,840 B 
 
 The APK row above is therefore a historical round-162 release record, not a
 verification of the round-163 source bundle; the source pin and ledger headers
-track the round-163 bundle until the next release APK is built.
+tracked the round-163 bundle until the next release APK was built (this section
+is historical — see the round-166 closeout at the top of this file).
