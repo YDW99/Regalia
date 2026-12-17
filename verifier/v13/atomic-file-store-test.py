@@ -140,6 +140,23 @@ public final class AtomicFileStoreHarness {
     check(!newTemp.exists(),"owned .regalia-*.tmp residue removed");
     check(legacyTemp.isFile(),"legacy <target>.<digits>.tmp is kept (no ownership proof)");
     check(userFile.isFile()&&sweepTarget.isFile()&&orphanLegacy.isFile()&&freshTemp.isFile(),"user file, target, orphan legacy temp and fresh temp are kept");
+    // v1.2.4 round-170: the streaming byte cap accepts the exact boundary, refuses
+    //   multi-byte payloads whose CHARACTER count fits, and never splits a surrogate
+    //   pair; a refused write preserves the previous bytes and cleans its temp.
+    File capFile=new File(dir,"cap.txt");
+    AtomicFileStore.writeUtf8(capFile,"abc",3L);
+    check(read(capFile).equals("abc"),"write cap accepts a payload exactly at the byte boundary");
+    boolean byteRejected=false;
+    try{AtomicFileStore.writeUtf8(capFile,"\\u00e9",1L);}catch(java.io.IOException expected){byteRejected=true;}
+    check(byteRejected&&read(capFile).equals("abc")&&noTemps(dir),"write cap rejects a multi-byte payload by BYTES and preserves old bytes");
+    boolean surrogateRejected=false;
+    try{AtomicFileStore.writeUtf8(capFile,"\\ud83d\\ude00",3L);}catch(java.io.IOException expected){surrogateRejected=true;}
+    AtomicFileStore.writeUtf8(capFile,"\\ud83d\\ude00",4L);
+    check(surrogateRejected&&read(capFile).equals("\\ud83d\\ude00"),"write cap never splits a surrogate pair and accepts it at 4 bytes");
+    boolean negativeRejected=false;
+    try{AtomicFileStore.writeUtf8(capFile,"",-1L);}catch(java.io.IOException expected){negativeRejected=true;}
+    AtomicFileStore.writeUtf8(capFile,"",0L);
+    check(negativeRejected&&read(capFile).equals(""),"a negative write cap is rejected while a zero cap still accepts an empty payload");
     System.out.println("atomic-checks passed="+passed+" total="+total+" concurrent_writes=96");
   }
 }

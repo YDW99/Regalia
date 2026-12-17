@@ -25,6 +25,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../..');
 let passed = 0;
@@ -64,6 +65,23 @@ function batteryScript() {
   assert.notEqual(step, -1, 'missing step Run verifier battery');
   const run = lines.findIndex((line, index) => index > step && line.trim() === 'run: |');
   assert.notEqual(run, -1, 'missing run body for Run verifier battery');
+  const indent = lines[run].match(/^\s*/)[0].length + 2;
+  const body = [];
+  for (let i = run + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.trim() && line.match(/^\s*/)[0].length < indent) break;
+    body.push(line.trim() ? line.slice(indent) : '');
+  }
+  return body.join('\n');
+}
+
+// Extract a `run: |` shell step so its guard/condition can be executed for real.
+function shellStep(name, stepName) {
+  const lines = workflow(name).split('\n');
+  const step = lines.findIndex((line) => line.trim() === `- name: ${stepName}`);
+  assert.notEqual(step, -1, `missing step ${stepName}`);
+  const run = lines.findIndex((line, index) => index > step && line.trim() === 'run: |');
+  assert.notEqual(run, -1, `missing run body for ${stepName}`);
   const indent = lines[run].match(/^\s*/)[0].length + 2;
   const body = [];
   for (let i = run + 1; i < lines.length; i += 1) {
@@ -275,6 +293,167 @@ function checkDocumentationContracts() {
   pass('wiki trigger prose and the 35-item verifier battery match real workflow calls');
 }
 
+function releaseSandbox(opts) {
+  const calls = { updated: [], compare: [], notices: [], logs: [] };
+  const commit = (i) => ({
+    sha: ('0000000' + i.toString(16)).slice(-40),
+    commit: { message: 'feat: c' + i, author: { name: 'Fixture' } },
+    author: { login: 'u' + i },
+  });
+  const release = {
+    id: 2, tag_name: 'v2', body: opts.body || '',
+    created_at: '2026-01-02T00:00:00Z',
+  };
+  const previous = {
+    id: 1, tag_name: 'v1', draft: false,
+    created_at: '2026-01-01T00:00:00Z', published_at: '2026-01-01T00:00:00Z',
+  };
+  const sandbox = {
+    require,
+    console: {
+      log: (message) => calls.logs.push(String(message)),
+      info: (message) => calls.logs.push(String(message)),
+      warn: (message) => calls.logs.push(String(message)),
+      error: (message) => calls.logs.push(String(message)),
+    },
+    process: { env: {} },
+    context: {
+      repo: { owner: 'fixture-owner', repo: 'fixture-repo' },
+      payload: { release: { id: 2 } },
+    },
+    core: {
+      notice: (message) => calls.notices.push(String(message)),
+      warning: (message) => calls.notices.push(String(message)),
+    },
+    github: { rest: { repos: {
+      getRelease: async () => ({ data: release }),
+      listReleases: async () => ({ data: [release, previous] }),
+      compareCommits: async (request) => {
+        calls.compare.push(request);
+        const spec = opts.comparePages[request.page - 1];
+        const commits = Array.isArray(spec)
+          ? spec
+          : Array.from({ length: spec || 0 }, (_, k) => commit((request.page - 1) * 100 + k));
+        return { data: { commits, total_commits: opts.totalCommits } };
+      },
+      listCommits: async () => ({ data: [] }),
+      updateRelease: async (request) => { calls.updated.push(request); },
+    } } },
+  };
+  return { sandbox, calls };
+}
+
+async function checkReleaseHelperPagination() {
+  const script = actionScript('release-helper.yml', 'Generate Release Notes');
+
+  const exact = releaseSandbox({ comparePages: [100, 50], totalCommits: 150 });
+  await execute(script, exact.sandbox);
+  assert.equal(exact.calls.compare.length, 2);
+  assert.deepEqual(exact.calls.compare.map((request) => request.page), [1, 2]);
+  assert.equal(exact.calls.updated.length, 1);
+  const exactBody = exact.calls.updated[0].body;
+  assert.ok(exactBody.includes('feat: c0') && exactBody.includes('feat: c149'));
+  assert.ok(!exactBody.includes('Degraded changelog'));
+  pass('release-helper compareCommits follows pages 1..N and writes every commit when the range is complete');
+
+  const zero = releaseSandbox({ comparePages: [0], totalCommits: 0 });
+  await execute(script, zero.sandbox);
+  assert.equal(zero.calls.updated.length, 1);
+  assert.ok(zero.calls.updated[0].body.includes("What's New in v2"));
+  assert.ok(!zero.calls.updated[0].body.includes('Degraded changelog'));
+  assert.ok(!zero.calls.updated[0].body.includes('feat: c'));
+  pass('release-helper keeps a legitimate zero-commit tag range exact and non-degraded');
+
+  const truncated = releaseSandbox({
+    comparePages: Array.from({ length: 10 }, () => 100),
+    totalCommits: 1500,
+  });
+  await execute(script, truncated.sandbox);
+  assert.equal(truncated.calls.compare.length, 10);
+  assert.equal(truncated.calls.updated.length, 1);
+  const degradedBody = truncated.calls.updated[0].body;
+  assert.ok(degradedBody.includes('Degraded changelog'));
+  assert.ok(degradedBody.includes('INCOMPLETE'));
+  assert.ok(degradedBody.includes('1000 commits'));
+  pass('release-helper caps compareCommits at 10 pages and marks the body degraded/incomplete');
+
+  const mismatch = releaseSandbox({ comparePages: [100, 50], totalCommits: 200 });
+  await execute(script, mismatch.sandbox);
+  assert.equal(mismatch.calls.updated.length, 1);
+  assert.ok(mismatch.calls.updated[0].body.includes('Degraded changelog'));
+  assert.ok(mismatch.calls.updated[0].body.includes('150 commits'));
+  pass('release-helper marks a short collected set degraded when total_commits is larger');
+
+  const preserve = releaseSandbox({
+    body: exactBody,
+    comparePages: Array.from({ length: 10 }, () => 100),
+    totalCommits: 1500,
+  });
+  await execute(script, preserve.sandbox);
+  assert.equal(preserve.calls.updated.length, 0);
+  assert.ok(preserve.calls.logs.some((line) => line.includes('already exact')));
+  pass('a degraded rerun cannot overwrite an existing untouched exact auto body');
+
+  const refresh = releaseSandbox({
+    body: degradedBody,
+    comparePages: Array.from({ length: 10 }, () => 100),
+    totalCommits: 1500,
+  });
+  await execute(script, refresh.sandbox);
+  assert.equal(refresh.calls.updated.length, 1);
+  pass('a degraded rerun may refresh an existing untouched degraded auto body');
+}
+
+function checkPublishWikiGuard() {
+  const guard = shellStep('publish-wiki.yml', 'Require the upload branch');
+  const runGuard = (ref) => spawnSync('bash', ['-c', guard], {
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_REF: ref },
+  });
+  assert.equal(runGuard('refs/heads/upload').status, 0);
+  for (const ref of ['refs/heads/Upload', 'refs/tags/upload', 'refs/heads/upload/', '']) {
+    const result = runGuard(ref);
+    assert.notEqual(result.status, 0, `guard accepted ${JSON.stringify(ref)}`);
+    assert.ok((result.stdout + result.stderr).includes('::error::'),
+      `guard did not report an error for ${JSON.stringify(ref)}`);
+  }
+  pass('publish-wiki guard accepts only the exact case-sensitive refs/heads/upload');
+
+  const raw = workflow('publish-wiki.yml');
+  const lines = raw.split('\n');
+  const start = lines.findIndex((line) => line === '  publish:');
+  assert.notEqual(start, -1, 'missing publish job');
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^  [A-Za-z0-9_-]+:\s*$/.test(lines[i])) { end = i; break; }
+  }
+  const block = lines.slice(start + 1, end).join('\n');
+  assert.match(block, /^    needs:\s*guard\s*$/m);
+  assert.match(block, /^    concurrency:\s*$/m);
+  assert.match(block, /^      group:\s*publish-wiki-upload\s*$/m);
+  assert.match(block, /^      cancel-in-progress:\s*true\s*$/m);
+  assert.ok(!/^concurrency:/m.test(raw), 'workflow-level concurrency bypasses the guard');
+  assert.ok(!/group:.*github\.ref/.test(raw), 'concurrency group must not key on github.ref');
+  pass('publish-wiki enters its concurrency group only after the guard job succeeds');
+}
+
+function checkTrustedGateTreeOverwrite() {
+  const unzip = workflow('unzip-folder-optimized.yml');
+  const rm = unzip.indexOf('rm -rf verifier/v11 verifier/v13');
+  const cp11 = unzip.indexOf('cp -a /tmp/trusted-verifier/v11 verifier/v11');
+  const cp13 = unzip.indexOf('cp -a /tmp/trusted-verifier/v13 verifier/v13');
+  const cpR67 = unzip.indexOf('cp -a /tmp/trusted-verifier/runs/r67-bench.js verifier/runs/r67-bench.js');
+  const cpR96 = unzip.indexOf('cp -a /tmp/trusted-verifier/runs/round96-behavior-checks.js verifier/runs/round96-behavior-checks.js');
+  assert.ok(rm > 0, 'candidate verifier directories are never removed');
+  assert.ok(cp11 > rm && cp13 > cp11 && cpR67 > cp13 && cpR96 > cpR67,
+    'trusted verifier copies do not replace the candidate tree in order');
+  const battery = unzip.indexOf('- name: Run verifier battery');
+  assert.ok(battery > cpR96, 'the battery starts before the trusted snapshot overwrites the gate tree');
+  const gateCall = unzip.indexOf('python3 verifier/v13/source-gate.py');
+  assert.ok(gateCall > cpR96, 'a source-gate call can run against candidate verifier code');
+  pass('the trusted snapshot replaces candidate verifier/v11, v13 and both harnesses before any gate call');
+}
+
 function checkTrustedHarnessBootstrap() {
   const unzip = workflow('unzip-folder-optimized.yml');
   // round-169 (idx 85): a PR base that predates a new harness must bootstrap it
@@ -327,6 +506,8 @@ async function main() {
   checkTimeouts();
   checkDocumentationContracts();
   checkTrustedHarnessBootstrap();
+  checkTrustedGateTreeOverwrite();
+  checkPublishWikiGuard();
 
   const issueScript = actionScript('issue-auto-label.yml', 'Auto-label Issue');
   const invalid = [undefined, '', '   ', 'abc', '0', '-1', '1.5', '12abc', '9007199254740992'];
@@ -376,6 +557,23 @@ async function main() {
   assert.ok(publicBody.includes('&lt;script&gt;'));
   pass('harmless prompt-injection fixture cannot publish active links, mentions, HTML or Markdown');
 
+  // v1.2.4 round-168 (E03): RFC 3986 schemes do not require "//" after the colon.
+  const schemeOnly = summarySandbox(
+    'data:text/plain,hello mailto:user@example.com javascript:alert(1) custom+x:foo');
+  await execute(summaryScript, schemeOnly.sandbox);
+  assert.equal(schemeOnly.calls.comments.length, 1);
+  const schemeBody = schemeOnly.calls.comments[0].body;
+  for (const scheme of ['data:', 'mailto:', 'javascript:', 'custom+x:']) {
+    assert.ok(!schemeBody.includes(scheme), `non-:// scheme survived: ${scheme}`);
+  }
+  assert.equal((schemeBody.match(/\\\[link omitted\\\]/g) || []).length, 4);
+  const colonText = summarySandbox('错误:无法打开文件 Note: this stays readable');
+  await execute(summaryScript, colonText.sandbox);
+  assert.equal(colonText.calls.comments.length, 1);
+  assert.ok(colonText.calls.comments[0].body.includes('错误:无法打开文件'));
+  assert.ok(colonText.calls.comments[0].body.includes('Note: this stays readable'));
+  pass('non-:// URI schemes are stripped while ordinary colon text is preserved');
+
   // v1.2.4 round-167 (K87): the mixed fixture above cannot tell "address removed" from
   //   "address Markdown-escaped" — a www-only answer pins the replaced text itself.
   const wwwOnly = summarySandbox('www.evil.example');
@@ -416,6 +614,8 @@ async function main() {
   await assert.rejects(execute(forkScript, fork500.sandbox), /fixture 500/);
   assert.equal(fork500.calls.writes, 0);
   pass('non-403 fork notice failures are not hidden');
+
+  await checkReleaseHelperPagination();
 
   console.log(`ROUND113-WORKFLOW-CONTRACTS OK (${passed} checks)`);
 }

@@ -1644,6 +1644,160 @@ async function exercise(name,body){
       'CR#01 PGN export cancel settles the parked save immediately without running the follow-up',run(s,'__c1AfterCancel'));
   });
 
+  await exercise('PGN header tag edge contracts',async s=>{
+    const samples={
+      unclosed:'[Event "unterminated\n1. e4 *',
+      unclosedThenTag:'[Event "unterminated\n[Site "ok"]\n1. e4 *',
+      semicolon:'; [Event "Fake"]\n[Event "Real"]\n[Site "S"]\n1. e4 *',
+      duplicate:'[Event "A"]\n[Event "B"]\n1. e4 *',
+      escaped:'[Event "a\\"b\\\\c"]\n1. e4 *'
+    };
+    const raw='a"b\\c';
+    const encodedExpected='a\\"b\\\\c';
+    run(s,`
+      window.__r170Samples=${JSON.stringify(samples)};
+      window.__r170Raw=${JSON.stringify(raw)};
+      window.__r170EncExpected=${JSON.stringify(encodedExpected)};
+      window.__r170Hdr={};
+      for(const k in __r170Samples)__r170Hdr[k]=_pgnHeaderTags(__r170Samples[k]);
+      __r170Hdr.decoded=_pgnDecodeTagValue(__r170Hdr.escaped.event);
+      __r170Hdr.encoded=normalizeTagValue(__r170Raw);
+    `);
+    check(run(s,'Object.keys(__r170Hdr.unclosed).length===0&&Object.keys(__r170Hdr.unclosedThenTag).length===0'),
+      'an unclosed quoted tag line is rejected and does not leak later tags',run(s,'__r170Hdr.unclosedThenTag'));
+    check(run(s,'__r170Hdr.semicolon.event==="Real"&&__r170Hdr.semicolon.site==="S"'),
+      'a ; comment line before the tag section is skipped whole',run(s,'__r170Hdr.semicolon'));
+    check(run(s,'__r170Hdr.duplicate.event==="A"'),
+      'duplicate tag names keep the first value',run(s,'__r170Hdr.duplicate'));
+    check(run(s,'__r170Hdr.decoded===__r170Raw&&__r170Hdr.encoded===__r170EncExpected'),
+      'tag values decode both \\" and \\\\ on import and encode both on export',run(s,'({d:__r170Hdr.decoded,e:__r170Hdr.encoded})'));
+  });
+
+  await exercise('recovery keeps an older local snapshot until a newer native restore succeeds',async s=>{
+    run(s,`
+      gameState=cloneS(initState());moveRecords=[];stateHistory=[];_redoStack=[];
+      setupMode=false;reviewMode=false;gameOver=null;_gameOverStatusKey=null;playerColor='white';aiLevel=3;
+      executeMove({row:6,col:4},{row:4,col:4});
+      window.__r170Snap=JSON.parse(JSON.stringify(_recoveryBuildSnapshot()));
+    `);
+    const now=Date.now();
+    run(s,`
+      window.__r170Older=JSON.stringify(Object.assign({},__r170Snap,{timestamp:${now-60000}}));
+      window.__r170Newer=JSON.stringify(Object.assign({},__r170Snap,{timestamp:${now-1000}}));
+    `);
+    const older=run(s,'__r170Older'),newer=run(s,'__r170Newer');
+    const seeded=function(){
+      const s2=H.makeSandbox();
+      let seq=0;const timers=new Map();
+      s2.setTimeout=(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id;};
+      s2.clearTimeout=id=>timers.delete(id);
+      s2.setInterval=(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms,interval:true});return id;};
+      s2.clearInterval=id=>timers.delete(id);
+      s2.requestAnimationFrame=s2.setTimeout;s2.cancelAnimationFrame=s2.clearTimeout;
+      s2.localStorage.setItem('Regalia_recovery',older);
+      const persisted={get:0,set:0,remove:0};
+      s2.__persisted=persisted;
+      s2.AndroidBridge.persistentGet=function(){persisted.get++;return newer;};
+      s2.AndroidBridge.persistentSet=function(){persisted.set++;};
+      s2.AndroidBridge.persistentRemove=function(){persisted.remove++;};
+      vm.runInContext(productionSource(),s2,{filename:'round114.recovery.seeded.js'});
+      for(const [id,t] of Array.from(timers)){
+        if(t.ms===0){timers.delete(id);try{t.fn();}catch(e){}}
+      }
+      return {s2,persisted};
+    };
+    const failCase=seeded();
+    check(run(failCase.s2,'window._recovery.active===true&&window._recovery.snapshot&&window._recovery.snapshot.timestamp==='+(now-1000)
+      +'&&window._recovery.olderLocalRaw==='+JSON.stringify(older)
+      +'&&localStorage.getItem("Regalia_recovery")==='+JSON.stringify(older)),
+      'the newer native snapshot is offered while the older local copy stays untouched on disk');
+    run(failCase.s2,"_recoveryApplySnapshot=function(){return false;};_recoveryDecision('restore');");
+    check(run(failCase.s2,'localStorage.getItem("Regalia_recovery")==='+JSON.stringify(older)
+      +'&&__persisted.remove>0&&moveRecords.length===0&&window._recovery.active===false'),
+      'a failed restore of the newer native copy drops the native copy, keeps the untouched older local copy and applies nothing',
+      run(failCase.s2,'({ls:localStorage.getItem("Regalia_recovery")===null,remove:__persisted.remove,moves:moveRecords.length})'));
+    const okCase=seeded();
+    run(okCase.s2,"_recoveryDecision('restore');");
+    check(run(okCase.s2,'moveRecords.length===1&&localStorage.getItem("Regalia_recovery")===null&&__persisted.remove>0&&window._recovery.active===false'),
+      'a successful restore applies the newer native snapshot and clears both copies');
+  });
+
+  await exercise('settings import resets strength hydration and cached strength survives read failure',async s=>{
+    run(s,`
+      __newGame();
+      gameState.currentTurn='black';playerColor='white';aiLevel=4;
+      AndroidBridge.isEngineReady=function(){return true;};
+      window.__lv=null;
+      AndroidBridge.engineGoNewGame=function(fen,level){__lv=level;};
+      AndroidBridge.engineGo=function(fen,level){__lv=level;};
+      isEcoBookAllowed=function(){return false;};
+      engineSettingsData={limitStrength:true,elo:2442,skillLevel:20};
+      _rememberVerifiedStrength(true,2442);
+      _requestStockfishMove();
+      window.__before={lv:__lv,known:_isStrengthKnown()};
+      AndroidBridge.getEngineSettings=function(){return null;};
+      showToast=function(){};render=function(){};showEngineConfig=false;
+      onSettingsImported({success:true});
+      window.__after={known:_isStrengthKnown(),verified:_verifiedStrength,hydrated:_strengthHydrated};
+      __lv=null;_requestStockfishMove();
+      window.__afterLv=__lv;
+      engineSettingsData={limitStrength:true,elo:2442,multiPV:2};
+      _strengthHydrated=false;_verifiedStrength=null;
+      AndroidBridge.getEngineSettings=function(){throw new Error('fixture read failure');};
+      AndroidBridge.getEngineInfo=function(){return JSON.stringify({name:'Stockfish 19',author:'T'});};
+      window.__cachedErr=null;
+      try{openEngineConfig();}catch(e){window.__cachedErr=String(e);}
+      window.__cached={known:_isStrengthKnown(),settings:engineSettingsData,eff:_getStrengthSettings(),err:__cachedErr};
+    `);
+    check(run(s,'__before.known===true&&__before.lv===4'),
+      'a hydrated strength pair dispatches its own level before the import',run(s,'__before'));
+    check(run(s,'__after.known===false&&__after.verified===null&&__after.hydrated===false'),
+      'a successful settings import resets hydration and clears the verified strength when native read fails',run(s,'__after'));
+    check(run(s,'__afterLv===8'),
+      'after a failed re-hydrate the next dispatch uses level 8 instead of falling back to aiLevel 4');
+    check(run(s,'__cached.err===null&&__cached.known===true&&__cached.settings===null&&__cached.eff&&__cached.eff.elo===2442'),
+      'openEngineConfig keeps the verified strength cached when the native read throws',run(s,'__cached'));
+  });
+
+  await exercise('_updateChangedSquares and _updateSingleSq share the control-map signature',async s=>{
+    run(s,`
+      const els=[];for(let i=0;i<64;i++)els.push({style:{},className:'',innerHTML:'',_sig:null});
+      const grid={querySelectorAll:function(sel){return sel==='.sq'?els:[];}};
+      document.getElementById=function(id){return id==='board-grid'?grid:null;};
+      gameState=cloneS(initState());
+      playerColor='white';boardFlipped=false;selectedSquare=null;legalMvs=[];legalSet=new Set([36,44]);
+      showCtrlMap=true;
+      window.__cm=Array.from({length:8},function(){return Array.from({length:8},function(){return {white:[],black:[]};});});
+      window.__cm[4][4]={white:[{piece:{}}],black:[]};
+      cachedCtrlMap=__cm;_prevSelSq=null;_prevLegalSet=new Set();
+      gameOver=null;reviewMode=false;setupMode=false;isAIThinking=false;
+      _updateChangedSquares(null,null,new Set(),new Set([36]));
+      window.__els=els;
+      window.__sig0=els[36]._sig;
+      els[36].innerHTML='SENTINEL';
+      _updateSingleSq(els[36],gameState.board[4][4],4,4,__cm,true,null,null);
+      window.__skip0=els[36].innerHTML==='SENTINEL';
+      __cm[4][4]={white:[{piece:{}},{piece:{}}],black:[]};
+      _updateSingleSq(els[36],gameState.board[4][4],4,4,__cm,true,null,null);
+      window.__sig1=els[36]._sig;window.__rewrote1=els[36].innerHTML!=='SENTINEL';
+      els[36].innerHTML='SENTINEL';
+      _updateChangedSquares(null,null,new Set(),new Set([36]));
+      window.__sig2=els[36]._sig;
+      els[36].innerHTML='SENTINEL';
+      _updateSingleSq(els[36],gameState.board[4][4],4,4,__cm,true,null,null);
+      window.__skip2=els[36].innerHTML==='SENTINEL';
+      __cm[4][4]={white:[{piece:{}},{piece:{}}],black:[{piece:{}}]};
+      _updateSingleSq(els[36],gameState.board[4][4],4,4,__cm,true,null,null);
+      window.__sig3=els[36]._sig;
+    `);
+    check(run(s,'__skip0===true&&__sig0.indexOf("|1.0")>0'),
+      '_updateChangedSquares writes the same signature _updateSingleSq uses, so an unchanged square is skipped',run(s,'({skip:__skip0,sig:__sig0})'));
+    check(run(s,'__rewrote1===true&&__sig1!==__sig0&&__sig1.indexOf("|2.0")>0'),
+      'a control-map white-count change invalidates the shared signature and rewrites the square',run(s,'({rewrote:__rewrote1,sig:__sig1})'));
+    check(run(s,'__skip2===true&&__sig3!==__sig2&&__sig3.indexOf("|2.1")>0'),
+      'both render paths agree after a white-count update and a later black-count change invalidates the signature',run(s,'({skip:__skip2,sig2:__sig2,sig3:__sig3})'));
+  });
+
   console.log('round114-game-runtime-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
   if(failed)process.exitCode=1;
 })().catch(e=>{console.error(e&&e.stack||e);process.exitCode=1;});
