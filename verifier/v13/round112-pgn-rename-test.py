@@ -374,6 +374,27 @@ public final class PgnRenameHarness {
     check(blocked2.exists(),"shared invariant: the orphan survived the refusal");
     check(!new File(cache,"game-n.pgn").exists(),"shared invariant: no pgn written on refusal");
 
+    // ---- v1.2.4 round-168 (B05): listCaches collects metadata AND tags under CACHE_LOCK --
+    check(mgr.save("list-a","1. e4"),"B05 save list-a");
+    check(mgr.setTags("list-a",tags("alpha")),"B05 setTags list-a");
+    String listed=mgr.listCaches();
+    check(listed!=null&&listed.contains("list-a")&&listed.contains("alpha"),"B05 listCaches returns the entry with its tags");
+    java.lang.reflect.Field lockField=PgnCacheManager.class.getDeclaredField("CACHE_LOCK");
+    lockField.setAccessible(true);
+    final Object cacheLock=lockField.get(null);
+    final java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+    final String[] listedDuring={null};
+    Thread reader;
+    synchronized(cacheLock){
+      reader=new Thread(new Runnable(){public void run(){listedDuring[0]=mgr.listCaches();done.countDown();}});
+      reader.start();
+      boolean finishedEarly;
+      try{ finishedEarly=done.await(200,java.util.concurrent.TimeUnit.MILLISECONDS); }
+      catch(InterruptedException ie){ throw new RuntimeException(ie); }
+      check(!finishedEarly,"B05 listCaches waits for CACHE_LOCK before collecting");
+    }
+    reader.join(2000L);
+    check(done.getCount()==0&&listedDuring[0]!=null&&listedDuring[0].contains("list-a"),"B05 listCaches completes after the lock is released");
     System.out.println("pgn-rename-checks passed="+passed+" total="+total);
   }
 }

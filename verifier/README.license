@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-167，2026-12-17）**：`chess.html` SHA-256 `dee8990e3ec716d3e54b49816481f9a909646dd159c2d66f14a986bb2d1f972a`
-> / 2031710 B / 32926 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-168，2026-12-17）**：`chess.html` SHA-256 `08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12`
+> / 2033626 B / 32951 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -649,9 +649,12 @@ v1.2.4 round-165/166 (2026-12-17): round-165 planning + round-166 closeout —
     runs/r67-bench.js and runs/round96-behavior-checks.js; LIVE-MANIFEST/README.
     No new verifier directory; no license classification change.
   - V3-45 note: the round-66 V3-45 text remains historical. On baseline 530ab87
-    the v3 suite already has 9 failing checks (v1 2, v2 2), so r62 exits 1 on the
-    baseline too; the round-165 named N7/N8a-N8d expectations pass, and the new
-    v13 source-gate twin/helper static check (check 39) is active. V3-45 is kept
+    the suites already carry 13 failing checks: v1 2, v2 2, v3 9. Since
+    round-168 (C08) r62-negative-tests.sh isolates exactly those labels as
+    baseline debt and exits 0 on a clean tree (any other failure still fails
+    closed) — baseline-debt isolation, NOT "all green". The round-165 named
+    N7/N8a-N8d expectations stay RED and N8-bench stays GREEN; the v13
+    source-gate twin/helper static check (check 39) is active. V3-45 is kept
     as a historical sentinel and is not represented as a new round-165 regression.
   - Current chess.html pin unchanged: 32,741 LF / 2,020,632 B / SHA-256
     `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`.

@@ -305,7 +305,12 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215 / 1988840 B / 32164 LF is retained here as history.
 # v1.2.4 round-167: rebuilt after the round-167 review-fix batch; the round-166 pin
 #   96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057 / 2020632 B / 32741 LF is retained here as history.
-BUNDLE_SHA256 = "dee8990e3ec716d3e54b49816481f9a909646dd159c2d66f14a986bb2d1f972a"
+# v1.2.4 round-168: rebuilt after the round-168 batch; the round-167 pin
+#   dee8990e3ec716d3e54b49816481f9a909646dd159c2d66f14a986bb2d1f972a / 2031710 B / 32926 LF is retained here as history.
+# v1.2.4 round-168 (2nd rebuild): A00 pre-fix linearisation of _pgmStripTrailingComments
+#   and the S2871 sort comparator; the first round-168 pin
+#   0408f70276a1a6b56d9c7f3ed80b40ebd2f1b41e1682f123df96bdcf1556084d / 2032793 B / 32938 LF is retained here as history.
+BUNDLE_SHA256 = "08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")

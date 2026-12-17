@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-167，2026-12-17）**：`chess.html` SHA-256 `dee8990e3ec716d3e54b49816481f9a909646dd159c2d66f14a986bb2d1f972a`
-> / 2031710 B / 32926 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-168，2026-12-17）**：`chess.html` SHA-256 `08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12`
+> / 2033626 B / 32951 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -516,10 +516,48 @@ asserted here.
 - License ledgers: round-165/166 entries appended to all eight ledgers;
   `verifier/v13/round166-saf-read-generation-test.py` registered as AGPL v3;
   V3-45 remains a historical description (baseline `530ab87` already has 9
-  failing v3 checks).
+  failing v3 checks; with v1 2 and v2 2 that is 13 baseline failing checks,
+  isolated by exact label in `r62-negative-tests.sh` since round-168 C08 —
+  baseline-debt isolation, not "all green").
 - Check-count explanation: v13 source-gate has 40 checks (planning expected 39;
   the 40th is the round-166 Worker helper closure check), and syntax-checks
   `python_files=40` (planning 39) includes the new SAF generation test file.
 - `rav-flatten-diff.js`: negative-space mutation limited to the flattener slice;
   13/13 PASS. Bundle pin unchanged: 32,741 LF / 2,020,632 B / SHA-256
   `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`.
+
+
+## v13 round-168 (2026-12-17)
+
+- A01/A02: wall-clock thresholds in round114-stats-tactics-contract-test.js and
+  round114-game-runtime-contract-test.js replaced by scan-work assertions;
+  _statsFindFenHeader unquoted branch uses monotonic ']' / '\n' caches
+  (17 differential samples + near-linear scan-work assertions).
+- B01–B07: pgn-standard export only encodes / import decodes once; flag-fall
+  invalidates the engine request epoch; AtomicFileStore sweeps legacy
+  "<target>.<digits>.tmp" residue; EngineSettingsHelper defersToAutoConfig();
+  PgnCacheManager listCaches under CACHE_LOCK; SafPickerHelper empty pick only
+  releases the new slot; Sonar cleanups (constants, unused locals, javadoc,
+  textColor).
+- C01–C08: fixture strengthening (start/publish identities, explicit
+  _engineReady, coloured stat reader, direct FEN scanner assertion, lock-body
+  ack claim, blocked worker B reference), C07 host-Java ELO clamp matrix
+  (EloClampHarness: 0/500/1320/3190/3500 + non-integer/NaN/empty rejection, 29
+  checks) and click-index samples (1. e4 e5*, 1\n. e4, standalone !/?/!!), and
+  r62 baseline-debt isolation (exit 0; N7/N8a–N8d RED; N8-bench GREEN; NOT
+  "all green"; 530ab87 re-run reproduces the same 13 failing labels).
+- Counts: round114-run-all 11 scripts / 654 assertions (Chromium opt-in
+  12 scripts / 679 assertions, 25 checks); round115 5 scripts / 156;
+  round116 3 / 37; round113-eval 58/58; workflow 14; round96 48/48;
+  atomic 15/15; round112 8/8; source-gates 40/40 & 27/27; integration 20/20 & 19/19.
+- F01: gradle --offline --no-daemon lintRelease in this environment: BUILD
+  SUCCESSFUL, 0 errors / 43 warnings; baseline 530ab87 re-run gives the same
+  0 errors / 43 warnings (identical rule counts, lint-baseline.xml empty).
+- A00 pre-fix (S2871 + S8786): explicit code-unit sort comparator in
+  ui-interactions.js and a linear _pgmStripTrailingComments (twin files) with
+  differential + scan-work assertions in round114-stats-tactics.
+- Bundle rebuilt deterministically: 32,951 LF / 2,033,626 B / SHA-256
+  08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12; v11/v13 pins,
+  nine ledger headers and wiki bundle facts updated (java-lines 20,997).
+- D04: D06 311-finding source-ID ledger backfilled in PATCH-NOTES (round-168
+  appendix; P1 11 / P2 103 / P3 197).
