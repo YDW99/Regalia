@@ -317,21 +317,24 @@ stubUi(sandbox);
 //   and worker paths share the replay logic, so their agreement cannot catch it.
 //   Placed BEFORE the baseline probe so it also runs without the fixed baseline.
 {
-  const repFull=sandbox._parsePGN('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 *');
-  const repMoves=(repFull&&repFull.moves)||[];
-  const occurrences=new Map();
-  let keysOk=repMoves.length>0;
-  for(const m of repMoves){
-    const k=m&&m.state&&m.state.posKey;
-    if(typeof k!=='string'||!k.length){keysOk=false;break;}
-    occurrences.set(k,(occurrences.get(k)||0)+1);
-  }
-  let repeatedKey=null;
-  for(const [k,v] of occurrences){ if(v>=2){repeatedKey=k;break;} }
-  const lastState=repMoves.length?repMoves[repMoves.length-1].state:null;
-  const counted=!!(lastState&&lastState.posCount instanceof Map&&repeatedKey&&lastState.posCount.get(repeatedKey)>=2);
-  H.check(keysOk&&!!repeatedKey&&counted,
-    'B7-07 a repeated position is keyed by the canonical position key and counted once per occurrence');
+  // round-167 (K80): _replayPGNText() hands back the SAME mutated state object for every
+  //   move, so sampling repMoves[].state proved nothing about the individual steps. The
+  //   review path in importPGN() pushes an independent cloneS() snapshot per move —
+  //   sample those: initial position, the position after 1. Nf3, and the final return.
+  sandbox.importPGN('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 *');
+  const review=vm.runInContext(`(function(){
+    const hist=stateHistory.map(function(h){return h&&h.state;});
+    return {keys:hist.map(function(s){return s?s.posKey:null;}),
+      distinct:new Set(hist).size,
+      finalKey:gameState.posKey,
+      finalCount:gameState.posCount.get(gameState.posKey)};
+  })()`,sandbox);
+  const repKeys=review.keys||[];
+  const keysOk=repKeys.length===8&&review.distinct===8&&
+    repKeys.every(function(k){return typeof k==='string'&&k.length>0;});
+  console.log('B7-07 review keys: distinct='+review.distinct+' finalCount='+review.finalCount);
+  H.check(keysOk&&repKeys[0]===review.finalKey&&repKeys[1]!==repKeys[0]&&review.finalCount===3,
+    'B7-07 the initial, post-Nf3 and final positions carry distinct canonical keys and the repeat is counted once per occurrence');
 }
 const baselineRef=process.env.REGALIA_R112_BASELINE||'5d2fdce4a12449397c58654e26110840ce1df01f';
 const baselineSource=spawnSync('git',['show',baselineRef+':src/main/assets/chess.src/tablebase.js'],

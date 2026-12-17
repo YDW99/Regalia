@@ -376,8 +376,10 @@ for expected, label in fifo_expectations.items():
 #   persistence outside / send inside the option-send lock.
 check('C01_SESSION_SWITCH result=false fired=true pending=0 commands=[setoption name Hash value 32, isready]' in raw,
       'C01 runtime: a session switch between setoption and isready cancels the request while both commands are written')
-check('C01_PERSIST_BOUNDARY persistedUnderSendLock=false batchUnderSendLock=true commands=[setoption name Move Overhead value 77, isready]' in raw,
-      'C01 runtime: option persistence runs outside the send lock and the single-option batch runs inside it')
+# v1.2.4 round-167 (K83): "persistedUnderSendLock=false" also holds when the field is never
+#   persisted at all, so the harness now reports the call count and the argument too.
+check('C01_PERSIST_BOUNDARY persistedUnderSendLock=false batchUnderSendLock=true moveOverheadPersists=1 moveOverheadValue=77 moveOverheadPersistUnderSendLock=false commands=[setoption name Move Overhead value 77, isready]' in raw,
+      'C01 runtime: Move Overhead is persisted exactly once with 77 outside the send lock and the single-option batch runs inside it')
 check('RESULT failedIndex=-1' in raw and 'confirmed=true pending=0' in raw,
       'R-02 runtime: healthy batch is confirmed and leaves no queue residue')
 check('RESULT failedIndex=2' in raw and 'confirmed=false pending=0' in raw,
