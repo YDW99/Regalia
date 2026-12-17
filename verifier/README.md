@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-169，2026-12-17）**：`chess.html` SHA-256 `0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15`
-> / 2046502 B / 33154 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-170，2026-12-17）**：`chess.html` SHA-256 `cca161d913d6548aa1ae4c5eb0e4a74c75d2bef9e536695be81079c905c44fec`
+> / 2046666 B / 33156 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -621,3 +621,18 @@ asserted here.
   0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15;
   v11/v13 pins, nine ledger headers and wiki bundle facts updated
   (java-lines 21,516).
+
+## round-170 (2026-12-17) — WebView 84 API floor follow-up (append-only)
+
+- Fixed the remaining `Object.hasOwn(...)` call in shipped page JS
+  (`chess.src/ai-bridge.js`, `_visualAnnotationsCache` plain-object fallback):
+  it needs Chrome 93+ and throws on the supported WebView 84–92 floor. Replaced
+  with `Object.prototype.hasOwnProperty.call(...)` (same fix as state-store.js
+  round-46 PR53 CR#8).
+- `source-checks.py` gains a negative WebView-84 API-floor check (25/25) whose
+  regex also catches whitespace before the call parenthesis
+  (`Object.hasOwn (x)`), with spaced-call negative self-tests (PR #77 review).
+- Bundle rebuilt deterministically: 33,156 LF / 2,046,666 B / SHA-256
+  `cca161d913d6548aa1ae4c5eb0e4a74c75d2bef9e536695be81079c905c44fec`;
+  v11/v13 pins, nine ledger headers and wiki bundle facts updated
+  (java-lines 21,516 unchanged).
