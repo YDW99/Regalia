@@ -246,8 +246,15 @@ public class SafPickerHelper {
         //   one picker result -> one pending record -> one content.
         if (_pendingExportByCode.containsKey(requestCode)) {
             Log.w(TAG, logLabel + ": an export of this kind is already in progress — refusing a second one"); // mobsf-ignore: android_logging
-            // v1.2.4 round-160 (N15): consume the page's queued attempt so a later started id lines up.
-            if (requestId != null && !"pgn".equals(exportType)) postSettingsExportStarted(null);
+            // v1.2.4 round-166 (CR#01): a native refusal is a CANCELLED request for
+            //   THIS requestId — announce it and settle through the cancel receipt so
+            //   the page's queued attempt / save promise settles immediately and the
+            //   pending slot of the request that is actually running stays untouched.
+            if (requestId != null) {
+                if ("pgn".equals(exportType)) postPgnExportStarted(requestId);
+                else postSettingsExportStarted(requestId);
+                notifyExportCancelled(exportType, requestId);
+            }
             showExportAlreadyInProgressToast();
             return;
         }
@@ -271,7 +278,7 @@ public class SafPickerHelper {
             // v1.2.4 round-112 (L-01): bilingual through the T() bridge
             //   instead of the hardcoded English literal.
             showActivityUnavailableToast();
-            if (requestId != null) notifyExportFailure(exportType, requestId);
+            if (requestId != null) notifyExportCancelled(exportType, requestId);
             return;
         }
         try {
@@ -300,7 +307,7 @@ public class SafPickerHelper {
                         Log.e(TAG, "SAF export picker failed on UI thread", t); // mobsf-ignore: android_logging
                         _pendingExportByCode.remove(requestCodeToUse);
                         showFilePickerUnavailableToast();
-                        if (requestIdForFailure != null) notifyExportFailure(exportTypeForLog, requestIdForFailure);
+                        if (requestIdForFailure != null) notifyExportCancelled(exportTypeForLog, requestIdForFailure);
                     }
                 }
             });
@@ -312,7 +319,7 @@ public class SafPickerHelper {
             Log.e(TAG, logLabel + " failed", e); // mobsf-ignore: android_logging
             _pendingExportByCode.remove(requestCode);
             showFilePickerUnavailableToast();
-            if (requestId != null) notifyExportFailure(exportType, requestId);
+            if (requestId != null) notifyExportCancelled(exportType, requestId);
         }
     }
 
@@ -797,6 +804,15 @@ public class SafPickerHelper {
     //   that started after it.
     private final Object _pgnRequestLock = new Object();
     private boolean _pendingPgnRequestClaimed = false;
+    // v1.2.4 round-166 (B18): track the active PGN read worker so a newer read
+    //   or a cancellation can interrupt it instead of letting both compete.
+    private volatile Thread _pgnReadThread = null;
+    // v1.2.4 round-166 (B18): generation of the active PGN read. Every selection /
+    //   cancel bumps it; a worker whose generation no longer matches discards both
+    //   its success and its failure receipt, so an old read cannot overwrite a newer
+    //   pick even when the provider ignores Thread.interrupt().
+    private final java.util.concurrent.atomic.AtomicLong _pgnReadGeneration =
+            new java.util.concurrent.atomic.AtomicLong(0);
 
     /** 打开 SAF 导入选择器（PGN 文件） */
     public void openPGNFilePicker() {
@@ -1025,6 +1041,7 @@ public class SafPickerHelper {
     /** 处理 SAF PGN 导入结果 */
     public void handlePGNImportResult(final Intent data) {
         if (data == null || data.getData() == null) {
+            cancelPendingPgnRead();
             // v1.2.4 round-123 (R123-21): the pick produced no file — the
             //   pending pick must be released, or every later import would be
             //   refused as "a picker is already open".
@@ -1059,16 +1076,26 @@ public class SafPickerHelper {
                 _pendingPgnRequestClaimed = true;
             }
         }
+        // v1.2.4 round-166 (B18): a new selection bumps the generation and cancels
+        //   the previous read. The generation is the authoritative receipt guard; the
+        //   interrupt is only the cooperative early-stop signal.
+        final long readGeneration = _pgnReadGeneration.incrementAndGet();
+        Thread previousRead = _pgnReadThread;
+        if (previousRead != null && previousRead.isAlive()) previousRead.interrupt();
         // v1.2.4 round-94 (P1-23): the whole read + sanitize + JSON-encode
         //   pipeline (up to 10MB / 200k lines) used to run on the UI thread.
         //   StatsActivity already solved this with a worker thread; mirror it.
-        new Thread(new Runnable() {
+        Thread readWorker = new Thread(new Runnable() {
             @Override public void run() {
                 try {
                     Uri uri = data.getData();
                     String content = readPgnFromUri(uri, requestId);
                     content = sanitizePgnContent(content);
                     String jsonContent = encodePgnAsJson(content, requestId);
+                    if (readGeneration != _pgnReadGeneration.get()) {
+                        Log.i(TAG, "discarding a superseded PGN read (success)"); // mobsf-ignore: android_logging
+                        return;
+                    }
                     callbacks.postJsCallback("if(typeof onPGNFileRead==='function'){try{var _d=" + jsonContent + ";onPGNFileRead(_d.content,_d.requestId);}catch(e){console.error('PGN file read callback error:',e);}}");
                 } catch (Throwable e) {
                     Log.e(TAG, "handlePGNImportResult failed", e);
@@ -1079,10 +1106,29 @@ public class SafPickerHelper {
                     //   the current import's own feedback (showToast is one
                     //   slot). The page owns the wording (i18n key
                     //   pgn_read_failed).
-                    notifyPgnReadFailed(requestId);
+                    // v1.2.4 round-166 (B18): the generation is checked BEFORE the
+                    //   callback and travels with the receipt, so a stale failure can
+                    //   neither toast over nor displace the newer request.
+                    if (readGeneration != _pgnReadGeneration.get()) {
+                        Log.i(TAG, "discarding a superseded PGN read (failure)"); // mobsf-ignore: android_logging
+                        return;
+                    }
+                    notifyPgnReadFailed(requestId, readGeneration);
+                } finally {
+                    if (Thread.currentThread() == _pgnReadThread) _pgnReadThread = null;
                 }
             }
-        }, "regalia-saf-pgn-read").start();
+        }, "regalia-saf-pgn-read");
+        _pgnReadThread = readWorker;
+        readWorker.start();
+    }
+
+    /** v1.2.4 round-166 (B18): cancel an in-flight main-app PGN read worker. */
+    public void cancelPendingPgnRead() {
+        _pgnReadGeneration.incrementAndGet();
+        Thread inflight = _pgnReadThread;
+        if (inflight != null && inflight.isAlive()) inflight.interrupt();
+        _pgnReadThread = null;
     }
 
     /**
@@ -1091,10 +1137,10 @@ public class SafPickerHelper {
      * only then shows the notice (i18n key pgn_read_failed) — a read that a
      * newer action superseded must not overwrite the current feedback.
      */
-    private void notifyPgnReadFailed(String requestId) {
+    private void notifyPgnReadFailed(String requestId, long generation) {
         callbacks.postJsCallback(
                 "if(typeof onPGNFileReadFailed==='function'){"
-                + "try{onPGNFileReadFailed(" + jsRequestIdLiteral(requestId) + ");}"
+                + "try{onPGNFileReadFailed(" + jsRequestIdLiteral(requestId) + "," + generation + ");}"
                 + "catch(e){console.error('PGN file read failed callback error:',e);}}");
     }
 

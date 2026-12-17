@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-164，2026-12-16）**：`chess.html` SHA-256 `9a09a3c4893bea08f549f80d60d2fe54b82d655b7b014f4dd4bcb47c63d6410a`
-> / 2009534 B / 32521 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-166，2026-12-17）**：`chess.html` SHA-256 `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`
+> / 2020632 B / 32741 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -634,3 +634,24 @@ v1.2.4 round-124 (2026-12-09): batches 8/9/10 + engine/analysis packages — v11
   B10-01/02/03/05/06/07/08, B9); round112_o03_harness.py follows the new readyok
   identity model and the boolean sendSetOptionAndWait. License classification
   UNCHANGED.
+
+v1.2.4 round-165/166 (2026-12-17): round-165 planning + round-166 closeout —
+  verifier maintenance and license record (append-only; earlier entries above stay history).
+  - NEW verifier/v13/round166-saf-read-generation-test.py (AGPL v3, AI-GEN):
+    host-Java SAF PGN read-generation/cancel/failure-receipt contract test;
+    registered in round112-run-all (8 checks).
+  - MODIFIED existing verifier scripts (license classes unchanged): v13 integration,
+    source-gate, source_archive, wiki-facts, rav-flatten-diff (negative-space
+    mutation anchored to the flattener slice), round112-o03 harness/batch/run-all,
+    round113 eval/workflow, round114 chromium/game-runtime/init-recovery/modal/
+    stats-tactics/ui-feedback (B15 import/FEN behavior and B05a deferred i18n
+    snapshots), round115 teardown/failed-reset; v11 integration/source_archive;
+    runs/r67-bench.js and runs/round96-behavior-checks.js; LIVE-MANIFEST/README.
+    No new verifier directory; no license classification change.
+  - V3-45 note: the round-66 V3-45 text remains historical. On baseline 530ab87
+    the v3 suite already has 9 failing checks (v1 2, v2 2), so r62 exits 1 on the
+    baseline too; the round-165 named N7/N8a-N8d expectations pass, and the new
+    v13 source-gate twin/helper static check (check 39) is active. V3-45 is kept
+    as a historical sentinel and is not represented as a new round-165 regression.
+  - Current chess.html pin unchanged: 32,741 LF / 2,020,632 B / SHA-256
+    `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`.

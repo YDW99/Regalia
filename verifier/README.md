@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-164，2026-12-16）**：`chess.html` SHA-256 `9a09a3c4893bea08f549f80d60d2fe54b82d655b7b014f4dd4bcb47c63d6410a`
-> / 2009534 B / 32521 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-166，2026-12-17）**：`chess.html` SHA-256 `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`
+> / 2020632 B / 32741 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -340,8 +340,9 @@ the established Copyright / AI-GEN / AGPL v3 header and are listed in
   already runs: an engine-error mapping entry whose `zh` and `en` texts are
   identical is now rejected (one positive and five negative fixtures, plus the
   generic `engine_error` fallback entry).
-- `round114-chromium-spid-test.py` (17, optional): consecutive Chess960 SP-ID
-  input in real Chromium; fixed old source was RED at 2/17, current source 17/17.
+- `round114-chromium-spid-test.py` (24, optional): consecutive Chess960 SP-ID
+  input and static-export navigation removal in real Chromium; browser path uses
+  REGALIA_CHROMIUM or Playwright default (no hard-coded /usr/bin/chromium).
 
 The unzip workflow invokes the default runner as top-level guard 30. CI does not
 silently claim the optional browser check. Local Node/Chromium/host-Java results
@@ -354,7 +355,7 @@ bundle advanced to `19cbbce2…` (1,743,856 B / 28,594 LF) and both
 `BUNDLE_SHA256` pins moved in the same batch.
 
 - `round116-run-all.py`: same fail-closed contract as the Round-114/115
-  runners. Currently 3 scripts / 30 assertions.
+  runners. Currently 3 scripts / 37 assertions (round-165 updated count).
 - `round116-perf-contract-test.js` (15): P2-27 dirty-checked DOM writes, P2-28
   memoised analyzed count, P2-33 trim-at-load, P2-34 refcounted audio-node
   release and P2-36 PV→SAN cache reuse — each with a measured counter.
@@ -446,3 +447,79 @@ round cannot close them. External controls—such as an additional maintainer,
 branch protection, required external reviews, or an independent rebuilder—
 should be evaluated separately; their current GitHub-side state is not
 asserted here.
+
+## v13 round-165 (2026-12-16)
+
+- `r67-bench.js` + `round96-behavior-checks.js` join the live `verifier_gate`
+  battery (35 top-level entries): helper extraction is derived from the
+  `_pgm*` identifiers in the splitter body; round96 now runs 40 assertions
+  (including 3 stats parsePGN corpus groups).
+- `round114-run-all.py`: 11 scripts / 619 assertions at the round-165 checkpoint
+  (later 621 after B19 and 626 after the B15/B05a final closeout; Chromium
+  opt-in adds `round114-chromium-spid-test.py` 24 checks, including A12
+  static-export nav removal and S-01/S-03 DOM text/focus scenarios).
+- `round113-eval-contract-test.js`: 55 assertions (adds JS↔Java 1320–3190 ELO contract).
+- `wiki-facts.py` recomputes narrative `N + M = K` arithmetic in fact-bearing paragraphs.
+
+## v13 round-166 acceptance recheck (2026-12-16)
+
+- `o04-pgn-worker-test.js`: 262/262 after `_spaceAfterMoveNumDots` joined
+  `_pgnWorkerSource()`; source-gate v13 now enforces worker-helper closure (40 checks).
+- `round112-run-all.py`: 8 checks (added `round166-saf-read-generation-test.py`,
+  host-Java SAF PGN read-generation/cancel/failure-receipt contract).
+- `round114-run-all.py`: 11 scripts / 619 assertions; Chromium opt-in 24 checks
+  (S-01 thinking marker language toggle, S-03 ECO focus blur/typing).
+- `round115-run-all.py`: 5 scripts / 122 assertions (new executable write-boundary
+  interleaving harness + setoption→isready session-switch/persistence scenarios).
+- `r62-negative-tests.sh`: N7-f9scan and N8b-scan-oldform now mutate and turn RED
+  (N8a/N8c/N8d + R67-BENCH OK unchanged); pre-existing baseline v3 failures remain
+  documented as baseline drift.
+
+## v13 round-166 recheck fixes (2026-12-17)
+
+- `r67-bench.js`: the 10MB single-line splitter case now takes ~0.2 ms via the
+  newline-free fast path in both `_pgnFirstGameSplit` twins; full bench returns
+  `R67-BENCH OK`, and `r62-negative-tests.sh` N8-bench is green again.
+- `_pgnHeaderTags`: unquoted values may start with `[` (only later chars exclude it),
+  matching the old `\S[^\[\]\n]*?` regex; 10k random differential fuzz = 0 diffs.
+- `round114-run-all.py`: 11 scripts / 619 assertions; Chromium opt-in 12 scripts /
+  643 assertions (24 Chromium checks).
+- `PATCH-NOTES.md` D06-B/C placeholder tables withdrawn; D06 marked blocked pending
+  the original main audit report (source ids + summaries cannot be fabricated).
+
+## v13 round-166 acceptance closeout (2026-12-17)
+
+- `ui.js` B19: the analyze-first button's synchronous-throw catch now resets
+  `_pgnCacheOpInProgress=false` as well as `_pendingPGNCacheSave=null`;
+  `round114-game-runtime-contract-test.js` adds 2 behavior assertions
+  (`game-runtime` 204→206, `round114-run-all` 619→621; Chromium opt-in
+  12 scripts / 645 assertions).
+- Documentation alignment: top-level gate battery is 35 entries everywhere
+  (Known-Issues corrected from 33), Chromium optional test count is 24
+  (verifier/README corrected from 19), historical BUILDING counts restored to
+  the values measured at their checkpoints, and tablebase.js points at both
+  V3-45 and the round-165 source-gate twin check.
+- Bundle rebuilt deterministically: 32,741 LF / 2,020,632 B / SHA-256
+  `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`;
+  v11/v13 pins, nine ledger/pointer headers and wiki bundle facts updated.
+
+## v13 round-166 final closeout (2026-12-17)
+
+- B15: `src/main/assets/stats.html` `onStatsPGNFileRead()` now resets
+  `_fenSelected=false` like paste import and init; `round114-stats-tactics-contract-test.js`
+  adds 2 behavior assertions for the paste and file-import entries (40→42).
+- B05a: `round114-ui-feedback-contract-test.js` asserts `_i18n.deferred.zh/en`
+  are non-empty and snapshots the deferred settings-import toast in zh/en
+  (64→67).
+- `round114-run-all.py`: 11 scripts / 626 assertions; Chromium opt-in 12 scripts /
+  650 assertions (24 checks).
+- License ledgers: round-165/166 entries appended to all eight ledgers;
+  `verifier/v13/round166-saf-read-generation-test.py` registered as AGPL v3;
+  V3-45 remains a historical description (baseline `530ab87` already has 9
+  failing v3 checks).
+- Check-count explanation: v13 source-gate has 40 checks (planning expected 39;
+  the 40th is the round-166 Worker helper closure check), and syntax-checks
+  `python_files=40` (planning 39) includes the new SAF generation test file.
+- `rav-flatten-diff.js`: negative-space mutation limited to the flattener slice;
+  13/13 PASS. Bundle pin unchanged: 32,741 LF / 2,020,632 B / SHA-256
+  `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`.

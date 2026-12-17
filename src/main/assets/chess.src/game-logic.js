@@ -788,6 +788,7 @@ const _i18n={
 'batch_terminated_no_progress':{zh:'分析已停止：长时间无进展',en:'Analysis stopped: no progress for a long time'},
 'permission_request_failed':{zh:'权限请求失败，请到系统设置中开启',en:'Permission request failed; enable it in system settings'},
 'engine_service_deferred':{zh:'回到前台后将恢复引擎保活',en:'Engine keep-alive will resume when back in foreground'},
+'deferred':{zh:'延迟生效',en:'Deferred'},
 'btn_retry':{zh:'重试',en:'Retry'},
 'btn_later':{zh:'稍后',en:'Later'},
 'btn_discard':{zh:'放弃',en:'Discard'},
@@ -2056,8 +2057,10 @@ function computeVisibleCastleMarks(s){
   //   (via FEN import, PGN import, new game, etc.), this function would
   //   return the stale markers instead of deriving from castlingRights.
   //   Now we check setupMode explicitly, so stale markers are ignored.
-  if(typeof setupMode!=='undefined'&&setupMode&&s.setupCastleMarks&&s.setupCastleMarks instanceof Set&&s.setupCastleMarks.size>0){
-    return s.setupCastleMarks;
+  if(typeof setupMode!=='undefined'&&setupMode){
+    const _marks=s.setupCastleMarks;
+    const _isSet=!!_marks&&((typeof Set==='function'&&_marks instanceof Set)||Object.prototype.toString.call(_marks)==='[object Set]');
+    return _isSet?_marks:new Set();
   }
   const marks=new Set();
   if(!s.castlingRights)return marks;
@@ -2104,10 +2107,9 @@ function computeVisibleCastleMarks(s){
 // modes (setup, play, review).
 //
 // In setup mode, the user's setupEpMark ({row,col}|null) is the source of
-// truth (the pawn's square). setupEpMark is a setup-only transient field:
-// toggleSetup() sets it on entry and clears it on exit, and initState()/
-// fenToState()/cloneS() never populate it. So s.setupEpMark is truthy IFF
-// we're in setup mode — no separate setupMode guard is needed.
+// truth (the pawn's square). An explicit null means "no en-passant marker"
+// and must NOT fall back to the rules-derived enPassantTarget: the caller
+// checks setupMode explicitly instead of inferring it from truthiness.
 // In play/review mode, we derive the marker FROM enPassantTarget (the square
 // BEHIND the pawn): convert it back to the pawn's current square. A white
 // pawn on row 4 has enPassantTarget on row 5; a black pawn on row 3 has
@@ -2119,7 +2121,7 @@ function computeVisibleEpMark(s){
   // v1.0.8 PHASE 40: only use setupEpMark when actually in setup mode.
   //   Same fix as computeVisibleCastleMarks — prevents stale setupEpMark
   //   from overriding enPassantTarget after exiting setup mode.
-  if(typeof setupMode!=='undefined'&&setupMode&&s.setupEpMark)return s.setupEpMark;
+  if(typeof setupMode!=='undefined'&&setupMode)return s.setupEpMark||null;
   if(!s.enPassantTarget)return null;
   const {row,col}=s.enPassantTarget;
   // Derive the pawn's square from enPassantTarget (the skipped square) and
@@ -3799,8 +3801,9 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
   const bMs=Math.round(_bRem*1000);
   const wincMs=(gameClocks.type==='fischer')?Math.round((gameClocks.incrementSec||0)*1000):0;
   const bincMs=(gameClocks.type==='fischer')?Math.round((gameClocks.incrementSec||0)*1000):0;
+  const _needNewBeforeTimed=_needNewGameForEngine;
   try{
-    if(_needNewGameForEngine){
+    if(_needNewBeforeTimed){
       _needNewGameForEngine=false;
       AndroidBridge.engineGoTimed(fen,_dispatchLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
     }else{
@@ -3815,7 +3818,7 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
     //   hung (isAIThinking stayed true with no retry) when even the fallback
     //   dispatch threw. Now: report, reset thinking state, retry via doAIMove
     //   (max 3), then surface ai_timeout.
-    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,_dispatchLevel,_goRequestId);}catch(error){
+    if(_needNewBeforeTimed){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,_dispatchLevel,_goRequestId);}catch(error){
       console.error('engineGoNewGame fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
@@ -4120,7 +4123,7 @@ isAIThinking=true;
 // v1.0.8 PHASE 22 supplement: AI-think-start sound (轻微滴声)
 try{if(typeof playSound==='function')playSound('aiThinkStart');}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
 hintText='';isHintLoading=false;_hintBarInfo='';_ponderGen++;_ponderBarInfo='';_ponderMoveSAN='';_pendingPonderMoveUCI=null;
-aiThinkInfo=T('thinking');_aiBarInfo=T('thinking');_updateAIThinkDisplay();
+aiThinkInfo='';_aiBarInfo='';_updateAIThinkDisplay();
 // v1.0.8 PHASE 22: Lightweight UI update — avoid full render() which would
 // destroy the piece-move animation overlay. _updateAIThinkDisplay() handles
 // the "思考中..." indicator. Full render is deferred until the animation
@@ -4614,7 +4617,7 @@ _ecoRecCache.set(ck,result);
 return result;
 }
 
-let _ecoComposing=false;let _ecoSearchFocused=false;let _ecoBlurTimer=0;let ecoSearchTimer=0;let ecoDisplayList=[];let ecoShowCount=30;function setEcoQuery(v){window.ecoSearchQuery=v;ecoShowCount=30;if(ecoSearchTimer){clearTimeout(ecoSearchTimer);}if(_ecoComposing){ecoSearchTimer=setTimeout(_ecoUpdateResults,300)}else{ecoSearchTimer=setTimeout(_ecoUpdateResults,80)}}function _ecoUpdateResults(){_ensureEcoParsed();if(!showNewGameDialog){return;}const listEl=document.querySelector('.op-list');if(!listEl){return;}const el=document.getElementById('ecoSearch');if(el){window.ecoSearchQuery=el.value;}const q=(window.ecoSearchQuery||'').trim().toUpperCase();let results=q?searchEco(q,window.ecoFamilyFilter):ECO_OPENINGS;const ff=window.ecoFamilyFilter;if(ff){results=results.filter(o=>o.family===ff);}ecoDisplayList=results.slice(0,ecoShowCount);let oh='<button class="op-btn'+(!dlgOpeningId?' act':'')+'" onclick="dlgOpeningId=null;window.ecoSearchQuery=\'\';window.ecoFamilyFilter=\'\';ecoShowCount=30;_ecoUpdateResults()"><div class="on">'+T('free_opening')+'</div><div class="os">'+T('from_start')+'</div></button>';for(const o of ecoDisplayList){const isOpen=o.moves&&o.moves.length>=4;oh+=`<button class="op-btn${dlgOpeningId===o.id+'|'+o.name?' act':''}" onclick="dlgOpeningId='${_escJs(o.id)}|${_escJs(o.name)}';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${_esc(o.id)} ${_esc(o.name)}</div>${isOpen?'<div class="os">'+_esc(o.family)+'</div>':''}</button>`}listEl.innerHTML=oh;_ecoRestoreFocus()}function _ecoRestoreFocus(){if(!_ecoSearchFocused){return;}const ae=document.activeElement;if(ae&&(ae.tagName==='BUTTON'||ae.tagName==='SELECT'||ae.tagName==='OPTION')){return;}const el=document.getElementById('ecoSearch');if(el&&document.activeElement!==el){el.focus();try{const len=el.value.length;el.setSelectionRange(len,len)}catch(e){/* v1.2.1 round-16: setSelectionRange may fail on hidden/disabled inputs — non-critical, user can still type. */console.warn('[ECO] setSelectionRange failed:',e?.message?e.message:e);}}}function _ecoDoSearch(){if(ecoSearchTimer){clearTimeout(ecoSearchTimer);}const el=document.getElementById('ecoSearch');if(el){window.ecoSearchQuery=el.value;_ecoComposing=false;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}}_ecoSearchFocused=true;_ecoUpdateResults()}
+let _ecoComposing=false;let _ecoSearchFocused=false;let _ecoBlurTimer=0;let ecoSearchTimer=0;let ecoDisplayList=[];let ecoShowCount=30;function setEcoQuery(v){window.ecoSearchQuery=v;ecoShowCount=30;if(ecoSearchTimer){clearTimeout(ecoSearchTimer);}if(_ecoComposing){ecoSearchTimer=setTimeout(_ecoUpdateResults,300)}else{ecoSearchTimer=setTimeout(_ecoUpdateResults,80)}}function _ecoUpdateResults(){_ensureEcoParsed();if(!showNewGameDialog){return;}const listEl=document.querySelector('.op-list');if(!listEl){return;}const el=document.getElementById('ecoSearch');if(el){window.ecoSearchQuery=el.value;}const q=(window.ecoSearchQuery||'').trim().toUpperCase();let results=q?searchEco(q,window.ecoFamilyFilter):ECO_OPENINGS;const ff=window.ecoFamilyFilter;if(ff){results=results.filter(o=>o.family===ff);}ecoDisplayList=results.slice(0,ecoShowCount);let oh='<button class="op-btn'+(!dlgOpeningId?' act':'')+'" onclick="dlgOpeningId=null;window.ecoSearchQuery=\'\';window.ecoFamilyFilter=\'\';ecoShowCount=30;_ecoUpdateResults()"><div class="on">'+T('free_opening')+'</div><div class="os">'+T('from_start')+'</div></button>';for(const o of ecoDisplayList){const isOpen=o.moves&&o.moves.length>=4;oh+=`<button class="op-btn${dlgOpeningId===o.id+'|'+o.name?' act':''}" onclick="dlgOpeningId='${_escJs(o.id)}|${_escJs(o.name)}';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${_esc(o.id)} ${_esc(o.name)}</div>${isOpen?'<div class="os">'+_esc(o.family)+'</div>':''}</button>`}listEl.innerHTML=oh;_ecoRestoreFocus()}function _ecoRestoreFocus(){if(!_ecoSearchFocused||_ecoBlurTimer){return;}const ae=document.activeElement;if(ae&&(ae.tagName==='BUTTON'||ae.tagName==='SELECT'||ae.tagName==='OPTION')){return;}const el=document.getElementById('ecoSearch');if(el&&document.activeElement!==el){el.focus();try{const len=el.value.length;el.setSelectionRange(len,len)}catch(e){/* v1.2.1 round-16: setSelectionRange may fail on hidden/disabled inputs — non-critical, user can still type. */console.warn('[ECO] setSelectionRange failed:',e?.message?e.message:e);}}}function _ecoDoSearch(){if(ecoSearchTimer){clearTimeout(ecoSearchTimer);}const el=document.getElementById('ecoSearch');if(el){window.ecoSearchQuery=el.value;_ecoComposing=false;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}}_ecoSearchFocused=true;_ecoUpdateResults()}
 
 
 function posEmoji(ev){if(ev>600){return'🏆';}if(ev>350){return'😄';}if(ev>150){return'😊';}if(ev>50){return'🙂';}if(ev>-50){return'😐';}if(ev>-150){return'😟';}if(ev>-350){return'😰';}if(ev>-600){return'😱';}return'💀'}

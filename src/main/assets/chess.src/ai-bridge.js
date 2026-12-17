@@ -105,6 +105,10 @@ function _terminalReviewEvalEntry(result,depth,seldepth,wdlW,wdlD,wdlL,mateConfi
     depth:depth||0,seldepth:seldepth||0,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,
     mateConfirmed:mateConfirmed===true});
 }
+// v1.2.4 round-166 (B11): declare batch-write mode BEFORE the eval-cache
+//   constructor runs — its startup trim calls _saveToStorage(true), which
+//   reads this binding; a later `let` hit the TDZ and aborted the trim.
+let _batchWriteMode=false;
 let _reviewEvalCache=new function(){
   const m=new Map();
   // v1.0.7 PHASE 18: Soft cap MAX_ENTRIES=2000 with LRU eviction — see
@@ -967,9 +971,7 @@ let _batchLastDispatched=null; // {step, gen, fen, blackTurn} or null
 //   timeout or engine-not-ready). Reset on successful dispatch/callback; at 3
 //   consecutive failures the batch is terminated instead of ghost-looping.
 let _batchConsecutiveFail=0;
-// v1.2.3 round-44 (G11): batch write mode — during analyze-all, _reviewEvalCache
-//   skips per-set disk writes (marks dirty only); flushed once at batch end.
-let _batchWriteMode=false;
+// v1.2.4 round-166 (B11): _batchWriteMode is declared above the eval-cache constructor.
 // v1.0.4 Rev24 NEW: Human player's custom name (rename feature).
 // Loaded from persistent storage at module init. When non-null, used in:
 //   - Player bar display (ui.js)
@@ -2352,6 +2354,11 @@ function exportPGNToFile(forceVariations, saveToken){
     }
     const pgn=_buildPGNString(forceVariations===true,includeAnn);
     if(!pgn){showToast(T('no_move_records'));return}
+    // v1.2.4 round-166 (CR#07): record the built PGN's clock/time/annotation
+    //   completeness for the pending save receipt (same instant as construction).
+    if(saveToken!==undefined&&saveToken!==null&&typeof _pgnSaveRecordBuilt==='function'){
+      try{_pgnSaveRecordBuilt(saveToken,pgn,includeAnn);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    }
     // v1.2.4 round-91 (P1-8): exporting a PGN does not depend on the engine.
     //   Without requireEngine=false the whole callback was skipped while the
     //   engine was crashing / restarting / still initialising -- no picker,
@@ -3967,6 +3974,13 @@ function onHintMove(uciMove){
   // v1.1.2 Phase 67: removed leftover console.log (Phase 66 cleanup miss).
   // v1.1.0 Phase 54: Update heartbeat timestamp — onHintMove is proof-of-life.
   _lastEngineCallbackTime=performance.now();
+  // v1.2.4 round-166 (B16): a late hint after game over must not land on the board.
+  if(typeof gameOver!=='undefined'&&gameOver){
+    isHintLoading=false;_hintBarInfo='';
+    if(typeof setHintText==='function')setHintText('');else hintText='';
+    render();
+    return;
+  }
   // v1.0.8 PHASE 49: discard stale hint callbacks. If isHintLoading is already
   //   false by the time onHintMove fires, the user has moved (executeMove /
   //   doAIMove) or switched modes (setup/review/new game) since the hint was
@@ -4823,7 +4837,7 @@ function openEngineConfig(){
   //   when the native read failed. Keep engineSettingsData null; the settings tab renders
   //   a loading state and mutators refuse to write a fake Elo back to native.
   // FIX: Cache multiPV setting to avoid per-tick JNI calls in onEngineProgress
-  _cachedMultiPV=(engineSettingsData&&engineSettingsData.multiPV)||1;
+  if(engineSettingsData)_cachedMultiPV=engineSettingsData.multiPV||1;
   render();
 }
 function closeEngineConfig(){showEngineConfig=false;render();}
@@ -6287,9 +6301,9 @@ function onGameDifficultyChanged(limitStrength,elo){
   //   the pending level pinned for the whole game, so a later custom Elo was ignored.
   if(typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(null);
   // v1.2.4 round-162 (D): a Java receipt carrying a valid pair proves the strength is known.
+  if(!(typeof limitStrength==='boolean'&&typeof elo==='number'&&Number.isFinite(elo)&&elo>0))return;
   if(!engineSettingsData)engineSettingsData={};
-  if(typeof limitStrength==='boolean'&&typeof elo==='number'&&Number.isFinite(elo)&&elo>0){_rememberVerifiedStrength(limitStrength,elo);engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);}
-  else return;
+  _rememberVerifiedStrength(limitStrength,elo);engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);
   // If config panel is open, refresh its display
   if(document.querySelector('.dov[role="dialog"]'))renderEngineConfigAndUpdate();
   // Re-render toolbar to reflect updated difficulty level immediately
@@ -7174,7 +7188,7 @@ function _updateAIThinkDisplay(){
     // the placeholder doesn't). This avoids redundant duplicate display.
     const searchEl=document.getElementById('ai-search-info');
     if(searchEl){
-      const isPlaceholder=(_aiBarInfo===T('thinking')||_aiBarInfo===T('analyzing')||_aiBarInfo===T('analyzing_ellipsis'));
+      const isPlaceholder=(!_aiBarInfo||_aiBarInfo===T('thinking')||_aiBarInfo===T('analyzing')||_aiBarInfo===T('analyzing_ellipsis'));
       _setTextIfChanged(searchEl,isPlaceholder?'':(_aiBarInfo||''));
     }
   }else{

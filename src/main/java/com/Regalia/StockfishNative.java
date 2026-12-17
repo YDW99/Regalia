@@ -1166,6 +1166,11 @@ public class StockfishNative {
     }
 
     private volatile boolean initStarted = false;
+    // v1.2.4 round-165 (P1-01): in-flight marker separate from initStarted.
+    //   initStarted keeps its historical meaning ("a start was requested and the
+    //   engine has not been torn down"); every init exit (publish, failure,
+    //   abort, shutdown) clears this marker so a failed start never blocks retry.
+    private volatile boolean _initInFlight = false;
 
     /**
      * Load all engine settings from SharedPreferences.
@@ -1219,15 +1224,18 @@ public class StockfishNative {
         //   the shutdown-flag reset below can detect a concurrent shutdown()
         //   (same pattern as restartEngine's genAtShutdown).
         final int genAtInit = _lifecycleGeneration.get();
-        if (initStarted && engineReady && isProcessAlive()) {
-            Log.i(TAG, "initEngine: engine already running and ready, skipping");
-            return;
+        synchronized (_readyPublishLock) {
+            if (initStarted && engineReady && isProcessAlive()) {
+                Log.i(TAG, "initEngine: engine already running and ready, skipping");
+                return;
+            }
+            if (_initInFlight) {
+                Log.i(TAG, "initEngine: initialization already in flight, skipping duplicate start");
+                return;
+            }
+            _initInFlight = true;
+            initStarted = true;
         }
-        if (initStarted && !engineReady) {
-            Log.i(TAG, "initEngine: initialization already in flight, skipping duplicate start");
-            return;
-        }
-        initStarted = true;
         clearRestartInProgress(); // Reset lock for fresh init
         // v1.2.3 round-44 (A1): reset the shutdown flags for a fresh init.
         //   shutdown() sets shutdownRequested=true (plus the round-40
@@ -1255,6 +1263,7 @@ public class StockfishNative {
                 } catch (Throwable e) { // round-47: intentional last-resort worker guard
                     initStarted = false;
                     engineReady = false;
+                    _initInFlight = false;
                     clearRestartInProgress();
                     // v1.2.4 round-112 (WORK-CQ-01): expose only the stable
                     // machine code; retain the Throwable in the controlled log.
@@ -1286,6 +1295,7 @@ public class StockfishNative {
             // in in-flight state, and never emit duplicate INIT notifications.
             initStarted = false;
             engineReady = false;
+            _initInFlight = false;
             clearRestartInProgress();
             Log.e(TAG, "initEngine: submission failed", t); // mobsf-ignore: android_logging
             postEngineError(ENGINE_ERROR_INIT, t);
@@ -2555,7 +2565,7 @@ public class StockfishNative {
 
     /** Independent in-flight state for MainActivity's retry watchdog (R-09). */
     public boolean isEngineInitInProgress() {
-        return initStarted && !engineReady;
+        return _initInFlight;
     }
 
     // v1.0.8 PHASE 22 (bug fix): Expose system dark-mode state to JS.
@@ -2757,6 +2767,7 @@ public class StockfishNative {
             //   true forever — isInitInProgress() would report an init that
             //   can never finish and every later initEngine() would bail out.
             initStarted = false;
+            _initInFlight = false;
             clearRestartInProgress();
             // v1.2.3 round-44 (A1): notify JS — otherwise it waits forever for
             //   an onEngineReady() that will never arrive (exit→reinit race).
@@ -2771,6 +2782,7 @@ public class StockfishNative {
             postJsCallback("onInitProgress(100, " + escapeJsString(isEnglishMode() ? "Engine already running" : "\u5f15\u64ce\u5df2\u8fd0\u884c") + ")");
             postJsCallback("onEngineReady()");
             engineReady = true;
+            _initInFlight = false;
             return;
         }
 
@@ -2781,6 +2793,7 @@ public class StockfishNative {
         if (stockfishBin == null) {
             Log.e(TAG, "Engine binary resolution failed — resetting initStarted for retry");
             initStarted = false;
+            _initInFlight = false;
             clearRestartInProgress(); // v1.0.8 PHASE 30: clear restart lock so future recoverEngine() calls can proceed
             postEngineError(ENGINE_ERROR_MISSING, null);
             return;
@@ -2797,6 +2810,7 @@ public class StockfishNative {
         if (!started) {
             Log.e(TAG, "Engine process start failed");
             initStarted = false;
+            _initInFlight = false;
             clearRestartInProgress(); // v1.0.8 PHASE 30: clear restart lock so future recoverEngine() calls can proceed
             postEngineError(ENGINE_ERROR_START, null);
             return;
@@ -2839,6 +2853,7 @@ public class StockfishNative {
                 // v1.2.4 round-120 (R120-07 / R119-04): same reason as the entry
                 //   guard — an abort must never leave initStarted stuck true.
                 initStarted = false;
+                _initInFlight = false;
                 clearRestartInProgress();
                 return;
             }
@@ -2884,6 +2899,7 @@ public class StockfishNative {
                 Log.e(TAG, "Timed out waiting for uciok");
                 cleanupFailedEngine();
                 initStarted = false;
+                _initInFlight = false;
                 postEngineError(ENGINE_ERROR_INIT_TIMEOUT, null);
                 return;
             }
@@ -2892,6 +2908,7 @@ public class StockfishNative {
             Log.e(TAG, "Interrupted waiting for uciok");
             cleanupFailedEngine();
             initStarted = false;
+            _initInFlight = false;
             postEngineError(ENGINE_ERROR_INIT_INTERRUPTED, null);
             return;
         } finally {
@@ -2918,12 +2935,14 @@ public class StockfishNative {
         if (readyWriteFailed) {
             cleanupFailedEngine();
             initStarted = false;
+            _initInFlight = false;
             postEngineError(ENGINE_ERROR_INIT, null);
             return;
         }
         if (!awaitReadyOkRequest(initialReadyRequest, 10000L, "engine initialization")) {
             cleanupFailedEngine();
             initStarted = false;
+            _initInFlight = false;
             // v1.2.4 round-123 (R123-06): report WHY the readyok barrier
             //   failed — a timeout and an interrupt have their own bilingual
             //   texts; a teardown cancellation keeps the existing generic code.
@@ -2955,6 +2974,7 @@ public class StockfishNative {
             Log.i(TAG, "startEngineInternal: shutdown landed during the readyok wait — aborting without marking the engine ready"); // mobsf-ignore: android_logging
             cleanupFailedEngine();
             initStarted = false;
+            _initInFlight = false;
             clearRestartInProgress();
             return;
         }
@@ -3023,6 +3043,7 @@ public class StockfishNative {
                     Log.e(TAG, "startEngineInternal: UCI_Chess960 was not applied — aborting without marking the engine ready"); // mobsf-ignore: android_logging
                     cleanupFailedEngine();
                     initStarted = false;
+                    _initInFlight = false;
                     clearRestartInProgress();
                     postEngineError(ENGINE_ERROR_INIT, null);
                     return;
@@ -3035,6 +3056,7 @@ public class StockfishNative {
                 Log.e(TAG, "startEngineInternal: configuration batch write failed — aborting without marking the engine ready"); // mobsf-ignore: android_logging
                 cleanupFailedEngine();
                 initStarted = false;
+                _initInFlight = false;
                 clearRestartInProgress();
                 postEngineError(ENGINE_ERROR_INIT, null);
                 return;
@@ -3065,6 +3087,7 @@ public class StockfishNative {
             if (shutdownLandedSince(genAtStart) || _engineSessionId != sessionAtStart) {
                 Log.i(TAG, "startEngineInternal: shutdown landed while applying settings — aborting without marking the engine ready"); // mobsf-ignore: android_logging
                 initStarted = false;
+                _initInFlight = false;
                 clearRestartInProgress();
                 return;
             }
@@ -3074,12 +3097,14 @@ public class StockfishNative {
                 processDiedBeforePublish = true;
             } else {
                 engineReady = true;
+                _initInFlight = false;
             }
         }
         if (processDiedBeforePublish) {
             Log.e(TAG, "startEngineInternal: engine process died before the ready publish — aborting"); // mobsf-ignore: android_logging
             cleanupFailedEngine();
             initStarted = false;
+            _initInFlight = false;
             clearRestartInProgress();
             postEngineError(ENGINE_ERROR_INIT, null);
             return;
@@ -3117,6 +3142,7 @@ public class StockfishNative {
             Log.e(TAG, "Unexpected error in startEngine — resetting initStarted", t);
             initStarted = false;
             engineReady = false;
+            _initInFlight = false;
             if (t instanceof IOException) throw (IOException) t;
             if (t instanceof RuntimeException) throw (RuntimeException) t;
             throw new RuntimeException(t);
@@ -3383,6 +3409,7 @@ public class StockfishNative {
             _discardingPonderBestmove = false;
         }
         _multiPVData.clear();
+        _initInFlight = false;
         clearEngineThreadDeadFlag();
         synchronized (_stopLatchLock) {
             _stopLatch = null;
@@ -5556,6 +5583,7 @@ public class StockfishNative {
 
         engineReader = null;
         initStarted = false;
+        _initInFlight = false;
         cachedWebViewRef.clear();
 
         // v1.2.4 round-85 (PR #64 review): ownership-guarded stop — when an

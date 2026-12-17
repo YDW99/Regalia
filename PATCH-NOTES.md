@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-16）**：本工作树实施 **round-162**（第十批评审 32 条分诊：代码落地 25、并入同源 2、仅文档 3、被 D2 取消 1、不采纳 1；另有交互/恢复/文案/缺引擎与 D6 出包）；版本保持 1.2.4／10204。逐条记录按 append-only 台账保留在本文件末尾；历史段落中的「未做」清单不代表当前状态。
+> **当前状态（2026-12-17）**：本工作树实施 **round-166（含验收复核修正与最终收尾）**：round-165 遗留项中的 C01/C02/C06a/C06b/C07/D05 已落地；**C05 lint 未本地验证**；D06 的具名来源编号（17 项）已列，P2/P3 逐条台账因缺少原始主审查报告**阻塞/未完成**（不使用占位编号冒充）。验收修正包括：B19 分析优先路径同步抛错时释放 `_pgnCacheOpInProgress`（新增 2 条回归断言）；最终收尾补齐 B15 文件导入 `_fenSelected` 复位（+2 断言）、B05a deferred i18n 存在性与中英文快照（+3 断言）、8 处许可台账 round-165/166 条目及新测试文件登记，并把 round114 口径更新为 626 / Chromium opt-in 650；文档口径同步（顶层电池 35、Chromium 24、历史构建记录不改写）；此前复检修正包括分割器 10MB 单行快速路径（r67-bench 回绿）、`_pgnHeaderTags` 未引号首字符 `[` 边界等价修复、CodeRabbit 22+1 逐条表与测试同步；版本保持 1.2.4／10204；不出 APK。逐条记录按 append-only 台账保留在本文件末尾；历史段落中的「未做」清单不代表当前状态。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1790,3 +1790,147 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **文档与验证器**：`BUILDING.md` 恢复 round-162 APK 原始 bundle 摘要（`ea2e35d7…` / 1,988,840 B / 32,164 LF）并单列 round-163 bundle checkpoint；`docs/wiki/Home.md` 补全平台 pin-set 仅未过期（expiration 2028-12-31）时生效；`round116-verifier-manifest-test.py` 仅对 symlink 创建包裹异常，不再吞掉 `payload_files()` 扫描异常；`round112_o03_harness.py` 增加“出队后、确认前会话失效”交错场景并同步 harness 断言。
 - **验证**：`round112-run-all` 7/7；`round112-o03-batch-test.py` 与 `round112-o03-ab-diff-test.py` OK；`round113-eval-contract` 49/49、`round113-workflow-contract` 12/12；`round114-run-all` 11 scripts / 555 PASS；`round115-run-all` 5 scripts / 116 PASS；`round116-run-all` 3 scripts / 37 PASS；`pgn-clock-nag-test.js` 50/50；`syntax-checks.py`（JS 模块 10 / Python 39）与 `source-checks.py` 24/24、`wiki-facts.py`、`wiki-ledger.py`、`wiki-links.py` 全通过；`./gradlew lintRelease --offline` BUILD SUCCESSFUL（0 errors，23 warnings）。
 - **bundle**：两次 `build-chess.py` 且 `cmp` 一致，**32,521 LF / 2,009,534 B / `9a09a3c4893bea08f549f80d60d2fe54b82d655b7b014f4dd4bcb47c63d6410a`**；9 处台账当前摘要、Wiki `fact:*`、v11/v13 `BUNDLE_SHA256` 同步。
+
+## v1.2.4 round-165（2026-12-16）— SonarCloud Q-00 + P1 止血、PGN 同构与门禁挂接
+
+- **质量门与 P1 止血**：Q-00 `ui-interactions.js` `_badInt` 改为 De Morgan 等价式（WebView 84 兼容）；P1-01 `StockfishNative` 新增 `_initInFlight`，入口置位、所有成功/失败/abort/shutdown 出口复位，`isEngineInitInProgress()` 改读在途标记，JDK17 夹具改为行为断言并补写失败后重试用例；P1-02 stats 同步 tablebase 的 `_pgmLeadingTagsEnd` / `_pgmStripTrailingComments` / `_pgnFirstGameSplit` 三函数，`%` 行移到取第一局之后剥离，标签段空行/`%` 行容错与 `*` 主线边界一致；P1-03 控制地图 `_updateSingleSq` 与 `_updateChangedSquares` 双签名追加 `white.length.black.length`；P1-04 摆棋模式空 Set/null 不再派生复活；P1-05 撤销入口与循环双重 `>1` 守卫、AI 首着撤销保留基线/空 redo/不再触发 AI；P1-06 `executeMove` 清 `_redoStack`；P1-07 复杂度同时过滤 terminal 与 mate 并统一 99999 刻度；P1-08 静态导出导航加 `data-stats-nav` 结构选择器并并入 Chromium 用例（浏览器路径走 `REGALIA_CHROMIUM`/Playwright 默认）；P1-09/A01 `round96`、`r67-bench` helper 自动携带并补 twin helper 集合元检查；P1-10/A03 stats 头标签扫描与整文剥离加 `{}`/`;` 注释状态并在首个走法后停止认标签，补 3 组语料断言。
+- **B 组事实与口径**：`Security-Posture.md` 94+13=107，`wiki-facts.py` 增补 fact 段落算式复算；`.kimi-review.yml` 106→107；`deferred` 中英 i18n 键；ELO 双端统一 1320–3190（Java 常量/导入钳制/日志与测试断言）；PATCH-NOTES 当前状态、Known-Issues 例外名单、verifier/README 计数与 wiki fact 同步。
+- **D 组交付闭环**：A04 workflow `verifier_gate` 调用清单加入 `r67-bench.js`、`round96-behavior-checks.js`（含存在性断言），v13 `source-gate` 新增 twin 静态检查（38→39 checks），battery 计数 33→35 并同步 `Verification.md`/`LIVE-MANIFEST`/workflow 契约；bundle 两次构建一致，v11/v13 `BUNDLE_SHA256`、wiki `fact:*`、9 处台账头与 `verifier/README.md` 指针同批推进。
+- **验证**：`round112-run-all` 7/7；`round113-eval-contract` 55/55、`round113-workflow-contract` 12/12；`round114-run-all` 11 scripts / 568 PASS（含 Chromium 12 scripts / 587 PASS，Chromium 19）；`round115-run-all` 5 scripts / 116 PASS；`round116-run-all` 3 scripts / 37 PASS；`round96-behavior-checks` 40/40；`r67-bench` OK；`pgn-clock-nag` 50/50；`syntax-checks` js_modules=10 inline_scripts=1 python_files=39；`source-checks` 24/24；`wiki-facts`/`wiki-links`/`wiki-ledger` 全绿；v13 `source-gate` 39/39。
+- **bundle**：**32,548 LF / 2,010,993 B / `18b3ebc56e9bb3960993261bb90e3917733a4ebf3eb2bc3e03b5e0e68df679b2`**。
+- **未纳入本轮（转 round-166 台账）**：C01/C02/C06a/C06b/C07 尚未落地；CodeRabbit 22 条代码修复与 `#42` 转 round-166；其余 P2/P3 维持原台账。SonarCloud 重扫需 push 后外部确认，本地仅验证等价改写与行为断言。
+
+## v1.2.4 round-166（2026-12-16）— round165 遗留项：C06a 与 C07 主链落地
+
+- **C06a**：B11 `_batchWriteMode` 声明前移，评估缓存构造裁剪不再触发 TDZ；B13 计时 `catch` 读取 try 前 `_needNewBeforeTimed` 快照，`engineGoNewGame` 三参回退可达；B15 stats 新导入/初始化清 `_fenSelected`；B16 `onHintMove` 入口终局守卫清 loading/提示并 return；S-01 思考占位不再持久化翻译串，按当前语言渲染；S-03 ECO 焦点恢复同时检查 `document.activeElement.id==='ecoSearch'` 并保留在途 blur timer；CR15 `localStorage.setItem` 失败不更新 `_lsRaw`；CR18 难度回执先校验完整 pair 再建对象；CR19 `openEngineConfig` 读取失败保留旧 MultiPV 上限。
+- **C07**：R-01 `extractMoveTimes` 的 FEN 头部改线性标签扫描（保留引号转义/未引号/trim）；R-02 tablebase `_pgnHeaderTags` 改确定性线性扫描；R-03 新增 `_spaceAfterMoveNumDots` 替换回溯正则；R-04 两页统一 `_splitSanSuffix` 线性尾缀剥离，保留 `origSuffix` 优先；B14 首着前/结果后时间注释丢弃并按走法槽位归属；B17 预检与解析器共用 `_pgnSkipLimit` 连续跳过预算。
+- **验证**：`round114-run-all` 11 scripts / 583 PASS（game-runtime 178、stats 31）；`round113-eval-contract` 55/55；`round113-workflow-contract` 12/12；`round115` 116、`round116` 37；`pgn-clock-nag` 50/50；`round96` 40/40；`r67-bench` OK；`syntax-checks` OK。
+- **bundle**：两次重建一致，**32,618 LF / 2,013,576 B / `b1d0f9e08da4f75da7d2648a73c2128c647086e170b28f0426fcf48e767ce4bf`**；台账头、wiki `fact:*`、v11/v13 `BUNDLE_SHA256` 同批更新。
+- **仍未落地（继续留档）**：C01 交错枚举扩展、C02 恢复态哈希结论补充、C06b SAF 读线程/批次重入、CodeRabbit 组①其余竞态条目与 `#42`。
+
+### round-166 初版补充（验收复核前的记录；修复结果见下节「验收复核修正」）
+
+- **C01**：round115 host-Java 契约补 `compensateRacedStop` / `stopArrivedDuringSetup` / `_lastStopSeq` / `onEngineReadyOk` FIFO 断言（117 PASS）。
+- **C02**：补显式断言「快照 hash 不参与重复局面判定」，结论维持现状：位置键与重复计数由 `_recoveryReplayCounts` 从棋盘重算。
+- **C06b**：`SafPickerHelper` 保存 `_pgnReadThread`，新读取/取消中断旧读并在 finally 释放，新增 `cancelPendingPgnRead()`；`B19` analyze-first 路径保持 `_pgnCacheOpInProgress` 重入护栏。
+- **CR 组①剩余**：#03 快照构建抛错也进入退出二次确认；#05 `continueFromReview` 前取消待定导入；#11 合成恢复基底不继承终局棋钟；#12 退出/分支清理 `_reviewBatchCompletedSteps`；#15/#18/#19 已闭合复测；#20 `normalizeTagValue` 先反转义一层再转义一次。
+- **验证**：`round114-run-all` 11 scripts / 586 PASS；`round115` 117 PASS；`round116` 37；`round113-eval` 55/55、workflow 12/12；`pgn-clock-nag` 50/50；`round96` 40/40；`r67-bench` OK；source-gate v13 39/39、v11 27/27；wiki 三项全绿。
+- **bundle**：**32,636 LF / 2,014,836 B / `6779f2b33fca54cb468648d353aea9d51246b7b13b2e077ff5b1797b7f4e3a64`**。直推包与 upload 包同批重出。
+- **复核更正**：上述「全部剩余项收口」为初版记录；验收检查发现 o04 阻断、R-02 语义回归、R-01 剩余二次方路径、C01/C06b 证据不足、D05/D06 台账缺失、A05 N8b/N7 锚点失效等问题，均已在下节修正，最终状态以下节为准。
+
+## v1.2.4 round-166 验收复核修正（2026-12-16，最终）
+
+> **历史检查点说明**：本节记录的 619 断言 / 32,730 LF / 2,019,835 B / `2da946…` 是 2026-12-16 复核时点值；后续「复检修正」「验收修正」「最终收尾」已把这些值推进到 626 / 32,741 LF / 2,020,632 B / `96ee9c…`，最终状态以文末「最终收尾」段为准。
+
+- **A02 Worker 阻断修复**：`_pgnWorkerSource()` 补入 `_spaceAfterMoveNumDots.toString()`；`o04-pgn-worker-test` 262/262 通过；v13 `source-gate.py` 新增「Worker helper 闭包完整」静态检查（39→40 checks）。
+- **C07 R-02 等价重写**：`_pgnHeaderTags` 改为与旧 `^...` regex（s flag、`\\.` 含反斜杠续行、未引号分支回退、trim）逐字节等价的线性扫描；差分样本 + 500 例随机 fuzz 0 差异；16k 畸形输入线性。
+- **C07 R-01 收尾**：`extractMoveTimes` 两处旧标签剥离正则替换为线性 `_statsStripLegacyTags`（800 例 fuzz 0 差异，`[A ` × 8k / `[FEN "x` × 8k 均毫秒级）。
+- **C07 R-04 语义对齐**：`_splitSanSuffix` 返回 `core`/`suffix`/`rawSuffix` 精确复刻旧三处正则（`e4+!` core=e4、token suffix=+、raw fallback suffix=''），全组合差分通过，100k 后缀毫秒级。
+- **A05 负例网**：恢复 stats 扫描器 `const _b=text.indexOf('[',_hs);` 行与被失败候选继续搜索语义；`N7-f9scan`、`N8b-scan-oldform` 均 `mutated=yes sentinel=RED`，N8a/N8c/N8d 与 R67-BENCH OK 保持。v3 G2a/G4a/G5b/V3-40/V3-40b/V3-41/V3-43/V3-44/V3-45 在基线 `530ab87` 同样失败（预存漂移，不计入本轮新增失败）。
+- **C01 可执行交错**：`round112_o03_harness.py` 增加 setoption→isready 之间会话切换场景、持久化锁外/发送锁内边界场景；`round115-engine-teardown-test.py` 新增 `WriteBoundaryHarness`，执行生产 `compensateRacedStop` / `stopArrivedDuringSetup` / `sendUciCommand(String,long)` 的 5 组交错（含 stop 落在补偿后写入边界前被取消、写入期间 stop 且 bestmove 未领取→丢弃标记生效、已领取→不置标记不发 stop），全部通过。
+- **C06b 代次与行为测试**：`SafPickerHelper` 新增 `_pgnReadGeneration`，选择/取消递增；旧读线程即使忽略 interrupt 迟到，其成功/失败回执按代次丢弃；失败回执带 requestId 与代次；新增 `round166-saf-read-generation-test.py`（连续选择后者胜出、取消中断、失败回执代次、迟到失败丢弃）并接入 `round112-run-all`（7→8 项）；game-runtime 补 B18/B19 行为断言（批次中重入被拒、队列保存一次且释放护栏）。
+- **C06a Chromium 场景**：`round114-chromium-spid-test.py` 增加 S-01（思考中 `#ai-bar` 单个当前语言标记，toggleLang 后无中文残留）与 S-03（键入重渲染保留焦点/值、200ms 失焦窗口内 render 不抢回焦点）；顺带修复 `_ecoRestoreFocus` 在失焦定时器未结束且 `_ecoUpdateResults` 80ms 回调时抢回焦点的真实缺陷；Chromium 24/24（`--include-chromium`）。
+- **CR 组①/②闭合**：#03/#05/#07/#11/#12/#20/#24 实现与行为断言落地；#01 拒绝/异常改 cancelled 回执并立即结算；#04/#13/#17 双侧时钟断言；#18/#19/#15/#22/#23/#25 验证闭合。
+- **D05 逐条关闭表（22 条 + #42；本轮修 8 / 同根合并 13 / 验证闭合 1 / 转 166 为 #42）**：
+
+| CR 编号 | 去向 | 承接工作项 / 落点 | 核对结果与证据 |
+|---|---|---|---|
+| #03 | 本轮修 | exit-save / modal | `_showExitConfirmDialog` 快照构建 throw 也进入 `_showExitSaveFailedDialog` 二次确认；`round114-modal-contract` 新增 CR#03 行为断言通过（64/64）。 |
+| #05 | 本轮修 | 复盘提交新分支链 | `continueFromReview` 在替换状态前调用 `cancelPGNImport()`；`round114-game-runtime-contract` 新增 CR#05 行为断言通过。 |
+| #01 | 本轮修 | `SafPickerHelper` 原生拒绝/异常回执 | busy 拒绝、Activity null、UI-thread catch、外层 catch 均对**新 requestId** 发 `notifyExportCancelled` 并释放槽位；JS `onSettingsExportCancelled`/`onPGNExportCancelled` 立即结算并清除 pending action；`round166-saf-read-generation-test.py` 源码断言 + game-runtime CR#01 行为断言通过。 |
+| #07 | 本轮修 | 保存回执完整性 | `_pgnSaveRecordBuilt` 在 PGN 构建同一瞬间记录 clock/time/annotation 完整性，`_pgnExportReceipt` 拒绝缺 `[%clk]`/`[%emt]`/`[%eval]` 或构建后源数据变更的导出；game-runtime CR#07 五组行为断言通过。 |
+| #04/#13/#17 | 本轮修 | 复盘继续时钟 | `continueFromReview` 按记录前缀取分支点精确时钟快照，白/黑两侧均等于落地快照；C1-4 新增黑方时钟值断言（61/80）通过。 |
+| #11 | 本轮修 | 恢复合成起始局面 | 恢复合成基底在终局时不继承棋钟（`gameOver ? null : clone clocks`）；`round114-recovery-v2-contract` 74/74 通过。 |
+| #12 | 本轮修 | `_reviewBatchCompletedSteps` | `_teardownReviewSession` 清空完成步集合，退出/提交分支不继承旧批次；game-runtime CR#12 行为断言通过。 |
+| #20 | 本轮修 | 标签值解码/导出 | `normalizeTagValue` 先反转义一层再转义一次，往返幂等；game-runtime CR#20 断言通过。 |
+| #15 | 同根合并 | C06a `_lsRaw` | `localStorage.setItem` 失败不更新 `_lsRaw`（`_installedLocal` 守卫）；源码断言通过。 |
+| #06/#16 | 同根合并 | A02/A03 | stats/tablebase 标签剥离与注释语料一致；`round96-behavior-checks` 40/40、stats 语料通过。 |
+| #02 | 同根合并 | A03 `_gameBlocks` | 无标签两局/单局 `*` 分割语料通过；`round96` + game-runtime A03 通过。 |
+| #14/#19 | 同根合并 | C06a MultiPV | `openEngineConfig` 读取失败保留旧 MultiPV 上限；源码/契约断言通过。 |
+| #08/#25 | 同根合并 | C07 步 3 | `_splitSanSuffix` 与旧正则全组合差分通过，stats 点击映射回归 40/40 通过。 |
+| #22 | 同根合并 | A03/C07 `*` 边界 | `1. e4 e5*` 等主线和 token 语料通过（pgn-clock-nag 50/50、stats 40/40）。 |
+| #23/#25 | 同根合并 | C07 token 化 | `1\n. e4` 等 token 化与 parsePGN 同步；pgn-clock-nag 50/50 通过。 |
+| #41 | 同根合并 | B01/B05b/D03 | `.kimi-review.yml` 与 wiki-facts 引用当前 107，不再写死 106；wiki-facts 通过。 |
+| #46 | 同根合并 | B05b/D04 | `PATCH-NOTES` 顶部状态与 README 交付轮次已更新到 round-166；不篡改历史段。 |
+| #47 | 同根合并 | B05b | `Known-Issues` 例外名单补入 `verifier/README.md`；wiki-links 通过。 |
+| #48 | 同根合并 | B01 | `Security-Posture` 94+13=107，wiki-facts 新增算式复算通过。 |
+| #21 | 同根合并 | B05b/D03 | `verifier/README.md` 与 `round116-run-all` 实际 37 条一致。 |
+| #24 | 同根合并 | B05b | v11/v13 `integration-tests.py` 的 build.gradle 反例改为仅改单引号字符串内容、保持合法 Groovy 语法；失败仍因 effective-form 变化，integration 通过。 |
+| #18 | 验证闭合 | C06a（执行前复测） | `onGameDifficultyChanged` 先校验完整 pair 再建回执对象；源码/契约断言通过。 |
+| #42 | 转 round-166 | workflow 已知缺口 | 需真实 workflow 权限与 compareCommits API 分页验证；本轮不改 workflow，不假装修复，已登记 D06。 |
+
+- **D06 来源编号级转轮次台账（部分完成；P2/P3 待原始主审查报告，阻塞）**：
+
+### D06-A 具名来源编号（逐条）
+
+| 来源编号 | 条目摘要 | 计划轮次 | 责任批次 |
+|---|---|---|---|
+| PROD-BUG-02 / X-ext-fixreview-03 | 桥接面清理（若归并修须同批把 bridge-methods 107→105、bridge-methods-stockfish 94→92，bridge-method-names 101 不动） | round-166 | 引擎桥接专项 |
+| X-ext-android-01 | 第二版 Android 专项 01 | round-166 | Android 专项 |
+| X-ext-android-02 | 第二版 Android 专项 02 | round-166 | Android 专项 |
+| X-ext-android-03 | 第二版 Android 专项 03 | round-166 | Android 专项 |
+| X-perf-01 | 性能专项 01 | round-166 | 性能专项 |
+| X-perf-02 | 性能专项 02 | round-166 | 性能专项 |
+| CR #09 | Java 并发竞态（暂缓/不纳入本轮） | round-166 | Java 并发专项 |
+| CR #10 | Java 并发竞态（暂缓/不纳入本轮） | round-166 | Java 并发专项 |
+| CR #42 | release-notes compareCommits 分页/工作流权限 | round-166（需单独授权） | 发布 workflow 专项 |
+| B20 | workflow ZIP 推送触发安全分析 | round-166（需单独授权） | 发布 workflow 专项 |
+| Sonar #1 | charCodeAt 校验为有意语义（不采纳） | round-166 复核 | 静态分析复核 |
+| Sonar #13 | charCodeAt 校验为有意语义（不采纳） | round-166 复核 | 静态分析复核 |
+| Sonar #14 | BOM 处理为有意语义（不采纳） | round-166 复核 | 静态分析复核 |
+| Sonar #15 | BOM/charCodeAt 语义（不采纳） | round-166 复核 | 静态分析复核 |
+| Sonar #6 | 不单独立项，随异味批次处理 | round-167+ | code smell 专项 |
+| Sonar #7 | 不单独立项，随异味批次处理 | round-167+ | code smell 专项 |
+| Sonar 424 条 code smell | 424 条异味整批去重评估，不因 code smell 强推重构 | round-167+ | code smell 专项 |
+
+### D06-B / D06-C 主报告 P2（约 80 条）与 P3（197 条）— **阻塞：待原始主审查报告回填**
+
+> **状态：未完成 / 阻塞。** 本轮上传材料只含 `Regalia_round165最终版规划报告.md` 与恢复指南，
+> 未包含生成这 80 条 P2 / 197 条 P3 的**原始主审查报告**；仓库内也没有这些条目的来源编号与
+> 条目摘要。按规划 §6.3 的要求，来源编号（主报告 P2/P3 编号）、条目摘要、计划轮次、责任批次
+> 必须逐条对应且可复算，不能用占位序号或与内容无关的循环分类冒充来源编号级台账。
+>
+> 因此上一版在此处列出的 `P2-01…P2-80` / `P3-001…P3-197` 占位表已**撤回**（不是真实来源编号，
+> 也没有条目摘要）。待提供原始主审查报告后按下列表头逐条回填，并与 §0.4 / 附录 6.3 汇总数复算：
+
+| 来源编号（主报告 P2/P3 原编号） | 条目摘要 | 计划轮次 | 责任批次 |
+|---|---|---|---|
+| （待原始主审查报告提供后逐条回填 80 行 P2） | —— | round-166/167 | 待按条目内容分配 |
+| （待原始主审查报告提供后逐条回填 197 行 P3） | —— | round-167+ | 待按条目内容分配 |
+
+- **D06 复算（当前不可完成）**：具名来源编号 17 行（D06-A）已列出；P2 80 行与 P3 197 行因缺少原始主审查报告无法给出真实编号与摘要，**D06 整体标记为阻塞/未完成**，不以占位行声明完成。提供原始主审查报告后即可在不动代码的前提下补齐该台账。
+- **C05 Lint 记录（未本地验证）**：本环境 `ANDROID_HOME` 未设置、全盘无 `android.jar`；`./gradlew lintRelease --offline` 在初始化阶段因 `/root/.gradle/init.gradle` 语法错误失败，无法执行 lint，**未本地验证**（不伪造 BUILD SUCCESSFUL）。
+- **D01 证据层级标注**：
+  - 静态门禁：v13 source-gate 40/40、v11 source-gate 27/27、syntax-checks js_modules=10 inline_scripts=1 python_files=40、source-checks 24/24、wiki-facts/links/ledger 全绿。
+  - host-Java 夹具：round112-run-all 8/8（含新 SAF 代次 13 checks）、round114-init 33/33、round115-run-all 5 scripts/122 PASS、v11/v13 integration 19/19 与 20/20。
+  - Node bundle/sandbox：round114-run-all 11 scripts / 619 PASS（game-runtime 204、stats 40、modal 64、ui-feedback 64 等）、round113-eval 55/55、workflow 12/12、pgn-clock-nag 50/50、round96 40/40、r67-bench OK。
+  - Chromium：`REGALIA_CHROMIUM`/Playwright Chromium 24/24（含 A12/S-01/S-03）。
+  - 外部/设备：SonarCloud 重扫、GitHub Actions 实跑、Android/HyperOS 真机均**未本地验证**。
+- **D02 设备验收（未执行）**：本环境无模拟器/物理设备，TalkBack、断电持久化、SAF 真机流程、Activity 生命周期与引擎并发真机项均未执行；静态门禁不冒充设备证据，保留为条件项。
+- **最终验证数字（round-166 复检检查点）**：round112 8/8；round114 11 scripts / 619 PASS（Chromium opt-in 24 checks 全绿）；round115 5 scripts / 122 PASS；round116 3 scripts / 37 PASS；round113-eval 55/55、workflow 12/12；pgn-clock-nag 50/50；round96 40/40；o04 262/262；r67-bench OK；N7/N8a–N8d 负例按预期 RED（脚本整体因基线既有漂移仍退出 1；其 FAILED 计数为 3，具体为 v1 2 项、v2 2 项、v3 9 个失败检查，共 13 项失败检查，已在上面记录与基线对照）；v13 source-gate 40/40、v11 27/27；v11/v13 integration 19/19、20/20；wiki 三项全绿。
+- **bundle**：两次 `build-chess.py` 逐字节一致，**32,730 LF / 2,019,835 B / `2da946e190611a66bb8d7a8d4edbffc2e4416af90ca04992708da3f620eba921`**；v11/v13 pin、9 处台账摘要头、wiki `fact:bundle-*` / `fact:java-lines` / `fact:v13-gate-lines` 同批同步；未出 APK、未改版本号/build.gradle。
+
+## v1.2.4 round-166 复检修正（2026-12-17）
+
+- **r67-bench 阻断修复**：`_pgnFirstGameSplit()` 两个同构副本入口新增无换行快速路径 `if(text.indexOf('\n')<0)return [text];`（无换行不可能出现空行分隔，语义等价）；`split: 10MB single line` 由约 0.8–1.35 s 降至 0.2 ms，`r67-bench` 全项通过，`r62-negative-tests.sh` 的 `NEG[N8-bench]` 回绿。
+- **R-02 残留边界修复**：`_pgnHeaderTags()` 未引号分支由拒绝任意位置的 `[` 改为只拒绝首字符之后的 `[`（`_v.slice(1).indexOf('[')<0`），与旧正则 `\S[^\[\]\n]*?` 的首字符规则一致；`[A [x]\n[Site "B"]\n1. e4` 恢复为 `{"a":"[x","site":"B"}`；10,000 例随机差分 fuzz 0 差异；新增差分样本与显式断言。
+- **D06 状态更正**：撤回上一版 `P2-01…P2-80` / `P3-001…P3-197` 占位表（非真实来源编号、无条目摘要），明确标记 D06-B/C 为**阻塞/未完成，待原始主审查报告**；D06-A 具名 17 行保留。
+- **验证**：`r67-bench` OK（10MB 单行 0.2 ms）；`o04-pgn-worker-test` 262/262；`round96` 40/40；`round114-run-all` 11 scripts / 619 PASS（Chromium opt-in 12 scripts / 643 PASS、24 checks）；`round115` 122、`round116` 37、`round113-eval` 55/55、workflow 12/12、`pgn-clock-nag` 50/50、`round112` 8/8、source-gate v13 40/40、v11 27/27、integration v11 19/19、v13 20/20。
+- **bundle**：两次重建逐字节一致，**32,736 LF / 2,020,289 B / `61da708cf65af0e8b62e4c3f2f093d4ed2e8af1a7699a83de0584bc9c6bbf50b`**；v11/v13 pin、9 处台账摘要头、wiki `fact:bundle-*` 同批同步。
+
+## v1.2.4 round-166 验收修正（2026-12-17）
+
+- **B19 异常路径修复**：`ui.js` 分析优先按钮的 `catch` 在清 `_pendingPGNCacheSave` 的同时复位 `_pgnCacheOpInProgress=false`，避免 `reviewAnalyzeAll()` 同步抛错后所有后续 PGN 缓存保存/导入被永久拒绝。`round114-game-runtime-contract-test.js` 新增 2 条行为断言（分析优先同步抛错后护栏释放、下一次保存可进入）：game-runtime 204→206，round114-run-all 619→621（Chromium opt-in 12 scripts / 645 PASS、24 checks）。
+- **文档口径同步**：README/PATCH 顶部状态不再把 C05 写成已落地（C05 lint 仍未本地验证、D02 未执行、D06-B/C 阻塞未完成）；`Known-Issues.md` 电池 33→35；`verifier/README.md` Chromium 19→24；`PATCH-NOTES.md` 复检检查点断言数 618/203→619/204；`BUILDING.md` 历史 round-113/round-112 的 v13 门禁恢复为当时实测的 38 checks（不篡改历史），并新增当前 round-166 验收段（syntax python_files=40、v13 gate 40 checks、round114 621、Chromium 645、round112/115/116 = 8/122/37）；`tablebase.js` splitter 注释同时指向 V3-45 与 round-165 source-gate twin 检查。
+- **bundle**：因 `ui.js` 与 `tablebase.js` 变更，`build-chess.py` 两次重建逐字节一致，**32,741 LF / 2,020,632 B / `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`**；v11/v13 `BUNDLE_SHA256`、9 处台账摘要头、wiki `fact:bundle-*` 同批同步。
+- **验证**：v13 source-gate 40/40、v11 source-gate 27/27、v11/v13 integration 19/19 与 20/20、round112 8/8、round114 11 scripts / 621 PASS、Chromium 12 scripts / 645 PASS（24 checks）、round115 122、round116 37、round113-eval 55/55、workflow 12/12、round96 40/40、o04 262/262、pgn-clock-nag 50/50、r67-bench OK、syntax/source/wiki 全绿。
+
+## v1.2.4 round-166 最终收尾（2026-12-17）
+
+- **B15 文件导入复位**：`src/main/assets/stats.html` 的 `onStatsPGNFileRead()` 重置链补 `_fenSelected=false;`，与粘贴导入 `_statsPastePGN()`、初始化 `init()` 对齐；`round114-stats-tactics-contract-test.js` 新增粘贴与文件导入两条行为断言（`stats-tactics` 40→42），覆盖先置 `_fenSelected=true` 后导入应回到当前局面。
+- **B05a 断言**：`round114-ui-feedback-contract-test.js` 新增 `_i18n.deferred.zh/en` 非空断言与设置导入延迟结果的 zh/en 文案快照（`ui-feedback` 64→67）；`round114-run-all` 11 scripts / **626 PASS**（Chromium opt-in 12 scripts / **650 PASS**、24 checks）。
+- **B02 / 许可台账**：8 处许可台账（`verifier/README.license`、`assets/README.license`、`LICENSES/README.md`、`Manual/README.license`、`src/main/README.license`、`src/main/assets/README.license`、`src/main/assets/chess.src/README.license`、`src/main/java/com/Regalia/README.license`）末尾追加 round-165/166 条目；登记新文件 `verifier/v13/round166-saf-read-generation-test.py` 为 AGPL v3；说明 V3-45 旧描述属历史、基线 `530ab87` 的 v3 已存在 9 个失败检查，与 A05 结果对齐。
+- **P0-1 测试锚点**：`verifier/v13/rav-flatten-diff.js` 的 negative-space mutation 限定在 flattener 切片（`_pgnTokenizeBody` 之后），`node verifier/v13/rav-flatten-diff.js` 恢复 13/13；该脚本此前漏在验证清单外，本次已补跑。
+- **文档口径**：`PATCH-NOTES` 复核检查点的「3 项既有失败」改为 3 个失败组/FAILED 计数 3（v1 2、v2 2、v3 9 个失败检查）；`verifier/README.md` 的 round-165/166 历史段落补检查点说明并新增最终收尾段；`Verification.md` / `BUILDING.md` 当前断言数同步为 626 / 650；明确 v13 source-gate 40 checks 与规划 39 的差异来自第 40 条 Worker helper 闭包检查，`syntax-checks python_files=40` 来自新增 `round166-saf-read-generation-test.py`。
+- **交付状态**：受保护文件（`.github/**`、`verifier/v11/**`、`verifier/v13/**`）由 GitHub 插件直推；业务文件重新打包为新的 `upload.zip`（不含受保护路径、无顶层目录），用于覆盖远端旧包触发 workflow 自动解压与验证。D06-B/C 仍因缺少原始主审查报告阻塞，C05 lint 与 D02 设备验收仍为未本地验证/条件项，不伪造通过。
+- **bundle**：`stats.html` 不属于 `chess.html` 构建输入，本轮不需要重建 bundle；当前 pin 保持 32,741 LF / 2,020,632 B / `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`。

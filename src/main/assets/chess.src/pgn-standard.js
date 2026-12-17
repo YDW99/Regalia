@@ -42,6 +42,10 @@
 function normalizeTagValue(v){
   if(v==null)return '?';
   let s=String(v);
+  // v1.2.4 round-166 (CR#20): decode one PGN escape layer first, then escape
+  //   once. An imported tag value carrying \" or \\ is therefore re-exported
+  //   with exactly one backslash layer instead of being doubled on every round-trip.
+  s=s.replace(/\\(["\\])/g,'$1');
   s=s.replace(/\\/g,'\\\\').replace(/"/g,'\\"');
   // v1.1.1 Phase 60 (audit P1-4.16): Also strip tab characters — PGN spec
   //   requires tag values to be single-line, and tab is not allowed.

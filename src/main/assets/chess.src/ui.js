@@ -773,7 +773,7 @@ function _recoveryApplySnapshot(snap){
       //   moveRecords, so the following moves and the PGN export lost their
       //   prefix. recoveryBase marks the entry so undoMove() refuses to pop it
       //   (nothing to undo) while review still gets a valid stateHistory[0].
-      stateHistory=history.length?history:[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:gameOver,clocks:_recoveryJsonClone(snap.gameClocks)||null,recoveryBase:true}];
+      stateHistory=history.length?history:[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:gameOver,clocks:(gameOver?null:(_recoveryJsonClone(snap.gameClocks)||null)),recoveryBase:true}];
       // v1.2.4 round-160 (N26/N27): without stateHistory the synthetic base holds the FINAL
       //   position, so review/repetition would start mid-game. Rebuild the start from the saved
       //   setupFEN and use it ONLY when replaying the saved moves lands on the saved final
@@ -1191,12 +1191,11 @@ function _showRecoveryPrompt(snap){
       ||(Number(_persistedData.timestamp)||0)>(Number(data.timestamp)||0));
     if(_preferPersisted){
       saved=_persisted;data=_persistedData;
-      try{localStorage.setItem('Regalia_recovery',_persisted);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-      // v1.2.4 round-161 (N14): this run deliberately wrote the native copy into the
-      //   local store, so the per-backend record must follow that write — otherwise the
-      //   cleanup would compare localStorage against its pre-write value and refuse to
-      //   clear the very copy it just installed.
-      _lsRaw=_persisted;
+      let _installedLocal=false;
+      try{localStorage.setItem('Regalia_recovery',_persisted);_installedLocal=true;}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      // v1.2.4 round-161 (N14) / round-166 CR#15: only a successful local write becomes
+      //   the per-backend record; a failed setItem must not pretend the local copy holds it.
+      if(_installedLocal)_lsRaw=_persisted;
     }else if(!saved&&_persisted){
       saved=_persisted;
     }
@@ -5300,12 +5299,13 @@ return {h, done:false};
  */
 function _saveScrollState(){
 const ctx={
-  wasEcoFocused:_ecoSearchFocused,
+  wasEcoFocused:_ecoSearchFocused&&typeof document!=='undefined'&&document.activeElement&&document.activeElement.id==='ecoSearch',
   reviewBodyScroll:0,
   reviewMovesScroll:0,
   containerScrolls:[],
 };
-if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}
+// v1.2.4 round-166 (S-03): keep the in-flight blur timer running; clearing it here
+//   left _ecoSearchFocused true and stole focus back after the user clicked away.
 // v1.2.3 round-48 (RED-7): `_rvScrollRefreshTimer` clear removed — the virtual
 //   list pipeline is disabled by design and the timer was deleted.
 try{
@@ -5589,7 +5589,9 @@ function _updateSingleSq(el,p,rr,cc,cm,isL,lastMove,_checkKingPos){
   // v1.0.8 PHASE 3: hasCM/hasEM added so markers flip on/off when rights/target change.
   // v1.0.8 PHASE 22: animCls removed from signature (landing animation removed —
   //   Web Animations API overlay handles piece-move motion independently).
-  const sig=(p?p.color[0]+p.type:'--')+'|'+(isSel?1:0)+(lastFrom?1:0)+(lastTo?1:0)+(isCheckSq?1:0)+(isLegal?1:0)+(cm?1:0)+(isCastlingRook?1:0)+(hasCM?1:0)+(hasEM?1:0);
+  const _cmE=cm&&cm[rr]&&cm[rr][cc];
+  const _cmSig=_cmE?_cmE.white.length+'.'+_cmE.black.length:'0.0';
+  const sig=(p?p.color[0]+p.type:'--')+'|'+(isSel?1:0)+(lastFrom?1:0)+(lastTo?1:0)+(isCheckSq?1:0)+(isLegal?1:0)+(cm?1:0)+(isCastlingRook?1:0)+(hasCM?1:0)+(hasEM?1:0)+'|'+_cmSig;
   if(el._sig===sig)return; // No change — skip DOM writes entirely
   el._sig=sig;
   // Compute background only when we're going to write
@@ -5942,7 +5944,9 @@ function _updateChangedSquares(oldInfoSq,newInfoSq,oldLegalSet,newLegalSet){
     //   against the stale signature, saw a false match, and skipped the DOM
     //   write — leaving ghost legal-move dots/rings until the next full render.
     //   The signature components must stay identical to _updateSingleSq's.
-    const sig=(p?p.color[0]+p.type:'--')+'|'+(isSel?1:0)+(lastFrom?1:0)+(lastTo?1:0)+(isCheckSq?1:0)+(isLegal?1:0)+(cm?1:0)+(isCastlingRook?1:0)+(_hasCM?1:0)+(_hasEM?1:0);
+    const _cmE=cm&&cm[lr]&&cm[lr][lc];
+    const _cmSig=_cmE?_cmE.white.length+'.'+_cmE.black.length:'0.0';
+    const sig=(p?p.color[0]+p.type:'--')+'|'+(isSel?1:0)+(lastFrom?1:0)+(lastTo?1:0)+(isCheckSq?1:0)+(isLegal?1:0)+(cm?1:0)+(isCastlingRook?1:0)+(_hasCM?1:0)+(_hasEM?1:0)+'|'+_cmSig;
     el._sig=sig;
     el.style.background=bg;
     el.className='sq'+(lastFrom?' last-from':'')+(lastTo?' last-to':'')+(isCheckSq?' in-check':'')+(isCastlingRook?' castle-rook':'');
@@ -8116,6 +8120,9 @@ function _teardownReviewSession(){
   //   review mode invalidates the save because the rebuild path requires
   //   reviewMode===true and a fully-populated _reviewEvalCache.
   if(typeof _pendingPGNCacheSave!=='undefined')_pendingPGNCacheSave=null;
+  // v1.2.4 round-166 (CR#12): exiting review or committing a new branch must not
+  //   inherit the completed-step set of the previous batch.
+  if(typeof _reviewBatchCompletedSteps!=='undefined')_reviewBatchCompletedSteps=null;
   // v1.2.4 round-154 (C02): same for the delayed save's handle (see _resetGameUIState).
   if(typeof window!=='undefined'&&window._pendingPGNCacheSaveTimer){clearTimeout(window._pendingPGNCacheSaveTimer);window._pendingPGNCacheSaveTimer=0;}
   // v1.2.4 round-156 (N32/N33): same for the delayed stats-page open.
@@ -8314,6 +8321,9 @@ function continueFromReview(k){
     try{showToast(T('continue_clocks_unavailable'),3750);}catch(e){}
     return false;
   }
+  // v1.2.4 round-166 (CR#05): committing a new branch invalidates any pending
+  //   PGN import; cancel it before the branch replaces the game state.
+  try{if(typeof cancelPGNImport==='function')cancelPGNImport();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   const _keepState=cloneS(reviewStates[k].state);
   const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
   const _prevReviewStep=reviewStep;
@@ -8754,6 +8764,9 @@ function _pgnCacheShowPartialEvalDialog(name, includeAnn, totalSteps, cachedCoun
     btns.appendChild(makeBtn(T('pgn_cache_partial_eval_analyze_first'), true, function(){
       // Set pending save; reviewAnalyzeAll() will trigger the save on completion.
       _pendingPGNCacheSave={name:name, includeAnn:includeAnn};
+      // v1.2.4 round-166 (B19): keep the re-entry guard armed while the analyze-
+      //   first path is pending, so a second save/analyze cannot bypass it.
+      _pgnCacheOpInProgress=true;
       showToast(T('pgn_cache_analyze_then_save'),3750);
       try{
         if(typeof reviewAnalyzeAll==='function'){
@@ -8765,6 +8778,10 @@ function _pgnCacheShowPartialEvalDialog(name, includeAnn, totalSteps, cachedCoun
         }
       }catch(e){
         _pendingPGNCacheSave=null;
+        // v1.2.4 round-166 acceptance (B19): a synchronous throw from
+        //   reviewAnalyzeAll must release the re-entry guard too, otherwise
+        //   every later PGN-cache save/import would be refused forever.
+        _pgnCacheOpInProgress=false;
         showToast(T('pgn_cache_save_failed'),3750);
       }
     }));

@@ -24,13 +24,35 @@ function ok(name, cond, detail) {
 const fnRe = /function _pgnFirstGameSplit\(text\)\{[\s\S]*?\n\}/;
 const st = read('src/main/assets/stats.html');
 const tb = read('src/main/assets/chess.src/tablebase.js');
+const splitHelpers = (src, fnText, name) => {
+  const names = Array.from(new Set(fnText.match(/_pgm[A-Za-z0-9_]*/g) || [])).sort();
+  const helpers = [];
+  for (const hn of names) {
+    const hm = src.match(new RegExp('function ' + hn + '\\([\\s\\S]*?\\n\\}'));
+    if (!hm) throw new Error(name + ': missing splitter helper ' + hn);
+    helpers.push(hm[0]);
+  }
+  return { names, helpers };
+};
 const mkSplit = (src, name) => {
   const m = src.match(fnRe);
   if (!m) throw new Error(name + ': _pgnFirstGameSplit not found');
-  return (new Function('return (' + m[0] + ')'))();
+  const h = splitHelpers(src, m[0], name);
+  const fn = (new Function(h.helpers.join('\n') + '\nreturn (' + m[0] + ')'))();
+  // minimal smoke: a one-game input must produce one block
+  if (!Array.isArray(fn('[Event "Smoke"]\n\n1. e4 *')) || fn('[Event "Smoke"]\n\n1. e4 *').length !== 1) {
+    throw new Error(name + ': splitter helper extraction smoke failed');
+  }
+  return fn;
 };
 const fSt = mkSplit(st, 'stats.html');
 const fTb = mkSplit(tb, 'tablebase.js');
+const stFnTxt = st.match(fnRe)[0];
+const tbFnTxt = tb.match(fnRe)[0];
+const stHelpers = splitHelpers(st, stFnTxt, 'stats.html').names;
+const tbHelpers = splitHelpers(tb, tbFnTxt, 'tablebase.js').names;
+ok('BUG-01 twin helper sets agree', JSON.stringify(stHelpers) === JSON.stringify(tbHelpers),
+   'stats=' + JSON.stringify(stHelpers) + ' tablebase=' + JSON.stringify(tbHelpers));
 const G1 = '[Event "A"]\n\n1. e4 e5 *';
 const G2 = '[Event "B"]\n\n1. d4 d5 *';
 const splitCases = [
@@ -47,6 +69,49 @@ for (const [label, input, expected] of splitCases) {
   ok('BUG-01 ' + label + ': twins agree', JSON.stringify(a) === JSON.stringify(b));
   ok('BUG-01 ' + label + ': block count ' + expected, b.length === expected, 'got ' + b.length);
   ok('BUG-01 ' + label + ': first block non-empty', b[0].trim() !== '');
+}
+
+// ------------------------------------------------------- A03 stats corpus ---
+// v1.2.4 round-165 (A03): parsePGN() corpus groups — header-section blank
+//   lines and '%' escape lines, consecutive games, and tag-like text inside
+//   comments must not overwrite real headers.
+const H = require('../v13/bundle-harness.js');
+const statsScript = st.match(/<script>([\s\S]*?)<\/script>/)[1];
+const statsBox = H.makeSandbox();
+statsBox.addEventListener = () => {};
+statsBox.window.addEventListener = () => {};
+const statsContent = H.makeSandbox().document.createElement();
+statsBox.document.getElementById = (id) => id === 'content' ? statsContent : null;
+vm.runInContext(statsScript, statsBox, { filename: 'stats.html' });
+const parseStats = (pgn) => vm.runInContext('parsePGN(' + JSON.stringify(pgn) + ')', statsBox);
+{
+  // Group 1: blank line inside tags + '%' escape line inside tags stays one game.
+  const r = parseStats('[Event "T"]\n% note\n[Site "x"]\n\n1. e4 *');
+  ok('A03 group1 tags survive blank/% lines',
+     !!r && r.multiGame === false && r.moves.length === 1 && r.moves[0].notation === 'e4'
+     && r.headers.Event === 'T' && r.headers.Site === 'x',
+     JSON.stringify(r && { h: r.headers, m: r.moves.map(x => x.notation), multi: r.multiGame }));
+  // Group 2: multi-game (tagged and tagless) keeps only game 1; trailing '*' alone does not split.
+  const tagged = parseStats('[Event "A"]\n\n1. e4 e5 *\n\n[Event "B"]\n\n1. d4 d5 *');
+  const tagless = parseStats('1. e4 e5 *\n\n1. d4 d5 *');
+  const single = parseStats('1. e4 e5 *');
+  const blocks = fSt('[Event "A"]\n\n1. e4 e5 *\n\n[Event "B"]\n\n1. d4 d5 *');
+  ok('A03 group2 multi-game blocks/headers',
+     !!tagged && tagged.multiGame === true && tagged.moves.length === 2 && tagged.headers.Event === 'A'
+     && blocks.length === 2 && blocks[0].includes('[Event "A"]') && blocks[1].includes('[Event "B"]')
+     && !!tagless && tagless.multiGame === true && tagless.moves.length === 2
+     && !!single && single.multiGame === false && single.moves.length === 2
+     && fSt('1. e4 e5 *').length === 1,
+     JSON.stringify({ tagged: [tagged && tagged.multiGame, tagged && tagged.moves.length, tagged && tagged.headers],
+       tagless: [tagless && tagless.multiGame, tagless && tagless.moves.length],
+       single: [single && single.multiGame, single && single.moves.length], blocks: blocks.length }));
+  // Group 3: comment content cannot hijack Event/FEN/Result headers or result.
+  const hijack = parseStats('[Event "Real"]\n[Result "1-0"]\n\n1. e4 { [Event "Fake"] [FEN "4k3/8/8/8/8/8/8/4K3 w - - 0 1"] [Result "0-1"] } e5 *');
+  ok('A03 group3 comments do not pollute headers',
+     !!hijack && hijack.headers.Event === 'Real' && hijack.headers.Result === '1-0'
+     && hijack.startFEN === null && hijack.moves.length === 2
+     && hijack.moves.map(m => m.notation).join(' ') === 'e4 e5',
+     JSON.stringify(hijack && { h: hijack.headers, fen: hijack.startFEN, m: hijack.moves.map(x => x.notation) }));
 }
 
 // ---------------------------------------------------------------- BUG-02 ---
@@ -134,21 +199,21 @@ ok('BUG-04 display uses explicit null check',
 const sn = read('src/main/java/com/Regalia/StockfishNative.java');
 ok('R96-X1 go marker set AFTER write+flush',
    (() => {
-     const i = sn.indexOf('private synchronized void sendUciCommand');
+     const i = sn.indexOf('private synchronized boolean sendUciCommand(String command, long enqSeq)');
      if (i < 0) return false;
-     // The method carries a long round-69 log-safety comment before the
-     //   catch block; 3000 chars covers write+marker+catch without picking
-     //   up unrelated later code.
-     const blk = sn.slice(i, i + 3000);
+     // The method grew with the round-123/124 write-boundary guards; the
+     //   implementation spans ~10k chars before its IOException catch.
+     const blk = sn.slice(i, i + 12000);
      const w = blk.indexOf('engineWriter.write(command');
      const m = blk.indexOf('_goIssuedForCurrentState = true');
      return w >= 0 && m > w;
    })());
 ok('R96-X1 IOException path rolls back marker + state',
    (() => {
-     const i = sn.indexOf('catch (IOException e) {', sn.indexOf('private synchronized void sendUciCommand'));
-     if (i < 0) return false;
-     const blk = sn.slice(i, i + 2500);
+     const j = sn.indexOf('private synchronized boolean sendUciCommand(String command, long enqSeq)');
+     const i = sn.indexOf('catch (IOException e) {', j);
+     if (j < 0 || i < 0) return false;
+     const blk = sn.slice(i, i + 3000);
      return blk.includes('_goIssuedForCurrentState = false') && blk.includes('currentState = STATE_NONE');
    })());
 ok('R96-X1 resetEngineRuntimeState clears marker',

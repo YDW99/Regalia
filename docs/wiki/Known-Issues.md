@@ -57,7 +57,7 @@ PY
 
 根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-<!-- fact:bundle-sha256 -->9a09a3c4893bea08f549f80d60d2fe54b82d655b7b014f4dd4bcb47c63d6410a<!-- /fact -->
+<!-- fact:bundle-sha256 -->96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html
@@ -71,7 +71,7 @@ python3 verifier/v13/wiki-ledger.py
 
 `README.md`、`BUILDING.md`、`PRIVACY.md`、`PATCH-NOTES.md` 和验证器索引保留了较长的逐轮历史。具体字节数、行数和轮次位置会持续变化，本页不再沉积一组无法自动复算的数字。
 
-**使用方式**：当前操作先读文件前置的通用说明与 [Wiki](Home)；历史记录用于追溯，不应覆盖当前构建、隐私或安全边界。更新日志保持由上至下从新到旧，新增条目不得把旧事实改写成当前事实。**例外**：仓库根 `README.md` 的轮次记录是**按轮次追加**（最旧在上、最新在下），与 `Home.md` 第 48 行的说明一致；本页其余文档一律从新到旧。
+**使用方式**：当前操作先读文件前置的通用说明与 [Wiki](Home)；历史记录用于追溯，不应覆盖当前构建、隐私或安全边界。更新日志保持由上至下从新到旧，新增条目不得把旧事实改写成当前事实。**例外**：仓库根 `README.md` 的轮次记录是**按轮次追加**（最旧在上、最新在下），与 `Home.md` 第 48 行的说明一致；`verifier/README.md` 同样保留按轮追加的验证器索引；本页其余文档一律从新到旧。
 
 ## 七、version.properties 不是 Release 发布证明
 
@@ -97,7 +97,7 @@ round-124 起，恢复**不再**用快照里保存的 `restored.hash` 播种 `po
 - “Lint 不阻断构建”——已改为阻断；本轮 API 23–25 与 WebView lint 错误已修复或作最窄局部豁免。
 - “没有任何 workflow 构建 APK”——已有 debug-package；仍没有由该 job 交付的签名 release APK。
 - “publish-wiki 无 paths 过滤”——实际仅由 `docs/wiki/**` 和该 workflow 自身触发，另有手动入口。
-- “wiki 门禁不在 verifier 电池中”——三个 wiki 门禁已接入电池；电池当前为 33 个顶层检查项，见 [验证与门禁](Verification)。
+- “wiki 门禁不在 verifier 电池中”——三个 wiki 门禁已接入电池；电池当前为 35 个顶层检查项，见 [验证与门禁](Verification)。
 - “手动 issue 编号可直接 parseInt”——现在要求非空十进制正整数且为安全整数，并在任何 `issues.get` 前失败。
 - “AI 摘要直接经 shell 发布”——现在由 API 发布，使用 1200 字上限的单段纯文本净化；空输出不评论，链接、提及、HTML 与 Markdown 被中和。
 - “fork 评论 403 会丢失通知”——403 回退到 job summary，非 403 错误仍然失败。

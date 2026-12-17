@@ -98,7 +98,7 @@ rules:
     description: >-
       任何通过 addJavascriptInterface 暴露给 WebView 的 public 方法都必须带
       @JavascriptInterface（或 @android.webkit.JavascriptInterface）。
-      Regalia 当前有 106 个这样的入口，漏注解会导致 JS 侧静默调用失败。
+      Regalia 当前有 107 个这样的入口（以 verifier/v13/wiki-facts.py 的 bridge-methods 为准），漏注解会导致 JS 侧静默调用失败。
       同时检查 JS 侧 bridge.X() / AndroidBridge.X() 引用的方法都能在 Java
       找到对应注解（跨域契约双向差集必须为空）。
     severity: critical

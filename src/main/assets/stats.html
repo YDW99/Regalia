@@ -742,8 +742,50 @@ const OPP_COLOR={white:'black',black:'white'};
 //   spaces-only runs / no-'[' tails / leading blank runs / 10MB single-line
 //   classes; round67-audit.md §T8). Isomorphic twin of tablebase.js's
 //   _pgnFirstGameSplit — the two files share no bundle, so the algorithm is
-//   necessarily duplicated and kept in shape-sync by V3-45.
+//   necessarily duplicated and kept in shape-sync by V3-45 and the round-165
+//   source-gate twin check. The three functions below (_pgmLeadingTagsEnd,
+//   _pgmStripTrailingComments, _pgnFirstGameSplit) are byte-identical to
+//   tablebase.js.
+// v1.2.4 round-124 (B8-07 / B9-02): index just past the last REAL PGN tag pair at the
+//   start of a line (`[Name "Value"]`, repeats allowed), or -1 when the line does not
+//   start with one. A ']' inside a tag value or in a trailing comment is never mistaken
+//   for the end of the tag section.
+function _pgmLeadingTagsEnd(line){
+  let i=0,end=-1;
+  const n=line.length;
+  while(i<n){
+    while(i<n&&(line.charAt(i)===' '||line.charAt(i)==='\t'))i++;
+    if(line.charAt(i)!=='[')break;
+    // v1.2.4 round-134: accept the SAME unquoted form the movetext cleaner strips (round-40),
+    //   so a file carrying [Event A] still ends its tag section and the next game is split.
+    // v1.2.4 round-136: the body parser accepts whitespace after '[' (\[\s*); the splitter must too.
+  const m=/^\[\s*[A-Za-z0-9_]+\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/.exec(line.slice(i));
+    if(!m)break;
+    i+=m[0].length;end=i;
+  }
+  return end;
+}
+// v1.2.4 round-124 (B8-07 / B9-02): drop the `{...}` and `;`-to-end-of-line comments
+//   that follow the tag pairs — only real movetext ends the tag section.
+function _pgmStripTrailingComments(rest){
+  // v1.2.4 round-139: ONE pass — `/\{[^}]*\}/g` rescanned the rest of the text from every
+  //   unclosed '{' (super-linear on a long header line).
+  let _out='',_i=0;
+  for(;;){
+    const _b=rest.indexOf('{',_i);
+    if(_b<0){_out+=rest.slice(_i);break;}
+    const _e=rest.indexOf('}',_b+1);
+    if(_e<0){_out+=rest.slice(_i);break;}
+    _out+=rest.slice(_i,_b)+' ';
+    _i=_e+1;
+  }
+  return _out.replace(/;.*$/,' ');
+}
 function _pgnFirstGameSplit(text){
+  // v1.2.4 round-166 (A01/A05): no real newline means no blank-line boundary can
+  //   exist, so the single block is the whole text. This fast path is exact and
+  //   removes the per-character state-machine cost on 10MB single-line input.
+  if(text.indexOf('\n')<0)return [text];
   const _ls=text.split('\n');
   const _pos=new Array(_ls.length+1);
   const _cuts=[];
@@ -756,19 +798,186 @@ function _pgnFirstGameSplit(text){
   //   WebView 84 floor (unlike Array.prototype.at, which needs Chrome 92;
   //   the remaining [x.length-1] index below stays for that reason —
   //   S7755 platform exemption, round68-audit.md T9).
-  const _blankRunStart=(line,idx,run)=>/^\s*$/.test(line)?(run===-1?idx:run):-1;
+  // v1.2.4 round-103 (T-26): the _blankRunStart arrow function declared here was
+  //   never referenced — round-68 moved the blank-run tracker into the local
+  //   helper further down (_run=_isBlank?(_run===-1?_i:_run):-1) and left the
+  //   original behind. Deleted.
   let _i;
   _pos[0]=0;
   for(_i=0;_i<_ls.length;_i++)_pos[_i+1]=_pos[_i]+_ls[_i].length+1;
+  // v1.2.4 round-100 (T-28): the scanner now tracks whether it is still in
+  //   the TAG section of a game. A blank line may only act as a game
+  //   separator when the '[' line that follows it STARTS a new game's tag
+  //   section (i.e. the scanner has already left the tag section and seen
+  //   movetext). Previously ANY blank line in front of a '[' line was a
+  //   boundary, so
+  //     (a) a blank line INSIDE the tag section (between two tags) cut the
+  //         header in half, and
+  //     (b) the '%' escape lines — which the PGN spec places inside the
+  //         header block — were reduced to EMPTY lines by the caller
+  //         BEFORE the split, so the leftover blank line cut the header in
+  //         half too. In both cases the import then received only the
+  //         first tag line (e.g. '[Event "T"]') and failed.
+  //   The caller now splits BEFORE stripping the '%' lines, so the scanner
+  //   sees the escape line itself: a '%' line belongs to the header block
+  //   and therefore does NOT end the tag section (and, being non-blank, it
+  //   breaks the blank run) — a blank line after it inside the tag section
+  //   is consequently not a boundary either.
+  //   The classic multi-game PGN (tags, blank line, movetext, blank line,
+  //   next game's tags) still splits exactly as before: the blank line in
+  //   front of the next '[Event ...]' lies in the MOVETEXT region.
+  let _inTags=true;
+  // v1.2.4 round-125: a `{ ... }` comment may span several lines. Inside it a
+  //   `[Tag "x"]`-looking line or a blank line must NOT start a new game, and the
+  //   comment itself never ends the tag section — so the comment state is carried
+  //   across lines and the line is classified on its comment-free remainder.
+  let _inComment=false;
+  // v1.2.4 round-155 (N26/N27): a tag pair may span lines (`[Event` / `"Club { Final"]`).
+  //   Braces/semicolons inside a tag are literal and continuation lines stay in the header.
+  let _inTag=false,_tagQuote=false,_tagEsc=false;
+  // v1.2.4 round-165 (A03/CR #02): a mainline result token ends the game even
+  //   without tags; a following blank line + move-number line starts a new game.
+  //   A single game's trailing '*' has no following line, so it never splits.
+  let _gameOver=false;
   for(_i=0;_i<_ls.length;_i++){
-    if(_ls[_i].charAt(0)==='['&&_run!==-1&&_run>=1)_cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
-    _run=_blankRunStart(_ls[_i],_i,_run);
+    const _raw=_ls[_i];
+    const _isEscape=_raw.charAt(0)==='%';
+    const _startedInComment=_inComment;
+    const _startedInTag=_inTag;
+    let _vis='',_c=0,_startsTag=false,_closedTag=false,_sawBodyAfterTag=false;
+    // v1.2.4 round-161 (N11): an escape line that begins INSIDE an unclosed tag pair must
+    //   also be skipped as a whole. Scanning it as tag content let a `]` on that line close
+    //   the tag early, so the first game lost its tags and moves. The tag state is kept
+    //   as-is: the tag continues on the following line, exactly as before.
+    if(_isEscape&&!_startedInComment){
+      // A '%' escape line IS a comment line — its text is never scanned for braces.
+      _vis=_raw;_c=_raw.length;
+    }else{
+      if(!_startedInComment&&!_startedInTag){
+        // Keep the leading tag pairs verbatim: a brace inside a tag VALUE is literal.
+        const _leadEnd=_pgmLeadingTagsEnd(_raw);
+        // v1.2.4 round-153 (O04): remember that the tag section opened here — an
+        //   INDENTED tag line (two spaces, then [Event ...]) keeps its indent in _vis, so its
+        //   first char alone would classify it as movetext and merge game 2 into game 1.
+        if(_leadEnd>=0){_vis=_raw.slice(0,_leadEnd);_c=_leadEnd;_startsTag=true;}
+        // An unclosed tag pair may continue on the next line(s).
+        let _p=_c;
+        while(_p<_raw.length&&(_raw.charAt(_p)===' '||_raw.charAt(_p)==='\t'))_p++;
+        if(_raw.charAt(_p)==='['&&/^\[\s*[A-Za-z0-9_]+(?:\s|$)/.test(_raw.slice(_p))&&_pgmLeadingTagsEnd(_raw.slice(_p))<0){
+          let _q=false,_e=false;
+          for(let _k=_p+1;_k<_raw.length;_k++){
+            const _t=_raw.charAt(_k);
+            if(_q){if(_e)_e=false;else if(_t==='\\')_e=true;else if(_t==='"')_q=false;}
+            else if(_t==='"')_q=true;
+          }
+          _inTag=true;_tagQuote=_q;_tagEsc=_e;
+          _vis+=_raw.slice(_c);_c=_raw.length;_startsTag=true;
+        }
+      }else if(_startedInTag){
+        _startsTag=true;
+      }
+      while(_c<_raw.length){
+        const _ch=_raw.charAt(_c);
+        if(_inTag){
+          _vis+=_ch;_c++;
+          if(_tagQuote){if(_tagEsc)_tagEsc=false;else if(_ch==='\\')_tagEsc=true;else if(_ch==='"')_tagQuote=false;}
+          else if(_ch==='"')_tagQuote=true;
+          else if(_ch===']'){_inTag=false;_closedTag=true;}
+          continue;
+        }
+        if(_inComment){if(_ch==='}')_inComment=false;_c++;continue;}
+        if(_ch==='{'){_inComment=true;_c++;continue;}
+        if(_ch===';'){break;}
+        // v1.2.4 round-156 (N14/N15): a tag pair may be followed by another tag on the
+        //   same line (even after a multi-line tag ends); keep reading tags until real
+        //   movetext appears — comments and whitespace never end the tag section.
+        // v1.2.4 round-160 (N09/N19): the tag may also start after a leading comment, or
+        //   with a lone '[' whose name/value continue on the next lines; enter tag state
+        //   before '[' is scanned as movetext so a '{' inside a tag value stays literal.
+        if(!_sawBodyAfterTag&&_ch==='['&&/^\[\s*(?:[A-Za-z0-9_]+(?:\s|$)|$)/.test(_raw.slice(_c))){
+          _inTag=true;_closedTag=false;_tagQuote=false;_tagEsc=false;_startsTag=true;
+          _vis+=_ch;_c++;continue;
+        }
+        if(_closedTag&&_ch!=='['&&!/\s/.test(_ch))_sawBodyAfterTag=true;
+        _vis+=_ch;_c++;
+      }
+    }
+    // v1.2.4 round-126: only a line that is blank in the ORIGINAL text may separate
+    //   games. A line consumed by a comment — inside one, or a standalone comment line —
+    //   changes nothing, so a trailing standalone comment stays inside its own game.
+    // v1.2.4 round-136: a comment-consumed line ends the blank run — the cut must start AFTER
+    //   the comment, or a note that follows a blank line is dropped from the first game.
+    if(_vis.trim()===''&&(!/^\s*$/.test(_raw)||_startedInComment)){_run=_i+1;continue;}
+    const _ln=_vis;
+    // v1.2.4 round-158 (N41): after a leading comment _vis may start with whitespace before '['.
+    const _isTag=_startsTag||_ln.replace(/^\s+/,'').charAt(0)==='[';
+    // A '%' escape line is a PGN comment line: it belongs to the header
+    // block (it does NOT end the tag section) and it counts as blank for
+    // the blank-run tracker — that is exactly how the pre-round-100
+    // scanner saw it (the caller used to blank it out before splitting),
+    // so the blank-run boundaries of a multi-game PGN are unchanged.
+    const _isBlank=/^\s*$/.test(_ln)||_isEscape;
+    if(_isTag){
+      // A tag line starts a NEW game only when the blank run in front of it
+      // lies in the movetext region (we already left the tag section).
+      if(!_inTags&&_run!==-1&&_run>=1){
+        _cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
+        _inTags=true;   // the next game opens its own tag section
+        _gameOver=false;
+      }
+      // v1.2.4 round-124 (B5-06): one line may carry tags AND movetext
+      //   (`[Event "A"] 1. Nf3 Nf6 2. Ng1 Ng8 *`). The tag section ends there,
+      //   so the next game's tag line after a blank line still starts a new
+      //   game instead of both games being replayed as one.
+      // v1.2.4 round-124 (B8-07 / B9-02): read the REAL tag pairs from the start of
+      //   the line and skip the comments that follow them. lastIndexOf(']') landed
+      //   inside a trailing `; [%eval 0.00]` comment (movetext on the same line went
+      //   unseen, so the next game was merged into this one) and took a trailing
+      //   `; note` for movetext (the tag section ended before any move existed).
+      const _tagEnd=_pgmLeadingTagsEnd(_ln);
+      if(_inTags&&!_inTag&&_tagEnd>=0&&/\S/.test(_pgmStripTrailingComments(_ln.slice(_tagEnd))))_inTags=false;
+      if(_inTags&&_closedTag&&_sawBodyAfterTag)_inTags=false;
+    }else if(!_isBlank){
+      // v1.2.4 round-165 (A03/CR #02): a tagless next game starts with a move
+      //   number after a completed game's result token and a blank line.
+      if(_gameOver&&_run!==-1&&_run>=1&&/^\s*\d+\s*\./.test(_ln)){
+        _cuts.push([_pos[Math.max(_run,1)]-1,_pos[_i]]);
+        _inTags=true;
+        _gameOver=false;
+      }else{
+        // Movetext (any other non-blank content) ends the tag section.
+        _inTags=false;
+      }
+      if(!_isEscape&&/(?:^|\s)(?:\*|1-0|0-1|1\/2-1\/2)(?=\s|$)/.test(_ln))_gameOver=true;
+    }
+    // v1.2.4 round-104 (T-21): the nested ternary is split (SonarJS S3358).
+    //   Same values: a blank line starts a run at _i unless one is already
+    //   open, any other line closes the run.
+    if(!_isBlank){_run=-1;}
+    else if(_run===-1){_run=_i;}
   }
   if(!_cuts.length)return [text];
   const _out=[text.slice(0,_cuts[0][0])];
   for(_i=1;_i<_cuts.length;_i++)_out.push(text.slice(_cuts[_i-1][1],_cuts[_i][0]));
   _out.push(text.slice(_cuts[_cuts.length-1][1]));
   return _out;
+}
+
+
+// v1.2.4 round-165 (A03): tag stripping used by the stats parser must ignore
+// tag-looking text inside { } and ; comments, and the header scanner stops at
+// the first movetext token (same semantics as tablebase _pgnHeaderTags).
+function _statsStripTagsOutsideComments(text){
+  let out='',i=0;
+  const tagRe=/\[\s*[A-Za-z][A-Za-z0-9_]*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\[\]\n]*?)\]/y;
+  while(i<text.length){
+    const c=text.charAt(i);
+    if(c===';'){const nl=text.indexOf('\n',i);const e=nl<0?text.length:nl;out+=text.slice(i,e);i=e;continue;}
+    if(c==='{'){const e=text.indexOf('}',i+1);const end=e<0?text.length:e+1;out+=text.slice(i,end);i=end;continue;}
+    if(c==='['){tagRe.lastIndex=i;if(tagRe.exec(text)){i=tagRe.lastIndex;continue;}}
+    out+=c;i++;
+  }
+  return out;
 }
 function parsePGN(pgnText){
   if(!pgnText)return null;
@@ -786,7 +995,9 @@ function parsePGN(pgnText){
   //   DELETED, not blanked into a game separator).
   //   First column only — exactly the render layer's rule: a '%' elsewhere in
   //   a line is ordinary text (e.g. "[%eval 0.5]" inside a comment).
-  text=text.replace(/^%[^\n]*\n?/gm,'');
+  // v1.2.4 round-165 (A02): split FIRST, then strip '%' escape lines from the
+  //   first game only — same order as tablebase _pgnFirstGameText. Stripping
+  //   before the split blanked header escape lines and cut the tag block in half.
   // v1.2.3 round-48 (BUG-14): Multi-game PGN — keep only the FIRST game,
   //   mirroring tablebase.js's _parsePGN first-game split (round-66: the
   //   historical mirror source worker-pool.js was unbundled in round-56 and
@@ -812,7 +1023,7 @@ function parsePGN(pgnText){
   //   WebView lookbehind floor concern is gone with the regex.
   const _gameBlocks=_pgnFirstGameSplit(text);
   const _multiGame=_gameBlocks.length>1;
-  if(_multiGame)text=_gameBlocks[0];
+  text=_gameBlocks[0].replace(/^%.*$/gm,'');
   // Extract headers
   const headers={};
   // v1.2.3 round-56 (C3): tolerate UNQUOTED header values ([FEN <fen>]) from
@@ -854,6 +1065,30 @@ function parsePGN(pgnText){
   let _hs=0;
   let _nb=text.indexOf(']'),_nbFrom=0,_nbWs=-1;
   let _nl=text.indexOf('\n'),_nlFrom=0;
+  // v1.2.4 round-165 (A03) / round-166 (A05): only the opening tag section supplies
+  //   headers. Comments between tags are skipped; the first non-comment, non-tag
+  //   token ends the tag section so a [FEN ...] / [Result ...] in movetext or in a
+  //   comment can never overwrite a real header. A failed tag candidate still scans
+  //   on to the next '[' (the historical loop shape the N8b/V3-45 sentinels pin).
+  const _skipGap=(from)=>{
+    let p=from;
+    for(;;){
+      while(p<text.length&&/\s/.test(text.charAt(p)))p++;
+      if(p>=text.length)return p;
+      const ch=text.charAt(p);
+      if(ch==='{'){
+        const e=text.indexOf('}',p+1);
+        if(e<0)return text.length;
+        p=e+1;continue;
+      }
+      if(ch===';'){
+        const e=text.indexOf('\n',p+1);
+        if(e<0)return text.length;
+        p=e+1;continue;
+      }
+      return p;
+    }
+  };
   const _nextClose=(from)=>{
     if(from<_nbFrom||(_nb>=0&&_nb<from)){_nbFrom=from;_nb=text.indexOf(']',from);_nbWs=-1;}
     return _nb;
@@ -866,16 +1101,25 @@ function parsePGN(pgnText){
     if(_nbWs<0){_nbWs=_nb;while(_nbWs>0&&/\s/.test(text.charAt(_nbWs-1)))_nbWs--;}
     return _nbWs;
   };
+  let _failedTag=false;
   for(;;){
+    const _p=_skipGap(_hs);
+    if(_p>=text.length)break;
+    _hs=_p;
     const _b=text.indexOf('[',_hs);
     if(_b<0)break;
+    if(_b!==_hs){
+      if(!_failedTag)break;
+      _hs=_b;
+    }
+    const _start=_b;
     // \[(\w+)\s+ — tag name, then the whitespace run (deterministic scan)
-    let _j=_b+1;
+    let _j=_start+1;
     while(_j<text.length&&/\w/.test(text.charAt(_j)))_j++;
-    if(_j===_b+1||_j>=text.length||!/\s/.test(text.charAt(_j))){_hs=_b+1;continue;}
-    const _name=text.slice(_b+1,_j);
+    if(_j===_start+1||_j>=text.length||!/\s/.test(text.charAt(_j))){_hs=_start+1;_failedTag=true;continue;}
+    const _name=text.slice(_start+1,_j);
     while(_j<text.length&&/\s/.test(text.charAt(_j)))_j++;
-    if(_j>=text.length){_hs=_b+1;continue;}
+    if(_j>=text.length){_hs=_start+1;_failedTag=true;continue;}
     let _matched=false;
     if(text.charAt(_j)==='"'){
       // quoted branch: "((?:[^"\\]|\\.)*)" then \s*\]
@@ -918,7 +1162,8 @@ function parsePGN(pgnText){
         }
       }
     }
-    if(!_matched)_hs=_b+1;
+    if(!_matched){_hs=_start+1;_failedTag=true;continue;}
+    _failedTag=false;
   }
   // Extract FEN if present
   // v1.2.4 round-164: trim quoted-FEN leading/trailing whitespace before any split(\s+)
@@ -960,7 +1205,7 @@ function parsePGN(pgnText){
     // no `$` end-anchor) so it works for single-line PGN where tags and
     // movetext coexist on one line. The previous `/^\[.*\]$/gm` required the
     // ENTIRE line to be `[...]`, which never matched single-line PGN.
-    let mtCheck=text.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'').trim(); // v1.2.3 round-46 (PR53 CR#11): broadened tag regex (same as tablebase.js:211 round-40) — also strips UNQUOTED tag values such as [WhiteElo 2400], which the quoted-only round-29 regex left in the movetext (breaking Black-to-move detection and tokenization). Backtracking-safe: quoted branch unchanged, unquoted branch starts with a non-space char.
+    let mtCheck=_statsStripTagsOutsideComments(text).trim(); // v1.2.4 round-165 (A03): tag removal is comment-aware (same semantics as tablebase).
     // v1.2.4 round-126: PGN permits whitespace between the number and its dots (`1 ...`).
     const firstNumMatch=_statsStripLeadingComments(mtCheck).match(/^(\d+\s*\.+)/);
     if(firstNumMatch&&firstNumMatch[1].includes('...')){
@@ -1000,7 +1245,7 @@ function parsePGN(pgnText){
   // letter). This avoids stripping `[%csl ...]` / `[%cal ...]` / `[%eval ...]`
   // / `[%emt ...]` from inside brace comments (since `%` is not in [A-Za-z]),
   // and works correctly for single-line PGN files (no `^` line-anchor).
-  let moveText=text.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,''); // v1.2.3 round-46 (PR53 CR#11): broadened tag regex (see line 698 above) — also strips unquoted tag values.
+  let moveText=_statsStripTagsOutsideComments(text); // v1.2.4 round-165 (A03): comment-aware tag removal.
   // Remove comments (brace-style).
   // v1.0.5 Round-6 Rev61 (2026.6.27) FIX: was `while(moveText.includes('{'))...`
   // which infinite-loops on a malformed PGN with an unclosed `{` (no matching `}`).
@@ -1091,14 +1336,14 @@ function parsePGN(pgnText){
       token=_rest;
     }else if(/^\d+\.+$/.test(token)){continue;} // Skip move numbers (e.g. "1.", "2...")
     // Strip move number prefix (e.g. "1.e4" → "e4")
-    const clean=token.replace(/^\d+\.+\s*/,'').replace(/[!?]+$/,'').replace(/[+#]+$/,'');
+    const clean=_splitSanSuffix(token.replace(/^\d+\.+\s*/,'')).core;
     if(!clean)continue;
     // v1.2.4 round-120 (R120-18): hand the stripped check/mate suffix to
     //   applySANMove() — the castling branches cannot re-derive it.
     // v1.2.4 round-121 (R121-09): strip the annotation suffix FIRST — "O-O#!"
     //   used to yield an empty suffix, so a castling mate with an annotation
     //   counted as neither a check nor a checkmate.
-    const _tokSuffix=(token.replace(/[!?]+$/,'').match(/[+#]+$/)||[''])[0];
+    const _tokSuffix=_splitSanSuffix(token).suffix;
     // Try to apply the move
     const result=applySANMove(state,clean,_tokSuffix);
     if(result){
@@ -1351,8 +1596,8 @@ function applySANMove(state,san,origSuffix){
   //   would derive was dropped and a castling mate ("1. O-O#") never counted as
   //   a checkmate. The suffix the PGN carried is preserved instead; the caller
   //   may pass it explicitly because the text path strips it before calling.
-  const _sanSuffix=(typeof origSuffix==='string')?origSuffix:((san.match(/[+#]+$/)||[''])[0]);
-  let cleanSAN=san.replace(/[!?]+$/,'').replace(/[+#]+$/,'');
+  const _sanSuffix=(typeof origSuffix==='string')?origSuffix:_splitSanSuffix(san).rawSuffix;
+  let cleanSAN=_splitSanSuffix(san).core;
   if(!cleanSAN)return null;
   // Castling
   if(cleanSAN==='O-O'||cleanSAN==='0-0'){
@@ -2230,6 +2475,130 @@ function stateToFEN(state){
 // or "1..." prefix) and used to correctly identify White/Black moves for the
 // increment-based clock calculation. For Black-to-move games, move index 0
 // is Black's move, so the parity is inverted.
+
+// v1.2.4 round-166 (R-01): linear [FEN ...] header scanner — quoted value with
+//   backslash escapes, unquoted value up to ']', trim by caller. Replaces the
+//   nested-quantifier regex that backtracked on long malformed [FEN inputs.
+function _statsFindFenHeader(text){
+  let i=0;
+  const n=text.length;
+  while(i<n){
+    const b=text.indexOf('[',i);
+    if(b<0)return null;
+    let j=b+1;
+    while(j<n&&/\s/.test(text.charAt(j)))j++;
+    if(text.substr(j,3)==='FEN'&&j+3<n&&/\s/.test(text.charAt(j+3))){
+      j+=3;
+      while(j<n&&/\s/.test(text.charAt(j)))j++;
+      if(text.charAt(j)==='"'){
+        let k=j+1,val='',closed=false;
+        while(k<n){
+          const c=text.charAt(k);
+          if(c==='\\'&&k+1<n){
+            const nx=text.charAt(k+1);
+            if(nx==='\n'||nx==='\r'||nx==='\u2028'||nx==='\u2029')break;
+            val+=c+nx;k+=2;continue;
+          }
+          if(c==='"'){closed=true;k++;break;}
+          val+=c;k++;
+        }
+        if(closed){
+          while(k<n&&/\s/.test(text.charAt(k)))k++;
+          if(text.charAt(k)===']')return val;
+        }
+      }else{
+        const e=text.indexOf(']',j);
+        if(e>=0){
+          const v=text.slice(j,e);
+          if(v.indexOf('\n')<0)return v;
+        }
+      }
+    }
+    i=b+1;
+  }
+  return null;
+}
+// v1.2.4 round-166 (R-04): unified linear suffix splitter (duplicated in tablebase.js;
+//   the two pages share no bundle).
+function _splitSanSuffix(s){
+  // v1.2.4 round-166 (R-04): exact old splitter semantics, linear from the end.
+  //   core:   strip trailing [!?]+ then trailing [+#]+ (old cleanSAN chain)
+  //   suffix: trailing [+#]+ after the trailing [!?]+ are stripped (old _tokSuffix)
+  //   rawSuffix: trailing [+#]+ on the raw string (old fallback match(/[+#]+$/))
+  const len=s.length;
+  let nag=len;
+  while(nag>0&&(s.charAt(nag-1)==='!'||s.charAt(nag-1)==='?'))nag--;
+  let q=nag;
+  while(q>0&&(s.charAt(q-1)==='+'||s.charAt(q-1)==='#'))q--;
+  let rawStart=len;
+  while(rawStart>0&&(s.charAt(rawStart-1)==='+'||s.charAt(rawStart-1)==='#'))rawStart--;
+  return {core:s.slice(0,q),suffix:s.slice(q,nag),rawSuffix:s.slice(rawStart),nag:s.slice(nag,len)};
+}
+
+// v1.2.4 round-166 (R-01): linear global replacement for the old tag-stripping
+//   regex /\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g.
+//   It removes every match with identical span semantics (quoted branch has no
+//   s-flag, so a backslash+line-terminator makes the quoted branch fall back to
+//   the unquoted one; unquoted values end at the first ']' before any '\n').
+//   Monotonic caches keep malformed input linear.
+function _statsStripLegacyTags(text){
+  const n=text.length;
+  let out='',last=0,i=0;
+  let _close=text.indexOf(']'),_closeFrom=0,_nl=text.indexOf('\n'),_nlFrom=0;
+  const nextClose=(from)=>{
+    if(from<_closeFrom||(_close>=0&&_close<from)){_closeFrom=from;_close=text.indexOf(']',from);}
+    return _close;
+  };
+  const nextNl=(from)=>{
+    if(from<_nlFrom||(_nl>=0&&_nl<from)){_nlFrom=from;_nl=text.indexOf('\n',from);}
+    return _nl;
+  };
+  while(i<n){
+    const _b=text.indexOf('[',i);
+    if(_b<0)break;
+    let _j=_b+1;
+    while(_j<n&&/\s/.test(text.charAt(_j)))_j++;
+    const _ks=_j;
+    if(_j<n&&((text.charAt(_j)>='A'&&text.charAt(_j)<='Z')||(text.charAt(_j)>='a'&&text.charAt(_j)<='z'))){_j++;while(_j<n&&/\w/.test(text.charAt(_j)))_j++;}
+    let _end=-1;
+    if(_j>_ks&&_j<n&&/\s/.test(text.charAt(_j))){
+      while(_j<n&&/\s/.test(text.charAt(_j)))_j++;
+      if(_j<n){
+        let _qOk=false;
+        if(text.charAt(_j)==='"'){
+          let _k=_j+1,_closed=false;
+          while(_k<n){
+            const _c=text.charAt(_k);
+            if(_c==='\\'){
+              if(_k+1<n){
+                const _nx=text.charAt(_k+1);
+                if(_nx==='\n'||_nx==='\r'||_nx==='\u2028'||_nx==='\u2029'){break;}
+                _k+=2;continue;
+              }
+              break;
+            }
+            if(_c==='"'){_closed=true;_k++;break;}
+            _k++;
+          }
+          if(_closed){
+            while(_k<n&&/\s/.test(text.charAt(_k)))_k++;
+            if(text.charAt(_k)===']'){_end=_k+1;_qOk=true;}
+          }
+        }
+        if(!_qOk){
+          const _e=nextClose(_j+1);
+          if(_e>=0){
+            const _nl=nextNl(_j+1);
+            if(!(_nl>=0&&_nl<_e))_end=_e+1;
+          }
+        }
+      }
+    }
+    if(_end>=0){out+=text.slice(last,_b);last=_end;i=_end;continue;}
+    i=_b+1;
+  }
+  return out+text.slice(last);
+}
 function extractMoveTimes(pgnText){
   if(!pgnText)return {usedTimes:[],clkTimes:[],hasTimeControl:false,baseTime:null,increment:null,isBlackToMoveStart:false};
   let text=pgnText.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
@@ -2246,10 +2615,10 @@ function extractMoveTimes(pgnText){
   //   quoted-only match here gave a Black-to-move start with an unquoted FEN a different
   //   side than the game replay. Same value semantics as the header scanner (quoted with
   //   \" escapes, or the unquoted text up to ']').
-  const fenMatch=text.match(/\[FEN\s+(?:"((?:[^"\\]|\\.)*)"|([^\]\n]*?))\s*\]/);
+  const fenValRaw=_statsFindFenHeader(text);
+  const fenMatch=fenValRaw!==null;
   if(fenMatch){
-    // v1.2.4 round-164: trim quoted-FEN padding identically in the time extractor.
-    const fenVal=(fenMatch[1]!==undefined?fenMatch[1]:fenMatch[2]).trim();
+    const fenVal=fenValRaw.trim();
     const fenParts=fenVal.split(/\s+/);
     if(fenParts.length>=2&&fenParts[1]==='b')isBlackToMoveStart=true;
   }
@@ -2260,7 +2629,8 @@ function extractMoveTimes(pgnText){
     //   (same as parsePGN at lines 696/711). The old `/^\[.*\]$/gm` only
     //   stripped headers occupying an ENTIRE line — for single-line PGN the
     //   headers survived and broke this Black-to-move detection.
-    let mtCheck=text.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'').trim(); // v1.2.3 round-46 (PR53 CR#11): broadened tag regex (same as tablebase.js:211 round-40) — also strips UNQUOTED tag values such as [WhiteElo 2400], which the quoted-only round-29 regex left in the movetext (breaking Black-to-move detection and tokenization). Backtracking-safe: quoted branch unchanged, unquoted branch starts with a non-space char.
+    // v1.2.4 round-166 (R-01): linear stripper (same span semantics as the old regex).
+    let mtCheck=_statsStripLegacyTags(text).trim();
     // v1.2.4 round-126: same rule as parsePGN — `1 ...` counts as Black to move.
     const firstNumMatch=_statsStripLeadingComments(mtCheck).match(/^(\d+\s*\.+)/);
     if(firstNumMatch&&firstNumMatch[1].includes('...'))isBlackToMoveStart=true;
@@ -2301,7 +2671,8 @@ function extractMoveTimes(pgnText){
   //   survived and its board coordinates (e.g. "b1") were mis-tokenized as
   //   pawn moves — shifting every subsequent time entry by one slot and
   //   swapping the White/Black attribution.
-  let moveText=text.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,''); // v1.2.3 round-46 (PR53 CR#11): broadened tag regex (see line 698 above) — also strips unquoted tag values.
+  // v1.2.4 round-166 (R-01): linear stripper (same span semantics as the old regex).
+  let moveText=_statsStripLegacyTags(text);
   const usedTimes=[];
   const clkTimes=[];
   let i=0;
@@ -2317,6 +2688,7 @@ function extractMoveTimes(pgnText){
   // (We lazy-init so that PGNs without [TimeControl] don't fabricate times.)
   let prevClkWhite=null,prevClkBlack=null;
   let clkInitialized=false;
+  let _lastTimeSlot=-1,_afterResult=false;
   function initClkIfNeeded(){
     if(!clkInitialized&&hasTimeControl&&baseTime!=null){
       prevClkWhite=baseTime;
@@ -2346,7 +2718,10 @@ function extractMoveTimes(pgnText){
       // The comment belongs to the move that JUST HAPPENED — i.e., the
       // previous mainline move. So we attach it to usedTimes[len-1].
       // If no mainline move yet, attach to index 0 (initial position comment).
-      const targetIdx=Math.max(0,usedTimes.length-1);
+      // v1.2.4 round-166 (B14): a comment has no owner before the first move
+      //   or after the result token; such times are discarded, never fabricated.
+      if(_afterResult||_lastTimeSlot<0){i=end+1;continue;}
+      const targetIdx=_lastTimeSlot;
       // Determine which color made this move (for increment-based calc).
       // v1.0.3: For Black-to-move-start games, move index 0 is Black's,
       // so the parity is inverted.
@@ -2445,6 +2820,7 @@ function extractMoveTimes(pgnText){
     resultRe.lastIndex=i;
     const resM=resultRe.exec(moveText);
     if(resM){
+      _afterResult=true;
       i+=resM[0].length;
       continue;
     }
@@ -2455,6 +2831,7 @@ function extractMoveTimes(pgnText){
       // Push null initially; the comment that follows will fill it.
       usedTimes.push(null);
       clkTimes.push(null);
+      _lastTimeSlot=usedTimes.length-1;
       i+=sanM[0].length;
       // v1.2.4 round-152 (B08): advance to the next delimiter so partial matches
       //   (e.g. long-algebraic e2e4 → e2 + e4) don't create extra slots.
@@ -2481,6 +2858,7 @@ function extractMoveTimes(pgnText){
     if(_j>i){
       usedTimes.push(null);
       clkTimes.push(null);
+      _lastTimeSlot=usedTimes.length-1;
       i=_j;
       continue;
     }
@@ -3353,7 +3731,7 @@ function renderStats(parsed,evalData){
   // Game complexity (eval volatility)
   if(evalData&&evalData.some(e=>e)){
     h+='<div class="section"><h2>'+(T('game_complexity')||'Game Complexity')+'</h2>';
-    const validEvals=evalData.filter(e=>e).map(e=>e.mate?(e.mate>0?90000:-90000):e.eval);
+    const validEvals=evalData.filter(e=>e&&!_statsEvalIsTerminal(e)&&!_statsEvalIsMate(e)).map(e=>_statsEvalWhiteValue(e)).filter(v=>v!==null);
     // v1.0.4 Rev27 (Kimi stats.html P1 fix): Changed >=3 to >=2. With 2 evals,
     // `changes` has 1 element — avgChange and variance are both well-defined
     // (variance=0 for a single sample). The previous >=3 check skipped the
@@ -4265,7 +4643,7 @@ function _renderStatsBoard(parsed){
     //   Previously used min-width:38px which left gaps on wide screens.
     //   The label span is on its own line above the button row so the buttons
     //   can stretch to full width without the label squeezing them.
-    bh+='<div style="margin-top:-4px;margin-bottom:14px">';
+    bh+='<div data-stats-nav="1" style="margin-top:-4px;margin-bottom:14px">';
     bh+='<div style="text-align:center;font-size:.65rem;color:var(--muted,#a08050);margin-bottom:4px">'+_escFEN(_navLabel)+'</div>';
     bh+='<div style="display:flex;gap:4px;width:100%">';
     bh+='<button class="btn" style="flex:1 1 0;min-width:0;padding:6px 4px;font-size:.85rem;cursor:pointer;background:var(--card,#2a1a0a);color:var(--text,#f5e6c8);border:1px solid var(--border,#4a3520);border-radius:4px;justify-content:center" onclick="statsNavFirst()" title="'+(_lang==='zh'?'首步':'First')+'">'+T('nav_first')+'</button>';
@@ -4934,7 +5312,7 @@ function renderPGNText(parsed,evalData,comments){
       //   check/mate suffix, so a castling check/mate rendered as a plain
       //   castle. The suffix must stay visible — the variation regex now keeps
       //   it in the token and the stats count it from the rendered notation.
-      const _suffix=(move.match(/[+#]+$/)||[''])[0];
+      const _suffix=_splitSanSuffix(move).rawSuffix;
       // Long castling (O-O-O or 0-0-0)
       if(move.startsWith('O-O-O')||move.startsWith('0-0-0')){
         return '<span class="'+pieceClass+'">'+wk+'</span>-O-<span class="'+pieceClass+'">'+wr+'</span>'+_suffix;
@@ -5710,28 +6088,11 @@ function _exportStaticHTML(){
     contentClone.querySelectorAll('.fen-copy-row').forEach(function(el){el.remove();});
     // Remove the hint span inside fen-label (the span with muted color text)
     contentClone.querySelectorAll('.fen-label > span').forEach(function(el){el.remove();});
-    // v1.1.1 Phase 60: Remove the stats-board navigation button row from the
-    //   static (FEN-only) export. The nav buttons require JS to function, and
-    //   a static export has no JS — the buttons would be visible but non-
-    //   functional. The nav row is identified by being the flex div that
-    //   contains the statsNav* buttons. We remove any div whose inline text
-    //   contains "statsNavFirst" (the first nav button's onclick), which is
-    //   unique to the nav row. Since we already removed onclick attributes
-    //   above, we instead match by a data attribute we add at render time.
-    //   Simpler: match the div that contains a button with textContent
-    //   matching the nav symbols (⏮ ◀ ▶ ⏭).
-    contentClone.querySelectorAll('div').forEach(function(div){
-      // Check if this div is the nav row by looking for 4 buttons with nav symbols
-      const btns=div.querySelectorAll('button');
-      if(btns.length===4){
-        const texts=Array.from(btns).map(b=>b.textContent.trim());
-        // v1.2.3 round-38 (SonarCloud S7765): use .includes() instead of .indexOf() >= 0.
-        if(texts.includes('⏮')&&texts.includes('◀')&&texts.includes('▶')&&texts.includes('⏭')){
-          div.remove();
-          return;
-        }
-      }
-    });
+    // v1.1.1 Phase 60 / round-165 A12: remove the stats-board navigation row
+    //   from the static (FEN-only) export by its structural marker, not by
+    //   button text. A localized or icon-font change must not make the
+    //   buttons leak into the export, and the #statsBoardOuter block must stay.
+    contentClone.querySelectorAll('[data-stats-nav]').forEach(function(el){el.remove();});
     contentHTML=contentClone.innerHTML;
   }
   const langAttr=_lang==='zh'?'zh':'en';
@@ -5932,7 +6293,7 @@ function _statsPastePGN(){
     //   （_minDist=1）并让 stateToFEN 输出 Shredder 易位字母。
     _payload.visualAnnotations=null;
     _payload.gameVariant=null;
-    _selectedMoveIdx=-1;
+    _selectedMoveIdx=-1;_fenSelected=false;
     _variationMoves=null;
     _variationMeta=null;
     // v1.0.8 PHASE 28 (bug fix): Invalidate heatmap cache on new PGN import.
@@ -6000,7 +6361,7 @@ function onStatsPGNFileRead(content,truncated,token){
   //   不属于新导入的 PGN，见该处的详细说明。
   _payload.visualAnnotations=null;
   _payload.gameVariant=null;
-  _selectedMoveIdx=-1;
+  _selectedMoveIdx=-1;_fenSelected=false;
   _variationMoves=null;
   _variationMeta=null;
   // v1.0.8 PHASE 28 (bug fix): Invalidate heatmap cache on new PGN import.
@@ -6255,6 +6616,7 @@ function init(){
       const payloadStr=AndroidBridge.getStatsPayload();
       if(payloadStr){
         _payload=JSON.parse(payloadStr);
+        _fenSelected=false;
         if(_payload.lang)_lang=_payload.lang;
         // v1.1.0 Phase 54 rev22: Set gameVariant from payload for Chess960 support
         if(_payload.gameVariant)gameVariant=_payload.gameVariant;

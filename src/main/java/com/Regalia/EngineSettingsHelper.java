@@ -643,18 +643,18 @@ public class EngineSettingsHelper {
                 return new PendingSetting(KEY_SKILL_LEVEL, clampedValue, clamped);
             }
             case KEY_ELO: {
-                // v1.2.1 (round-5 review): align with EngineConfigHelper's 500-3500 range
+                // v1.2.4 round-165 (B03): align with EngineConfigHelper's 1320-3190 range
                 // (previously 1-3200 — inconsistent with the canonical setter, allowing
                 // out-of-range values to slip through import and later be silently
                 // re-clamped on the next setEngineLimitElo call).
                 // v1.2.4 round-85 (PR #64 review): same clamp reporting as
-                //   multiPV — engine.elo=400 clamped to 500 must report
+                //   multiPV — engine.elo=400 clamped to 1320 must report
                 //   clamped:true, in-range values keep false.
                 int v = parseInteger(key, value, lineNumber);
-                int clampedValue = Math.max(500, Math.min(3500, v));
+                int clampedValue = Math.max(1320, Math.min(3190, v));
                 boolean clamped = clampedValue != v;
                 if (clamped) {
-                    Log.w(TAG, IMPORT_LOG_PREFIX + KEY_ELO + "=" + v + " outside 500-3500, clamping to " + clampedValue); // mobsf-ignore: android_logging
+                    Log.w(TAG, IMPORT_LOG_PREFIX + KEY_ELO + "=" + v + " outside 1320-3190, clamping to " + clampedValue); // mobsf-ignore: android_logging
                 } // mobsf-ignore: android_logging
                 return new PendingSetting(KEY_ELO, clampedValue, clamped);
             }

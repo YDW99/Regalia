@@ -16,7 +16,7 @@
 
 | 目录 | 内容 |
 |---|---|
-| `verifier/v1` … `v13` | 12 个版本的验证脚本（**没有 v12**）。当前主用 **v11 + v13 双门禁**：v11 `source-gate.py` **<!-- fact:v11-gate-lines -->970<!-- /fact --> 行**、v13 **<!-- fact:v13-gate-lines -->1098<!-- /fact --> 行**，另有 round-109 抽出的共享模块 `verifier/v11/_gate_common.py` **<!-- fact:gate-common-lines -->630<!-- /fact --> 行**（20 个逐字节相同的名字，**不含 `check(`**） |
+| `verifier/v1` … `v13` | 12 个版本的验证脚本（**没有 v12**）。当前主用 **v11 + v13 双门禁**：v11 `source-gate.py` **<!-- fact:v11-gate-lines -->970<!-- /fact --> 行**、v13 **<!-- fact:v13-gate-lines -->1144<!-- /fact --> 行**，另有 round-109 抽出的共享模块 `verifier/v11/_gate_common.py` **<!-- fact:gate-common-lines -->630<!-- /fact --> 行**（20 个逐字节相同的名字，**不含 `check(`**） |
 | `verifier/runs/` | 历史运行日志，append-only；数量会增长，不把某个历史计数当作当前事实 |
 | `verifier/README.md` | 逐版本追加的索引（append-only，本身就是一份"变更日志"） |
 
@@ -101,27 +101,27 @@
 复算：`python3 verifier/v13/wiki-facts.py && python3 verifier/v13/wiki-links.py && python3 verifier/v13/wiki-ledger.py`
 
 
-## 门禁电池（CI 中实际执行的 33 个顶层检查项）
+## 门禁电池（CI 中实际执行的 35 个顶层检查项）
 
-`unzip-folder-optimized.yml` 的 `verifier_gate` 作业在 `/tmp/gate`（候选树）上按固定顺序**调用 33 项**。这里把 v13 source-gate 的 if/else 两种 manifest 调用方式计为同一项；`round112-run-all.py` 内部的 7 个子检查和 `round114-run-all.py` 内部的 11 个子检查不重复计入顶层数。
+`unzip-folder-optimized.yml` 的 `verifier_gate` 作业在 `/tmp/gate`（候选树）上按固定顺序**调用 35 项**。这里把 v13 source-gate 的 if/else 两种 manifest 调用方式计为同一项；`round112-run-all.py` 内部的 8 个子检查和 `round114-run-all.py` 内部的 11 个子检查不重复计入顶层数。
 
-⚠️ **本节标题沿用「实际执行的 33 个顶层检查项」，但它是调用清单，不是「每次都跑全」的保证**（v1.2.4 round-122 更正）：CI 中 `verifier/v11`、`verifier/v13` 的**执行程序**会被目标分支的可信快照覆盖（PR 时即目标分支的旧门禁），候选树新增的验证器不会在这次 CI 里执行；`run_guard()` 在脚本缺失时只输出 `::notice::` 且返回 0、不算失败。因此「上跑 **33 项**」指调用清单的规模，不等于每次 CI 都跑全这 33 项。子 runner 一旦启动仍然 fail closed：它自己的子脚本缺失会被判 FAIL。
+⚠️ **本节标题沿用「实际执行的 35 个顶层检查项」，但它是调用清单，不是「每次都跑全」的保证**（v1.2.4 round-122 更正）：CI 中 `verifier/v11`、`verifier/v13` 的**执行程序**会被目标分支的可信快照覆盖（PR 时即目标分支的旧门禁），候选树新增的验证器不会在这次 CI 里执行；`run_guard()` 在脚本缺失时只输出 `::notice::` 且返回 0、不算失败。因此「上跑 **35 项**」指调用清单的规模，不等于每次 CI 都跑全这 35 项。子 runner 一旦启动仍然 fail closed：它自己的子脚本缺失会被判 FAIL。
 
 
 | # | 项 | 断言 / 作用 |
 |---|---|---|
-| 1-4 | v13/v11 source-gate · v13/v11 integration-tests | **38** / **27** 条语句级 `check(`；integration 分别为 v11 **19/19**、v13 **20/20** |
+| 1-4 | v13/v11 source-gate · v13/v11 integration-tests | **40** / **27** 条语句级 `check(`；integration 分别为 v11 **19/19**、v13 **20/20** |
 | 5-10 | eval-persistence · draw-claim-scope · archive-scan-lzma · rav-flatten-diff · rav-dedup · perft | 既有 JS / 归档行为回归 |
 | 11-15 | syntax-checks · source-checks · atomic-file-store-test · build-concurrency · negative-tests | 语法、真实文件集、故障注入、确定性与安全负例 |
 | 16 | forbidden-suffix-test | 49 条禁止材料、路径形态、暂存清单与弱化门禁负例断言（round-152 R41 接入） |
 | 17-22 | ep-repetition · multipv-display · pgn-clock-nag · deep-clone-warning · o07-recovery-prompt · o04-pgn-worker | round-112 的六个 JS 行为护栏 |
-| 23 | round113-eval-contract-test | 48 项 White-POV / mate / 黑先映射回归，并强制 committed HTML、完整内存 assembly、真实 build 输出三方逐字节一致 |
+| 23 | round113-eval-contract-test | 55 项 White-POV / mate / 黑先映射与 ELO 双端夹取回归，并强制 committed HTML、完整内存 assembly、真实 build 输出三方逐字节一致 |
 | 24 | round113-workflow-contract-test | 实际 workflow 脚本 fixture、公开输出净化、fork 回退与全部 job timeout |
 | 25-27 | round112-run-all · round112-o03-batch-test · round112-o03-ab-diff-test | host-Java 套件、引擎选项批处理及独立固定基线 A/B |
-| 28 | round114-run-all | 11 个 Node/host-Java 子脚本、**477 条断言**（10 Node + 1 host-Java）；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地显式加入 |
-| 29 | round115-run-all | 5 个 host-Java 子脚本、111 条断言（P1-9 / P1-14 / P2-7 / P2-9 / P2-10 / P2-11 / P2-13 / P2-14 / P2-22 / P2-38 / P2-39 契约 + round-117 的原子 epoch／发布临界区／未提交 ponder 三项 + 固定基线 A/B 对照；V-06 负例在 round112-engine-error-test 内）；同样 fail closed |
-| 30 | round116-run-all | 3 个子脚本、30 条断言（P2-27/28/32/33/34/36 性能契约 + 验证器 live/manual/archived 清单 + round-117 的未缓存预览可观测性）；同样 fail closed |
-| 31-33 | wiki-facts · wiki-links · wiki-ledger | 当前事实、链接与许可台账 |
+| 28 | round114-run-all | 11 个 Node/host-Java 子脚本、**626 条断言**（10 Node + 1 host-Java）；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地显式加入 |
+| 29 | round115-run-all | 5 个 host-Java 子脚本、122 条断言（P1-9 / P1-14 / P2-7 / P2-9 / P2-10 / P2-11 / P2-13 / P2-14 / P2-22 / P2-38 / P2-39 契约 + round-117 的原子 epoch／发布临界区／未提交 ponder 三项 + 固定基线 A/B 对照；V-06 负例在 round112-engine-error-test 内）；同样 fail closed |
+| 30 | round116-run-all | 3 个子脚本、37 条断言（P2-27/28/32/33/34/36 性能契约 + 验证器 live/manual/archived 清单 + round-117 的未缓存预览可观测性）；同样 fail closed |
+| 31-35 | wiki-facts · wiki-links · wiki-ledger · r67-bench · round96-behavior-checks | 当前事实、链接、许可台账与 round-165 新增 twin/行为语料门禁 |
 
 两个门禁的比较基线是**固定**的 `f78317919818a02c1fa169a99b85cad6ebf8a1fe`（v11 传 commit SHA、v13 传 `git archive` 干净目录，172 文件树 digest `be6778e4…`）—— **不是当前 HEAD**。该基线不是任何 ref 的祖先，需 `git fetch origin <sha>` 按 SHA 取。
 

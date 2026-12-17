@@ -439,7 +439,7 @@ function _confirmSetupGameStart(){
   for(const _sp of _fieldSpecs){
     const _info=_sp[0];
     if(!_info.present)continue;
-    const _badInt=!(Number.isFinite(_info.value)&&Number.isInteger(_info.value));
+    const _badInt=!Number.isFinite(_info.value)||!Number.isInteger(_info.value);
     const _badRange=!_badInt&&(_info.value<_sp[2]||_info.value>_sp[3]);
     if(_badInt||_badRange){
       try{showToast(T(_badInt?'time_control_invalid':_sp[4]));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -617,6 +617,7 @@ if(!_vHit){
 //   the field is truthy) is normalized away here.
 promotion=_vHit.promotion||null;
 stateHistory.push({state:cloneS(gameState),selectedSquare:selectedSquare?{...selectedSquare}:null,legalMvs:[...legalMvs],moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,gameOver,clocks:_snapshotClocks()});
+_redoStack=[];
 // v1.2.3 round-56 (A4): splice(1,1) not shift() — see ui-gameflow.js for the
 //   full rationale (stateHistory[0] must always remain the initial position).
 if(stateHistory.length>200)stateHistory.splice(1,1);
@@ -813,7 +814,7 @@ if(isAIThinking&&!setupMode)return;
 //   so it is treated exactly like "nothing to undo". Real entries pushed after
 //   the restore stay fully undoable; the guard only fires at the base.
 const _undoTail=stateHistory.length?stateHistory[stateHistory.length-1]:null;
-if(stateHistory.length===0||(_undoTail&&_undoTail.recoveryBase===true)){
+if(stateHistory.length<=1||(_undoTail&&_undoTail.recoveryBase===true)){
   HapticManager.fire('BUTTON_PRESS');
   // v1.0.8 PHASE 22 supplement: error sound (nothing to undo)
   try{if(typeof playSound==='function')playSound('error');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
@@ -845,7 +846,9 @@ let steps=0;
 // (The previous code read `prev.lastMove.from`, which is the move from BEFORE the
 // one being undone — that pointed to the wrong square, so auto-select never fired.)
 let _playerMoveFrom=null;
-while(stateHistory.length>0&&steps<3){
+let _undonePlayerMove=false;
+const _aiOpeningUndo=playerColor==='black'&&moveRecords.length===1&&stateHistory.length===2&&gameState.currentTurn===playerColor;
+while(stateHistory.length>1&&steps<3){
 // v1.2.4 round-121 (R121-02): the synthetic recovery base must never be popped
 //   — not even in a LATER iteration of this loop. The entry guard above only
 //   protected the FIRST pop: after undoing the player's own move it can still
@@ -864,18 +867,22 @@ if(!prev||!prev.state){
   if(prev)stateHistory.push(prev);
   break;
 }
-// Push current state to redo stack BEFORE restoring
-_redoStack.push({state:cloneS(gameState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,clocks:_snapshotClocks()});
+// Push current state to redo stack BEFORE restoring (a player move is redoable;
+// an AI-only opening move that is popped below must not leave a redo entry).
+const _redoSnapshot={state:cloneS(gameState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,clocks:_snapshotClocks()};
 gameState=prev.state;
 // If the move being undone was a PLAYER move, capture its from-position.
 // The piece is now back at that square in the restored gameState.
+let _wasPlayerMove=false;
 if(_undoneMove?.from){
   const fromRow=_undoneMove.from.row,fromCol=_undoneMove.from.col;
   const pieceAtFrom=gameState.board[fromRow]&&gameState.board[fromRow][fromCol];
   if(pieceAtFrom?.color===playerColor){
+    _wasPlayerMove=true;_undonePlayerMove=true;
     _playerMoveFrom={row:fromRow,col:fromCol};
   }
 }
+if(!_aiOpeningUndo)_redoStack.push(_redoSnapshot);
 moveRecords=prev.moveRecords||[];lastMove=prev.lastMove;gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
 // v1.2.3 round-23 (Q3 fix): restore clocks from snapshot so the clock
 //   state stays in sync with the board state after undo.
@@ -948,7 +955,7 @@ if(_playerMoveFrom&&!gameOver){
 }else{
   selectedSquare=null;legalMvs=[];legalSet=new Set();
 }
-render();requestEngineEval();if(!gameOver&&!setupMode&&gameState.currentTurn!==playerColor){doAIMove();}}
+render();requestEngineEval();if(steps>0&&!_aiOpeningUndo&&!gameOver&&!setupMode&&gameState.currentTurn!==playerColor){doAIMove();}}
 
 function redoMove(){
 if(isAIThinking)return;
@@ -1479,7 +1486,7 @@ function getHint(){
   if(!_engineReady){showToast(T('engine_not_ready'));return;}
   // v1.0.8 PHASE 22 supplement: hint sound (柔和三角波) — requesting AI hint
   try{if(typeof playSound==='function')playSound('hint');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  isHintLoading=true;hintText='';_aiBarInfo='';aiThinkInfo=T('thinking');_hintBarInfo=T('thinking');
+  isHintLoading=true;hintText='';_aiBarInfo='';aiThinkInfo='';_hintBarInfo='';
   // v1.2.4 round-85 (PR #64 review): arm the hint watchdog (see
   //   _armHintSafetyTimer above). Cleared on normal completion paths by its
   //   own isHintLoading re-check.
@@ -2429,6 +2436,10 @@ let _pgnExportPendingResult=null;
 // v1.2.4 round-160 (N23): one identity per registration, so an older dialog poll cannot settle
 //   a later parked action (the same callback may be registered twice).
 let _pgnExportPendingToken=0;
+// v1.2.4 round-166 (CR#07): completeness snapshot of the built PGN (clock/time/annotation
+//   tags + their source signatures). The receipt rejects a truncated export and a game
+//   whose clock/time/annotation source changed after construction.
+let _pgnExportPendingIntegrity=null;
 function _pgnExportMoveSeq(){
   if(typeof moveRecords==='undefined'||!Array.isArray(moveRecords))return null;
   // v1.2.4 round-160 (N24): isCastling separates a plain king move from a Chess960 castle
@@ -2438,8 +2449,51 @@ function _pgnExportMoveSeq(){
 function _pgnExportResultNow(){
   try{return (typeof _deriveGameResult==='function')?_deriveGameResult():null;}catch(e){return null;}
 }
+function _pgnExportClockTimeSig(){
+  return (typeof moveRecords!=='undefined'&&Array.isArray(moveRecords)?moveRecords:[]).map(function(r){
+    if(!r)return '-';
+    return JSON.stringify([typeof r.clockSec==='number'?r.clockSec:null,r.time==null?null:String(r.time)]);
+  }).join('|');
+}
+function _pgnExportAnnotationsSig(){
+  try{
+    if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
+      const parts=[];
+      for(const k of _reviewEvalCache.keys()){
+        const e=typeof _reviewEvalCache.peek==='function'?_reviewEvalCache.peek(k):null;
+        parts.push(String(k)+':'+(e?JSON.stringify([e.eval,e.mate]):'null'));
+      }
+      parts.sort();
+      return parts.join(';');
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  return '';
+}
+function _pgnSaveRecordBuilt(token,pgn,includeAnn){
+  if(token===undefined||token===null)return false;
+  if(token!==_pgnExportPendingToken||!_pgnExportPendingAction)return false;
+  const recs=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords:[];
+  const hasMoves=recs.some(Boolean);
+  const timed=typeof gameClocks!=='undefined'&&!!gameClocks;
+  const needClk=timed&&hasMoves;
+  const needEmt=!timed&&recs.some(function(r){return r&&r.time;});
+  let hasEvals=false;
+  try{hasEvals=typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&_reviewEvalCache.size>0;}catch(e){}
+  const needEval=!!includeAnn&&hasEvals;
+  const text=typeof pgn==='string'?pgn:'';
+  _pgnExportPendingIntegrity={
+    pgnOk:text.length>0&&/^\s*\[Event\s+"/.test(text),
+    clockOk:!needClk||text.indexOf('[%clk ')>=0,
+    timeOk:!needEmt||text.indexOf('[%emt ')>=0,
+    annOk:!needEval||text.indexOf('[%eval ')>=0,
+    clockSig:_pgnExportClockTimeSig(),
+    annSig:_pgnExportAnnotationsSig()
+  };
+  return true;
+}
 function _pgnSaveAwaitReceipt(cb){
   _pgnExportPendingAction=cb;
+  _pgnExportPendingIntegrity=null;
   _pgnExportPendingId=null;
   _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
   _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
@@ -2471,6 +2525,7 @@ function _pgnSaveAwaitReceipt(cb){
 function _pgnSaveRefreshSnapshot(token){
   if(token===undefined||token===null)return false;
   if(token!==_pgnExportPendingToken||!_pgnExportPendingAction)return false;
+  _pgnExportPendingIntegrity=null;
   _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
   _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
   _pgnExportPendingSeq=_pgnExportMoveSeq();
@@ -2505,12 +2560,14 @@ function _pgnExportReceipt(ok,requestId){
   const _moves=_pgnExportPendingMoves;
   const _seq=_pgnExportPendingSeq;
   const _res=_pgnExportPendingResult;
+  const _integ=_pgnExportPendingIntegrity;
   _pgnExportPendingAction=null;
   _pgnExportPendingId=null;
   _pgnExportPendingGen=null;
   _pgnExportPendingMoves=null;
   _pgnExportPendingSeq=null;
   _pgnExportPendingResult=null;
+  _pgnExportPendingIntegrity=null;
   _pgnExportPendingToken++;
   _skipPGNSavePrompt=false;
   if(!cb)return;
@@ -2535,6 +2592,16 @@ function _pgnExportReceipt(ok,requestId){
   //   saved file still reads '*', so keep the current game for a fresh save.
   if(_res!==_pgnExportResultNow()){
     console.warn('[UI] _pgnExportReceipt: the game result changed after the export — follow-up skipped, please save again.');
+    try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
+  // v1.2.4 round-166 (CR#07): a receipt must also reject an export whose built PGN
+  //   lost its clock/time/annotation tags (truncated build) or whose clock/time/eval
+  //   source changed between construction and the receipt.
+  if(!_integ||!_integ.pgnOk||!_integ.clockOk||!_integ.timeOk||!_integ.annOk
+     ||_integ.clockSig!==_pgnExportClockTimeSig()
+     ||_integ.annSig!==_pgnExportAnnotationsSig()){
+    console.warn('[UI] _pgnExportReceipt: clock/time/annotation data was truncated or changed — follow-up skipped.');
     try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;
   }
@@ -2827,7 +2894,12 @@ function _showExitConfirmDialog(){
         if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function'){
           _sr=window._saveRecoverySnapshot(true);
         }
-      }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      }catch(e){
+        // v1.2.4 round-166 (CR#03): a throw while building the snapshot is a save
+        // failure too — it must enter the second confirmation, never exit silently.
+        console.warn('[UI]',e?.message?e.message:e);
+        _sr={attempted:true,skipped:false,nativeOk:false,localOk:false,reason:'error'};
+      }
       if(_sr&&_sr.attempted===true&&_sr.nativeOk!==true&&_sr.localOk!==true){
         _showExitSaveFailedDialog();
         return;

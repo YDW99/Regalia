@@ -59,7 +59,7 @@ import android.util.Log;
  *   - hash 上限 50% JVM 堆（v1.1.2 Phase 69 UCI 指南 §1.2）
  *   - moveOverhead 上限 1000ms（v1.1.2 Phase 69 UCI 指南 §2.2）
  *   - multiPV 上限 8（v1.1.2 Phase 69 UCI 指南 §2.1）
- *   - skillLevel 0-20, elo 500-3500
+ *   - skillLevel 0-20, elo 1320-3190 (UI strength-slider domain; UCI engine capability domain)
  *   - detectBigCoreCount 结果缓存（CPU 拓扑在设备生命周期内不变）
  */
 public class EngineConfigHelper {
@@ -490,8 +490,8 @@ public class EngineConfigHelper {
             if (enabled != null) limitSaved = persistField(callbacks.setLimitEloField(enabled.booleanValue()), PREF_LIMIT_ELO);
             if (elo != null) {
                 int value = elo.intValue();
-                if (value < 500) value = 500;
-                if (value > 3500) value = 3500;
+                if (value < ELO_MIN) value = ELO_MIN;
+                if (value > ELO_MAX) value = ELO_MAX;
                 eloSaved = persistField(callbacks.setEloField(value), "elo");
             }
             return new boolean[] { limitSaved, eloSaved };
@@ -1407,9 +1407,15 @@ public class EngineConfigHelper {
         return callbacks.getEngineSkillLevel();
     }
 
+    // v1.2.4 round-165 (B03): the UI strength-slider domain and the engine's
+    //   declared UCI_Elo capability domain are ONE range: Stockfish declares
+    //   `option name UCI_Elo type spin default 1320 min 1320 max 3190`.
+    private static final int ELO_MIN = 1320;
+    private static final int ELO_MAX = 3190;
+
     /**
      * Set engine UCI_LimitStrength flag and UCI_Elo value together.
-     * When enabled, the engine plays at the specified ELO (500-3500).
+     * When enabled, the engine plays at the specified ELO (1320-3190).
      * When disabled, the engine plays at full strength (modified only by
      * Skill Level).
      */
@@ -1418,8 +1424,8 @@ public class EngineConfigHelper {
     private static final String PREF_LIMIT_ELO = "limitElo";
 
     public void setEngineLimitElo(boolean enabled, int elo) {
-        if (elo < 500) elo = 500;
-        if (elo > 3500) elo = 3500;
+        if (elo < ELO_MIN) elo = ELO_MIN;
+        if (elo > ELO_MAX) elo = ELO_MAX;
         // v1.2.4 round-138: the PAIR is written under one boundary — a level-8 read must never
         //   see the new switch with the old Elo.
         synchronized (_limitEloPairLock) {
@@ -1452,8 +1458,8 @@ public class EngineConfigHelper {
      * Only effective when UCI_LimitStrength is true.
      */
     public void setElo(int elo) {
-        if (elo < 500) elo = 500;
-        if (elo > 3500) elo = 3500;
+        if (elo < ELO_MIN) elo = ELO_MIN;
+        if (elo > ELO_MAX) elo = ELO_MAX;
         persistField(callbacks.setEloField(elo), "elo");
         // round-108 (B-03): the getEngineLimitElo() gate used to be evaluated
         //   OUTSIDE any lock, so applySettings() could flip UCI_LimitStrength

@@ -26,9 +26,9 @@ _(none)_
 | path | class | reason |
 |---|---|---|
 | `verifier/runs/r62-negative-tests.sh` | archived | not referenced by any workflow; historical evidence only |
-| `verifier/runs/r67-bench.js` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/runs/r67-bench.js` | live | round-165 A04: invoked by verifier_gate run_guard (twin/linearity gate) |
 | `verifier/runs/round94-contract-checks.py` | archived | not referenced by any workflow; historical evidence only |
-| `verifier/runs/round96-behavior-checks.js` | archived | not referenced by any workflow; historical evidence only |
+| `verifier/runs/round96-behavior-checks.js` | live | round-165 A04: invoked by verifier_gate run_guard (behavior corpus gate) |
 | `verifier/v1/eval-stale-harness.js` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v10/round71-acceptance.md` | archived | not referenced by any workflow; historical evidence only |
 | `verifier/v10/run-and-log.sh` | archived | not referenced by any workflow; historical evidence only |
@@ -83,6 +83,7 @@ _(none)_
 | `verifier/v13/round113-workflow-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round114-back-runtime-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round114-chromium-spid-test.py` | manual | 本地可选执行：`python3 verifier/v13/round114-run-all.py --include-chromium`（CI 不传该参数，本沙箱无 `/usr/bin/chromium`） |
+| `verifier/v13/round166-saf-read-generation-test.py` | live | round-166 C06b: invoked by round112-run-all.py (host-Java SAF PGN read generation contract) |
 | `verifier/v13/round114-eco-cache-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round114-game-runtime-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round114-heatmap-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |

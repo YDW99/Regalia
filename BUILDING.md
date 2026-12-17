@@ -3,6 +3,32 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-166 acceptance closeout (2026-12-17)
+
+This acceptance pass fixes the B19 guard-release edge and synchronises the
+documentation counters; it rebuilds the bundle because `ui.js` changed.
+`chess.html` is now **2,020,632 bytes / 32,741 LF**, SHA-256
+`96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`
+(two consecutive `build-chess.py` runs are byte-identical). Both v11/v13 pins,
+the nine current-pointer/ledger headers and the wiki bundle facts moved in the
+same batch. Version stays 1.2.4 / 10204; no APK is built here.
+
+| check | current result |
+|---|---|
+| `syntax-checks.py` | `SYNTAX-V13 OK js_modules=10 inline_scripts=1 python_files=40` |
+| v11 source gate | `SOURCE-V11-GATE OK (27 checks)` |
+| v13 source gate | `SOURCE-V13-GATE OK (40 checks)` against the fixed external baseline `tree/` |
+| `round114-run-all.py` | 11 scripts / 626 assertions; Chromium opt-in 12 scripts / 650 assertions (24 checks) |
+| `round112` / `round115` / `round116` | 8 / 122 / 37 checks |
+
+Final closeout later on 2026-12-17 adds the B15 and B05a verifier assertions
+(no bundle input changes; `stats.html` is outside `chess.html`), bringing the
+counts to 626 / 650.
+
+Historical sections below keep the check counts measured at their own checkpoint
+(for example round-113's v13 gate was 38 checks and its `python_files=27`); do
+not rewrite them to today's numbers.
+
 ## v1.2.4 round-120 verification checkpoint (2026-12-08)
 
 Round-120 is a self-correction round: it DOES rebuild the bundle.

@@ -160,11 +160,23 @@ const fnRe = /function _pgnFirstGameSplit\(text\)\{[\s\S]*?\n\}/;
 // The header scanner block: from the cache decls to the "Extract FEN" anchor.
 const scanRe = /  let _hs=0;\n  let _nb=text\.indexOf\('\]'\),_nbFrom=0,_nbWs=-1;[\s\S]*?\n  \}\n(?=  \/\/ Extract FEN if present)/;
 
+function splitHelpers(src, fnText) {
+  const names = Array.from(new Set(fnText.match(/_pgm[A-Za-z0-9_]*/g) || [])).sort();
+  const helpers = [];
+  for (const name of names) {
+    const hm = src.match(new RegExp('function ' + name + '\\([\\s\\S]*?\\n\\}'));
+    if (!hm) { fail('splitter helper ' + name + ' not found'); return null; }
+    helpers.push(hm[0]);
+  }
+  return { names, helpers };
+}
 function extractSplitFn() {
   const tb = readTree('src/main/assets/chess.src/tablebase.js');
   const m = tb.match(fnRe);
   if (!m) { fail('_pgnFirstGameSplit not found in tablebase.js'); return null; }
-  return new Function('text', 'return (' + m[0] + ')(text);');
+  const h = splitHelpers(tb, m[0]);
+  if (!h) return null;
+  return new Function('text', h.helpers.join('\n') + '\nreturn (' + m[0] + ')(text);');
 }
 
 function extractScanFn() {
@@ -255,6 +267,13 @@ async function main() {
     fail('twin _pgnFirstGameSplit bodies differ between tablebase.js and stats.html');
   } else {
     ok('twin _pgnFirstGameSplit bodies byte-identical (' + tbFn[0].length + ' chars)');
+    const tbH = splitHelpers(tb, tbFn[0]);
+    const stH = splitHelpers(st, stFn[0]);
+    if (tbH && stH && JSON.stringify(tbH.names) === JSON.stringify(stH.names)) {
+      ok('twin splitter helper sets identical (' + tbH.names.join(',') + ')');
+    } else {
+      fail('twin splitter helper sets differ');
+    }
   }
   const stScan = st.match(scanRe);
   if (!stScan) {
