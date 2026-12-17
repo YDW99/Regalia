@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树实施 **round-161**（2026-12-15）：第九批 CodeRabbit 评审分诊 33 条，采纳 28 条已实施（不值得 5 条维持原判定），版本保持 1.2.4／10204。最新条目见 round-161 交付记录；历史记录保持 append-only。
+> **交付轮次**：本树实施 **round-166（含验收复核修正）**（2026-12-17）：round-165 遗留的 C01/C02/C06a/C06b/C07/D05 收口；**C05 lint 未本地验证，D06-B/C 因缺少原始主审查报告阻塞/未完成**；验收修正修复 B19 分析优先路径同步抛错时的护栏释放，并同步文档口径；最终收尾补齐 B15 文件导入复位与行为断言、B05a deferred i18n 断言、8 处许可台账 round-165/166 条目，round114 断言数更新为 626（Chromium opt-in 650）；版本保持 1.2.4／10204。本轮不出 APK，历史记录保持 append-only。
 
 # Regalia ♔
 
