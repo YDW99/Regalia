@@ -123,6 +123,7 @@ public final class @@CLASS@@ {
 
   // ---- production fields the two extracted methods touch -----------------
   volatile boolean engineReady = true;
+  volatile boolean _initInFlight = false;
   CountDownLatch uciOkLatchHolder;
   CountDownLatch readyOkLatchHolder;
   CountDownLatch _stopLatch;

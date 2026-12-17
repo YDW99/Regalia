@@ -278,6 +278,10 @@ final class EngineTransport {
 __NEWLINE_PATTERN__
 
     // ---- observable state ------------------------------------------------
+    // v1.2.4 round-166 (C01): fault-injection hook for the setoption -> isready
+    //   session-switch window. Set by the scenario; consumed once.
+    boolean invalidateBeforeIsready = false;
+    boolean sessionSwitchFired = false;
     final List<String> commands = new ArrayList<String>();
     boolean engineAnswersReadyOk = true;
     /** Index of the setoption command whose write fails (-1 = never). */
@@ -322,6 +326,7 @@ __BATCH_FIELDS__
      * blocking holder first and then resolves the batch confirmation.
      */
     synchronized boolean sendUciCommand(String command) {
+__SESSION_SWITCH_HOOK__
         commands.add(command);
         if (Thread.holdsLock(_readyOkLock)
                 && (sendLock == null || !Thread.holdsLock(sendLock))) {
@@ -384,6 +389,15 @@ import java.util.List;
 public final class O03Harness implements EngineConfigHelper.Callbacks {
     static final EngineTransport transport = new EngineTransport();
 __BATCH_RESULT_FIELD__
+    // v1.2.4 round-166 (C01): observe where persistence and option sends happen.
+    static boolean persistedUnderSendLock = false;
+    static boolean batchCalledUnderSendLock = false;
+    private static boolean recordPersist() {
+        if (EngineTransport.sendLock != null && Thread.holdsLock(EngineTransport.sendLock)) {
+            persistedUnderSendLock = true;
+        }
+        return true;
+    }
     private static EngineConfigHelper helper;
     private static Context context = new Context();
 
@@ -434,16 +448,16 @@ __BATCH_RESULT_FIELD__
     @Override public int getEngineSkillLevel() { return SKILL_LEVEL; }
     @Override public boolean getEngineLimitElo() { return LIMIT_ELO; }
     @Override public int getEngineElo() { return ELO; }
-    @Override public boolean setThreadsField(int v) { return true; }
-    @Override public boolean setHashField(int v) { return true; }
-    @Override public boolean setMoveOverheadField(int v) { return true; }
-    @Override public boolean setMultiPVField(int v) { return true; }
-    @Override public boolean setPonderField(boolean v) { return true; }
-    @Override public boolean setShowWDLField(boolean v) { return true; }
-    @Override public boolean setSkillLevelField(int v) { return true; }
-    @Override public boolean setLimitEloField(boolean v) { return true; }
-    @Override public boolean setEloField(int v) { return true; }
-    @Override public boolean setAutoConfigField(boolean v) { return true; }
+    @Override public boolean setThreadsField(int v) { return recordPersist(); }
+    @Override public boolean setHashField(int v) { return recordPersist(); }
+    @Override public boolean setMoveOverheadField(int v) { return recordPersist(); }
+    @Override public boolean setMultiPVField(int v) { return recordPersist(); }
+    @Override public boolean setPonderField(boolean v) { return recordPersist(); }
+    @Override public boolean setShowWDLField(boolean v) { return recordPersist(); }
+    @Override public boolean setSkillLevelField(int v) { return recordPersist(); }
+    @Override public boolean setLimitEloField(boolean v) { return recordPersist(); }
+    @Override public boolean setEloField(int v) { return recordPersist(); }
+    @Override public boolean setAutoConfigField(boolean v) { return recordPersist(); }
     @Override public boolean engineSupportsOption(String name) { return true; }
 __SEND_SET_OPTION_AND_WAIT__
 __BATCH_CALLBACK__
@@ -600,6 +614,9 @@ def build_transport(stockfish_src, has_batch):
     void callNewGame() { awaitReadyAfterNewGame("host-new-game"); }'''
         callback = ('    @Override public EngineConfigHelper.OptionBatchResult sendSetOptionBatch('
                     'java.util.List<EngineConfigHelper.OptionRequest> options) {\n'
+                    '        if (EngineTransport.sendLock != null && Thread.holdsLock(EngineTransport.sendLock)) {\n'
+                    '            batchCalledUnderSendLock = true;\n'
+                    '        }\n'
                     '        lastResult = transport.callSendSetOptionBatch(options);\n'
                     '        return lastResult;\n'
                     '    }')
@@ -785,11 +802,39 @@ def build_transport(stockfish_src, has_batch):
                 + " batchConfirmed=" + lastResult.isConfirmed() + " pending=" + transport.pendingReadyCount());
         transport.respondReadyOk();
         System.out.println("FIFO_NEW_GAME_SECOND batchConfirmed=" + lastResult.isConfirmed()
-                + " pending=" + transport.pendingReadyCount());'''
+                + " pending=" + transport.pendingReadyCount());
+
+        // v1.2.4 round-166 (C01 b): session switch injected between setoption and isready.
+        //   Both commands are still written (the pair is NOT atomic), but the request is
+        //   stamped with the old session and is cancelled instead of confirmed.
+        reset(-1, true);
+        transport.invalidateBeforeIsready = true;
+        boolean sessionSwitchResult = transport.callSendSetOptionAndWait("Hash", "32");
+        System.out.println("C01_SESSION_SWITCH result=" + sessionSwitchResult
+                + " fired=" + transport.sessionSwitchFired
+                + " pending=" + transport.pendingReadyCount()
+                + " commands=" + transport.commands);
+
+        // v1.2.4 round-166 (C01 b): persistence boundary vs option-send lock.
+        //   setEngineMoveOverhead persists OUTSIDE _engineOptionSendLock and sends the
+        //   single-option batch INSIDE it.
+        reset(-1, true);
+        helper.setEngineMoveOverhead(77);
+        System.out.println("C01_PERSIST_BOUNDARY persistedUnderSendLock=" + persistedUnderSendLock
+                + " batchUnderSendLock=" + batchCalledUnderSendLock
+                + " commands=" + transport.commands);'''
     else:
         legacy_release = '''            CountDownLatch latch = readyOkLatchHolder;
             if (latch != null) latch.countDown();'''
     out = TRANSPORT_TEMPLATE
+    session_hook = ''
+    if has_batch:
+        session_hook = ('        if ("isready".equals(command) && invalidateBeforeIsready) {\n'
+                        '            invalidateBeforeIsready = false;\n'
+                        '            sessionSwitchFired = true;\n'
+                        '            invalidateEngineSession();\n'
+                        '        }')
+    out = out.replace('__SESSION_SWITCH_HOOK__', session_hook)
     out = out.replace('__NEWLINE_PATTERN__', newline.group(0))
     out = out.replace('__STRIP_METHOD__', strip)
     out = out.replace('__WAIT_METHOD__', wait)
@@ -809,6 +854,10 @@ def build_transport(stockfish_src, has_batch):
                                  '        transport._engineSessionId = 1;\n'
                                  '        transport._readyOkOwnerReader = null;\n'
                                  '        transport.engineInfoRefreshRequests = 0;\n'
+                                 '        transport.invalidateBeforeIsready = false;\n'
+                                 '        transport.sessionSwitchFired = false;\n'
+                                 '        persistedUnderSendLock = false;\n'
+                                 '        batchCalledUnderSendLock = false;\n'
                                  '        lastResult = null;')
         harness = harness.replace('__BATCH_RESULT_PRINT__',
                                  '        if (lastResult == null) {\n'

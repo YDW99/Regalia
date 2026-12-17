@@ -183,7 +183,8 @@ function checkDocumentationContracts() {
     'forbidden-suffix-test.py is no longer wired into the battery');
   // v1.2.4 round-116: round116-run-all.py joins the battery (31 -> 32).
   // v1.2.4 round-152: forbidden-suffix-test.py joins the battery (32 -> 33).
-  assert.equal(batteryCount, 33, 'documented verifier battery size is stale');
+  // v1.2.4 round-165: r67-bench.js + round96-behavior-checks.js join (33 -> 35).
+  assert.equal(batteryCount, 35, 'documented verifier battery size is stale');
   assert.ok(verification.includes(`上跑 **${batteryCount} 项**`));
   assert.ok(verification.includes(`实际执行的 ${batteryCount} 个顶层检查项`));
   const known = fs.readFileSync(path.join(ROOT, 'docs/wiki/Known-Issues.md'), 'utf8');
@@ -195,7 +196,7 @@ function checkDocumentationContracts() {
     assert.ok(!known.includes(stale), `Known-Issues retains stale claim: ${stale}`);
   }
   assert.ok(known.includes('实际仅由 `docs/wiki/**` 和该 workflow 自身触发'));
-  pass('wiki trigger prose and the 33-item verifier battery match real workflow calls');
+  pass('wiki trigger prose and the 35-item verifier battery match real workflow calls');
 }
 
 function checkTimeouts() {

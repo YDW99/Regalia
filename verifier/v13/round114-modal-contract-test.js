@@ -269,6 +269,12 @@ check(tpl.includes('.app-modal>.dlg')&&/\.dov\{[^}]*background:var\(--overlay-bg
   check(H.run(s,'__exitCalls')===1&&s.window._exitConfirmDialogOverlay===null,'C1-2 cancelling the first exit dialog exits nothing and leaves no stale dialog');
   H.run(s,'_showExitConfirmDialog();_exitConfirmDialogOverlay._cb(true);');
   check(H.run(s,'__exitSaves')===3&&!!s.window._exitSaveFailDialogOverlay,'C1-2 after a cancelled exit, the next explicit exit still runs its save and failure confirmation');
+  // v1.2.4 round-166 (CR#03): a THROW while building the snapshot is a save failure too.
+  H.run(s,"_exitSaveFailDialogOverlay._cb(false);");
+  H.run(s,"window._saveRecoverySnapshot=function(){throw new Error('snapshot fixture');};");
+  H.run(s,"_showExitConfirmDialog();_exitConfirmDialogOverlay._cb(true);");
+  check(!!s.window._exitSaveFailDialogOverlay&&H.run(s,'__exitCalls')===1,
+        'CR#03 a snapshot-build throw enters the second exit confirmation instead of exiting silently');
 }
 
 // B4: resetting the game removes a save-failed overlay and clears its BACK hook.

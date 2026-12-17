@@ -103,5 +103,79 @@ check(run('__c6===__c5'),'R136 a 2000-deep RAV nesting returns the original text
 //   stays 0 even though isBlackToMoveStart is true.
 run("_payload={pgn:'[FEN \"4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23\"]\\n\\n23... e5 24. e4 *',moveRecords:[{from:'e7',to:'e5',piece:{type:'pawn',color:'black'},notation:'e5'},{from:'e2',to:'e4',piece:{type:'pawn',color:'white'},notation:'e4'}],evals:null,visualAnnotations:null,gameVariant:null};window.__c7=parsePGN(_payload.pgn);");
 check(run('__c7.tokenIdxBase')===0&&run('moveNumDisplay(0,__c7)')==='23...'&&run('moveNumDisplay(1,__c7)')==='24.','R136 a FEN Black start without a placeholder keeps the ply offset at 0');
+// v1.2.4 round-165 (P1-07): terminal and mate sentinels must not enter the
+//   game-complexity volatility series; the series stays bounded and unchanged.
+function renderWithEvals(pgn,evals){
+  sandbox._r165Pgn=pgn;sandbox._r165Evals=evals;
+  run("_lang='en';_payload={pgn:_r165Pgn,moveRecords:null,evals:_r165Evals,visualAnnotations:null,gameVariant:null};");
+  return run('renderStats(parsePGN(_r165Pgn),_r165Evals)');
+}
+{
+  const baseEv=[{eval:0},{eval:100},{eval:100},{eval:0}];
+  const baseHtml=renderWithEvals('1. e4 e5 2. Nf3 Nc6 *',baseEv);
+  const baseVol=stat(baseHtml,'Volatility');
+  const termHtml=renderWithEvals('1. e4 e5 2. Nf3 Nc6 *',baseEv.concat([{eval:99999,mate:0,kind:'terminal'}]));
+  const mateHtml=renderWithEvals('1. e4 e5 2. Nf3 Nc6 *',baseEv.concat([{eval:99999,mate:1}]));
+  const termVol=stat(termHtml,'Volatility'),mateVol=stat(mateHtml,'Volatility');
+  check(baseVol!==null&&Number.parseFloat(baseVol)<1000&&termVol===baseVol&&mateVol===baseVol,
+    'P1-07 terminal/mate entries are filtered so volatility stays bounded and unchanged',
+    JSON.stringify({baseVol,termVol,mateVol}));
+  check(stat(termHtml,'W Advantage Ply')===stat(baseHtml,'W Advantage Ply')
+    &&stat(mateHtml,'W Advantage Ply')===stat(baseHtml,'W Advantage Ply'),
+    'P1-07 terminal/mate entries never count as a White or Black advantage ply');
+}
+// v1.2.4 round-166 (C07/B14): linear FEN scan, suffix helper, time attribution.
+{
+  const t0=Date.now();
+  const longFen='[FEN '+' '.repeat(8000);
+  const mtLong=run('extractMoveTimes('+JSON.stringify(longFen)+')');
+  check(!!mtLong&&Date.now()-t0<1500,'R-01 long malformed [FEN stays linear without timeout');
+  const pgnQuoted='[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23"]\n\n23... e5 *';
+  const pgnUnquoted='[FEN 4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23]\n\n23... e5 *';
+  check(run('extractMoveTimes('+JSON.stringify(pgnQuoted)+').isBlackToMoveStart===true')
+    &&run('extractMoveTimes('+JSON.stringify(pgnUnquoted)+').isBlackToMoveStart===true'),
+    'R-01 quoted/escaped and unquoted FEN header both keep Black-to-move semantics');
+  const sp=run("_splitSanSuffix('O-O#!')");
+  check(sp.core==='O-O'&&sp.suffix==='#','R-04 suffix helper preserves core and check suffix',sp);
+  check(run("_splitSanSuffix('e4!?').core==='e4'&&_splitSanSuffix('e4+').suffix==='+'"),'R-04 NAG and check suffix combinations stay equivalent');
+  const tm=run("extractMoveTimes('{9s} 1. e4 {3s} e5 {2s} 1-0 {5s}')");
+  check(tm.usedTimes.length===2&&tm.usedTimes[0]===3&&tm.usedTimes[1]===2,
+    'B14 leading/trailing time comments are discarded and per-move times stay aligned',tm.usedTimes);
+}
+// v1.2.4 round-166 (C07 step exits): R-01 differentials/timing, R-04 matrix, B14 %emt.
+{
+  sandbox.__r166OldStrip=function(t){return t.replace(/\[\s*[A-Za-z]\w*\s+(?:"(?:[^"\\]|\\.)*"\s*|\S[^\]\n]*?)\]/g,'');};
+  const stripSamples=['[WhiteElo 2400]\n1. e4 *','[Bad "x" trailing]\n1. e4 *','[Tag value [bracket]] 1. e4 *','[A  x  ] 1. e4 *','[A x\n] 1. e4 *','{[Event "In"]} 1. e4 *','[A "x\\\ny"] 1. e4 *'];
+  let stripBad=0;
+  for(const t of stripSamples){if(run('_statsStripLegacyTags('+JSON.stringify(t)+')')!==sandbox.__r166OldStrip(t))stripBad++;}
+  check(stripBad===0,'R-01 linear tag stripper matches the old regex on every differential sample',stripBad);
+  for(const [label,base] of [['[A ', '[A '.repeat(8000)],['[FEN "x','[FEN "x'.repeat(8000)]]){
+    const t0=Date.now();run('extractMoveTimes('+JSON.stringify(base)+')');
+    check(Date.now()-t0<1500,'R-01 extractMoveTimes stays linear on malformed '+label+' x8000');
+  }
+  const oldCore=x=>x.replace(/[!?]+$/,'').replace(/[+#]+$/,'');
+  const oldSuf=x=>(x.replace(/[!?]+$/,'').match(/[+#]+$/)||[''])[0];
+  const oldRaw=x=>(x.match(/[+#]+$/)||[''])[0];
+  const chars=['!','?','+','#'];
+  const combos=[''];
+  for(const a of chars)combos.push(a);
+  for(const a of chars)for(const b of chars)combos.push(a+b);
+  for(const a of chars)for(const b of chars)for(const c of chars)combos.push(a+b+c);
+  let sufBad=0;
+  for(const combo of combos){
+    const x='e4'+combo;const r=run('_splitSanSuffix('+JSON.stringify(x)+')');
+    if(r.core!==oldCore(x)||r.suffix!==oldSuf(x)||r.rawSuffix!==oldRaw(x))sufBad++;
+  }
+  check(sufBad===0,'R-04 suffix helper matches the old regex outputs for every +/-/!/? combination up to length 3',sufBad);
+  check(run("_splitSanSuffix('e4+!').core==='e4'&&_splitSanSuffix('e4+!').suffix==='+'&&_splitSanSuffix('e4+!').rawSuffix===''"),'R-04 e4+! keeps the token suffix + while the raw fallback suffix stays empty like the old regex');
+  const big='e4'+'!'.repeat(100000);const t0=Date.now();run('_splitSanSuffix('+JSON.stringify(big)+')');
+  check(Date.now()-t0<500,'R-04 100k annotation suffix stays under the time bound');
+  const big2='e4+'+'#'.repeat(100000);const t1=Date.now();run('_splitSanSuffix('+JSON.stringify(big2)+')');
+  check(Date.now()-t1<500,'R-04 100k check suffix stays under the time bound');
+  const emt=run("extractMoveTimes('{ [%emt 0:00:09] } 1. e4 { [%emt 0:00:03] } e5 { [%emt 0:00:02] } 1-0 { [%emt 0:00:05] }')");
+  check(emt.usedTimes.length===2&&emt.usedTimes[0]===3&&emt.usedTimes[1]===2,
+    'B14 %emt before the first move and after the result is discarded; per-move %emt stays aligned',emt.usedTimes);
+  check(emt.usedTimes.reduce((a,b)=>a+b,0)===5,'B14 per-move %emt totals 5s across the two moves');
+}
 if(failed){console.error(`round114-stats-tactics-contract: passed=${passed} failed=${failed}`);process.exitCode=1;}
 else console.log(`round114-stats-tactics-contract: OK passed=${passed}`);

@@ -360,7 +360,7 @@ public final class StockfishNative {
     final AtomicInteger _lifecycleGeneration = new AtomicInteger();
     final Object _readyPublishLock = new Object();
     volatile ExecutorService _engineExecutor;
-    volatile boolean initStarted, engineReady;
+    volatile boolean initStarted, engineReady, _initInFlight;
     boolean shutdownRequested, _externalShutdownRequested, processAlive = true;
     int starts, restartClears, createCalls;
     Throwable startFailure;
@@ -397,16 +397,18 @@ public final class StockfishNative {
     private void startEngine() {
         starts++;
         if (startFailure != null) throw new RuntimeException(startFailure);
-        engineReady = true; initStarted = false;
+        engineReady = true; initStarted = true; _initInFlight = false;
     }
     private void postEngineError(String code, Throwable error) { errors.add(code); }
 
     @@INIT_ENGINE@@
 
-    boolean inProgressForTest() { return initStarted && !engineReady; }
+    @@IN_PROGRESS@@
+
+    boolean inProgressForTest() { return isEngineInitInProgress(); }
     void resetFixture() {
         errors.clear(); starts = 0; restartClears = 0; startFailure = null;
-        initStarted = false; engineReady = false; factory.clear();
+        initStarted = false; engineReady = false; _initInFlight = false; factory.clear();
     }
     static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
@@ -432,7 +434,7 @@ public final class StockfishNative {
     public static void main(String[] args) {
         run("normal submission starts once", () -> {
             StockfishNative n = fixture(new ScriptExecutor(0)); n.initEngine();
-            check(n.starts == 1 && n.engineReady && !n.initStarted, "normal start failed");
+            check(n.starts == 1 && n.engineReady && n.initStarted && !n._initInFlight, "normal start failed");
             check(n.errors.isEmpty(), "normal start emitted error");
             check(!n.shutdownRequested && !n._externalShutdownRequested, "fresh flags not reset");
         });
@@ -441,7 +443,7 @@ public final class StockfishNative {
             n.initEngine(); check(n.starts == 0 && n.errors.isEmpty(), "ready engine restarted");
         });
         run("in-flight engine is idempotent", () -> {
-            StockfishNative n = fixture(new ScriptExecutor(0)); n.initStarted = true;
+            StockfishNative n = fixture(new ScriptExecutor(0)); n.initStarted = true; n._initInFlight = true;
             n.initEngine(); check(n.starts == 0, "in-flight duplicate started native engine");
             check(n.errors.isEmpty(), "in-flight duplicate emitted error");
             check(n.inProgressForTest(), "in-flight marker lost");
@@ -450,7 +452,7 @@ public final class StockfishNative {
             StockfishNative n = fixture(new ScriptExecutor(1));
             factory.add(new ScriptExecutor(0)); n.initEngine();
             check(n.starts == 1 && n.errors.isEmpty(), "recreated executor did not start");
-            check(n.engineReady && !n.initStarted, "successful retry state wrong");
+            check(n.engineReady && n.initStarted && !n._initInFlight, "successful retry state wrong");
         });
         run("second rejection resets and reports once", () -> {
             StockfishNative n = fixture(new ScriptExecutor(1));
@@ -494,8 +496,22 @@ public final class StockfishNative {
             StockfishNative n = fixture(new ScriptExecutor(1)); factory.add(new ScriptExecutor(1));
             n.initEngine(); terminalChecks(n);
             n._engineExecutor = new ScriptExecutor(0); n.initEngine();
-            check(n.starts == 1 && n.engineReady, "terminal failure blocked retry");
+            check(n.starts == 1 && n.engineReady && n.initStarted && !n._initInFlight, "terminal failure blocked retry");
             check(n.errors.size() == 1, "retry duplicated error");
+        });
+        run("worker write failure leaves no in-flight marker; retry reaches ready", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.startFailure = new IllegalStateException("write failure fixture"); n.initEngine();
+            terminalChecks(n);
+            n.startFailure = null; n._engineExecutor = new ScriptExecutor(0); n.initEngine();
+            check(n.starts == 2 && n.engineReady && n.initStarted && !n._initInFlight,
+                  "retry after write failure did not reach ready");
+            check(n.errors.size() == 1, "retry duplicated the failure error");
+        });
+        run("successful publish clears in-flight marker only", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0)); n.initEngine();
+            check(!n.isEngineInitInProgress(), "in-progress stayed true after publish");
+            check(n.initStarted && n.engineReady, "initStarted/engineReady semantics changed");
         });
         System.out.println("native-contract: passed=" + passed + " failed=" + failures);
         if (failures != 0) throw new AssertionError("native initialization contract failed");
@@ -573,11 +589,19 @@ def main() -> int:
         "@@INIT_RETRY_DELAY@@", str(init_retry_delay)).replace("Log.", "Log.")
     native_java = NATIVE_TEMPLATE.replace(
         "@@INIT_ENGINE@@", method(native_source, "public void initEngine()")
+    ).replace(
+        "@@IN_PROGRESS@@", method(native_source, "public boolean isEngineInitInProgress()")
     ).replace("Log.", "NativeLog.")
 
     if args.git_rev is None:
         in_flight = method(native_source, "public boolean isEngineInitInProgress()")
-        assert "return initStarted && !engineReady;" in in_flight
+        assert "_initInFlight" in in_flight and "initStarted && !engineReady" not in in_flight, \
+            "isEngineInitInProgress must read the in-flight marker, not initStarted && !engineReady"
+        init_body = method(native_source, "public void initEngine()")
+        assert "_initInFlight = true;" in init_body and "if (_initInFlight)" in init_body, \
+            "initEngine must guard duplicate starts with _initInFlight"
+        assert "private volatile boolean _initInFlight" in native_source, \
+            "missing _initInFlight field declaration"
         assert "if (stockfishEngine != null && stockfishEngine.isEngineReady())" in main_source
         assert "initRetryCount = 0;" in main_source
         assert "statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)" in main_source, \

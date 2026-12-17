@@ -1089,7 +1089,53 @@ def main() -> None:
     else:
         engine_ok = True
     check("local engine input is absent or untracked and ignored", engine_ok)
-    if not (checks == 38):
+    # v1.2.4 round-165 (A04): lightweight static twin check — the two
+    #   _pgnFirstGameSplit bodies and their _pgm helper sets must stay in sync.
+    _st_text = text("src/main/assets/stats.html")
+    _tb_text = text("src/main/assets/chess.src/tablebase.js")
+    _fn_re = re.compile(r"function _pgnFirstGameSplit\(text\)\{[\s\S]*?\n\}")
+    _st_m = _fn_re.search(_st_text)
+    _tb_m = _fn_re.search(_tb_text)
+    _helpers_ok = bool(_st_m and _tb_m)
+    if _helpers_ok:
+        for _name in sorted(set(re.findall(r"_pgm[A-Za-z0-9_]*", _tb_m.group(0)))):
+            _hre = re.compile(r"function " + _name + r"\([\s\S]*?\n\}")
+            if not _hre.search(_st_text) or not _hre.search(_tb_text):
+                _helpers_ok = False
+                break
+    check("round-165 PGN splitter twins byte-identical with helper set",
+          bool(_helpers_ok and _st_m.group(0) == _tb_m.group(0)))
+    # v1.2.4 round-166 (A02): the PGN Worker carries helper sources by name
+    #   (`_pgnWorkerSource()` .toString() list). Every top-level helper a carried
+    #   function references must itself be carried — a missing helper made every
+    #   worker parse fail with "is not defined" and silently fall back to the
+    #   synchronous parser (o04 caught `_spaceAfterMoveNumDots`).
+    _worker_ok = False
+    try:
+        _all_fns = set(re.findall(r"^function ([A-Za-z0-9_$]+)\(", _tb_text, re.M))
+        _ws_start = _tb_text.index("function _pgnWorkerSource(){")
+        _ws_end = _tb_text.index("\n}", _ws_start) + 2
+        _worker_text = _tb_text[_ws_start:_ws_end]
+        _carried = set(re.findall(r"([A-Za-z0-9_$]+)\.toString\(\)", _worker_text))
+        _missing = set()
+        for _fname in sorted(_carried):
+            _m = re.search(r"function " + re.escape(_fname) + r"\([\s\S]*?\n\}", _tb_text)
+            if not _m:
+                _missing.add(_fname)
+                continue
+            _body = re.sub(r"/\*[\s\S]*?\*/", "", _m.group(0))
+            _body = "\n".join(_ln.split("//", 1)[0] for _ln in _body.splitlines())
+            for _ref in _all_fns:
+                if _ref != _fname and re.search(r"\b" + re.escape(_ref) + r"\s*\(", _body):
+                    if _ref not in _carried:
+                        _missing.add(_ref)
+        _worker_ok = bool(_carried) and not _missing
+        if _missing:
+            print("WORKER_HELPER_MISSING " + ",".join(sorted(_missing)))
+    except (ValueError, re.error):
+        _worker_ok = False
+    check("round-166 PGN worker helper closure complete", _worker_ok)
+    if not (checks == 40):
         raise SystemExit("FAIL: " + str(checks))
     print(f"SOURCE-V13-GATE OK ({checks} checks), fixed_base={base}")
 

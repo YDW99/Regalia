@@ -138,6 +138,156 @@ public final class SystemClock {
 }
 """
 
+WRITE_BOUNDARY_HARNESS = """import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class WriteBoundaryHarness {
+  private static final String TAG = "StockfishNative";
+  private static final int STATE_NONE = 0;
+  private final Object _writerLock = new Object();
+  private final Object _discardFlagLock = new Object();
+  private final Object stateLock = new Object();
+  private volatile int currentState = 4;
+  private volatile boolean _goIssuedForCurrentState = false;
+  private volatile boolean _discardingPonderBestmove = false;
+  private volatile long _lastStopSeq = 0;
+  private volatile long _goDispatchSeq = 0;
+  private volatile long _goClaimSeq = 0;
+  private volatile long _goSetupSeq = 0;
+  private volatile long _goOwnerSetupSeq = 0;
+  private volatile long _stopRequestedSeq = 0;
+  private volatile boolean engineReady = true;
+  private volatile boolean _lastUciWriteFailed = false;
+  private volatile OutputStreamWriter engineWriter;
+  private volatile Process engineProcess;
+  private volatile boolean processAlive = true;
+  private long _currentEnq = 0;
+  static final class Log {
+    static int d(String t, String m) { return 0; }
+    static int i(String t, String m) { return 0; }
+    static int w(String t, String m) { return 0; }
+    static int w(String t, String m, Throwable x) { return 0; }
+    static int e(String t, String m) { return 0; }
+    static int e(String t, String m, Throwable x) { return 0; }
+  }
+  final InjectWriter writer;
+  static final class InjectWriter extends OutputStreamWriter {
+    final WriteBoundaryHarness owner;
+    final List<String> lines = new ArrayList<String>();
+    boolean stopDuringGoWrite = false;
+    boolean claimDuringGoWrite = false;
+    InjectWriter(WriteBoundaryHarness owner) {
+      super(new ByteArrayOutputStream(), StandardCharsets.UTF_8);
+      this.owner = owner;
+    }
+    @Override public void write(String s) throws IOException {
+      if (s != null && s.startsWith("go ")) {
+        if (stopDuringGoWrite) {
+          stopDuringGoWrite = false;
+          owner._lastStopSeq = owner._currentEnq;
+          owner._stopRequestedSeq++;
+        }
+        if (claimDuringGoWrite) {
+          claimDuringGoWrite = false;
+          owner._goClaimSeq = owner._goDispatchSeq;
+        }
+      }
+      lines.add(s == null ? "" : s.trim());
+      super.write(s);
+    }
+    @Override public void flush() throws IOException { super.flush(); }
+  }
+  WriteBoundaryHarness() throws Exception {
+    writer = new InjectWriter(this);
+    engineWriter = writer;
+    engineProcess = new ProcessBuilder("/bin/true").start();
+  }
+  private boolean isProcessAlive() { return processAlive; }
+  private void clearPendingMultiPvJs() {}
+
+@@SEND_COMMANDS@@
+@@COMPENSATE@@
+@@SETUP_STOP@@
+
+  private static int passed = 0;
+  private static int failed = 0;
+  private static void report(String name, boolean ok, String detail) {
+    if (ok) { passed++; System.out.println("PASS " + name + " :: " + detail); }
+    else { failed++; System.out.println("FAIL " + name + " :: " + detail); }
+  }
+
+  public static void main(String[] args) throws Exception {
+    // 1) stop already covers the queued go at task entry: compensate abandons it.
+    WriteBoundaryHarness top = new WriteBoundaryHarness();
+    top._lastStopSeq = 1;
+    boolean topAbandoned = top.compensateRacedStop(1, "test");
+    report("C01 a stop before the queued task abandons at compensateRacedStop",
+           topAbandoned && top.currentState == STATE_NONE && !top.writer.lines.contains("go depth 1"),
+           "abandoned=" + topAbandoned + " state=" + top.currentState);
+
+    // 2) stop arrives AFTER compensateRacedStop (false) and BEFORE the write boundary:
+    //    the boundary sees _lastStopSeq >= enqSeq and writes nothing.
+    WriteBoundaryHarness boundary = new WriteBoundaryHarness();
+    boolean boundaryTop = boundary.compensateRacedStop(2, "test");
+    boundary._lastStopSeq = 2; // direct stop lands in between
+    boolean boundarySent = boundary.sendUciCommand("go depth 1", 2);
+    report("C01 a stop between compensate check and write boundary cancels the go with no write",
+           !boundaryTop && !boundarySent && boundary.writer.lines.isEmpty()
+               && !boundary._goIssuedForCurrentState,
+           "top=" + boundaryTop + " sent=" + boundarySent + " lines=" + boundary.writer.lines
+               + " goIssued=" + boundary._goIssuedForCurrentState);
+
+    // 3) stopArrivedDuringSetup: true covers this epoch and resets the state, false
+    //    leaves a still-live task alone.
+    WriteBoundaryHarness setupHit = new WriteBoundaryHarness();
+    setupHit._lastStopSeq = 3;
+    boolean hit = setupHit.stopArrivedDuringSetup(3, "test");
+    WriteBoundaryHarness setupMiss = new WriteBoundaryHarness();
+    setupMiss._lastStopSeq = 2;
+    boolean miss = setupMiss.stopArrivedDuringSetup(3, "test");
+    report("C01 stopArrivedDuringSetup distinguishes a covered epoch from a live one",
+           hit && setupHit.currentState == STATE_NONE && !miss && setupMiss.currentState == 4,
+           "hit=" + hit + " miss=" + miss);
+
+    // 4) active discard-flag branch: a stop lands AFTER the pre-write check while the
+    //    go is being written. The unclaimed go is published, the discard flag is armed
+    //    and a post-write stop is issued.
+    WriteBoundaryHarness active = new WriteBoundaryHarness();
+    active._currentEnq = 4;
+    active.writer.stopDuringGoWrite = true;
+    boolean activeSent = active.sendUciCommand("go depth 1", 4);
+    report("C01 a stop during the go write arms the discard flag and issues a post-write stop",
+           activeSent && active._goIssuedForCurrentState && active._discardingPonderBestmove
+               && active.writer.lines.size() == 2
+               && "go depth 1".equals(active.writer.lines.get(0))
+               && "stop".equals(active.writer.lines.get(1)),
+           "sent=" + activeSent + " goIssued=" + active._goIssuedForCurrentState
+               + " discard=" + active._discardingPonderBestmove + " lines=" + active.writer.lines);
+
+    // 5) inactive discard-flag branch: the reader already claimed this go's bestmove
+    //    while the write was in flight (_goClaimSeq == _goDispatchSeq). The stop must
+    //    NOT arm the discard flag (no bestmove will consume it) and no stop is issued.
+    WriteBoundaryHarness claimed = new WriteBoundaryHarness();
+    claimed._currentEnq = 5;
+    claimed.writer.stopDuringGoWrite = true;
+    claimed.writer.claimDuringGoWrite = true;
+    boolean claimedSent = claimed.sendUciCommand("go depth 1", 5);
+    report("C01 a stop during the write does not arm the discard flag once the bestmove is claimed",
+           claimedSent && !claimed._goIssuedForCurrentState && !claimed._discardingPonderBestmove
+               && claimed.writer.lines.size() == 1 && "go depth 1".equals(claimed.writer.lines.get(0)),
+           "sent=" + claimedSent + " goIssued=" + claimed._goIssuedForCurrentState
+               + " discard=" + claimed._discardingPonderBestmove + " lines=" + claimed.writer.lines
+               + " claim=" + claimed._goClaimSeq + "/" + claimed._goDispatchSeq);
+
+    System.out.println("WriteBoundaryHarness: passed=" + passed + " failed=" + failed);
+    if (failed != 0) throw new AssertionError("round166 C01 write-boundary contract failed");
+  }
+}"""
+
 HARNESS = """import android.os.SystemClock;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -456,6 +606,18 @@ def main() -> int:
         "restartEngine lost its failure path"
     print("PASS restartEngine has a failure path that clears the restart lock")
 
+    # v1.2.4 round-166 (C01): engine cancel interleaving contract.
+    assert "private boolean compensateRacedStop(long enqueuedSeq, String tag)" in production
+    assert "private boolean stopArrivedDuringSetup(long enqueuedSeq, String tag)" in production
+    assert "if (_lastStopSeq >= enqueuedSeq)" in production
+    ready_ok = method(production, "private void onEngineReadyOk()")
+    assert "dequeueReadyOkRequest()" in ready_ok and "confirmReadyOkRequest(request)" in ready_ok, \
+        "C01: onEngineReadyOk must drain and confirm the next pending readyok request"
+    dequeue = method(production, "private ReadyOkRequest dequeueReadyOkRequest()")
+    assert "_pendingReadyOkRequests" in dequeue and "pollFirst" in dequeue, \
+        "C01: readyok dequeue must be FIFO (pollFirst) under the readyok lock"
+    print("PASS C01 engine cancel interleaving contract (compensation, setup stop, readyok FIFO)")
+
     try:
         baseline_source = read_source(NATIVE, BASELINE_REF)
     except Exception:
@@ -470,7 +632,15 @@ def main() -> int:
 
     candidate = build("TeardownHarness", production, False)
     control = build("TeardownBaselineHarness", baseline_source, True)
-
+    boundary_src = (WRITE_BOUNDARY_HARNESS
+                    .replace('@@SEND_COMMANDS@@',
+                             method(production, 'private synchronized boolean sendUciCommand(String command)')
+                             + '\n\n'
+                             + method(production, 'private synchronized boolean sendUciCommand(String command, long enqSeq)'))
+                    .replace('@@COMPENSATE@@',
+                             method(production, 'private boolean compensateRacedStop(long enqueuedSeq, String tag)'))
+                    .replace('@@SETUP_STOP@@',
+                             method(production, 'private boolean stopArrivedDuringSetup(long enqueuedSeq, String tag)')))
     with tempfile.TemporaryDirectory(prefix="regalia-r115-teardown-") as temp:
         root = Path(temp)
         (root / "src" / "android" / "os").mkdir(parents=True)
@@ -479,6 +649,7 @@ def main() -> int:
             SYSTEM_CLOCK_STUB, encoding="utf-8")
         (root / "src" / "TeardownHarness.java").write_text(candidate, encoding="utf-8")
         (root / "src" / "TeardownBaselineHarness.java").write_text(control, encoding="utf-8")
+        (root / "src" / "WriteBoundaryHarness.java").write_text(boundary_src, encoding="utf-8")
         classes = root / "classes"
         classes.mkdir()
         compiled = subprocess.run(
@@ -486,7 +657,8 @@ def main() -> int:
              str(root / "src" / "Log.java"),
              str(root / "src" / "android" / "os" / "SystemClock.java"),
              str(root / "src" / "TeardownHarness.java"),
-             str(root / "src" / "TeardownBaselineHarness.java")],
+             str(root / "src" / "TeardownBaselineHarness.java"),
+             str(root / "src" / "WriteBoundaryHarness.java")],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
         if compiled.returncode:
@@ -497,7 +669,7 @@ def main() -> int:
             subprocess.run([java, "-cp", str(classes), name],
                            text=True, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=120)
-            for name in ("TeardownHarness", "TeardownBaselineHarness")
+            for name in ("TeardownHarness", "TeardownBaselineHarness", "WriteBoundaryHarness")
         ]
     for result in results:
         print(result.stdout, end="")

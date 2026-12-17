@@ -275,9 +275,12 @@ def test_git_baseline() -> None:
             protected = run_source_gate(worktree)
             if protected.returncode == 0 or "unchanged build dependencies and configuration" not in protected.stdout:
                 raise AssertionError("protected build configuration edit was accepted")
+            # v1.2.4 round-166 (CR#24): change ONLY the string content inside the
+            #   single-quoted Groovy literal — no embedded quote, so the file stays
+            #   syntactically valid Groovy and fails because the effective form changed.
             tampered = original_build.replace(
                 b"Create or place the keystore at that path",
-                b"Create or place the keystore at that path; delete '../version.properties'")
+                b"Create or place the keystore at that path; delete ../version.properties")
             build.write_bytes(tampered)
             protected = run_source_gate(worktree)
             if protected.returncode == 0 or "unchanged build dependencies and configuration" not in protected.stdout:

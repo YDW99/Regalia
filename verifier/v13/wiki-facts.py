@@ -217,6 +217,24 @@ def main() -> int:
                     f"{page.name}:{line}: fact:{key} marked {marked!r} "
                     f"but the repository says {computed[key]!r}"
                 )
+    # v1.2.4 round-165 (B01): narrative arithmetic inside a fact-bearing
+    #   paragraph must agree with the marked fact values. Security-Posture used
+    #   to say "94 + 13 = 106" beside a fact:bridge-methods marker of 107.
+    arithmetic = re.compile(r"(\d+)\s*\+\s*(\d+)\s*=\s*(\d+)")
+    for page in pages:
+        raw = page.read_text(encoding="utf-8")
+        for block in re.split(r"\n\s*\n", mask_fences(raw)):
+            marks = [m.group(2).strip().replace(",", "") for m in MARKER.finditer(block)]
+            if not marks:
+                continue
+            for expr in arithmetic.finditer(block):
+                a, b, total = (int(expr.group(i)) for i in (1, 2, 3))
+                if a + b != total or str(total) not in marks:
+                    line = raw[: raw.find(block) + expr.start()].count("\n") + 1
+                    problems.append(
+                        f"{page.name}:{line}: arithmetic {a}+{b}={total} "
+                        f"does not match marked fact(s) {marks!r}"
+                    )
     for key in sorted(REQUIRED):
         if key not in seen:
             problems.append(f"required fact {key!r} is not marked on any page")

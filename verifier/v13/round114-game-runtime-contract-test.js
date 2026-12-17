@@ -810,10 +810,11 @@ async function exercise(name,body){
         {recs:[__tks[0],__tks[1]],clocks:_r2},
         {recs:[__tks[0],__tks[1],__tks[2]],clocks:_r3}
       ],2);
-      window.__c14A={result:__c14Result,moves:moveRecords.length,hist:stateHistory.length,histLens:stateHistory.map(function(h){return h.moveRecords.length;}),order:__order.slice(),snapId:__restored&&__restored.white.remainingSec,cw:gameClocks.white.remainingSec,resumed:window._clockPauseStart===null};
+      window.__c14A={result:__c14Result,moves:moveRecords.length,hist:stateHistory.length,histLens:stateHistory.map(function(h){return h.moveRecords.length;}),order:__order.slice(),snapId:__restored&&__restored.white.remainingSec,cw:gameClocks.white.remainingSec,cb:gameClocks.black.remainingSec,resumed:window._clockPauseStart===null};
     `);
     check(run(s,'__c14A.result===true&&__c14A.moves===2&&__c14A.hist===2&&JSON.stringify(__c14A.histLens)===JSON.stringify([0,1])'),'C1-4 white-first continuation truncates records and keeps the two pre-branch history entries',run(s,'__c14A'));
     check(run(s,'__c14A.snapId===61&&__c14A.cw===61&&JSON.stringify(__c14A.order)===JSON.stringify(["restore","resume"])'),'C1-4 the branch-point clock snapshot is restored before the clock is rebased',run(s,'__c14A'));
+    check(run(s,'__c14A.cb===80'),'C1-4 both sides of the branch-point clock match the landing snapshot (white 61 / black 80)',run(s,'__c14A'));
     // Black-first [null] placeholder: history entries have records [null], [null,b0], ...
     run(s,`
       var b0=__mkToken(20),w0=__mkToken(21),b1=__mkToken(22),w1=__mkToken(23);
@@ -1153,6 +1154,382 @@ async function exercise(name,body){
     `);
     check(run(s,'__c18Handoff===true&&__c18HandoffTaken===20&&__c18HandoffNull===false&&__c18HandoffNullTaken===null'),'C1-8 the handoff prompt returns true only when its dialog actually opened',run(s,'({h:__c18Handoff,t:__c18HandoffTaken,n:__c18HandoffNull,nt:__c18HandoffNullTaken})'));
     check(/return _t===true\?'ok':'not-taken'/.test(src)&&/return _h===true\?'deferred':'not-taken'/.test(src),'C1-8 Java only receives ok/deferred from a strict boolean true result');
+  });
+
+  await exercise('R165 P1 control-map/setup/undo/redo contracts',async s=>{
+    // P1-03: control-map incremental signatures carry both side counts.
+    run(s,`
+      setupMode=false;playerColor='white';selectedSquare=null;legalMvs=[];legalSet=new Set();
+      gameState=initState();
+      window.__r165El={style:{},className:'',innerHTML:''};
+      window.__r165Cm1=Array.from({length:8},function(){return Array(8).fill(null);});
+      __r165Cm1[4][4]={white:[1,2],black:[]};
+      window.__r165Cm2=Array.from({length:8},function(){return Array(8).fill(null);});
+      __r165Cm2[4][4]={white:[1,2,3,4,5,6],black:[]};
+      _updateSingleSq(__r165El,null,4,4,__r165Cm1,false,null,null);
+      window.__r165Bg1=__r165El.style.background;window.__r165Sig1=__r165El._sig;
+      _updateSingleSq(__r165El,null,4,4,__r165Cm2,false,null,null);
+      window.__r165Bg2=__r165El.style.background;window.__r165Sig2=__r165El._sig;
+    `);
+    check(run(s,'__r165Bg1==="hsl(220,60%,45%)"&&__r165Bg2==="hsl(220,80%,39%)"&&__r165Sig1!==__r165Sig2'),
+      'P1-03 a same-square control-count change rewrites the background',run(s,'({a:__r165Bg1,b:__r165Bg2,s1:__r165Sig1,s2:__r165Sig2})'));
+    const uiSrc=require('fs').readFileSync(require('path').join(H.root,'src/main/assets/chess.src/ui.js'),'utf8');
+    check((uiSrc.match(/white\.length\+'\.'\+.*black\.length/g)||[]).length>=2,
+      'P1-03 both incremental signature sites encode white.length.black.length');
+    // P1-04: setup markers do not resurrect from rights / enPassantTarget.
+    run(s,`
+      setupMode=true;
+      window.__r165Marks=computeVisibleCastleMarks({setupCastleMarks:new Set(),castlingRights:{whiteKingside:true,whiteQueenside:true,blackKingside:true,blackQueenside:true},board:[],wk:{row:7,col:4},bk:{row:0,col:4}});
+      window.__r165Ep=computeVisibleEpMark({setupEpMark:null,enPassantTarget:{row:5,col:0},board:Array.from({length:8},function(){return Array(8).fill(null);}),currentTurn:'black'});
+      setupMode=false;
+    `);
+    check(run(s,'__r165Marks instanceof Set&&__r165Marks.size===0'),'P1-04 an empty setup castle mark set does not fall back to castling rights');
+    check(run(s,'__r165Ep===null'),'P1-04 setupEpMark=null does not fall back to enPassantTarget');
+    // P1-06: a new branch clears the redo stack.
+    run(s,`
+      __newGame();window.__aim=0;
+      executeMove({row:6,col:4},{row:4,col:4});
+      undoMove();
+      executeMove({row:6,col:3},{row:5,col:3});
+      window.__r165RedoLen=_redoStack.length;
+      redoMove();
+      window.__r165AfterRedo={redo:_redoStack.length,m:moveRecords.map(function(x){return x.notation;}),h:stateHistory.length};
+    `);
+    check(run(s,'__r165RedoLen===0&&__r165AfterRedo.redo===0&&__r165AfterRedo.m.join(" ")==="d3"&&__r165AfterRedo.h===2'),
+      'P1-06 executeMove after undo clears _redoStack and redoMove is a no-op',run(s,'({len:__r165RedoLen,after:__r165AfterRedo})'));
+    // P1-05: undo guards — white new game no-op; black opening AI e4 undo keeps baseline;
+    // normal player undo still works; recovery base still protected.
+    run(s,`
+      __newGame();window.__aim=0;
+      window.__r165WhiteBefore={h:stateHistory.length,m:moveRecords.length};
+      undoMove();
+      window.__r165WhiteAfter={h:stateHistory.length,m:moveRecords.length,redo:_redoStack.length,aim:__aim};
+      dlgPlayerColor='black';dlgChess960=false;dlgChess960SPID=-1;dlgBookMoves=false;dlgOpeningId=null;
+      dlgTimeControl={type:'off',baseSec:300,incrementSec:0,delaySec:0};_startGameImpl();
+      window.__aim=0;executeMove({row:6,col:4},{row:4,col:4});
+      window.__r165BlackBefore={h:stateHistory.length,m:moveRecords.length};
+      undoMove();
+      window.__r165BlackAfter={h:stateHistory.length,m:moveRecords.length,redo:_redoStack.length,aim:__aim};
+    `);
+    check(run(s,'__r165WhiteBefore.h===1&&__r165WhiteAfter.h===1&&__r165WhiteAfter.m===0&&__r165WhiteAfter.redo===0&&__r165WhiteAfter.aim===0'),
+      'P1-05 a white new game undo is a no-op',run(s,'({b:__r165WhiteBefore,a:__r165WhiteAfter})'));
+    check(run(s,'__r165BlackBefore.h===2&&__r165BlackAfter.h===1&&__r165BlackAfter.m===0&&__r165BlackAfter.redo===0&&__r165BlackAfter.aim===0'),
+      'P1-05 black-opening AI move undo keeps the baseline, redo empty and AI not retriggered',run(s,'({b:__r165BlackBefore,a:__r165BlackAfter})'));
+    run(s,`
+      playerColor='white';gameState=initState();stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null}];moveRecords=[];gameOver=null;_redoStack=[];window.__aim=0;
+      executeMove({row:6,col:4},{row:4,col:4});undoMove();
+      window.__r165NormalUndo={h:stateHistory.length,m:moveRecords.length,redo:_redoStack.length};
+      stateHistory[0].recoveryBase=true;window.__recoveryUndoBefore=stateHistory.length;undoMove();
+      window.__r165Recovery={h:stateHistory.length,redo:_redoStack.length};
+    `);
+    check(run(s,'__r165NormalUndo.h===1&&__r165NormalUndo.m===0&&__r165NormalUndo.redo===1'),'P1-05 a normal player undo still rewinds one move');
+    check(run(s,'__r165Recovery.h===1&&__r165Recovery.redo===1'),'P1-05 a synthetic recoveryBase still blocks undo');
+  });
+
+  await exercise('R166 C06a/C07 runtime contracts',async s=>{
+    const abSrc=require('fs').readFileSync(require('path').join(H.root,'src/main/assets/chess.src/ai-bridge.js'),'utf8');
+    const glSrc=require('fs').readFileSync(require('path').join(H.root,'src/main/assets/chess.src/game-logic.js'),'utf8');
+    const uiSrc=require('fs').readFileSync(require('path').join(H.root,'src/main/assets/chess.src/ui.js'),'utf8');
+    check(abSrc.indexOf('let _batchWriteMode=false;')>=0&&abSrc.indexOf('let _batchWriteMode=false;')<abSrc.indexOf('let _reviewEvalCache=new function()'),
+      'B11 batch-write binding is declared before the eval-cache constructor');
+    check(glSrc.includes('const _needNewBeforeTimed=_needNewGameForEngine;')&&glSrc.includes('if(_needNewBeforeTimed){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame'),
+      'B13 timed-dispatch catch reads the pre-try need-new snapshot so engineGoNewGame fallback is reachable');
+    check(uiSrc.includes('if(_installedLocal)_lsRaw=_persisted;'),
+      'CR15 a failed localStorage setItem no longer marks _lsRaw as the installed copy');
+    check(!glSrc.includes("aiThinkInfo=T('thinking');")&&!glSrc.includes("_aiBarInfo=T('thinking');"),
+      'S-01 translated thinking placeholder is no longer persisted in aiThinkInfo/_aiBarInfo');
+    run(s,`
+      isAIThinking=true;aiThinkInfo='';_aiBarInfo='';_lang='zh';
+      _updateAIThinkDisplay();
+      window.__s01zh=(_aiBarInfo||'')+'|'+(typeof aiThinkInfo==='string'?aiThinkInfo:'');
+      toggleLang();
+      window.__s01en=(_aiBarInfo||'')+'|'+(typeof aiThinkInfo==='string'?aiThinkInfo:'');
+    `);
+    check(run(s,"__s01zh==='|'&&__s01en==='|'&&T('thinking')==='Thinking...'"),'S-01 placeholder state is language-neutral and render resolves the current language',run(s,'({zh:__s01zh,en:__s01en,t:T("thinking")})'));
+    run(s,`
+      _ecoSearchFocused=true;_ecoBlurTimer=0;
+      document.activeElement={id:'other'};
+      window.__s03=_saveScrollState().wasEcoFocused;
+      document.activeElement={id:'ecoSearch'};
+      window.__s03on=_saveScrollState().wasEcoFocused;
+    `);
+    check(run(s,'__s03===false&&__s03on===true'),'S-03 ECO focus restore requires activeElement to be ecoSearch');
+    run(s,`
+      window.__hintRenders=__renders;window.__hintCleared=false;
+      gameOver='checkmate';isHintLoading=true;_hintBarInfo='stale';hintText='stale';
+      onHintMove('e2e4');
+      window.__hintAfter={loading:isHintLoading,bar:_hintBarInfo,hint:hintText,renders:__renders-__hintRenders};
+      gameOver=null;
+    `);
+    check(run(s,"__hintAfter.loading===false&&__hintAfter.bar===''&&__hintAfter.hint===''"),'B16 a late hint after game over is discarded and clears loading state',run(s,'__hintAfter'));
+    const sixtyNineInvalid='1. '+'zzz '.repeat(70)+'e4 '+'zzz '.repeat(930)+'*';
+    check(run(s,'_pgnSkipLimit(1000)===100&&_pgnSkipLimit(50)===15'),'B17 precheck and parser share one consecutive-skip budget helper');
+    check(run(s,'_pgnLooksParseable('+JSON.stringify(sixtyNineInvalid)+')===true'),
+      'B17 a valid move after the old 64-probe boundary is accepted by the pre-check');
+    check(run(s,"_pgnLooksParseable('1. e4 {unfinished')===true&&_pgnLooksParseable('{unfinished')===false"),
+      'B17 normal precheck positives/negatives are unchanged');
+    const tagRaw='A\\"B';
+    const tagOnce=run(s,'normalizeTagValue('+JSON.stringify(tagRaw)+')');
+    const tagTwice=run(s,'normalizeTagValue('+JSON.stringify(tagOnce)+')');
+    check(tagOnce==='A\\"B'&&tagTwice===tagOnce,
+      'CR#20 tag values are unescaped once and exported with one escape layer',{tagRaw,tagOnce,tagTwice});
+    check(run(s,"window.__r166Dec=_recoveryDecodeState({hash:'bogus',board:initState().board,posCount:[['real-key',2]],repetitionUnknown:false});window.__r166DecKey=Array.from(__r166Dec.posCount.keys())[0];__r166DecKey==='real-key'&&__r166Dec.posCount.get('bogus')===undefined"),
+      'C02 snapshot hash is not admitted into the repetition map');
+    // v1.2.4 round-166 (C07/R-02): new header scanner must be byte-equivalent to the
+    //   old anchored regex on every reported differential sample (incl. backslash-newline).
+    s.__r166OldHeaderTags=function(text){
+      const tags={};let i=0;const n=text.length;
+      const tagRe=/^\[\s*([A-Za-z0-9_]+)\s+(?:"((?:[^"\\]|\\.)*)"\s*|(\S[^\[\]\n]*?))\s*\]/s;
+      while(i<n){const c=text.charAt(i);
+        if(/\s/.test(c)){i++;continue;}
+        if(c==='{'){const e=text.indexOf('}',i+1);if(e<0)break;i=e+1;continue;}
+        if(c===';'){const e=text.indexOf('\n',i+1);if(e<0)break;i=e+1;continue;}
+        if(c!=='[')break;
+        const m=tagRe.exec(text.slice(i));if(!m)break;
+        const k=m[1].toLowerCase();
+        if(!Object.prototype.hasOwnProperty.call(tags,k))tags[k]=m[2]!==undefined?m[2]:m[3].trim();
+        i+=m[0].length;
+      }
+      return tags;
+    };
+    const hdrSamples=['[Event "line1\\\nline2"]\n[Site "x"]','[Event "A"]\n[Bad "x" trailing]','[Tag value with [bracket]]','[FEN "abc" ]','[WhiteElo 2400]','[Tag x\n]','[A "x\\\ny"]\n[Z 1]',' {c [X "y"]} [A "b"]','[A [x]\n[Site "B"]\n1. e4'];
+    let hdrBad=0;
+    for(const t of hdrSamples){
+      const a=JSON.stringify(run(s,'_pgnHeaderTags('+JSON.stringify(t)+')'));
+      const b=JSON.stringify(s.__r166OldHeaderTags(t));
+      if(a!==b)hdrBad++;
+    }
+    check(hdrBad===0,'R-02 header scanner matches the old regex on every differential sample (continuation, trailing junk, bracket, trim)',hdrBad);
+    check(JSON.stringify(run(s,'_pgnHeaderTags(\'[A [x]\\n[Site "B"]\\n1. e4\')'))==='{"a":"[x","site":"B"}',
+      'R-02 unquoted value may START with [ (leading \\S allows it) and later tags still parse');
+    const longHdr='[A '.repeat(5000);
+    const tHdr=Date.now();const hdrOut=run(s,'_pgnHeaderTags('+JSON.stringify(longHdr)+')');
+    check(Date.now()-tHdr<800&&Object.keys(hdrOut).length===0,'R-02 16k malformed header input stays linear and yields no tags');
+    check(run(s,"_spaceAfterMoveNumDots('1...a')==='1... a'&&_spaceAfterMoveNumDots('12..b')==='12.. b'&&_spaceAfterMoveNumDots('1... ') === '1... '&&_spaceAfterMoveNumDots('x1..Z')==='x1.. Z'"),
+      'R-03 move-number spacing keeps the old regex semantics');
+    const bigMove='1'.repeat(16000)+'.'.repeat(100)+'a';
+    const tMv=Date.now();const mvOut=run(s,'_spaceAfterMoveNumDots('+JSON.stringify(bigMove)+')');
+    check(Date.now()-tMv<500&&mvOut.indexOf('a')===bigMove.length&&mvOut.charAt(mvOut.length-2)===' ','R-03 16k-digit move number stays linear and inserts one space');
+    // B17 dual entry: the 69-invalid-token sample imports through BOTH the file callback
+    //   and the paste entry, not just through _pgnLooksParseable.
+    run(s,`
+      __newGame();
+      window.__r166FileImports=[];window.__r166Toasts=[];
+      showToast=function(t){__r166Toasts.push(t);};
+      importPGNAsync=function(t){__r166FileImports.push(t);return Promise.resolve(true);};
+      setPgnFileRequestActive('r166');
+      onPGNFileRead(${JSON.stringify(sixtyNineInvalid)},'r166');
+    `);
+    check(run(s,'__r166FileImports.length===1&&__r166FileImports[0].indexOf("zzz")>=0'),
+      'B17 file entry accepts a move after the old 64-probe boundary');
+    run(s,'__newGame();importPGN('+JSON.stringify(sixtyNineInvalid)+');');
+    check(run(s,'moveRecords.length>0'),'B17 paste entry imports the same sample that passed the pre-check');
+    check(uiSrc.includes('_pgnCacheOpInProgress=true;')&&uiSrc.includes('_reviewBatchCompletedSteps=null;')&&uiSrc.includes('cancelPGNImport()'),
+      'B19/CR#05/#12 review branch and analyze-first re-entry guards are present');
+  });
+
+  await exercise('R166 C06b/C06a behavior contracts (B13/B18/B19)',async s=>{
+    // B13: timed engineGo throws before dispatch; the pre-try need-new snapshot makes
+    // the 3-arg engineGoNewGame fallback reachable (old code checked the cleared flag).
+    run(s,`
+      __newGame();
+      gameState.currentTurn='black';playerColor='white';gameOver=null;setupMode=false;reviewMode=false;
+      isAIThinking=false;_aiRetryCount=0;gameOver=null;
+      gameClocks={type:'fischer',baseSec:300,incrementSec:0,delaySec:0,white:{remainingSec:300,displayRemainingSec:300,lastMoveTimestamp:performance.now()},black:{remainingSec:300,displayRemainingSec:300,lastMoveTimestamp:performance.now()}};
+      AndroidBridge.isEngineReady=function(){return true;};
+      AndroidBridge.engineGoTimed=function(){throw new Error('timed fixture');};
+      window.__fallbackNew=0;window.__fallbackPlain=0;
+      AndroidBridge.engineGoNewGame=function(){window.__fallbackNew++;};
+      AndroidBridge.engineGo=function(){window.__fallbackPlain++;};
+      showToast=function(){};
+      _needNewGameForEngine=true;
+      __realDoAIMove();
+      window.__q0=Array.from(__timers.entries()).filter(function(x){return x[1].ms===0;}).slice(-1)[0][0];
+      __timers.get(__q0).fn();
+      window.__b13={newGame:__fallbackNew,plain:__fallbackPlain,clocks:gameClocks&&gameClocks.type};
+    `);
+    check(run(s,'__b13.newGame===1&&__b13.plain===0'),'B13 timed-dispatch catch reaches the engineGoNewGame fallback via the pre-try snapshot',run(s,'__b13'));
+
+    // B18 JS: newer pick wins, older late read/failure cannot overwrite or toast.
+    run(s,`
+      __newGame();
+      window.__imports=0;window.__started=[];window.__texts=[];window.__toasts=[];
+      importPGNAsync=function(t){__imports++;__texts.push(t);return Promise.resolve(true);};
+      showToast=function(t){__toasts.push(t);};
+      AndroidBridge.openPGNFilePicker=function(id){__started.push(id);return true;};
+      importPGNFile();window.__a=__started[0];
+      importPGNFile();window.__b=__started[1];
+      onPGNFileRead('[Event "A"]\\n\\n1. e4 *',__a);
+      onPGNFileRead('[Event "B"]\\n\\n1. d4 *',__b);
+      window.__afterB={imports:__imports,texts:__texts.slice()};
+      onPGNFileRead('[Event "A-late"]\\n\\n1. c4 *',__a);
+      onPGNFileReadFailed(__a);
+      window.__afterLate={imports:__imports,texts:__texts.slice(),toasts:__toasts.slice()};
+      window.__c=__started[2];
+      onPGNFileReadFailed(__c);
+      window.__afterCurrentFail={toasts:__toasts.slice()};
+    `);
+    check(run(s,"__afterB.imports===1&&__afterB.texts.length===1&&__afterB.texts[0].indexOf('B')>=0"),
+      'B18 JS two consecutive picks: the newer file wins',run(s,'__afterB'));
+    check(run(s,'__afterLate.imports===1&&__afterLate.toasts.length===0'),
+      'B18 JS late old read/failure cannot replace the newer import or overwrite feedback',run(s,'__afterLate'));
+    check(run(s,'__afterCurrentFail.toasts.length===1'),
+      'B18 JS a failure for the active request still notifies the user',run(s,'__afterCurrentFail'));
+
+    // B19: while an analyze-first save is pending, save/import re-entry is rejected;
+    // the queued post-batch save runs once, saves its own name and releases the guard.
+    run(s,`
+      __newGame();
+      moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},promotion:null,isCastling:false,notation:'e4',time:null}];
+      _cachedOriginalPGN='';_reviewEvalCache={size:0,has:function(){return false;},peek:function(){return null;},keys:function(){return [];}};
+      _buildPGNString=function(){return '[Event "T"]\\n\\n1. e4 *';};
+      window.__saved=[];window.__saves=0;
+      AndroidBridge.savePGNCache=function(name,pgn){__saves++;__saved.push({name:name,pgn:pgn});return true;};
+      _refreshPGNCacheList=function(){};
+      window.__toastLog=[];showToast=function(t){__toastLog.push(t);};
+      window.__promptCalls=0;prompt=function(){__promptCalls++;return 'nope';};
+      _pendingPGNCacheSave={name:'batch1',includeAnn:false};
+      _pgnCacheOpInProgress=true;
+      _pgnCacheSaveCurrent();
+      _pgnCacheImport('other');
+      window.__b19guard={prompts:__promptCalls,busy:_pgnCacheOpInProgress,pending:!!_pendingPGNCacheSave,saves:__saves};
+      _triggerPendingPostBatchActions(_pendingPGNCacheSave,false);
+      _pendingPGNCacheSave=null;
+      window.__pendingTimer=Array.from(__timers.entries()).filter(function(x){return x[1].ms===150;}).slice(-1)[0][0];
+      const pt=__timers.get(__pendingTimer);__timers.delete(__pendingTimer);pt.fn();
+      window.__b19after={saves:__saves,saved:__saved.map(function(x){return x.name;}),busy:_pgnCacheOpInProgress};
+    `);
+    check(run(s,'__b19guard.prompts===0&&__b19guard.busy===true&&__b19guard.pending===true&&__b19guard.saves===0'),
+      'B19 a source-guarded second save/import during analyze-first is rejected without touching pending state',run(s,'__b19guard'));
+    check(run(s,'__b19after.saves===1&&__b19after.saved[0]==="batch1"&&__b19after.busy===false'),
+      'B19 the queued post-batch save runs once for its own name and releases the guard',run(s,'__b19after'));
+
+    // B19 acceptance (round-166): if reviewAnalyzeAll throws synchronously from
+    // the analyze-first button, the catch must release _pgnCacheOpInProgress;
+    // otherwise every later PGN-cache operation is blocked forever.
+    run(s,`
+      (function(){
+        function mk(tag){
+          return {tagName:String(tag||'').toUpperCase(),children:[],style:{},onclick:null,
+            appendChild:function(c){this.children.push(c);c.parentNode=this;return c;},
+            setAttribute:function(){},addEventListener:function(){},
+            remove:function(){if(this.parentNode){var a=this.parentNode.children,i=a.indexOf(this);if(i>=0)a.splice(i,1);}}};
+        }
+        var realCreate=document.createElement.bind(document);
+        document.createElement=function(tag){return mk(tag);};
+        var realBodyAppend=document.body.appendChild.bind(document.body);
+        document.body.appendChild=function(el){window.__b19dlgOverlay=el;};
+        window.__b19crashToast=[];showToast=function(t){__b19crashToast.push(t);};
+        window.__b19origAnalyze=reviewAnalyzeAll;
+        reviewAnalyzeAll=function(){throw new Error('B19 synchronous analyze throw');};
+        _pendingPGNCacheSave=null;_pgnCacheOpInProgress=false;
+        _pgnCacheShowPartialEvalDialog('batch-crash',false,10,0);
+        var btns=[],stack=[window.__b19dlgOverlay];
+        while(stack.length){var n=stack.pop();if(!n)continue;if(n.tagName==='BUTTON')btns.push(n);if(n.children&&n.children.length)for(var i=0;i<n.children.length;i++)stack.push(n.children[i]);}
+        var target=null;
+        for(var bi=0;bi<btns.length;bi++){if(btns[bi].textContent===T('pgn_cache_partial_eval_analyze_first'))target=btns[bi];}
+        if(target)target.onclick();
+        window.__b19crash={buttons:btns.length,target:!!target,busy:_pgnCacheOpInProgress,pending:!!_pendingPGNCacheSave,toasts:__b19crashToast.slice()};
+        reviewAnalyzeAll=window.__b19origAnalyze;
+        document.createElement=realCreate;document.body.appendChild=realBodyAppend;
+        window.__b19nextSaves=0;
+        AndroidBridge.savePGNCache=function(name,pgn){__b19nextSaves++;return true;};
+        _pgnCacheSaveCurrentImpl_SkipCoverageCheck('after-crash',false);
+        window.__b19next={saves:__b19nextSaves,busy:_pgnCacheOpInProgress};
+      })();
+    `);
+    check(run(s,'__b19crash.buttons===3&&__b19crash.target===true&&__b19crash.busy===false&&__b19crash.pending===false&&__b19crash.toasts.length===2&&__b19crash.toasts[1]===T(\'pgn_cache_save_failed\')'),
+      'B19 a synchronous analyze-first failure releases the guard and clears the pending save',run(s,'__b19crash'));
+    check(run(s,'__b19next.saves===1&&__b19next.busy===false'),
+      'B19 the next PGN-cache save is accepted after the analyze-first failure',run(s,'__b19next'));
+  });
+
+  await exercise('R166 CR#07/CR#01 receipt and cancellation behavior contracts',async s=>{
+    // CR#12: leaving review clears the completed-step set of the batch.
+    run(s,`_reviewBatchCompletedSteps=new Set([1,2]);_teardownReviewSession();window.__c12=String(_reviewBatchCompletedSteps);`);
+    check(run(s,'__c12===\'null\''),'CR#12 tearing down the review session clears _reviewBatchCompletedSteps');
+    // CR#05: committing a new review branch cancels any pending PGN import first.
+    run(s,`
+      __newGame();
+      reviewMode=true;reviewStep=2;moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},notation:'e4',isCastling:false,promotion:null},{from:{row:1,col:4},to:{row:3,col:4},notation:'e5',isCastling:false,promotion:null}];
+      reviewStates=[{state:initState(),lastMove:null},{state:initState(),lastMove:null},{state:initState(),lastMove:null}];
+      stateHistory=[{state:initState(),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:null}];
+      gameClocks=null;render=function(){};requestEngineEval=function(){};doAIMove=function(){};
+      _teardownReviewSession=function(){reviewMode=false;};_deriveReviewBaseState=function(){return initState();};
+      _invalidateCachesForUndoneMoves=function(){};_resetEvalState=function(){};
+      window.__c05Cancel=0;cancelPGNImport=function(){window.__c05Cancel++;};
+      window.__c05Result=continueFromReview(1);
+    `);
+    check(run(s,'__c05Result===true&&__c05Cancel===1'),'CR#05 continueFromReview cancels the pending PGN import before replacing state',run(s,'({r:__c05Result,c:__c05Cancel})'));
+
+    // CR#07: the save-then-continue receipt rejects truncated clock/time/annotation data
+    // and a clock/time/eval source that changed after the PGN was constructed.
+    run(s,`
+      __newGame();
+      window.__c7Runs=0;
+      showToast=function(){};
+      _showPGNExportAnnotationDialog=function(cb){window.__c7AnnCb=cb;};
+      AndroidBridge.openPGNExportFilePicker=function(pgn){window.__c7Pgn=pgn;};
+      _skipPGNSavePrompt=true;_pgnExportPendingAction=null;_pgnExportStaleTimer=0;
+      window.__c7MakeMoves=function(){moveRecords=[{from:{row:6,col:4},to:{row:4,col:4},notation:'e4',isCastling:false,promotion:null,time:null,clockSec:300}];};
+      window.__c7Clocks=function(){gameClocks={type:'fischer',baseSec:300,incrementSec:0,delaySec:0,white:{remainingSec:250,displayRemainingSec:250,lastMoveTimestamp:performance.now()},black:{remainingSec:300,displayRemainingSec:300,lastMoveTimestamp:performance.now()}};};
+      window.__c7Eval={size:1,keys:function(){return [1];},peek:function(){return {eval:50,mate:0};},has:function(){return true;},clear:function(){this.size=0;},set:function(){},delete:function(){},get:function(){return null;}};
+      window.__c7Run=function(pgn){
+        __c7MakeMoves();__c7Clocks();_reviewEvalCache=__c7Eval;
+        _buildPGNString=function(){return pgn;};
+        __c7Runs=0;_pendingActionAfterSave=function(){__c7Runs++;};
+        _savePGNYes();__c7AnnCb(true);
+        onPGNExportStarted('req-c7');_pgnExportReceipt(true,'req-c7');
+        return {runs:__c7Runs,pending:!!_pgnExportPendingAction,built:window.__c7Pgn};
+      };
+      window.__c7Good=__c7Run('[Event "T"]\\n[%clk 0:05:00]\\n1. e4 {[%clk 0:05:00] [%eval 0.50]} *');
+      window.__c7NoClk=__c7Run('[Event "T"]\\n1. e4 {[%eval 0.50]} *');
+      gameClocks=null;moveRecords[0].time='3.0';
+      window.__c7NoEmt=__c7Run('[Event "T"]\\n\\n1. e4 *');
+      moveRecords[0].time=null;
+      window.__c7NoEval=__c7Run('[Event "T"]\\n\\n1. e4 *');
+      // source change between build and receipt: mutate clockSec after construction
+      __c7MakeMoves();__c7Clocks();_reviewEvalCache=__c7Eval;
+      _buildPGNString=function(){return '[Event "T"]\\n1. e4 {[%clk 0:05:00] [%eval 0.50]} *';};
+      __c7Runs=0;_pendingActionAfterSave=function(){__c7Runs++;};
+      _savePGNYes();__c7AnnCb(true);onPGNExportStarted('req-c7e');
+      moveRecords[0].clockSec=250;_pgnExportReceipt(true,'req-c7e');
+      window.__c7Changed={runs:__c7Runs,pending:!!_pgnExportPendingAction};
+    `);
+    check(run(s,'__c7Good.runs===1&&__c7Good.pending===false'),'CR#07 a complete timed PGN with clocks/eval annotations is accepted by the receipt',run(s,'__c7Good'));
+    check(run(s,'__c7NoClk.runs===0&&__c7NoClk.pending===false'),'CR#07 a PGN truncated of [%clk] data fails the receipt and cancels the follow-up',run(s,'__c7NoClk'));
+    check(run(s,'__c7NoEmt.runs===0&&__c7NoEmt.pending===false'),'CR#07 an untimed PGN truncated of [%emt] data fails the receipt',run(s,'__c7NoEmt'));
+    check(run(s,'__c7NoEval.runs===0&&__c7NoEval.pending===false'),'CR#07 a PGN truncated of [%eval] annotations fails the receipt',run(s,'__c7NoEval'));
+    check(run(s,'__c7Changed.runs===0&&__c7Changed.pending===false'),'CR#07 changing the clock/time source after construction fails the receipt',run(s,'__c7Changed'));
+
+    // CR#01: cancel receipts settle the page attempt / pending save immediately.
+    run(s,`
+      window.__setToasts=[];showToast=function(t){__setToasts.push(t);};
+      window.__origBridgeCall=_bridgeCall;
+      _bridgeCall=function(fn){fn({exportSettings:function(){return 'engine.threads=1';},openExportFilePicker:function(){}});};
+      exportEngineSettings();
+      _bridgeCall=window.__origBridgeCall;
+      onSettingsExportStarted('setcr1');
+      window.__setStart={awaiting:_settingsExportAwaitingStart.length,map:Object.keys(_settingsExportAttempts).length};
+      onSettingsExportCancelled('setcr1');
+      window.__setAfter={awaiting:_settingsExportAwaitingStart.length,map:Object.keys(_settingsExportAttempts).length};
+    `);
+    check(run(s,'__setStart.map===1&&__setAfter.map===0&&__setAfter.awaiting===0'),
+      'CR#01 settings export cancel releases its request slot immediately',run(s,'({start:__setStart,after:__setAfter})'));
+    run(s,`
+      __newGame();
+      _showPGNExportAnnotationDialog=function(cb){window.__c1AnnCb=cb;};
+      AndroidBridge.openPGNExportFilePicker=function(pgn){window.__c1Pgn=pgn;};
+      _buildPGNString=function(){return '[Event "T"]\\n\\n1. e4 *';};
+      _skipPGNSavePrompt=true;_pgnExportPendingAction=null;_pgnExportStaleTimer=0;
+      window.__c1Runs=0;_pendingActionAfterSave=function(){__c1Runs++;};
+      _savePGNYes();__c1AnnCb(true);
+      onPGNExportStarted('pgncr1');
+      onPGNExportCancelled('pgncr1');
+      window.__c1AfterCancel={runs:__c1Runs,pending:!!_pgnExportPendingAction,timer:_pgnExportPendingTimer};
+    `);
+    check(run(s,'__c1AfterCancel.runs===0&&__c1AfterCancel.pending===false&&__c1AfterCancel.timer===0'),
+      'CR#01 PGN export cancel settles the parked save immediately without running the follow-up',run(s,'__c1AfterCancel'));
   });
 
   console.log('round114-game-runtime-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
