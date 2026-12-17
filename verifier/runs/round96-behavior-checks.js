@@ -49,10 +49,12 @@ const fSt = mkSplit(st, 'stats.html');
 const fTb = mkSplit(tb, 'tablebase.js');
 const stFnTxt = st.match(fnRe)[0];
 const tbFnTxt = tb.match(fnRe)[0];
-const stHelpers = splitHelpers(st, stFnTxt, 'stats.html').names;
-const tbHelpers = splitHelpers(tb, tbFnTxt, 'tablebase.js').names;
-ok('BUG-01 twin helper sets agree', JSON.stringify(stHelpers) === JSON.stringify(tbHelpers),
-   'stats=' + JSON.stringify(stHelpers) + ' tablebase=' + JSON.stringify(tbHelpers));
+const stHelperInfo = splitHelpers(st, stFnTxt, 'stats.html');
+const tbHelperInfo = splitHelpers(tb, tbFnTxt, 'tablebase.js');
+ok('BUG-01 twin helper sets and bodies agree',
+   JSON.stringify(stHelperInfo.names) === JSON.stringify(tbHelperInfo.names)
+   && JSON.stringify(stHelperInfo.helpers) === JSON.stringify(tbHelperInfo.helpers),
+   'stats=' + JSON.stringify(stHelperInfo.names) + ' tablebase=' + JSON.stringify(tbHelperInfo.names));
 const G1 = '[Event "A"]\n\n1. e4 e5 *';
 const G2 = '[Event "B"]\n\n1. d4 d5 *';
 const splitCases = [
@@ -69,6 +71,33 @@ for (const [label, input, expected] of splitCases) {
   ok('BUG-01 ' + label + ': twins agree', JSON.stringify(a) === JSON.stringify(b));
   ok('BUG-01 ' + label + ': block count ' + expected, b.length === expected, 'got ' + b.length);
   ok('BUG-01 ' + label + ': first block non-empty', b[0].trim() !== '');
+}
+
+// v1.2.4 round-167 (N23/N24/N25/N26/N39/N40/N59): the splitter's escape-line,
+//   tag+movetext and main-line-result contracts, asserted on BOTH production twins.
+const splitContracts = [
+  ['% line inside a comment keeps the comment open',
+   '[Event "A"]\n\n1. e4 { note\n% }\n[Event "B"]\n\n1. d4 *', 1],
+  ['% line inside a comment still allows the real close to split',
+   '[Event "A"]\n\n1. e4 { note\n% }\n} 1-0\n\n1. d4 d5 *', 2],
+  ['tag and movetext on one line: result ends the game',
+   '[Event "A"] 1. Nf3 Nf6 1-0\n\n1. d4 d5 *', 2],
+  ['tag and movetext on one line: standalone * ends the game',
+   '[Event "A"] 1. Nf3 Nf6 *\n\n1. d4 d5 *', 2],
+  ['tag-only line does not end the game',
+   '[Event "A"]\n[Result "1-0"]\n\n1. d4 d5 *', 1],
+  ['variation terminator does not end the game',
+   '[Event "A"]\n\n1. e4 (1. d4 * ) e5\n\n1. d5 Nf6 *', 1],
+  ['spaced result token ends the game',
+   '[Event "A"]\n\n1. e4 e5 1/2 - 1/2\n\n1. d4 d5 *', 2],
+  ['zero-whitespace quoted tag ends its tag section',
+   '[Event"A"] 1. Nf3 Nf6 1-0\n\n[Event "B"]\n\n1. d4 d5 *', 2],
+];
+for (const [label, input, expected] of splitContracts) {
+  const a = fTb(input), b = fSt(input);
+  ok('round-167 splitter contract: ' + label + ' (blocks=' + b.length + ')',
+     JSON.stringify(a) === JSON.stringify(b) && b.length === expected,
+     'tb=' + JSON.stringify(a.map(x => x.length)) + ' st=' + JSON.stringify(b.map(x => x.length)));
 }
 
 // ------------------------------------------------------- A03 stats corpus ---

@@ -37,6 +37,7 @@ The test has two halves:
 Run:  JAVA_HOME=<jdk> python3 verifier/v13/round112-saf-i18n-test.py
 """
 from pathlib import Path
+import json
 import os
 import re
 import subprocess
@@ -127,6 +128,43 @@ check("document.getElementById('_engineConfigOverlay')" in source,
       'C3-5 the import callback removes the engine-config overlay by its exact id')
 check("if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay')" in source,
       'C3-5 the engine-config overlay removal stays null-safe and keeps the file-browser cleanup')
+
+
+# v1.2.4 round-167 (K82): the checks above only prove the string exists. Run the callback's
+#   own JS against a page that holds the engine-config overlay, the file-browser overlay and
+#   an unrelated dialog: only the two named overlays may disappear.
+def _c35_script(text):
+    match = re.search(r'callbacks\.postJsCallback\(\s*"((?:[^"\\]|\\.)*_engineConfigOverlay(?:[^"\\]|\\.)*)"\s*\)',
+                      text)
+    return bytes(match.group(1), 'utf-8').decode('unicode_escape') if match else ''
+
+
+def _run_c35(ids):
+    page = ('var showEngineConfig=true;var __present=new Set(' + json.dumps(ids) + ');'
+            'var __removed=[];'
+            'var document={getElementById:function(id){return __present.has(id)?'
+            '{remove:function(){if(__present.delete(id))__removed.push(id);}}:null;}};'
+            + _c35_script(source) +
+            '\nconsole.log(JSON.stringify({removed:__removed.slice().sort(),'
+            'left:Array.from(__present).sort(),shown:showEngineConfig}));\n')
+    with tempfile.TemporaryDirectory(prefix='regalia-r112-c35-') as tmp:
+        jsfile = Path(tmp) / 'page.js'
+        jsfile.write_text(page, encoding='utf-8')
+        res = subprocess.run(['node', str(jsfile)], capture_output=True, text=True)
+        if res.returncode != 0:
+            raise SystemExit('FAIL the C3-5 callback script did not run: ' + res.stderr)
+        return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+check(bool(_c35_script(source)), 'C3-5 the import callback JS expression can be extracted from the Java source')
+c35_all = _run_c35(['_engineConfigOverlay', '_fileBrowserOverlay', '_setupStartConfirm'])
+check(c35_all == {'removed': ['_engineConfigOverlay', '_fileBrowserOverlay'],
+                  'left': ['_setupStartConfirm'], 'shown': False},
+      'C3-5 the callback deletes both overlays and leaves an unrelated dialog open')
+c35_no_engine = _run_c35(['_fileBrowserOverlay', '_setupStartConfirm'])
+check(c35_no_engine == {'removed': ['_fileBrowserOverlay'],
+                        'left': ['_setupStartConfirm'], 'shown': False},
+      'C3-5 the file-browser overlay is cleaned up even when the engine-config overlay is absent')
 
 if failures:
     raise SystemExit('round112-saf-i18n-test: source gate FAILED')

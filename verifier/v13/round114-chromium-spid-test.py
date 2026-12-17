@@ -74,10 +74,14 @@ def main():
         if args.git_rev:
             serve_dir = pathlib.Path(tmp)
             bundle_name = 'chess-baseline.html'
-            data = subprocess.run(
-                ['git', 'show', args.git_rev + ':src/main/assets/chess.html'],
-                cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout
-            (serve_dir / bundle_name).write_bytes(data)
+            # v1.2.4 round-167 (K88): A12 also loads stats.html. Serve it from the SAME
+            #   revision — a worktree copy would mix two revisions and a missing file 404s.
+            for rev_path, local_name in (('src/main/assets/chess.html', bundle_name),
+                                         ('src/main/assets/stats.html', 'stats.html')):
+                data = subprocess.run(
+                    ['git', 'show', args.git_rev + ':' + rev_path],
+                    cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout
+                (serve_dir / local_name).write_bytes(data)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(serve_dir))
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -151,7 +155,9 @@ def main():
                 # its data attribute, keeps the board/title and survives relabeled nav text.
                 page2 = browser.new_page(viewport={'width': 800, 'height': 1100}, locale='en-US')
                 page2.on('pageerror', lambda exc: errors.append(str(exc)))
-                page2.goto(f'http://127.0.0.1:{server.server_port}/stats.html', wait_until='load')
+                stats_nav = page2.goto(f'http://127.0.0.1:{server.server_port}/stats.html', wait_until='load')
+                check(stats_nav is not None and stats_nav.ok,
+                      'A12 the stats page navigation succeeds before any page function runs')
                 exported = page2.evaluate("""() => {
                   window.AndroidBridge = {exportStatsHTML: function(h){ window.__exported = h; }};
                   _lang = 'en';

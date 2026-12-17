@@ -269,8 +269,11 @@ async function main() {
     ok('twin _pgnFirstGameSplit bodies byte-identical (' + tbFn[0].length + ' chars)');
     const tbH = splitHelpers(tb, tbFn[0]);
     const stH = splitHelpers(st, stFn[0]);
-    if (tbH && stH && JSON.stringify(tbH.names) === JSON.stringify(stH.names)) {
+    if (tbH && stH && JSON.stringify(tbH.names) === JSON.stringify(stH.names) &&
+        JSON.stringify(tbH.helpers) === JSON.stringify(stH.helpers)) {
       ok('twin splitter helper sets identical (' + tbH.names.join(',') + ')');
+    } else if (tbH && stH && JSON.stringify(tbH.names) === JSON.stringify(stH.names)) {
+      fail('twin splitter helper bodies differ (' + tbH.names.join(',') + ')');
     } else {
       fail('twin splitter helper sets differ');
     }

@@ -172,12 +172,15 @@ public final class SafReadGenerationHarness {
   String readPgnFromUri(Uri uri, String requestId) throws Throwable {
     started.add(requestId);
     if (blockSet.contains(requestId)) {
-      boolean saw = false;
+      // v1.2.4 round-167 (K101/K102): `started` only proves this line ran, not that the
+      //   wait loop was entered, so a cancel that lands before the first sleep was invisible.
+      //   Observe the interrupt FLAG on entry and on exit as well as InterruptedException.
+      boolean saw = Thread.interrupted();
       while (!released.contains(requestId)) {
         try { Thread.sleep(5L); }
         catch (InterruptedException ie) { saw = true; }
       }
-      if (saw) interruptedObserved.add(requestId);
+      if (saw || Thread.interrupted()) interruptedObserved.add(requestId);
     }
     if (failSet.contains(requestId)) throw new IOException("fixture failure " + requestId);
     String c = contentByReq.get(requestId);
@@ -220,17 +223,20 @@ public final class SafReadGenerationHarness {
     h._pendingPgnRequestId = "A"; h._pendingPgnRequestClaimed = false;
     h.handlePGNImportResult(new Intent());
     waitFor(() -> started.contains("A"), 2000L);
+    final Thread workerA = h._pgnReadThread; // v1.2.4 round-167 (K103): keep it, a fixed sleep proves nothing
     h._pendingPgnRequestId = "B"; h._pendingPgnRequestClaimed = false;
     h.handlePGNImportResult(new Intent());
+    final Thread workerB = h._pgnReadThread;
     waitFor(() -> h.posted.size() >= 1, 2000L);
     released.add("A"); // A ignores the interrupt and returns late
-    waitFor(() -> interruptedObserved.contains("A"), 2000L);
-    Thread.sleep(150L);
+    workerA.join(2000L);
+    workerB.join(2000L);
     boolean onlyB = h.posted.size() == 1 && h.posted.get(0).contains("PGN_B")
         && h.posted.get(0).contains("\"B\"") && !h.posted.get(0).contains("PGN_A");
     report("B18 consecutive imports: the newer pick wins and the late old read is discarded",
-           onlyB && interruptedObserved.contains("A"),
-           "posted=" + h.posted + " interruptedA=" + interruptedObserved.contains("A"));
+           onlyB && interruptedObserved.contains("A") && !workerA.isAlive() && !workerB.isAlive(),
+           "posted=" + h.posted + " interruptedA=" + interruptedObserved.contains("A")
+           + " workerA=" + workerA.isAlive() + " workerB=" + workerB.isAlive());
 
     // 2) cancel interrupts the active read and invalidates its result.
     final SafReadGenerationHarness c = new SafReadGenerationHarness();
@@ -238,13 +244,14 @@ public final class SafReadGenerationHarness {
     c._pendingPgnRequestId = "C"; c._pendingPgnRequestClaimed = false;
     c.handlePGNImportResult(new Intent());
     waitFor(() -> started.contains("C"), 2000L);
+    final Thread workerC = c._pgnReadThread; // captured before cancel clears the field
     c.cancelPendingPgnRead();
     released.add("C");
-    waitFor(() -> interruptedObserved.contains("C"), 2000L);
-    Thread.sleep(150L);
+    workerC.join(2000L);
     report("B18 cancelPendingPgnRead interrupts the worker and posts no success receipt",
-           interruptedObserved.contains("C") && c.posted.isEmpty(),
-           "interrupted=" + interruptedObserved.contains("C") + " posted=" + c.posted);
+           interruptedObserved.contains("C") && c.posted.isEmpty() && !workerC.isAlive(),
+           "interrupted=" + interruptedObserved.contains("C") + " posted=" + c.posted
+           + " alive=" + workerC.isAlive());
 
     // 3) current failure receipt carries requestId AND generation.
     final SafReadGenerationHarness f = new SafReadGenerationHarness();
@@ -264,11 +271,13 @@ public final class SafReadGenerationHarness {
     s._pendingPgnRequestId = "E"; s._pendingPgnRequestClaimed = false;
     s.handlePGNImportResult(new Intent());
     waitFor(() -> started.contains("E"), 2000L);
+    final Thread workerE = s._pgnReadThread;
     s.cancelPendingPgnRead();
     released.add("E");
-    Thread.sleep(200L);
+    workerE.join(2000L);
     report("B18 stale failure after cancel posts no receipt",
-           s.posted.isEmpty(), "posted=" + s.posted);
+           s.posted.isEmpty() && !workerE.isAlive(),
+           "posted=" + s.posted + " alive=" + workerE.isAlive());
 
     // 5) teardown drops a worker result, then a later valid pick still succeeds.
     final SafReadGenerationHarness g = new SafReadGenerationHarness();
