@@ -82,6 +82,7 @@ function scanBattery(script) {
   let inFunction = false;
   let deferred = false;
   let flushAt = -1;
+  const flushes = [];
   const lines = script.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
@@ -97,11 +98,15 @@ function scanBattery(script) {
     }
     if (line === 'defer_guardrails=1') { deferred = true; continue; }
     if (line === 'defer_guardrails=0') { deferred = false; continue; }
-    if (line === 'run_queued') { if (flushAt < 0) flushAt = i; continue; }
+    if (line === 'run_queued') {
+      flushes.push({ at: i, depth });
+      if (depth === 0 && flushAt < 0) flushAt = i;
+      continue;
+    }
     const match = line.match(/^run_guard\s+(\S+)\s+(\S+)$/);
     if (match) calls.push({ file: match[1], runner: match[2], depth, deferred, at: i });
   }
-  return { calls, flushAt };
+  return { calls, flushAt, flushes };
 }
 
 async function execute(script, sandbox) {
@@ -215,8 +220,12 @@ function checkDocumentationContracts() {
     /^\s+(REGALIA_STAGE_MANIFEST="\$STAGE_MANIFEST"\s+)?python3\s+verifier\/v13\/source-gate\.py\s+--base\s+"\$REGALIA_R77_BASE"\s*$/gm,
   )];
   assert.equal(gateBranches.length, 2, 'the v13 source-gate if/else branches lost their exact invocation shape');
-  assert.equal(gateBranches.filter((match) => match[1]).length, 1,
-    'exactly one v13 source-gate branch may carry REGALIA_STAGE_MANIFEST');
+  // round-169 (#93/#94): the STAGE_MANIFEST prefix belongs to the then-branch
+  //   (gateBranches[0]), never to the else-branch; swapping them must fail.
+  assert.ok(gateBranches[0][1],
+    'the then-branch v13 source-gate call must pass REGALIA_STAGE_MANIFEST');
+  assert.equal(gateBranches[1][1], undefined,
+    'the else-branch v13 source-gate call must not pass REGALIA_STAGE_MANIFEST');
   const gateBefore = unzip.slice(0, gateBranches[0].index).trimEnd().split('\n').pop();
   assert.match(gateBefore, /^\s*if \[ -n "\$STAGE_MANIFEST" \]; then\s*$/,
     'the first v13 source-gate call is not directly the then-branch of STAGE_MANIFEST');
@@ -245,8 +254,11 @@ function checkDocumentationContracts() {
     const hits = battery.calls.filter((call) => call.file === required);
     assert.equal(hits.length, 1, `${required} is not invoked exactly once on the battery path`);
     assert.equal(hits[0].depth, 0, `${required} sits inside a branch that may never run`);
-    assert.ok(!hits[0].deferred || battery.flushAt > hits[0].at,
-      `${required} is deferred and never flushed by run_queued`);
+    // round-169 (#95/#96/#97): only a TOP-LEVEL run_queued is reachable; a flush
+    //   parked inside a branch (e.g. if false) must not satisfy the deferred check.
+    assert.ok(!hits[0].deferred || (battery.flushAt > hits[0].at
+      && battery.flushes.some((flush) => flush.depth === 0 && flush.at > hits[0].at)),
+      `${required} is deferred and never flushed by a top-level run_queued`);
   }
   pass('the two verifier/runs harnesses are reached once each on the normal gate path');
   assert.ok(verification.includes(`上跑 **${batteryCount} 项**`));
@@ -261,6 +273,29 @@ function checkDocumentationContracts() {
   }
   assert.ok(known.includes('实际仅由 `docs/wiki/**` 和该 workflow 自身触发'));
   pass('wiki trigger prose and the 35-item verifier battery match real workflow calls');
+}
+
+function checkTrustedHarnessBootstrap() {
+  const unzip = workflow('unzip-folder-optimized.yml');
+  // round-169 (idx 85): a PR base that predates a new harness must bootstrap it
+  //   without ever reading gate code from the PR head.
+  assert.ok(unzip.includes('git archive "$TRUSTED_SHA" verifier/v11 verifier/v13'),
+    'v11/v13 must still be archived from TRUSTED_SHA');
+  assert.ok(unzip.includes('HARNESS_SHA="$TRUSTED_SHA"'),
+    'non-PR events must keep the harnesses on TRUSTED_SHA');
+  const pinIndex = unzip.search(/HARNESS_SHA='[0-9a-f]{40}'/);
+  assert.ok(pinIndex > 0, 'the bootstrap pin must be a literal 40-hex commit');
+  const guardIndex = unzip.indexOf('= "pull_request" ] \\');
+  assert.ok(guardIndex > 0 && guardIndex < pinIndex,
+    'the bootstrap pin must sit behind the pull_request-only guard');
+  assert.ok(unzip.includes('! git cat-file -e "$TRUSTED_SHA:verifier/runs/round96-behavior-checks.js"'),
+    'the base must be checked for the harness before bootstrapping');
+  assert.ok(unzip.includes("grep -Eq '^[0-9a-f]{40}$'") && unzip.includes("grep -Eq '^0{40}$'"),
+    'the bootstrap pin must be validated as 40-hex and non-zero');
+  assert.match(unzip, /git archive "\$HARNESS_SHA"[^\n]*\n\s+verifier\/runs\/r67-bench\.js verifier\/runs\/round96-behavior-checks\.js/,
+    'both harnesses must be archived from HARNESS_SHA');
+  assert.ok(!/pull_request\.head\.sha/.test(unzip), 'the workflow must never trust the PR head');
+  pass('PR harness bootstrap is PR-only, pinned to a literal 40-hex commit and fails closed');
 }
 
 function checkTimeouts() {
@@ -291,6 +326,7 @@ function checkTimeouts() {
 async function main() {
   checkTimeouts();
   checkDocumentationContracts();
+  checkTrustedHarnessBootstrap();
 
   const issueScript = actionScript('issue-auto-label.yml', 'Auto-label Issue');
   const invalid = [undefined, '', '   ', 'abc', '0', '-1', '1.5', '12abc', '9007199254740992'];

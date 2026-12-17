@@ -134,8 +134,16 @@ check("if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay')" in
 #   own JS against a page that holds the engine-config overlay, the file-browser overlay and
 #   an unrelated dialog: only the two named overlays may disappear.
 def _c35_script(text):
+    # round-169 (#89): scope the dispatch to handleImportResult() BEFORE the read
+    #   worker starts, so moving the overlay cleanup into the read-failure catch
+    #   can no longer satisfy the extraction.
+    entry = text.find('public void handleImportResult(')
+    if entry < 0:
+        return ''
+    read_start = text.find('new Thread', entry)
+    dispatch = text[entry:read_start] if read_start >= 0 else text[entry:]
     match = re.search(r'callbacks\.postJsCallback\(\s*"((?:[^"\\]|\\.)*_engineConfigOverlay(?:[^"\\]|\\.)*)"\s*\)',
-                      text)
+                      dispatch)
     return bytes(match.group(1), 'utf-8').decode('unicode_escape') if match else ''
 
 

@@ -255,6 +255,8 @@ import android.content.Context;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public final class PgnRenameHarness {
   static int passed=0,total=0;
@@ -289,6 +291,25 @@ public final class PgnRenameHarness {
     if(!d.mkdirs()) throw new IllegalStateException("mkdirs failed");
     write(new File(d,"blocker.txt"),"x");
     return d;
+  }
+  // round-169 (#88): controlled interleaving at the tag-read -> metadata-read
+  //   boundary of listCaches(). The probe blocks inside getTags (which listCaches
+  //   must call under CACHE_LOCK) so a concurrent save/setTags can prove whether
+  //   the returned entry stays a single consistent version.
+  static volatile Thread probeReader=null;
+  static volatile CountDownLatch probeTagRead=null;
+  static volatile CountDownLatch probeProceed=null;
+  static final class ProbeCache extends PgnCacheManager {
+    ProbeCache(Context ctx){ super(ctx); }
+    @Override public String getTags(String name){
+      String result=super.getTags(name);
+      if(Thread.currentThread()==probeReader&&"race-a".equals(name)){
+        probeTagRead.countDown();
+        try{ probeProceed.await(2000L,TimeUnit.MILLISECONDS); }
+        catch(InterruptedException ie){ Thread.currentThread().interrupt(); }
+      }
+      return result;
+    }
   }
   public static void main(String[] args) throws Exception {
     File root=new File(args[0]);
@@ -395,6 +416,43 @@ public final class PgnRenameHarness {
     }
     reader.join(2000L);
     check(done.getCount()==0&&listedDuring[0]!=null&&listedDuring[0].contains("list-a"),"B05 listCaches completes after the lock is released");
+
+    // ---- v1.2.4 round-169 (#88): tag/metadata snapshot consistency ----------
+    check(mgr.save("race-a","1. e4"),"B05-race save race-a");
+    check(mgr.setTags("race-a",tags("oldtag")),"B05-race setTags race-a");
+    ProbeCache pmgr=new ProbeCache(ctx);
+    probeTagRead=new CountDownLatch(1);probeProceed=new CountDownLatch(1);
+    final String[] raceListed={null};
+    Thread raceReader=new Thread(new Runnable(){public void run(){raceListed[0]=pmgr.listCaches();}});
+    probeReader=raceReader;
+    raceReader.start();
+    boolean sawTag;
+    try{ sawTag=probeTagRead.await(2000L,TimeUnit.MILLISECONDS); }
+    catch(InterruptedException ie){ throw new RuntimeException(ie); }
+    final CountDownLatch writerDone=new CountDownLatch(1);
+    Thread raceWriter=new Thread(new Runnable(){public void run(){
+      pmgr.save("race-a","1. d4 d5 2. c4 e6");
+      pmgr.setTags("race-a",tags("newtag"));
+      writerDone.countDown();
+    }});
+    raceWriter.start();
+    boolean finishedEarly;
+    try{ finishedEarly=writerDone.await(300L,TimeUnit.MILLISECONDS); }
+    catch(InterruptedException ie){ throw new RuntimeException(ie); }
+    probeProceed.countDown();
+    raceReader.join(2000L);raceWriter.join(2000L);
+    probeReader=null;
+    String listedRace=raceListed[0]==null?"":raceListed[0];
+    // the harness JSONArray stub stringifies each JSONObject (quotes are backslash-escaped);
+    // unescape so the entry extraction below reads the same fields regardless of that stub.
+    listedRace=listedRace.replace(String.valueOf((char)92)+Q, String.valueOf(Q));
+    int raceIdx=listedRace.indexOf(Q+"name"+Q+":"+Q+"race-a"+Q);
+    int raceEnd=raceIdx<0?-1:listedRace.indexOf("}",raceIdx);
+    String raceEntry=(raceIdx>=0&&raceEnd>raceIdx)?listedRace.substring(raceIdx,raceEnd):"";
+    check(sawTag&&!finishedEarly&&raceEntry.contains(Q+"size"+Q+":"+Q+"5"+Q)&&raceEntry.contains("oldtag")&&!raceEntry.contains("newtag"),
+      "B05 listCaches pairs the old tag with the old size and blocks a concurrent save");
+    check(mgr.getTags("race-a").equals(tags("newtag"))&&mgr.get("race-a").contains("d4"),
+      "B05 the blocked save commits after listCaches releases the lock");
     System.out.println("pgn-rename-checks passed="+passed+" total="+total);
   }
 }

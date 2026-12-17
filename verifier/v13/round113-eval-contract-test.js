@@ -201,15 +201,19 @@ check(contentEl.innerHTML.includes('Move Quality')&&contentEl.innerHTML.includes
 run("engineSettingsData={elo:2800,limitStrength:true};window.__eloSent=[];_bridgeCall=function(f){f({setEngineLimitElo:function(en,elo){window.__eloSent.push(elo);}});};renderEngineConfigAndUpdate=function(){};");
 for(const [input,want] of [[0,1320],[500,1320],[1320,1320],[3190,3190],[3500,3190],[2800.7,2800],[NaN,2800],[Infinity,2800]]){
   const lit=Number.isNaN(input)?'NaN':(input===Infinity?'Infinity':String(input));
-  run('_applyConfigElo('+lit+');window.__r165Elo=__eloSent[__eloSent.length-1];');
-  check(run('__r165Elo')===want&&run('engineSettingsData.elo')===want,'B03 JS _applyConfigElo('+lit+') clamps to '+want,run('__r165Elo'));
+  // round-169 (#91): reset the bridge log per call and require exactly one new call
+  //   with the expected value, so an early return cannot reuse the previous result.
+  run('window.__eloSent=[];_applyConfigElo('+lit+');window.__r165Calls=__eloSent.slice();');
+  check(run('__r165Calls.length===1&&__r165Calls[0]==='+want+'&&engineSettingsData.elo==='+want),
+    'B03 JS _applyConfigElo('+lit+') clamps to '+want,run('__r165Calls'));
 }
 // round-167 (K84): the field goes through _commitEloInput(); emptying it must keep the
 //   committed 3190, not fall back to the helper's 2800 default.
-run("engineSettingsData={elo:3190,limitStrength:true};window.__eloSent=[];window.__eloInput={value:'',valueAsNumber:NaN};");
-run("_commitEloInput(window.__eloInput);window.__r167Elo=__eloSent[__eloSent.length-1];");
-check(run('__eloInput.value')===3190&&run('engineSettingsData.elo')===3190&&run('__r167Elo')===3190,
-  'K84 _commitEloInput() on an emptied field keeps the committed 3190 in the field, the config and the bridge');
+// round-169 (#92): a real <input> stores value as a string; model that setter.
+run("engineSettingsData={elo:3190,limitStrength:true};window.__eloSent=[];window.__eloInput={_v:'',valueAsNumber:NaN,get value(){return this._v;},set value(v){this._v=String(v);}};");
+run("_commitEloInput(window.__eloInput);window.__r167Calls=__eloSent.slice();");
+check(run('__eloInput.value')==='3190'&&run('engineSettingsData.elo')===3190&&run('__r167Calls.length===1&&__r167Calls[0]===3190'),
+  'K84 _commitEloInput() on an emptied field keeps the committed 3190 in the field, the config and the bridge',run('__r167Calls'));
 
 console.log(`round113-eval-contract: passed=${passed} total=${total}`);
 if(passed!==total)process.exitCode=1;

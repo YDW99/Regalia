@@ -121,9 +121,10 @@ public final class AtomicFileStoreHarness {
     boolean nullDirThrew=false;
     try{AtomicFileStore.fsyncDirectoryBestEffort(null);}catch(Throwable t){nullDirThrew=true;System.out.println("EXCEPTION "+t);}
     check(!nullDirThrew,"a null directory is a logged no-op and never throws");
-    // v1.2.4 round-168 (B03): the legacy "<target>.<digits>.tmp" residue and the current
-    //   ".regalia-*.tmp" residue are swept; a user-named file, an orphan without its target,
-    //   the target itself and a fresh temp are left alone.
+    // v1.2.4 round-168 (B03) + round-169 (J54): only the writer's own ".regalia-*.tmp"
+    //   residue is provably ours and swept. The pre-sweep "<target>.<digits>.tmp" shape has
+    //   no ownership proof (a committed user file can match it), so it is kept, as are a
+    //   user-named file, an orphan legacy temp, the target itself and a fresh temp.
     File sweepDir=new File(dir,"sweep"); sweepDir.mkdirs();
     File sweepTarget=new File(sweepDir,"game.pgn"); Files.write(sweepTarget.toPath(),"t".getBytes(StandardCharsets.UTF_8));
     File legacyTemp=new File(sweepDir,"game.pgn.123456789.tmp"); Files.write(legacyTemp.toPath(),"old".getBytes(StandardCharsets.UTF_8));
@@ -135,8 +136,9 @@ public final class AtomicFileStoreHarness {
     legacyTemp.setLastModified(staleAt); newTemp.setLastModified(staleAt);
     userFile.setLastModified(staleAt); orphanLegacy.setLastModified(staleAt);
     int swept=AtomicFileStore.sweepStaleTemps(sweepDir,60L*60L*1000L,0L);
-    check(swept==2,"legacy and current temp residues are swept (got "+swept+")");
-    check(!legacyTemp.exists()&&!newTemp.exists(),"legacy <target>.<digits>.tmp and .regalia-*.tmp residues removed");
+    check(swept==1,"only the owned .regalia-*.tmp residue is swept (got "+swept+")");
+    check(!newTemp.exists(),"owned .regalia-*.tmp residue removed");
+    check(legacyTemp.isFile(),"legacy <target>.<digits>.tmp is kept (no ownership proof)");
     check(userFile.isFile()&&sweepTarget.isFile()&&orphanLegacy.isFile()&&freshTemp.isFile(),"user file, target, orphan legacy temp and fresh temp are kept");
     System.out.println("atomic-checks passed="+passed+" total="+total+" concurrent_writes=96");
   }

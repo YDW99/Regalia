@@ -171,6 +171,13 @@ def main():
                   };
                   const content = document.getElementById('content');
                   content.innerHTML = _renderStatsBoard(parsed) + renderStats(parsed, []);
+                  // round-169 (#98/#99): prove the renamed nav row really exists
+                  //   BEFORE export, so its absence afterwards proves removal.
+                  const navBefore = content.querySelector('[data-stats-nav]');
+                  const navTextsBefore = navBefore
+                    ? Array.from(navBefore.querySelectorAll('button')).map(function(b){ return b.textContent; })
+                    : [];
+                  const preHasNav = !!navBefore && navTextsBefore.indexOf('CHANGED-nav_first') >= 0;
                   _exportStaticHTML();
                   T = oldT;
                   const html = window.__exported || '';
@@ -178,6 +185,8 @@ def main():
                   const wrap = doc.getElementById('statsBoardWrap');
                   return {
                     html,
+                    preHasNav,
+                    navTextsBefore,
                     hasOuter: html.includes('statsBoardOuter'),
                     hasTitle: html.includes('<title>'),
                     cells: wrap ? wrap.children.length : 0,
@@ -185,6 +194,8 @@ def main():
                     hasNavText: html.includes('statsNavFirst') || html.includes('CHANGED-nav_first') || html.includes('⏮'),
                   };
                 }""")
+                check(exported['preHasNav'],
+                      'A12 the board starts with the renamed data-stats-nav row before export', exported)
                 check(exported['hasOuter'] and exported['hasTitle'] and exported['cells'] == 64,
                       'A12 static export keeps statsBoardOuter, title and all 64 board cells', exported)
                 check(not exported['hasNavAttr'] and not exported['hasNavText'],

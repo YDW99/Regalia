@@ -577,13 +577,31 @@ def build_transport(stockfish_src, has_batch):
     extra_helpers = ''
     extra_scenarios = ''
     if has_batch:
+        # round-169 (#90): keep the production dequeue verbatim under a renamed
+        #   method and expose the original name as a host wrapper so a fault can
+        #   be injected between dequeue and confirmation while onEngineReadyOk()
+        #   remains the production entry point under test.
+        dequeue_src = extract_method(code, 'private ReadyOkRequest dequeueReadyOkRequest()')
+        dequeue_prod = dequeue_src.replace(
+            'private ReadyOkRequest dequeueReadyOkRequest(',
+            'private ReadyOkRequest productionDequeueReadyOkRequest(', 1)
+        dequeue_wrapper = '''    boolean invalidateAfterDequeue = false;
+    private ReadyOkRequest dequeueReadyOkRequest() {
+        ReadyOkRequest request = productionDequeueReadyOkRequest();
+        if (invalidateAfterDequeue) {
+            invalidateAfterDequeue = false;
+            if (request != null) invalidateEngineSession();
+        }
+        return request;
+    }'''
         batch = '\n'.join([
             extract_method(code, 'private static final class ReadyOkRequest'),
             extract_method(code, 'private boolean awaitReadyOkRequest('),
             extract_method(code, 'private void failPendingReadyOkRequests()'),
             extract_method(code, 'private EngineConfigHelper.OptionBatchResult sendSetOptionBatch('),
             extract_method(code, 'private void onEngineReadyOk()'),
-            extract_method(code, 'private ReadyOkRequest dequeueReadyOkRequest()'),
+            dequeue_prod,
+            dequeue_wrapper,
             extract_method(code, 'private boolean confirmReadyOkRequest('),
             extract_method(code, 'private void invalidateEngineSession()'),
             extract_method(code, 'private void scheduleOptionBatchWatchdog('),
@@ -613,13 +631,12 @@ def build_transport(stockfish_src, has_batch):
     }
     void respondReadyOk() { _readyOkOwnerReader = Thread.currentThread(); onEngineReadyOk(); }
     void respondReadyOkFromRetiredReader() { onEngineReadyOk(); }
-    /** round-164: dequeue the head, invalidate the session, then exercise production confirmation. */
+    /** round-169 (#90): enter through production onEngineReadyOk(); the dequeue
+     *  wrapper injects the session invalidation between dequeue and confirmation. */
     void respondReadyOkAfterDequeueInvalidated() {
         _readyOkOwnerReader = Thread.currentThread();
-        ReadyOkRequest request = dequeueReadyOkRequest();
-        if (request == null) return;
-        invalidateEngineSession();
-        confirmReadyOkRequest(request);
+        invalidateAfterDequeue = true;
+        onEngineReadyOk();
     }
     int pendingReadyCount() {
         synchronized (_readyOkLock) { return _pendingReadyOkRequests.size(); }
@@ -872,6 +889,7 @@ def build_transport(stockfish_src, has_batch):
                                  '        transport._readyOkOwnerReader = null;\n'
                                  '        transport.engineInfoRefreshRequests = 0;\n'
                                  '        transport.invalidateBeforeIsready = false;\n'
+                                 '        transport.invalidateAfterDequeue = false;\n'
                                  '        transport.sessionSwitchFired = false;\n'
                                  '        persistedUnderSendLock = false;\n'
                                  '        batchCalledUnderSendLock = false;\n'
