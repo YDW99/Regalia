@@ -22,12 +22,15 @@ jobs:
           curl -fsSL --retry 3 -o /tmp/files.tar.xz "https://aka.doubaocdn.com/s/uRrOj4oSBU"
           echo "e659dab5783da8763fd79942ff1470a16ea03926c66727e38bc5f72cc71461ab  /tmp/files.tar.xz" | sha256sum -c -
           tar -xJf /tmp/files.tar.xz -C .
-      - name: Commit verifier protected files
+      - name: Commit workflow file
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add verifier/v11 verifier/v13
-          git status --short
-          git commit -m "v1.2.4 round-166: direct-push protected verifier closeout"
-          git push origin HEAD:upload
+          git add .github/workflows/unzip-folder-optimized.yml
+          git diff --cached --stat
+          git commit -m "v1.2.4 round-166: add twin gates to upload workflow"
+          if ! git push origin HEAD:upload 2>/tmp/push.err; then
+            echo "::error::$(tr '\n' ' ' < /tmp/push.err | cut -c1-800)"
+            exit 1
+          fi
