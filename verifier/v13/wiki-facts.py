@@ -220,7 +220,11 @@ def main() -> int:
     # v1.2.4 round-165 (B01): narrative arithmetic inside a fact-bearing
     #   paragraph must agree with the marked fact values. Security-Posture used
     #   to say "94 + 13 = 106" beside a fact:bridge-methods marker of 107.
-    arithmetic = re.compile(r"(\d+)\s*\+\s*(\d+)\s*=\s*(\d+)")
+    # v1.2.4 round-167 (K104): each number must match WHOLE (thousands separators included),
+    #   so "2,020,000 + 632 = 2,020,632" can neither be read as "000 + 632 = 2" nor accept
+    #   the truncated "10 + 10 = 20" of "10 + 10 = 20,000".
+    number = r"(?<![\d,])(\d{1,3}(?:,\d{3})+|\d+)(?!\d)(?!,\d)"
+    arithmetic = re.compile(number + r"\s*\+\s*" + number + r"\s*=\s*" + number)
     for page in pages:
         raw = page.read_text(encoding="utf-8")
         for block in re.split(r"\n\s*\n", mask_fences(raw)):
@@ -228,7 +232,7 @@ def main() -> int:
             if not marks:
                 continue
             for expr in arithmetic.finditer(block):
-                a, b, total = (int(expr.group(i)) for i in (1, 2, 3))
+                a, b, total = (int(expr.group(i).replace(",", "")) for i in (1, 2, 3))
                 if a + b != total or str(total) not in marks:
                     line = raw[: raw.find(block) + expr.start()].count("\n") + 1
                     problems.append(

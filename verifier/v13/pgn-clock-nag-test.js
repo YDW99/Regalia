@@ -189,9 +189,17 @@ H.check(ok(a1)&&a1.csl==='[%csl Gf6,Rd8,Bf6]'&&a1.cslRed==='[%csl Rf6]','A1 %csl
 const roundtrip=inBundle([
  'const pgn=\'[Event "A1"]\\n\\n1. e4 {[%cal Yd8f6,Yg7f6,Yf6d8,Bf6d8,Bf6f7,Bf6g7,Bf6c6][%csl Gf6,Rd8]} e5 {[%cal Rf2e1,Ge1d2,Ge1e2,Ge1f2,Ge1d1,Yd8f6,Yf6d8,Yg7f6,Bf6d8,Bf6f7,Bf6g7,Bf6c6][%csl Rf2]} 2. Nf3 *\';',
  'const imported=importPGN(pgn);',
+ // round-167 (K81): an export that deleted a blue arrow IN PLACE would still make the
+ //   second export identical, so snapshot the live cache before and after each export.
+ 'const snap=function(){const a=[];_visualAnnotationsCache.forEach(function(v,k){',
+ '  a.push(String(k)+":"+v.csl.map(x=>x.color+x.square).join(",")+"|"+v.cal.map(x=>x.color+x.from+x.to).join(",")+"|"+v.imported);});',
+ '  return a.join(";");};',
+ 'const snap0=snap();',
  'const out1=_buildPGNString(false,true);',
+ 'const snap1=snap();',
  'const out2=_buildPGNString(false,true);',
- 'return {imported:imported,out1:out1,out2:out2,',
+ 'const snap2=snap();',
+ 'return {imported:imported,out1:out1,out2:out2,snap0:snap0,snap1:snap1,snap2:snap2,',
  '  cal1:(out1.match(/\\[%cal [^\\]]*\\]/g)||[]),',
  '  csl1:(out1.match(/\\[%csl [^\\]]*\\]/g)||[]) };'
 ]);
@@ -202,6 +210,8 @@ H.check(ok(roundtrip)&&roundtrip.cal1[0]==='[%cal Yd8f6,Yg7f6,Yf6d8,Bf6f7,Bf6g7,
 H.check(ok(roundtrip)&&roundtrip.cal1[1]==='[%cal Rf2e1,Ge1d2,Ge1e2,Ge1f2,Ge1d1,Yd8f6,Yf6d8,Yg7f6,Bf6f7,Bf6g7,Bf6c6]','A1 move 2 drops exactly Bf6d8 and keeps order',roundtrip&&roundtrip.cal1&&roundtrip.cal1[1]);
 H.check(ok(roundtrip)&&roundtrip.csl1[0]==='[%csl Gf6,Rd8]'&&roundtrip.csl1[1]==='[%csl Rf2]','A1 %csl annotations are unchanged',roundtrip&&roundtrip.csl1);
 H.check(ok(roundtrip)&&roundtrip.out1===roundtrip.out2,'A1 re-exporting the filtered PGN is idempotent');
+H.check(ok(roundtrip)&&roundtrip.snap0===roundtrip.snap2&&roundtrip.snap0===roundtrip.snap1&&roundtrip.snap0.indexOf('Bf6d8')>=0&&roundtrip.snap0.indexOf('Yf6d8')>=0,
+ 'A1 exporting twice leaves the live annotation cache byte-identical (the filtered blue arrow is not deleted in place)');
 
 // C2-4: numeric NAGs must be integers; existing ranges/text stay unchanged.
 const nagint=inBundle([
