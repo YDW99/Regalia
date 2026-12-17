@@ -49,6 +49,7 @@ CHECKS = [
     ('WORK-01/O-10 export cleanup + daemon', 'round112-export-cleanup-test.py'),
     ('WORK-04     progress payload equivalence', 'round112-progress-snapshot-test.py'),
     ('WORK-04     progress hot-path benchmark', 'round112-progress-benchmark.py'),
+    ('C06b        SAF PGN read generation receipts', 'round166-saf-read-generation-test.py'),
 ]
 
 def stop_check(proc):
