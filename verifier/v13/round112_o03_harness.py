@@ -392,6 +392,11 @@ __BATCH_RESULT_FIELD__
     // v1.2.4 round-166 (C01): observe where persistence and option sends happen.
     static boolean persistedUnderSendLock = false;
     static boolean batchCalledUnderSendLock = false;
+    // v1.2.4 round-167 (K83): a setter that never persists at all also leaves
+    //   persistedUnderSendLock=false, so record the call itself.
+    static int moveOverheadPersists = 0;
+    static int moveOverheadValue = -1;
+    static boolean moveOverheadPersistUnderSendLock = false;
     private static boolean recordPersist() {
         if (EngineTransport.sendLock != null && Thread.holdsLock(EngineTransport.sendLock)) {
             persistedUnderSendLock = true;
@@ -450,7 +455,13 @@ __BATCH_RESULT_FIELD__
     @Override public int getEngineElo() { return ELO; }
     @Override public boolean setThreadsField(int v) { return recordPersist(); }
     @Override public boolean setHashField(int v) { return recordPersist(); }
-    @Override public boolean setMoveOverheadField(int v) { return recordPersist(); }
+    @Override public boolean setMoveOverheadField(int v) {
+        moveOverheadPersists++;
+        moveOverheadValue = v;
+        moveOverheadPersistUnderSendLock = EngineTransport.sendLock != null
+                && Thread.holdsLock(EngineTransport.sendLock);
+        return recordPersist();
+    }
     @Override public boolean setMultiPVField(int v) { return recordPersist(); }
     @Override public boolean setPonderField(boolean v) { return recordPersist(); }
     @Override public boolean setShowWDLField(boolean v) { return recordPersist(); }
@@ -822,6 +833,9 @@ def build_transport(stockfish_src, has_batch):
         helper.setEngineMoveOverhead(77);
         System.out.println("C01_PERSIST_BOUNDARY persistedUnderSendLock=" + persistedUnderSendLock
                 + " batchUnderSendLock=" + batchCalledUnderSendLock
+                + " moveOverheadPersists=" + moveOverheadPersists
+                + " moveOverheadValue=" + moveOverheadValue
+                + " moveOverheadPersistUnderSendLock=" + moveOverheadPersistUnderSendLock
                 + " commands=" + transport.commands);'''
     else:
         legacy_release = '''            CountDownLatch latch = readyOkLatchHolder;
@@ -858,6 +872,9 @@ def build_transport(stockfish_src, has_batch):
                                  '        transport.sessionSwitchFired = false;\n'
                                  '        persistedUnderSendLock = false;\n'
                                  '        batchCalledUnderSendLock = false;\n'
+                                 '        moveOverheadPersists = 0;\n'
+                                 '        moveOverheadValue = -1;\n'
+                                 '        moveOverheadPersistUnderSendLock = false;\n'
                                  '        lastResult = null;')
         harness = harness.replace('__BATCH_RESULT_PRINT__',
                                  '        if (lastResult == null) {\n'

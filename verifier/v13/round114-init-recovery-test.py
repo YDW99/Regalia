@@ -397,9 +397,24 @@ public final class StockfishNative {
     private void startEngine() {
         starts++;
         if (startFailure != null) throw new RuntimeException(startFailure);
-        engineReady = true; initStarted = true; _initInFlight = false;
+        // v1.2.4 round-167 (K94/K95): the readiness publish is the PRODUCTION block spliced
+        //   in below — a dropped `_initInFlight = false;` must fail here, not be masked by a
+        //   stub that clears the marker itself.
+        publishReadyForTest();
     }
     private void postEngineError(String code, Throwable error) { errors.add(code); }
+
+    // v1.2.4 round-167 (K94/K95): production's successful-publish block; only the host-side
+    //   process start (startEngine above) is replaced.
+    volatile long _engineSessionId = 0L;
+    private boolean shutdownLandedSince(final int genAtStart) {
+        return genAtStart != _lifecycleGeneration.get() || shutdownRequested;
+    }
+    void publishReadyForTest() {
+        final int genAtStart = _lifecycleGeneration.get();
+        final long sessionAtStart = _engineSessionId;
+        @@PUBLISH@@
+    }
 
     @@INIT_ENGINE@@
 
@@ -528,7 +543,12 @@ def production_int(source: str, name: str) -> int:
     match = re.search(r"\b%s\s*=\s*(\d[\d_]*)[Ll]?\s*;" % re.escape(name), source)
     if not match:
         raise AssertionError(name + " is not a plain integer literal in MainActivity")
-    return int(match.group(1).replace("_", ""))
+    literal = match.group(1).replace("_", "")
+    # v1.2.4 round-167 (K96): Java reads a leading-zero literal as OCTAL (`010` is 8), so a
+    #   decimal-only reader must refuse it instead of silently reading 10.
+    if len(literal) > 1 and literal[0] == "0":
+        raise AssertionError(name + " is not a decimal integer literal: " + match.group(1))
+    return int(literal)
 
 
 def main() -> int:
@@ -587,10 +607,34 @@ def main() -> int:
     ).replace("@@HANDOFF@@", handoff_src).replace("@@HANDOFF_CASE@@", handoff_case).replace(
         "@@HANDOFF_TIMEOUT@@", handoff_timeout).replace("@@INIT_MAX_RETRIES@@", str(init_max_retries)).replace(
         "@@INIT_RETRY_DELAY@@", str(init_retry_delay)).replace("Log.", "Log.")
+    # v1.2.4 round-167 (K97): a --git-rev baseline predating the in-flight marker has no
+    #   isEngineInitInProgress(); keep the harness shape with the older predicate there. A
+    #   default run must still fail loudly when the method disappears.
+    try:
+        in_progress_src = method(native_source, "public boolean isEngineInitInProgress()")
+    except AssertionError:
+        if args.git_rev is None:
+            raise
+        in_progress_src = ("    public boolean isEngineInitInProgress() {\n"
+                           "        return initStarted && !engineReady;\n"
+                           "    }")
+    # v1.2.4 round-167 (K94/K95): execute the PRODUCTION readiness-publish block, so the
+    #   success case observes the real `_initInFlight = false;` and not a stub's.
+    try:
+        publish_src = method(native_source, "boolean processDiedBeforePublish = false;")
+    except AssertionError:
+        if args.git_rev is None:
+            raise
+        publish_src = ("        synchronized (_readyPublishLock) {\n"
+                       "            engineReady = true;\n"
+                       "            _initInFlight = false;\n"
+                       "        }")
     native_java = NATIVE_TEMPLATE.replace(
         "@@INIT_ENGINE@@", method(native_source, "public void initEngine()")
     ).replace(
-        "@@IN_PROGRESS@@", method(native_source, "public boolean isEngineInitInProgress()")
+        "@@IN_PROGRESS@@", in_progress_src
+    ).replace(
+        "@@PUBLISH@@", publish_src
     ).replace("Log.", "NativeLog.")
 
     if args.git_rev is None:
