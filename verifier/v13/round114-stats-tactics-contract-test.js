@@ -177,5 +177,17 @@ function renderWithEvals(pgn,evals){
     'B14 %emt before the first move and after the result is discarded; per-move %emt stays aligned',emt.usedTimes);
   check(emt.usedTimes.reduce((a,b)=>a+b,0)===5,'B14 per-move %emt totals 5s across the two moves');
 }
+// v1.2.4 round-166 (B15): both import entry points clear the FEN view selection.
+{
+  run("globalThis.__b15RenderCalls=0;render=function(){__b15RenderCalls++;};prompt=function(){return '1. d4 d5 *';};document.querySelector=function(){return null;};_haptic=function(){};");
+  run("_payload={pgn:null,moveRecords:null,evals:null};_fenSelected=true;_selectedMoveIdx=4;");
+  run("_statsPastePGN();");
+  check(run("_fenSelected===false&&_selectedMoveIdx===-1&&_payload.pgn==='1. d4 d5 *'&&__b15RenderCalls===1"),
+    'B15 paste import clears FEN selection and resets move selection');
+  run("_payload={pgn:null,moveRecords:null,evals:null};_fenSelected=true;_selectedMoveIdx=4;_statsSetImportToken('b15-current');");
+  run("onStatsPGNFileRead('1. e4 e5 *',false,'b15-current');");
+  check(run("_fenSelected===false&&_selectedMoveIdx===-1&&_payload.pgn==='1. e4 e5 *'&&__b15RenderCalls===2"),
+    'B15 file import clears FEN selection and resets move selection');
+}
 if(failed){console.error(`round114-stats-tactics-contract: passed=${passed} failed=${failed}`);process.exitCode=1;}
 else console.log(`round114-stats-tactics-contract: OK passed=${passed}`);

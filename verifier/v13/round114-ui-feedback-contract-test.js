@@ -48,6 +48,17 @@ for(const lang of ['zh','en']){
   }
 }
 check(run("T('file_picker_no_data').zh")===undefined,'translation lookup returns a localized string, not a key object');
+// v1.2.4 round-166 (B05a): deferred i18n key and result toast snapshots.
+{
+  check(run("_i18n.deferred&&typeof _i18n.deferred.zh==='string'&&_i18n.deferred.zh.length>0&&typeof _i18n.deferred.en==='string'&&_i18n.deferred.en.length>0"),
+    'B05a deferred i18n key has non-empty Chinese and English entries');
+  run("globalThis.__b05aToasts=[];showToast=function(message){__b05aToasts.push(String(message));};_settingsImportGen=1;_settingsImportPanelGen=0;");
+  for(const [lang,expected] of [['zh','设置导入成功 [延迟生效: elo:engine stopped]'],['en','Settings imported [Deferred: elo:engine stopped]']]){
+    run(`_lang=${JSON.stringify(lang)};__b05aToasts.length=0;onSettingsImported({success:true,message:'ok',keys:[{key:'elo',applied:false,deferred:'engine stopped'}]});`);
+    const out=run('__b05aToasts.slice()');
+    check(out.length===1&&out[0]===expected,`B05a deferred settings import result snapshot matches ${lang}`,out);
+  }
+}
 check(run("_i18n.file_picker_no_data.zh.length>0&&_i18n.file_picker_no_data.en.length>0&&_i18n.file_picker_unavailable.zh.length>0&&_i18n.file_picker_unavailable.en.length>0&&_i18n.engine_unavailable_bridge.zh.length>0&&_i18n.engine_unavailable_bridge.en.length>0"),'all three picker messages have Chinese and English entries');
 
 const statsHtml=fs.readFileSync(path.join(root,'src/main/assets/stats.html'),'utf8');
