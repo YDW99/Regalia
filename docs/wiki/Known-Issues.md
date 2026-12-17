@@ -57,7 +57,7 @@ PY
 
 根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-<!-- fact:bundle-sha256 -->08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12<!-- /fact -->
+<!-- fact:bundle-sha256 -->0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html
@@ -71,7 +71,7 @@ python3 verifier/v13/wiki-ledger.py
 
 `README.md`、`BUILDING.md`、`PRIVACY.md`、`PATCH-NOTES.md` 和验证器索引保留了较长的逐轮历史。具体字节数、行数和轮次位置会持续变化，本页不再沉积一组无法自动复算的数字。
 
-**使用方式**：当前操作先读文件前置的通用说明与 [Wiki](Home)；历史记录用于追溯，不应覆盖当前构建、隐私或安全边界。更新日志保持由上至下从新到旧，新增条目不得把旧事实改写成当前事实。**例外**：仓库根 `README.md` 的轮次记录是**按轮次追加**（最旧在上、最新在下），与 `Home.md` 第 48 行的说明一致；`verifier/README.md` 同样保留按轮追加的验证器索引；本页其余文档一律从新到旧。
+**使用方式**：当前操作先读文件前置的通用说明与 [Wiki](Home)；历史记录用于追溯，不应覆盖当前构建、隐私或安全边界。更新日志保持由上至下从新到旧，新增条目不得把旧事实改写成当前事实。**例外**：仓库根 `README.md` 的轮次记录是**按轮次追加**（最旧在上、最新在下），与 `Home.md` 第 48 行的说明一致；`PATCH-NOTES.md` 的逐条记录按 append-only 约定追加到文件末尾（最新在下）；`verifier/README.md` 同样保留按轮追加的验证器索引；本页其余文档一律从新到旧。
 
 ## 七、version.properties 不是 Release 发布证明
 

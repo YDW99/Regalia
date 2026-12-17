@@ -151,13 +151,15 @@ public class ChessWebViewClient extends WebViewClient {
         Log.i(TAG, "Page loaded: " + url); // mobsf-ignore: android_logging
         // v1.2.4 round-84 (R77 ROB-10): only OUR chess.html page may trigger
         //   engine init. onPageFinished also fires for about:blank (the
-        //   fallback/teardown paths load it right before destroy()), for
-        //   error pages and for subframe navigations — running
-        //   initEngineAfterPermissions() for those starts Stockfish with no
-        //   JS bridge attached, or re-arms init retries on a WebView that is
-        //   being destroyed. The gate mirrors shouldOverrideUrlLoading's
-        //   file:///android_asset/ allow-list (line 67) and additionally
-        //   requires the chess.html document itself.
+        //   fallback/teardown paths load it right before destroy()) and for
+        //   error pages — running initEngineAfterPermissions() for those
+        //   starts Stockfish with no JS bridge attached, or re-arms init
+        //   retries on a WebView that is being destroyed. The gate mirrors
+        //   shouldOverrideUrlLoading's file:///android_asset/ allow-list
+        //   (line 67) and additionally requires the chess.html document itself.
+        // v1.2.4 round-169 (J55): corrected — the platform calls onPageFinished
+        //   for the MAIN FRAME only; subframe navigations do NOT fire it (do not
+        //   look for subframe loads here).
         if (url == null || !url.startsWith("file:///android_asset/chess.html")) {
             Log.d(TAG, "onPageFinished: non-app page — skipping engine init"); // mobsf-ignore: android_logging
             return;
@@ -173,10 +175,10 @@ public class ChessWebViewClient extends WebViewClient {
             //   the fallback path had to clean up by hand.
             // v1.2.4 round-108 (R-13): isActivityDestroyed() — the union of
             //   MainActivity's own flag (set at the START of onDestroy) and the
-            //   framework's isDestroyed() (set after onDestroy returns). The
-            //   framework method alone returned false in exactly the window this
-            //   guard exists for, letting initEngineAfterPermissions() arm an
-            //   engine while onDestroy was shutting one down.
+            //   framework's isDestroyed(). v1.2.4 round-169 (J64): AOSP sets
+            //   mDestroyed BEFORE dispatching onDestroy(), so the framework method is
+            //   already true while onDestroy() runs; the union is kept as a
+            //   conservative check, not because of an ordering window.
             if (activity.isFinishing() || MainActivity.isActivityDestroyed(activity)) {
                 Log.d(TAG, "onPageFinished: Activity is finishing/destroyed — skipping engine init"); // mobsf-ignore: android_logging
                 return;

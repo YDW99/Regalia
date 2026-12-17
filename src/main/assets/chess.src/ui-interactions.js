@@ -50,7 +50,7 @@
 //   exactly. v1.2.3 round-28: added baseSec to the snapshot (was missing —
 //   only mattered for PGN [TimeControl] tag which reads gameClocks.baseSec,
 //   but restoring it keeps the snapshot complete).
-function _snapshotClocks(){
+function _snapshotClocks(turnOverride){
   if(typeof gameClocks==='undefined'||!gameClocks)return null;
   // v1.2.4 round-123 (R123-14 / F47): 一次读数算两件事 —— 行棋方的「有效余额」
   //   与本回合「已用宽限」。旧实现用一次新的 _monoNow() 算宽限，却把上一次
@@ -66,7 +66,9 @@ function _snapshotClocks(){
   //   deducted the wall-clock time that passed after the game ended.
   const _paused=(typeof window!=='undefined'&&window._clockPauseStart!=null)
     ||(typeof gameOver!=='undefined'&&!!gameOver);
-  const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+  // v1.2.4 round-169 (#32): a post-move handoff snapshot is taken while gameState is still the
+  //   pre-move state, so the caller passes the side that is to move after the turn change.
+  const _turn=(turnOverride==='white'||turnOverride==='black')?turnOverride:((typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null);
   const _side=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
   let _delayUsed=gameClocks.delayUsedSec||0;
   const _delayTotal=(gameClocks.type==='bronstein'||gameClocks.type==='usdelay')?(gameClocks.delaySec||0):0;
@@ -684,13 +686,16 @@ if(typeof window!=='undefined')window._importedGameResult=null;
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
-// v1.2.4 round-167 (K50): the clock state right AFTER this move completed (the turn change) is
-//   stored on the record itself, so a review continuation restores the exact post-move balances
-//   and delay state. The pre-move undo snapshot pushed into stateHistory above is unchanged.
+// v1.2.4 round-167 (K50) / round-169 (#32/#33): the clock state right AFTER this move completed
+//   (the turn change) is stored on the record itself. gameState is still the pre-move state here,
+//   so the NEW side to move is passed explicitly — otherwise the snapshot recomputes the mover's
+//   already-committed clock and reports the wrong side to move. The pre-move undo snapshot pushed
+//   into stateHistory above is unchanged.
 try{
   if(typeof _snapshotClocks==='function'&&typeof gameClocks!=='undefined'&&gameClocks&&moveRecords.length){
     const _clkRec=moveRecords[moveRecords.length-1];
-    if(_clkRec&&typeof _clkRec==='object'&&!_clkRec.turnClocks)_clkRec.turnClocks=_snapshotClocks();
+    const _nextTurn=(typeof OPP_COLOR!=='undefined'&&OPP_COLOR[piece.color])?OPP_COLOR[piece.color]:(piece.color==='white'?'black':'white');
+    if(_clkRec&&typeof _clkRec==='object'&&!_clkRec.turnClocks)_clkRec.turnClocks=_snapshotClocks(_nextTurn);
   }
 }catch(e){console.warn('[UI]',e?.message?e.message:e);}
 // v1.2.4 round-123 (R123-11): 拒绝记录只在本回合有效 —— 落子提交后清空，
@@ -2215,7 +2220,10 @@ _prependBlackToMovePlaceholder();
 // v1.2.4 round-163 (C1-3): exit setup with pending=true so _finishToggleSetupExit()
 // skips clock resume/eval/AI; the tail below finishes them with the chosen clock.
 if(typeof setSetupStartPending==='function')setSetupStartPending(true);
-toggleSetup();
+// v1.2.4 round-169 (#34): leave setup explicitly — a legacy pending-start recovery can sit
+//   outside setup mode, where toggleSetup() would ENTER setup instead of leaving it.
+if(typeof setupMode!=='undefined'&&setupMode)toggleSetup();
+else if(typeof _finishToggleSetupExit==='function')_finishToggleSetupExit(null);
 if(typeof setSetupStartPending==='function')setSetupStartPending(false);
 if(typeof setDlgTimeControl==='function'&&tc)setDlgTimeControl(tc);
 if(typeof initGameClocks==='function')initGameClocks();
@@ -2487,20 +2495,31 @@ function _pgnExportClockTimeSig(){
     return JSON.stringify([typeof r.clockSec==='number'?r.clockSec:null,r.time==null?null:String(r.time)]);
   }).join('|');
 }
-function _pgnExportAnnotationsSig(){
+function _pgnExportAnnotationsSig(includeAnn){
+  // v1.2.4 round-169 (#12): sign the annotation TEXT the serializer would write for the steps
+  //   this export covers (0..moveRecords.length) under the SAME include-annotations option.
+  //   Depth/seldepth/WDL/mateConfirmed/terminal flags all change [%eval] or the initial /
+  //   every-5-moves comment; steps outside the export and unticked annotations must not block.
   const parts=[];
   try{
-    if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
-      for(const k of _reviewEvalCache.keys()){
-        const e=typeof _reviewEvalCache.peek==='function'?_reviewEvalCache.peek(k):null;
-        parts.push('e'+String(k)+':'+(e?JSON.stringify([e.eval,e.mate]):'null'));
+    const recs=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords:[];
+    if(includeAnn&&typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
+      const _off=(typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1;
+      for(let i=0;i<=recs.length;i++){
+        if(i>0&&!recs[i-1])continue; // the serializer skips null (skipped-token) records
+        const e=typeof _reviewEvalCache.peek==='function'?_reviewEvalCache.peek(i):null;
+        if(!e)continue;
+        const tag=typeof formatEvalTag==='function'?formatEvalTag(e):'';
+        const _annStep=(i===0)||((_off+Math.floor((i-1)/2))%5===0);
+        const ann=(_annStep&&typeof formatEvalAnnotation==='function')?formatEvalAnnotation(e):'';
+        parts.push('e'+String(i)+':'+JSON.stringify([tag,ann,e.kind||null,e.result||null,e.mateConfirmed===true]));
       }
     }
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   try{
     // v1.2.4 round-167 (K38): [%csl]/[%cal] come from the visual-annotation cache, not from a
-    //   move record — a change there must invalidate the receipt too.
-    if(typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache&&typeof _visualAnnotationsCache.keys==='function'){
+    //   move record — a change there must invalidate the receipt too (only when exported).
+    if(includeAnn&&typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache&&typeof _visualAnnotationsCache.keys==='function'){
       for(const k of _visualAnnotationsCache.keys()){
         const va=_visualAnnotationsCache.get(k)||null;
         if(!va&&k!=='_initial')continue;
@@ -2527,24 +2546,87 @@ function _pgnExportHasSerializableEval(recs){
     return false;
   }catch(e){return false;}
 }
+function _pgnExportMainlineMoves(text){
+  // v1.2.4 round-169 (#13/#29/#30): mainline half-moves with their OWN comment, in order.
+  //   Variations (...) are skipped entirely (their tags must never stand in for a mainline
+  //   tag) and comments attach to the preceding mainline move. Move numbers, NAGs and the
+  //   result token are not moves.
+  const out=[];
+  const raw=typeof text==='string'?text:'';
+  const sep=raw.indexOf('\n\n');
+  let body=sep>=0?raw.slice(sep+2):raw;
+  if(sep<0){
+    // No blank line (header-only blocks in fixtures): drop the leading tag lines so they are
+    // not mistaken for mainline moves.
+    const lines=raw.split('\n');
+    let li=0;
+    while(li<lines.length){
+      const t=lines[li].trim();
+      if(t&&t.charAt(0)==='['&&t.charAt(t.length-1)===']'){li++;continue;}
+      break;
+    }
+    body=lines.slice(li).join('\n');
+  }
+  let i=0;
+  while(i<body.length){
+    const ch=body.charAt(i);
+    if(ch==='('){
+      let depth=0;
+      while(i<body.length){
+        const c=body.charAt(i);
+        if(c==='{'){const e=body.indexOf('}',i+1);i=e<0?body.length:e+1;continue;}
+        if(c==='(')depth++;
+        else if(c===')')depth--;
+        i++;
+        if(depth<=0)break;
+      }
+      continue;
+    }
+    if(ch==='{'){
+      const e=body.indexOf('}',i+1);
+      const cbody=e<0?body.slice(i+1):body.slice(i+1,e);
+      if(out.length)out[out.length-1].comment+=' '+cbody;
+      i=e<0?body.length:e+1;
+      continue;
+    }
+    if(/\s/.test(ch)){i++;continue;}
+    let j=i;
+    while(j<body.length){
+      const c=body.charAt(j);
+      if(/\s/.test(c)||c==='{'||c==='('||c===')')break;
+      j++;
+    }
+    const tok=body.slice(i,j);
+    i=j;
+    if(/^\d+\.+$/.test(tok)||tok==='1-0'||tok==='0-1'||tok==='1/2-1/2'||tok==='*'||/^\$\d+$/.test(tok))continue;
+    out.push({san:tok,comment:''});
+  }
+  return out;
+}
 function _pgnExportStepTagsOk(text,recs,timed){
-  // v1.2.4 round-167 (K37): compare the built text with the tags the serializer must write for
-  //   each record that carries source data. A record without source data (imported / older draw)
-  //   legitimately has no tag and is skipped.
+  // v1.2.4 round-167 (K37) / round-169 (#13/#29/#30): compare the built text with the tags the
+  //   serializer must write for each record that carries source data, at THAT record's mainline
+  //   move. A global text.indexOf() accepted a tag written for another move (or inside a
+  //   variation) when two moves share the same value.
   try{
+    const moves=_pgnExportMainlineMoves(text);
+    let mi=0;
     for(let i=0;i<recs.length;i++){
       const r=recs[i];
       if(!r)continue;
+      const mv=moves[mi++];
+      if(!mv)return false;
       if(timed){
         if(typeof r.clockSec==='number'&&typeof formatClkTag==='function'){
           const t=formatClkTag(r.clockSec);
-          if(t&&text.indexOf(t)<0)return false;
+          if(t&&mv.comment.indexOf(t)<0)return false;
         }
       }else if(r.time&&typeof formatEmtTag==='function'){
         const t=formatEmtTag(Number.parseFloat(r.time));
-        if(t&&text.indexOf(t)<0)return false;
+        if(t&&mv.comment.indexOf(t)<0)return false;
       }
     }
+    return mi===moves.length;
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   return true;
 }
@@ -2565,7 +2647,8 @@ function _pgnSaveRecordBuilt(token,pgn,includeAnn){
     annOk:!needEval||text.indexOf('[%eval ')>=0,
     stepOk:_pgnExportStepTagsOk(text,recs,timed),
     clockSig:_pgnExportClockTimeSig(),
-    annSig:_pgnExportAnnotationsSig()
+    annSig:_pgnExportAnnotationsSig(includeAnn),
+    includeAnn:!!includeAnn
   };
   return true;
 }
@@ -2686,7 +2769,7 @@ function _pgnExportReceipt(ok,requestId){
   //   source changed between construction and the receipt.
   if(!_integ||!_integ.pgnOk||!_integ.clockOk||!_integ.timeOk||!_integ.annOk||!_integ.stepOk
      ||_integ.clockSig!==_pgnExportClockTimeSig()
-     ||_integ.annSig!==_pgnExportAnnotationsSig()){
+     ||_integ.annSig!==_pgnExportAnnotationsSig(_integ.includeAnn)){
     console.warn('[UI] _pgnExportReceipt: clock/time/annotation data was truncated or changed — follow-up skipped.');
     try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;
@@ -3047,11 +3130,17 @@ function _showExitSaveFailedDialog(){
   function _dismiss(exitAnyway){
     if(_settled)return;
     _settled=true;
+    // v1.2.4 round-169 (#31): render() below replaces the button that opened this dialog;
+    //   capture the modal's return-focus selector before closing and re-apply it on the NEW
+    //   node afterwards (same pattern as _cancelSetupGameStart).
+    const _reopenSel=(typeof _appModalStates!=='undefined'&&_appModalStates.get(overlay))
+      ?_appModalStates.get(overlay).previousSelector:null;
     window._exitSaveFailDialogDismiss=null;
     window._exitSaveFailDialogOverlay=null;
     _closeModal(overlay);
     if(exitAnyway){_doExitAppNow();return;}
     if(typeof render==='function')render();
+    if(_reopenSel&&typeof _restoreFocusBySelector==='function')_restoreFocusBySelector(_reopenSel);
   }
   overlay._cb=_dismiss;
   overlay.onclick=function(e){if(e.target===overlay)_dismiss(false);};

@@ -447,6 +447,64 @@ public class EngineConfigHelper {
         }
     }
 
+    /**
+     * v1.2.4 round-169 (#28/#55): the per-call outcome of applySettings().
+     *   The boolean return value cannot tell "autoConfig dispatched the detected
+     *   pair" from "autoConfig ran but the publish wrote nothing", nor "manual
+     *   Threads/Hash were sent" from "nothing was sent because the engine died".
+     *   The import receipt needs exactly that distinction, so every applySettings()
+     *   call records one immutable ApplyDispatch for its caller.
+     */
+    public static final class ApplyDispatch {
+        /** Neither the manual nor the autoConfig branch dispatched Threads/Hash. */
+        public static final int MODE_NONE = 0;
+        /** The manual Threads/Hash branch ran (autoConfig was off at the send boundary). */
+        public static final int MODE_MANUAL = 1;
+        /** The autoConfig detection branch owned Threads/Hash for this call. */
+        public static final int MODE_AUTO = 2;
+
+        /** The branch this call took for Threads/Hash: NONE, MANUAL or AUTO. */
+        public final int mode;
+        /** At least one option (any kind) was written to the engine by this call. */
+        public final boolean dispatched;
+        /** Threads was written by this call (manual batch or detected publish). */
+        public final boolean threadsDispatched;
+        /** Hash was written by this call (manual batch or detected publish). */
+        public final boolean hashDispatched;
+        /** autoConfig owned Threads for this call (the AUTO branch ran). */
+        public final boolean autoConfigOwnedThreads;
+        /** autoConfig owned Hash for this call (the AUTO branch ran). */
+        public final boolean autoConfigOwnedHash;
+
+        public static final ApplyDispatch NONE =
+                new ApplyDispatch(MODE_NONE, false, false, false, false, false);
+
+        public ApplyDispatch(int mode, boolean dispatched, boolean threadsDispatched,
+                             boolean hashDispatched, boolean autoConfigOwnedThreads,
+                             boolean autoConfigOwnedHash) {
+            this.mode = mode;
+            this.dispatched = dispatched;
+            this.threadsDispatched = threadsDispatched;
+            this.hashDispatched = hashDispatched;
+            this.autoConfigOwnedThreads = autoConfigOwnedThreads;
+            this.autoConfigOwnedHash = autoConfigOwnedHash;
+        }
+
+        /** How many of the autoConfig pair were actually written (0..2); -1 when autoConfig did not own them. */
+        public int autoDispatchedCount() {
+            if (!autoConfigOwnedThreads && !autoConfigOwnedHash) return -1;
+            int n = 0;
+            if (threadsDispatched) n++;
+            if (hashDispatched) n++;
+            return n;
+        }
+    }
+
+    /** Per-call detection outcome bits (returned to THIS caller, never a shared field). */
+    private static final int DETECT_THREADS_SENT = 1;
+    private static final int DETECT_HASH_SENT = 2;
+    private static final int DETECT_PAIR_SENT = DETECT_THREADS_SENT | DETECT_HASH_SENT;
+
     public EngineConfigHelper(Context context, Callbacks callbacks) {
         this.context = context.getApplicationContext();
         this.callbacks = callbacks;
@@ -671,12 +729,15 @@ public class EngineConfigHelper {
         //   reason (dead code), same behaviour.
         // round-167 (K63): the dispatch result is returned to THIS caller; the old shared field
         //   let a concurrent background detection report success for a call that sent nothing.
-        return doDetectHardwareAndConfigure();
+        // round-169 (#28/#55): the mask also reports a PARTIAL publish (one of the pair), which
+        //   the import receipt distinguishes from zero and both.
+        return doDetectHardwareAndConfigure() == DETECT_PAIR_SENT;
     }
 
-    /** round-95 (C5) / round-99 (S1172): detection body, no dead parameter. */
-    private boolean doDetectHardwareAndConfigure() {
-        boolean dispatched = false;
+    /** round-95 (C5) / round-99 (S1172): detection body, no dead parameter.
+     *  round-169 (#28/#55): returns a per-call bit mask (DETECT_THREADS_SENT / DETECT_HASH_SENT). */
+    private int doDetectHardwareAndConfigure() {
+        int dispatchedMask = 0;
         try {
             int availableProcessors = Runtime.getRuntime().availableProcessors();
 
@@ -728,7 +789,7 @@ public class EngineConfigHelper {
                 //   was dead code); this switch re-read is the ONLY guard.
                 if (!callbacks.isAutoConfigEnabled()) {
                     Log.i(TAG, "Hardware detection discarded (autoConfig OFF)");
-                    return false;
+                    return dispatchedMask;
                 }
                 if (callbacks.isEngineReady()) {
                     // v1.2.4 round-108 (B-02): 探测发布也必须走
@@ -763,10 +824,17 @@ public class EngineConfigHelper {
                         replaceLastBatch(published);
                         _lastBatchThreadsIdx = 0;
                         _lastBatchHashIdx = 1;
-                        if (published != null && published.isSent(0)) _dispatchedThreads = optimalThreads;
-                        // v1.2.4 round-162 (N17): report what was REALLY written — both options must have been sent.
-                        dispatched = published != null && published.isSent(0) && published.isSent(1);
-                        if (published != null && published.isSent(1)) _dispatchedHash = (int) optimalHashMB;
+                        // v1.2.4 round-169 (#28/#55): record EACH option's real outcome (0/1/2) for
+                        //   this call. The old single boolean lost the partial publish, so the import
+                        //   receipt could not tell one written option from none or both.
+                        if (published != null && published.isSent(0)) {
+                            _dispatchedThreads = optimalThreads;
+                            dispatchedMask |= DETECT_THREADS_SENT;
+                        }
+                        if (published != null && published.isSent(1)) {
+                            _dispatchedHash = (int) optimalHashMB;
+                            dispatchedMask |= DETECT_HASH_SENT;
+                        }
                     }
                     // v1.2.4 round-94 (P1-11): NEVER persist detected values
                     //   into the MANUAL preference fields. Auto-detected
@@ -777,7 +845,7 @@ public class EngineConfigHelper {
         } catch (Throwable e) {
             Log.e(TAG, "Hardware detection failed", e);
         }
-        return dispatched;
+        return dispatchedMask;
     }
 
     /**
@@ -1015,6 +1083,17 @@ public class EngineConfigHelper {
 
     private volatile long _appliedRecordGeneration = 0L;
 
+    // v1.2.4 round-169 (#28/#55): the dispatch record of the applySettings() call made on
+    //   THIS thread. ThreadLocal so a concurrent applySettings() on another path (engine start,
+    //   batch end) cannot make an import receipt read a different call's outcome.
+    private final ThreadLocal<ApplyDispatch> _lastApplyDispatch = new ThreadLocal<ApplyDispatch>();
+
+    /** v1.2.4 round-169: the dispatch record of the last applySettings() call on this thread. */
+    public ApplyDispatch getLastApplyDispatch() {
+        final ApplyDispatch d = _lastApplyDispatch.get();
+        return d != null ? d : ApplyDispatch.NONE;
+    }
+
     // ===================== APPLY ALL SETTINGS =====================
 
     /**
@@ -1047,6 +1126,9 @@ public class EngineConfigHelper {
         //   StockfishNative.sendSetOptionBatch): a blocking wait there is
         //   what parks the caller until its deadline expires while a
         //   running search starves for its own readyok.
+        // v1.2.4 round-169 (#28/#55): this call's dispatch record starts as NONE, so every
+        //   early return below leaves an accurate record for the caller to read.
+        _lastApplyDispatch.set(ApplyDispatch.NONE);
         if (!callbacks.isEngineReady()) {
             Log.w(TAG, "Cannot apply settings - engine not ready");
             return false;
@@ -1056,15 +1138,25 @@ public class EngineConfigHelper {
         Log.i(TAG, "Applying engine settings (autoConfig=" + autoConfig + ")");
 
         // Threads + Hash: source depends on autoConfig
-        boolean detectDispatched = false;
+        int detectMask = 0;
         if (autoConfig) {
             // The detection publishes Threads/Hash itself — it MUST publish
             //   under _autoConfigLock (round-95 C5) — and it now does that
             //   with a batch of its own, so this path costs ONE round trip
             //   instead of two.
-            detectDispatched = detectHardwareAndConfigure();
-            if (!callbacks.isEngineReady()) return false;
+            detectMask = doDetectHardwareAndConfigure();
+            if (!callbacks.isEngineReady()) {
+                // v1.2.4 round-169: the detection publish may already have written Threads
+                //   and/or Hash before the engine went away — record exactly which.
+                _lastApplyDispatch.set(new ApplyDispatch(ApplyDispatch.MODE_AUTO,
+                        detectMask != 0,
+                        (detectMask & DETECT_THREADS_SENT) != 0,
+                        (detectMask & DETECT_HASH_SENT) != 0,
+                        true, true));
+                return false;
+            }
         }
+        final boolean detectDispatched = detectMask == DETECT_PAIR_SENT;
         //
         // v1.2.4 round-161 (N26): true only when the AUTO branch is the one that really ran.
         //   The detection ran iff the entry snapshot was on; the in-lock re-read below can
@@ -1103,6 +1195,10 @@ public class EngineConfigHelper {
         final OptionBatchResult result;
         int manualThreads = 0;
         int manualHash = 0;
+        // v1.2.4 round-169 (#28/#55): per-call outcome of the branch that really ran.
+        boolean manualBranch = false;
+        boolean manualThreadsSent = false;
+        boolean manualHashSent = false;
         synchronized (_engineOptionSendLock) {
             final java.util.List<OptionRequest> batch = new java.util.ArrayList<OptionRequest>();
             // v1.2.4 round-124 (B3): remember WHERE Threads/Hash sit in the batch
@@ -1124,6 +1220,7 @@ public class EngineConfigHelper {
             //   (_autoConfigLock -> _engineOptionSendLock -> _readyOkLock).
             if (!callbacks.isAutoConfigEnabled()) {
                 autoConfigDispatched = false;
+                manualBranch = true;
                 // v1.2.4 round-105 (T-03): same read-then-send shape as the restore
                 //   task, and importSettings() runs it on a BACKGROUND thread while
                 //   setEngineThreads() is reachable from the JS bridge thread.
@@ -1188,11 +1285,32 @@ public class EngineConfigHelper {
                 _lastBatchHashIdx = (manualHash > 0) ? hashIdx : -1;
                 if (_lastBatchThreadsIdx >= 0 && result != null && result.isSent(threadsIdx)) {
                     _dispatchedThreads = manualThreads;
+                    manualThreadsSent = true;
                 }
                 if (_lastBatchHashIdx >= 0 && result != null && result.isSent(hashIdx)) {
                     _dispatchedHash = manualHash;
+                    manualHashSent = true;
                 }
             }
+        }
+        // v1.2.4 round-169 (#28/#55): record what THIS call really dispatched — the mode
+        //   (MANUAL / AUTO / NONE) and each of Threads/Hash, including a partial publish.
+        final boolean anyOptionSent = result != null && result.sentCount() > 0;
+        if (manualBranch) {
+            _lastApplyDispatch.set(new ApplyDispatch(ApplyDispatch.MODE_MANUAL,
+                    manualThreadsSent || manualHashSent || anyOptionSent,
+                    manualThreadsSent, manualHashSent, false, false));
+        } else if (autoConfig) {
+            final boolean detectThreads = (detectMask & DETECT_THREADS_SENT) != 0;
+            final boolean detectHash = (detectMask & DETECT_HASH_SENT) != 0;
+            _lastApplyDispatch.set(new ApplyDispatch(ApplyDispatch.MODE_AUTO,
+                    detectThreads || detectHash || anyOptionSent,
+                    detectThreads, detectHash, true, true));
+        } else {
+            // The switch turned ON between the entry snapshot and the send boundary: no
+            // detection ran for this call and the manual pair was skipped.
+            _lastApplyDispatch.set(new ApplyDispatch(ApplyDispatch.MODE_NONE,
+                    anyOptionSent, false, false, false, false));
         }
         if (!callbacks.isEngineReady()) return autoConfigDispatched;
         if (result != null && result.sentCount() < result.count) {
@@ -1244,7 +1362,9 @@ public class EngineConfigHelper {
             Log.w(TAG, "setEngineThreads: " + threads + " exceeds 2x CPU cores (" + threadsCap + "), capping"); // mobsf-ignore: android_logging
             threads = threadsCap;
         } // mobsf-ignore: android_logging
-        persistField(callbacks.setThreadsField(threads), "threads");
+        // v1.2.4 round-169 (J56/J57): a refused save ends this setter — the engine must not
+        //   be given a value the preference editor rejected (it could not survive a restart).
+        if (!persistField(callbacks.setThreadsField(threads), "threads")) return;
         // v1.2.4 round-94 (P1-11/12): an EXPLICIT setter (config dialog /
         //   settings import) must always reach the live engine, even while
         //   autoConfig is on. autoConfig's detect pass is re-run on the next
@@ -1285,7 +1405,8 @@ public class EngineConfigHelper {
             Log.w(TAG, "setEngineHash: " + hashMB + "MB exceeds 50% of heap (" + hashCap + "MB), capping"); // mobsf-ignore: android_logging
             hashMB = (int) hashCap;
         } // mobsf-ignore: android_logging
-        persistField(callbacks.setHashField(hashMB), "hash");
+        // v1.2.4 round-169 (J56/J57): see setEngineThreads — skip the send when the save is refused.
+        if (!persistField(callbacks.setHashField(hashMB), "hash")) return;
         // v1.2.4 round-94 (P1-11/12): see setEngineThreads above.
         if (callbacks.isEngineReady()) {
             // v1.2.4 round-158 (N59/N60): see setEngineThreads — same non-blocking batch
@@ -1314,7 +1435,7 @@ public class EngineConfigHelper {
     public void setEngineMoveOverhead(int ms) {
         if (ms < 0) ms = 0;
         if (ms > 1000) ms = 1000;
-        persistField(callbacks.setMoveOverheadField(ms), "moveOverhead");
+        if (!persistField(callbacks.setMoveOverheadField(ms), "moveOverhead")) return; // round-169 (J56/J57)
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): the send is serialised against applySettings()'s
             //   read-then-send of the same option. persistField stays OUTSIDE the
@@ -1335,7 +1456,7 @@ public class EngineConfigHelper {
     public void setEngineMultiPV(int multiPV) {
         if (multiPV < 1) multiPV = 1;
         if (multiPV > 8) multiPV = 8;
-        persistField(callbacks.setMultiPVField(multiPV), "multiPV");
+        if (!persistField(callbacks.setMultiPVField(multiPV), "multiPV")) return; // round-169 (J56/J57)
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): the send is serialised against applySettings()'s
             //   read-then-send of the same option. persistField stays OUTSIDE the
@@ -1348,7 +1469,7 @@ public class EngineConfigHelper {
 
     /** Set engine Ponder flag (thinking on opponent's time). */
     public void setEnginePonder(boolean enabled) {
-        persistField(callbacks.setPonderField(enabled), "ponder");
+        if (!persistField(callbacks.setPonderField(enabled), "ponder")) return; // round-169 (J56/J57)
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): the send is serialised against applySettings()'s
             //   read-then-send of the same option. persistField stays OUTSIDE the
@@ -1361,7 +1482,7 @@ public class EngineConfigHelper {
 
     /** Set engine UCI_ShowWDL flag (Win/Draw/Loss probability display). */
     public void setEngineShowWDL(boolean enabled) {
-        persistField(callbacks.setShowWDLField(enabled), "showWDL");
+        if (!persistField(callbacks.setShowWDLField(enabled), "showWDL")) return; // round-169 (J56/J57)
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): the send is serialised against applySettings()'s
             //   read-then-send of the same option. persistField stays OUTSIDE the
@@ -1391,7 +1512,7 @@ public class EngineConfigHelper {
         //   Stockfish's UCI "Skill Level" option accepts 0..20.
         if (level < 0) level = 0;
         if (level > 20) level = 20;
-        persistField(callbacks.setSkillLevelField(level), "skillLevel");
+        if (!persistField(callbacks.setSkillLevelField(level), "skillLevel")) return; // round-169 (J56/J57)
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): the send is serialised against applySettings()'s
             //   read-then-send of the same option. persistField stays OUTSIDE the
@@ -1433,8 +1554,9 @@ public class EngineConfigHelper {
         // v1.2.4 round-138: the PAIR is written under one boundary — a level-8 read must never
         //   see the new switch with the old Elo.
         synchronized (_limitEloPairLock) {
-            persistField(callbacks.setLimitEloField(enabled), PREF_LIMIT_ELO);
-            persistField(callbacks.setEloField(elo), "elo");
+            // v1.2.4 round-169 (J56): a refused side ends the setter before any UCI send.
+            if (!persistField(callbacks.setLimitEloField(enabled), PREF_LIMIT_ELO)) return;
+            if (!persistField(callbacks.setEloField(elo), "elo")) return;
         }
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): UCI_LimitStrength and UCI_Elo go out under ONE
@@ -1464,7 +1586,7 @@ public class EngineConfigHelper {
     public void setElo(int elo) {
         if (elo < ELO_MIN) elo = ELO_MIN;
         if (elo > ELO_MAX) elo = ELO_MAX;
-        persistField(callbacks.setEloField(elo), "elo");
+        if (!persistField(callbacks.setEloField(elo), "elo")) return; // round-169 (J56)
         // round-108 (B-03): the getEngineLimitElo() gate used to be evaluated
         //   OUTSIDE any lock, so applySettings() could flip UCI_LimitStrength
         //   between the gate read and this send — leaving the engine with an Elo
@@ -1529,7 +1651,6 @@ public class EngineConfigHelper {
         //   is a StockfishNative.setStrengthPair(limitElo, elo) single-write
         //   API — StockfishNative is out of scope for this wave, so only the
         //   callback side is fixed here and the debt is annotated.
-        int snapshotElo = callbacks.getEngineElo(); // pre-write snapshot (else branch)
         final boolean limitEloForJs;
         final int eloForJs;
         if (level >= 1 && level <= 6) {
@@ -1553,6 +1674,8 @@ public class EngineConfigHelper {
                 if (callbacks.engineSupportsOption("UCI_Elo")) {
                     callbacks.sendUciCommand(UCI_SETOPTION_ELO_PREFIX + elo);
                 }
+                // v1.2.4 round-169 (J58): receipt enqueued under the same lock as the commands.
+                callbacks.postJsCallback("onGameDifficultyChanged", limitEloForJs, eloForJs);
             }
         } else if (level == 8) {
             // v1.2.4 round-127: a MANUAL strength profile — the page shows ⚙️ because the
@@ -1577,20 +1700,32 @@ public class EngineConfigHelper {
                 } else if (callbacks.engineSupportsOption("Skill Level")) {
                     callbacks.sendUciCommand("setoption name Skill Level value " + callbacks.getEngineSkillLevel());
                 }
+                // v1.2.4 round-169 (J58): the reported pair is the one this section sent, and the
+                //   receipt is enqueued here, under the same lock.
+                limitEloForJs = storedLimit;
+                eloForJs = storedElo;
+                callbacks.postJsCallback("onGameDifficultyChanged", limitEloForJs, eloForJs);
             }
-            limitEloForJs = storedLimit;
-            eloForJs = storedElo;
         } else {
             limitEloForJs = false;
-            eloForJs = snapshotElo; // field preserved for UI display
-            persistField(callbacks.setLimitEloField(false), PREF_LIMIT_ELO);
+            // v1.2.4 round-169 (J58): the retained Elo is read in the SAME ordered section
+            //   that commits the off switch (and sends the commands), like the level-8 branch
+            //   above — a pre-lock snapshot could report an Elo a concurrent
+            //   setEngineLimitElo() had already replaced, so the panel showed the old value.
             synchronized (_engineOptionSendLock) {
+                synchronized (_limitEloPairLock) {
+                    persistField(callbacks.setLimitEloField(false), PREF_LIMIT_ELO);
+                    eloForJs = callbacks.getEngineElo(); // field preserved for UI display
+                }
                 if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                     callbacks.sendUciCommand("setoption name UCI_LimitStrength value false");
                 }
                 if (callbacks.engineSupportsOption("Skill Level")) {
                     callbacks.sendUciCommand("setoption name Skill Level value " + callbacks.getEngineSkillLevel());
                 }
+                // v1.2.4 round-169 (J58): the off-branch's receipt (limit=false + the retained
+                //   Elo read above) is enqueued under the same send lock as its commands.
+                callbacks.postJsCallback("onGameDifficultyChanged", limitEloForJs, eloForJs);
             }
         }
         // v1.2.3 first-principles: use the structured postJsCallback(eventName, args...)
@@ -1602,7 +1737,10 @@ public class EngineConfigHelper {
         //   (no quotes to escape), but the structured overload is the
         //   recommended pattern for all non-hardcoded-literal callbacks (per
         //   StockfishNative.postJsCallback Javadoc, v1.2.1 round-7 R3).
-        callbacks.postJsCallback("onGameDifficultyChanged", limitEloForJs, eloForJs);
+        // v1.2.4 round-169 (J58): note there is deliberately no receipt call here — each branch
+        //   enqueues onGameDifficultyChanged INSIDE its own _engineOptionSendLock section (see
+        //   above), so two concurrent calls cannot deliver their receipts in the opposite order
+        //   of their commands (panel showing the loser of the pair).
     }
 
     /**

@@ -8735,10 +8735,18 @@ const _REVIEW_GAME_TOKEN_KEY='Regalia_reviewEvalCacheGame';
 //   computeHash ignores the Chess960 rook-file fields (round-152 R18) and is not a game-identity key.
 function _reviewGameToken(){
   try{
-    let _sh='0';
+    let _sh='0',_hm='';
     if(typeof reviewBaseState!=='undefined'&&reviewBaseState){
       if(typeof _positionKey==='function')_sh=_positionKey(reviewBaseState);
       else if(typeof computeHash==='function')_sh=String(computeHash(reviewBaseState)>>>0);
+      // v1.2.4 round-169 (#22): the start position's halfmove clock is part of the game
+      //   identity. Two games with the same board, side and moves but a different starting
+      //   clock (e.g. 149 vs 0) have a different 75-move draw status, so a terminal draw
+      //   entry cached for one must not be read back for the other. It is kept OUT of
+      //   _positionKey() (FIDE repetition identity) and appended as a separate segment so
+      //   the canonical start key stays intact.
+      const _h=Number(reviewBaseState.halfMoveClock);
+      _hm='|h'+(Number.isFinite(_h)&&_h>0?Math.trunc(_h):0);
     }
     const _n=(typeof moveRecords!=='undefined'&&moveRecords)?moveRecords.length:0;
     const _mv=new Array(_n);
@@ -8754,7 +8762,7 @@ function _reviewGameToken(){
       for(let k=0;k<t.length;k++)h=(h*31+t.charCodeAt(k))>>>0;
       _mv[i]=h;
     }
-    return _sh+':'+_mv.join(',');
+    return _sh+_hm+':'+_mv.join(',');
   }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);return '0:';}
 }
 
@@ -8764,7 +8772,16 @@ function _parseReviewGameToken(tok){
   if(typeof tok!=='string'||tok==='')return null;
   const _i=tok.indexOf(':');
   if(_i<0)return null;
-  const _s=tok.slice(0,_i);
+  let _s=tok.slice(0,_i);
+  // v1.2.4 round-169 (#22): optional "|h<n>" start-clock segment. Tokens written before
+  //   this round have none (_hm stays null) and remain parseable so the upgrade adopts them.
+  let _hm=null;
+  const _hp=_s.lastIndexOf('|');
+  if(_hp>=0){
+    if(!/^\|h\d+$/.test(_s.slice(_hp)))return null;
+    _hm=Number(_s.slice(_hp+2));
+    _s=_s.slice(0,_hp);
+  }
   let _start;
   if(/^\d+$/.test(_s))_start=Number(_s); // legacy Zobrist hash token
   else if(/^[wb](?:[pnbrqk][WB]|\.\.){64}(?:(?:[KQkq][0-7-])|--){4}(?:--|[0-7]{2})$/.test(_s))_start=_s;
@@ -8778,7 +8795,7 @@ function _parseReviewGameToken(tok){
       _mv.push(Number(_part));
     }
   }
-  return {start:_start,moves:_mv};
+  return {start:_start,moves:_mv,halfmove:_hm};
 }
 
 function _reviewEvalCacheReadToken(){
@@ -8857,7 +8874,11 @@ function _reviewEvalCacheBindGame(){
     const _legacyStart=typeof _old.start==='number'&&typeof _cur?.start==='string'
       &&typeof computeHash==='function'&&typeof reviewBaseState!=='undefined'&&reviewBaseState
       &&String(computeHash(reviewBaseState)>>>0)===String(_old.start);
-    if(_old.start!==_cur?.start&&!_legacyStart){
+    // v1.2.4 round-169 (#22): a start whose halfmove clock differs is a different game even
+    //   when board, side and moves match. Pre-round-169 tokens carry no clock (null) and are
+    //   adopted once so a format upgrade does not discard cached evals.
+    const _hmDiff=_old.halfmove!==null&&_cur?.halfmove!==null&&_old.halfmove!==_cur?.halfmove;
+    if((_old.start!==_cur?.start||_hmDiff)&&!_legacyStart){
       try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
     }else{
       const _a=_old.moves,_b=_cur.moves;
@@ -9849,7 +9870,26 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
       // round-109 (CR-3): the export path uses queryECOCompleted(), NOT queryECO() --
       // queryECO keeps the longest PREFIX-compatible line (1.e4 -> C97), which is
       // a useful guess for the side panel but misinformation in an exported tag.
-      const eco=queryECOCompleted(gameState);
+      // v1.2.4 round-169 (#17): the exported movetext is built from ALL of moveRecords, so the
+      //   opening must be identified from that same full move list -- queryECOCompleted(gameState)
+      //   only saw the current/review position (stopping at 1.e4 exported a C20 movetext with
+      //   B00). Completed-line matching in queryECOCompleted() is unchanged.
+      const _ecoPos=function(v){
+        if(v&&typeof v==='object'&&Number.isFinite(v.row)&&Number.isFinite(v.col))return {row:v.row,col:v.col};
+        if(typeof v!=='string'||v.length<2)return null;
+        const _c=v.charCodeAt(0)-97,_r=8-Number(v.charAt(1));
+        return (_c>=0&&_c<8&&_r>=0&&_r<8)?{row:_r,col:_c}:null;
+      };
+      const _ecoHist=[];
+      if(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords)){
+        for(let _ei=0;_ei<moveRecords.length;_ei++){
+          const _emr=moveRecords[_ei];
+          if(!_emr)continue;
+          const _ef=_ecoPos(_emr.from),_et=_ecoPos(_emr.to);
+          if(_ef&&_et)_ecoHist.push({from:_ef,to:_et});
+        }
+      }
+      const eco=_ecoHist.length?queryECOCompleted({moveHistory:_ecoHist}):null;
       if(eco&&eco.id){_ecoTag={eco:eco.id,opening:eco.name};}
     }
   }catch(e){/* ECO 标签是可选的 —— 识别失败不应让整份导出失败 */}
@@ -12743,6 +12783,16 @@ function _bridgeJsonQuery(query,fallback){
     return fallback;
   }
 }
+// v1.2.4 round-169 (#9/#18/#19): native getEngineSettings() returns "{}" when the read fails.
+//   An empty/partial payload must never count as loaded settings (the panel would render
+//   writable placeholder defaults) nor as a confirmed MultiPV cap. Both read entry points
+//   (openEngineConfig and the onSettingsImported refresh) share this structural check.
+function _isValidEngineSettings(s){
+  return !!s&&typeof s==='object'&&!Array.isArray(s)
+    &&Number.isFinite(s.threads)&&Number.isFinite(s.hash)
+    &&Number.isFinite(s.moveOverhead)&&Number.isFinite(s.multiPV)
+    &&Number.isFinite(s.elo);
+}
 function openEngineConfig(){
   // v1.2.4 round-153 (O11): a reopened panel invalidates the previous settings import's
   //   delayed close (100/300 ms). It removed #_engineConfigOverlay by id, so a panel the
@@ -12760,7 +12810,7 @@ function openEngineConfig(){
     //   (not silently swallowed) so bridge failures remain diagnosable.
     engineConfigData=_bridgeJsonQuery(()=>AndroidBridge.getEngineInfo(),{name:'Stockfish 19',author:'T. Romstad, M. Costalba, J. Kiiski, G. Linscott'});
     const _freshSettings=_bridgeJsonQuery(()=>AndroidBridge.getEngineSettings(),null);
-    if(_freshSettings){
+    if(_isValidEngineSettings(_freshSettings)){
       engineSettingsData=_freshSettings;
       _rememberVerifiedStrength(_freshSettings.limitStrength,_freshSettings.elo);
     }
@@ -13426,22 +13476,34 @@ function onSettingsImported(result){
     //   case wrote the OLD Elo back over the imported one.
     if(typeof AndroidBridge!=='undefined'){
       try{const info=AndroidBridge.getEngineInfo();if(info)engineConfigData=JSON.parse(info);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
-      try{const s=AndroidBridge.getEngineSettings();if(s)engineSettingsData=JSON.parse(s);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      // v1.2.4 round-169 (#9/#18/#19): "{}" is the native read-failure placeholder. Keep the
+      //   settings in their unloaded state instead of adopting it as a loaded payload.
+      let _freshSettings=null;
+      try{
+        const s=(typeof AndroidBridge.getEngineSettings==='function')?AndroidBridge.getEngineSettings():null;
+        const _parsed=s?JSON.parse(s):null;
+        if(_isValidEngineSettings(_parsed))_freshSettings=_parsed;
+      }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      engineSettingsData=_freshSettings;
     }
     if(engineSettingsData){
       const _oldMultiPV=_cachedMultiPV;
       // v1.2.4 round-167 (K24): same rule as openEngineConfig — only a valid MultiPV moves the cap.
+      // v1.2.4 round-169 (#9/#18/#19): only a valid MultiPV may also confirm the cap as synced;
+      //   a read without one keeps the previously confirmed cap and synced flag untouched.
       const _impMpv=Number(engineSettingsData.multiPV);
-      if(Number.isFinite(_impMpv)&&_impMpv>0)_cachedMultiPV=_impMpv;
-      _multiPVCapSynced=true;
-      // v1.2.4 round-158 (N33): an imported LOWER cap must drop the phantom lines above it,
-      //   exactly as setConfigMultiPV() does for a UI downgrade.
-      // v1.2.4 round-159 (N38/N39): a cap of 1 means MultiPV is OFF — setConfigMultiPV() drops
-      //   EVERY in-progress line there, and the info bar renders _multiPVLines with no cap filter.
-      if(_cachedMultiPV<_oldMultiPV){
-        _multiPVLines=_cachedMultiPV<=1?[]:_pruneMultiPVLines(_multiPVLines,_cachedMultiPV);
-        _multiPVResult=_pruneMultiPVLines(_multiPVResult,_cachedMultiPV);
-        _clearMultiPVDisplayCache();
+      if(Number.isFinite(_impMpv)&&_impMpv>0){
+        _cachedMultiPV=_impMpv;
+        _multiPVCapSynced=true;
+        // v1.2.4 round-158 (N33): an imported LOWER cap must drop the phantom lines above it,
+        //   exactly as setConfigMultiPV() does for a UI downgrade.
+        // v1.2.4 round-159 (N38/N39): a cap of 1 means MultiPV is OFF — setConfigMultiPV() drops
+        //   EVERY in-progress line there, and the info bar renders _multiPVLines with no cap filter.
+        if(_cachedMultiPV<_oldMultiPV){
+          _multiPVLines=_cachedMultiPV<=1?[]:_pruneMultiPVLines(_multiPVLines,_cachedMultiPV);
+          _multiPVResult=_pruneMultiPVLines(_multiPVResult,_cachedMultiPV);
+          _clearMultiPVDisplayCache();
+        }
       }
     }
     // v1.2.4 round-158 (N34/N35): an uncommitted Elo draft lives only in the input node, so the
@@ -13466,7 +13528,9 @@ function onSettingsImported(result){
           //   never fired onchange — commit it when the edit ends (blur), not on the import receipt.
           _eloNode.addEventListener('blur',function(){_commitEloInput(_eloNode);},{once:true});
         }
-        try{_eloNode.focus();}catch(e){}
+        // v1.2.4 round-169 (#20): only restore focus when the Elo field held it before the import —
+        //   a plain settings refresh must not steal focus from whatever the user is using.
+        if(_aeBeforeImport&&_aeBeforeImport.id==='cfgEloInput'){try{_eloNode.focus();}catch(e){}}
       }
     }
   }catch(e){
@@ -15445,20 +15509,25 @@ function _pgnFirstGameSplit(text){
   //   without tags; a following blank line + move-number line starts a new game.
   //   A single game's trailing '*' has no following line, so it never splits.
   let _gameOver=false;
+  // v1.2.4 round-169 (#25/#26/#51): a variation may span lines — the depth is carried
+  //   across lines so a result token INSIDE a variation never ends the game.
+  let _varDepth=0;
   // v1.2.4 round-167 (N25/N26/N40/N59): the game-over marker is read from the line's
   //   MAIN-LINE tokens only — comments and variations are dropped first, and the spaced
   //   result forms the mainline result parser accepts ("1 - 0") count too.
+  // v1.2.4 round-169 (#27/#52): '*' is a standalone result token even when glued to the
+  //   SAN ("Ng8*") — the body parser strips every '*' from the movetext.
   const _hasGameResult=(s)=>{
-    let _m='',_d=0;
+    let _m='';
     for(let _k=0;_k<s.length;_k++){
       const _ch=s.charAt(_k);
       if(_ch==='{'){const _e=s.indexOf('}',_k+1);if(_e<0)break;_k=_e;continue;}
       if(_ch===';')break;
-      if(_ch==='('){_d++;continue;}
-      if(_ch===')'){if(_d>0)_d--;continue;}
-      if(_d===0)_m+=_ch;
+      if(_ch==='('){_varDepth++;continue;}
+      if(_ch===')'){if(_varDepth>0)_varDepth--;continue;}
+      if(_varDepth===0)_m+=_ch;
     }
-    return /(?:^|\s)(?:\*|1-0|0-1|1\/2-1\/2|1\s+-\s+0|0\s+-\s+1|1\/2\s+-\s+1\/2)(?=\s|$)/.test(_m);
+    return /(?:\*|(?:^|\s)(?:1-0|0-1|1\/2-1\/2|1\s+-\s+0|0\s+-\s+1|1\/2\s+-\s+1\/2)(?=\s|$))/.test(_m);
   };
   for(_i=0;_i<_ls.length;_i++){
     const _raw=_ls[_i];
@@ -15466,6 +15535,8 @@ function _pgnFirstGameSplit(text){
     const _startedInComment=_inComment;
     const _startedInTag=_inTag;
     let _vis='',_c=0,_startsTag=false,_closedTag=false,_sawBodyAfterTag=false;
+    // v1.2.4 round-169 (#10/#53): index in _vis just past the last tag pair that CLOSED on this line.
+    let _tagClose=-1;
     // v1.2.4 round-161 (N11): an escape line that begins INSIDE an unclosed tag pair must
     //   also be skipped as a whole. Scanning it as tag content let a `]` on that line close
     //   the tag early, so the first game lost its tags and moves. The tag state is kept
@@ -15505,11 +15576,13 @@ function _pgnFirstGameSplit(text){
           _vis+=_ch;_c++;
           if(_tagQuote){if(_tagEsc)_tagEsc=false;else if(_ch==='\\')_tagEsc=true;else if(_ch==='"')_tagQuote=false;}
           else if(_ch==='"')_tagQuote=true;
-          else if(_ch===']'){_inTag=false;_closedTag=true;}
+          else if(_ch===']'){_inTag=false;_closedTag=true;_tagClose=_vis.length;}
           continue;
         }
         if(_inComment){if(_ch==='}')_inComment=false;_c++;continue;}
-        if(_ch==='{'){_inComment=true;_c++;continue;}
+        // v1.2.4 round-169 (#28): a comment is a token separator — keep one space so
+        //   "Ng8{note}*" still reads as "Ng8 *" for the result scan.
+        if(_ch==='{'){_inComment=true;_vis+=' ';_c++;continue;}
         if(_ch===';'){break;}
         // v1.2.4 round-156 (N14/N15): a tag pair may be followed by another tag on the
         //   same line (even after a multi-line tag ends); keep reading tags until real
@@ -15562,7 +15635,10 @@ function _pgnFirstGameSplit(text){
       if(_inTags&&_closedTag&&_sawBodyAfterTag)_inTags=false;
       // v1.2.4 round-167 (N25/N59): tags and movetext on ONE line — only the body after
       //   the tags is the main line, so its result token ends the game for a tagless next game.
-      if(_tagEnd>=0&&_hasGameResult(_ln.slice(_tagEnd)))_gameOver=true;
+      // v1.2.4 round-169 (#10/#53): a tag pair may CLOSE on this line without starting on it
+      //   ([Event / "A"] 1. e4 *), so scan the body after the last tag close of the line too.
+      const _resFrom=Math.max(_tagEnd,_tagClose);
+      if(_resFrom>=0&&_hasGameResult(_ln.slice(_resFrom)))_gameOver=true;
     }else if(!_isBlank){
       // v1.2.4 round-165 (A03/CR #02): a tagless next game starts with a move
       //   number after a completed game's result token and a blank line.
@@ -17058,6 +17134,10 @@ function importPGN(pgnText,preText){
   _preImportChess960Mode=false;
   _preImportEvalCache=null;
   let _identityTouched=false;
+  // v1.2.4 round-169 (#24): the imported human player name is persisted ONLY on the
+  //   success path — a rollback restores _humanPlayerName in memory but cannot undo a
+  //   native Regalia_humanName write already made during the import.
+  let _pendingHumanNamePersist=null;
   // v1.2.4 round-104 (T-05): whether THIS import already cleared the eval cache.
   //   _identityTouched is raised BEFORE the parse, but the cache is only
   //   snapshotted+cleared afterwards — so a parse that throws (e.g. a nested
@@ -17332,7 +17412,7 @@ function importPGN(pgnText,preText){
         const _isDefault=(_humanName===T('you')||_humanName==='你'||_humanName==='You'||_humanName===T('ai_opponent')||_humanName==='AI对手'||_humanName==='AI Opponent'||/Lv\.\d/.test(_humanName)||/SL/.test(_humanName));
         if(!_isDefault){
           _humanPlayerName=_humanName;
-          try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_humanName',_humanName);}catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
+          _pendingHumanNamePersist=_humanName;
         }
       }
     }
@@ -17909,7 +17989,11 @@ function importPGN(pgnText,preText){
         _reviewEvalCache.set(moveRecords.length,Object.assign({},_lastEval,{gameResult:_res}));
       }else{
         // v1.2.4 round-154 (N14): only a board-confirmed mate may render as a mate label.
-        _reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry(_res,0,0,undefined,undefined,undefined,st==='checkmate'));
+        // v1.2.4 round-169 (#11): the board-confirmed mate must also agree with the PGN
+        //   winner — a board checkmate against the side to move (currentTurn) only confirms
+        //   a 1-0 / 0-1 tag that names that same winner; a conflicting tag is not a mate label.
+        const _boardMateWinner=(st==='checkmate')?(gameState.currentTurn==='white'?'0-1':'1-0'):null;
+        _reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry(_res,0,0,undefined,undefined,undefined,_boardMateWinner!==null&&_boardMateWinner===_res));
       }
     }
   }catch(e){console.warn('importPGN: PGN result cache failed',e);}
@@ -18014,6 +18098,11 @@ function importPGN(pgnText,preText){
   //   停在失败那一局上，与回滚后的原局不匹配，反而把原局评估清掉。
   if(typeof _reviewGameToken==='function'&&typeof _reviewEvalCacheWriteToken==='function'){
     _reviewEvalCacheWriteToken(_reviewGameToken());
+  }
+  // v1.2.4 round-169 (#24): persist the imported player name only now that the import
+  //   can no longer roll back.
+  if(_pendingHumanNamePersist){
+    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_humanName',_pendingHumanNamePersist);}catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
   }
   return true;                 // v1.2.4 round-94 (P1-39): explicit success
   }catch(e){
@@ -20199,7 +20288,7 @@ function _updateClockDisplay(){
 //   exactly. v1.2.3 round-28: added baseSec to the snapshot (was missing —
 //   only mattered for PGN [TimeControl] tag which reads gameClocks.baseSec,
 //   but restoring it keeps the snapshot complete).
-function _snapshotClocks(){
+function _snapshotClocks(turnOverride){
   if(typeof gameClocks==='undefined'||!gameClocks)return null;
   // v1.2.4 round-123 (R123-14 / F47): 一次读数算两件事 —— 行棋方的「有效余额」
   //   与本回合「已用宽限」。旧实现用一次新的 _monoNow() 算宽限，却把上一次
@@ -20215,7 +20304,9 @@ function _snapshotClocks(){
   //   deducted the wall-clock time that passed after the game ended.
   const _paused=(typeof window!=='undefined'&&window._clockPauseStart!=null)
     ||(typeof gameOver!=='undefined'&&!!gameOver);
-  const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+  // v1.2.4 round-169 (#32): a post-move handoff snapshot is taken while gameState is still the
+  //   pre-move state, so the caller passes the side that is to move after the turn change.
+  const _turn=(turnOverride==='white'||turnOverride==='black')?turnOverride:((typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null);
   const _side=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
   let _delayUsed=gameClocks.delayUsedSec||0;
   const _delayTotal=(gameClocks.type==='bronstein'||gameClocks.type==='usdelay')?(gameClocks.delaySec||0):0;
@@ -20833,13 +20924,16 @@ if(typeof window!=='undefined')window._importedGameResult=null;
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
-// v1.2.4 round-167 (K50): the clock state right AFTER this move completed (the turn change) is
-//   stored on the record itself, so a review continuation restores the exact post-move balances
-//   and delay state. The pre-move undo snapshot pushed into stateHistory above is unchanged.
+// v1.2.4 round-167 (K50) / round-169 (#32/#33): the clock state right AFTER this move completed
+//   (the turn change) is stored on the record itself. gameState is still the pre-move state here,
+//   so the NEW side to move is passed explicitly — otherwise the snapshot recomputes the mover's
+//   already-committed clock and reports the wrong side to move. The pre-move undo snapshot pushed
+//   into stateHistory above is unchanged.
 try{
   if(typeof _snapshotClocks==='function'&&typeof gameClocks!=='undefined'&&gameClocks&&moveRecords.length){
     const _clkRec=moveRecords[moveRecords.length-1];
-    if(_clkRec&&typeof _clkRec==='object'&&!_clkRec.turnClocks)_clkRec.turnClocks=_snapshotClocks();
+    const _nextTurn=(typeof OPP_COLOR!=='undefined'&&OPP_COLOR[piece.color])?OPP_COLOR[piece.color]:(piece.color==='white'?'black':'white');
+    if(_clkRec&&typeof _clkRec==='object'&&!_clkRec.turnClocks)_clkRec.turnClocks=_snapshotClocks(_nextTurn);
   }
 }catch(e){console.warn('[UI]',e?.message?e.message:e);}
 // v1.2.4 round-123 (R123-11): 拒绝记录只在本回合有效 —— 落子提交后清空，
@@ -22364,7 +22458,10 @@ _prependBlackToMovePlaceholder();
 // v1.2.4 round-163 (C1-3): exit setup with pending=true so _finishToggleSetupExit()
 // skips clock resume/eval/AI; the tail below finishes them with the chosen clock.
 if(typeof setSetupStartPending==='function')setSetupStartPending(true);
-toggleSetup();
+// v1.2.4 round-169 (#34): leave setup explicitly — a legacy pending-start recovery can sit
+//   outside setup mode, where toggleSetup() would ENTER setup instead of leaving it.
+if(typeof setupMode!=='undefined'&&setupMode)toggleSetup();
+else if(typeof _finishToggleSetupExit==='function')_finishToggleSetupExit(null);
 if(typeof setSetupStartPending==='function')setSetupStartPending(false);
 if(typeof setDlgTimeControl==='function'&&tc)setDlgTimeControl(tc);
 if(typeof initGameClocks==='function')initGameClocks();
@@ -22636,20 +22733,31 @@ function _pgnExportClockTimeSig(){
     return JSON.stringify([typeof r.clockSec==='number'?r.clockSec:null,r.time==null?null:String(r.time)]);
   }).join('|');
 }
-function _pgnExportAnnotationsSig(){
+function _pgnExportAnnotationsSig(includeAnn){
+  // v1.2.4 round-169 (#12): sign the annotation TEXT the serializer would write for the steps
+  //   this export covers (0..moveRecords.length) under the SAME include-annotations option.
+  //   Depth/seldepth/WDL/mateConfirmed/terminal flags all change [%eval] or the initial /
+  //   every-5-moves comment; steps outside the export and unticked annotations must not block.
   const parts=[];
   try{
-    if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
-      for(const k of _reviewEvalCache.keys()){
-        const e=typeof _reviewEvalCache.peek==='function'?_reviewEvalCache.peek(k):null;
-        parts.push('e'+String(k)+':'+(e?JSON.stringify([e.eval,e.mate]):'null'));
+    const recs=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords:[];
+    if(includeAnn&&typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
+      const _off=(typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1;
+      for(let i=0;i<=recs.length;i++){
+        if(i>0&&!recs[i-1])continue; // the serializer skips null (skipped-token) records
+        const e=typeof _reviewEvalCache.peek==='function'?_reviewEvalCache.peek(i):null;
+        if(!e)continue;
+        const tag=typeof formatEvalTag==='function'?formatEvalTag(e):'';
+        const _annStep=(i===0)||((_off+Math.floor((i-1)/2))%5===0);
+        const ann=(_annStep&&typeof formatEvalAnnotation==='function')?formatEvalAnnotation(e):'';
+        parts.push('e'+String(i)+':'+JSON.stringify([tag,ann,e.kind||null,e.result||null,e.mateConfirmed===true]));
       }
     }
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   try{
     // v1.2.4 round-167 (K38): [%csl]/[%cal] come from the visual-annotation cache, not from a
-    //   move record — a change there must invalidate the receipt too.
-    if(typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache&&typeof _visualAnnotationsCache.keys==='function'){
+    //   move record — a change there must invalidate the receipt too (only when exported).
+    if(includeAnn&&typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache&&typeof _visualAnnotationsCache.keys==='function'){
       for(const k of _visualAnnotationsCache.keys()){
         const va=_visualAnnotationsCache.get(k)||null;
         if(!va&&k!=='_initial')continue;
@@ -22676,24 +22784,87 @@ function _pgnExportHasSerializableEval(recs){
     return false;
   }catch(e){return false;}
 }
+function _pgnExportMainlineMoves(text){
+  // v1.2.4 round-169 (#13/#29/#30): mainline half-moves with their OWN comment, in order.
+  //   Variations (...) are skipped entirely (their tags must never stand in for a mainline
+  //   tag) and comments attach to the preceding mainline move. Move numbers, NAGs and the
+  //   result token are not moves.
+  const out=[];
+  const raw=typeof text==='string'?text:'';
+  const sep=raw.indexOf('\n\n');
+  let body=sep>=0?raw.slice(sep+2):raw;
+  if(sep<0){
+    // No blank line (header-only blocks in fixtures): drop the leading tag lines so they are
+    // not mistaken for mainline moves.
+    const lines=raw.split('\n');
+    let li=0;
+    while(li<lines.length){
+      const t=lines[li].trim();
+      if(t&&t.charAt(0)==='['&&t.charAt(t.length-1)===']'){li++;continue;}
+      break;
+    }
+    body=lines.slice(li).join('\n');
+  }
+  let i=0;
+  while(i<body.length){
+    const ch=body.charAt(i);
+    if(ch==='('){
+      let depth=0;
+      while(i<body.length){
+        const c=body.charAt(i);
+        if(c==='{'){const e=body.indexOf('}',i+1);i=e<0?body.length:e+1;continue;}
+        if(c==='(')depth++;
+        else if(c===')')depth--;
+        i++;
+        if(depth<=0)break;
+      }
+      continue;
+    }
+    if(ch==='{'){
+      const e=body.indexOf('}',i+1);
+      const cbody=e<0?body.slice(i+1):body.slice(i+1,e);
+      if(out.length)out[out.length-1].comment+=' '+cbody;
+      i=e<0?body.length:e+1;
+      continue;
+    }
+    if(/\s/.test(ch)){i++;continue;}
+    let j=i;
+    while(j<body.length){
+      const c=body.charAt(j);
+      if(/\s/.test(c)||c==='{'||c==='('||c===')')break;
+      j++;
+    }
+    const tok=body.slice(i,j);
+    i=j;
+    if(/^\d+\.+$/.test(tok)||tok==='1-0'||tok==='0-1'||tok==='1/2-1/2'||tok==='*'||/^\$\d+$/.test(tok))continue;
+    out.push({san:tok,comment:''});
+  }
+  return out;
+}
 function _pgnExportStepTagsOk(text,recs,timed){
-  // v1.2.4 round-167 (K37): compare the built text with the tags the serializer must write for
-  //   each record that carries source data. A record without source data (imported / older draw)
-  //   legitimately has no tag and is skipped.
+  // v1.2.4 round-167 (K37) / round-169 (#13/#29/#30): compare the built text with the tags the
+  //   serializer must write for each record that carries source data, at THAT record's mainline
+  //   move. A global text.indexOf() accepted a tag written for another move (or inside a
+  //   variation) when two moves share the same value.
   try{
+    const moves=_pgnExportMainlineMoves(text);
+    let mi=0;
     for(let i=0;i<recs.length;i++){
       const r=recs[i];
       if(!r)continue;
+      const mv=moves[mi++];
+      if(!mv)return false;
       if(timed){
         if(typeof r.clockSec==='number'&&typeof formatClkTag==='function'){
           const t=formatClkTag(r.clockSec);
-          if(t&&text.indexOf(t)<0)return false;
+          if(t&&mv.comment.indexOf(t)<0)return false;
         }
       }else if(r.time&&typeof formatEmtTag==='function'){
         const t=formatEmtTag(Number.parseFloat(r.time));
-        if(t&&text.indexOf(t)<0)return false;
+        if(t&&mv.comment.indexOf(t)<0)return false;
       }
     }
+    return mi===moves.length;
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   return true;
 }
@@ -22714,7 +22885,8 @@ function _pgnSaveRecordBuilt(token,pgn,includeAnn){
     annOk:!needEval||text.indexOf('[%eval ')>=0,
     stepOk:_pgnExportStepTagsOk(text,recs,timed),
     clockSig:_pgnExportClockTimeSig(),
-    annSig:_pgnExportAnnotationsSig()
+    annSig:_pgnExportAnnotationsSig(includeAnn),
+    includeAnn:!!includeAnn
   };
   return true;
 }
@@ -22835,7 +23007,7 @@ function _pgnExportReceipt(ok,requestId){
   //   source changed between construction and the receipt.
   if(!_integ||!_integ.pgnOk||!_integ.clockOk||!_integ.timeOk||!_integ.annOk||!_integ.stepOk
      ||_integ.clockSig!==_pgnExportClockTimeSig()
-     ||_integ.annSig!==_pgnExportAnnotationsSig()){
+     ||_integ.annSig!==_pgnExportAnnotationsSig(_integ.includeAnn)){
     console.warn('[UI] _pgnExportReceipt: clock/time/annotation data was truncated or changed — follow-up skipped.');
     try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
     return;
@@ -23196,11 +23368,17 @@ function _showExitSaveFailedDialog(){
   function _dismiss(exitAnyway){
     if(_settled)return;
     _settled=true;
+    // v1.2.4 round-169 (#31): render() below replaces the button that opened this dialog;
+    //   capture the modal's return-focus selector before closing and re-apply it on the NEW
+    //   node afterwards (same pattern as _cancelSetupGameStart).
+    const _reopenSel=(typeof _appModalStates!=='undefined'&&_appModalStates.get(overlay))
+      ?_appModalStates.get(overlay).previousSelector:null;
     window._exitSaveFailDialogDismiss=null;
     window._exitSaveFailDialogOverlay=null;
     _closeModal(overlay);
     if(exitAnyway){_doExitAppNow();return;}
     if(typeof render==='function')render();
+    if(_reopenSel&&typeof _restoreFocusBySelector==='function')_restoreFocusBySelector(_reopenSel);
   }
   overlay._cb=_dismiss;
   overlay.onclick=function(e){if(e.target===overlay)_dismiss(false);};
@@ -23793,9 +23971,13 @@ function _recoveryReplayLegalCounts(startState,records,neededPlies){
     try{
       const _legalList=allLegalMoves(work);
       for(const _lm of _legalList){
+        // v1.2.4 round-169 (#36): the record's castling flag must agree with the legal move —
+        //   a plain king step mislabelled as castling would otherwise replay as a castle.
+        const _lmCastle=!!((_lm.to&&_lm.to.castle)||_lm.castle);
         if(_lm.from.row===from.row&&_lm.from.col===from.col
            &&_lm.to.row===to.row&&_lm.to.col===to.col
-           &&(_lm.promotion||null)===(rec.promotion||null)){_legal=true;break;}
+           &&(_lm.promotion||null)===(rec.promotion||null)
+           &&_lmCastle===!!rec.isCastling){_legal=true;break;}
       }
     }catch(e){_legal=false;}
     if(!_legal)return null;
@@ -24075,7 +24257,8 @@ if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapsho
     applying:false,        // we are inside the apply path
     stateRef:null,         // live gameState identity at prompt time
     recordsRef:null,       // live moveRecords identity at prompt time
-    dialogNode:null        // the exact r94 overlay owned by this prompt
+    dialogNode:null,       // the exact r94 overlay owned by this prompt
+    olderLocalRaw:null     // round-169 (#35): older local copy kept when a newer native snapshot wins
   };
 })();
 
@@ -24145,6 +24328,7 @@ function _recoveryCancelPrompt(){
   const R=(typeof window!=='undefined')?window._recovery:null;
   if(!R)return;
   R.cancelled=true;
+  R.olderLocalRaw=null;
   if(R.active){
     R.active=false;
     R.snapshot=null;R.stateRef=null;R.recordsRef=null;
@@ -24431,7 +24615,9 @@ function _recoveryApplySnapshot(snap){
       //   re-derive the castle markers from castlingRights, which a setup
       //   session keeps all-false, and would therefore erase the markers the
       //   snapshot carried. The decoded state already owns them.
-      if(snap.setupMode===true){
+      if(snap.setupMode===true||snap.setupStartPending===true){
+        // v1.2.4 round-169 (#34): a legacy pending-start snapshot carries setupMode:false; it is
+        //   restored as the same pending setup session so confirm/cancel follow the normal path.
         setupMode=true;setupPiece='pawn';setupColor='white';
         setupErrors=[];setupHistory=[];setupRedoStack=[];setupMarkerMode=null;
         selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;
@@ -24478,17 +24664,17 @@ function _recoveryApplySnapshot(snap){
     //   an evaluation or an AI move — the position is not a legal live game
     //   yet, and the engine would be asked to search it. "Done" (exitSetup)
     //   owns the hand-over into a real game.
+    if(snap.setupStartPending===true){
+      // v1.2.4 round-124 (B8-09) / round-169 (#34): the snapshot was taken while the explicit
+      //   start choice was still open (a legacy copy may have setupMode:false). Restore that
+      //   state first: ask again, build no clock and dispatch nothing until the player confirms.
+      try{if(typeof _askSetupGameStart==='function')_askSetupGameStart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      return true;
+    }
     if(snap.setupMode===true){
       // v1.2.4 round-120: the restored game is an UNFINISHED setup session, not
       //   a live game — say so instead of leaving the user to discover it.
       try{showToast(T('recovery_restored_setup'),4000);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-      return true;
-    }
-    if(snap.setupStartPending===true){
-      // v1.2.4 round-124 (B8-09): the snapshot was taken while the explicit start
-      //   choice was still open. Restore that state: ask again, build no clock and
-      //   dispatch nothing until the player confirms.
-      try{if(typeof _askSetupGameStart==='function')_askSetupGameStart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       return true;
     }
     // v1.2.4 round-162 (D5): schema v3 restores the review position. enterReview()
@@ -24530,6 +24716,10 @@ function _recoveryDecision(kind){
   const stateRef=R.stateRef;
   const recordsRef=R.recordsRef;
   R.snapshot=null;R.stateRef=null;R.recordsRef=null;R.dialogNode=null;
+  // v1.2.4 round-169 (#35): a failed restore of the preferred newer native copy must keep the
+  //   older local copy that was never overwritten, and drop only the failed native copy.
+  const _olderLocal=(kind==='restore'&&typeof R.olderLocalRaw==='string')?R.olderLocalRaw:null;
+  R.olderLocalRaw=null;
   let applied=false;
   if(kind==='restore'&&snap){
     // Identity guard: the user may have started a new game or imported a PGN
@@ -24543,7 +24733,10 @@ function _recoveryDecision(kind){
   //   (call, lock screen, notification) must survive, or the game is silently deleted. A
   //   crash snapshot is still consumed (o07 asserts it), as is every other terminal path.
   const _keepForTimeout=(kind==='timeout'&&!!snap&&snap.exitSave===true);
-  if(!_keepForTimeout)_recoveryClearSnapshot();
+  if(kind==='restore'&&!applied&&_olderLocal){
+    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentRemove)AndroidBridge.persistentRemove('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{localStorage.setItem('Regalia_recovery',_olderLocal);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }else if(!_keepForTimeout)_recoveryClearSnapshot();
   if(kind==='restore'&&!applied){
     try{showToast(T('recovery_restore_failed'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }
@@ -24643,16 +24836,18 @@ function _showRecoveryPrompt(snap){
     if(_persistedData&&!_recoveryBoardRestorable(_persistedData))_persistedData=null;
     const _preferPersisted=!!_persistedData&&(!data||!_recoveryBoardRestorable(data)
       ||(Number(_persistedData.timestamp)||0)>(Number(data.timestamp)||0));
+    const _olderLocalValid=!!data&&_recoveryBoardRestorable(data);
+    let _olderLocalRaw=null;
     if(_preferPersisted){
       saved=_persisted;data=_persistedData;
-      let _installedLocal=false;
-      try{localStorage.setItem('Regalia_recovery',_persisted);_installedLocal=true;}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-      // v1.2.4 round-161 (N14) / round-166 CR#15: only a successful local write becomes
-      //   the per-backend record; a failed setItem must not pretend the local copy holds it.
-      if(_installedLocal)_lsRaw=_persisted;
+      // v1.2.4 round-169 (#35): do NOT overwrite a distinct older local copy before the newer
+      //   native snapshot has actually restored. A valid older local copy stays on disk as the
+      //   fallback; a failed restore keeps it (see _recoveryDecision), a success clears both.
+      if(_olderLocalValid&&_lsRaw&&_lsRaw!==_persisted)_olderLocalRaw=_lsRaw;
     }else if(!saved&&_persisted){
       saved=_persisted;
     }
+    if(typeof window!=='undefined'&&window._recovery)window._recovery.olderLocalRaw=_olderLocalRaw;
     if (!saved) return;
     if (data) {
       // VALID and fresh: ask the user before touching the live game. The
@@ -24668,7 +24863,7 @@ function _showRecoveryPrompt(snap){
           // import): the snapshot is stale and must not be offered.
           if(R.cancelled){_recoveryClearSnapshotIfUnchanged(_lsRaw,_abRaw);return;}
           if(R.active)return;
-          if(!_showRecoveryPrompt(data)){if(data.exitSave!==true)_recoveryClearSnapshot();}
+          if(!_showRecoveryPrompt(data)){if(R)R.olderLocalRaw=null;if(data.exitSave!==true)_recoveryClearSnapshot();}
         }catch(e){console.warn('[UI]',e?.message?e.message:e);}
       },0);
       return;
@@ -28246,7 +28441,7 @@ const _mvStartOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStart
 // compute the correct reviewStep (= i + 1, since reviewStates[0] is the
 // starting position) regardless of the FEN-based move-number offset.
 const pairs=[];for(let i=0;i<moveRecords.length;i+=2){pairs.push({n:Math.floor(i/2)+_mvStartOffset,wi:i,bi:i+1,w:moveRecords[i],b:moveRecords[i+1]})}
-for(const pr of pairs){h+='<div class="mrow"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){h+='<span class="mw" style="opacity:.55;font-style:italic;cursor:pointer;border-bottom:1px dotted rgba(100,116,139,.45)" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="'+T('white_concedes_move')+' · '+T('enter_review_hint')+'">...</span>';}}if(pr.b){h+='<span class="mb" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
+for(const pr of pairs){h+='<div class="mrow"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){const _wStep=(function(){const _sk=(typeof _getSkippedMoveRecordIdx==='function')?_getSkippedMoveRecordIdx():null;const _skipped=(_sk&&_sk.size>0)?_sk.has(pr.wi):!(pr.wi===0&&reviewBaseState&&reviewBaseState.currentTurn==='black');return _skipped?(pr.wi+1):0;})();h+='<span class="mw" style="opacity:.55;font-style:italic;cursor:pointer;border-bottom:1px dotted rgba(100,116,139,.45)" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+_wStep+');event.stopPropagation()}" title="'+T('white_concedes_move')+' · '+T('enter_review_hint')+'">...</span>';}}if(pr.b){h+='<span class="mb" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
 if(!pairs.length)h+=`<div style="color:#64748b;font-size:.85rem;cursor:pointer;padding:4px 0;text-decoration:underline dotted rgba(100,116,139,.4);text-underline-offset:3px" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="${T('enter_review_hint')}">${T('no_moves')}</div>`;
 h+=`</div></div>`;
 // Tips
@@ -31732,26 +31927,31 @@ function _rebuildReviewContinueHistory(history,keptRecords,keepState,keepLM,cloc
   }
   return kept;
 }
+function _initialReviewClocks(){
+  // v1.2.4 round-169 (#38): the start position's exact handoff clock is the state
+  //   initGameClocks() builds — both sides at baseSec with the full delay allowance.
+  if(typeof gameClocks==='undefined'||!gameClocks)return null;
+  const base=Number(gameClocks.baseSec);
+  if(!Number.isFinite(base))return null;
+  const ts=(typeof _monoNow==='function')?_monoNow():0;
+  const side=function(){return {remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:ts};};
+  return {type:gameClocks.type,baseSec:base,incrementSec:gameClocks.incrementSec||0,delaySec:gameClocks.delaySec||0,delayUsedSec:0,
+    white:side(),black:side()};
+}
 function _findReviewContinueClocks(history,fullRecords,k){
-  if(!Array.isArray(history))return null;
-  // v1.2.4 round-167 (K50): the move record's own turn-change snapshot is the exact clock state
-  //   right after that move completed — prefer it over the next move's pre-move history snapshot.
-  if(Array.isArray(fullRecords)&&k>0){
+  // v1.2.4 round-169 (#14/#39): only a snapshot taken AT the handoff is exact. A stateHistory
+  //   entry holding k records is the PRE-move snapshot of move k+1 (captured after the mover's
+  //   thinking time), so it must never seed the branch — old saves without turnClocks now fall
+  //   through to the existing "no exact clock" disable path.
+  if(!Array.isArray(fullRecords))return null;
+  if(k>0){
     const _clkRec=fullRecords[k-1];
-    if(_clkRec&&_clkRec.turnClocks)return _clkRec.turnClocks;
+    return (_clkRec&&_clkRec.turnClocks)?_clkRec.turnClocks:null;
   }
-  const target=Array.isArray(fullRecords)?fullRecords.slice(0,k):[];
-  // 1) Exact record-prefix entry (snapshot taken right after k moves).
-  for(const entry of history){
-    if(entry&&Array.isArray(entry.moveRecords)&&entry.moveRecords.length===k
-       &&_recordsPrefixMatch(entry.moveRecords,target)&&entry.clocks){
-      return entry.clocks;
-    }
-  }
-  // v1.2.4 round-164: never fall back to an earlier step's clock snapshot (it belongs to
-  //   a different position and gave a timed continuation the wrong remaining time). A
-  //   timed game requires an EXACT snapshot; callers turn null into a user-visible block.
-  return null;
+  // k===0: the initial position — a recorded initial snapshot when the game has one,
+  //   otherwise the freshly-started clock (what initGameClocks() created).
+  if(Array.isArray(history)&&history[0]&&history[0].clocks)return history[0].clocks;
+  return _initialReviewClocks();
 }
 // v1.2.4 round-164: helpers for the review "Continue from here" gate.
 function _reviewContinueTimedGame(){
@@ -31798,6 +31998,9 @@ function continueFromReview(k){
   //   old branch — its late result would otherwise overwrite the committed one.
   try{if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   const _keepState=cloneS(reviewStates[k].state);
+  // v1.2.4 round-169 (#15): reviewStep is review-only metadata (cloneS copies it); the live
+  //   state must not carry it or review-tagged states break gameStatus()'s draw-claim step check.
+  delete _keepState.reviewStep;
   const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
   // v1.2.4 round-163 (C1-4): capture the FULL records/history and the branch-point
   // clocks BEFORE teardown/truncation; locate them by record prefix (not index).

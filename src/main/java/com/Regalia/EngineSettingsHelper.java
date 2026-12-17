@@ -134,6 +134,10 @@ public class EngineSettingsHelper {
          *  configuration (detected Threads/Hash). The import report must follow what was
          *  really sent, not the caller's earlier snapshot of the switch. */
         boolean applySettings();
+        /** v1.2.4 round-169 (#28/#55): the dispatch record of the applySettings() call that
+         *  just returned (mode MANUAL/AUTO/NONE + per-key Threads/Hash). Implementers that
+         *  predate the record return null; the importer then falls back to the boolean. */
+        default EngineConfigHelper.ApplyDispatch lastApplyDispatch() { return null; }
         void notifyEngineInfo();
         void postJsCallback(String jsExpression);
         void safeExecute(Runnable r, String tag);
@@ -354,15 +358,19 @@ public class EngineSettingsHelper {
                         // round-160 (N30): the mode is sampled AFTER the stop wait — autoConfig can be
                         //   turned off while it blocks, and applySettings() then runs the manual branch —
                         //   and no push attempted (engine not ready) means no deferral.
-                        boolean autoConfigTookOver = false;
                         boolean deferredToAutoConfig = false;
+                        // v1.2.4 round-169 (#28/#55): how many of the autoConfig pair this call
+                        //   really wrote (0..2) when the AUTO branch owned Threads/Hash; -1 otherwise.
+                        int autoDispatchItems = -1;
                         // v1.2.4 round-164: remember whether an explicitly imported autoConfig=ON
                         //   owns the imported Threads/Hash values even when the engine is not ready.
                         //   The not-ready message must not promise that those manual values will be
                         //   applied on next start — autoConfig will choose the live values then.
+                        final boolean importedThreadsHash = explicitlySet.contains(KEY_THREADS)
+                                || explicitlySet.contains(KEY_HASH);
                         final boolean autoConfigOwnsImportedThreadsHash = autoConfigRequestedOn
                                 && !autoConfigSaveFailed
-                                && (explicitlySet.contains(KEY_THREADS) || explicitlySet.contains(KEY_HASH));
+                                && importedThreadsHash;
 
                         // 引擎就绪时下发 UCI 命令
                         if (callbacks.isEngineReady()) {
@@ -371,25 +379,39 @@ public class EngineSettingsHelper {
                             } catch (Exception t) {
                                 Log.w(TAG, "stopAndWaitForBestmove during import failed", t);
                             }
-                            autoConfigTookOver = callbacks.isAutoConfigEnabled();
                             // v1.2.4 round-161 (N26/N27): the deferral decision follows what
-                            //   applySettings() ACTUALLY dispatched. The old sampling point read
-                            //   the switch before the call: when the engine died during the stop
-                            //   wait the call sent nothing, yet the report still claimed that
-                            //   Threads/Hash had been deferred to the detection values.
-                            autoConfigTookOver = callbacks.applySettings();
-                            deferredToAutoConfig = autoConfigRequestedOn && !autoConfigSaveFailed
-                                    && autoConfigTookOver
-                                    && (explicitlySet.contains(KEY_THREADS) || explicitlySet.contains(KEY_HASH));
-                            // v1.2.4 round-168 (B04): report the deferral ONLY while autoConfig really
-                            //   owns Threads/Hash at dispatch time. The file-based flag alone also matches
-                            //   the window where the switch was turned OFF between the save and
-                            //   applySettings(): the manual branch then dispatched the imported values and
-                            //   marking them "deferred" was false. A detection dispatch that wrote only
-                            //   part of the pair still counts — the switch is on, so autoConfig owns them.
-                            if (defersToAutoConfig(deferredToAutoConfig, autoConfigOwnsImportedThreadsHash,
-                                    callbacks.isAutoConfigEnabled())) {
-                                markDeferredToAutoConfig(perKey);
+                            //   applySettings() ACTUALLY dispatched.
+                            final boolean autoConfigTookOver = callbacks.applySettings();
+                            // v1.2.4 round-169 (#28/#55): use the dispatch record of THIS call —
+                            //   its mode (manual / auto / none) and whether each of Threads/Hash
+                            //   was written. The import file's requested mode, a later switch
+                            //   value or the later engine-readiness state no longer infer it.
+                            final EngineConfigHelper.ApplyDispatch dispatch = callbacks.lastApplyDispatch();
+                            if (dispatch != null) {
+                                if (dispatch.mode == EngineConfigHelper.ApplyDispatch.MODE_AUTO
+                                        && importedThreadsHash) {
+                                    // autoConfig owned the live pair: the imported values were NOT
+                                    // applied, whether the detection wrote 0, 1 or 2 of them.
+                                    deferredToAutoConfig = true;
+                                    autoDispatchItems = dispatch.autoDispatchedCount();
+                                    markDeferredToAutoConfig(perKey);
+                                }
+                                // MODE_MANUAL: the manual branch sent the imported values — no
+                                // deferral. MODE_NONE: nothing was dispatched — no deferral either.
+                            } else {
+                                // Legacy fallback for implementers without the dispatch record.
+                                deferredToAutoConfig = autoConfigRequestedOn && !autoConfigSaveFailed
+                                        && autoConfigTookOver && importedThreadsHash;
+                                // v1.2.4 round-168 (B04): report the deferral ONLY while autoConfig really
+                                //   owns Threads/Hash at dispatch time. The file-based flag alone also matches
+                                //   the window where the switch was turned OFF between the save and
+                                //   applySettings(): the manual branch then dispatched the imported values and
+                                //   marking them "deferred" was false. A detection dispatch that wrote only
+                                //   part of the pair still counts — the switch is on, so autoConfig owns them.
+                                if (defersToAutoConfig(deferredToAutoConfig, autoConfigOwnsImportedThreadsHash,
+                                        callbacks.isAutoConfigEnabled())) {
+                                    markDeferredToAutoConfig(perKey);
+                                }
                             }
                             // v1.2.4 round-139g: re-assert ONLY when the AUTO branch ran and
                             //   overwrote the live Threads/Hash. In manual mode applySettings()
@@ -421,6 +443,13 @@ public class EngineSettingsHelper {
                             callbacks.notifyEngineInfo();
                         } else {
                             Log.i(TAG, "Engine not ready — settings saved, will apply on next engineReady");
+                            // v1.2.4 round-169 (J62): the summary below already says autoConfig
+                            //   will choose the live Threads/Hash on the next start; the per-key
+                            //   entries must use the SAME fact, otherwise JS shows engine.hash as
+                            //   applied:true while the summary calls it deferred.
+                            if (autoConfigOwnsImportedThreadsHash) {
+                                markDeferredToAutoConfig(perKey);
+                            }
                         }
 
                         // v1.2.4 round-139h: full success only when every setting the file asked for was
@@ -432,7 +461,7 @@ public class EngineSettingsHelper {
                             message = "Import failed: none of the " + appliedCount + " setting(s) could be saved";
                         } else {
                             message = buildImportMessage(savedCount, skippedAutoConfigCount, clampedCount,
-                                    deferredToAutoConfig, autoConfigOwnsImportedThreadsHash)
+                                    deferredToAutoConfig, autoConfigOwnsImportedThreadsHash, autoDispatchItems)
                                     + (notSavedCount > 0 ? " (partial: " + notSavedCount + " setting(s) not saved)" : "");
                         }
                         // round-159 (N63): a refused autoConfig=false leaves the old mode on — say so.
@@ -814,7 +843,8 @@ public class EngineSettingsHelper {
     /** 构建导入结果消息 */
     private String buildImportMessage(int appliedCount, int skippedAutoConfigCount, int clampedCount,
                                       boolean deferredToAutoConfig,
-                                      boolean autoConfigOwnsImportedThreadsHash) {
+                                      boolean autoConfigOwnsImportedThreadsHash,
+                                      int autoDispatchItems) {
         String message = "Imported " + appliedCount + " settings successfully";
         if (clampedCount > 0) {
             message += " (" + clampedCount + " clamped to safe ranges)";
@@ -826,7 +856,15 @@ public class EngineSettingsHelper {
             // round-108 (F-04): the user imported autoConfig=true together with
             //   threads/hash, so the values are stored but the live engine keeps
             //   the detected ones. Say so instead of reporting a plain success.
-            message += " (threads/hash deferred to autoConfig — live engine uses detected values)";
+            // v1.2.4 round-169 (#55): distinguish 0, 1 and 2 dispatched detection options —
+            //   the dispatch record reports the real count, not an inferred mode.
+            if (autoDispatchItems == 1) {
+                message += " (threads/hash deferred to autoConfig — detection dispatched only partially)";
+            } else if (autoDispatchItems == 0) {
+                message += " (threads/hash deferred to autoConfig — detection dispatched neither Threads nor Hash)";
+            } else {
+                message += " (threads/hash deferred to autoConfig — live engine uses detected values)";
+            }
         } else if (autoConfigOwnsImportedThreadsHash && callbacks.isEngineReady()
                 && defersToAutoConfig(deferredToAutoConfig, autoConfigOwnsImportedThreadsHash,
                         callbacks.isAutoConfigEnabled())) {

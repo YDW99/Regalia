@@ -181,6 +181,12 @@ public class SafPickerHelper {
         String escapeJsString(String s);
         /** 导入设置内容（由设置导入处理器调用） */
         void importSettings(String content);
+        /**
+         * v1.2.4 round-169 (J65): a PGN export receipt (success / failure / cancel) has just
+         * been queued for the page, so the page's save-busy check is about to be released.
+         * Default no-op keeps every existing implementer source-compatible.
+         */
+        default void onPgnExportSettled() { }
     }
 
     public SafPickerHelper(Context context, WeakReference<Activity> activityRef, Callbacks callbacks) {
@@ -655,7 +661,13 @@ public class SafPickerHelper {
                         try {
                             context.getContentResolver().releasePersistableUriPermission(
                                     uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                        } catch (Throwable ignored) { /* the grant dies with the process anyway */ }
+                        } catch (Throwable ignored) {
+                            // v1.2.4 round-169 (J70): this is a best-effort release only. A failed
+                            //   releasePersistableUriPermission() leaves the PERSISTABLE grant held
+                            //   across process exit and reboot (unlike the transient grant, which
+                            //   does die with the Activity); the next helper construction's
+                            //   releaseStalePersistedWriteGrants() sweep retries it.
+                        }
                     }
                 }
             }
@@ -672,7 +684,11 @@ public class SafPickerHelper {
                 try {
                     context.getContentResolver().releasePersistableUriPermission(
                             uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                } catch (Throwable ignored) { /* nothing left to release */ }
+                } catch (Throwable ignored) {
+                    // v1.2.4 round-169 (J70): best-effort only — on failure the persistable
+                    //   grant survives process exit/reboot and is retried by the startup sweep
+                    //   (releaseStalePersistedWriteGrants), which runs on the next helper build.
+                }
             }
             notifyExportFailure(exportTypeToNotify, requestIdToNotify);
         }
@@ -747,6 +763,7 @@ public class SafPickerHelper {
         if (exportType.equals("pgn")) {
             callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(true,"
                     + callbacks.escapeJsString(displayName) + "," + jsRequestIdLiteral(requestId) + ")");
+            callbacks.onPgnExportSettled();
         } else {
             callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(true,"
                     + callbacks.escapeJsString(displayName) + "," + jsRequestIdLiteral(requestId) + ")");
@@ -758,6 +775,7 @@ public class SafPickerHelper {
         if (exportType.equals("pgn")) {
             callbacks.postJsCallback("if(typeof onPGNExported==='function')onPGNExported(false,'',"
                     + jsRequestIdLiteral(requestId) + ")");
+            callbacks.onPgnExportSettled();
         } else {
             callbacks.postJsCallback("if(typeof onSettingsExported==='function')onSettingsExported(false,'',"
                     + jsRequestIdLiteral(requestId) + ")");
@@ -773,6 +791,7 @@ public class SafPickerHelper {
         if (exportType.equals("pgn")) {
             callbacks.postJsCallback("if(typeof onPGNExportCancelled==='function')onPGNExportCancelled("
                     + jsRequestIdLiteral(requestId) + ")");
+            callbacks.onPgnExportSettled();
         } else {
             // v1.2.4 round-162 (N20): settle the settings page request by id (silent release).
             callbacks.postJsCallback("if(typeof onSettingsExportCancelled==='function')onSettingsExportCancelled("
@@ -807,13 +826,16 @@ public class SafPickerHelper {
     //   that started after it.
     private final Object _pgnRequestLock = new Object();
     private boolean _pendingPgnRequestClaimed = false;
-    // v1.2.4 round-166 (B18): track the active PGN read worker so a newer read
-    //   or a cancellation can interrupt it instead of letting both compete.
+    // v1.2.4 round-166 (B18): track the newest PGN read worker so an explicit
+    //   cancellation can interrupt it. v1.2.4 round-169 (finding 49): a newer
+    //   selection no longer interrupts an earlier read — the page confirms the
+    //   replacement before the earlier result is dropped.
     private volatile Thread _pgnReadThread = null;
-    // v1.2.4 round-166 (B18): generation of the active PGN read. Every selection /
-    //   cancel bumps it; a worker whose generation no longer matches discards both
-    //   its success and its failure receipt, so an old read cannot overwrite a newer
-    //   pick even when the provider ignores Thread.interrupt().
+    // v1.2.4 round-166 (B18): generation of the PGN reads. v1.2.4 round-169
+    //   (finding 49): only cancelPendingPgnRead() bumps it. A worker whose
+    //   generation no longer matches discards both its success and its failure
+    //   receipt. A new selection leaves the generation alone: the page decides
+    //   whether the replacement is valid and otherwise replays the earlier read.
     private final java.util.concurrent.atomic.AtomicLong _pgnReadGeneration =
             new java.util.concurrent.atomic.AtomicLong(0);
 
@@ -1042,8 +1064,8 @@ public class SafPickerHelper {
             // v1.2.4 round-168 (B06): an empty result only releases the NEW picker slot. It must
             //   NOT cancel the read of an EARLIER picked PGN: cancelPendingPgnRead() bumps the
             //   generation and interrupts the in-flight worker, so cancelling the new picker used
-            //   to discard a file the user had already selected. A valid pick below still
-            //   interrupts the old read through its worker + generation guard.
+            //   to discard a file the user had already selected. A valid pick below keeps the
+            //   earlier read alive as well (round-169 finding 49) until the page confirms it.
             // v1.2.4 round-123 (R123-21): the pick produced no file — the
             //   pending pick must be released, or every later import would be
             //   refused as "a picker is already open".
@@ -1078,12 +1100,14 @@ public class SafPickerHelper {
                 _pendingPgnRequestClaimed = true;
             }
         }
-        // v1.2.4 round-166 (B18): a new selection bumps the generation and cancels
-        //   the previous read. The generation is the authoritative receipt guard; the
-        //   interrupt is only the cooperative early-stop signal.
-        final long readGeneration = _pgnReadGeneration.incrementAndGet();
-        Thread previousRead = _pgnReadThread;
-        if (previousRead != null && previousRead.isAlive()) previousRead.interrupt();
+        // v1.2.4 round-169 (finding 49): a new selection must NOT invalidate an
+        //   earlier read. A URI does not prove the replacement is importable — an
+        //   empty, unreadable or unparseable B rolls back on the page, which then
+        //   replays the earlier read from its stash. Every read therefore keeps
+        //   running and delivers under its own request id; only the explicit
+        //   cancelPendingPgnRead() bumps the generation and makes in-flight reads
+        //   stale. The page owns the choice between the replacement and the stash.
+        final long readGeneration = _pgnReadGeneration.get();
         // v1.2.4 round-94 (P1-23): the whole read + sanitize + JSON-encode
         //   pipeline (up to 10MB / 200k lines) used to run on the UI thread.
         //   StatsActivity already solved this with a worker thread; mirror it.
@@ -1131,7 +1155,12 @@ public class SafPickerHelper {
         readWorker.start();
     }
 
-    /** v1.2.4 round-166 (B18): cancel an in-flight main-app PGN read worker. */
+    /**
+     * v1.2.4 round-166 (B18): explicit cancellation of main-app PGN reads.
+     * v1.2.4 round-169 (finding 49): the generation bump makes EVERY in-flight read
+     * stale (selection no longer bumps it); the tracked newest worker is also
+     * interrupted as the cooperative early-stop signal.
+     */
     public void cancelPendingPgnRead() {
         _pgnReadGeneration.incrementAndGet();
         Thread inflight;

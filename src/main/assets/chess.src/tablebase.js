@@ -267,20 +267,25 @@ function _pgnFirstGameSplit(text){
   //   without tags; a following blank line + move-number line starts a new game.
   //   A single game's trailing '*' has no following line, so it never splits.
   let _gameOver=false;
+  // v1.2.4 round-169 (#25/#26/#51): a variation may span lines — the depth is carried
+  //   across lines so a result token INSIDE a variation never ends the game.
+  let _varDepth=0;
   // v1.2.4 round-167 (N25/N26/N40/N59): the game-over marker is read from the line's
   //   MAIN-LINE tokens only — comments and variations are dropped first, and the spaced
   //   result forms the mainline result parser accepts ("1 - 0") count too.
+  // v1.2.4 round-169 (#27/#52): '*' is a standalone result token even when glued to the
+  //   SAN ("Ng8*") — the body parser strips every '*' from the movetext.
   const _hasGameResult=(s)=>{
-    let _m='',_d=0;
+    let _m='';
     for(let _k=0;_k<s.length;_k++){
       const _ch=s.charAt(_k);
       if(_ch==='{'){const _e=s.indexOf('}',_k+1);if(_e<0)break;_k=_e;continue;}
       if(_ch===';')break;
-      if(_ch==='('){_d++;continue;}
-      if(_ch===')'){if(_d>0)_d--;continue;}
-      if(_d===0)_m+=_ch;
+      if(_ch==='('){_varDepth++;continue;}
+      if(_ch===')'){if(_varDepth>0)_varDepth--;continue;}
+      if(_varDepth===0)_m+=_ch;
     }
-    return /(?:^|\s)(?:\*|1-0|0-1|1\/2-1\/2|1\s+-\s+0|0\s+-\s+1|1\/2\s+-\s+1\/2)(?=\s|$)/.test(_m);
+    return /(?:\*|(?:^|\s)(?:1-0|0-1|1\/2-1\/2|1\s+-\s+0|0\s+-\s+1|1\/2\s+-\s+1\/2)(?=\s|$))/.test(_m);
   };
   for(_i=0;_i<_ls.length;_i++){
     const _raw=_ls[_i];
@@ -288,6 +293,8 @@ function _pgnFirstGameSplit(text){
     const _startedInComment=_inComment;
     const _startedInTag=_inTag;
     let _vis='',_c=0,_startsTag=false,_closedTag=false,_sawBodyAfterTag=false;
+    // v1.2.4 round-169 (#10/#53): index in _vis just past the last tag pair that CLOSED on this line.
+    let _tagClose=-1;
     // v1.2.4 round-161 (N11): an escape line that begins INSIDE an unclosed tag pair must
     //   also be skipped as a whole. Scanning it as tag content let a `]` on that line close
     //   the tag early, so the first game lost its tags and moves. The tag state is kept
@@ -327,11 +334,13 @@ function _pgnFirstGameSplit(text){
           _vis+=_ch;_c++;
           if(_tagQuote){if(_tagEsc)_tagEsc=false;else if(_ch==='\\')_tagEsc=true;else if(_ch==='"')_tagQuote=false;}
           else if(_ch==='"')_tagQuote=true;
-          else if(_ch===']'){_inTag=false;_closedTag=true;}
+          else if(_ch===']'){_inTag=false;_closedTag=true;_tagClose=_vis.length;}
           continue;
         }
         if(_inComment){if(_ch==='}')_inComment=false;_c++;continue;}
-        if(_ch==='{'){_inComment=true;_c++;continue;}
+        // v1.2.4 round-169 (#28): a comment is a token separator — keep one space so
+        //   "Ng8{note}*" still reads as "Ng8 *" for the result scan.
+        if(_ch==='{'){_inComment=true;_vis+=' ';_c++;continue;}
         if(_ch===';'){break;}
         // v1.2.4 round-156 (N14/N15): a tag pair may be followed by another tag on the
         //   same line (even after a multi-line tag ends); keep reading tags until real
@@ -384,7 +393,10 @@ function _pgnFirstGameSplit(text){
       if(_inTags&&_closedTag&&_sawBodyAfterTag)_inTags=false;
       // v1.2.4 round-167 (N25/N59): tags and movetext on ONE line — only the body after
       //   the tags is the main line, so its result token ends the game for a tagless next game.
-      if(_tagEnd>=0&&_hasGameResult(_ln.slice(_tagEnd)))_gameOver=true;
+      // v1.2.4 round-169 (#10/#53): a tag pair may CLOSE on this line without starting on it
+      //   ([Event / "A"] 1. e4 *), so scan the body after the last tag close of the line too.
+      const _resFrom=Math.max(_tagEnd,_tagClose);
+      if(_resFrom>=0&&_hasGameResult(_ln.slice(_resFrom)))_gameOver=true;
     }else if(!_isBlank){
       // v1.2.4 round-165 (A03/CR #02): a tagless next game starts with a move
       //   number after a completed game's result token and a blank line.
@@ -1880,6 +1892,10 @@ function importPGN(pgnText,preText){
   _preImportChess960Mode=false;
   _preImportEvalCache=null;
   let _identityTouched=false;
+  // v1.2.4 round-169 (#24): the imported human player name is persisted ONLY on the
+  //   success path — a rollback restores _humanPlayerName in memory but cannot undo a
+  //   native Regalia_humanName write already made during the import.
+  let _pendingHumanNamePersist=null;
   // v1.2.4 round-104 (T-05): whether THIS import already cleared the eval cache.
   //   _identityTouched is raised BEFORE the parse, but the cache is only
   //   snapshotted+cleared afterwards — so a parse that throws (e.g. a nested
@@ -2154,7 +2170,7 @@ function importPGN(pgnText,preText){
         const _isDefault=(_humanName===T('you')||_humanName==='你'||_humanName==='You'||_humanName===T('ai_opponent')||_humanName==='AI对手'||_humanName==='AI Opponent'||/Lv\.\d/.test(_humanName)||/SL/.test(_humanName));
         if(!_isDefault){
           _humanPlayerName=_humanName;
-          try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_humanName',_humanName);}catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
+          _pendingHumanNamePersist=_humanName;
         }
       }
     }
@@ -2731,7 +2747,11 @@ function importPGN(pgnText,preText){
         _reviewEvalCache.set(moveRecords.length,Object.assign({},_lastEval,{gameResult:_res}));
       }else{
         // v1.2.4 round-154 (N14): only a board-confirmed mate may render as a mate label.
-        _reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry(_res,0,0,undefined,undefined,undefined,st==='checkmate'));
+        // v1.2.4 round-169 (#11): the board-confirmed mate must also agree with the PGN
+        //   winner — a board checkmate against the side to move (currentTurn) only confirms
+        //   a 1-0 / 0-1 tag that names that same winner; a conflicting tag is not a mate label.
+        const _boardMateWinner=(st==='checkmate')?(gameState.currentTurn==='white'?'0-1':'1-0'):null;
+        _reviewEvalCache.set(moveRecords.length,_terminalReviewEvalEntry(_res,0,0,undefined,undefined,undefined,_boardMateWinner!==null&&_boardMateWinner===_res));
       }
     }
   }catch(e){console.warn('importPGN: PGN result cache failed',e);}
@@ -2836,6 +2856,11 @@ function importPGN(pgnText,preText){
   //   停在失败那一局上，与回滚后的原局不匹配，反而把原局评估清掉。
   if(typeof _reviewGameToken==='function'&&typeof _reviewEvalCacheWriteToken==='function'){
     _reviewEvalCacheWriteToken(_reviewGameToken());
+  }
+  // v1.2.4 round-169 (#24): persist the imported player name only now that the import
+  //   can no longer roll back.
+  if(_pendingHumanNamePersist){
+    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_humanName',_pendingHumanNamePersist);}catch(e){console.warn('[Tablebase]',e?.message?e.message:e);}
   }
   return true;                 // v1.2.4 round-94 (P1-39): explicit success
   }catch(e){

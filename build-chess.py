@@ -180,7 +180,8 @@ def main():
         # v1.2.4 round-162 (N26): one JS-whitespace class (including \v \f NBSP …) shared
         #   by both the gap and the statement boundary. v1.2.4 round-162 (N27): identifier
         #   boundary uses a negative lookahead — \b matched `export$` (an identifier ending in $).
-        _js_ws = r'[\t\n\u000b\u000c\r \u00a0\u1680\u2000-\u200a\u2028\u2029\ufeff]'
+        # v1.2.4 round-169: ECMAScript Space_Separator also includes U+202F, U+205F, U+3000.
+        _js_ws = r'[\t\n\u000b\u000c\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]'
         _gap = r'(?:' + _js_ws + r'|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*\n?)*'
         _boundary = r'(?:^|(?<=[;{}]))' + _js_ws + r'*'
         if re.search(_boundary + r'export(?![\w$])' + _gap + r'default\b', content, flags=re.MULTILINE | re.DOTALL):

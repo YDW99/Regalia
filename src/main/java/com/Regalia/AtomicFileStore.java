@@ -233,19 +233,13 @@ final class AtomicFileStore {
             String name = file.getName();
             boolean owned = name.startsWith(".regalia-") && name.endsWith(".tmp");
             if (!owned) {
-                // v1.2.4 round-168 (B03): residue of the pre-sweep writer, whose temp was
-                //   "<target>.<digits>.tmp" NEXT TO its target (File.createTempFile with the
-                //   target name as prefix). Accept that exact shape only while the sibling
-                //   target still exists, so a user's own "notes.123.tmp" is never swept.
-                //   The shape test is inline so a harness that extracts only this method
-                //   keeps compiling.
-                if (!name.endsWith(".tmp")) continue;
-                int end = name.length() - 4;
-                int digits = end;
-                while (digits > 0 && name.charAt(digits - 1) >= '0' && name.charAt(digits - 1) <= '9') digits--;
-                if (digits == end || digits < 2 || name.charAt(digits - 1) != '.') continue;
-                String legacyBase = name.substring(0, digits - 1);
-                if (legacyBase.isEmpty() || !new File(dir, legacyBase).isFile()) continue;
+                // v1.2.4 round-169 (J54): the pre-sweep writer's "<target>.<digits>.tmp" shape
+                //   is NOT swept any more. A sibling file whose name matches the base proves
+                //   nothing about who created the temp — files/export holding both "notes" and
+                //   a committed "notes.123.tmp" satisfies the shape, and the old rule then
+                //   deleted the user's file. Only ".regalia-*.tmp" (this writer's fixed prefix)
+                //   is provably ours; anything else is kept.
+                continue;
             }
             if (now - file.lastModified() < maxAgeMs) continue;
             temps.add(file);

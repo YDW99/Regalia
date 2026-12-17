@@ -1083,16 +1083,19 @@ public class StatsActivity extends Activity {
                             jsonName = "{\"name\":\"Regalia_stats.html\"}";
                         }
                         if (!_statsDestroyed) {
-                            // v1.2.4 round-161 (N30) + round-162 (N18): release only OUR claim,
-                            //   before the receipt.
-                            releaseStatsExportWriting(writeToken);
+                            // v1.2.4 round-169 (J71): ENQUEUE the receipt FIRST, then release only
+                            //   OUR write claim. A newer export is refused while the claim is held,
+                            //   so the older receipt is always queued before a newer export can be
+                            //   accepted — an old success can no longer be shown over (or arrive
+                            //   after) the newer export's failure notice.
                             evalJs("if(typeof onStatsHTMLExported==='function'){try{var _d=" + jsonName + ";onStatsHTMLExported(true,_d.name,'ok');}catch(e){console.error('stats HTML export callback error:',e);}}");
+                            releaseStatsExportWriting(writeToken);
                         }
                     } catch (Throwable e) {
                         Log.e(TAG, "Stats HTML export failed", e);
                         if (!_statsDestroyed) {
+                            evalJs(JS_EXPORT_FAILED_RECEIPT); // round-169 (J71): receipt before claim release
                             releaseStatsExportWriting(writeToken);
-                            evalJs(JS_EXPORT_FAILED_RECEIPT);
                         }
                     } finally {
                         releaseStatsExportWriting(writeToken);
@@ -1107,10 +1110,10 @@ public class StatsActivity extends Activity {
                 //   release the claim and tell the page the export failed instead of throwing.
                 //   After a normal start the worker owns the release.
                 Log.e(TAG, "Stats HTML export thread failed to start", startError);
-                releaseStatsExportWriting(writeToken);
                 if (!_statsDestroyed) {
-                    evalJs(JS_EXPORT_FAILED_RECEIPT);
+                    evalJs(JS_EXPORT_FAILED_RECEIPT); // round-169 (J71): receipt before claim release
                 }
+                releaseStatsExportWriting(writeToken);
             }
         } else if (requestCode == REQUEST_CODE_IMPORT_PGN) {
             // v1.0.2 FIX: Read PGN file content and pass back to stats.html

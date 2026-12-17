@@ -348,9 +348,13 @@ function _recoveryReplayLegalCounts(startState,records,neededPlies){
     try{
       const _legalList=allLegalMoves(work);
       for(const _lm of _legalList){
+        // v1.2.4 round-169 (#36): the record's castling flag must agree with the legal move —
+        //   a plain king step mislabelled as castling would otherwise replay as a castle.
+        const _lmCastle=!!((_lm.to&&_lm.to.castle)||_lm.castle);
         if(_lm.from.row===from.row&&_lm.from.col===from.col
            &&_lm.to.row===to.row&&_lm.to.col===to.col
-           &&(_lm.promotion||null)===(rec.promotion||null)){_legal=true;break;}
+           &&(_lm.promotion||null)===(rec.promotion||null)
+           &&_lmCastle===!!rec.isCastling){_legal=true;break;}
       }
     }catch(e){_legal=false;}
     if(!_legal)return null;
@@ -630,7 +634,8 @@ if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapsho
     applying:false,        // we are inside the apply path
     stateRef:null,         // live gameState identity at prompt time
     recordsRef:null,       // live moveRecords identity at prompt time
-    dialogNode:null        // the exact r94 overlay owned by this prompt
+    dialogNode:null,       // the exact r94 overlay owned by this prompt
+    olderLocalRaw:null     // round-169 (#35): older local copy kept when a newer native snapshot wins
   };
 })();
 
@@ -700,6 +705,7 @@ function _recoveryCancelPrompt(){
   const R=(typeof window!=='undefined')?window._recovery:null;
   if(!R)return;
   R.cancelled=true;
+  R.olderLocalRaw=null;
   if(R.active){
     R.active=false;
     R.snapshot=null;R.stateRef=null;R.recordsRef=null;
@@ -986,7 +992,9 @@ function _recoveryApplySnapshot(snap){
       //   re-derive the castle markers from castlingRights, which a setup
       //   session keeps all-false, and would therefore erase the markers the
       //   snapshot carried. The decoded state already owns them.
-      if(snap.setupMode===true){
+      if(snap.setupMode===true||snap.setupStartPending===true){
+        // v1.2.4 round-169 (#34): a legacy pending-start snapshot carries setupMode:false; it is
+        //   restored as the same pending setup session so confirm/cancel follow the normal path.
         setupMode=true;setupPiece='pawn';setupColor='white';
         setupErrors=[];setupHistory=[];setupRedoStack=[];setupMarkerMode=null;
         selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;
@@ -1033,17 +1041,17 @@ function _recoveryApplySnapshot(snap){
     //   an evaluation or an AI move — the position is not a legal live game
     //   yet, and the engine would be asked to search it. "Done" (exitSetup)
     //   owns the hand-over into a real game.
+    if(snap.setupStartPending===true){
+      // v1.2.4 round-124 (B8-09) / round-169 (#34): the snapshot was taken while the explicit
+      //   start choice was still open (a legacy copy may have setupMode:false). Restore that
+      //   state first: ask again, build no clock and dispatch nothing until the player confirms.
+      try{if(typeof _askSetupGameStart==='function')_askSetupGameStart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      return true;
+    }
     if(snap.setupMode===true){
       // v1.2.4 round-120: the restored game is an UNFINISHED setup session, not
       //   a live game — say so instead of leaving the user to discover it.
       try{showToast(T('recovery_restored_setup'),4000);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-      return true;
-    }
-    if(snap.setupStartPending===true){
-      // v1.2.4 round-124 (B8-09): the snapshot was taken while the explicit start
-      //   choice was still open. Restore that state: ask again, build no clock and
-      //   dispatch nothing until the player confirms.
-      try{if(typeof _askSetupGameStart==='function')_askSetupGameStart();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
       return true;
     }
     // v1.2.4 round-162 (D5): schema v3 restores the review position. enterReview()
@@ -1085,6 +1093,10 @@ function _recoveryDecision(kind){
   const stateRef=R.stateRef;
   const recordsRef=R.recordsRef;
   R.snapshot=null;R.stateRef=null;R.recordsRef=null;R.dialogNode=null;
+  // v1.2.4 round-169 (#35): a failed restore of the preferred newer native copy must keep the
+  //   older local copy that was never overwritten, and drop only the failed native copy.
+  const _olderLocal=(kind==='restore'&&typeof R.olderLocalRaw==='string')?R.olderLocalRaw:null;
+  R.olderLocalRaw=null;
   let applied=false;
   if(kind==='restore'&&snap){
     // Identity guard: the user may have started a new game or imported a PGN
@@ -1098,7 +1110,10 @@ function _recoveryDecision(kind){
   //   (call, lock screen, notification) must survive, or the game is silently deleted. A
   //   crash snapshot is still consumed (o07 asserts it), as is every other terminal path.
   const _keepForTimeout=(kind==='timeout'&&!!snap&&snap.exitSave===true);
-  if(!_keepForTimeout)_recoveryClearSnapshot();
+  if(kind==='restore'&&!applied&&_olderLocal){
+    try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentRemove)AndroidBridge.persistentRemove('Regalia_recovery');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    try{localStorage.setItem('Regalia_recovery',_olderLocal);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }else if(!_keepForTimeout)_recoveryClearSnapshot();
   if(kind==='restore'&&!applied){
     try{showToast(T('recovery_restore_failed'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   }
@@ -1198,16 +1213,18 @@ function _showRecoveryPrompt(snap){
     if(_persistedData&&!_recoveryBoardRestorable(_persistedData))_persistedData=null;
     const _preferPersisted=!!_persistedData&&(!data||!_recoveryBoardRestorable(data)
       ||(Number(_persistedData.timestamp)||0)>(Number(data.timestamp)||0));
+    const _olderLocalValid=!!data&&_recoveryBoardRestorable(data);
+    let _olderLocalRaw=null;
     if(_preferPersisted){
       saved=_persisted;data=_persistedData;
-      let _installedLocal=false;
-      try{localStorage.setItem('Regalia_recovery',_persisted);_installedLocal=true;}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-      // v1.2.4 round-161 (N14) / round-166 CR#15: only a successful local write becomes
-      //   the per-backend record; a failed setItem must not pretend the local copy holds it.
-      if(_installedLocal)_lsRaw=_persisted;
+      // v1.2.4 round-169 (#35): do NOT overwrite a distinct older local copy before the newer
+      //   native snapshot has actually restored. A valid older local copy stays on disk as the
+      //   fallback; a failed restore keeps it (see _recoveryDecision), a success clears both.
+      if(_olderLocalValid&&_lsRaw&&_lsRaw!==_persisted)_olderLocalRaw=_lsRaw;
     }else if(!saved&&_persisted){
       saved=_persisted;
     }
+    if(typeof window!=='undefined'&&window._recovery)window._recovery.olderLocalRaw=_olderLocalRaw;
     if (!saved) return;
     if (data) {
       // VALID and fresh: ask the user before touching the live game. The
@@ -1223,7 +1240,7 @@ function _showRecoveryPrompt(snap){
           // import): the snapshot is stale and must not be offered.
           if(R.cancelled){_recoveryClearSnapshotIfUnchanged(_lsRaw,_abRaw);return;}
           if(R.active)return;
-          if(!_showRecoveryPrompt(data)){if(data.exitSave!==true)_recoveryClearSnapshot();}
+          if(!_showRecoveryPrompt(data)){if(R)R.olderLocalRaw=null;if(data.exitSave!==true)_recoveryClearSnapshot();}
         }catch(e){console.warn('[UI]',e?.message?e.message:e);}
       },0);
       return;
@@ -4801,7 +4818,7 @@ const _mvStartOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStart
 // compute the correct reviewStep (= i + 1, since reviewStates[0] is the
 // starting position) regardless of the FEN-based move-number offset.
 const pairs=[];for(let i=0;i<moveRecords.length;i+=2){pairs.push({n:Math.floor(i/2)+_mvStartOffset,wi:i,bi:i+1,w:moveRecords[i],b:moveRecords[i+1]})}
-for(const pr of pairs){h+='<div class="mrow"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){h+='<span class="mw" style="opacity:.55;font-style:italic;cursor:pointer;border-bottom:1px dotted rgba(100,116,139,.45)" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="'+T('white_concedes_move')+' · '+T('enter_review_hint')+'">...</span>';}}if(pr.b){h+='<span class="mb" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
+for(const pr of pairs){h+='<div class="mrow"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){const _wStep=(function(){const _sk=(typeof _getSkippedMoveRecordIdx==='function')?_getSkippedMoveRecordIdx():null;const _skipped=(_sk&&_sk.size>0)?_sk.has(pr.wi):!(pr.wi===0&&reviewBaseState&&reviewBaseState.currentTurn==='black');return _skipped?(pr.wi+1):0;})();h+='<span class="mw" style="opacity:.55;font-style:italic;cursor:pointer;border-bottom:1px dotted rgba(100,116,139,.45)" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+_wStep+');event.stopPropagation()}" title="'+T('white_concedes_move')+' · '+T('enter_review_hint')+'">...</span>';}}if(pr.b){h+='<span class="mb" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
 if(!pairs.length)h+=`<div style="color:#64748b;font-size:.85rem;cursor:pointer;padding:4px 0;text-decoration:underline dotted rgba(100,116,139,.4);text-underline-offset:3px" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="${T('enter_review_hint')}">${T('no_moves')}</div>`;
 h+=`</div></div>`;
 // Tips
@@ -8287,26 +8304,31 @@ function _rebuildReviewContinueHistory(history,keptRecords,keepState,keepLM,cloc
   }
   return kept;
 }
+function _initialReviewClocks(){
+  // v1.2.4 round-169 (#38): the start position's exact handoff clock is the state
+  //   initGameClocks() builds — both sides at baseSec with the full delay allowance.
+  if(typeof gameClocks==='undefined'||!gameClocks)return null;
+  const base=Number(gameClocks.baseSec);
+  if(!Number.isFinite(base))return null;
+  const ts=(typeof _monoNow==='function')?_monoNow():0;
+  const side=function(){return {remainingSec:base,displayRemainingSec:base,lastMoveTimestamp:ts};};
+  return {type:gameClocks.type,baseSec:base,incrementSec:gameClocks.incrementSec||0,delaySec:gameClocks.delaySec||0,delayUsedSec:0,
+    white:side(),black:side()};
+}
 function _findReviewContinueClocks(history,fullRecords,k){
-  if(!Array.isArray(history))return null;
-  // v1.2.4 round-167 (K50): the move record's own turn-change snapshot is the exact clock state
-  //   right after that move completed — prefer it over the next move's pre-move history snapshot.
-  if(Array.isArray(fullRecords)&&k>0){
+  // v1.2.4 round-169 (#14/#39): only a snapshot taken AT the handoff is exact. A stateHistory
+  //   entry holding k records is the PRE-move snapshot of move k+1 (captured after the mover's
+  //   thinking time), so it must never seed the branch — old saves without turnClocks now fall
+  //   through to the existing "no exact clock" disable path.
+  if(!Array.isArray(fullRecords))return null;
+  if(k>0){
     const _clkRec=fullRecords[k-1];
-    if(_clkRec&&_clkRec.turnClocks)return _clkRec.turnClocks;
+    return (_clkRec&&_clkRec.turnClocks)?_clkRec.turnClocks:null;
   }
-  const target=Array.isArray(fullRecords)?fullRecords.slice(0,k):[];
-  // 1) Exact record-prefix entry (snapshot taken right after k moves).
-  for(const entry of history){
-    if(entry&&Array.isArray(entry.moveRecords)&&entry.moveRecords.length===k
-       &&_recordsPrefixMatch(entry.moveRecords,target)&&entry.clocks){
-      return entry.clocks;
-    }
-  }
-  // v1.2.4 round-164: never fall back to an earlier step's clock snapshot (it belongs to
-  //   a different position and gave a timed continuation the wrong remaining time). A
-  //   timed game requires an EXACT snapshot; callers turn null into a user-visible block.
-  return null;
+  // k===0: the initial position — a recorded initial snapshot when the game has one,
+  //   otherwise the freshly-started clock (what initGameClocks() created).
+  if(Array.isArray(history)&&history[0]&&history[0].clocks)return history[0].clocks;
+  return _initialReviewClocks();
 }
 // v1.2.4 round-164: helpers for the review "Continue from here" gate.
 function _reviewContinueTimedGame(){
@@ -8353,6 +8375,9 @@ function continueFromReview(k){
   //   old branch — its late result would otherwise overwrite the committed one.
   try{if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   const _keepState=cloneS(reviewStates[k].state);
+  // v1.2.4 round-169 (#15): reviewStep is review-only metadata (cloneS copies it); the live
+  //   state must not carry it or review-tagged states break gameStatus()'s draw-claim step check.
+  delete _keepState.reviewStep;
   const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
   // v1.2.4 round-163 (C1-4): capture the FULL records/history and the branch-point
   // clocks BEFORE teardown/truncation; locate them by record prefix (not index).

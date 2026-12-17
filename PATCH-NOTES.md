@@ -1,6 +1,6 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
 
-> **当前状态（2026-12-17）**：本工作树实施 **round-166（含验收复核修正与最终收尾）**：round-165 遗留项中的 C01/C02/C06a/C06b/C07/D05 已落地；**C05 lint 未本地验证**；D06 的具名来源编号（17 项）已列，P2/P3 逐条台账因缺少原始主审查报告**阻塞/未完成**（不使用占位编号冒充）。验收修正包括：B19 分析优先路径同步抛错时释放 `_pgnCacheOpInProgress`（新增 2 条回归断言）；最终收尾补齐 B15 文件导入 `_fenSelected` 复位（+2 断言）、B05a deferred i18n 存在性与中英文快照（+3 断言）、8 处许可台账 round-165/166 条目及新测试文件登记，并把 round114 口径更新为 626 / Chromium opt-in 650；文档口径同步（顶层电池 35、Chromium 24、历史构建记录不改写）；此前复检修正包括分割器 10MB 单行快速路径（r67-bench 回绿）、`_pgnHeaderTags` 未引号首字符 `[` 边界等价修复、CodeRabbit 22+1 逐条表与测试同步；版本保持 1.2.4／10204；不出 APK。逐条记录按 append-only 台账保留在本文件末尾；历史段落中的「未做」清单不代表当前状态。
+> **当前状态（2026-12-17）**：本工作树已落地 **round-167 → round-168 → round-169**。**round-167** 处理 2026-12-17 两轮 CodeRabbit 评审的 104 条发现（采纳 87 / 已覆盖 10 / 不采纳 7），bundle 重建为 32,926 LF / 2,031,710 B / `dee8990e3ec716d3e54b49816481f9a909646dd159c2d66f14a986bb2d1f972a`。**round-168** 为 PR #68 第三批评审修复 + Sonar 清理 + D06 回填：D06 的 311 条来源编号级清单（P1 11 / P2 103 / P3 197）已按主审查报告登记，bundle 重建为 **32,951 LF / 2,033,626 B / `08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12`**。**round-169** 处理 2026-12-17 新一批双批 CodeRabbit 报告（A 08:57Z@9ec47672 58 条 + B 10:10Z@1b1edab3 66 条，共 124 条；采纳 116（含 12 条 Heavy lift 全部实施）/ 已覆盖 5 / 不值得 3 / 误报 0），bundle 重建为 **33,154 LF / 2,046,502 B / `0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15`**；9 处台账头、v11/v13 pin 与 wiki fact（bundle-*、java-lines=21516）同批同步；版本保持 1.2.4／10204，不出 APK。逐条记录按 append-only 台账保留在本文件末尾；历史段落中的「未做」清单不代表当前状态。
 
 ## v1.2.4 round-123（2026-12-08）— 第九批评审响应（23 项代码 + 13 项文档台账 + 2 项 workflow）
 
@@ -1934,6 +1934,16 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **bundle**：`stats.html` 不属于 `chess.html` 构建输入，本轮不需要重建 bundle；当前 pin 保持 32,741 LF / 2,020,632 B / `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`。
 
 
+## v1.2.4 round-167（2026-12-17）— CodeRabbit 评审修复（104 条分诊；bundle 重建）
+
+- **依据**：2026-12-17T01:58:26Z（review `6383749810`）与 02:41:57Z（review `6384138811`）两轮 CodeRabbit Code Review + 48 条 inline 评论线程，解析去重后 104 条发现：**采纳 87 / 已覆盖 10 / 不采纳（not_worth）7 / 误报 0**；基线 `upload@45aa1eda`（round-166 落库态）；按 W workflows / D 文档台账 / J Java / C1 引擎桥与解析 / C2 界面 / S 统计页 / T twin splitter+runs / V1+V2 verifier 夹具 9 组并行处理。版本保持 1.2.4／10204，不出 APK。
+- **W workflows**：`publish-wiki.yml` 拆出 guard job 并把发布 job 并发改为 job 级 `publish-wiki-upload`；`release-helper.yml` 的 `compareCommits` 改分页读取（截断降级 `degraded`，零提交仍为空）；`summary.yml` 非 `://` URI 纳入 `[link omitted]`；`unzip-folder-optimized.yml` 把 `verifier/runs/r67-bench.js` 与 `round96-behavior-checks.js` 纳入 trusted 快照，并补 dispatch 修复条件的 `ref_type` 约束。
+- **Java / 引擎 / 界面 / 统计页**：`AtomicFileStore` 负 `maxBytes` 拒绝；`EngineConfigHelper` 的 `engineElo` 钳制 1320–3190；`EngineService` / `EngineSettingsHelper` / `PgnCacheManager` / `SafPickerHelper` / `StatsActivity` / `StockfishNative` 修复回执、清理与丢弃旧 bestmove；`ai-bridge.js` MultiPV 只由有效值更新、难度回执不建空设置对象；`ui-interactions.js` / `ui.js` 修复复盘退出等待门、PGN 导出逐步标签校验与注解签名、恢复快照异常返回 error、换手时钟快照、续走作废文件读取、黑先占位；`stats.html` 修复回合编号、`_sanBoundary` 认 `*`、页头扫描跳过注释后继续认标签。
+- **T twin splitter + 验证器**：`tablebase.js` / `stats.html` 双生 PGN splitter 同步（标签名与引号零空白、`%` 转义行整行跳过、标签后正文结果识别、`_gameOver` 主线 token 扫描），`round96-behavior-checks.js` 增 8 条 splitter 契约断言；v13 夹具补齐 multipv 精确索引、o04 独立局面快照、pgn-clock-nag 快照、saf-i18n 回调脚本、o03 持久化、eval-contract 空 Elo、workflow-contract 分支传播/可达性/www 夹具、`--git-rev` 读取，以及 game-runtime / init-recovery / recovery-v2 / teardown / saf-read / wiki-facts 等断言。
+- **文档与台账**：轮次指针统一到 round-166；手册摘要按当前文件重算；PATCH-NOTES 去重与笔误修正；9 处许可台账头、v11/v13 pin 与 `verifier/README.md` 同步到 round-167；wiki 三门禁 OK。
+- **bundle**：由 build-chess.py 重建两次逐字节一致：**32,926 LF / 2,031,710 B / `dee8990e3ec716d3e54b49816481f9a909646dd159c2d66f14a986bb2d1f972a`**；`fact:java-lines` = 20,940（+69）；bridge-methods 保持 107 / 101。
+- **未验证 / 外部项**：4 个 workflow 改动未在真实 Actions 运行（连接器无 workflows 写权限，需手动上传）；未跑 gradlew / 真机；`verifier/v11/negative-tests.py` 因沙箱 PID 1 不回收僵尸未跑（不计 PASS）。
+
 ## v1.2.4 round-168（2026-12-17）— PR #68 第三批评审修复 + Sonar 清理 + D06 回填（bundle 重建）
 
 - **依据**：`Regalia_round168规划报告.md`（单一执行依据）；基线 `upload@90613fe`（round-167 落库态；4 个 workflow 与 .github/README 此前未上传，远端仍为旧版，已按本轮 E 组/D05 落地）。版本保持 1.2.4 / 10204，不出 APK，未改 build.gradle 与 `on:` 触发面。
@@ -2041,6 +2051,7 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 | 合计 | 311 | 11 + 103 + 197 = 311 ✓ | |
 
 - **口径**：79 条表格型条目（`TOOL-BUG-18..27`、`TOOL-PERF-01`、`PROD-RED-*`、`TOOL-RED-*`、`TOOL-SIMP-*` 等）在主报告里没有单独严重度列，按总计 311 = 11 + 103 + 197 归入 P3；来源编号去重后每条只出现一次；13 条 `X-ext-numbers-*` 是「对报告自身的问题」，不计入 311 条代码发现。
+- **round-169 复核补全**：上表 77 条占位摘要（`PROD-SIMP-04` 为空、76 条 `TOOL-*` 误取严重度 `P3`）已按主报告 `Regalia-upload-代码审查报告.md`（第二版）的「问题」列回填，沿用 46 字符截断口径；来源编号、去向与责任批次未变。
 - **P1 清单（11 条）**：
 
 | 来源编号 | 摘要 |
@@ -2284,80 +2295,93 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 | PROD-SIMP-01 | P3 | `_systemHapticCache.compareAndSet(_systemHapt… | round-170 | Android-宿主 |
 | PROD-SIMP-02 | P3 | `init(Context)` 与 `verifyDeviceIntegrity(Cont… | round-170 | Android-宿主 |
 | PROD-SIMP-03 | P3 | `_computeInitialPositionAnnotations` 内联复制了 `_… | round-170 | WebView-对局 |
-| PROD-SIMP-04 | P3 |  | round-170 | 统计页 |
-| TOOL-BUG-18 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-BUG-19 | P3 | P3 | round-170 | 文档 |
-| TOOL-BUG-20 | P3 | P3 | round-170 | 文档 |
-| TOOL-BUG-21 | P3 | P3 | round-170 | 文档 |
-| TOOL-BUG-22 | P3 | P3 | round-170 | 文档 |
-| TOOL-BUG-23 | P3 | P3 | round-170 | 文档 |
-| TOOL-BUG-24 | P3 | P3 | round-170 | 文档 |
-| TOOL-BUG-25 | P3 | P3 | round-170 | 文档 |
-| TOOL-PERF-01 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-01 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-02 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-03 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-04 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-05 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-06 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-07 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-08 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-09 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-10 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-11 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-12 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-13 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-14 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-15 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-16 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-17 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-18 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-19 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-20 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-21 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-22 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-23 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-24 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-25 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-26 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-27 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-28 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-29 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-30 | P3 | P3 | round-170 | 文档 |
-| TOOL-RED-31 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-32 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-33 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-34 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-35 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-36 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-37 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-38 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-39 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-40 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-41 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-42 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-RED-43 | P3 | P3 | round-170 | 文档 |
-| TOOL-RED-44 | P3 | P3 | round-170 | 验证器 |
-| TOOL-RED-45 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-19 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-20 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-21 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-22 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-24 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-25 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-26 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-27 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-28 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-29 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-30 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-31 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-32 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-34 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-35 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-36 | P3 | P3 | round-170 | 验证器 |
-| TOOL-ROB-38 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-ROB-39 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-ROB-40 | P3 | P3 | round-170 | CI-构建 |
-| TOOL-SIMP-01 | P3 | P3 | round-170 | 验证器 |
-| TOOL-SIMP-02 | P3 | P3 | round-170 | 验证器 |
-| TOOL-SIMP-03 | P3 | P3 | round-170 | CI-构建 |
+| PROD-SIMP-04 | P3 | `T('...')` 的 `'Fallback'` 兜底分支永不可达：`T(k)` 对任意… | round-170 | 统计页 |
+| TOOL-BUG-18 | P3 | `fork-notice` 的 `if` 不区分 `github.event.action… | round-170 | CI-构建 |
+| TOOL-BUG-19 | P3 | 示例进程名 `com.ydw.regalia` 与 `build.gradle:188` … | round-170 | 文档 |
+| TOOL-BUG-20 | P3 | 同一 CSP 事实两处行号（60 与 133 的 `stats.html:42`），而该节… | round-170 | 文档 |
+| TOOL-BUG-21 | P3 | 头部声明 `newest first`，但 round-162/163 追加在文件末尾（4… | round-170 | 文档 |
+| TOOL-BUG-22 | P3 | “验证体系（现状）”仍是 v1/v2/v3 三件套；第 33 行引用一个不存在的审计文件名 | round-170 | 文档 |
+| TOOL-BUG-23 | P3 | 把证书固定归给运行时不做强制的 `TlsSecurityHelper`，未限定 relea… | round-170 | 文档 |
+| TOOL-BUG-24 | P3 | 正文说“下面 12 个 case”，计时表只有 10 行；文内注只解释“10 行带 ms”… | round-170 | 文档 |
+| TOOL-BUG-25 | P3 | 第 75 行写 newest-first，第 76 行更正为底部追加（oldest fir… | round-170 | 文档 |
+| TOOL-PERF-01 | P3 | 9 个有并发量的工作流里，只有这两个最重的 SAST 缺 `concurrency`；PR… | round-170 | CI-构建 |
+| TOOL-RED-01 | P3 | round-116 删除 `getBytes()` 后 `_exact==-1`，`max… | round-170 | 验证器 |
+| TOOL-RED-02 | P3 | 与 v11 近乎逐字相同的归档副本，不在任何门禁中；两份会独立漂移，读者以为它在门禁里 | round-170 | 验证器 |
+| TOOL-RED-03 | P3 | 头注释写 11/7/22 条断言，实测 19/13/23 | round-170 | 验证器 |
+| TOOL-RED-04 | P3 | 被拒 snapshot 变体四段整段复制；基准脚本不测符号也无条件打印 “VERDICT … | round-170 | 验证器 |
+| TOOL-RED-05 | P3 | 断言匹配“恰好这几个字符/注释词/变量名片段”，注释或空白改动即假红、行为变了仍可绿 | round-170 | 验证器 |
+| TOOL-RED-06 | P3 | 文件头已 `import sys`，末尾第 923 行再次 import，注释原因不成立 | round-170 | 验证器 |
+| TOOL-RED-07 | P3 | “initRetryCount = 0;” 是字段初始化器的子串，ready 归零从未被真… | round-170 | 验证器 |
+| TOOL-RED-08 | P3 | 标题/标签仍写 schema v2，断言值已是 v3（v2 兼容在 :437 另有 cas… | round-170 | 验证器 |
+| TOOL-RED-09 | P3 | C1-2 块声明的 fake 时钟 `c` 未使用；`check` 只有两形参，B4 传入… | round-170 | 验证器 |
+| TOOL-RED-10 | P3 | AI-GEN 头写 `GPL v3 compliance`，同目录多数为 `AGPL v3… | round-170 | 验证器 |
+| TOOL-RED-11 | P3 | round-109 已把 normalizer 移到 `v11/_gate_common.… | round-170 | 验证器 |
+| TOOL-RED-12 | P3 | `mask_fences` 两份、versionCode 公式三份各自演化 | round-170 | 验证器 |
+| TOOL-RED-13 | P3 | 两个 runner 循环体/超时/PASS 统计/失败摘要逐字相同（round112/11… | round-170 | 验证器 |
+| TOOL-RED-14 | P3 | 两份逐字节相同且都是 live，各自被同目录 source_archive import；… | round-170 | 验证器 |
+| TOOL-RED-15 | P3 | v10 归档链路是 v11 弱化前身（固定 round-71 常量、单层 .zip、可覆盖… | round-170 | 验证器 |
+| TOOL-RED-16 | P3 | v10 验收自称“权威门禁”且无 superseded 横幅；v11 注释说“每个 ver… | round-170 | 验证器 |
+| TOOL-RED-17 | P3 | 模块 docstring 仍声称本脚本校验 APK 身份，与 :131-149 的 rou… | round-170 | 验证器 |
+| TOOL-RED-18 | P3 | `PREFIX` 是手工抄写的 `round86`，注释停在 round-83/84/85 | round-170 | 验证器 |
+| TOOL-RED-19 | P3 | round-96 注释称已按双时钟语义对齐，实测当前树仍 44 passed/2 fail… | round-170 | 验证器 |
+| TOOL-RED-20 | P3 | 5 份同一包装脚本副本（仅 history 名不同），同秒日志互相覆盖、无 trap 清理 | round-170 | 验证器 |
+| TOOL-RED-21 | P3 | v4/v5/v6 以整文复制代替勘误，v6 整份复制 v5 再追加；同一套 12 条验收并… | round-170 | 验证器 |
+| TOOL-RED-22 | P3 | 两文件仅末行标签不同；注释写 56,193/56,011 B 而断言要 56,536 B；… | round-170 | 验证器 |
+| TOOL-RED-23 | P3 | 两个 live 门禁的 PREFIX 分别冻结在 round86 / round152（当… | round-170 | 验证器 |
+| TOOL-RED-24 | P3 | BUNDLE_SHA256 上方约 250 行轮次台账有错标/漏记（round-128 的… | round-170 | 验证器 |
+| TOOL-RED-25 | P3 | `if size == 0 and member_name is not None: re… | round-170 | 验证器 |
+| TOOL-RED-26 | P3 | `parse_signing_block` 已断言 v2/v3 存在 → `len(pai… | round-170 | 验证器 |
+| TOOL-RED-27 | P3 | `if [ -f r67-bench.js ]` 不可达：缺失时 `backup_one`… | round-170 | 验证器 |
+| TOOL-RED-28 | P3 | 生成声明为 round-116 却含 round-152 证据；约 90 行 reason… | round-170 | 验证器 |
+| TOOL-RED-29 | P3 | `san` 谓词定义后从未使用（BUG-02 已改为 includes 白名单） | round-170 | 验证器 |
+| TOOL-RED-30 | P3 | 自称 “One entry per version” 的追加台账停在 round-116/… | round-170 | 文档 |
+| TOOL-RED-31 | P3 | “staged 成员逐字节 sha256” 生成与两次校验是三份各自维护的代码（报错文案与… | round-170 | CI-构建 |
+| TOOL-RED-32 | P3 | 注释引用 “and :912”，:912 现在是把 verifier 拷进 gate 树的… | round-170 | CI-构建 |
+| TOOL-RED-33 | P3 | 注释断言移除 [skip ci] 会产生“恰好一次额外运行”，与 FIX-20（GITHU… | round-170 | CI-构建 |
+| TOOL-RED-34 | P3 | `manifest-check`/`file-format-check` 所有分支退出码都… | round-170 | CI-构建 |
+| TOOL-RED-35 | P3 | JS 桥接只有 StockfishNative 与 StatsActivity 匿名 Ob… | round-170 | CI-构建 |
+| TOOL-RED-36 | P3 | `-mergeinterfacesaggressively` 是 R8 忽略的 ProGu… | round-170 | CI-构建 |
+| TOOL-RED-37 | P3 | `dependencies {}` 为空，`enableJetifier` 无事可做；`n… | round-170 | CI-构建 |
+| TOOL-RED-38 | P3 | `printBuildInfo` 硬编码 `AGP : 8.7.3`，与 classpat… | round-170 | CI-构建 |
+| TOOL-RED-39 | P3 | 集合相等断言通过后 `except FileNotFoundError` 不可达；docs… | round-170 | 验证器 |
+| TOOL-RED-40 | P3 | `exclude-patterns: gradle-wrapper*` 匹配不到任何东西（… | round-170 | CI-构建 |
+| TOOL-RED-41 | P3 | 无条件 `beforeProject` 每次构建（含 `-q`/CI）打印 3 行 `[S… | round-170 | CI-构建 |
+| TOOL-RED-42 | P3 | 把 `pmd.yml` 唯一加载的规则集 `config/pmd-ruleset.xml`… | round-170 | CI-构建 |
+| TOOL-RED-43 | P3 | round-26…round-31 变更条目整段重复且两处正文已分叉 | round-170 | 文档 |
+| TOOL-RED-44 | P3 | 索引指向仓库中不存在的 `.log`（全树 451 行 / 89 悬空；本地副本 340 … | round-170 | 验证器 |
+| TOOL-RED-45 | P3 | 4 个 round-71 沙箱瞬时产物：写死本机 `/tmp` 路径、无引用、PMD 41… | round-170 | 验证器 |
+| TOOL-ROB-19 | P3 | 可控时钟/事件派发的回调异常只 `console.error`，不影响退出码；驱动层无“沙… | round-170 | 验证器 |
+| TOOL-ROB-20 | P3 | `spawnSync` 调 python3/git 不设 timeout，挂起只能靠 wo… | round-170 | 验证器 |
+| TOOL-ROB-21 | P3 | 用注释文本（`// v1.0.4 Round-5 Rev20: Expose`）与精确赋值… | round-170 | 验证器 |
+| TOOL-ROB-22 | P3 | 裸 `javac`/`java` 不尊重 `JAVA_HOME`（与 `round112-… | round-170 | 验证器 |
+| TOOL-ROB-24 | P3 | 电池只判 `returncode==0 and passes>0`，不检查 stdout … | round-170 | 验证器 |
+| TOOL-ROB-25 | P3 | 300s 超时只杀直接子进程；`round114-init-recovery-test.p… | round-170 | 验证器 |
+| TOOL-ROB-26 | P3 | R134 边界值用例捕获 `__acceptThrew` 却从不断言；确认中途抛异常仍绿 | round-170 | 验证器 |
+| TOOL-ROB-27 | P3 | `--git-rev` 缺值时把 `undefined` 拼进 `git show`，报深… | round-170 | 验证器 |
+| TOOL-ROB-28 | P3 | 清理断言含 `typeof …==='undefined'` 逃生口（变量消失也算过）；`… | round-170 | 验证器 |
+| TOOL-ROB-29 | P3 | 自称“every assertion measures behaviour”，P2-33 … | round-170 | 验证器 |
+| TOOL-ROB-30 | P3 | `.git` 检查用 60 字符窗口文本匹配（插一行注释即红）；行为夹具只加载 v13，v… | round-170 | 验证器 |
+| TOOL-ROB-31 | P3 | “defer startup signals”但 trap 到第 125 行才装；启动窗口… | round-170 | 验证器 |
+| TOOL-ROB-32 | P3 | `-storepass <口令>` 经 argv 传递，与“不输出任何凭据”自述矛盾（归档） | round-170 | 验证器 |
+| TOOL-ROB-34 | P3 | G6b 只扫 `waitForBounded` 定义之前的区域，之后新增裸 `waitFo… | round-170 | 验证器 |
+| TOOL-ROB-35 | P3 | V3-38 依赖原作者沙箱绝对路径的指南文件，离开即恒 vacuous PASS（归档） | round-170 | 验证器 |
+| TOOL-ROB-36 | P3 | `JAVA`/`MODULES` 是单层 glob，新增子包使“每个 .java 都在台账… | round-170 | 验证器 |
+| TOOL-ROB-38 | P3 | 全仓唯一 `pull_request_target` + 顶层 `issues: writ… | round-170 | CI-构建 |
+| TOOL-ROB-39 | P3 | `verify-release-assets` 在 `created` 事件检查尚未上传的… | round-170 | CI-构建 |
+| TOOL-ROB-40 | P3 | 5 条可访问性检查 + `GradleDependency`/`AndroidGradle… | round-170 | CI-构建 |
+| TOOL-SIMP-01 | P3 | C1-4 的 D/E 用例依赖 `__c14Setup` 内那次被丢弃的 `continu… | round-170 | 验证器 |
+| TOOL-SIMP-02 | P3 | StatsActivity 特例替换是空操作（通用正则已覆盖 `._isHttpUrl`） | round-170 | 验证器 |
+| TOOL-SIMP-03 | P3 | `VERSION_BUILD` 在 `requiredVersionKeys` 中必需，但… | round-170 | CI-构建 |
+
+---
+
+## v1.2.4 round-169（2026-12-17）— 新一批 CodeRabbit 双批评审分诊修复（bundle 重建）
+
+- **依据**：两批新报告 —— A 批 2026-12-17T08:57Z（review 6387996506 主批 + 6388014636/6388034144 续批，32 条 inline；6388038839 的 26 条 outside-diff；commit 9ec47672，round-168 落地前视图）与 B 批 2026-12-17T10:10Z（review 6389101334 主批 + 6389123313/6389140839 续批，34 条 inline；6389146543 的 32 条 failed-to-post；commit 1b1edab3，当前 HEAD）。
+- **分诊**：共 124 条：**采纳 116（含 12 条 Heavy lift 全部实施）/ 已覆盖 5 / 不值得 3 / 误报 0**。已覆盖：pgn-standard 标签解码（round-168 B01）、_statsFindFenHeader 线性缓存（round-168 A02）、round114-run-all 墙钟注释（round-168 A01）、SafPicker 取消分支（round-168 B06）、saf-read-generation 先阻塞 B（round-168 C06）。不值得 3 条：ai-bridge 批次评估结果保留（无消费者契约，延续 round-167 K23/K48/K49）、EngineService notify 投递证明（Android 无投递确认 API）、PgnCacheManager 总磁盘配额（与 D2「禁止自动删除已保存 PGN」冲突）。**Heavy lift 12 条（初判暂缓，本轮已全部实施）**：（1）workflow 在 pull_request 的 base 缺 r67-bench/round96 两个 harness 时，仅这两个 harness 从固定已评审提交 1b1edab3… 归档（v11/v13 仍取 base，绝不取 PR head；40 位校验 + fail-closed）；（2–3）EngineConfigHelper.ApplyDispatch（MANUAL/AUTO/NONE + 逐项 dispatched + auto 0/1/2 计数 + ThreadLocal）由 callbacks.lastApplyDispatch() 传给 EngineSettingsHelper，逐键与汇总回执共用；（4）SafPicker 新选择不再中断/作废旧读，成功/失败回执按 requestId 投递，由页面确认 B 后决定（JS stash/replay 既有逻辑）；（5–9）StockfishNative：info 行绑定 reader+会话/搜索/setup/dispatch 身份并在 _infoParseLock 下解析、提交边界复核（eval/MultiPV）；_discardingPonderBestmove 改 _pendingBestmoveDiscards 计数；rollback 与 bestmove 后恢复经 sendUciCommandOwned(session,setup) 写边界校验；onPonderProgress 节流槽携带并核对预判身份；（10）r67-bench.js / round96-behavior-checks.js 候选 JS 全部迁入隔离 node 子进程（node --permission --allow-fs-read=<harness>、stdin 传源码、最小 env/cwd、随机 token 单行 JSON 结果通道、原 1000/3000/5000ms 超时保留、父进程判定）；（11）init-recovery 对 5d7fb4b6 等不支持基线在提取/编译前明确 SKIPPED(78) 并列出缺失夹具依赖，不把提取失败计为行为回归（默认模式仍 fail-closed）；（12）stats-tactics 新增 spawnSync 独立 watchdog（1000ms/SIGKILL）证明旧 /;.*$/ 被拒绝，再验证当前线性实现与异常 fail-closed。
+- **生产落地（JS）**：ai-bridge 空设置响应共享校验（_isValidEngineSettings，两读取入口）、ECO 导出用完整 moveRecords、Elo 焦点仅在有原焦点时恢复、复盘缓存 token 加起始 halfmove；tablebase/stats twin 跨行变例深度、跨行标签结束同行结果、紧跟 SAN 的 *、注释分隔符、首局计数/计时配置、[Event"A"]/[ FEN …]、坏标签恢复不越界、e8Q+ 可点击；ui/ui-interactions 按着法核对 %clk/%emt、换手时刻 turnClocks 与 continue_clocks_unavailable、reviewStep 清理、严格恢复易位标记/跳步占位、焦点恢复、旧副本保留；#11 将杀确认须与 PGN 赢家一致。
+- **生产落地（Java）**：AtomicFileStore 仅清扫自有 .regalia-*.tmp（旧 <target>.<digits>.tmp 无所有权证明不再删除）；EngineConfigHelper 保存被拒即返回且字段先落盘后发布、关闭限强同段读保留 Elo 回执；EngineSettingsHelper 未就绪逐键 deferred:autoConfig；JsBridgeGateway 沙箱返回规范路径并传给写入器；MainActivity 导出回执后重试被拒收的统计页 PGN / isDestroyed 注释更正；PgnCacheManager listFiles 移入 CACHE_LOCK；SafPicker 持久授权注释更正；StatsActivity 回执先入队再释放写入声明；ChessWebViewClient/TlsSecurityHelper 注释更正。
+- **Verifier/测试**：r62 负向脚本校验 RESULT/退出码/FAIL 三一致并拒绝异常退出与零失败非零退出；r67-bench 括号范围提取按语法边界跳过字符串/注释/正则；round96 真跨行空行与 write→flush→marker 顺序；workflow-contract 清单只认 then 分支、run_queued 只认顶层深度；round114-game-runtime 历史 --git-rev 同源读取、charCodeAt 计数、$3 妙着措辞、时钟夹具、C1-4 turnClocks 交接快照；round114 其他夹具（heatmap/notification/recovery-v2/modal/ui-feedback/init-recovery）与 atomic 16/16（仅 .regalia-*.tmp 清扫）；round112 8/8（pgn-rename 46/46）；round115 5/157（engineStop epoch / FIFO readyok / FakeProcess / 括号扫描）。
+- **Workflow/文档**：release-helper checkout persist-credentials: false；unzip workflow 将 defer_guardrails=0 前移到 r67-bench 之前（作业内容，不改 on:；连接器无 workflows 写权限，需用户手动上传）；build-chess.py 空白字符集补 U+202F/U+205F/U+3000；docs/wiki Home/Installation 待确认等级说明、Known-Issues 追加式例外；PATCH-NOTES 顶部状态更新 + 补 round-167 条目 + 回填 77 条 P3 摘要（主审查报告）；9 处许可台账头更新到 round-169 并追加 round-167/168/169 条目。
+- **bundle / 验证**：build-chess.py 两次构建逐字节一致 **33,154 LF / 2,046,502 B / 0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15**；fact:java-lines = 21,516。电池 BATTERY_EXIT=0（round114 11 scripts / 670，Chromium opt-in 12 / 696、26 checks；round115 5/157；round116 3/37；round113-eval 58/58；workflow 15；round96 49/49；atomic 16/16；round112 8/8；source-gates 40/40 & 27/27；integration 20/20 & 19/19）；bash verifier/runs/r62-negative-tests.sh 退出 0（基线债务隔离，非全绿）；gradle --offline --no-daemon lintRelease BUILD SUCCESSFUL，0 errors / 43 warnings。
+- **未验证 / 外部项**：两处 workflow 改动需用户手动上传后由 Actions 实跑；无 APK、无真机/HyperOS 验证；verifier/v11/negative-tests.py 沙箱 PID1 未跑（不计 PASS）。

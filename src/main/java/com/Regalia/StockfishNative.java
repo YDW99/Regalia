@@ -773,6 +773,12 @@ public class StockfishNative {
     private final Matcher _mScoreMate = SCORE_MATE_PATTERN.matcher("");
     private final Matcher _mWdl       = WDL_PATTERN.matcher("");
     private final Matcher _mMultiPV   = MULTIPV_PATTERN.matcher("");
+    // v1.2.4 round-169 (#87): the reused Matchers above are NOT thread-safe. Teardown only
+    //   waits 1s for a retiring SF-Reader, so an OLD reader can still be parked inside
+    //   processInfoLine() while the replacement reader parses the next line — both would
+    //   reset() the SAME Matcher. The parse section is serialised on this dedicated leaf lock
+    //   (cheaper than 8 Matcher allocations per info line — round-44 A10).
+    private final Object _infoParseLock = new Object();
     private static final Pattern UCIOK_PATTERN = Pattern.compile("^uciok");
     private static final Pattern READYOK_PATTERN = Pattern.compile("^readyok");
     // v1.2.1 round-7 (R3): validate eventName in the structured postJsCallback
@@ -855,15 +861,23 @@ public class StockfishNative {
     // arrives and gets processed as a normal bestmove (since _isPondering is now
     // false), causing wrong state routing — e.g., entering review mode gets
     // a stale bestmove that corrupts the engine state machine.
-    private volatile boolean _discardingPonderBestmove = false;
+    // v1.2.4 round-169 (#120): a single boolean let TWO stopped searches share one pending
+    //   discard. Search A is stopped (flag=true), search B starts and is stopped (still true),
+    //   A's bestmove clears the flag, and B's bestmove is then delivered as a live result.
+    //   The pending discards are counted now: every stop that arms a discard owns ONE entry,
+    //   and every bestmove consumes exactly one. UCI output is strictly ordered, so the
+    //   oldest outstanding bestmove always belongs to the oldest armed discard. Guarded by
+    //   _discardFlagLock (leaf lock, same discipline as the old boolean).
+    private volatile int _pendingBestmoveDiscards = 0;
     /** v1.2.4 round-95 (C9): true only AFTER a real "go" was sent for the
      *  current state. During setup a go-task sets STATE_EVAL/STATE_HINT but
      *  has NOT submitted a search; an engineStop() in that window must not
      *  arm the discard flag, because no bestmove will ever arrive to consume
      *  it and it would eat the NEXT legitimate search's result. */
     private volatile boolean _goIssuedForCurrentState = false;
-    // v1.1.2 PHASE 71 (concurrency fix): dedicated lock for the
-    //   _discardingPonderBestmove flag. Previously, engineStop() set the flag
+    // v1.1.2 PHASE 71 (concurrency fix): dedicated lock for the pending-bestmove
+    //   discard counter (round-169 #120, previously the single
+    //   _discardingPonderBestmove boolean). Previously, engineStop() set the flag
     //   (outside any lock) while the reader thread's bestmove handler read it
     //   (also outside any lock) — the reader could observe a half-written
     //   flag. All set / check-and-clear operations now go through
@@ -1016,6 +1030,16 @@ public class StockfishNative {
             public void importSettings(String content) {
                 StockfishNative.this.importSettings(content);
             }
+            // v1.2.4 round-169 (J65): the PGN export's page receipt is queued just before this
+            //   runs, so the host Activity may retry a stats-page import the page refused while
+            //   the save was busy.
+            @Override
+            public void onPgnExportSettled() {
+                Activity activity = activityRef.get();
+                if (activity instanceof MainActivity) {
+                    ((MainActivity) activity).onPgnExportSettled();
+                }
+            }
         });
         this._engineSettingsHelper = new EngineSettingsHelper(this.context, new EngineSettingsHelper.Callbacks() {
             @Override public String getEngineName() { return engineName; }
@@ -1046,6 +1070,11 @@ public class StockfishNative {
             @Override public boolean setAutoConfigEnabled(boolean v) { return _engineConfigHelper.setAutoConfigFromImport(v); }
             @Override public void stopAndWaitForBestmove(String callerTag) { StockfishNative.this.stopAndWaitForBestmove(callerTag); }
             @Override public boolean applySettings() { return StockfishNative.this.applySettings(); }
+            // v1.2.4 round-169 (#28/#55): the import receipt reads the dispatch record of the
+            //   applySettings() call above (mode + per-key Threads/Hash).
+            @Override public EngineConfigHelper.ApplyDispatch lastApplyDispatch() {
+                return _engineConfigHelper.getLastApplyDispatch();
+            }
             @Override public void notifyEngineInfo() { StockfishNative.this.notifyEngineInfo(); }
             @Override public void postJsCallback(String jsExpression) { StockfishNative.this.postJsCallback(jsExpression); }
             @Override public void safeExecute(Runnable r, String tag) { StockfishNative.this.safeExecute(r, tag); }
@@ -1093,13 +1122,16 @@ public class StockfishNative {
             @Override public int getEngineSkillLevel() { return engineSkillLevel; }
             @Override public boolean getEngineLimitElo() { return engineLimitElo; }
             @Override public int getEngineElo() { return engineElo; }
-            @Override public boolean setThreadsField(int v) { engineThreads = v; return saveIntSetting("engineThreads", v); }
-            @Override public boolean setHashField(int v) { engineHash = v; return saveIntSetting("engineHash", v); }
-            @Override public boolean setMoveOverheadField(int v) { engineMoveOverhead = v; return saveIntSetting("engineMoveOverhead", v); }
-            @Override public boolean setMultiPVField(int v) { engineMultiPV = v; return saveIntSetting("engineMultiPV", v); }
-            @Override public boolean setPonderField(boolean v) { enginePonder = v; return saveBoolSetting("enginePonder", v); }
-            @Override public boolean setShowWDLField(boolean v) { engineShowWDL = v; return saveBoolSetting("engineShowWDL", v); }
-            @Override public boolean setSkillLevelField(int v) { engineSkillLevel = v; return saveIntSetting("engineSkillLevel", v); }
+            // v1.2.4 round-169 (J56/J57): persist BEFORE publishing the live field — same rule
+            //   as setLimitEloField below. A refused write must leave the in-memory value at its
+            //   old setting so a later applySettings() cannot read (and send) the rejected value.
+            @Override public boolean setThreadsField(int v) { boolean ok = saveIntSetting("engineThreads", v); if (ok) engineThreads = v; return ok; }
+            @Override public boolean setHashField(int v) { boolean ok = saveIntSetting("engineHash", v); if (ok) engineHash = v; return ok; }
+            @Override public boolean setMoveOverheadField(int v) { boolean ok = saveIntSetting("engineMoveOverhead", v); if (ok) engineMoveOverhead = v; return ok; }
+            @Override public boolean setMultiPVField(int v) { boolean ok = saveIntSetting("engineMultiPV", v); if (ok) engineMultiPV = v; return ok; }
+            @Override public boolean setPonderField(boolean v) { boolean ok = saveBoolSetting("enginePonder", v); if (ok) enginePonder = v; return ok; }
+            @Override public boolean setShowWDLField(boolean v) { boolean ok = saveBoolSetting("engineShowWDL", v); if (ok) engineShowWDL = v; return ok; }
+            @Override public boolean setSkillLevelField(int v) { boolean ok = saveIntSetting("engineSkillLevel", v); if (ok) engineSkillLevel = v; return ok; }
             // v1.2.4 round-154 (C08/B31): persist BEFORE publishing the live field — a refused write
             //   must not reach applySettings(), which reads these right after an import.
             @Override public boolean setLimitEloField(boolean v) { boolean ok = saveBoolSetting("engineLimitElo", v); if (ok) engineLimitElo = v; return ok; }
@@ -1521,7 +1553,7 @@ public class StockfishNative {
             //   atomic w.r.t. this set. Previously the bare write raced with
             //   the reader's locked clear.
             synchronized (_discardFlagLock) {
-                _discardingPonderBestmove = true; // FIX: Discard the ponder's bestmove when it arrives
+                _pendingBestmoveDiscards++; // FIX (#120): one pending discard for THIS stopped ponder
             }
             synchronized (stateLock) {
                 currentState = STATE_NONE;
@@ -1602,7 +1634,7 @@ public class StockfishNative {
                                 stateAtTimeout = currentState;
                             }
                             if (_unclaimed && stateAtTimeout != STATE_NONE) {
-                                _discardingPonderBestmove = true;
+                                _pendingBestmoveDiscards++;
                             }
                         }
                         if (_unclaimed && stateAtTimeout != STATE_NONE) {
@@ -2454,18 +2486,37 @@ public class StockfishNative {
      * before the new search starts, so we don't need to block here.
      */
     private void restoreGameplayOptions() {
+        restoreGameplayOptionsImpl(0L, 0L);
+    }
+
+    /**
+     * v1.2.4 round-169 (#88/#121): restore the gameplay options ONLY while the calling task
+     * still owns the engine session + search setup. The ownership check runs INSIDE the
+     * writer's commit boundary (sendUciCommandOwned) — never in a separate check-then-send
+     * window, which a restart or a superseding batch search could slip through.
+     */
+    private void restoreGameplayOptions(long sessionId, long setupSeq) {
+        if (sessionId == 0L) {
+            Log.w(TAG, "restoreGameplayOptions skipped — no engine session to own"); // mobsf-ignore: android_logging
+            return;
+        }
+        restoreGameplayOptionsImpl(sessionId, setupSeq);
+    }
+
+    /** sessionId == 0 means "unowned caller" (engineStop, batch end, setup abandon). */
+    private void restoreGameplayOptionsImpl(long sessionId, long setupSeq) {
         try {
             if (engineSupportsOption("Contempt")) {
-                sendUciCommand("setoption name Contempt value 24");
+                sendUciCommandOwned("setoption name Contempt value 24", sessionId, setupSeq);
             }
             if (engineMultiPV != 1 && engineSupportsOption("MultiPV")) {
-                sendUciCommand("setoption name MultiPV value " + engineMultiPV);
+                sendUciCommandOwned("setoption name MultiPV value " + engineMultiPV, sessionId, setupSeq);
             }
             // v1.1.2 Phase 69 (UCI guide §3.3): Restore UCI_AnalyseMode=false for
             //   gameplay. The engine should not waste time exploring suboptimal
             //   moves during actual games.
             if (engineSupportsOption("UCI_AnalyseMode")) {
-                sendUciCommand("setoption name UCI_AnalyseMode value false");
+                sendUciCommandOwned("setoption name UCI_AnalyseMode value false", sessionId, setupSeq);
             }
         } catch (Exception e) {
             Log.w(TAG, "restoreGameplayOptions failed", e);
@@ -3424,7 +3475,7 @@ public class StockfishNative {
         }
         synchronized (_discardFlagLock) {
             _isPondering = false;
-            _discardingPonderBestmove = false;
+            _pendingBestmoveDiscards = 0;
         }
         _multiPVData.clear();
         _initInFlight = false;
@@ -3840,8 +3891,8 @@ public class StockfishNative {
                         // round-167 (K74): a bestmove still owed to an already-stopped search must not
                         //   release the CURRENT stop wait. Consume its discard flag and drop it; the
                         //   latch stays armed for the answer to its own "stop".
-                        if (_discardingPonderBestmove) {
-                            _discardingPonderBestmove = false;
+                        if (_pendingBestmoveDiscards > 0) {
+                            _pendingBestmoveDiscards--;
                             _lastPonderMove = null;
                             _multiPVData.clear();
                             clearPendingMultiPvJs();
@@ -3851,11 +3902,9 @@ public class StockfishNative {
                         stopLatch = _stopLatch;
                         if (stopLatch != null) {
                             _stopLatch = null;  // claim ownership; stopAndWaitForBestmove sees null
-                            // v1.2.1: 同时清空 _discardingPonderBestmove —— 该 bestmove
-                            //   已被 latch 路径消费，不应再被 discard 路径处理；否则
-                            //   engineStop() 在 latch 持有期间设置的丢弃标志会持续到
-                            //   下一次合法 bestmove，导致 AI 静默不动（P0 修复）。
-                            _discardingPonderBestmove = false;
+                            // v1.2.4 round-169 (#120): the pending-discard check above consumed
+                            //   every armed discard, so none is left to clear here. Two stopped
+                            //   searches now keep two separate entries instead of sharing one flag.
                             // v1.2.4 round-115 (P2-14): this bestmove belongs to a stopped
                             //   search — its MultiPV rows must not survive into the next one.
                             _multiPVData.clear();
@@ -3897,9 +3946,10 @@ public class StockfishNative {
                         Log.w(TAG, "Retired engine reader dropped a stale discard flag"); // mobsf-ignore: android_logging
                         return;
                     }
-                    _shouldDiscard = _discardingPonderBestmove;
-                    _discardingPonderBestmove = false;
+                    _shouldDiscard = _pendingBestmoveDiscards > 0;
                     if (_shouldDiscard) {
+                        // v1.2.4 round-169 (#120): consume exactly ONE pending discard.
+                        _pendingBestmoveDiscards--;
                         // v1.2.4 round-115 (P2-14): the discarded search's MultiPV rows
                         //   would otherwise leak into the next search's JSON.
                         _multiPVData.clear();
@@ -3952,8 +4002,8 @@ public class StockfishNative {
                     Log.w(TAG, "Retired engine reader dropped a late bestmove"); // mobsf-ignore: android_logging
                     return;
                   }
-                  if (_discardingPonderBestmove) {
-                    _discardingPonderBestmove = false;
+                  if (_pendingBestmoveDiscards > 0) {
+                    _pendingBestmoveDiscards--;
                     _lastPonderMove = null;
                     Log.d(TAG, "Discarding bestmove (stop raced in before handleBestMove)"); // mobsf-ignore: android_logging
                     // v1.2.4 round-115 (P2-14): same stale-row release as the other
@@ -4027,7 +4077,7 @@ public class StockfishNative {
                 //   then carry the NEW fen — passing even the round-49/52 fen
                 //   identity checks. Skip until the stale bestmove arrives.
                 synchronized (_discardFlagLock) {
-                    if (_discardingPonderBestmove) return;
+                    if (_pendingBestmoveDiscards > 0) return;
                 }
                 processInfoLine(line);
             }
@@ -4130,72 +4180,95 @@ public class StockfishNative {
 
     private void processInfoLine(String line) {
         try {
-            Matcher depthMatcher = _mInfoDepth.reset(line); // v1.2.3 round-44 (A10): reused Matcher
-            if (!depthMatcher.find()) return;
-
-            int depth = Integer.parseInt(depthMatcher.group(1));
-
-            if (depth > MAX_REASONABLE_DEPTH) {
-                Log.w(TAG, "Skipping unrealistic depth " + depth + " (likely stale info line)"); // mobsf-ignore: android_logging
-                return;
-            } // mobsf-ignore: android_logging
-
-            // v1.0.4 Rev33: parse seldepth (selective search depth / tactical depth).
-            // Seldepth is usually >= depth (reflects actual max depth in tactical
-            // variations). Display as "SD" after "D" in the eval/AI bars.
-            int seldepth = 0;
-            Matcher seldepthMatcher = _mSeldepth.reset(line); // v1.2.3 round-44 (A10): reused Matcher
-            if (seldepthMatcher.find()) {
-                try {
-                    seldepth = Integer.parseInt(seldepthMatcher.group(1));
-                    if (seldepth > MAX_REASONABLE_DEPTH * 2) seldepth = 0; // sanity cap
-                } catch (Exception ignored) { seldepth = 0; }
+            // v1.2.4 round-169 (#87): bind the line to the reader session + search that produced
+            //   it. UCI output is ordered, so an info line belongs to whatever search is current
+            //   when it arrives; this identity is re-checked under _discardFlagLock before
+            //   anything is committed, so a retired reader (teardown waits only 1s) or a
+            //   superseded search cannot write its eval fields / MultiPV rows into a new search.
+            final long infoSessionId;
+            final long infoSetupSeq;
+            final long infoDispatchSeq;
+            synchronized (_discardFlagLock) {
+                if (Thread.currentThread() != readerThread) {
+                    Log.d(TAG, "Retired engine reader dropped a late info line");
+                    return;
+                }
+                if (_pendingBestmoveDiscards > 0) return;
+                infoSessionId = _engineSessionId;
+                infoSetupSeq = _goSetupSeq;
+                infoDispatchSeq = _goDispatchSeq;
             }
 
+            // ---- parse: serialised on _infoParseLock — the reused Matchers are NOT thread-safe,
+            //   and an old reader can still be inside this method when a new reader starts (#87).
+            int depth;
+            int seldepth = 0;
             Long nodes = null;
             Long nps = null;
-            Matcher nodesMatcher = _mNodes.reset(line); // v1.2.3 round-44 (A10): reused Matcher
-            if (nodesMatcher.find()) {
-                // v1.1.2 Phase 67: P2 fix — wrap Long.parseLong in try-catch so a
-                // malformed/malicious engine output cannot crash info-line processing.
-                try { nodes = Long.parseLong(nodesMatcher.group(1)); }
-                catch (NumberFormatException ignored) { nodes = null; }
-            }
-            Matcher npsMatcher = _mNps.reset(line); // v1.2.3 round-44 (A10): reused Matcher
-            if (npsMatcher.find()) {
-                try { nps = Long.parseLong(npsMatcher.group(1)); }
-                catch (NumberFormatException ignored) { nps = null; }
-            }
-
             int scoreCp = 0;
             int scoreMate = 0;
             boolean hasMate = false;
             boolean hasCp = false;
-
-            Matcher mateMatcher = _mScoreMate.reset(line); // v1.2.3 round-44 (A10): reused Matcher
-            if (mateMatcher.find()) {
-                scoreMate = Integer.parseInt(mateMatcher.group(1));
-                hasMate = true;
-            }
-
-            Matcher cpMatcher = _mScoreCp.reset(line); // v1.2.3 round-44 (A10): reused Matcher
-            if (cpMatcher.find()) {
-                scoreCp = Integer.parseInt(cpMatcher.group(1));
-                hasCp = true;
-            }
-
             int wdlW = -1, wdlD = -1, wdlL = -1;
-            Matcher wdlMatcher = _mWdl.reset(line); // v1.2.3 round-44 (A10): reused Matcher
-            if (wdlMatcher.find()) {
-                wdlW = Integer.parseInt(wdlMatcher.group(1));
-                wdlD = Integer.parseInt(wdlMatcher.group(2));
-                wdlL = Integer.parseInt(wdlMatcher.group(3));
-            }
-
             int multiPVIndex = 1;
-            Matcher multiPVMatcher = _mMultiPV.reset(line); // v1.2.3 round-44 (A10): reused Matcher
-            if (multiPVMatcher.find()) {
-                multiPVIndex = Integer.parseInt(multiPVMatcher.group(1));
+            synchronized (_infoParseLock) {
+                Matcher depthMatcher = _mInfoDepth.reset(line); // v1.2.3 round-44 (A10): reused Matcher
+                if (!depthMatcher.find()) return;
+
+                depth = Integer.parseInt(depthMatcher.group(1));
+
+                if (depth > MAX_REASONABLE_DEPTH) {
+                    Log.w(TAG, "Skipping unrealistic depth " + depth + " (likely stale info line)"); // mobsf-ignore: android_logging
+                    return;
+                } // mobsf-ignore: android_logging
+
+                // v1.0.4 Rev33: parse seldepth (selective search depth / tactical depth).
+                // Seldepth is usually >= depth (reflects actual max depth in tactical
+                // variations). Display as "SD" after "D" in the eval/AI bars.
+                Matcher seldepthMatcher = _mSeldepth.reset(line); // v1.2.3 round-44 (A10): reused Matcher
+                if (seldepthMatcher.find()) {
+                    try {
+                        seldepth = Integer.parseInt(seldepthMatcher.group(1));
+                        if (seldepth > MAX_REASONABLE_DEPTH * 2) seldepth = 0; // sanity cap
+                    } catch (Exception ignored) { seldepth = 0; }
+                }
+
+                Matcher nodesMatcher = _mNodes.reset(line); // v1.2.3 round-44 (A10): reused Matcher
+                if (nodesMatcher.find()) {
+                    // v1.1.2 Phase 67: P2 fix — wrap Long.parseLong in try-catch so a
+                    // malformed/malicious engine output cannot crash info-line processing.
+                    try { nodes = Long.parseLong(nodesMatcher.group(1)); }
+                    catch (NumberFormatException ignored) { nodes = null; }
+                }
+                Matcher npsMatcher = _mNps.reset(line); // v1.2.3 round-44 (A10): reused Matcher
+                if (npsMatcher.find()) {
+                    try { nps = Long.parseLong(npsMatcher.group(1)); }
+                    catch (NumberFormatException ignored) { nps = null; }
+                }
+
+                Matcher mateMatcher = _mScoreMate.reset(line); // v1.2.3 round-44 (A10): reused Matcher
+                if (mateMatcher.find()) {
+                    scoreMate = Integer.parseInt(mateMatcher.group(1));
+                    hasMate = true;
+                }
+
+                Matcher cpMatcher = _mScoreCp.reset(line); // v1.2.3 round-44 (A10): reused Matcher
+                if (cpMatcher.find()) {
+                    scoreCp = Integer.parseInt(cpMatcher.group(1));
+                    hasCp = true;
+                }
+
+                Matcher wdlMatcher = _mWdl.reset(line); // v1.2.3 round-44 (A10): reused Matcher
+                if (wdlMatcher.find()) {
+                    wdlW = Integer.parseInt(wdlMatcher.group(1));
+                    wdlD = Integer.parseInt(wdlMatcher.group(2));
+                    wdlL = Integer.parseInt(wdlMatcher.group(3));
+                }
+
+                Matcher multiPVMatcher = _mMultiPV.reset(line); // v1.2.3 round-44 (A10): reused Matcher
+                if (multiPVMatcher.find()) {
+                    multiPVIndex = Integer.parseInt(multiPVMatcher.group(1));
+                }
             }
 
             // v1.2.4 round-100 (T-02): linear scanner replaces the reused
@@ -4205,9 +4278,10 @@ public class StockfishNative {
             boolean isUpperBound = line.contains("upperbound");
             boolean isLowerBound = line.contains("lowerbound");
 
+            JSONObject pvData = null;
             if (multiPVIndex >= 1 && !isUpperBound && !isLowerBound && !pvMoves.isEmpty()) {
                 try {
-                    JSONObject pvData = new JSONObject();
+                    pvData = new JSONObject();
                     pvData.put("index", multiPVIndex);
                     pvData.put("depth", depth);
                     if (seldepth > 0) pvData.put("seldepth", seldepth); // v1.0.4 Rev33
@@ -4217,35 +4291,39 @@ public class StockfishNative {
                     pvData.put("wdlD", wdlD);
                     pvData.put("wdlL", wdlL);
                     pvData.put("pv", pvMoves);
-                    _multiPVData.put(multiPVIndex, pvData);
                 } catch (Throwable e) {
+                    pvData = null;
                     Log.w(TAG, "Error storing MultiPV data", e);
                 }
             }
 
-            int state;
-            synchronized (stateLock) {
-                state = currentState;
-            }
-
-            switch (state) {
-                case STATE_GO:
-                case STATE_HINT:
-                    // v1.2.4 round-94 (P1-32): when MultiPV is actually
-                    // enabled, index 1 must also travel on the LIVE progress
-                    // channel (it carries this search's PV). JS used to
-                    // source the primary line from the PREVIOUS search's
-                    // _multiPVResult. Keep engineMultiPV>1 so single-PV
-                    // searches still emit onEngineProgress.
-                    emitSearchProgress(multiPVIndex, depth, seldepth, hasCp, scoreCp, hasMate, scoreMate, wdlW, wdlD, wdlL, pvMoves, nodes, nps);
-                    break;
-
-                case STATE_EVAL:
+            final int state;
+            boolean evalDepthSkipped = false;
+            // v1.2.4 round-169 (#87): COMMIT boundary — the ownership check is repeated under
+            //   _discardFlagLock (same lock that guards the reader/session/setup identity) right
+            //   before the MultiPV rows and eval fields are written, so a stale info line can no
+            //   longer pollute the current search's result data.
+            synchronized (_discardFlagLock) {
+                if (Thread.currentThread() != readerThread
+                        || _engineSessionId != infoSessionId
+                        || _goSetupSeq != infoSetupSeq
+                        || _goDispatchSeq != infoDispatchSeq
+                        || _pendingBestmoveDiscards > 0) {
+                    Log.d(TAG, "Dropping info line of a retired reader or superseded search");
+                    return;
+                }
+                if (pvData != null) {
+                    _multiPVData.put(multiPVIndex, pvData);
+                }
+                synchronized (stateLock) {
+                    state = currentState;
+                }
+                if (state == STATE_EVAL) {
                     if (depth <= _evalDepthLimit) {
                         _lastEvalDepth = depth;
                         if (seldepth > 0) _lastEvalSeldepth = seldepth; // v1.0.4 Rev33
                     } else {
-                        Log.w(TAG, "Skipping eval depth " + depth + " > limit " + _evalDepthLimit);
+                        evalDepthSkipped = true;
                     }
                     // FIX: Do not update eval state from upperbound/lowerbound info lines.
                     // These are intermediate bounds from aspiration window misses, not final
@@ -4263,6 +4341,25 @@ public class StockfishNative {
                             _storedEvalMate = null;
                         }
                     }
+                }
+            }
+            if (evalDepthSkipped) {
+                Log.w(TAG, "Skipping eval depth " + depth + " > limit " + _evalDepthLimit);
+            }
+
+            switch (state) {
+                case STATE_GO:
+                case STATE_HINT:
+                    // v1.2.4 round-94 (P1-32): when MultiPV is actually
+                    // enabled, index 1 must also travel on the LIVE progress
+                    // channel (it carries this search's PV). JS used to
+                    // source the primary line from the PREVIOUS search's
+                    // _multiPVResult. Keep engineMultiPV>1 so single-PV
+                    // searches still emit onEngineProgress.
+                    emitSearchProgress(multiPVIndex, depth, seldepth, hasCp, scoreCp, hasMate, scoreMate, wdlW, wdlD, wdlL, pvMoves, nodes, nps);
+                    break;
+
+                case STATE_EVAL:
                     // v1.2.4 round-94 (P1-32): when MultiPV is actually
                     // enabled, index 1 must also travel on the LIVE progress
                     // channel (it carries this search's PV). JS used to
@@ -4278,12 +4375,16 @@ public class StockfishNative {
                     // depth/SD/nodes/nps during ponder too. Previous signature was
                     // (depth, nodes, nps, scoreCp, scoreMate); new signature is
                     // (depth, nodes, nps, scoreCp, scoreMate, seldepth).
-                    postJsCallback("onPonderProgress(" + depth + ", "
+                    // v1.2.4 round-169 (#89): the throttled delivery records THIS ponder's
+                    //   identity so an already-taken payload cannot be delivered next to a
+                    //   newer ponder's move.
+                    postPonderProgress("onPonderProgress(" + depth + ", "
                             + (nodes != null ? nodes : "null") + ", "
                             + (nps != null ? nps : "null") + ", "
                             + (hasCp ? scoreCp : "null") + ", "
                             + (hasMate ? scoreMate : "null") + ", "
-                            + seldepth + ")");
+                            + seldepth + ")",
+                            infoSessionId, infoSetupSeq, infoDispatchSeq);
                     break; // mobsf-ignore: android_logging
             }
         } catch (Throwable e) {
@@ -4492,16 +4593,13 @@ public class StockfishNative {
             }
         }
         if (restoreGameplayOptions && !_evalDeepBatchActive) {
-            // round-167 (K72): re-check right before the UCI write — a restart in the window must
-            //   not receive gameplay setoptions from the retired task. Not held across the send:
-            //   _discardFlagLock is a leaf lock and sendUciCommand() takes the instance monitor.
-            boolean stillOwned;
-            synchronized (_discardFlagLock) {
-                stillOwned = _engineSessionId == sessionId && _goSetupSeq == setupSeq;
-            }
-            if (stillOwned) {
-                restoreGameplayOptions();
-            }
+            // v1.2.4 round-169 (#88): the ownership check no longer sits in a separate
+            //   check-then-send window (round-167 K72). The restore carries the original
+            //   session + setup into the writer's commit boundary (restoreGameplayOptions ->
+            //   sendUciCommandOwned), so a restart or a superseding search landing after the
+            //   check above can no longer receive this retired task's gameplay setoptions.
+            //   When ownership is unchanged, the non-batch eval still restores its options.
+            restoreGameplayOptions(sessionId, setupSeq);
         }
         return true;
     }
@@ -4563,6 +4661,10 @@ public class StockfishNative {
         Integer evalCp, evalMate, evalWdlW, evalWdlD, evalWdlL;
         int evalDepth, evalSeldepth;
         String evalFen;
+        // v1.2.4 round-169 (#121): the engine session this result belongs to, captured inside
+        //   the ownership boundary. The gameplay-option restore below carries it into the
+        //   writer's commit check, so a retired result never writes options to a replacement.
+        long evalSessionId;
         synchronized (_discardFlagLock) {
             // v1.2.4 round-158 (N92/N93/N94): the same ownership check as the claim — a go
             //   dispatched while this result was in flight owns the state machine, so the
@@ -4586,6 +4688,7 @@ public class StockfishNative {
             evalWdlD = _storedWdlD;
             evalWdlL = _storedWdlL;
             evalFen = _lastEvalFen;
+            evalSessionId = _engineSessionId;
             multiPVJson = buildMultiPVJson(uciMove);
             _lastMultiPVJson = multiPVJson;
             // v1.2.4 round-131: this search is over — clear ITS throttled MultiPV payloads on BOTH
@@ -4683,7 +4786,11 @@ public class StockfishNative {
                 //   and applySettings(); the restore here is only needed for
                 //   single (non-batch) evals.
                 if (!_evalDeepBatchActive) {
-                    restoreGameplayOptions();
+                    // v1.2.4 round-169 (#121): the restore is bound to the session + search
+                    //   ownership captured above and re-checked at the writer commit boundary.
+                    //   A single eval that still owns its session restores gameplay options;
+                    //   a retired result must not write them onto the replacement engine.
+                    restoreGameplayOptions(evalSessionId, claimedSetupSeq);
                 }
                 break;
         }
@@ -4852,7 +4959,7 @@ public class StockfishNative {
                         final boolean _unclaimed = _goClaimSeq < _goDispatchSeq;
                         if (_unclaimed) { _goIssuedForCurrentState = true; }
                         if (_unclaimed && _stopRequestedSeq != _stopSeqAtDispatch) {
-                            _discardingPonderBestmove = true;
+                            _pendingBestmoveDiscards++;
                             _stopAfterGoWrite = true;
                         }
                     }
@@ -4923,6 +5030,53 @@ public class StockfishNative {
             //   reached the engine must not leave the bridge reporting a ready engine.
             engineReady = false;
             return false;
+        }
+    }
+
+    /**
+     * v1.2.4 round-169 (#88/#121): write an option only while the calling task still owns the
+     * engine session and the search setup that scheduled it. The ownership check runs INSIDE
+     * the writer's commit boundary — same lock order as sendUciCommand()
+     * (this monitor -> _writerLock -> _discardFlagLock) — so a restart or a newer search that
+     * lands after an earlier check can no longer receive a retired task's setoption.
+     * sessionId == 0 is the unowned call shape (engineStop / batch end) and behaves exactly
+     * like sendUciCommand(command).
+     */
+    private synchronized boolean sendUciCommandOwned(String command, long sessionId, long setupSeq) {
+        if (sessionId == 0L) {
+            return sendUciCommand(command);
+        }
+        if (engineWriter == null) {
+            Log.e(TAG, "Cannot send command - engine writer is null");
+            return false;
+        }
+        if (engineProcess == null || !isProcessAlive()) {
+            Log.e(TAG, "Cannot send command - engine process is not alive");
+            engineReady = false;
+            return false;
+        }
+        synchronized (_writerLock) {
+            if (engineWriter == null) {
+                Log.e(TAG, "Cannot send command - engine writer became null");
+                return false;
+            }
+            synchronized (_discardFlagLock) {
+                if (_engineSessionId != sessionId || _goSetupSeq != setupSeq) {
+                    Log.d(TAG, "Retired task no longer owns the engine session — skipping option write");
+                    return false;
+                }
+            }
+            try {
+                Log.d(TAG, "Sending UCI: " + command); // mobsf-ignore: android_logging
+                engineWriter.write(command + "\n");
+                engineWriter.flush();
+                return true;
+            } catch (IOException e) {
+                Log.e(TAG, "Error sending command (length=" + command.length() + ")", e); // mobsf-ignore: android_logging
+                engineReady = false;
+                _lastUciWriteFailed = true;
+                return false;
+            }
         }
     }
 
@@ -5228,9 +5382,68 @@ public class StockfishNative {
     //   flush's take-and-clear is ONE step — a plain read-then-null dropped a payload written between
     //   the two (same defect _pendingMultiPvJs already fixed with getAndSet).
     private static final long PROGRESS_THROTTLE_MS = 16;
-    private final java.util.concurrent.atomic.AtomicReference<String> _pendingProgressJs =
+    // v1.2.4 round-169 (#89): the slot carries the payload AND the ponder identity that produced
+    //   it. onEngineProgress payloads stay unowned (behaviour unchanged); an onPonderProgress
+    //   payload is re-checked against the current ponder at final delivery, so a payload already
+    //   taken from the slot (or already posted to the main thread) cannot be delivered next to
+    //   a newer ponder's move. Clearing the slot alone cannot stop an in-flight payload.
+    private static final class PendingProgress {
+        final String jsExpression;
+        final boolean owned;
+        final long ownerSessionId;
+        final long ownerSetupSeq;
+        final long ownerDispatchSeq;
+
+        PendingProgress(String jsExpression, boolean owned,
+                        long ownerSessionId, long ownerSetupSeq, long ownerDispatchSeq) {
+            this.jsExpression = jsExpression;
+            this.owned = owned;
+            this.ownerSessionId = ownerSessionId;
+            this.ownerSetupSeq = ownerSetupSeq;
+            this.ownerDispatchSeq = ownerDispatchSeq;
+        }
+    }
+    private final java.util.concurrent.atomic.AtomicReference<PendingProgress> _pendingProgressJs =
             new java.util.concurrent.atomic.AtomicReference<>(null);
     private volatile boolean _progressFlushScheduled = false;
+
+    /**
+     * v1.2.4 round-169 (#89): true while the ponder that produced a deferred progress payload
+     *   still owns the engine (same session + setup/dispatch generation and still pondering).
+     *   Called on the main thread at final delivery time.
+     */
+    private boolean ownsPonderProgress(long sessionId, long setupSeq, long dispatchSeq) {
+        synchronized (_discardFlagLock) {
+            return _isPondering
+                    && _engineSessionId == sessionId
+                    && _goSetupSeq == setupSeq
+                    && _goDispatchSeq == dispatchSeq;
+        }
+    }
+
+    /**
+     * v1.2.4 round-169 (#89): throttle an onPonderProgress payload with the ponder identity
+     *   captured at production time (processInfoLine). Same 16ms coalescing as postJsCallback.
+     */
+    private void postPonderProgress(final String jsExpression,
+                                    final long sessionId, final long setupSeq, final long dispatchSeq) {
+        if (jsExpression == null || jsExpression.trim().isEmpty()) return;
+        final PendingProgress pending =
+                new PendingProgress(jsExpression, true, sessionId, setupSeq, dispatchSeq);
+        _pendingProgressJs.set(pending);
+        if (!_progressFlushScheduled) {
+            _progressFlushScheduled = true;
+            mainHandler.postDelayed(new Runnable() {
+                public void run() {
+                    _progressFlushScheduled = false;
+                    final PendingProgress p = _pendingProgressJs.getAndSet(null);
+                    if (p != null) {
+                        postPendingProgressDirect(p);
+                    }
+                }
+            }, PROGRESS_THROTTLE_MS);
+        }
+    }
 
     /**
      * v1.2.4 round-108 (P-02): throttled MultiPV progress, one slot per multipv
@@ -5332,20 +5545,35 @@ public class StockfishNative {
         //   payload and let the scheduled flush deliver it (at most one flush
         //   per 16ms window). The flush calls postJsCallbackDirect to avoid
         //   re-entering this throttle branch (which would defer forever).
-        if (jsExpression.startsWith("onEngineProgress(") || jsExpression.startsWith("onPonderProgress(")) {
-            _pendingProgressJs.set(jsExpression);
+        if (jsExpression.startsWith("onEngineProgress(")) {
+            final PendingProgress pending = new PendingProgress(jsExpression, false, 0L, 0L, 0L);
+            _pendingProgressJs.set(pending);
             if (!_progressFlushScheduled) {
                 _progressFlushScheduled = true;
                 mainHandler.postDelayed(new Runnable() {
                     public void run() {
                         _progressFlushScheduled = false;
-                        final String js = _pendingProgressJs.getAndSet(null);
+                        final PendingProgress js = _pendingProgressJs.getAndSet(null);
                         if (js != null) {
-                            postJsCallbackDirect(js);
+                            postPendingProgressDirect(js);
                         }
                     }
                 }, PROGRESS_THROTTLE_MS);
             }
+            return;
+        }
+        if (jsExpression.startsWith("onPonderProgress(")) {
+            // Fallback path: production passes the identity captured at production time via
+            // postPonderProgress(); bind to the CURRENT ponder generation otherwise.
+            final long sessionId;
+            final long setupSeq;
+            final long dispatchSeq;
+            synchronized (_discardFlagLock) {
+                sessionId = _engineSessionId;
+                setupSeq = _goSetupSeq;
+                dispatchSeq = _goDispatchSeq;
+            }
+            postPonderProgress(jsExpression, sessionId, setupSeq, dispatchSeq);
             return;
         }
         postJsCallbackDirect(jsExpression);
@@ -5361,48 +5589,77 @@ public class StockfishNative {
         try {
             mainHandler.post(new Runnable() {
                 public void run() {
-                    try {
-                        // v1.1.0 Phase 57+: Guard against callbacks executing after the
-                        // host Activity is finishing or destroyed. evaluateJavascript on
-                        // a destroyed WebView throws IllegalStateException on some OEM
-                        // ROMs (notably HyperOS 3), causing engine-init retries to
-                        // crash the process instead of degrading gracefully.
-                        Activity activity = activityRef.get();
-                        // v1.2.4 round-108 (R-13): isActivityDestroyed() — union of
-                        //   MainActivity's own flag and the framework method.
-                        if (activity != null && (activity.isFinishing() || MainActivity.isActivityDestroyed(activity))) {
-                            Log.d(TAG, "postJsCallback: host activity is finishing/destroyed, skipping: " + cleanJs); // mobsf-ignore: android_logging
-                            return;
-                        }
-                        WebView webView = cachedWebViewRef.get();
-                        if (webView == null) {
-                            // Try to get WebView from Activity reference
-                            if (activity instanceof MainActivity) {
-                                webView = ((MainActivity) activity).getWebView();
-                                if (webView != null) {
-                                    cachedWebViewRef = new WeakReference<>(webView);
-                                }
-                            }
-                        }
-                        if (webView == null) {
-                            Log.w(TAG, "postJsCallback: webView is null, skipping: " + cleanJs); // mobsf-ignore: android_logging
-                            return;
-                        }
-                        String safeJs = "try{" + cleanJs + "}catch(e){console.error('BridgeCB error:',e.message);}";
-                        webView.evaluateJavascript(safeJs, null);
-                    } catch (Throwable e) {
-                        // v1.2.3 round-70 (CodeRabbit PR#59 #1): cleanJs embeds the
-                        //   full callback payload — onEngineEval's 8th argument is the
-                        //   FEN (the whole game state), and Log.e SURVIVES the release
-                        //   proguard strip (proguard-rules.pro:135-139). Log the event
-                        //   name + payload length only; payload text never enters logcat.
-                        Log.e(TAG, "Error posting JS callback (event=" + callbackEventName(cleanJs)
-                                + ", length=" + cleanJs.length() + ")", e); // mobsf-ignore: android_logging
-                    }
+                    deliverJsToWebView(cleanJs);
                 }
             });
         } catch (Throwable e) {
             Log.e(TAG, "Error queuing JS callback", e);
+        }
+    }
+
+    /**
+     * v1.2.4 round-169 (#89): final delivery of a throttled payload. The ponder identity is
+     *   re-checked HERE, on the main thread right before the JS call: a payload already taken
+     *   from the throttle slot (or already posted) must not reach the page once a newer ponder
+     *   owns the engine.
+     */
+    private void postPendingProgressDirect(final PendingProgress pending) {
+        final String cleanJs = pending.jsExpression;
+        try {
+            mainHandler.post(new Runnable() {
+                public void run() {
+                    if (pending.owned && !ownsPonderProgress(pending.ownerSessionId,
+                            pending.ownerSetupSeq, pending.ownerDispatchSeq)) {
+                        Log.d(TAG, "postJsCallback: dropping deferred onPonderProgress of a retired ponder");
+                        return;
+                    }
+                    deliverJsToWebView(cleanJs);
+                }
+            });
+        } catch (Throwable e) {
+            Log.e(TAG, "Error queuing JS callback", e);
+        }
+    }
+
+    /** v1.2.4 round-169: the WebView delivery body shared by the immediate and deferred paths. */
+    private void deliverJsToWebView(final String cleanJs) {
+        try {
+            // v1.1.0 Phase 57+: Guard against callbacks executing after the
+            // host Activity is finishing or destroyed. evaluateJavascript on
+            // a destroyed WebView throws IllegalStateException on some OEM
+            // ROMs (notably HyperOS 3), causing engine-init retries to
+            // crash the process instead of degrading gracefully.
+            Activity activity = activityRef.get();
+            // v1.2.4 round-108 (R-13): isActivityDestroyed() — union of
+            //   MainActivity's own flag and the framework method.
+            if (activity != null && (activity.isFinishing() || MainActivity.isActivityDestroyed(activity))) {
+                Log.d(TAG, "postJsCallback: host activity is finishing/destroyed, skipping: " + cleanJs); // mobsf-ignore: android_logging
+                return;
+            }
+            WebView webView = cachedWebViewRef.get();
+            if (webView == null) {
+                // Try to get WebView from Activity reference
+                if (activity instanceof MainActivity) {
+                    webView = ((MainActivity) activity).getWebView();
+                    if (webView != null) {
+                        cachedWebViewRef = new WeakReference<>(webView);
+                    }
+                }
+            }
+            if (webView == null) {
+                Log.w(TAG, "postJsCallback: webView is null, skipping: " + cleanJs); // mobsf-ignore: android_logging
+                return;
+            }
+            String safeJs = "try{" + cleanJs + "}catch(e){console.error('BridgeCB error:',e.message);}";
+            webView.evaluateJavascript(safeJs, null);
+        } catch (Throwable e) {
+            // v1.2.3 round-70 (CodeRabbit PR#59 #1): cleanJs embeds the
+            //   full callback payload — onEngineEval's 8th argument is the
+            //   FEN (the whole game state), and Log.e SURVIVES the release
+            //   proguard strip (proguard-rules.pro:135-139). Log the event
+            //   name + payload length only; payload text never enters logcat.
+            Log.e(TAG, "Error posting JS callback (event=" + callbackEventName(cleanJs)
+                    + ", length=" + cleanJs.length() + ")", e); // mobsf-ignore: android_logging
         }
     }
 
@@ -6442,7 +6699,7 @@ public class StockfishNative {
                         if (_armDiscard) {
                             // The ponder's bestmove must be discarded — the
                             // search is stopped, exactly like stopPonder().
-                            _discardingPonderBestmove = true;
+                            _pendingBestmoveDiscards++;
                         }
                     }
                     _clearPonderingFlag();
@@ -6568,7 +6825,7 @@ public class StockfishNative {
             _stopRequestedSeq++;
             _armDiscard = _goIssuedForCurrentState;
             if (_armDiscard) {
-                _discardingPonderBestmove = true; // Discard the ponder's bestmove when it arrives
+                _pendingBestmoveDiscards++; // Discard the ponder's bestmove when it arrives
             }
         }
         synchronized (stateLock) {
@@ -6658,7 +6915,7 @@ public class StockfishNative {
           _isPondering = false;
           _armDiscard = stateBefore != STATE_NONE && _goIssuedForCurrentState;
           if (_armDiscard) {
-            _discardingPonderBestmove = true;
+            _pendingBestmoveDiscards++;
           }
         }
         if (_armDiscard) {
@@ -7780,11 +8037,16 @@ public class StockfishNative {
 
     @JavascriptInterface
     public boolean writeTextFile(String path, String content) {
-        if (!_jsBridgeGateway.isPathInSandbox(path)) {
+        // v1.2.4 round-169 (J63): hand the writer the CANONICAL target the sandbox check
+        //   validated. Passing the raw path let an in-sandbox symlink (current.txt ->
+        //   settings.txt) pass validation and then be atomically REPLACED by Os.rename()
+        //   while its target kept the old bytes — success reported, wrong file updated.
+        String canonicalPath = _jsBridgeGateway.resolvePathInSandbox(path);
+        if (canonicalPath == null) {
             Log.w(TAG, "writeTextFile: path rejected by sandbox check");
             return false;
         }
-        return _fileIoHelper.writeTextFile(path, content);
+        return _fileIoHelper.writeTextFile(canonicalPath, content);
     }
 
     @JavascriptInterface

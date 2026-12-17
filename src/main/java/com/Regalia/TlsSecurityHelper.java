@@ -49,11 +49,17 @@ package com.Regalia;
  *    tablebase). On API 23 (minSdk) the XML is not applied at all: the platform
  *    default trust store applies (may include user-installed CAs) and the
  *    pin-set is not enforced. Three pins are configured: Let's Encrypt E7
- *    (current intermediate), ISRG Root X1 (RSA root, valid until 2035-06-04),
- *    ISRG Root X2 (ECDSA root, valid until 2040-09-17). Pin-set expiration is
- *    2028-12-31: once expired the platform stops enforcing these pins, so the
- *    optional tablebase feature is not bricked when Let's Encrypt rotates
- *    intermediates. Connections validated by a debug-overrides trust anchor
+ *    (the intermediate pin in the config — Let's Encrypt has since moved E7
+ *    out of its issuance rotation, which does not by itself mean the current
+ *    endpoint stopped serving it), ISRG Root X1 (RSA root, valid until
+ *    2035-06-04), ISRG Root X2 (ECDSA root, valid until 2040-09-17).
+ *    v1.2.4 round-169 (J77): 2028-12-31 is the pin-set's EXPIRATION date; it does
+ *    not promise rotation compatibility before then. Until it expires, a
+ *    platform-validated chain that contains NONE of the three pinned public keys
+ *    still fails for the pin-set-constrained tablebase requests — a pre-expiry
+ *    rotation works only while the validated chain keeps hitting at least one
+ *    configured pin. Once the pin-set has expired the platform stops enforcing
+ *    these pins. Connections validated by a debug-overrides trust anchor
  *    (DEBUG builds: system + user CAs, overridePins defaults to true) skip pin
  *    verification. API 24+ is only the platform prerequisite for
  *    network-security-config, not the rule's scope (see the validatePin note).

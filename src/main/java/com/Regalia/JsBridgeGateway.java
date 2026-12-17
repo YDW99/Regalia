@@ -108,7 +108,24 @@ public class JsBridgeGateway {
      * @return true 表示路径安全（在沙箱内）
      */
     public boolean isPathInSandbox(String path) {
-        if (path == null || path.isEmpty()) return false;
+        return resolvePathInSandbox(path) != null;
+    }
+
+    /**
+     * v1.2.4 round-169 (J63): the sandbox gate's canonical target.
+     *
+     * Returns the canonical path that PASSED the sandbox check, or null when the path is
+     * rejected (outside filesDir/cacheDir, non-canonicalizable, or denied). Callers that
+     * WRITE must use this returned target instead of their raw argument: an in-sandbox
+     * symlink (current.txt -> settings.txt) passes the canonical check, and an atomic
+     * rename on the raw path would then replace the LINK while the target kept its old
+     * content, reporting success for a file that never changed.
+     *
+     * @param path 待验证的路径
+     * @return 规范化的沙箱内路径；不在沙箱内或无法解析时返回 null
+     */
+    public String resolvePathInSandbox(String path) {
+        if (path == null || path.isEmpty()) return null;
         try {
             File target = new File(path).getCanonicalFile();
             File filesDir = context.getFilesDir().getCanonicalFile();
@@ -124,13 +141,13 @@ public class JsBridgeGateway {
                     || targetPath.startsWith(filesPath + File.separator);
             boolean underCache = targetPath.equals(cachePath)
                     || targetPath.startsWith(cachePath + File.separator);
-            return underFiles || underCache;
+            return (underFiles || underCache) ? targetPath : null;
         } catch (IOException e) {
             Log.w(TAG, "Path canonicalization failed: " + path, e); // mobsf-ignore: android_logging
-            return false;
+            return null;
         } catch (SecurityException e) {
             Log.w(TAG, "Security manager denied access: " + path, e); // mobsf-ignore: android_logging
-            return false;
+            return null;
         }
     }
 

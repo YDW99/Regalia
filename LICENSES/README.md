@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-168，2026-12-17）**：`chess.html` SHA-256 `08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12`
-> / 2033626 B / 32951 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-169，2026-12-17）**：`chess.html` SHA-256 `0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15`
+> / 2046502 B / 33154 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 > round-97: `chess.html` rebuilt; SHA-256 `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0` / 1584899 B / 25775 LF (was round-96 `7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2`). The round-89 line below is retained as history. See `PATCH-NOTES.md` top.
@@ -191,3 +191,21 @@ v1.2.4 round-114 (2026-12-06): complete filename/license inventory.
 > no new directory is added. Root NOTICE and all earlier classifications are
 > unchanged; current chess.html pin unchanged (32,741 LF / 2,020,632 B / SHA-256
 > `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`).
+
+
+> round-167 (2026-12-17): no new third-party component or license classification change;
+> source/verifier/workflow/doc updates are recorded in the per-directory ledgers
+> (chess.html pin dee8990e3ec716d3e54b49816481f9a909646dd159c2d66f14a986bb2d1f972a /
+> 2,031,710 B / 32,926 LF).
+
+> round-168 (2026-12-17): no new third-party component or classification change;
+> round-168 review fixes, Sonar cleanups and D04/D06 ledger backfills are recorded in the
+> per-directory ledgers (chess.html pin
+> 08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12 / 2,033,626 B /
+> 32,951 LF).
+
+
+> round-169 (2026-12-17): no new third-party component or license classification change; the
+> round-169 CodeRabbit review batch fixes are recorded in the per-directory ledgers
+> (chess.html pin 0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15 /
+> 2,046,502 B / 33,154 LF).

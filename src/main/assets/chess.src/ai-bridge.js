@@ -800,10 +800,18 @@ const _REVIEW_GAME_TOKEN_KEY='Regalia_reviewEvalCacheGame';
 //   computeHash ignores the Chess960 rook-file fields (round-152 R18) and is not a game-identity key.
 function _reviewGameToken(){
   try{
-    let _sh='0';
+    let _sh='0',_hm='';
     if(typeof reviewBaseState!=='undefined'&&reviewBaseState){
       if(typeof _positionKey==='function')_sh=_positionKey(reviewBaseState);
       else if(typeof computeHash==='function')_sh=String(computeHash(reviewBaseState)>>>0);
+      // v1.2.4 round-169 (#22): the start position's halfmove clock is part of the game
+      //   identity. Two games with the same board, side and moves but a different starting
+      //   clock (e.g. 149 vs 0) have a different 75-move draw status, so a terminal draw
+      //   entry cached for one must not be read back for the other. It is kept OUT of
+      //   _positionKey() (FIDE repetition identity) and appended as a separate segment so
+      //   the canonical start key stays intact.
+      const _h=Number(reviewBaseState.halfMoveClock);
+      _hm='|h'+(Number.isFinite(_h)&&_h>0?Math.trunc(_h):0);
     }
     const _n=(typeof moveRecords!=='undefined'&&moveRecords)?moveRecords.length:0;
     const _mv=new Array(_n);
@@ -819,7 +827,7 @@ function _reviewGameToken(){
       for(let k=0;k<t.length;k++)h=(h*31+t.charCodeAt(k))>>>0;
       _mv[i]=h;
     }
-    return _sh+':'+_mv.join(',');
+    return _sh+_hm+':'+_mv.join(',');
   }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);return '0:';}
 }
 
@@ -829,7 +837,16 @@ function _parseReviewGameToken(tok){
   if(typeof tok!=='string'||tok==='')return null;
   const _i=tok.indexOf(':');
   if(_i<0)return null;
-  const _s=tok.slice(0,_i);
+  let _s=tok.slice(0,_i);
+  // v1.2.4 round-169 (#22): optional "|h<n>" start-clock segment. Tokens written before
+  //   this round have none (_hm stays null) and remain parseable so the upgrade adopts them.
+  let _hm=null;
+  const _hp=_s.lastIndexOf('|');
+  if(_hp>=0){
+    if(!/^\|h\d+$/.test(_s.slice(_hp)))return null;
+    _hm=Number(_s.slice(_hp+2));
+    _s=_s.slice(0,_hp);
+  }
   let _start;
   if(/^\d+$/.test(_s))_start=Number(_s); // legacy Zobrist hash token
   else if(/^[wb](?:[pnbrqk][WB]|\.\.){64}(?:(?:[KQkq][0-7-])|--){4}(?:--|[0-7]{2})$/.test(_s))_start=_s;
@@ -843,7 +860,7 @@ function _parseReviewGameToken(tok){
       _mv.push(Number(_part));
     }
   }
-  return {start:_start,moves:_mv};
+  return {start:_start,moves:_mv,halfmove:_hm};
 }
 
 function _reviewEvalCacheReadToken(){
@@ -922,7 +939,11 @@ function _reviewEvalCacheBindGame(){
     const _legacyStart=typeof _old.start==='number'&&typeof _cur?.start==='string'
       &&typeof computeHash==='function'&&typeof reviewBaseState!=='undefined'&&reviewBaseState
       &&String(computeHash(reviewBaseState)>>>0)===String(_old.start);
-    if(_old.start!==_cur?.start&&!_legacyStart){
+    // v1.2.4 round-169 (#22): a start whose halfmove clock differs is a different game even
+    //   when board, side and moves match. Pre-round-169 tokens carry no clock (null) and are
+    //   adopted once so a format upgrade does not discard cached evals.
+    const _hmDiff=_old.halfmove!==null&&_cur?.halfmove!==null&&_old.halfmove!==_cur?.halfmove;
+    if((_old.start!==_cur?.start||_hmDiff)&&!_legacyStart){
       try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
     }else{
       const _a=_old.moves,_b=_cur.moves;
@@ -1914,7 +1935,26 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
       // round-109 (CR-3): the export path uses queryECOCompleted(), NOT queryECO() --
       // queryECO keeps the longest PREFIX-compatible line (1.e4 -> C97), which is
       // a useful guess for the side panel but misinformation in an exported tag.
-      const eco=queryECOCompleted(gameState);
+      // v1.2.4 round-169 (#17): the exported movetext is built from ALL of moveRecords, so the
+      //   opening must be identified from that same full move list -- queryECOCompleted(gameState)
+      //   only saw the current/review position (stopping at 1.e4 exported a C20 movetext with
+      //   B00). Completed-line matching in queryECOCompleted() is unchanged.
+      const _ecoPos=function(v){
+        if(v&&typeof v==='object'&&Number.isFinite(v.row)&&Number.isFinite(v.col))return {row:v.row,col:v.col};
+        if(typeof v!=='string'||v.length<2)return null;
+        const _c=v.charCodeAt(0)-97,_r=8-Number(v.charAt(1));
+        return (_c>=0&&_c<8&&_r>=0&&_r<8)?{row:_r,col:_c}:null;
+      };
+      const _ecoHist=[];
+      if(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords)){
+        for(let _ei=0;_ei<moveRecords.length;_ei++){
+          const _emr=moveRecords[_ei];
+          if(!_emr)continue;
+          const _ef=_ecoPos(_emr.from),_et=_ecoPos(_emr.to);
+          if(_ef&&_et)_ecoHist.push({from:_ef,to:_et});
+        }
+      }
+      const eco=_ecoHist.length?queryECOCompleted({moveHistory:_ecoHist}):null;
       if(eco&&eco.id){_ecoTag={eco:eco.id,opening:eco.name};}
     }
   }catch(e){/* ECO 标签是可选的 —— 识别失败不应让整份导出失败 */}
@@ -4808,6 +4848,16 @@ function _bridgeJsonQuery(query,fallback){
     return fallback;
   }
 }
+// v1.2.4 round-169 (#9/#18/#19): native getEngineSettings() returns "{}" when the read fails.
+//   An empty/partial payload must never count as loaded settings (the panel would render
+//   writable placeholder defaults) nor as a confirmed MultiPV cap. Both read entry points
+//   (openEngineConfig and the onSettingsImported refresh) share this structural check.
+function _isValidEngineSettings(s){
+  return !!s&&typeof s==='object'&&!Array.isArray(s)
+    &&Number.isFinite(s.threads)&&Number.isFinite(s.hash)
+    &&Number.isFinite(s.moveOverhead)&&Number.isFinite(s.multiPV)
+    &&Number.isFinite(s.elo);
+}
 function openEngineConfig(){
   // v1.2.4 round-153 (O11): a reopened panel invalidates the previous settings import's
   //   delayed close (100/300 ms). It removed #_engineConfigOverlay by id, so a panel the
@@ -4825,7 +4875,7 @@ function openEngineConfig(){
     //   (not silently swallowed) so bridge failures remain diagnosable.
     engineConfigData=_bridgeJsonQuery(()=>AndroidBridge.getEngineInfo(),{name:'Stockfish 19',author:'T. Romstad, M. Costalba, J. Kiiski, G. Linscott'});
     const _freshSettings=_bridgeJsonQuery(()=>AndroidBridge.getEngineSettings(),null);
-    if(_freshSettings){
+    if(_isValidEngineSettings(_freshSettings)){
       engineSettingsData=_freshSettings;
       _rememberVerifiedStrength(_freshSettings.limitStrength,_freshSettings.elo);
     }
@@ -5491,22 +5541,34 @@ function onSettingsImported(result){
     //   case wrote the OLD Elo back over the imported one.
     if(typeof AndroidBridge!=='undefined'){
       try{const info=AndroidBridge.getEngineInfo();if(info)engineConfigData=JSON.parse(info);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
-      try{const s=AndroidBridge.getEngineSettings();if(s)engineSettingsData=JSON.parse(s);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      // v1.2.4 round-169 (#9/#18/#19): "{}" is the native read-failure placeholder. Keep the
+      //   settings in their unloaded state instead of adopting it as a loaded payload.
+      let _freshSettings=null;
+      try{
+        const s=(typeof AndroidBridge.getEngineSettings==='function')?AndroidBridge.getEngineSettings():null;
+        const _parsed=s?JSON.parse(s):null;
+        if(_isValidEngineSettings(_parsed))_freshSettings=_parsed;
+      }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      engineSettingsData=_freshSettings;
     }
     if(engineSettingsData){
       const _oldMultiPV=_cachedMultiPV;
       // v1.2.4 round-167 (K24): same rule as openEngineConfig — only a valid MultiPV moves the cap.
+      // v1.2.4 round-169 (#9/#18/#19): only a valid MultiPV may also confirm the cap as synced;
+      //   a read without one keeps the previously confirmed cap and synced flag untouched.
       const _impMpv=Number(engineSettingsData.multiPV);
-      if(Number.isFinite(_impMpv)&&_impMpv>0)_cachedMultiPV=_impMpv;
-      _multiPVCapSynced=true;
-      // v1.2.4 round-158 (N33): an imported LOWER cap must drop the phantom lines above it,
-      //   exactly as setConfigMultiPV() does for a UI downgrade.
-      // v1.2.4 round-159 (N38/N39): a cap of 1 means MultiPV is OFF — setConfigMultiPV() drops
-      //   EVERY in-progress line there, and the info bar renders _multiPVLines with no cap filter.
-      if(_cachedMultiPV<_oldMultiPV){
-        _multiPVLines=_cachedMultiPV<=1?[]:_pruneMultiPVLines(_multiPVLines,_cachedMultiPV);
-        _multiPVResult=_pruneMultiPVLines(_multiPVResult,_cachedMultiPV);
-        _clearMultiPVDisplayCache();
+      if(Number.isFinite(_impMpv)&&_impMpv>0){
+        _cachedMultiPV=_impMpv;
+        _multiPVCapSynced=true;
+        // v1.2.4 round-158 (N33): an imported LOWER cap must drop the phantom lines above it,
+        //   exactly as setConfigMultiPV() does for a UI downgrade.
+        // v1.2.4 round-159 (N38/N39): a cap of 1 means MultiPV is OFF — setConfigMultiPV() drops
+        //   EVERY in-progress line there, and the info bar renders _multiPVLines with no cap filter.
+        if(_cachedMultiPV<_oldMultiPV){
+          _multiPVLines=_cachedMultiPV<=1?[]:_pruneMultiPVLines(_multiPVLines,_cachedMultiPV);
+          _multiPVResult=_pruneMultiPVLines(_multiPVResult,_cachedMultiPV);
+          _clearMultiPVDisplayCache();
+        }
       }
     }
     // v1.2.4 round-158 (N34/N35): an uncommitted Elo draft lives only in the input node, so the
@@ -5531,7 +5593,9 @@ function onSettingsImported(result){
           //   never fired onchange — commit it when the edit ends (blur), not on the import receipt.
           _eloNode.addEventListener('blur',function(){_commitEloInput(_eloNode);},{once:true});
         }
-        try{_eloNode.focus();}catch(e){}
+        // v1.2.4 round-169 (#20): only restore focus when the Elo field held it before the import —
+        //   a plain settings refresh must not steal focus from whatever the user is using.
+        if(_aeBeforeImport&&_aeBeforeImport.id==='cfgEloInput'){try{_eloNode.focus();}catch(e){}}
       }
     }
   }catch(e){

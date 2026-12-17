@@ -181,14 +181,18 @@ public class PgnCacheManager {
     public String listCaches() {
         try {
             File dir = getCacheDir();
-            File[] files = dir.listFiles();
-            if (files == null) return null;
+            if (dir == null) return null;
             // v1.2.4 round-168 (B05): the .pgn metadata (size/mtime) and its tags are collected
             //   under the SAME CACHE_LOCK as save()/setTags()/delete(). Reading the tag sidecars
             //   outside the lock let a save() that reused a name pair the NEW .pgn with an OLD
             //   (or missing) tag file. Sorting and JSON encoding run after the lock is released.
+            // v1.2.4 round-169 (J66): the directory LISTING is taken under that lock too — a
+            //   listFiles() taken before the lock could return a newer .pgn's size/mtime while
+            //   its tag sidecar did not exist yet, so the entry dropped tags the version had.
             java.util.List<Object[]> rows = new java.util.ArrayList<Object[]>();
             synchronized (CACHE_LOCK) {
+                File[] files = dir.listFiles();
+                if (files == null) return null;
                 // 预加载所有标签文件到 Map，实现 O(1) 查询
                 Map<String, JSONArray> tagMap = new HashMap<>();
                 for (File f : files) {

@@ -118,8 +118,8 @@
 | 23 | round113-eval-contract-test | 58 项 White-POV / mate / 黑先映射与 ELO 双端夹取回归（round-168 C07：ELO 源码断言改行为断言），并强制 committed HTML、完整内存 assembly、真实 build 输出三方逐字节一致 |
 | 24 | round113-workflow-contract-test | 实际 workflow 脚本 fixture、公开输出净化、fork 回退与全部 job timeout |
 | 25-27 | round112-run-all · round112-o03-batch-test · round112-o03-ab-diff-test | host-Java 套件、引擎选项批处理及独立固定基线 A/B |
-| 28 | round114-run-all | 11 个 Node/host-Java 子脚本、**654 条断言**（10 Node + 1 host-Java，round-168 计数）；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地显式加入（12 脚本 / 679 条、25 checks） |
-| 29 | round115-run-all | 5 个 host-Java 子脚本、156 条断言（round-168 计数，含 C07 host-Java ELO 夹取矩阵 29 条）（P1-9 / P1-14 / P2-7 / P2-9 / P2-10 / P2-11 / P2-13 / P2-14 / P2-22 / P2-38 / P2-39 契约 + round-117 的原子 epoch／发布临界区／未提交 ponder 三项 + 固定基线 A/B 对照；V-06 负例在 round112-engine-error-test 内）；同样 fail closed |
+| 28 | round114-run-all | 11 个 Node/host-Java 子脚本、**670 条断言**（10 Node + 1 host-Java，round-169 计数）；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地显式加入（12 脚本 / 696 条、26 checks） |
+| 29 | round115-run-all | 5 个 host-Java 子脚本、157 条断言（round-169 计数，含 C07 host-Java ELO 夹取矩阵 29 条）（P1-9 / P1-14 / P2-7 / P2-9 / P2-10 / P2-11 / P2-13 / P2-14 / P2-22 / P2-38 / P2-39 契约 + round-117 的原子 epoch／发布临界区／未提交 ponder 三项 + 固定基线 A/B 对照；V-06 负例在 round112-engine-error-test 内）；同样 fail closed |
 | 30 | round116-run-all | 3 个子脚本、37 条断言（P2-27/28/32/33/34/36 性能契约 + 验证器 live/manual/archived 清单 + round-117 的未缓存预览可观测性）；同样 fail closed |
 | 31-35 | wiki-facts · wiki-links · wiki-ledger · r67-bench · round96-behavior-checks | 当前事实、链接、许可台账与 round-165 新增 twin/行为语料门禁 |
 

@@ -99,26 +99,22 @@ public class MainActivity extends Activity {
     // v1.2.4 round-108 (R-13): renamed from `isDestroyed` to `_destroyed`. The old
     //   name SHADOWED the framework's `public final boolean Activity.isDestroyed()`:
     //   Java keeps fields and methods in separate namespaces, so inside MainActivity
-    //   a bare `isDestroyed` resolved to THIS field (set on the FIRST line of
-    //   onDestroy), while ChessWebViewClient and StockfishNative calling
-    //   `activity.isDestroyed()` resolved to the FRAMEWORK method — whose
-    //   `mDestroyed` is only set inside performDestroy(), i.e. AFTER onDestroy()
-    //   returns. The two therefore disagreed in exactly the window that matters:
-    //   onDestroy() running, performDestroy() not yet. There, ChessWebViewClient's
-    //   guard (round-87 T-14) saw `false` and let onPageFinished call
-    //   initEngineAfterPermissions() — arming an engine that onDestroy was
-    //   concurrently shutting down, with a foreground service and no consumer.
-    //   The accessor below takes the UNION of both, which is strictly more
-    //   conservative and is what cross-class callers now use.
+    //   a bare `isDestroyed` resolved to THIS field, while ChessWebViewClient and
+    //   StockfishNative calling `activity.isDestroyed()` resolved to the FRAMEWORK
+    //   method — the two could disagree, so cross-class callers read the weaker one.
+    // v1.2.4 round-169 (J64): corrected ordering claim. AOSP's Activity.performDestroy()
+    //   sets mDestroyed = true BEFORE dispatching onDestroy() (android-15.0.0_r1), so the
+    //   framework method is already true while onDestroy() runs; there is no "framework
+    //   says false during onDestroy" window. The union below is kept as a conservative
+    //   belt-and-braces check, not because of that ordering.
     private volatile boolean _destroyed = false;
 
     /**
      * v1.2.4 round-108 (R-13): the cross-class "is this Activity gone?" check.
-     * Returns the union of this class's own flag (set at the START of onDestroy,
-     * deliberately earlier than the framework) and the framework's isDestroyed()
-     * (set after onDestroy returns). Union is the safe direction: it can only
-     * refuse an operation the Activity could still have handled, never allow one
-     * after teardown began.
+     * Returns the union of this class's own flag (set at the START of onDestroy) and the
+     * framework's isDestroyed() (AOSP sets mDestroyed before onDestroy() is dispatched).
+     * Union is the safe direction: it can only refuse an operation the Activity could
+     * still have handled, never allow one after teardown began.
      */
     static boolean isActivityDestroyed(Activity activity) {
         // round-108 (R-13, corrected after the first compile): STATIC with an
@@ -1193,9 +1189,20 @@ public class MainActivity extends Activity {
             }
         }
 
-        // v1.0.4 Rev28: If the user imported a PGN on the stats page (via 🗃️
-        // Paste PGN or 📂 Select PGN File) and then returned to the main
-        // activity, prompt "🗃️ Import PGN to game?" Yes/No/Cancel.
+        dispatchPendingStatsImport();
+    }
+
+    /**
+     * v1.2.4 round-169 (J65): extracted verbatim from onResume() so the SAME handoff can be
+     * retried when a PGN export settles (the page refused it with 'not-taken' while a save
+     * prompt was busy). Every guard below — payload presence, request number, in-flight
+     * record, live WebView — applies to the retry exactly as it does to a fresh resume.
+     *
+     * v1.0.4 Rev28: If the user imported a PGN on the stats page (via 🗃️
+     * Paste PGN or 📂 Select PGN File) and then returned to the main
+     * activity, prompt "🗃️ Import PGN to game?" Yes/No/Cancel.
+     */
+    private void dispatchPendingStatsImport() {
         // The imported PGN text is stashed in StatsActivity.importedPGNOnStats
         // (a static volatile field) by the stats page's setImportedPGN() bridge
         // method. We read it here (one-shot — clear immediately so a subsequent
@@ -1312,6 +1319,25 @@ public class MainActivity extends Activity {
             }
             // webView == null: deliberately RETAIN the payload (no data loss).
         }
+    }
+
+    /**
+     * v1.2.4 round-169 (J65): SafPickerHelper has just queued a PGN export receipt
+     * (onPGNExported / onPGNExportCancelled) for the page, so the page's save-busy check is
+     * being released. Retry a retained stats-page import once — posted to the WebView so it
+     * runs AFTER the receipt already enqueued on the main looper. The dispatch re-checks the
+     * request number, the in-flight record and the live WebView, and the page ignores a
+     * request it has already taken over.
+     */
+    void onPgnExportSettled() {
+        final WebView view = webView;
+        if (view == null) return;
+        view.post(new Runnable() {
+            @Override public void run() {
+                if (_destroyed || isFinishing()) return; // a retired page gets no new import
+                dispatchPendingStatsImport();
+            }
+        });
     }
 
     // v1.0.2 FEATURE: Static flag for cross-activity communication with StatsActivity

@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-168，2026-12-17）**：`chess.html` SHA-256 `08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12`
-> / 2033626 B / 32951 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-169，2026-12-17）**：`chess.html` SHA-256 `0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15`
+> / 2046502 B / 33154 LF。下方变更台账**不是单一顺序**，分三段：
 > **当前交付手册摘要（round-167 复算，2026-12-17）**：`Regalia-v1.2.4-manual-en.html` 3552145 B /
 > SHA-256 `25652abc17bb499fb9acfed0b127594dc3950f760d496291f352141f181f7a57`；
 > `Regalia-v1.2.4-manual-zh.html` 3412687 B / SHA-256
@@ -1231,3 +1231,18 @@ v1.2.4 round-124 (2026-12-09): batches 8/9/10 — Regalia-v1.2.4-manual-en.html 
 
 v1.2.4 round-165/166 (2026-12-17): no Manual artifacts changed in this round;
   license classifications UNCHANGED.
+
+
+v1.2.4 round-167 (2026-12-17): manual summary recomputed at this checkpoint —
+  Regalia-v1.2.4-manual-en.html 3,552,145 B / SHA-256
+  25652abc17bb499fb9acfed0b127594dc3950f760d496291f352141f181f7a57;
+  Regalia-v1.2.4-manual-zh.html 3,412,687 B / SHA-256
+  a55ad33da70f137b5bf4c465121d2c853060d3e8f3cc31dcf2c213ad4343a947;
+  no license classification change.
+
+v1.2.4 round-168 (2026-12-17): no Manual artifacts changed; manual summaries
+  unchanged; license classifications UNCHANGED.
+
+
+v1.2.4 round-169 (2026-12-17): no Manual artifacts changed; manual summaries
+  unchanged; license classifications UNCHANGED.
