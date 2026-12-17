@@ -112,7 +112,12 @@ no-storage change.
   selected level, so a later configuration change can re-enable the probe), or a
   just-selected level 7 is still awaiting its native settings callback (the
   stored Elo limit may still be on during that short window) — with seven or
-  fewer pieces on a cache miss. Its request still contains only the position FEN, including side to move,
+  fewer pieces on a cache miss. **Both automatic sub-cases require the native
+  strength to be already known**: the probe only runs once the native strength
+  has been hydrated, so a pending level 7 by itself is NOT sufficient to
+  trigger it — a hydration reset followed by a failed read leaves the strength
+  unknown (no probe), and only after the strength is known does a pending
+  level 7 satisfy the condition. Its request still contains only the position FEN, including side to move,
   castling rights, en-passant square and both move counters. External HTTP(S)
   links remain user-initiated and are handed to the system browser.
 - **Manual figures are static documentation, not telemetry.** Each current
@@ -892,7 +897,7 @@ Regalia's core features — playing, analysing, the statistics page, PGN import/
 
 Regalia's core features work entirely offline. The only network-dependent feature is:
 
-- **Syzygy Endgame Tablebase**: Queries the public Lichess Tablebase API (`tablebase.lichess.ovh`) for positions with 7 or fewer pieces. This is optional and automatically disabled when offline. Two trigger paths (v1.2.4 round-85, PR #64 review): (a) the explicit tablebase query button — sent only on user request; (b) the automatic endgame probe that runs before an AI move when the dispatch AI difficulty level is 7 — the EFFECTIVE level is 7 (the Elo limit is switched off — independent of the last explicitly selected level, so a later configuration change can re-enable it), or a just-selected level 7 is still awaiting its native settings callback (the stored Elo limit may still be on during that short window), the position has 7 or fewer pieces and the position is not already in the local tablebase cache — this path sends the current position's FEN without a separate user action (a cache hit makes no network request; entering the endgame with an effective level of 7 effectively opts into it). No personal data is sent in these queries — only chess position data (FEN
+- **Syzygy Endgame Tablebase**: Queries the public Lichess Tablebase API (`tablebase.lichess.ovh`) for positions with 7 or fewer pieces. This is optional and automatically disabled when offline. Two trigger paths (v1.2.4 round-85, PR #64 review): (a) the explicit tablebase query button — sent only on user request; (b) the automatic endgame probe that runs before an AI move when the dispatch AI difficulty level is 7 — the EFFECTIVE level is 7 (the Elo limit is switched off — independent of the last explicitly selected level, so a later configuration change can re-enable it), or a just-selected level 7 is still awaiting its native settings callback (the stored Elo limit may still be on during that short window) — both automatic sub-cases require the native strength to be already KNOWN: while it is unhydrated a pending level 7 alone does not trigger the probe (and a hydration reset followed by a failed read leaves it unknown), and only once the strength is known does a pending level 7 satisfy the condition — the position has 7 or fewer pieces and the position is not already in the local tablebase cache — this path sends the current position's FEN without a separate user action (a cache hit makes no network request; entering the endgame with an effective level of 7 effectively opts into it). No personal data is sent in these queries — only chess position data (FEN
   strings). All network traffic is forced over HTTPS by
   `network_security_config.xml` (cleartext traffic blocked entirely;
   `usesCleartextTraffic="false"` covers API 23). The tablebase host is

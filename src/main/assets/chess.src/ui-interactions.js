@@ -2508,7 +2508,9 @@ function _pgnExportAnnotationsSig(){
       }
     }
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  parts.sort();
+  // v1.2.4 round-168 (A00 pre-fix, Sonar javascript:S2871): explicit code-unit comparator —
+  //   identical order to the default string sort.
+  parts.sort(function(a,b){return a<b?-1:(a>b?1:0);});
   return parts.join(';');
 }
 function _pgnExportHasSerializableEval(recs){

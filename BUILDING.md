@@ -2221,7 +2221,7 @@ modules.
 ```
 ./gradlew assembleRelease
 ```
-The signed APK (v1+v2+v3 signed with `../debug.keystore`) is output at
+The signed APK (v1+v2+v3 signed with your configured release keystore) is output at
 `build/outputs/apk/release/Regalia-release.apk` (the default Gradle `buildDir`
 under the project root — `build.gradle` does not override `buildDir`, so older
 docs referencing `/tmp/regalia_build/...` are stale; trust the actual output
@@ -2286,15 +2286,23 @@ installs alongside the release build on the same device.
   regress even if VERSION_BUILD is reset.
 - Configure `../keystore.properties` (one level above the project dir) for
   release signing, or use environment variables `RELEASE_KEYSTORE_PATH` /
-  `RELEASE_KEYSTORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD`:
+  `RELEASE_KEYSTORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD`.
+  Use YOUR OWN release keystore and passwords — never the debug keystore:
   ```
-  releaseKeystorePath=/absolute/path/to/debug.keystore
-  releaseKeystorePassword=android
-  releaseKeyAlias=debug
-  releaseKeyPassword=android
+  releaseKeystorePath=/absolute/path/to/your-release.keystore
+  releaseKeystorePassword=<your-release-keystore-password>
+  releaseKeyAlias=<your-release-key-alias>
+  releaseKeyPassword=<your-release-key-password>
   ```
-- Place a keystore at `../debug.keystore` (storepass=android, alias=debug) or
-  update `signingConfigs.release` in `build.gradle` to your own keystore.
+- Place your release keystore at the configured path (or update
+  `signingConfigs.release` in `build.gradle` to point at it). A
+  `RELEASE_KEYSTORE_PATH` that names a file which does not exist fails as a
+  missing keystore file, while configuring no keystore source at all fails as
+  "Release keystore not configured" — see N28 below. Never substitute a debug
+  keystore for a release build.
+- Debug builds are separate: they are signed with the AGP standard debug
+  keystore (key `androiddebugkey`, password `android`), which is NOT a release
+  key — never use it for a release build (N28/N29).
 - The APK is signed with v1+v2+v3 schemes (`enableV1Signing`/`enableV2Signing`/
   `enableV3Signing` all `true`), compatible with Xiaomi HyperOS 3 (Android 15).
 - **Fail-fast on missing release keystore (v1.2.3 round-44, F2):** if none of

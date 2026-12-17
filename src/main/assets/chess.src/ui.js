@@ -2353,7 +2353,7 @@ function _buildEvalTrendLabels(svg, colors, points, stepToX, evalToY, width, hei
     const ev = _reviewEvalCache.peek(p.step);
     const isCurrentStep = (p.step === reviewStep);
     if (!ev||!Number.isFinite(ev.eval)) continue;
-    let label = '', textColor = colors.label, fontSize = 6.5, fontWeight = '';
+    let label = '', textColor, fontSize = 6.5, fontWeight = ''; // v1.2.4 round-168 (B07g): both branches assign textColor
     let labelY;
     const mateLabel=_reviewEvalMateLabel(ev);
     if (mateLabel) {
@@ -8354,7 +8354,6 @@ function continueFromReview(k){
   try{if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   const _keepState=cloneS(reviewStates[k].state);
   const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
-  const _prevReviewStep=reviewStep;
   // v1.2.4 round-163 (C1-4): capture the FULL records/history and the branch-point
   // clocks BEFORE teardown/truncation; locate them by record prefix (not index).
   const _fullRecords=Array.isArray(moveRecords)?moveRecords.slice():[];

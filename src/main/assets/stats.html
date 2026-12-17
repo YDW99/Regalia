@@ -781,7 +781,18 @@ function _pgmStripTrailingComments(rest){
     _out+=rest.slice(_i,_b)+' ';
     _i=_e+1;
   }
-  return _out.replace(/;.*$/,' ');
+  // v1.2.4 round-168 (A00 pre-fix, Sonar javascript:S8786): linear equivalent of
+  //   /;.*$/ (non-global, non-multiline). `.` stops at any LineTerminator and `$`
+  //   asserts end of input, so a match exists iff the text after the LAST line
+  //   terminator contains a ';' — the leftmost such ';' is replaced to the end with one
+  //   space. The old regex backtracked quadratically on a long line followed by a newline.
+  let _tail=0;
+  for(let _k=_out.length-1;_k>=0;_k--){
+    const _c=_out.charAt(_k);
+    if(_c==='\n'||_c==='\r'||_c==='\u2028'||_c==='\u2029'){_tail=_k+1;break;}
+  }
+  const _semi=_out.indexOf(';',_tail);
+  return _semi<0?_out:(_out.slice(0,_semi)+' ');
 }
 function _pgnFirstGameSplit(text){
   // v1.2.4 round-166 (A01/A05): no real newline means no blank-line boundary can
@@ -2504,6 +2515,19 @@ function stateToFEN(state){
 function _statsFindFenHeader(text){
   let i=0;
   const n=text.length;
+  // v1.2.4 round-168 (A02): monotonic caches for the next ']' and next '\n' (same
+  //   pattern as _statsStripLegacyTags). Every malformed unquoted "[FEN x" candidate
+  //   used to re-scan to the end of the text (O(n^2) on repeated input).
+  let _close=text.indexOf(']'),_closeFrom=0;
+  let _nl=text.indexOf('\n'),_nlFrom=0;
+  const _nextClose=(from)=>{
+    if(from<_closeFrom||(_close>=0&&_close<from)){_closeFrom=from;_close=text.indexOf(']',from);}
+    return _close;
+  };
+  const _nextNl=(from)=>{
+    if(from<_nlFrom||(_nl>=0&&_nl<from)){_nlFrom=from;_nl=text.indexOf('\n',from);}
+    return _nl;
+  };
   while(i<n){
     const b=text.indexOf('[',i);
     if(b<0)return null;
@@ -2529,10 +2553,10 @@ function _statsFindFenHeader(text){
           if(text.charAt(k)===']')return val;
         }
       }else{
-        const e=text.indexOf(']',j);
+        const e=_nextClose(j);
         if(e>=0){
-          const v=text.slice(j,e);
-          if(v.indexOf('\n')<0)return v;
+          const _ln=_nextNl(j);
+          if(!(_ln>=0&&_ln<e))return text.slice(j,e);
         }
       }
     }

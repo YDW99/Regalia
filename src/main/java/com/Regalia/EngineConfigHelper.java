@@ -65,6 +65,8 @@ import android.util.Log;
 public class EngineConfigHelper {
     /** round-98 (Sonar #24): UCI option name, previously duplicated 5x. */
     private static final String OPT_THREADS = "Threads";
+    /** v1.2.4 round-168 (B07c): one prefix for the three UCI_Elo writes. */
+    private static final String UCI_SETOPTION_ELO_PREFIX = "setoption name UCI_Elo value ";
     private static final String TAG = "EngineConfigHelper";
 
     private final Context context;
@@ -984,7 +986,7 @@ public class EngineConfigHelper {
         //   before clearLastApplied() (new engine process) must not write into the new record.
         synchronized (_engineOptionSendLock) {
             if (generationAtConfirm != _appliedRecordGeneration) return;
-            if ("Threads".equals(name)) { _lastAppliedThreads = v; _lastBatchThreadsIdx = -1; }
+            if (OPT_THREADS.equals(name)) { _lastAppliedThreads = v; _lastBatchThreadsIdx = -1; }
             else if ("Hash".equals(name)) { _lastAppliedHash = v; _lastBatchHashIdx = -1; }
         }
     }
@@ -1442,7 +1444,7 @@ public class EngineConfigHelper {
             synchronized (_engineOptionSendLock) {
                 callbacks.sendUciCommand("setoption name UCI_LimitStrength value " + enabled);
                 if (enabled) {
-                    callbacks.sendUciCommand("setoption name UCI_Elo value " + elo);
+                    callbacks.sendUciCommand(UCI_SETOPTION_ELO_PREFIX + elo);
                 }
             }
         }
@@ -1549,7 +1551,7 @@ public class EngineConfigHelper {
                     callbacks.sendUciCommand("setoption name UCI_LimitStrength value true");
                 }
                 if (callbacks.engineSupportsOption("UCI_Elo")) {
-                    callbacks.sendUciCommand("setoption name UCI_Elo value " + elo);
+                    callbacks.sendUciCommand(UCI_SETOPTION_ELO_PREFIX + elo);
                 }
             }
         } else if (level == 8) {
@@ -1570,7 +1572,7 @@ public class EngineConfigHelper {
                 }
                 if (storedLimit) {
                     if (callbacks.engineSupportsOption("UCI_Elo")) {
-                        callbacks.sendUciCommand("setoption name UCI_Elo value " + storedElo);
+                        callbacks.sendUciCommand(UCI_SETOPTION_ELO_PREFIX + storedElo);
                     }
                 } else if (callbacks.engineSupportsOption("Skill Level")) {
                     callbacks.sendUciCommand("setoption name Skill Level value " + callbacks.getEngineSkillLevel());

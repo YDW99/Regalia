@@ -183,39 +183,55 @@ public class PgnCacheManager {
             File dir = getCacheDir();
             File[] files = dir.listFiles();
             if (files == null) return null;
-            // 按修改时间倒序排序
-            Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-            JSONArray arr = new JSONArray();
-            // 预加载所有标签文件到 Map，实现 O(1) 查询
-            Map<String, JSONArray> tagMap = new HashMap<>();
-            for (File f : files) {
-                String fn = f.getName();
-                if (fn.endsWith(".tags.json")) {
-                    String baseName = fn.substring(0, fn.length() - ".tags.json".length());
-                    try {
-                        String content = getTags(baseName);
-                        tagMap.put(baseName, new JSONArray(content));
-                    } catch (Throwable ignored) {
-                        // 标签文件损坏不影响列表
+            // v1.2.4 round-168 (B05): the .pgn metadata (size/mtime) and its tags are collected
+            //   under the SAME CACHE_LOCK as save()/setTags()/delete(). Reading the tag sidecars
+            //   outside the lock let a save() that reused a name pair the NEW .pgn with an OLD
+            //   (or missing) tag file. Sorting and JSON encoding run after the lock is released.
+            java.util.List<Object[]> rows = new java.util.ArrayList<Object[]>();
+            synchronized (CACHE_LOCK) {
+                // 预加载所有标签文件到 Map，实现 O(1) 查询
+                Map<String, JSONArray> tagMap = new HashMap<>();
+                for (File f : files) {
+                    String fn = f.getName();
+                    if (fn.endsWith(".tags.json")) {
+                        String baseName = fn.substring(0, fn.length() - ".tags.json".length());
+                        try {
+                            String content = getTags(baseName);
+                            tagMap.put(baseName, new JSONArray(content));
+                        } catch (Throwable ignored) {
+                            // 标签文件损坏不影响列表
+                        }
                     }
                 }
+                for (File f : files) {
+                    if (!f.isFile()) continue;
+                    String fn = f.getName();
+                    if (fn.endsWith(".tags.json")) continue; // 跳过标签文件
+                    // v1.2.3 round-44 (E2): 只列出 .pgn 条目 —— 目录中的杂散文件
+                    //   （备份、半成品临时文件）不应作为缓存条目暴露给 JS。过滤后
+                    //   fn 必然以 .pgn 结尾，displayName 直接截尾。
+                    if (!fn.endsWith(".pgn")) continue;
+                    String displayName = fn.substring(0, fn.length() - 4);
+                    JSONArray tags = tagMap.get(displayName);
+                    rows.add(new Object[] { displayName, Long.valueOf(f.length()),
+                            Long.valueOf(f.lastModified()), tags != null ? tags : new JSONArray() });
+                }
             }
-            for (File f : files) {
-                if (!f.isFile()) continue;
-                String fn = f.getName();
-                if (fn.endsWith(".tags.json")) continue; // 跳过标签文件
-                // v1.2.3 round-44 (E2): 只列出 .pgn 条目 —— 目录中的杂散文件
-                //   （备份、半成品临时文件）不应作为缓存条目暴露给 JS。过滤后
-                //   fn 必然以 .pgn 结尾，displayName 直接截尾。
-                if (!fn.endsWith(".pgn")) continue;
-                String displayName = fn.substring(0, fn.length() - 4);
+            // 按修改时间倒序排序（稳定排序，与原 Arrays.sort(files) 的并列顺序一致）
+            java.util.Collections.sort(rows, new java.util.Comparator<Object[]>() {
+                @Override
+                public int compare(Object[] a, Object[] b) {
+                    return Long.compare(((Long) b[2]).longValue(), ((Long) a[2]).longValue());
+                }
+            });
+            JSONArray arr = new JSONArray();
+            for (Object[] row : rows) {
                 try {
                     org.json.JSONObject obj = new org.json.JSONObject();
-                    obj.put("name", displayName);
-                    obj.put("size", f.length());
-                    obj.put("mtime", f.lastModified());
-                    JSONArray tags = tagMap.get(displayName);
-                    obj.put("tags", tags != null ? tags : new JSONArray());
+                    obj.put("name", row[0]);
+                    obj.put("size", row[1]);
+                    obj.put("mtime", row[2]);
+                    obj.put("tags", row[3]);
                     arr.put(obj);
                 } catch (Throwable ignored) {
                     // 单条目损坏不影响整体列表

@@ -381,9 +381,14 @@ public class EngineSettingsHelper {
                             deferredToAutoConfig = autoConfigRequestedOn && !autoConfigSaveFailed
                                     && autoConfigTookOver
                                     && (explicitlySet.contains(KEY_THREADS) || explicitlySet.contains(KEY_HASH));
-                            // round-167 (K66): the file's explicit autoConfig mode owns these values even
-                            //   when the detection dispatch was only partial, so report the deferral then too.
-                            if (autoConfigOwnsImportedThreadsHash) {
+                            // v1.2.4 round-168 (B04): report the deferral ONLY while autoConfig really
+                            //   owns Threads/Hash at dispatch time. The file-based flag alone also matches
+                            //   the window where the switch was turned OFF between the save and
+                            //   applySettings(): the manual branch then dispatched the imported values and
+                            //   marking them "deferred" was false. A detection dispatch that wrote only
+                            //   part of the pair still counts — the switch is on, so autoConfig owns them.
+                            if (defersToAutoConfig(deferredToAutoConfig, autoConfigOwnsImportedThreadsHash,
+                                    callbacks.isAutoConfigEnabled())) {
                                 markDeferredToAutoConfig(perKey);
                             }
                             // v1.2.4 round-139g: re-assert ONLY when the AUTO branch ran and
@@ -504,7 +509,7 @@ public class EngineSettingsHelper {
                 if (entry == null) continue;
                 String key = entry.optString("key", "");
                 if (KEY_THREADS.equals(key) || KEY_HASH.equals(key)) {
-                    entry.put("applied", false);
+                    entry.put(JSON_APPLIED, false);
                     entry.put("deferred", "autoConfig");
                 }
             }
@@ -792,6 +797,20 @@ public class EngineSettingsHelper {
         return 1;
     }
 
+    /**
+     * v1.2.4 round-168 (B04): report Threads/Hash as deferred to autoConfig ONLY while
+     * autoConfig really owns them at dispatch time. deferredToAutoConfig already reflects what
+     * applySettings() ACTUALLY dispatched; autoConfigOwnsImportedThreadsHash additionally covers
+     * a detection dispatch that wrote only part of the pair while the switch is still ON. When
+     * the switch was turned off between the save and applySettings(), the manual branch sent the
+     * imported values, so nothing may be reported as deferred.
+     */
+    static boolean defersToAutoConfig(boolean deferredToAutoConfig,
+                                      boolean autoConfigOwnsImportedThreadsHash,
+                                      boolean autoConfigEnabled) {
+        return deferredToAutoConfig || (autoConfigOwnsImportedThreadsHash && autoConfigEnabled);
+    }
+
     /** 构建导入结果消息 */
     private String buildImportMessage(int appliedCount, int skippedAutoConfigCount, int clampedCount,
                                       boolean deferredToAutoConfig,
@@ -808,9 +827,12 @@ public class EngineSettingsHelper {
             //   threads/hash, so the values are stored but the live engine keeps
             //   the detected ones. Say so instead of reporting a plain success.
             message += " (threads/hash deferred to autoConfig — live engine uses detected values)";
-        } else if (autoConfigOwnsImportedThreadsHash && callbacks.isEngineReady()) {
-            // round-167 (K66): the file chose autoConfig but the detection dispatch was incomplete —
-            //   report the partial dispatch instead of implying both options own the live engine.
+        } else if (autoConfigOwnsImportedThreadsHash && callbacks.isEngineReady()
+                && defersToAutoConfig(deferredToAutoConfig, autoConfigOwnsImportedThreadsHash,
+                        callbacks.isAutoConfigEnabled())) {
+            // v1.2.4 round-168 (B04): only claim a partial detection dispatch while autoConfig is
+            //   really on; when the switch was turned off before applySettings() the manual branch
+            //   sent the imported values and they were NOT deferred.
             message += " (threads/hash deferred to autoConfig — detection dispatched only partially)";
         }
         if (!callbacks.isEngineReady()) {

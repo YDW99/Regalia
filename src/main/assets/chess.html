@@ -6757,10 +6757,11 @@ function initChess960State(spid){
 function normalizeTagValue(v){
   if(v==null)return '?';
   let s=String(v);
-  // v1.2.4 round-166 (CR#20): decode one PGN escape layer first, then escape
-  //   once. An imported tag value carrying \" or \\ is therefore re-exported
-  //   with exactly one backslash layer instead of being doubled on every round-trip.
-  s=s.replace(/\\(["\\])/g,'$1');
+  // v1.2.4 round-168 (B01): EXPORT only encodes. Decoding one PGN escape layer moved
+  //   to the IMPORT boundary (_pgnDecodeTagValue in tablebase.js) and runs exactly
+  //   once there; decoding here corrupted a player-typed value such as A\\B (two
+  //   backslashes) into one layer before re-encoding it. Import -> export -> import
+  //   stays idempotent with the single decode on the import side.
   s=s.replace(/\\/g,'\\\\').replace(/"/g,'\\"');
   // v1.1.1 Phase 60 (audit P1-4.16): Also strip tab characters — PGN spec
   //   requires tag values to be single-line, and tab is not allowed.
@@ -14715,7 +14716,6 @@ function _requestBatchEval(step){
   const _termStatus=gameStatus(_rs);
   if(_termStatus==='checkmate'){
     const _isBlackTurn=_rs.currentTurn==='black';
-    const _eval=_isBlackTurn?99999:-99999;
     _reviewEvalCache.set(step,_terminalReviewEvalEntry(
       _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000,true));
     _markReviewBatchStepCompleted(step);
@@ -15374,7 +15374,18 @@ function _pgmStripTrailingComments(rest){
     _out+=rest.slice(_i,_b)+' ';
     _i=_e+1;
   }
-  return _out.replace(/;.*$/,' ');
+  // v1.2.4 round-168 (A00 pre-fix, Sonar javascript:S8786): linear equivalent of
+  //   /;.*$/ (non-global, non-multiline). `.` stops at any LineTerminator and `$`
+  //   asserts end of input, so a match exists iff the text after the LAST line
+  //   terminator contains a ';' — the leftmost such ';' is replaced to the end with one
+  //   space. The old regex backtracked quadratically on a long line followed by a newline.
+  let _tail=0;
+  for(let _k=_out.length-1;_k>=0;_k--){
+    const _c=_out.charAt(_k);
+    if(_c==='\n'||_c==='\r'||_c==='\u2028'||_c==='\u2029'){_tail=_k+1;break;}
+  }
+  const _semi=_out.indexOf(';',_tail);
+  return _semi<0?_out:(_out.slice(0,_semi)+' ');
 }
 function _pgnFirstGameSplit(text){
   // v1.2.4 round-166 (A01/A05): no real newline means no blank-line boundary can
@@ -15684,6 +15695,13 @@ function _splitSanSuffix(s){
   let rawStart=len;
   while(rawStart>0&&(s.charAt(rawStart-1)==='+'||s.charAt(rawStart-1)==='#'))rawStart--;
   return {core:s.slice(0,q),suffix:s.slice(q,nag),rawSuffix:s.slice(rawStart),nag:s.slice(nag,len)};
+}
+// v1.2.4 round-168 (B01): decode ONE PGN tag-value escape layer at the IMPORT
+//   boundary (the mirror of normalizeTagValue's single escape layer on export).
+//   normalizeTagValue no longer decodes, so a player-typed name such as A\\B is
+//   stored and exported verbatim (escaped once) and re-imports as the same text.
+function _pgnDecodeTagValue(v){
+  return typeof v==='string'?v.replace(/\\(["\\])/g,'$1'):v;
 }
 function _pgnHeaderTags(text){
   // v1.2.4 round-166 (R-02): deterministic single-pass scanner equivalent to
@@ -17302,8 +17320,8 @@ function importPGN(pgnText,preText){
     //   absent tag leaves that name unset, never taken from a later game).
     if(typeof setPlayerWhite==='function'||typeof playerWhite!=='undefined'){
       // v1.2.4 round-156 (N01/N02/N18/N19): real tag pairs of the first game only.
-      const _pgnWhite=_hdrTags.white!==undefined?_hdrTags.white:undefined;
-      const _pgnBlack=_hdrTags.black!==undefined?_hdrTags.black:undefined;
+      const _pgnWhite=_hdrTags.white!==undefined?_pgnDecodeTagValue(_hdrTags.white):undefined;
+      const _pgnBlack=_hdrTags.black!==undefined?_pgnDecodeTagValue(_hdrTags.black):undefined;
       if(typeof setPlayerWhite==='function')setPlayerWhite(_pgnWhite);else playerWhite=_pgnWhite;
       if(typeof setPlayerBlack==='function')setPlayerBlack(_pgnBlack);else playerBlack=_pgnBlack;
       // If the human player's slot has a name (and it's not the default "你"/"You"
@@ -19971,6 +19989,12 @@ function _onGameClockExpired(color){
   // v1.2.4 round-136 + round-155 (N32): the go-ack watchdog must not re-dispatch a search for a
   //   game that just ended on time. LOCAL cleanup, outside the try so a failed bridge call cannot skip it.
   if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();
+  // v1.2.4 round-168 (B02): invalidate the engine request epoch for this finished game.
+  //   A late go-WRITE-failure receipt from the stopped search carries the old request
+  //   id and is ignored by onEngineGoFailed() (requestId !== _aiMoveRequestId), so the
+  //   terminal prompt is never rewritten as "retrying/cancelled". Same LOCAL cleanup
+  //   placement as above: outside the bridge try, so a failed engine stop cannot skip it.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('clock-expired',false);
   // v1.2.4 round-152 (R16) + round-154 (N55): clear hint state too — otherwise the 30s hint
   //   safety timer restarts the engine on a game that already ended. This is LOCAL cleanup,
   //   so it must stay outside the bridge try/catch: a failed engine stop skips the try body.
@@ -22633,7 +22657,9 @@ function _pgnExportAnnotationsSig(){
       }
     }
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  parts.sort();
+  // v1.2.4 round-168 (A00 pre-fix, Sonar javascript:S2871): explicit code-unit comparator —
+  //   identical order to the default string sort.
+  parts.sort(function(a,b){return a<b?-1:(a>b?1:0);});
   return parts.join(';');
 }
 function _pgnExportHasSerializableEval(recs){
@@ -25772,7 +25798,7 @@ function _buildEvalTrendLabels(svg, colors, points, stepToX, evalToY, width, hei
     const ev = _reviewEvalCache.peek(p.step);
     const isCurrentStep = (p.step === reviewStep);
     if (!ev||!Number.isFinite(ev.eval)) continue;
-    let label = '', textColor = colors.label, fontSize = 6.5, fontWeight = '';
+    let label = '', textColor, fontSize = 6.5, fontWeight = ''; // v1.2.4 round-168 (B07g): both branches assign textColor
     let labelY;
     const mateLabel=_reviewEvalMateLabel(ev);
     if (mateLabel) {
@@ -31773,7 +31799,6 @@ function continueFromReview(k){
   try{if(typeof invalidatePGNFileRequest==='function')invalidatePGNFileRequest();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   const _keepState=cloneS(reviewStates[k].state);
   const _keepLM=reviewStates[k].lastMove?{from:{row:reviewStates[k].lastMove.from.row,col:reviewStates[k].lastMove.from.col},to:{row:reviewStates[k].lastMove.to.row,col:reviewStates[k].lastMove.to.col}}:null;
-  const _prevReviewStep=reviewStep;
   // v1.2.4 round-163 (C1-4): capture the FULL records/history and the branch-point
   // clocks BEFORE teardown/truncation; locate them by record prefix (not index).
   const _fullRecords=Array.isArray(moveRecords)?moveRecords.slice():[];

@@ -879,15 +879,10 @@ public class SafPickerHelper {
     }
 
     /**
-     * v1.2.4 round-123 (R123-21): release the pending PGN pick. The slot is
-     * cleared when the picker never opened, when the user cancelled it, and
-     * when the open was refused. A slot left armed would make every later
-     * import fail with "a picker is already open".
-     */
-
-    /**
      * v1.2.4 round-124 (B10-02 / B10-09): read AND release the pending pick id in one
      * step, so a receipt can name the pick that never opened / produced no file.
+     * v1.2.4 round-168 (B07f): the orphaned round-123 Javadoc that used to sit above
+     * this comment (describing the same slot release) is folded into this one.
      */
     private String _takePendingPgnRequestId() {
         synchronized (_pgnRequestLock) {
@@ -1044,7 +1039,11 @@ public class SafPickerHelper {
     /** 处理 SAF PGN 导入结果 */
     public void handlePGNImportResult(final Intent data) {
         if (data == null || data.getData() == null) {
-            cancelPendingPgnRead();
+            // v1.2.4 round-168 (B06): an empty result only releases the NEW picker slot. It must
+            //   NOT cancel the read of an EARLIER picked PGN: cancelPendingPgnRead() bumps the
+            //   generation and interrupts the in-flight worker, so cancelling the new picker used
+            //   to discard a file the user had already selected. A valid pick below still
+            //   interrupts the old read through its worker + generation guard.
             // v1.2.4 round-123 (R123-21): the pick produced no file — the
             //   pending pick must be released, or every later import would be
             //   refused as "a picker is already open".

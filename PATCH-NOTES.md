@@ -1932,3 +1932,432 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **文档口径**：`PATCH-NOTES` 复核检查点的「3 项既有失败」改为 3 个失败组/FAILED 计数 3（v1 2、v2 2、v3 9 个失败检查）；`verifier/README.md` 的 round-165/166 历史段落补检查点说明并新增最终收尾段；`Verification.md` / `BUILDING.md` 当前断言数同步为 626 / 650；明确 v13 source-gate 40 checks 与规划 39 的差异来自第 40 条 Worker helper 闭包检查，`syntax-checks python_files=40` 来自新增 `round166-saf-read-generation-test.py`。
 - **交付状态**：受保护文件（`.github/**`、`verifier/v11/**`、`verifier/v13/**`）由 GitHub 插件直推；业务文件重新打包为新的 `upload.zip`（不含受保护路径、无顶层目录），用于覆盖远端旧包触发 workflow 自动解压与验证。D06-B/C 仍因缺少原始主审查报告阻塞，C05 lint 与 D02 设备验收仍为未本地验证/条件项，不伪造通过。
 - **bundle**：`stats.html` 不属于 `chess.html` 构建输入，本轮不需要重建 bundle；当前 pin 保持 32,741 LF / 2,020,632 B / `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`。
+
+
+## v1.2.4 round-168（2026-12-17）— PR #68 第三批评审修复 + Sonar 清理 + D06 回填（bundle 重建）
+
+- **依据**：`Regalia_round168规划报告.md`（单一执行依据）；基线 `upload@90613fe`（round-167 落库态；4 个 workflow 与 .github/README 此前未上传，远端仍为旧版，已按本轮 E 组/D05 落地）。版本保持 1.2.4 / 10204，不出 APK，未改 build.gradle 与 `on:` 触发面。
+- **A 组（门禁正确性）**：
+  - A01：`round114-stats-tactics-contract-test.js`/`round114-game-runtime-contract-test.js` 的 `Date.now()` 墙钟阈值断言（R-01/R-04/R-02/R-03）全部改为**扫描字符数工作量断言**（vm 上下文内 String 原语计数，输入翻倍时工作量增长 ≤3x）；4 路并发下稳定通过：round114 11 scripts / **654 PASS**（Chromium opt-in 12 scripts / **679 PASS**、25 checks）。
+  - A02：`stats.html` `_statsFindFenHeader()` 无引号分支缓存下一个 `]` 与 `\n` 位置（同 `_statsStripLegacyTags`）；`[FEN x`×8000 线性；新增 17 条差分样本与旧实现逐字节一致断言、无引号重复输入近线性断言。
+  - A00 / A03：SonarCloud 重扫与 142 误报 / 264 不采纳项的 Won't Fix / False Positive 批量标记为**外部操作，未本地执行**（本轮无 SonarCloud 写权限）。只读回源 sonarcloud.io 公开 API（PR 68 最新分析 2026-12-17T08:27:53Z / commit c6bee4b）：`javascript:S2757` 已 CLOSED、`new_maintainability_rating=1.0`；但该次扫描还有 1 个 OPEN BUG `javascript:S2871`（ui-interactions.js:2511 `parts.sort()` 无比较器）与 2 个 OPEN `javascript:S8786`（stats.html:784 / tablebase.js:199 的 `_out.replace(/;.*$/,' ')`，实测「长行 + 换行」输入会平方级回溯），`new_reliability_rating=4.0`。**本轮已做 A00 扫描前的本地修正**：`parts.sort((a,b)=>a<b?-1:(a>b?1:0))`（显式 code-unit 比较器，与默认字符串排序同序）与 `_pgmStripTrailingComments` 线性等价实现（19 条差分样本逐字节等价 + 扫描字符数近线性断言）；待上传触发重扫后再确认 `new_reliability_rating=1`、无 BUG。A03 仍为外部操作未执行。
+- **B 组（生产定点）**：
+  - B01：`normalizeTagValue()` 导出侧只编码、不做解码；解码一层移到导入边界 `_pgnDecodeTagValue()`（tablebase.js）；玩家输入 A\\B 导出 A\\\\B、导入还原、再导出幂等（game-runtime 4 条断言）。
+  - B02：落旗 `_onGameClockExpired()` 在 LOCAL 清理中调用 `_invalidateAiRequest('clock-expired', false)`；迟到 go 写失败回执被 `onEngineGoFailed` 的请求 ID 守卫丢弃，终局提示不被改写；活局写失败仍重试（game-runtime 3 条断言）。
+  - B03：`AtomicFileStore.sweepStaleTemps()` 识别旧版「<target>.<digits>.tmp」残留（仅当同名目标文件仍在同目录；形态判断内联，夹具可单独抽取）；`.regalia-*.tmp` 语义不变；用户文件/无目标孤儿/未超龄临时文件保留（atomic 12→15 checks）。
+  - B04：`EngineSettingsHelper.defersToAutoConfig()` 按派发时开关状态判定：保存后到 `applySettings()` 之间关掉 autoConfig（手动分支已下发）**不标延后**；完全/部分自动派发仍标延后（host-Java 5 条矩阵）。
+  - B05：`PgnCacheManager.listCaches()` 在 `CACHE_LOCK` 内同时采集 PGN 元数据与标签，锁外排序与编码；反射持锁证明列表会等待同一把锁（pgn-rename 夹具 5 条断言）。
+  - B06：`SafPickerHelper.handlePGNImportResult()` 空数据分支只释放新选择器槽，不再 `cancelPendingPgnRead()`；较早选中的 PGN 读仍完成并投递（SAF 夹具 6 passed）。
+  - B07a–g：`JSON_APPLIED`（EngineSettingsHelper）、`OPT_THREADS`（EngineConfigHelper:987）、`UCI_SETOPTION_ELO_PREFIX`（ConfigHelper 3 处）、`UCI_ISREADY`×4 与 `JS_CB_MULTIPV_PREFIX`×4（StockfishNative；`round112_o03_harness.py` 的 EngineTransport 模板补两个常量）、删除未用局部变量 `_prevReviewStep`/`_eval`、删除孤立 Javadoc（SafPickerHelper）、`textColor` 去死初值。
+- **C 组（验证器与测试强度）**：
+  - C01：init-recovery 夹具把启动时捕获的 gen/session 传入发布块，新增「代次改变 / 会话替换 / 均未变」三态（33→36 behavioral cases）。
+  - C02：recovery-v2 夹具显式 `_engineReady=true`（不再被就绪守卫掩盖），并加同局面非复盘恢复调用 AI 的对照（recovery-v2 78 total）。
+  - C03：`stat()` 接受 `value white|black`；白/黑优势步数基准值非 null 且有界断言（修 null===null 假绿）。
+  - C04：对 `_statsFindFenHeader()` 返回 FEN 的直接断言 + 无省略号正文验证黑方先行。
+  - C05：engine-teardown 的 ack 快照两读取改为 `lock_bodies()` 同一 `_goStartAckLock` 锁体断言。
+  - C06：saf-read-generation 先阻塞 B 再取 `_pgnReadThread` 引用（消除随机 NPE）。
+  - C07（可选加强，本轮完成）：round113-eval 的 ELO 源码字符串断言改为行为断言（JS `_applyConfigElo` 8 个边界：0/500/1320/3190/3500/2800.7/NaN/Infinity）；新增 host-Java `EloClampHarness`（在 round115-engine-teardown-test.py 内编译真实 EngineConfigHelper/EngineSettingsHelper + 最小 Android/org.json stub）：`setEngineLimitElo`/`setElo`/`setLimitEloPairFromImport` 与 import `validateSetting` 的 0/500/1320/3190/3500 夹取（含 UCI_Elo 下发值）与非整数(`2800.5`)/NaN/`abc`/空串拒绝（29 checks）；stats-tactics 增 6 条点击序号映射样例（`1. e4 e5*`、`1\n. e4`、独立 `!`/`?`/`!!`）。
+  - C08：`r62-negative-tests.sh` 对 530ab87 基线既有 13 项失败检查（v1 2 / v2 2 / v3 9）按精确标签做**基线债务隔离**，脚本退出 0；N7/N8a–N8d 仍 RED、N8-bench 仍 GREEN，任何其他失败或无 count-consistent RESULT 标记仍 fail-closed。**是「基线债务隔离」，不是「全绿」**。以 `git archive 530ab87` 提取树实跑 v1/v2/v3，复现同样 13 个失败标签（v1 R61-3/R61-4；v2 F2d/V2-21；v3 G2a/G4a/G5b/V3-40/V3-40b/V3-41/V3-43/V3-44/V3-45）。
+- **D 组（文档、事实与台账）**：
+  - D01：`PRIVACY.md`（2 处）与 `README.md` 补「原生强度已知」前提（未水合时待确认的 7 本身不足以触发探测；水合重置后读失败同样不触发）；未删除等待回调分支。
+  - D02：`BUILDING.md` 发布签名示例改为维护者自己的 release keystore 占位符；保留两种失败（路径文件不存在 vs "Release keystore not configured"）区分与 debug 构建独立说明；`round116-verifier-manifest-test.py` C4-2 同步改为发布密钥占位符断言。
+  - D03：`.kimi-review.yml` 桥接规则改为「正向严格 / 反向仅提示」；wiki-facts `bridge-methods=107` 保持。
+  - D04：用主审查报告回填 D06 的 311 条来源编号级清单与去向统计（见下方附录；主报告实际 P1 11 / P2 103 / P3 197，规划写的「约 80 条 P2」是旧估计，按实际 103 条登记）；D06-A 既有 17 个具名来源编号保留。
+  - D05：`verifier/README.license` 与 `verifier/README.md` 的 V3-45 口径改为「v1 2、v2 2、v3 9，共 13 项，基线债务隔离（非全绿）」；`unzip-folder-optimized.yml` 与远端无空白差异（本轮未改该文件）。
+  - D06：计数按本轮实际值登记：round112 8/8、round113-eval 58/58、workflow 14 checks、round114 11 scripts / 654（Chromium 12 / 679、25 checks）、round115 5 / 156、round116 3 / 37、round96 48/48、atomic 15/15、source-checks 24/24、syntax `python_files=40`、source-gate v13 40/40、v11 27/27、integration v13 20/20、v11 19/19、wiki 18 页 / 39 markers / 17 keys / 134 links。
+- **E 组（workflow 专项）**：
+  - E01：`publish-wiki.yml` 把精确 ref 预检拆为独立 `guard` job，发布 job 在其后加入 `concurrency.group: publish-wiki-upload`；`on:` 未动。
+  - E02：`release-helper.yml` `compareCommits` 改分页读取（per_page/page，本地 10 页上限），截断→`degraded` 且不覆盖精确旧正文；零提交仍为空。
+  - E03：`summary.yml` 非 `://` URI（`data:`、`mailto:` 等）纳入 `[link omitted]`；`错误:无法打开文件` 等普通文本不误伤。
+- **F 组**：
+  - F01 lint：**已完成（本环境实跑成功）**：`gradle --offline --no-daemon lintRelease`（JDK 17 + android-sdk 35 + 缓存 AGP 8.7.3 + 本机 release keystore 环境）→ BUILD SUCCESSFUL，**0 errors / 43 warnings**；同环境对基线 `530ab87` 复跑同为 0 errors / 43 warnings（逐规则计数完全一致），即本轮 Java 改动未新增 warning；`lint-baseline.xml` 为空（无 issue 被基线遮盖）；round-164 记录的 23 属旧工具链环境口径。
+  - F02 设备级验收：**未执行**（无模拟器/真机），保留条件项。
+  - F03：bundle 由 `build-chess.py` 重建两次逐字节一致：**32951 LF / 2033626 B / 08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12**（A00 前两项本地修正后二次重建；首版 round-168 pin 0408f702… 保留在 pin 历史注释）；9 处台账头、v11/v13 pin、wiki fact（bundle-*、java-lines=20997）同批同步。
+  - F04：本段与 README 前置交付轮次说明。
+  - F05：回源 GitHub PR #68（review `6385062823` 2026-12-17T04:21:51Z 主批、`6385076815` 04:23:19Z 续批）核对完整 inline 列表：主批 45 条（6 Major / 35 Minor / 4 Trivial）+ 1 条 Pre-merge check（Title check 失败：标题只列提交类型前缀）。45 条去向复算：16 条 = §6.4 具名项；5 条与本轮具名项同根合并（#24→D02、#25/#26→D01、#35→B02、#37→B01）；1 条→F04（#23）；4 条已在 round-167 闭合（#2/#29/#34/#38）；19 条转 round-169；16+5+1+4+19=45 ✓。Pre-merge check 1 条不采纳（PR 标题属维护者元数据，本轮无远端写操作）。逐条表见附录。
+- **未验证 / 外部项**：SonarCloud 重扫与 Won't Fix/False Positive 批量标记（A00/A03）、真机/HyperOS（F02）、`workflow_dispatch` 真实并发/分页（E01/E02）、`verifier/v11/negative-tests.py`（沙箱 PID 1 僵尸，环境原因未跑，不计 PASS）。证据层级：静态门禁 / host-Java / Node sandbox / Chromium 分别如上列数字，互不替代。
+
+### round-168 F05：CodeRabbit 主批 45 条 inline 去向逐条表（回源 review 6385062823）
+
+| # | 标题 | 去向 |
+|---|---|---|
+| 1 | 禁止退役 reader 把旧分数写入新搜索。 | 转 round-169（本轮未单列，保留标题） |
+| 2 | 从可信快照执行两个新增的强制护栏。 | 已在 round-167 闭合：round-167 W（r67-bench/round96 纳入 trusted 快照） |
+| 3 | 不要在并行门禁中用墙钟阈值判定这些测试。 | round-168 §6.4 具名项 → A01 |
+| 4 | 切分首局时，把花括号注释当作 token 分隔符。 | 转 round-169（本轮未单列，保留标题） |
+| 5 | 让棋谱面板与变例回放使用同一份首局文本。 | 转 round-169（本轮未单列，保留标题） |
+| 6 | 不要将批次已完成的步数当作可保存的评估。 | 转 round-169（本轮未单列，保留标题） |
+| 7 | 升级前残留的 PGN 临时文件不会被启动清理删除。 | round-168 §6.4 具名项 → B03 |
+| 8 | 导入回执可能把已手动下发的 Threads 标为延后。 | round-168 §6.4 具名项 → B04 |
+| 9 | 取消新选择器时，保留较早已选中的 PGN。 | round-168 §6.4 具名项 → B06 |
+| 10 | 清理旧进程时，不要结束正在运行的初始化。 | 转 round-169（本轮未单列，保留标题） |
+| 11 | 不要把旧条目的标签返回给同名新条目。 | round-168 §6.4 具名项 → B05 |
+| 12 | 启动清扫在私有目录为空时可能访问相对路径，并消耗本进程唯一一次清扫机会。 | 转 round-169（本轮未单列，保留标题） |
+| 13 | 仅在可写回的分支运行中修复 gradlew。 | 转 round-169（本轮未单列，保留标题） |
+| 14 | 不要把缺少 JS 调用点一律判为桥接错误。 | round-168 §6.4 具名项 → D03 |
+| 15 | 在加入发布并发组之前检查完整 ref。 | round-168 §6.4 具名项 → E01 |
+| 16 | 移除不含 :// 的 URL。 | round-168 §6.4 具名项 → E03 |
+| 17 | 不要把截断的比较结果视为精确发布说明。 | round-168 §6.4 具名项 → E02 |
+| 18 | 修复优势步数断言，避免 null === null 通过。 | round-168 §6.4 具名项 → C03 |
+| 19 | 让新增的源码断言也使用 --git-rev 指定的修订。 | 转 round-169（本轮未单列，保留标题） |
+| 20 | R-01 线性测试未覆盖无引号 FEN 分支，该分支会二次扫描。 | round-168 §6.4 具名项 → A02 |
+| 21 | 检查 ack 快照读取是否位于同一个锁体内。 | round-168 §6.4 具名项 → C05 |
+| 22 | 在 B 能结束前保存它的线程引用。 | round-168 §6.4 具名项 → C06 |
+| 23 | 更新当前交付轮次入口。 | 本轮 F04（README 交付轮次入口同步） |
+| 24 | 统一发布签名的密钥指引。 | 与本轮具名项同根合并 → D02 |
+| 25 | 隐私说明遗漏了“原生强度已知”前提。 | 与本轮具名项同根合并 → D01 |
+| 26 | 隐私说明需限定等待回调时的自动查询条件。 | 与本轮具名项同根合并 → D01 |
+| 27 | 拒绝将失败的设置读取结果当作可编辑配置。 | 转 round-169（本轮未单列，保留标题） |
+| 28 | 删除花括号注释时保留词元边界。 | 转 round-169（本轮未单列，保留标题） |
+| 29 | 只在读取到有效上限后标记 MultiPV 已同步。 | 已在 round-167 闭合：round-167 C1（MultiPV 只由有效值更新） |
+| 30 | 快照写入失败时不要关闭重试窗口。 | 转 round-169（本轮未单列，保留标题） |
+| 31 | 统计页打开时说明哪些分析结果已被淘汰。 | 转 round-169（本轮未单列，保留标题） |
+| 32 | 保存后续操作的标签检查无法发现单步缺失。 | 转 round-169（本轮未单列，保留标题） |
+| 33 | 导入提交成功后再保存棋手名称。 | 转 round-169（本轮未单列，保留标题） |
+| 34 | 用换手瞬间的已提交棋钟生成复盘续弈快照。 | 已在 round-167 闭合：round-167 C2（换手时钟快照） |
+| 35 | 落旗时作废当前引擎请求，而不只是取消定时器。 | 与本轮具名项同根合并 → B02 |
+| 36 | 用同一套 SAN 后缀处理决定文件能否接管导入。 | 转 round-169（本轮未单列，保留标题） |
+| 37 | 不要在导出时解码玩家直接输入的姓名。 | 与本轮具名项同根合并 → B01 |
+| 38 | 不要让计时扫描跳过紧贴 SAN 的 *。 | 已在 round-167 闭合：round-167 S（_sanBoundary 认 *） |
+| 39 | 识别不带前置空格的首局结束标记。 | 转 round-169（本轮未单列，保留标题） |
+| 40 | 用解析出的起始 FEN 为展平变例编号。 | 转 round-169（本轮未单列，保留标题） |
+| 41 | 续弈时不要把落子前的棋钟当作分支点棋钟。 | 转 round-169（本轮未单列，保留标题） |
+| 42 | 在引擎已就绪时检查复盘恢复是否误派发走棋。 | round-168 §6.4 具名项 → C02 |
+| 43 | 让 FEN 用例区分头部扫描和正文回退。 | round-168 §6.4 具名项 → C04 |
+| 44 | 让 Java 夹具区分启动时的身份和发布时的身份。 | round-168 §6.4 具名项 → C01 |
+| 45 | 在初始化缓存中加入无效步骤。 | 转 round-169（本轮未单列，保留标题） |
+
+
+### round-168 D04/D06 回填：主审查报告 311 条来源编号级台账（append-only）
+
+- **材料**：`Regalia-upload-代码审查报告.md`（第二版，审查基线 `530ab87`，311 条代码发现 = P0 0 / P1 11 / P2 103 / P3 197）。规划 §D04 写的「约 80 条 P2」为旧估计，本表按主报告实际分布登记（**P2 103 / P3 197**），不从旧估计。
+- **去向统计复算表**：
+
+| 严重度 | 条数 | 去向 | 计划轮次 |
+|---|---:|---|---|
+| P1 | 11 | 已由 round-165/166 批次处理（主报告 P1 清单） | — |
+| P2 | 103 | 来源编号级清单转批（下表） | round-169 |
+| P3 | 197 | 来源编号级清单转批（下表） | round-170 |
+| 合计 | 311 | 11 + 103 + 197 = 311 ✓ | |
+
+- **口径**：79 条表格型条目（`TOOL-BUG-18..27`、`TOOL-PERF-01`、`PROD-RED-*`、`TOOL-RED-*`、`TOOL-SIMP-*` 等）在主报告里没有单独严重度列，按总计 311 = 11 + 103 + 197 归入 P3；来源编号去重后每条只出现一次；13 条 `X-ext-numbers-*` 是「对报告自身的问题」，不计入 311 条代码发现。
+- **P1 清单（11 条）**：
+
+| 来源编号 | 摘要 |
+|---|---|
+| PROD-BUG-01 | `initStarted` 语义过载：运行期 `engineReady=false` 后 … |
+| PROD-BUG-03 | 控制地图(🌈)的增量更新签名只编码 cm 有无、不含该格控制数：走子后大面积保留旧局面颜色 |
+| PROD-BUG-04 | 摆棋模式下清空 🔁/⚡ 标记后旧标记立刻"复活"，最后一个标记无法删除 |
+| PROD-BUG-05 | `undoMove` 可以把 `stateHistory` 的唯一基线条目弹掉 |
+| PROD-BUG-06 | `executeMove` 不重置 `_redoStack`：撤销后走新着再重做，新老分支… |
+| PROD-BUG-07 | 局面复杂度把终局/将杀哨兵值当普通厘分，波动率出现数万 cp |
+| PROD-BUG-08 | 静态 HTML 导出删掉的是整块"当前局面" section（含棋盘），不只是导航行 |
+| TOOL-BUG-01 | stats.html 与 tablebase.js 的双生 PGN splitter 已分叉 |
+| TOOL-BUG-02 | round96 行为脚本在 BUG-01 崩溃，后续 3 组断言不执行 |
+| X-ext-fixreview-01 | `undoMove` 内层循环仍可吃掉基线：执黑玩家一次撤销把 `stateHistory… |
+| X-ext-pgn-01 | stats.html 的 PGN 头标签扫描不识别注释/走法区：注释里的 `[FEN]` … |
+
+- **P2 / P3 逐条清单（300 条：P2 103 + P3 197）**：
+
+| 来源编号 | 严重度 | 摘要 | 计划轮次 | 责任批次（区域） |
+|---|---|---|---|---|
+| PROD-BUG-02 | P3 | 两个没有 JS 调用点的 `@JavascriptInterface` 重载（`start… | round-170 | 引擎-原生 |
+| PROD-BUG-09 | P2 | `stop()` 通过 `applyTransform(0,0)` 把 `.stabili… | round-169 | Android-宿主 |
+| PROD-BUG-10 | P2 | 服务在 notify IPC 期间被销毁时，撤销条件恒为假，留下幽灵"引擎分析运行中"通知 | round-169 | 引擎-原生 |
+| PROD-BUG-11 | P2 | 评估缓存构造函数内裁剪路径读后置 `let` 触发 TDZ，裁剪结果永不落盘 | round-169 | WebView-对局 |
+| PROD-BUG-12 | P2 | i18n 表缺少 `deferred` 键：设置导入结果为"延迟生效"时界面显示原始键名 | round-169 | WebView-对局 |
+| PROD-BUG-13 | P2 | 计时分支 catch 里的 `_needNewGameForEngine` 判定永假：`e… | round-169 | 引擎-原生 |
+| PROD-BUG-14 | P2 | `prefers-reduced-motion` 漏掉 `.sq.in-check::be… | round-169 | WebView-对局 |
+| PROD-BUG-15 | P2 | 统计页 FEN 的 en passant 字段与主对局页不一致，且自己的 fenToSta… | round-169 | 统计页 |
+| PROD-BUG-16 | P2 | 首着之前（或结果之后）的时间注释伪造一格用时并让后续每步整体错位 | round-169 | 统计页 |
+| PROD-BUG-17 | P2 | 阶段转换的 "Move N" 用固定 parity 公式：黑先/非标准起始局面编号错误 | round-169 | 统计页 |
+| PROD-BUG-18 | P2 | 新导入 PGN 时不清 `_fenSelected`，导入后页面停在初始局面视图 | round-169 | 统计页 |
+| PROD-BUG-19 | P2 | 同一行有多个头标签时，第二个起残留在 PGN 文本里 | round-169 | 统计页 |
+| PROD-BUG-20 | P2 | 嵌套 RAV 展平的头块扫描不认引号内的 `]`，变例编号/执方错位 | round-169 | 统计页 |
+| PROD-BUG-21 | P2 | `onHintMove` 缺少终局守卫：玩家将死/逼和对手后，飞行中的提示仍落到已结束的棋盘 | round-169 | WebView-对局 |
+| PROD-BUG-22 | P2 | 视觉注解的"选中步截断"用 `moves[]` 下标去比 payload 的记录下标（黑先… | round-169 | 统计页 |
+| PROD-BUG-23 | P2 | `engineEvalDeep` 漏掉 round-154 B34 的失败-`go` 回滚… | round-169 | 引擎-原生 |
+| PROD-BUG-24 | P2 | `continueFromReview` 把 `reviewStep` 带进实时对局态，违… | round-169 | WebView-对局 |
+| PROD-BUG-25 | P2 | 渲染时清掉 `_ecoBlurTimer`：聚焦 ECO 搜索框后 200ms 内重渲染把… | round-169 | WebView-对局 |
+| PROD-BUG-26 | P2 | NAG 未受 `includeAnnotations` 门控："不包含特殊注释"导出仍写出… | round-169 | WebView-对局 |
+| PROD-BUG-27 | P2 | `formatEvalTag` 正分值多输出一个 `+`，与自身 JSDoc 和标准 `[… | round-169 | WebView-对局 |
+| PROD-BUG-28 | P2 | 文件导入预检的 64 次探测预算小于解析器的跳过上限：文件入口会拒绝粘贴入口能导入的 PGN | round-169 | WebView-对局 |
+| TOOL-BUG-03 | P2 | .github/README.md 落后根 README 3 轮，四处当前口径相反 | round-169 | 文档 |
+| TOOL-BUG-04 | P2 | wiki 桥接拆分 93+13=106 与同句 107 冲突且未加 fact 标记 | round-169 | 文档 |
+| TOOL-BUG-05 | P2 | 并发构建门禁只比对最终 chess.html | round-169 | 验证器 |
+| TOOL-BUG-06 | P2 | ep-repetition D 段写入不存在的 epTarget，场景是 no-op | round-169 | 验证器 |
+| TOOL-BUG-07 | P2 | archive-scan LZMA 测试的 seen 收集后从未断言 | round-169 | 验证器 |
+| TOOL-BUG-08 | P2 | engine-error 门禁只扫 postJsCallback(，可被 Direct 与… | round-169 | 验证器 |
+| TOOL-BUG-09 | P2 | “从不插值原生细节”正则只检查左括号后第一个字符 | round-169 | 验证器 |
+| TOOL-BUG-10 | P2 | “每个结果分支前清空导出槽”只验证 cancelled 分支 | round-169 | 验证器 |
+| TOOL-BUG-11 | P2 | v8/v9 verify-apk 的“无 INTERNET 权限”断言必然拒绝真实基线 A… | round-169 | 验证器 |
+| TOOL-BUG-12 | P2 | wiki 页头 pin/核对日期停在 round-151/152，正文已写 round-1… | round-169 | 文档 |
+| TOOL-BUG-13 | P2 | 四份根文档的“当前状态”指针互不一致（round-90/122/162/164） | round-169 | 文档 |
+| TOOL-BUG-14 | P2 | SECURITY_FIXES.md 把运行时引擎指纹写成已作废的 8f7116d3 | round-169 | 文档 |
+| TOOL-BUG-15 | P2 | Home.md 用未加 fact 标记的硬数字描述仓库规模，四组全失准 | round-169 | 文档 |
+| TOOL-BUG-16 | P2 | 文档残留被替换掉的占位文本，核对步骤无法执行 | round-169 | 文档 |
+| TOOL-BUG-17 | P2 | ZIP 通道推送的提交不会得到 CodeQL / Semgrep / MobSF / PM… | round-169 | CI-构建 |
+| PROD-ROB-01 | P2 | SAF 导入读取线程不可取消且不保存引用：被取代的读取仍跑完整条 10 MB 流水线 | round-169 | Android-宿主 |
+| PROD-ROB-02 | P2 | `FileIoHelper.loadAssetAsBase64` 缺少 StatsActi… | round-169 | Android-宿主 |
+| PROD-ROB-03 | P2 | 选"先分析再保存"后重入护栏被清零：批次期间可并发第二次缓存操作并绕过覆盖对话框 | round-169 | WebView-对局 |
+| PROD-ROB-04 | P2 | `openEngineConfig` 设置读取失败时把 `_cachedMultiPV` … | round-169 | WebView-对局 |
+| PROD-ROB-05 | P2 | 表库限速/离线窗口用非单调 `Date.now()`：系统时钟回拨把探测挂起数分钟 | round-169 | WebView-对局 |
+| PROD-ROB-06 | P2 | 离线标记把有效缓存也一并拒绝，与 UI 的缓存展示语义不一致 | round-169 | WebView-对局 |
+| PROD-ROB-07 | P2 | `_loadEcoFromCache` 没有事务级 error/abort 观察者，Pro… | round-169 | WebView-对局 |
+| PROD-ROB-08 | P2 | `cleanupEngineResources` 对 `readerThread` 两次裸… | round-169 | 引擎-原生 |
+| PROD-ROB-09 | P2 | eval-batch 标志有多个写入点不在 `_evalOptionLock` 内，违反 … | round-169 | 引擎-原生 |
+| PROD-ROB-10 | P2 | `recoverEngine` 的拒绝重试路径绕过退避与 `shutdownRequest… | round-169 | 引擎-原生 |
+| PROD-ROB-11 | P2 | 批次被整体替换后，旧批次中未被新批次携带的选项永远不会被提升为"已确认" | round-169 | 引擎-原生 |
+| PROD-ROB-12 | P2 | LimitStrength/Elo 成对不变量只在部分写/读点生效（`setGameDif… | round-169 | 引擎-原生 |
+| PROD-ROB-13 | P2 | 导入的 8 个键无法感知持久化被拒，仍回执 `applied=true / success… | round-169 | 引擎-原生 |
+| PROD-ROB-14 | P2 | `stop()` 与 `retryStartIfPending()` 仍持 `servic… | round-169 | 引擎-原生 |
+| PROD-ROB-15 | P2 | 遗留无参 BACK ack 绕过代次令牌（当前 bundle 无调用点） | round-169 | 引擎-原生 |
+| PROD-ROB-16 | P3 | `onResume` 两处 `evaluateJavascript` 未包 try/cat… | round-170 | Android-宿主 |
+| PROD-ROB-17 | P2 | 统计页导出写入线程在投递回执之前就释放 write claim，且 catch/final… | round-169 | Android-宿主 |
+| PROD-ROB-18 | P2 | PGN 导入读线程的 `start()` 没有失败边界、也不是 daemon | round-169 | Android-宿主 |
+| PROD-ROB-19 | P2 | 启动恢复只对 native 副本做 `_recoveryBoardRestorable` … | round-169 | WebView-对局 |
+| PROD-ROB-20 | P2 | `_preferPersisted` 分支无条件把 `_lsRaw` 记为写回值，但 `s… | round-169 | WebView-对局 |
+| PROD-ROB-21 | P2 | `_cleanupEventListeners` 漏清 window 上的定时器句柄，销毁… | round-169 | WebView-对局 |
+| PROD-ROB-22 | P2 | 复审 300ms 防抖计时器在引擎重启/错误路径未取消，会在重启窗口向未就绪引擎派发 | round-169 | WebView-对局 |
+| PROD-ROB-23 | P2 | `restartCurrentEngine` 未做请求 epoch 失效（缺 `_inva… | round-169 | WebView-对局 |
+| PROD-ROB-24 | P2 | `quickFreeOpening` 在确认新局前就弹成功 toast 并改写全局摆棋状态 | round-169 | WebView-对局 |
+| PROD-ROB-25 | P2 | Worker 超时/失败后回退为整份文本在主线程重跑，且不可取消 | round-169 | WebView-对局 |
+| PROD-ROB-26 | P2 | 手动表库查询的过期校验只看 board 引用：进入复盘/和棋申领后迟到的结果仍改 live… | round-169 | WebView-对局 |
+| PROD-ROB-27 | P2 | `handleBestMove` 的 STATE_EVAL 选项恢复没有进入 `_eval… | round-169 | 引擎-原生 |
+| TOOL-ROB-01 | P2 | 7 个 JS 门禁自建装配、绕开 bundle-harness 的 committed-c… | round-169 | 验证器 |
+| TOOL-ROB-02 | P2 | strip_comments 的 5 份副本都不识别块注释（harness 那份已修） | round-169 | 验证器 |
+| TOOL-ROB-03 | P2 | pgn-rename case 6 依赖 System.setSecurityManage… | round-169 | 验证器 |
+| TOOL-ROB-04 | P2 | Chromium SP-ID 门禁硬编码 /usr/bin/chromium 且在 CI … | round-169 | 验证器 |
+| TOOL-ROB-05 | P2 | 嵌套超时预算不自洽（180s×5 > 600s 护栏 > job 15min） | round-169 | CI-构建 |
+| TOOL-ROB-06 | P2 | 残留清理测试自带夹具常量，从不执行生产入口 sweepStartupResidue | round-169 | 验证器 |
+| TOOL-ROB-07 | P2 | Java 方法提取器有 5+ 份副本，其中多份是朴素花括号计数 | round-169 | 验证器 |
+| TOOL-ROB-08 | P2 | pack 的 O_EXCL 锁在进程被杀后留下永久锁 | round-169 | 验证器 |
+| TOOL-ROB-09 | P2 | wiki-facts 的桥接方法计数正则对额外修饰符/泛型返回值静默漏计 | round-169 | 验证器 |
+| TOOL-ROB-10 | P2 | live 负例套件把日志与 history 写进被校验 payload 树 | round-169 | 验证器 |
+| TOOL-ROB-11 | P2 | v8/v9 secret_scan 只按后缀识别归档，中性后缀 ZIP 与二层嵌套不扫描 | round-169 | 验证器 |
+| TOOL-ROB-12 | P2 | 唯一守护 twin/线性不变量的脚本被归 archived，变红零告警 | round-169 | 验证器 |
+| TOOL-ROB-13 | P2 | r67-bench spawnCase 在 spawn 失败时同一错误计两次 | round-169 | 验证器 |
+| TOOL-ROB-14 | P2 | round94 对 Java 用未去注释原文提取桥接声明，被注释掉的声明仍算存在 | round-169 | 验证器 |
+| TOOL-ROB-15 | P2 | publish-wiki 把 wiki token 明文写进 .wiki/.git/con… | round-169 | CI-构建 |
+| TOOL-ROB-16 | P2 | publish-wiki 的 job 级 contents: write 无消费者 | round-169 | CI-构建 |
+| TOOL-ROB-17 | P2 | 5 处 checkout 缺 persist-credentials: false，其中 … | round-169 | CI-构建 |
+| TOOL-ROB-18 | P2 | release 签名 fail-fast 只校验 keystore 文件存在，诊断只读环境… | round-169 | CI-构建 |
+| PROD-PERF-01 | P2 | SAF 文件预检在主线程重做整份文本的全量扫描与全量 token 数组，抵消了 O-04 … | round-169 | WebView-对局 |
+| PROD-PERF-02 | P2 | ECO IndexedDB 缓存每次启动无条件预加载，成本高于它要省掉的约 0.7ms 解析 | round-169 | WebView-对局 |
+| X-ext-android-01 | P2 | 前台服务一启动就无条件持有 30 分钟 PARTIAL_WAKE_LOCK，空闲不释放 | round-169 | 验证器/文档/CI |
+| X-ext-android-02 | P2 | 通知小图标使用彩色全不透明启动器图标，通知栏会渲染成实心方块 | round-169 | 验证器/文档/CI |
+| X-ext-android-03 | P2 | `configChanges` 声明了 `uiMode`（以及 StatsActivity… | round-169 | 验证器/文档/CI |
+| X-ext-checklists-01 | P3 | 崩溃快照写入 `schemaVersion:3` 但全仓无任何读取点，恢复端没有版本闸门 | round-170 | 验证器/文档/CI |
+| X-ext-checklists-02 | P2 | 崩溃快照的 1 小时过期与新副本排序都用墙上时钟 `Date.now()`，系统时钟回拨后… | round-169 | 验证器/文档/CI |
+| X-ext-checklists-03 | P3 | 恢复快照编解码注释仍写「schema v2」，同文件写入的是 schemaVersion 3 | round-170 | 验证器/文档/CI |
+| X-ext-ponytail-audit-01 | P2 | 导入设置里的 engine.elo 允许 500–3500，而引擎和 UI 只认 1320… | round-169 | 验证器/文档/CI |
+| X-ext-ponytail-audit-02 | P2 | 真正决定"超时判谁赢/判和"的 _onGameClockExpired 没有任何测试 | round-169 | 验证器/文档/CI |
+| X-ext-ponytail-audit-03 | P3 | 14 个 @JavascriptInterface 桥接方法在 JS 里零调用点，白白扩大… | round-170 | 验证器/文档/CI |
+| X-ext-ponytail-audit-04 | P3 | 三个写了没人读的 JS setter/getter（死函数） | round-170 | 验证器/文档/CI |
+| X-ext-ponytail-audit-05 | P3 | Chess960 的 Shredder-FEN 易位权导出（toShredderCastl… | round-170 | 验证器/文档/CI |
+| X-ext-ponytail-audit-06 | P3 | PGN 控制字符净化（stripPgnControlChars）没测试，而它已经因为边界错… | round-170 | 验证器/文档/CI |
+| X-ext-fixreview-02 | P2 | stats.html 的 parsePGN 在 split 之前剥 `%` 行，与 tab… | round-169 | 验证器/文档/CI |
+| X-ext-fixreview-03 | P2 | 按 PROD-BUG-02 删掉两个桥接声明后，`wiki-facts.py` 的 fac… | round-169 | 验证器/文档/CI |
+| X-ext-fixreview-04 | P2 | ECO 搜索框的 refocus 判定依赖滞后标志，onfocus 会取消 blur 计时… | round-169 | 验证器/文档/CI |
+| X-perf-01 | P2 | review 模式每次步进都用 `app.innerHTML` 重建整个应用 DOM，包含… | round-169 | 验证器/文档/CI |
+| X-perf-02 | P2 | stats.html 选中一步触发两次整页 `render()`，且每次都重扫全部棋盘×6… | round-169 | 验证器/文档/CI |
+| X-perf-03 | P3 | 构建产物里 976,312 字节是整行注释（占 48.6%），build-chess.py… | round-170 | 验证器/文档/CI |
+| X-ext-playtest-01 | P2 | AI 状态栏把本地化占位串当数据渲染：正常局面重复显示“思考中...”，思考中切换语言后中… | round-169 | 验证器/文档/CI |
+| X-ext-playtest-02 | P3 | 启动时 ai-bridge 顶层调用 render() 撞上 ui.js 的 let 声明… | round-170 | 验证器/文档/CI |
+| X-ext-arch-01 | P2 | 对局状态（Game State）没有归属 module：声明、48 个单行 setter、… | round-169 | 验证器/文档/CI |
+| X-ext-arch-02 | P3 | state-store.js 是只写影子：28 个 reducer、5 次 dispatc… | round-170 | 验证器/文档/CI |
+| X-ext-arch-03 | P2 | tablebase.js 的 seam 错位：92% 是 PGN 导入/解析/Worker… | round-169 | 验证器/文档/CI |
+| X-ext-arch-04 | P2 | 引擎设置（Engine Preferences）无归属 module：两个 30 方法的 … | round-169 | 验证器/文档/CI |
+| X-ext-arch-05 | P2 | stats.html 复制了整个 Board/规则内核：与 chess.src 没有共享 … | round-169 | 验证器/文档/CI |
+| X-ext-arch-06 | P3 | export {} 声明只是注释：构建时被剥掉，270 个导出名无任何校验，模块 seam… | round-170 | 验证器/文档/CI |
+| X-ext-arch-07 | P3 | 桥接面是 94 个平铺的 @JavascriptInterface（92 个唯一名）：零调… | round-170 | 验证器/文档/CI |
+| X-ext-arch-08 | P3 | 沙箱校验挂在调用方而不是 adapter：JsBridgeGateway 的策略只在 4 … | round-170 | 验证器/文档/CI |
+| X-ext-standards-01 | P3 | Java 注释有 667 行中文，违反 CONTRIBUTING 的“注释使用英文”硬要求 | round-170 | 验证器/文档/CI |
+| X-ext-standards-02 | P3 | Java 有 238 行超过 CONTRIBUTING 的 120 列上限 | round-170 | 验证器/文档/CI |
+| X-ext-standards-03 | P3 | JS 有 160 行使用 `var`、198 行使用 `==`/`!=`，违反 CONTR… | round-170 | 验证器/文档/CI |
+| X-ext-standards-04 | P3 | 845 个 JS 顶层函数只有 186 个 JSDoc 块，“函数必须写 JSDoc”实际… | round-170 | 验证器/文档/CI |
+| X-ext-standards-05 | P3 | verifier v5–v10 的 17 个 Python 文件没有版权/许可头 | round-170 | 验证器/文档/CI |
+| X-ext-standards-06 | P3 | CONTRIBUTING 的 Google Java Style 与 pmd-rulese… | round-170 | 验证器/文档/CI |
+| X-ext-standards-07 | P3 | 258 个非 @Override 的 public 方法中 112 个没有 Javadoc | round-170 | 验证器/文档/CI |
+| X-ext-perf-py-01 | P2 | syntax-checks.py 为每个 .py 派生一个 `python3 -m py_… | round-169 | 验证器/文档/CI |
+| X-ext-perf-py-02 | P2 | round115/round116 电池严格串行，而 round114 已有 4 并发池（… | round-169 | 验证器/文档/CI |
+| X-ext-perf-py-03 | P2 | source_archive.verify() 对整棵 payload 做两遍 SHA-2… | round-169 | 验证器/文档/CI |
+| X-ext-perf-py-04 | P2 | `is_archive_payload()` 紧跟在哈希之后把每个 payload 文件再… | round-169 | 验证器/文档/CI |
+| X-ext-perf-py-05 | P3 | verify() 的 `archive.testzip()` 是第三遍全归档解压，而逐条 … | round-170 | 验证器/文档/CI |
+| X-ext-perf-py-06 | P3 | source-gate 对固定基线树读两遍：`snapshot()` 哈希一遍，`tree… | round-170 | 验证器/文档/CI |
+| X-ext-perf-py-07 | P3 | verify-apk.py 把 100 MB 的 libstockfish.so 解压两遍… | round-170 | 验证器/文档/CI |
+| X-ext-regression-01 | P2 | init-recovery 门禁把 P1-01 的缺陷谓词写成静态断言，正确修复必然让门禁… | round-169 | 验证器/文档/CI |
+| X-ext-regression-02 | P2 | Java 夹具的成功替身把 initStarted 置回 false，与生产相反，正好抹平… | round-169 | 验证器/文档/CI |
+| X-ext-terms-01 | P3 | 术语表冻结在 v1.1.0：版本号、覆盖范围与歧义表均已过期 | round-170 | 验证器/文档/CI |
+| X-ext-terms-02 | P3 | Position Count 的键不是 Zobrist hash，Zobrist hash… | round-170 | 验证器/文档/CI |
+| X-ext-terms-03 | P3 | Game State 字段表含已不存在的 `boardVersion`，Board Ver… | round-170 | 验证器/文档/CI |
+| X-ext-terms-04 | P3 | State History 定义写成“含 undo record”，实际条目是 UI 快照… | round-170 | 验证器/文档/CI |
+| X-ext-terms-05 | P3 | Castling Rights 只写 4 个 boolean，漏掉 Chess960 必需… | round-170 | 验证器/文档/CI |
+| X-ext-terms-06 | P3 | 术语表推荐 `isChess960Mode()` 判 variant，实际它是引擎 UCI… | round-170 | 验证器/文档/CI |
+| X-ext-terms-07 | P3 | AI Level 的 UCI_Elo 序列把下标 0 的占位值 0 当成 level 1 … | round-170 | 验证器/文档/CI |
+| X-ext-terms-08 | P3 | Shredder-FEN 规则与 20 行 X-FEN 注释并存，两词被当同义词还写出技术… | round-170 | 验证器/文档/CI |
+| X-ext-terms-09 | P3 | 同一概念两套名字：Control Heatmap 与 control map；Square… | round-170 | 验证器/文档/CI |
+| PROD-BUG-29 | P3 | `_reattachActiveAnimations` 在动画期间第二次 CELL 变化时… | round-170 | WebView-对局 |
+| PROD-BUG-30 | P3 | 横屏可用高度 `- _vertOverhead - (_mainPad*2)` 重复扣除 … | round-170 | WebView-对局 |
+| PROD-BUG-31 | P3 | `_pgnCacheImport` 同步兜底分支不可达（`importPGNAsync` … | round-170 | WebView-对局 |
+| PROD-BUG-32 | P3 | PGN 缓存改名成功后 `_pgnCacheSelected` 仍保留旧名：工具栏计数为 … | round-170 | WebView-对局 |
+| PROD-BUG-33 | P3 | 缺 `varMoveNum` 的变例挂在黑方着法上时，导出用 `_moveNum`、显示用… | round-170 | WebView-对局 |
+| PROD-BUG-34 | P3 | `onPonderProgress` 对 `scoreMate===0`（行棋方已被将死）… | round-170 | WebView-对局 |
+| PROD-BUG-35 | P3 | 游戏结束遮罩 4 处 animation 引用 `gameOverFade/gameOve… | round-170 | WebView-对局 |
+| PROD-ROB-28 | P3 | `scheduleInitRetry` 重试分支直接解引用 `webView.evalua… | round-170 | Android-宿主 |
+| PROD-ROB-29 | P3 | 崩溃 trace 直接 truncate 写目标文件（绕过 `AtomicFileStor… | round-170 | Android-宿主 |
+| PROD-ROB-30 | P3 | 目录 fsync 失败把 `Throwable` 连栈打 logcat，与同方法 java… | round-170 | Android-宿主 |
+| PROD-ROB-31 | P3 | `publishServiceRunning` 的 monitor 是 `EngineSe… | round-170 | 引擎-原生 |
+| PROD-ROB-32 | P3 | `listCaches` 漏 `cacheDir==null` 守卫（构造函数允许 nul… | round-170 | Android-宿主 |
+| PROD-ROB-33 | P3 | 两处节流窗口用 `Date.now()`（`_strengthHydrateAttempt… | round-170 | WebView-对局 |
+| PROD-ROB-34 | P3 | `_validateSetupCastleMarks` 用 `parseInt` 解析 k… | round-170 | WebView-对局 |
+| PROD-ROB-35 | P3 | `Store.reset(overrides)` 浅合并调用方对象：外部后续修改绕过 di… | round-170 | WebView-对局 |
+| PROD-ROB-36 | P3 | `symbolToNag` 走原型链：`formatNagToken('construct… | round-170 | WebView-对局 |
+| PROD-ROB-37 | P3 | 两个防御性 null 占位分支漏 `_skippedMoveRecordIdx.add(m… | round-170 | WebView-对局 |
+| PROD-ROB-38 | P3 | 递归重放 stash 读之后外层无条件弹 `pgn_invalid`/`pgn_read_… | round-170 | WebView-对局 |
+| PROD-ROB-39 | P3 | 热力图哈希用 `type.charCodeAt(0)`，king 与 knight 首字符… | round-170 | 统计页 |
+| TOOL-ROB-23 | P3 | `actionScript` 向后找 `script: \ | round-170 | 验证器 |
+| TOOL-ROB-33 | P3 | F5a/F5b `indexOf` 未判 `>=0`，锚点失配时 `slice(-1,k)… | round-170 | 验证器 |
+| TOOL-ROB-37 | P3 | 成功路径删了备份文件但不删 `$BAK` 空目录，每次调用泄漏一个 `/tmp/tmp.X… | round-170 | 验证器 |
+| PROD-FEAT-01 | P3 | 完整 HTML 导出的白名单载荷缺 `visualAnnotationsTruncated… | round-170 | 统计页 |
+| PROD-PERF-03 | P3 | 内嵌 JSON 带默认空白（`", "`/`": "`），白占 25,823 字节（20.… | round-170 | WebView-对局 |
+| PROD-PERF-04 | P3 | 表库缓存键用完整 FEN（含 halfmove/fullmove），同一局面不同着数必 m… | round-170 | WebView-对局 |
+| PROD-PERF-05 | P3 | `isDeviceRooted` 缓存为 check-then-act：冷启动时启动守护线… | round-170 | 引擎-原生 |
+| PROD-RED-01 | P3 | `flushAllState` 的 Javadoc 仍描述已被 round-108 删除的… | round-170 | Android-宿主 |
+| PROD-RED-02 | P3 | 安全论证第 3 条称"JS 只在 WebViewClient 之后启用"，实际顺序是 se… | round-170 | Android-宿主 |
+| PROD-RED-03 | P3 | 注释引用已不存在的 `backCloseHandled` 字段与旧无参 ack/Atomi… | round-170 | Android-宿主 |
+| PROD-RED-04 | P3 | 非主线程处理注释称"不链到默认处理器"，同方法 Error 分支却明确链到 `defaul… | round-170 | Android-宿主 |
+| PROD-RED-05 | P3 | 类头"职责"列出已删除的"输入参数校验""资源访问权限检查"（round-84 已删 is… | round-170 | Android-宿主 |
+| PROD-RED-06 | P3 | 注释把唯一引用点写成 MainActivity:1287（实际 1580-1581）；ro… | round-170 | Android-宿主 |
+| PROD-RED-07 | P3 | 同方法内 151-152 称"以 O_DIRECTORY 打开"，177-181 明说 O… | round-170 | Android-宿主 |
+| PROD-RED-08 | P3 | 导航白名单放行所有 `file:///android_asset/`，与"只允许 ches… | round-170 | Android-宿主 |
+| PROD-RED-09 | P3 | 缓存字段注释仍描述已删除的 volatile 双字段实现与 main Handler 线程… | round-170 | Android-宿主 |
+| PROD-RED-10 | P3 | `applyEvalModeOptions` javadoc 仍描述已删除的阻塞式 `se… | round-170 | 引擎-原生 |
+| PROD-RED-11 | P3 | `engineEvalDeepBeginBatch` javadoc 称"引擎未就绪时 f… | round-170 | 引擎-原生 |
+| PROD-RED-12 | P3 | 注释片段重复：1067 行开头重复了 1066 行的 "the new one's app… | round-170 | 引擎-原生 |
+| PROD-RED-13 | P3 | 字段约定称 `_discardFlagLock` 是 leaf lock "六个块不再取别… | round-170 | 引擎-原生 |
+| PROD-RED-14 | P3 | 注释称"只允许浏览器处理该 intent"，代码是普通隐式 `ACTION_VIEW` i… | round-170 | 引擎-原生 |
+| PROD-RED-15 | P3 | `autoConfigTookOver = callbacks.isAutoConfigE… | round-170 | 引擎-原生 |
+| PROD-RED-16 | P3 | (a) 注释称 `deliverNotification` 在同一 main looper… | round-170 | 引擎-原生 |
+| PROD-RED-17 | P3 | `_registerRecoveryI18n` 是纯空操作：4 个 key 已迁入 gam… | round-170 | WebView-对局 |
+| PROD-RED-18 | P3 | `RV_VIRTUAL_THRESHOLD` 从未被可执行代码读取（`grep -v '/… | round-170 | WebView-对局 |
+| PROD-RED-19 | P3 | 注释称 `_buildEvalTrendSVG` 不再接收宽高、使用固定 viewBox … | round-170 | WebView-对局 |
+| PROD-RED-20 | P3 | 文件头"所有状态变更走 dispatch / 订阅驱动重渲染"与同文件 round-32 … | round-170 | WebView-对局 |
+| PROD-RED-21 | P3 | `_notifyListeners` 文档称 dispatch() 为返回值克隆，roun… | round-170 | WebView-对局 |
+| PROD-RED-22 | P3 | SP-ID 算法头注释第 4/5 步写成"两个依次的骑士槽位"，实现是 `trunc(sp… | round-170 | WebView-对局 |
+| PROD-RED-23 | P3 | 注释称排序 tie-break"同 file 双色在合法局面不可能"，实际 a1/a8 双… | round-170 | WebView-对局 |
+| PROD-RED-24 | P3 | `:635` 称注释附到"后面的着法"，与同句例子及 `:645-648`/`:684-6… | round-170 | WebView-对局 |
+| PROD-RED-25 | P3 | (a) 注释称 worker-src blob: 已移除、default-src 覆盖 w… | round-170 | WebView-对局 |
+| PROD-RED-26 | P3 | (1) 注释称无选中时棋盘显示初始局面，实际 `_renderStatsBoard` 永远… | round-170 | 统计页 |
+| PROD-RED-27 | P3 | 注释称 cache miss 会显示 loading 占位，实现只把 `_posCount… | round-170 | 统计页 |
+| PROD-RED-28 | P3 | 注释写 `.prom-dov (z-index 110)`，现行样式表为 320；注释是 … | round-170 | WebView-对局 |
+| PROD-RED-29 | P3 | 注释用"追加勘误"层层覆盖：manifest 先称两个文件仍存在于 res/xml 为死配… | round-170 | Android-宿主 |
+| PROD-RED-30 | P3 | `setTags` 上限预检用 `String.length()`（UTF-16 char… | round-170 | Android-宿主 |
+| PROD-RED-31 | P3 | （合并）同一段"round-103 (T-13) cross-module write a… | round-170 | WebView-对局 |
+| PROD-RED-32 | P3 | 同一段 round-87 (T-28) 6 行说明在 `Callbacks` 的 10 个… | round-170 | 引擎-原生 |
+| PROD-RED-33 | P3 | （合并）绝对行号引用全部漂移：DEBOUNCE_MS 现于 258，2242 是 `win… | round-170 | WebView-对局 |
+| PROD-RED-34 | P3 | `getSandboxRoot()/getCacheRoot()` 无任何调用点（也未标 … | round-170 | Android-宿主 |
+| PROD-RED-35 | P3 | `engineGoDepth`/`requestEngineEval`/`requestM… | round-170 | 引擎-原生 |
+| PROD-RED-36 | P3 | 无参 `consumeDeferredNotice()` 无人调用（唯一调用点是 `con… | round-170 | 引擎-原生 |
+| PROD-RED-37 | P3 | `const _prevReviewStep=reviewStep;` 在 `contin… | round-170 | WebView-对局 |
+| PROD-RED-38 | P3 | 死代码：`_formatVariation` 无任何调用者（显示路径用 `_formatV… | round-170 | WebView-对局 |
+| PROD-RED-39 | P3 | `lastRec.multiPVvariations` 只写不读（全仓仅此两行）；`ui.… | round-170 | WebView-对局 |
+| PROD-RED-40 | P3 | `_requestBatchEval` 的 checkmate 分支里 `const _e… | round-170 | WebView-对局 |
+| PROD-RED-41 | P3 | `onEngineReady` 两次复位 `window._engineUnavailab… | round-170 | WebView-对局 |
+| PROD-RED-42 | P3 | `_formatEvalDelta` 已无任何调用者（仅 verifier 有负向断言），… | round-170 | WebView-对局 |
+| PROD-RED-43 | P3 | `_SHAKE_ALIASES`（light/heavy/massive）无调用方：`_t… | round-170 | WebView-对局 |
+| PROD-RED-44 | P3 | `window._statsPGNText` 全仓库无写入点，该分支永不执行 | round-170 | 统计页 |
+| PROD-RED-45 | P3 | `_i18n` 中 21 个键无任何引用（result、move_num、eval、tim… | round-170 | 统计页 |
+| PROD-RED-46 | P3 | `--card2`、`--chart-critical-text`、`--green`、`… | round-170 | WebView-对局 |
+| PROD-RED-47 | P3 | `.btn-a:hover` 被紧随其后同特异性的 `.btn:hover` 覆盖，永不生… | round-170 | WebView-对局 |
+| PROD-RED-48 | P3 | 竖屏排版分成两个 @media 块，前块 6 处 font-size/padding（43… | round-170 | WebView-对局 |
+| PROD-RED-49 | P3 | 横屏 `.hdr-tools{gap:3px;flex-wrap:wrap;overflo… | round-170 | WebView-对局 |
+| PROD-RED-50 | P3 | 4 行未使用 import：`FileOutputStream`（两文件）、`Output… | round-170 | Android-宿主 |
+| PROD-RED-51 | P3 | `sweepStartupResidue` 的进程级 CAS 与 60 分钟年龄门槛重复（… | round-170 | Android-宿主 |
+| PROD-RED-52 | P3 | API 31+ `VibratorManager`/默认 Vibrator 解析在 Per… | round-170 | Android-宿主 |
+| PROD-RED-53 | P3 | 两条引擎抽取路径的 256KB 缓冲拷贝循环、每 10MB 进度回调、flush 与日志逐… | round-170 | 引擎-原生 |
+| PROD-RED-54 | P3 | `posEmoji` 把 `evalBucket` 的 ±50/±150/±350/±60… | round-170 | WebView-对局 |
+| PROD-RED-55 | P3 | `export {}` 列表漏掉 `_positionKey`、`evalBucket`、… | round-170 | WebView-对局 |
+| PROD-RED-56 | P3 | 回滚清单的 `_reviewEvalRequestedStep` 在 `:1841` 已被… | round-170 | WebView-对局 |
+| PROD-RED-57 | P3 | `_ecoEnabled = false;` 裸写一次，紧邻处又调 `setEcoEnab… | round-170 | WebView-对局 |
+| PROD-RED-58 | P3 | 两条 PGN 导入路径（`_statsPastePGN` / `onStatsPGNFil… | round-170 | 统计页 |
+| PROD-SIMP-01 | P3 | `_systemHapticCache.compareAndSet(_systemHapt… | round-170 | Android-宿主 |
+| PROD-SIMP-02 | P3 | `init(Context)` 与 `verifyDeviceIntegrity(Cont… | round-170 | Android-宿主 |
+| PROD-SIMP-03 | P3 | `_computeInitialPositionAnnotations` 内联复制了 `_… | round-170 | WebView-对局 |
+| PROD-SIMP-04 | P3 |  | round-170 | 统计页 |
+| TOOL-BUG-18 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-BUG-19 | P3 | P3 | round-170 | 文档 |
+| TOOL-BUG-20 | P3 | P3 | round-170 | 文档 |
+| TOOL-BUG-21 | P3 | P3 | round-170 | 文档 |
+| TOOL-BUG-22 | P3 | P3 | round-170 | 文档 |
+| TOOL-BUG-23 | P3 | P3 | round-170 | 文档 |
+| TOOL-BUG-24 | P3 | P3 | round-170 | 文档 |
+| TOOL-BUG-25 | P3 | P3 | round-170 | 文档 |
+| TOOL-PERF-01 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-01 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-02 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-03 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-04 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-05 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-06 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-07 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-08 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-09 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-10 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-11 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-12 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-13 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-14 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-15 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-16 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-17 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-18 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-19 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-20 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-21 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-22 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-23 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-24 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-25 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-26 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-27 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-28 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-29 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-30 | P3 | P3 | round-170 | 文档 |
+| TOOL-RED-31 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-32 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-33 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-34 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-35 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-36 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-37 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-38 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-39 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-40 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-41 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-42 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-RED-43 | P3 | P3 | round-170 | 文档 |
+| TOOL-RED-44 | P3 | P3 | round-170 | 验证器 |
+| TOOL-RED-45 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-19 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-20 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-21 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-22 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-24 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-25 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-26 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-27 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-28 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-29 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-30 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-31 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-32 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-34 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-35 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-36 | P3 | P3 | round-170 | 验证器 |
+| TOOL-ROB-38 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-ROB-39 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-ROB-40 | P3 | P3 | round-170 | CI-构建 |
+| TOOL-SIMP-01 | P3 | P3 | round-170 | 验证器 |
+| TOOL-SIMP-02 | P3 | P3 | round-170 | 验证器 |
+| TOOL-SIMP-03 | P3 | P3 | round-170 | CI-构建 |

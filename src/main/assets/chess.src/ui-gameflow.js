@@ -488,6 +488,12 @@ function _onGameClockExpired(color){
   // v1.2.4 round-136 + round-155 (N32): the go-ack watchdog must not re-dispatch a search for a
   //   game that just ended on time. LOCAL cleanup, outside the try so a failed bridge call cannot skip it.
   if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();
+  // v1.2.4 round-168 (B02): invalidate the engine request epoch for this finished game.
+  //   A late go-WRITE-failure receipt from the stopped search carries the old request
+  //   id and is ignored by onEngineGoFailed() (requestId !== _aiMoveRequestId), so the
+  //   terminal prompt is never rewritten as "retrying/cancelled". Same LOCAL cleanup
+  //   placement as above: outside the bridge try, so a failed engine stop cannot skip it.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('clock-expired',false);
   // v1.2.4 round-152 (R16) + round-154 (N55): clear hint state too — otherwise the 30s hint
   //   safety timer restarts the engine on a game that already ended. This is LOCAL cleanup,
   //   so it must stay outside the bridge try/catch: a failed engine stop skips the try body.

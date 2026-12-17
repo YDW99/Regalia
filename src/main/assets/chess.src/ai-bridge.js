@@ -6781,7 +6781,6 @@ function _requestBatchEval(step){
   const _termStatus=gameStatus(_rs);
   if(_termStatus==='checkmate'){
     const _isBlackTurn=_rs.currentTurn==='black';
-    const _eval=_isBlackTurn?99999:-99999;
     _reviewEvalCache.set(step,_terminalReviewEvalEntry(
       _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000,true));
     _markReviewBatchStepCompleted(step);

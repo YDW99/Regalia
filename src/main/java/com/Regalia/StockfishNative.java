@@ -95,6 +95,9 @@ import java.util.zip.ZipFile;
 public class StockfishNative {
 
     private static final String TAG = "StockfishNative";
+    /** v1.2.4 round-168 (B07d): shared UCI ready token / MultiPV JS callback prefix. */
+    private static final String UCI_ISREADY = "isready";
+    private static final String JS_CB_MULTIPV_PREFIX = "onMultiPVResult(";
 
     // v18.5.0: Load native JNI library for chmod/renice operations
     static {
@@ -1675,7 +1678,7 @@ public class StockfishNative {
         final ReadyOkRequest request = newReadyOkRequest(new CountDownLatch(1), null);
         synchronized (_readyOkLock) {
             _pendingReadyOkRequests.add(request);
-            if (!sendUciCommand("isready")) {
+            if (!sendUciCommand(UCI_ISREADY)) {
                 _pendingReadyOkRequests.remove(request);
                 request.cancelForTeardown();
                 Log.w(TAG, callerTag + ": could not send isready after ucinewgame"); // mobsf-ignore: android_logging
@@ -2938,7 +2941,7 @@ public class StockfishNative {
         boolean readyWriteFailed = false;
         synchronized (_readyOkLock) {
             _pendingReadyOkRequests.add(initialReadyRequest);
-            if (!sendUciCommand("isready")) {
+            if (!sendUciCommand(UCI_ISREADY)) {
                 _pendingReadyOkRequests.remove(initialReadyRequest);
                 initialReadyRequest.cancelForTeardown();
                 readyWriteFailed = true;
@@ -4543,7 +4546,7 @@ public class StockfishNative {
         }
         if (uci != null) {
             postJsCallback("onBestMove(" + escapeJsString(uci) + "," + jsRequestId + ")");
-            postJsCallback("onMultiPVResult(" + pv + "," + jsRequestId + ")");
+            postJsCallback(JS_CB_MULTIPV_PREFIX + pv + "," + jsRequestId + ")");
         }
     }
 
@@ -4629,11 +4632,11 @@ public class StockfishNative {
                     }
                 }
                 postJsCallback("onBestMove(" + escapeJsString(uciMove) + "," + jsRequestId + ")");
-                postJsCallback("onMultiPVResult(" + multiPVJson + "," + jsRequestId + ")");
+                postJsCallback(JS_CB_MULTIPV_PREFIX + multiPVJson + "," + jsRequestId + ")");
                 break;
             case STATE_HINT:
                 postJsCallback("onHintMove(" + escapeJsString(uciMove) + ")");
-                postJsCallback("onMultiPVResult(" + multiPVJson + ")");
+                postJsCallback(JS_CB_MULTIPV_PREFIX + multiPVJson + ")");
                 break;
             case STATE_EVAL:
                 // v1.0.4 Rev33: added _lastEvalSeldepth as 7th param to onEngineEval
@@ -4655,7 +4658,7 @@ public class StockfishNative {
                 } else {
                     postJsCallback("onEngineEval(0, null, " + evalDepth + ", " + evalWdlW + ", " + evalWdlD + ", " + evalWdlL + ", " + evalSeldepth + ", " + escapeJsString(evalFen) + ")");
                 }
-                postJsCallback("onMultiPVResult(" + multiPVJson + ")");
+                postJsCallback(JS_CB_MULTIPV_PREFIX + multiPVJson + ")");
                 // v1.2.4 round-161 (N33): the field cleanup moved into the ownership boundary
                 //   above (only the search that still owns the state machine may clear it).
                 // v1.0.4 Rev32: Restore default Contempt=24 + user MultiPV after eval.
@@ -4940,7 +4943,7 @@ public class StockfishNative {
         synchronized (_readyOkLock) {
             _pendingReadyOkRequests.add(request);
             if (!sendUciCommand("setoption name " + safeName + " value " + safeValue)
-                    || !sendUciCommand("isready")) {
+                    || !sendUciCommand(UCI_ISREADY)) {
                 // No complete isready was written, so no response can belong to
                 // this request. Removing this exact entry is therefore safe.
                 _pendingReadyOkRequests.remove(request);
@@ -5086,7 +5089,7 @@ public class StockfishNative {
             }
             // Register in the SAME FIFO as blocking handshakes before isready.
             _pendingReadyOkRequests.add(request);
-            if (!sendUciCommand("isready")) {
+            if (!sendUciCommand(UCI_ISREADY)) {
                 _pendingReadyOkRequests.remove(request);
                 request.cancelForTeardown();
                 Log.w(TAG, "Could not send the confirming isready for " + n

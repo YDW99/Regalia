@@ -231,7 +231,22 @@ final class AtomicFileStore {
         for (File file : candidates) {
             if (!file.isFile()) continue;
             String name = file.getName();
-            if (!name.startsWith(".regalia-") || !name.endsWith(".tmp")) continue;
+            boolean owned = name.startsWith(".regalia-") && name.endsWith(".tmp");
+            if (!owned) {
+                // v1.2.4 round-168 (B03): residue of the pre-sweep writer, whose temp was
+                //   "<target>.<digits>.tmp" NEXT TO its target (File.createTempFile with the
+                //   target name as prefix). Accept that exact shape only while the sibling
+                //   target still exists, so a user's own "notes.123.tmp" is never swept.
+                //   The shape test is inline so a harness that extracts only this method
+                //   keeps compiling.
+                if (!name.endsWith(".tmp")) continue;
+                int end = name.length() - 4;
+                int digits = end;
+                while (digits > 0 && name.charAt(digits - 1) >= '0' && name.charAt(digits - 1) <= '9') digits--;
+                if (digits == end || digits < 2 || name.charAt(digits - 1) != '.') continue;
+                String legacyBase = name.substring(0, digits - 1);
+                if (legacyBase.isEmpty() || !new File(dir, legacyBase).isFile()) continue;
+            }
             if (now - file.lastModified() < maxAgeMs) continue;
             temps.add(file);
             total += file.length();

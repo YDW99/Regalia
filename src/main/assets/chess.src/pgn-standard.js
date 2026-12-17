@@ -42,10 +42,11 @@
 function normalizeTagValue(v){
   if(v==null)return '?';
   let s=String(v);
-  // v1.2.4 round-166 (CR#20): decode one PGN escape layer first, then escape
-  //   once. An imported tag value carrying \" or \\ is therefore re-exported
-  //   with exactly one backslash layer instead of being doubled on every round-trip.
-  s=s.replace(/\\(["\\])/g,'$1');
+  // v1.2.4 round-168 (B01): EXPORT only encodes. Decoding one PGN escape layer moved
+  //   to the IMPORT boundary (_pgnDecodeTagValue in tablebase.js) and runs exactly
+  //   once there; decoding here corrupted a player-typed value such as A\\B (two
+  //   backslashes) into one layer before re-encoding it. Import -> export -> import
+  //   stays idempotent with the single decode on the import side.
   s=s.replace(/\\/g,'\\\\').replace(/"/g,'\\"');
   // v1.1.1 Phase 60 (audit P1-4.16): Also strip tab characters — PGN spec
   //   requires tag values to be single-line, and tab is not allowed.

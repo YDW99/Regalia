@@ -100,7 +100,9 @@ rules:
       @JavascriptInterface（或 @android.webkit.JavascriptInterface）。
       Regalia 当前有 107 个这样的入口（以 verifier/v13/wiki-facts.py 的 bridge-methods 为准），漏注解会导致 JS 侧静默调用失败。
       同时检查 JS 侧 bridge.X() / AndroidBridge.X() 引用的方法都能在 Java
-      找到对应注解（跨域契约双向差集必须为空）。
+      找到对应注解（正向差集必须为空：JS 调用找不到带注解的 Java 方法一律判错）。
+      反向差集（已注解但当前没有 JS 调用点的 Java 方法）仅作为审计线索提示人工核对，
+      不一律判错（宽接口/预留入口本来就是合法状态）。
     severity: critical
     filePattern: "src/main/java/**/*.java"
 

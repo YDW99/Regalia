@@ -196,7 +196,18 @@ function _pgmStripTrailingComments(rest){
     _out+=rest.slice(_i,_b)+' ';
     _i=_e+1;
   }
-  return _out.replace(/;.*$/,' ');
+  // v1.2.4 round-168 (A00 pre-fix, Sonar javascript:S8786): linear equivalent of
+  //   /;.*$/ (non-global, non-multiline). `.` stops at any LineTerminator and `$`
+  //   asserts end of input, so a match exists iff the text after the LAST line
+  //   terminator contains a ';' — the leftmost such ';' is replaced to the end with one
+  //   space. The old regex backtracked quadratically on a long line followed by a newline.
+  let _tail=0;
+  for(let _k=_out.length-1;_k>=0;_k--){
+    const _c=_out.charAt(_k);
+    if(_c==='\n'||_c==='\r'||_c==='\u2028'||_c==='\u2029'){_tail=_k+1;break;}
+  }
+  const _semi=_out.indexOf(';',_tail);
+  return _semi<0?_out:(_out.slice(0,_semi)+' ');
 }
 function _pgnFirstGameSplit(text){
   // v1.2.4 round-166 (A01/A05): no real newline means no blank-line boundary can
@@ -506,6 +517,13 @@ function _splitSanSuffix(s){
   let rawStart=len;
   while(rawStart>0&&(s.charAt(rawStart-1)==='+'||s.charAt(rawStart-1)==='#'))rawStart--;
   return {core:s.slice(0,q),suffix:s.slice(q,nag),rawSuffix:s.slice(rawStart),nag:s.slice(nag,len)};
+}
+// v1.2.4 round-168 (B01): decode ONE PGN tag-value escape layer at the IMPORT
+//   boundary (the mirror of normalizeTagValue's single escape layer on export).
+//   normalizeTagValue no longer decodes, so a player-typed name such as A\\B is
+//   stored and exported verbatim (escaped once) and re-imports as the same text.
+function _pgnDecodeTagValue(v){
+  return typeof v==='string'?v.replace(/\\(["\\])/g,'$1'):v;
 }
 function _pgnHeaderTags(text){
   // v1.2.4 round-166 (R-02): deterministic single-pass scanner equivalent to
@@ -2124,8 +2142,8 @@ function importPGN(pgnText,preText){
     //   absent tag leaves that name unset, never taken from a later game).
     if(typeof setPlayerWhite==='function'||typeof playerWhite!=='undefined'){
       // v1.2.4 round-156 (N01/N02/N18/N19): real tag pairs of the first game only.
-      const _pgnWhite=_hdrTags.white!==undefined?_hdrTags.white:undefined;
-      const _pgnBlack=_hdrTags.black!==undefined?_hdrTags.black:undefined;
+      const _pgnWhite=_hdrTags.white!==undefined?_pgnDecodeTagValue(_hdrTags.white):undefined;
+      const _pgnBlack=_hdrTags.black!==undefined?_pgnDecodeTagValue(_hdrTags.black):undefined;
       if(typeof setPlayerWhite==='function')setPlayerWhite(_pgnWhite);else playerWhite=_pgnWhite;
       if(typeof setPlayerBlack==='function')setPlayerBlack(_pgnBlack);else playerBlack=_pgnBlack;
       // If the human player's slot has a name (and it's not the default "你"/"You"
