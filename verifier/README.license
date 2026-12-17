@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-168，2026-12-17）**：`chess.html` SHA-256 `08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12`
-> / 2033626 B / 32951 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-169，2026-12-17）**：`chess.html` SHA-256 `0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15`
+> / 2046502 B / 33154 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -656,5 +656,23 @@ v1.2.4 round-165/166 (2026-12-17): round-165 planning + round-166 closeout —
     N7/N8a-N8d expectations stay RED and N8-bench stays GREEN; the v13
     source-gate twin/helper static check (check 39) is active. V3-45 is kept
     as a historical sentinel and is not represented as a new round-165 regression.
-  - Current chess.html pin unchanged: 32,741 LF / 2,020,632 B / SHA-256
-    `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`.
+  - At the round-166 checkpoint the chess.html pin was 32,741 LF / 2,020,632 B / SHA-256
+    `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057` (historical;
+    superseded by the current round-168 pin recorded at the top of this file).
+
+
+v1.2.4 round-167 (2026-12-17): verifier harness/test updates in round-167
+  (r67-bench.js, round96-behavior-checks.js and the v13 lead tests); no new
+  directory or classification change; chess.html pin
+  dee8990e3ec716d3e54b49816481f9a909646dd159c2d66f14a986bb2d1f972a.
+
+v1.2.4 round-168 (2026-12-17): verifier updates (r62 baseline-debt isolation,
+  atomic/rename/recovery/teardown test strengthening); no new directory or
+  classification change; chess.html pin
+  08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12.
+
+
+v1.2.4 round-169 (2026-12-17): verifier updates (r62 RESULT/exit consistency,
+  r67-bench syntax-boundary extraction, round96/112/113/114/115/166 fixture and
+  assertion strengthening); no new directory or classification change;
+  chess.html pin 0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15.

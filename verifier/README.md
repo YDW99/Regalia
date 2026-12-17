@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-168，2026-12-17）**：`chess.html` SHA-256 `08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12`
-> / 2033626 B / 32951 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-169，2026-12-17）**：`chess.html` SHA-256 `0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15`
+> / 2046502 B / 33154 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -527,6 +527,24 @@ asserted here.
   `96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`.
 
 
+## v13 round-167 (2026-12-17)
+
+- CodeRabbit 104-finding triage (87 adopted); verifier side: r67-bench.js and
+  round96-behavior-checks.js join the trusted snapshot; workflow-contract
+  branch propagation/reachability/www fixtures; eval-contract empty-Elo submit;
+  pgn-clock-nag cache snapshot; multipv-display exact index; o04 independent
+  board snapshot; saf-i18n executed callback; o03 harness Move Overhead
+  persistence; chromium --git-rev stats.html; MainActivity revision read;
+  game-runtime 4 fixtures (__aiMoves, request C, __c7Run per-case, revision);
+  init-recovery 4 fixtures; recovery-v2 real save entry; teardown lock-body
+  boundary; saf-read interrupted observe/wait/confirm/join; wiki-facts
+  arithmetic thousands separators.
+- Counts: source-gates 40/40 & 27/27; integration 20/20 & 19/19; 30 run_guard
+  green; round114 11 scripts / 628 at that checkpoint; round113-eval 56/56;
+  workflow 14; round115 5/122; round116 3/37; round96 48/48; r67-bench OK.
+- Bundle pin: 32,926 LF / 2,031,710 B / SHA-256
+  dee8990e3ec716d3e54b49816481f9a909646dd159c2d66f14a986bb2d1f972a.
+
 ## v13 round-168 (2026-12-17)
 
 - A01/A02: wall-clock thresholds in round114-stats-tactics-contract-test.js and
@@ -561,3 +579,45 @@ asserted here.
   nine ledger headers and wiki bundle facts updated (java-lines 20,997).
 - D04: D06 311-finding source-ID ledger backfilled in PATCH-NOTES (round-168
   appendix; P1 11 / P2 103 / P3 197).
+
+## v13 round-169 (2026-12-17)
+
+- New CodeRabbit batch triage: 124 findings (104 adopted / 5 covered / 3 not
+  worth / 0 false positive / 12 heavy deferred); coverage includes two review
+  batches (08:57Z on 9ec47672 and 10:10Z on 1b1edab3).
+- r62-negative-tests.sh: RESULT/exit/FAIL three-way consistency, rejects
+  abnormal exits (e.g. 143) and rc=0 with failures while keeping the documented
+  baseline-debt isolation (13 exact labels; NOT all-green).
+- r67-bench.js: helper extraction uses a string/comment/regex-aware brace range
+  (syntax boundary), no longer relying on closing-brace indentation.
+- round96-behavior-checks.js: real blank-line split case and write->flush->marker
+  ordering assertion for the two-arg UCI write path.
+- round113-workflow-contract-test.js: REGALIA_STAGE_MANIFEST only in the then
+  branch; run_queued records branch depth and only a top-level flush counts.
+- round112/113eval/114/115/166 fixtures: Elo call increments, real input value
+  semantics, atomic legacy-temp ownership, pgn-rename controlled B05 race,
+  o03 production refresh decision, chromium nav pre-assert, game-runtime
+  --git-rev single source + charCodeAt scan work + turnClocks C1-4 fixture,
+  heatmap/notification/recovery-v2(80)/modal/ui-feedback(68) strengthening,
+  init-recovery constant parsing scope, run-all OSError per-check reporting,
+  batch-lifecycle engineStop epoch, teardown FakeProcess + FIFO readyok,
+  failed-reset/fileio brace scanners, saf-read-generation blocked B.
+- Heavy lift: r67-bench.js / round96-behavior-checks.js execute candidate JS in
+  isolated node child processes (node --permission --allow-fs-read=<harness>
+  when supported; stdin source; minimal env/cwd; random-token single-line JSON
+  result channel; original 1000/3000/5000ms bounds retained; parent decides).
+  workflow-contract asserts the pull_request harness bootstrap fallback (pin
+  1b1edab3…, v11/v13 still from base, never PR head) -> 15 checks. init-recovery
+  prechecks fixture dependencies and reports unsupported historical revisions
+  as SKIPPED (78) instead of a behavioral failure; stats-tactics adds a
+  spawnSync watchdog proving the old /;.*$/ implementation is rejected.
+  round166-saf-read-generation-test now asserts the two-phase PGN read contract
+  (new selection does not kill the earlier read; explicit cancel still does).
+- Counts: round114 11 scripts / 670 (Chromium opt-in 12 / 696, 26 checks);
+  round115 5/157; round116 3/37; round113-eval 58/58; workflow 15; round96
+  49/49; atomic 16/16; round112 8/8 (pgn-rename 46/46); r62 exit 0; source-gates
+  40/40 & 27/27; integration 20/20 & 19/19; lint 0 errors / 43 warnings.
+- Bundle rebuilt deterministically: 33,154 LF / 2,046,502 B / SHA-256
+  0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15;
+  v11/v13 pins, nine ledger headers and wiki bundle facts updated
+  (java-lines 21,516).

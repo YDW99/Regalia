@@ -68,11 +68,25 @@ def expect_assertion(call, marker: str | None = None) -> str:
 
 
 def copy_payload(destination: Path) -> None:
+    sources = list(payload_files(ROOT))
     present = set()
-    for source in payload_files(ROOT):
+    for source in sources:
         relative = source.relative_to(ROOT)
         present.add(relative)
+        # round-169 (#86): the temp worktree keeps the HEAD type of a path. Clear
+        #   any conflicting file (when the payload now needs a directory) or
+        #   directory (when it now needs a file) BEFORE copying, while keeping the
+        #   real .git pointer untouched; otherwise copy2/mkdir fails or the prune
+        #   below deletes the freshly copied file.
+        for ancestor in relative.parents:
+            if not ancestor.parts or ancestor.parts[0] == ".git":
+                break
+            existing = destination / ancestor
+            if existing.exists() and not existing.is_dir():
+                existing.unlink()
         target = destination / relative
+        if target.is_dir():
+            shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
     # v1.2.4 round-160 (N35): a worktree created from HEAD keeps the HEAD copy of

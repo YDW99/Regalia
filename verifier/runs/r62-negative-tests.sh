@@ -188,12 +188,27 @@ check_baseline_debt() { # $1=verifier  $2=script  $3=allowed-FAIL regex
   printf '%s\n' "$_result"
   _failn=$(printf '%s\n' "$_out" | grep -c 'FAIL ' || true)
   _claim=$(printf '%s\n' "$_result" | sed -n 's/.*RESULT: [0-9]* passed, \([0-9]*\) failed.*/\1/p')
-  if [ "$_rc" -eq 0 ] && [ "$_failn" -eq 0 ]; then
-    echo "$1 baseline clean"
-    return 0
-  fi
+  # round-169 (#79/#80/#81): exit code, RESULT summary and FAIL lines must agree.
   if [ -z "$_claim" ] || [ "$_claim" != "$_failn" ]; then
     echo "$1 RESULT marker missing or malformed (claimed='$_claim', FAIL lines='$_failn') - cannot clear the baseline-debt allowance" >&2
+    FAILED=$((FAILED+1)); return 1
+  fi
+  if [ "$_rc" -eq 0 ]; then
+    if [ "$_failn" -eq 0 ]; then
+      echo "$1 baseline clean (RESULT marker verified: 0 failed)"
+      return 0
+    fi
+    echo "$1 exited 0 while reporting $_failn failure(s) - inconsistent result" >&2
+    FAILED=$((FAILED+1)); return 1
+  fi
+  # Assertion failures exit 1 in v1/v2/v3; a kill/crash exit (e.g. 143) must not
+  # be excused by an otherwise matching RESULT summary.
+  if [ "$_rc" -ne 1 ]; then
+    echo "$1 exited with unexpected status $_rc (assertion failures use exit 1)" >&2
+    FAILED=$((FAILED+1)); return 1
+  fi
+  if [ "$_failn" -lt 1 ]; then
+    echo "$1 exited 1 with a zero-failure RESULT marker - inconsistent result" >&2
     FAILED=$((FAILED+1)); return 1
   fi
   _unexpected=$(printf '%s\n' "$_out" | grep 'FAIL ' | sed 's/^ *//' | grep -Ev "$3" || true)
@@ -237,13 +252,23 @@ printf '%s\n' "$_V3RESULT"
 _V3RESULTN=$(printf '%s\n' "$_V3OUT" | grep -c "RESULT")
 _V3FAILN=$(printf '%s\n' "$_V3OUT" | grep -c "^FAIL ")
 _V3CLAIM=$(printf '%s\n' "$_V3RESULT" | sed -n 's/.*RESULT: [0-9]* passed, \([0-9]*\) failed.*/\1/p')
-if [ "$_V3RC" -ne 0 ] && [ "$_V3RESULTN" -lt 1 ]; then
-  echo "v3 exited WITHOUT a final RESULT marker (crash/kill mid-run) — an incomplete baseline can never clear the allowance" >&2
+if [ "$_V3RESULTN" -lt 1 ] || [ -z "$_V3CLAIM" ] || [ "$_V3CLAIM" != "$_V3FAILN" ]; then
+  echo "v3 RESULT marker missing or malformed (present='$_V3RESULTN', claimed='$_V3CLAIM', FAIL lines printed='$_V3FAILN') — truncated/tampered harness output cannot clear the allowance" >&2
   FAILED=$((FAILED+1))
-elif [ "$_V3RC" -ne 0 ] && { [ -z "$_V3CLAIM" ] || [ "$_V3CLAIM" != "$_V3FAILN" ]; }; then
-  echo "v3 RESULT marker missing or malformed (claimed='$_V3CLAIM', FAIL lines printed='$_V3FAILN') — truncated/tampered harness output cannot clear the allowance" >&2
+elif [ "$_V3RC" -eq 0 ]; then
+  if [ "$_V3FAILN" -ne 0 ]; then
+    echo "v3 exited 0 while reporting $_V3FAILN failure(s) — inconsistent result" >&2
+    FAILED=$((FAILED+1))
+  else
+    echo "v3 baseline clean (RESULT marker verified: 0 failed)"
+  fi
+elif [ "$_V3RC" -ne 1 ]; then
+  echo "v3 exited with unexpected status $_V3RC (assertion failures use exit 1) — an abnormal exit cannot clear the allowance" >&2
   FAILED=$((FAILED+1))
-elif [ "$_V3RC" -ne 0 ]; then
+elif [ "$_V3FAILN" -lt 1 ]; then
+  echo "v3 exited 1 with a zero-failure RESULT marker — inconsistent result" >&2
+  FAILED=$((FAILED+1))
+else
   # v1.2.4 round-168 (C08): V3_BASELINE_DEBT adds the 9 checks that already fail on 530ab87
   #   (G2a, G4a, G5b, V3-40, V3-40b, V3-41, V3-43, V3-44, V3-45) to the V3-46/V3-47 allowance.
   _V3UNEXPECTED=$(printf '%s\n' "$_V3OUT" | grep "^FAIL " | grep -Ev "$V3_BASELINE_DEBT" || true)
