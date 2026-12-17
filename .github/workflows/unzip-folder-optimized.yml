@@ -425,7 +425,12 @@ jobs:
             # v1.2.4 round-162 (N25): only a branch push may repair gradlew — a tag push
             #   never runs the commit job for a branch tree.
             REPAIR_OK="true"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.confirm_overwrite }}" = "true" ]; then
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.confirm_overwrite }}" = "true" ] && [ "${{ github.ref_type }}" = "branch" ]; then
+            # v1.2.4 round-167 (N07): the commit job's own `if` also requires
+            #   ref_type == branch. A dispatch on a TAG with confirm_overwrite=true
+            #   skips that job, so repairing here would chmod the candidate tree to
+            #   0755 and let the gate verify the repaired mode — laundering a
+            #   100644 regression into a green run.
             REPAIR_OK="true"
           fi
           if [ "$ZIP_EXISTS" = "true" ] && [ "$REPAIR_OK" = "true" ]; then
@@ -477,12 +482,19 @@ jobs:
           #   --strip-components=1 the two `test -f` guards fail silently under
           #   `set -e` and the whole verifier_gate job exits 1 before the battery
           #   ever runs (observed on run 47741692985).
-          if ! git archive "$TRUSTED_SHA" verifier/v11 verifier/v13 | tar -x --strip-components=1 -C /tmp/trusted-verifier; then
-            echo "::error::trusted object $TRUSTED_SHA has no complete verifier/v11 + verifier/v13 archive"
+          # v1.2.4 round-167 (N08): the battery EXECUTES two verifier/runs
+          #   harnesses that FIX-19 did not cover; take them from the same
+          #   trusted object, they stay at verifier/runs/ in the gate tree.
+          if ! git archive "$TRUSTED_SHA" verifier/v11 verifier/v13 \
+              verifier/runs/r67-bench.js verifier/runs/round96-behavior-checks.js \
+              | tar -x --strip-components=1 -C /tmp/trusted-verifier; then
+            echo "::error::trusted object $TRUSTED_SHA has no complete verifier/v11 + verifier/v13 + verifier/runs harness archive"
             exit 1
           fi
           test -f /tmp/trusted-verifier/v11/source-gate.py
           test -f /tmp/trusted-verifier/v13/source-gate.py
+          test -f /tmp/trusted-verifier/runs/r67-bench.js
+          test -f /tmp/trusted-verifier/runs/round96-behavior-checks.js
           chmod -R a-w /tmp/trusted-verifier
           echo "✅ trusted verifier: fixed object $TRUSTED_SHA, $(find /tmp/trusted-verifier -type f | wc -l) files (read-only)"
           : > /tmp/channel/extract-plan.tsv
@@ -529,6 +541,10 @@ jobs:
           # FIX-19: verifier/v11 and verifier/v13 hold the gate programs.
           #   They must be committed directly, never arrive in upload.zip.
           TRUSTED_VERIFIER_PREFIXES = ("verifier/v11/", "verifier/v13/")
+          # v1.2.4 round-167 (N08): the battery EXECUTES these two harnesses
+          #   from the gate tree, so upload.zip must not replace them.
+          TRUSTED_VERIFIER_FILES = ("verifier/runs/r67-bench.js",
+                                    "verifier/runs/round96-behavior-checks.js")
           # FIX-31: v13 source-gate forbids EVERY tracked file under
           #   src/main/jniLibs/ (not only *.so). Refuse the whole directory
           #   in preflight, at ANY nesting depth, case-insensitively.
@@ -604,7 +620,7 @@ jobs:
                       fail(f"member path contains an upload.zip directory component: {name!r}")
                   # FIX-19: the executable gate programs come from the
                   #   trusted snapshot, never from upload.zip.
-                  if target.startswith(TRUSTED_VERIFIER_PREFIXES):
+                  if target.startswith(TRUSTED_VERIFIER_PREFIXES) or target in TRUSTED_VERIFIER_FILES:
                       skipped.append(name)
                       continue
                   # FIX-31: the gate tree used to --exclude this directory,
@@ -910,7 +926,13 @@ jobs:
           rm -rf verifier/v11 verifier/v13
           cp -a /tmp/trusted-verifier/v11 verifier/v11
           cp -a /tmp/trusted-verifier/v13 verifier/v13
-          chmod -R u+w verifier/v11 verifier/v13
+          # v1.2.4 round-167 (N08): the battery executes these two from the gate
+          #   tree, so they come from the trusted snapshot too. Path and ROOT
+          #   (__dirname/../..) stay unchanged, so the battery call shape does not.
+          mkdir -p verifier/runs
+          cp -a /tmp/trusted-verifier/runs/r67-bench.js verifier/runs/r67-bench.js
+          cp -a /tmp/trusted-verifier/runs/round96-behavior-checks.js verifier/runs/round96-behavior-checks.js
+          chmod -R u+w verifier/v11 verifier/v13 verifier/runs
           git init -q
           # FIX-42: rebuild the index from the REAL tracked set, not from a
           #   bare `git add -A`. A fresh repo has no memory of what the PR

@@ -38,21 +38,18 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  # Include the ref: a rejected run (e.g. manual dispatch on main) must not
-  # cancel an in-flight publish on the upload branch.
-  group: publish-wiki-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  publish:
-    name: Verify the wiki sources, then publish
+  # v1.2.4 round-167 (N02/N03): GitHub matches concurrency group names
+  #   CASE-INSENSITIVELY, so a group keyed on github.ref puts a run of the
+  #   case-variant branch `Upload` into the `upload` group: that run would
+  #   cancel the in-flight publish and then be rejected by the shell guard,
+  #   leaving neither published. A job-level group is entered only through
+  #   `needs`, so the exact (case-sensitive) ref check runs in this job first
+  #   and the publish job below is the group's only member.
+  guard:
+    name: Require the upload branch
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # contents: write only so the GITHUB_TOKEN fallback has a chance to work;
-    # the job never pushes to this repository.
-    permissions:
-      contents: write
+    timeout-minutes: 5
     steps:
       - name: Require the upload branch
         run: |
@@ -63,6 +60,20 @@ jobs:
             exit 1
           fi
 
+  publish:
+    name: Verify the wiki sources, then publish
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      # Only an exact refs/heads/upload run ever gets here (guard above).
+      group: publish-wiki-upload
+      cancel-in-progress: true
+    # contents: write only so the GITHUB_TOKEN fallback has a chance to work;
+    # the job never pushes to this repository.
+    permissions:
+      contents: write
+    steps:
       - name: Check out the repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 

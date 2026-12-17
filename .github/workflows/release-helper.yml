@@ -208,24 +208,60 @@ jobs:
               return collected;
             };
 
+            // v1.2.4 round-167 (N05): one unpaginated compareCommits call stops
+            //   at 250 commits and only warned in the log. Paginate it (any paging
+            //   parameter lifts the 250 cap) and say "incomplete" in the BODY: the
+            //   text below is produced through the degraded path, which is also
+            //   what refuses to overwrite an exact existing auto body.
+            const compareAllCommits = async (base, head) => {
+              const PER_PAGE = 100;
+              const MAX_PAGES = 10;
+              const collected = [];
+              let total = null;
+              let truncated = false;
+              for (let page = 1; page <= MAX_PAGES; page++) {
+                const { data } = await github.rest.repos.compareCommits({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  base,
+                  head,
+                  per_page: PER_PAGE,
+                  page,
+                });
+                if (typeof data.total_commits === 'number') total = data.total_commits;
+                const batch = data.commits || [];
+                collected.push(...batch);
+                if (batch.length < PER_PAGE) break;
+                if (page === MAX_PAGES) {
+                  truncated = true;
+                  console.log(
+                    `::warning::compareCommits(${base}...${head}) hit the ` +
+                    `${MAX_PAGES * PER_PAGE}-commit local cap; the changelog is incomplete.`);
+                }
+              }
+              if (total !== null && collected.length < total) truncated = true;
+              if (truncated) {
+                console.log(
+                  `::warning::compareCommits(${base}...${head}) is incomplete: ` +
+                  `${collected.length} of ${total === null ? 'an unknown' : total} commits.`);
+              }
+              return { commits: collected, truncated };
+            };
+
             if (previousRelease) {
               try {
                 // A successful comparison is authoritative, INCLUDING a
                 //   legitimate zero-commit range, which must stay empty.
-                const { data: comparison } = await github.rest.repos.compareCommits({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  base: previousRelease.tag_name,
-                  head: release.tag_name,
-                });
-                commitsData = comparison.commits || [];
+                const compared = await compareAllCommits(
+                  previousRelease.tag_name, release.tag_name);
+                commitsData = compared.commits;
                 notesReady = true;
-                // compareCommits caps at 250 commits; surface that instead
-                //   of silently truncating the notes.
-                if (commitsData.length >= 250) {
-                  console.log(
-                    '::warning::compareCommits returned the 250-commit cap; ' +
-                    'release notes may be truncated.');
+                if (compared.truncated) {
+                  degraded = true;
+                  degradedReason =
+                    `the tag-to-tag comparison returned only ${commitsData.length} commits ` +
+                    `between ${previousRelease.tag_name} and ${release.tag_name} (API / local cap). ` +
+                    'The list below is INCOMPLETE.';
                 }
               } catch (err) {
                 console.log(
