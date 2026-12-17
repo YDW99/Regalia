@@ -313,7 +313,7 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 # v1.2.4 round-169: code review batch (round-167/168 rounds) fixes; bundle rebuilt from
 #   chess.src. Historical pins stay in the ledger headers and wiki; this is the live pin.
 #   previous pin: 08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12 / 2033626 B / 32951 LF (round-168).
-BUNDLE_SHA256 = "0f7891d5bdba9bc3297fe9006e5d594428e7c2b3743a0cdbb0cfa357135f0f15"
+BUNDLE_SHA256 = "cca161d913d6548aa1ae4c5eb0e4a74c75d2bef9e536695be81079c905c44fec"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
