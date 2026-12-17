@@ -416,6 +416,13 @@ def main() -> int:
         "the option epoch still uses a non-atomic increment"
     assert "_evalOptionEpoch.incrementAndGet()" in production, \
         "the option epoch is no longer advanced atomically"
+    # round-169 (#119): the epoch advance must live in the production engineStop()
+    #   critical section, not merely somewhere in the file (teardown also advances it).
+    stop = method(production, "public void engineStop()")
+    assert "_evalOptionEpoch.incrementAndGet()" in stop, \
+        "engineStop() no longer advances the option epoch"
+    critical_section_containing(stop, "_evalOptionEpoch.incrementAndGet()")
+    print("PASS engineStop advances the option epoch inside _evalOptionLock")
     assert "epochAtBegin == _evalOptionEpoch.get()" in begin, \
         "the option publish is no longer epoch guarded"
     # v1.2.4 round-117 (R117-18): the epoch comparison and the _evalOptionsApplied

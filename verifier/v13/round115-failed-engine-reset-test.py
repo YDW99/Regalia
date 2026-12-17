@@ -68,21 +68,58 @@ def read_source(relative: str, revision: str | None) -> str:
     )
 
 
-def method(source: str, signature: str) -> str:
-    start = source.find(signature)
-    if start < 0:
-        raise AssertionError(f"missing production method: {signature}")
-    opening = source.find("{", start)
+def _matching_brace(source: str, opening: int) -> int:
+    """Index of the '}' that closes the '{' at opening, or -1.
+
+    String/char literals and comments are skipped: a naive brace counter terminates
+    early on a brace inside one, which silently truncated the extracted body.
+    """
     depth = 0
-    for index in range(opening, len(source)):
+    index = opening
+    length = len(source)
+    while index < length:
         char = source[index]
-        if char == "{":
+        if char == '"':
+            index += 1
+            while index < length and source[index] != '"':
+                if source[index] == "\\":
+                    index += 1
+                index += 1
+        elif char == "'":
+            index += 1
+            while index < length and source[index] != "'":
+                if source[index] == "\\":
+                    index += 1
+                index += 1
+        elif char == "/" and index + 1 < length and source[index + 1] == "/":
+            while index < length and source[index] != "\n":
+                index += 1
+            continue
+        elif char == "/" and index + 1 < length and source[index + 1] == "*":
+            index += 2
+            while index + 1 < length and not (source[index] == "*" and source[index + 1] == "/"):
+                index += 1
+            index += 1
+        elif char == "{":
             depth += 1
         elif char == "}":
             depth -= 1
             if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unterminated production method: {signature}")
+                return index
+        index += 1
+    return -1
+
+
+def method(source: str, signature: str) -> str:
+    """Return one method verbatim, skipping string/char literals and comments."""
+    start = source.find(signature)
+    if start < 0:
+        raise AssertionError(f"missing production method: {signature}")
+    opening = source.find("{", start)
+    end = _matching_brace(source, opening)
+    if end < 0:
+        raise AssertionError(f"unterminated production method: {signature}")
+    return source[start : end + 1]
 
 
 def toolchain() -> tuple[str, str]:
@@ -148,7 +185,10 @@ public final class @@CLASS@@ {
   final Object _evalOptionLock = new Object();
   volatile boolean _evalDeepBatchRequested = true;
   final Object _discardFlagLock = new Object();
+  // The fixed baseline resets the single boolean; the candidate resets the per-stop pending
+  // discard count (round-169 #120). Both fields exist so either shape compiles.
   volatile boolean _discardingPonderBestmove = true;
+  volatile int _pendingBestmoveDiscards = 1;
   final ConcurrentHashMap<Integer, Object> _multiPVData =
       new ConcurrentHashMap<Integer, Object>();
   static volatile boolean sEngineThreadDied = true;
@@ -266,7 +306,7 @@ public final class @@CLASS@@ {
       report("no stale batch-requested flag survives", !h._evalDeepBatchRequested,
              "requested=" + h._evalDeepBatchRequested);
       report("the discard flag that would swallow the first bestmove is cleared",
-             !h._discardingPonderBestmove, "discarding=" + h._discardingPonderBestmove);
+             h._pendingBestmoveDiscards == 0, "discards=" + h._pendingBestmoveDiscards);
       report("stale MultiPV rows are dropped", h._multiPVData.isEmpty(),
              "rows=" + h._multiPVData.size());
       report("the engine-thread-dead flag is cleared", !sEngineThreadDied,
@@ -279,14 +319,14 @@ public final class @@CLASS@@ {
       boolean second = false;
       try { h.cleanupFailedEngine(); } catch (Throwable t) { second = true; }
       report("a second cleanup is a harmless no-op",
-             !second && h.currentState == STATE_NONE && !h._discardingPonderBestmove,
+             !second && h.currentState == STATE_NONE && h._pendingBestmoveDiscards == 0,
              "threw=" + second);
 
       @@CLASS@@ bare = new @@CLASS@@();
       boolean bareThrew = false;
       try { bare.cleanupFailedEngine(); } catch (Throwable t) { bareThrew = true; }
       report("cleanup with no resources still resets the runtime state",
-             !bareThrew && !bare._discardingPonderBestmove
+             !bareThrew && bare._pendingBestmoveDiscards == 0
              && bare.currentState == STATE_NONE && !bare._evalDeepBatchActive,
              "threw=" + bareThrew);
     }

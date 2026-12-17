@@ -69,21 +69,58 @@ def read_source(relative: str, revision: str | None) -> str:
     )
 
 
-def method(source: str, signature: str) -> str:
-    start = source.find(signature)
-    if start < 0:
-        raise AssertionError(f"missing production method: {signature}")
-    opening = source.find("{", start)
+def _matching_brace(source: str, opening: int) -> int:
+    """Index of the '}' that closes the '{' at opening, or -1.
+
+    String/char literals and comments are skipped: a naive brace counter terminates
+    early on a brace inside one, which silently truncated the extracted body.
+    """
     depth = 0
-    for index in range(opening, len(source)):
+    index = opening
+    length = len(source)
+    while index < length:
         char = source[index]
-        if char == "{":
+        if char == '"':
+            index += 1
+            while index < length and source[index] != '"':
+                if source[index] == "\\":
+                    index += 1
+                index += 1
+        elif char == "'":
+            index += 1
+            while index < length and source[index] != "'":
+                if source[index] == "\\":
+                    index += 1
+                index += 1
+        elif char == "/" and index + 1 < length and source[index + 1] == "/":
+            while index < length and source[index] != "\n":
+                index += 1
+            continue
+        elif char == "/" and index + 1 < length and source[index + 1] == "*":
+            index += 2
+            while index + 1 < length and not (source[index] == "*" and source[index + 1] == "/"):
+                index += 1
+            index += 1
+        elif char == "{":
             depth += 1
         elif char == "}":
             depth -= 1
             if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unterminated production method: {signature}")
+                return index
+        index += 1
+    return -1
+
+
+def method(source: str, signature: str) -> str:
+    """Return one method verbatim, skipping string/char literals and comments."""
+    start = source.find(signature)
+    if start < 0:
+        raise AssertionError(f"missing production method: {signature}")
+    opening = source.find("{", start)
+    end = _matching_brace(source, opening)
+    if end < 0:
+        raise AssertionError(f"unterminated production method: {signature}")
+    return source[start : end + 1]
 
 
 def toolchain() -> tuple[str, str]:

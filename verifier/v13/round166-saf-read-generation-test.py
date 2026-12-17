@@ -17,18 +17,24 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Round-166 C06b: SAF PGN read generation contract (host-Java behavior).
+"""Round-166 C06b / round-169 finding 49: SAF PGN read delivery contract (host-Java).
 
 The production methods handlePGNImportResult / cancelPendingPgnRead /
 notifyPgnReadFailed / jsRequestIdLiteral / _takePendingPgnRequestId are extracted
 from SafPickerHelper.java and executed with a controllable read stub:
 
-  * two consecutive picks: the new pick interrupts the old read, the old read
-    finishes late (the stub ignores the interrupt just like a blocking provider)
-    and its result is discarded by the generation guard; the new pick wins;
-  * cancelPendingPgnRead interrupts the current read and bumps the generation;
+  * two consecutive picks BOTH deliver under their own requestId: the new pick
+    neither interrupts nor invalidates the earlier read (the page stashes A and
+    replays it when the replacement is invalid); A's finally keeps B's worker;
+  * a replacement that fails to read, or is empty, still lets the earlier read
+    deliver afterwards — only the page decides whether B is valid;
+  * cancelPendingPgnRead interrupts the tracked newest worker, bumps the
+    generation and suppresses the receipts of EVERY read in flight;
   * a current failure receipt carries the request id AND its generation;
-  * a stale failure after a newer pick/cancel posts no receipt at all.
+  * a stale failure after cancel posts no receipt at all;
+  * an empty result (the NEW picker was cancelled) keeps the earlier read alive
+    (round-168 B06);
+  * the request-id claim still tags a second result of a claimed slot as #stale.
 """
 from pathlib import Path
 import os
@@ -109,12 +115,14 @@ jsid = extract_method(source, 'private static String jsRequestIdLiteral(String r
 take = extract_method(source, 'private String _takePendingPgnRequestId()')
 open_picker = extract_method(source, 'private void openCreateDocumentPicker(')
 
-check('_pgnReadGeneration.incrementAndGet()' in handle and '_pgnReadGeneration.get()' in handle,
-      'handlePGNImportResult bumps and checks the read generation')
+check('_pgnReadGeneration.incrementAndGet()' not in handle and '_pgnReadGeneration.get()' in handle,
+      'a new pick only reads the generation: it must not invalidate an earlier read')
+check('cancelPendingPgnRead();' not in handle and 'interrupt()' not in handle,
+      'a new pick neither cancels nor interrupts the earlier PGN read worker')
 check('notifyPgnReadFailed(requestId, readGeneration)' in handle,
       'failure receipt carries the read generation')
-check('_pgnReadGeneration.incrementAndGet()' in cancel,
-      'cancelPendingPgnRead bumps the generation so a late worker is stale')
+check('_pgnReadGeneration.incrementAndGet()' in cancel and 'inflight.interrupt()' in cancel,
+      'cancelPendingPgnRead bumps the generation and interrupts the tracked worker')
 check('onPGNFileReadFailed(" + jsRequestIdLiteral(requestId) + "," + generation' in notify,
       'notifyPgnReadFailed emits the generation as the second callback argument')
 check(open_picker.count('notifyExportCancelled(') >= 4 and 'notifyExportFailure(' not in open_picker
@@ -217,37 +225,88 @@ public final class SafReadGenerationHarness {
   }
 
   public static void main(String[] args) throws Exception {
-    // 1) consecutive picks: A starts and blocks; B starts, interrupts A, and wins.
+    // 1) round-169 (finding 49): consecutive picks BOTH deliver. Selecting B must not
+    //    interrupt A or discard its receipt: the page stashes A and replays it when B
+    //    turns out to be invalid. A's finally must not wipe B's worker reference.
     final SafReadGenerationHarness h = new SafReadGenerationHarness();
     blockSet.add("A"); blockSet.add("B"); contentByReq.put("A", "PGN_A"); contentByReq.put("B", "PGN_B");
     h._pendingPgnRequestId = "A"; h._pendingPgnRequestClaimed = false;
     h.handlePGNImportResult(new Intent());
     waitFor(() -> started.contains("A"), 2000L);
-    final Thread workerA = h._pgnReadThread; // v1.2.4 round-167 (K103): keep it, a fixed sleep proves nothing
+    final Thread workerA = h._pgnReadThread;
     h._pendingPgnRequestId = "B"; h._pendingPgnRequestClaimed = false;
     h.handlePGNImportResult(new Intent());
     waitFor(() -> started.contains("B"), 2000L);
-    final Thread workerB = h._pgnReadThread; // v1.2.4 round-168 (C06): B is blocked until this
-    //   reference is saved; an unblocked B could finish and clear _pgnReadThread first (random NPE).
-    released.add("B");
-    waitFor(() -> h.posted.size() >= 1, 2000L);
-    released.add("A"); // A ignores the interrupt and returns late
+    final Thread workerB = h._pgnReadThread;
+    boolean distinctWorkers = workerA != null && workerB != null && workerA != workerB;
+    released.add("A"); // A finishes while B is still reading
     workerA.join(2000L);
+    boolean bRefKept = h._pgnReadThread == workerB && workerB.isAlive();
+    boolean aDelivered = h.posted.size() == 1 && h.posted.get(0).contains("PGN_A")
+        && h.posted.get(0).contains("\"A\"") && !interruptedObserved.contains("A");
+    released.add("B");
     workerB.join(2000L);
-    boolean onlyB = h.posted.size() == 1 && h.posted.get(0).contains("PGN_B")
-        && h.posted.get(0).contains("\"B\"") && !h.posted.get(0).contains("PGN_A");
-    report("B18 consecutive imports: the newer pick wins and the late old read is discarded",
-           onlyB && interruptedObserved.contains("A") && !workerA.isAlive() && !workerB.isAlive(),
+    boolean bothDelivered = h.posted.size() == 2 && h.posted.get(1).contains("PGN_B")
+        && h.posted.get(1).contains("\"B\"") && !h.posted.get(1).contains("PGN_A")
+        && h._pgnReadThread == null;
+    report("F49 consecutive picks both deliver under their own requestId and A is not interrupted",
+           distinctWorkers && bRefKept && aDelivered && bothDelivered
+           && !workerA.isAlive() && !workerB.isAlive(),
            "posted=" + h.posted + " interruptedA=" + interruptedObserved.contains("A")
-           + " workerA=" + workerA.isAlive() + " workerB=" + workerB.isAlive());
+           + " bRefKept=" + bRefKept + " workerA=" + workerA.isAlive()
+           + " workerB=" + workerB.isAlive());
 
-    // 2) cancel interrupts the active read and invalidates its result.
+    // 2) round-169 (finding 49): a replacement that FAILS to read still leaves the earlier
+    //    read deliverable. The failure receipt carries B's id (the page rolls back to A).
+    final SafReadGenerationHarness bf = new SafReadGenerationHarness();
+    blockSet.add("A2"); failSet.add("B2"); contentByReq.put("A2", "PGN_A2");
+    bf._pendingPgnRequestId = "A2"; bf._pendingPgnRequestClaimed = false;
+    bf.handlePGNImportResult(new Intent());
+    waitFor(() -> started.contains("A2"), 2000L);
+    final Thread workerA2 = bf._pgnReadThread;
+    bf._pendingPgnRequestId = "B2"; bf._pendingPgnRequestClaimed = false;
+    bf.handlePGNImportResult(new Intent());
+    waitFor(() -> bf.posted.size() >= 1, 2000L);
+    String bFailJs = bf.posted.isEmpty() ? "" : bf.posted.get(0);
+    boolean bFailReceipt = bFailJs.contains("onPGNFileReadFailed(\"B2\",")
+        && bFailJs.matches(".*onPGNFileReadFailed\\(\"B2\",[0-9]+\\).*");
+    released.add("A2");
+    workerA2.join(2000L);
+    report("F49 a failed replacement still lets the earlier read deliver",
+           bFailReceipt && bf.posted.size() == 2 && bf.posted.get(1).contains("PGN_A2")
+           && bf.posted.get(1).contains("\"A2\"") && !workerA2.isAlive()
+           && !interruptedObserved.contains("A2"),
+           "posted=" + bf.posted + " interruptedA2=" + interruptedObserved.contains("A2"));
+
+    // 3) round-169 (finding 49): an EMPTY replacement is delivered as a success receipt with
+    //    its own id; the earlier read must still be alive and deliver afterwards (the page
+    //    sees empty content, calls _pgnFileReadUnconfirmed() and replays A).
+    final SafReadGenerationHarness be = new SafReadGenerationHarness();
+    blockSet.add("A3"); contentByReq.put("A3", "PGN_A3"); contentByReq.put("B3", "");
+    be._pendingPgnRequestId = "A3"; be._pendingPgnRequestClaimed = false;
+    be.handlePGNImportResult(new Intent());
+    waitFor(() -> started.contains("A3"), 2000L);
+    final Thread workerA3 = be._pgnReadThread;
+    be._pendingPgnRequestId = "B3"; be._pendingPgnRequestClaimed = false;
+    be.handlePGNImportResult(new Intent());
+    waitFor(() -> be.posted.size() >= 1, 2000L);
+    boolean emptyB = be.posted.size() == 1 && be.posted.get(0).contains("\"requestId\":\"B3\"")
+        && !be.posted.get(0).contains("PGN_A3");
+    released.add("A3");
+    workerA3.join(2000L);
+    report("F49 an empty replacement does not discard the earlier read",
+           emptyB && be.posted.size() == 2 && be.posted.get(1).contains("PGN_A3")
+           && be.posted.get(1).contains("\"A3\"") && !workerA3.isAlive()
+           && !interruptedObserved.contains("A3"),
+           "posted=" + be.posted + " interruptedA3=" + interruptedObserved.contains("A3"));
+
+    // 4) cancelPendingPgnRead still interrupts the tracked worker and invalidates its result.
     final SafReadGenerationHarness c = new SafReadGenerationHarness();
     blockSet.add("C"); contentByReq.put("C", "PGN_C");
     c._pendingPgnRequestId = "C"; c._pendingPgnRequestClaimed = false;
     c.handlePGNImportResult(new Intent());
     waitFor(() -> started.contains("C"), 2000L);
-    final Thread workerC = c._pgnReadThread; // captured before cancel clears the field
+    final Thread workerC = c._pgnReadThread;
     c.cancelPendingPgnRead();
     released.add("C");
     workerC.join(2000L);
@@ -256,7 +315,30 @@ public final class SafReadGenerationHarness {
            "interrupted=" + interruptedObserved.contains("C") + " posted=" + c.posted
            + " alive=" + workerC.isAlive());
 
-    // 3) current failure receipt carries requestId AND generation.
+    // 5) round-169 (finding 49): an explicit cancel invalidates EVERY read in flight, not
+    //    only the newest; the tracked newest worker is also interrupted.
+    final SafReadGenerationHarness mx = new SafReadGenerationHarness();
+    blockSet.add("M1"); blockSet.add("M2");
+    contentByReq.put("M1", "PGN_M1"); contentByReq.put("M2", "PGN_M2");
+    mx._pendingPgnRequestId = "M1"; mx._pendingPgnRequestClaimed = false;
+    mx.handlePGNImportResult(new Intent());
+    waitFor(() -> started.contains("M1"), 2000L);
+    final Thread workerM1 = mx._pgnReadThread;
+    mx._pendingPgnRequestId = "M2"; mx._pendingPgnRequestClaimed = false;
+    mx.handlePGNImportResult(new Intent());
+    waitFor(() -> started.contains("M2"), 2000L);
+    final Thread workerM2 = mx._pgnReadThread;
+    mx.cancelPendingPgnRead();
+    released.add("M1"); released.add("M2");
+    workerM1.join(2000L);
+    workerM2.join(2000L);
+    report("F49 cancelPendingPgnRead invalidates all in-flight reads and interrupts the newest",
+           mx.posted.isEmpty() && interruptedObserved.contains("M2")
+           && !workerM1.isAlive() && !workerM2.isAlive(),
+           "posted=" + mx.posted + " interruptedM2=" + interruptedObserved.contains("M2")
+           + " aliveM1=" + workerM1.isAlive() + " aliveM2=" + workerM2.isAlive());
+
+    // 6) current failure receipt carries requestId AND generation.
     final SafReadGenerationHarness f = new SafReadGenerationHarness();
     failSet.add("D");
     f._pendingPgnRequestId = "D"; f._pendingPgnRequestClaimed = false;
@@ -268,7 +350,7 @@ public final class SafReadGenerationHarness {
            f.posted.size() == 1 && failJs.contains("onPGNFileReadFailed(\"D\",") && hasGen,
            "posted=" + f.posted);
 
-    // 4) stale failure: E fails late after a cancel — no receipt may reach the page.
+    // 7) stale failure: E fails late after a cancel — no receipt may reach the page.
     final SafReadGenerationHarness s = new SafReadGenerationHarness();
     blockSet.add("E"); failSet.add("E");
     s._pendingPgnRequestId = "E"; s._pendingPgnRequestClaimed = false;
@@ -282,7 +364,7 @@ public final class SafReadGenerationHarness {
            s.posted.isEmpty() && !workerE.isAlive(),
            "posted=" + s.posted + " alive=" + workerE.isAlive());
 
-    // 5) teardown drops a worker result, then a later valid pick still succeeds.
+    // 8) teardown drops a worker result, then a later valid pick still succeeds.
     final SafReadGenerationHarness g = new SafReadGenerationHarness();
     blockSet.add("F"); contentByReq.put("F", "PGN_F");
     g._pendingPgnRequestId = "F"; g._pendingPgnRequestClaimed = false;
@@ -298,7 +380,7 @@ public final class SafReadGenerationHarness {
            g.posted.size() == 2 && g.posted.get(1).contains("PGN_G"),
            "posted=" + g.posted);
 
-    // 6) v1.2.4 round-168 (B06): an empty result (the NEW picker was cancelled) releases only
+    // 9) v1.2.4 round-168 (B06): an empty result (the NEW picker was cancelled) releases only
     //    the new slot; the earlier picked PGN read keeps running and still delivers.
     final SafReadGenerationHarness k = new SafReadGenerationHarness();
     blockSet.add("H"); contentByReq.put("H", "PGN_H");
@@ -316,6 +398,25 @@ public final class SafReadGenerationHarness {
            stillAlive && k.posted.size() == 1 && k.posted.get(0).contains("PGN_H") && !workerH.isAlive(),
            "aliveAfterCancel=" + stillAlive + " gen=" + genBefore + "->" + k._pgnReadGeneration.get()
            + " posted=" + k.posted);
+
+    // 10) round-122 (R122-14): the request-id claim is preserved — a second result for an
+    //     already claimed slot is delivered under the #stale id, never the active id.
+    final SafReadGenerationHarness q = new SafReadGenerationHarness();
+    contentByReq.put("Q", "PGN_Q"); contentByReq.put("Q#stale", "PGN_QS");
+    q._pendingPgnRequestId = "Q"; q._pendingPgnRequestClaimed = false;
+    q.handlePGNImportResult(new Intent());
+    waitFor(() -> started.contains("Q"), 2000L);
+    q.handlePGNImportResult(new Intent()); // slot still claimed: no new picker opened
+    waitFor(() -> started.contains("Q#stale"), 2000L);
+    waitFor(() -> q.posted.size() >= 2, 2000L);
+    boolean sawQ = false, sawStale = false;
+    for (String p : q.posted) {
+      if (p.contains("\"requestId\":\"Q\"")) sawQ = true;
+      if (p.contains("\"requestId\":\"Q#stale\"")) sawStale = true;
+    }
+    report("R122 the request-id claim tags a second result of the claimed slot as stale",
+           sawQ && sawStale && started.contains("Q#stale"),
+           "posted=" + q.posted + " started=" + started);
     System.out.println("SafReadGenerationHarness: passed=" + passed + " failed=" + failed);
     if (failed != 0) throw new AssertionError("round166 SAF read generation contract failed");
   }

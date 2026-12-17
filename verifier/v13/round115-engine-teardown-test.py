@@ -371,7 +371,8 @@ public final class WriteBoundaryHarness {
   private final Object stateLock = new Object();
   private volatile int currentState = 4;
   private volatile boolean _goIssuedForCurrentState = false;
-  private volatile boolean _discardingPonderBestmove = false;
+  // round-169 (#120): the single discard flag became a per-stop pending count.
+  private volatile int _pendingBestmoveDiscards = 0;
   private volatile long _lastStopSeq = 0;
   private volatile long _goDispatchSeq = 0;
   private volatile long _goClaimSeq = 0;
@@ -419,10 +420,20 @@ public final class WriteBoundaryHarness {
     }
     @Override public void flush() throws IOException { super.flush(); }
   }
+  // round-169 (#120): the write path only checks engineProcess != null; a local
+  //   Process double avoids depending on /bin/true existing on the host.
+  static final class FakeProcess extends Process {
+    @Override public java.io.OutputStream getOutputStream() { return new ByteArrayOutputStream(); }
+    @Override public java.io.InputStream getInputStream() { return new java.io.ByteArrayInputStream(new byte[0]); }
+    @Override public java.io.InputStream getErrorStream() { return new java.io.ByteArrayInputStream(new byte[0]); }
+    @Override public int waitFor() { return 0; }
+    @Override public int exitValue() { return 0; }
+    @Override public void destroy() {}
+  }
   WriteBoundaryHarness() throws Exception {
     writer = new InjectWriter(this);
     engineWriter = writer;
-    engineProcess = new ProcessBuilder("/bin/true").start();
+    engineProcess = new FakeProcess();
   }
   private boolean isProcessAlive() { return processAlive; }
   private void clearPendingMultiPvJs() {}
@@ -479,12 +490,12 @@ public final class WriteBoundaryHarness {
     active.writer.stopDuringGoWrite = true;
     boolean activeSent = active.sendUciCommand("go depth 1", 4);
     report("C01 a stop during the go write arms the discard flag and issues a post-write stop",
-           activeSent && active._goIssuedForCurrentState && active._discardingPonderBestmove
+           activeSent && active._goIssuedForCurrentState && active._pendingBestmoveDiscards > 0
                && active.writer.lines.size() == 2
                && "go depth 1".equals(active.writer.lines.get(0))
                && "stop".equals(active.writer.lines.get(1)),
            "sent=" + activeSent + " goIssued=" + active._goIssuedForCurrentState
-               + " discard=" + active._discardingPonderBestmove + " lines=" + active.writer.lines);
+               + " discards=" + active._pendingBestmoveDiscards + " lines=" + active.writer.lines);
 
     // 5) inactive discard-flag branch: the reader already claimed this go's bestmove
     //    while the write was in flight (_goClaimSeq == _goDispatchSeq). The stop must
@@ -495,10 +506,10 @@ public final class WriteBoundaryHarness {
     claimed.writer.claimDuringGoWrite = true;
     boolean claimedSent = claimed.sendUciCommand("go depth 1", 5);
     report("C01 a stop during the write does not arm the discard flag once the bestmove is claimed",
-           claimedSent && !claimed._goIssuedForCurrentState && !claimed._discardingPonderBestmove
+           claimedSent && !claimed._goIssuedForCurrentState && claimed._pendingBestmoveDiscards == 0
                && claimed.writer.lines.size() == 1 && "go depth 1".equals(claimed.writer.lines.get(0)),
            "sent=" + claimedSent + " goIssued=" + claimed._goIssuedForCurrentState
-               + " discard=" + claimed._discardingPonderBestmove + " lines=" + claimed.writer.lines
+               + " discards=" + claimed._pendingBestmoveDiscards + " lines=" + claimed.writer.lines
                + " claim=" + claimed._goClaimSeq + "/" + claimed._goDispatchSeq);
 
     System.out.println("WriteBoundaryHarness: passed=" + passed + " failed=" + failed);
@@ -535,7 +546,10 @@ public final class @@CLASS@@ {
   //   write-side compensation in sendUciCommand() can see a stop that lands while
   //   "go ponder" is being written.
   volatile long _stopRequestedSeq = 0;
+  // The fixed baseline still arms/clears the single boolean; the candidate counts pending
+  // discards per stopped search (round-169 #120). Both fields exist so either shape compiles.
   volatile boolean _discardingPonderBestmove = false;
+  volatile int _pendingBestmoveDiscards = 0;
   final Object _discardFlagLock = new Object();
   final Object stateLock = new Object();
   volatile int currentState = STATE_PONDER;
@@ -648,8 +662,8 @@ public final class @@CLASS@@ {
       report("stopPonder drops the stopped ponder's MultiPV rows",
              p._multiPVData.isEmpty(), "rows=" + p._multiPVData.size());
       report("stopPonder still arms the discard flag and sends stop",
-             p._discardingPonderBestmove && p.sent.contains("stop"),
-             "discarding=" + p._discardingPonderBestmove + " sent=" + p.sent);
+             p._pendingBestmoveDiscards == 1 && p.sent.contains("stop"),
+             "discards=" + p._pendingBestmoveDiscards + " sent=" + p.sent);
     }
 
     // --- round-117 (R117-19): an UNCOMMITTED ponder must arm nothing --------
@@ -667,8 +681,8 @@ public final class @@CLASS@@ {
       q._multiPVData.put(3, "row-3");
       q.stopPonder();
       report("an uncommitted ponder arms no discard flag and sends no stop",
-             !q._discardingPonderBestmove && !q.sent.contains("stop"),
-             "discarding=" + q._discardingPonderBestmove + " sent=" + q.sent);
+             q._pendingBestmoveDiscards == 0 && !q.sent.contains("stop"),
+             "discards=" + q._pendingBestmoveDiscards + " sent=" + q.sent);
       report("an uncommitted ponder keeps rows that may belong to an earlier search",
              q._multiPVData.size() == 1, "rows=" + q._multiPVData.size());
       report("an uncommitted ponder still leaves the state machine idle",
@@ -724,6 +738,59 @@ public final class @@CLASS@@ {
 }
 """
 
+
+
+READYOK_HARNESS = '''import java.util.ArrayDeque;
+public final class ReadyOkDequeueHarness {
+  private static final String TAG = "StockfishNative";
+  static final class Log {
+    static void d(String t,String m){}
+    static void w(String t,String m){}
+  }
+  static final class ReadyOkRequest {
+    final long sessionId;
+    final String label;
+    boolean cancelled=false;
+    ReadyOkRequest(long sessionId,String label){this.sessionId=sessionId;this.label=label;}
+    void cancelForTeardown(){cancelled=true;}
+  }
+  final Object _readyOkLock = new Object();
+  final ArrayDeque<ReadyOkRequest> _pendingReadyOkRequests = new ArrayDeque<ReadyOkRequest>();
+  volatile long _engineSessionId = 0;
+  volatile Thread _readyOkOwnerReader = null;
+@@DEQUEUE@@
+  public static void main(String[] args) {
+    ReadyOkDequeueHarness h = new ReadyOkDequeueHarness();
+    h._readyOkOwnerReader = Thread.currentThread();
+    h._engineSessionId = 7L;
+    ReadyOkRequest a = new ReadyOkRequest(7L,"A");
+    ReadyOkRequest b = new ReadyOkRequest(7L,"B");
+    h._pendingReadyOkRequests.add(a);
+    h._pendingReadyOkRequests.add(b);
+    ReadyOkRequest first = h.dequeueReadyOkRequest();
+    boolean firstOk = first == a && h._pendingReadyOkRequests.size() == 1
+        && h._pendingReadyOkRequests.peekFirst() == b;
+    ReadyOkRequest second = h.dequeueReadyOkRequest();
+    boolean secondOk = second == b && h._pendingReadyOkRequests.isEmpty();
+    ReadyOkRequest old = new ReadyOkRequest(6L,"OLD");
+    ReadyOkRequest c = new ReadyOkRequest(7L,"C");
+    h._pendingReadyOkRequests.add(old);
+    h._pendingReadyOkRequests.add(c);
+    ReadyOkRequest rejected = h.dequeueReadyOkRequest();
+    boolean oldOk = rejected == null && old.cancelled && h._pendingReadyOkRequests.size() == 1
+        && h._pendingReadyOkRequests.peekFirst() == c;
+    h._readyOkOwnerReader = new Thread();
+    ReadyOkRequest retired = h.dequeueReadyOkRequest();
+    boolean retiredOk = retired == null && h._pendingReadyOkRequests.size() == 1
+        && h._pendingReadyOkRequests.peekFirst() == c;
+    System.out.println("READYOK_FIFO first=" + firstOk + " second=" + secondOk
+        + " oldSession=" + oldOk + " retired=" + retiredOk);
+    if (!(firstOk && secondOk && oldOk && retiredOk)) {
+      throw new AssertionError("readyok dequeue contract failed");
+    }
+  }
+}
+'''
 
 def build(class_name: str, source: str, expect_old: bool) -> str:
     return (
@@ -878,6 +945,8 @@ def main() -> int:
 
     candidate = build("TeardownHarness", production, False)
     control = build("TeardownBaselineHarness", baseline_source, True)
+    readyok_src = READYOK_HARNESS.replace(
+        "@@DEQUEUE@@", method(production, "private ReadyOkRequest dequeueReadyOkRequest()"))
     boundary_src = (WRITE_BOUNDARY_HARNESS
                     .replace('@@SEND_COMMANDS@@',
                              method(production, 'private synchronized boolean sendUciCommand(String command)')
@@ -896,6 +965,7 @@ def main() -> int:
         (root / "src" / "TeardownHarness.java").write_text(candidate, encoding="utf-8")
         (root / "src" / "TeardownBaselineHarness.java").write_text(control, encoding="utf-8")
         (root / "src" / "WriteBoundaryHarness.java").write_text(boundary_src, encoding="utf-8")
+        (root / "src" / "ReadyOkDequeueHarness.java").write_text(readyok_src, encoding="utf-8")
         (root / "src" / "DeferDecisionHarness.java").write_text(defer_harness, encoding="utf-8")
         (root / "src" / "android" / "content").mkdir(parents=True)
         (root / "src" / "android" / "util").mkdir(parents=True)
@@ -918,6 +988,7 @@ def main() -> int:
              str(root / "src" / "TeardownHarness.java"),
              str(root / "src" / "TeardownBaselineHarness.java"),
              str(root / "src" / "WriteBoundaryHarness.java"),
+             str(root / "src" / "ReadyOkDequeueHarness.java"),
              str(root / "src" / "DeferDecisionHarness.java"),
              str(root / "src" / "android" / "content" / "Context.java"),
              str(root / "src" / "android" / "util" / "Log.java"),
@@ -937,7 +1008,8 @@ def main() -> int:
             subprocess.run([java, "-cp", str(classes), name],
                            text=True, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=120)
-            for name in ("TeardownHarness", "TeardownBaselineHarness", "WriteBoundaryHarness", "DeferDecisionHarness", "EloClampHarness")
+            for name in ("TeardownHarness", "TeardownBaselineHarness", "WriteBoundaryHarness",
+                         "ReadyOkDequeueHarness", "DeferDecisionHarness", "EloClampHarness")
         ]
     for result in results:
         print(result.stdout, end="")

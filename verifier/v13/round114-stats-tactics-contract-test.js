@@ -19,7 +19,7 @@
 
 /* Round 114 R-24: real SAN-to-statistics rendering for checks and checkmates. */
 'use strict';
-const fs=require('fs'),path=require('path'),vm=require('vm'),{execFileSync}=require('child_process');
+const fs=require('fs'),path=require('path'),vm=require('vm'),{execFileSync,spawnSync}=require('child_process');
 const H=require('./bundle-harness.js');
 const root=H.root,relative='src/main/assets/stats.html';
 const index=process.argv.indexOf('--git-rev'),revision=index>=0?process.argv[index+1]:null;
@@ -321,6 +321,37 @@ function renderWithEvals(pgn,evals){
   const stripSmall='a;'.repeat(2000)+'\n', stripBig='a;'.repeat(4000)+'\n';
   const sw1=scanWork('_pgmStripTrailingComments',stripSmall).work, sw2=scanWork('_pgmStripTrailingComments',stripBig).work;
   check(sw1>0&&sw2<=sw1*3+200,'A00 _pgmStripTrailingComments stays linear on a long ; line followed by a newline (scan work)',{a:sw1,b:sw2});
+  // v1.2.4 round-169: independent watchdog performance comparison. scanWork
+  //   instruments String primitives only, so a reintroduced /;.*$/ does its quadratic
+  //   backtracking inside the regex engine and still passes those counters. Run the
+  //   exact function source in a child node process under a hard wall-clock watchdog
+  //   (fail-closed on timeout, spawn error, signal or exception): the old regex must
+  //   be rejected by timeout, then the current linear implementation must pass the
+  //   same watchdog. The workload gap is several orders of magnitude, so four-way
+  //   parallel battery CPU contention cannot flip either verdict.
+  sandbox.__r168OldStripRegex=function(rest){return rest.replace(/;.*$/,' ');};
+  const perfWatchdog=fnSource=>{
+    const script=`
+      const fn=(${fnSource});
+      const input='a;'.repeat(${150000})+String.fromCharCode(10);
+      const out=fn(input);
+      if(out!==input){process.stderr.write('wrong output');process.exit(2);}
+      process.stdout.write('OK');
+    `;
+    const res=spawnSync(process.execPath,['-e',script],{
+      encoding:'utf8',timeout:1000,killSignal:'SIGKILL',
+      stdio:['ignore','pipe','pipe']
+    });
+    const timedOut=!!(res.error&&res.error.code==='ETIMEDOUT');
+    return {ok:!res.error&&res.status===0&&!res.signal&&res.stdout==='OK',timedOut,status:res.status,signal:res.signal};
+  };
+  const oldPerf=perfWatchdog(run('__r168OldStripRegex.toString()'));
+  check(!oldPerf.ok&&oldPerf.timedOut,'A00 independent watchdog rejects the old /;.*$/ implementation by timeout',oldPerf);
+  const curPerf=perfWatchdog(run('_pgmStripTrailingComments.toString()'));
+  check(curPerf.ok,'A00 independent watchdog accepts the current linear implementation within budget',curPerf);
+  sandbox.__r168BrokenStrip=function(){throw new Error('watchdog exception probe');};
+  const brokenPerf=perfWatchdog(run('__r168BrokenStrip.toString()'));
+  check(!brokenPerf.ok&&!brokenPerf.timedOut&&brokenPerf.status!==0&&brokenPerf.status!==null,'A00 independent watchdog fails closed on a child exception',brokenPerf);
 }
 if(failed){console.error(`round114-stats-tactics-contract: passed=${passed} failed=${failed}`);process.exitCode=1;}
 else console.log(`round114-stats-tactics-contract: OK passed=${passed}`);

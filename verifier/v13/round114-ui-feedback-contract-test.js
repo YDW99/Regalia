@@ -97,6 +97,21 @@ check(!/onFilePickerError\([^'\"]/.test(main),'MainActivity never interpolates a
 for(const reason of ['cancelled','empty_uri','no_data','io_error','ok']){
   check(statsJava.includes(`'${reason}'`),`StatsActivity emits the ${reason} export receipt`);
 }
+// round-169 (#118): extract the exact brace block of a Java statement.
+function javaBraceBlock(text,start){
+  const open=text.indexOf('{',start);if(open<0)return '';
+  let depth=0,i=open;
+  while(i<text.length){
+    const c=text[i];
+    if(c==='"'||c==="'"){const q=c;i++;while(i<text.length&&text[i]!==q){if(text[i]==='\\')i++;i++;}i++;continue;}
+    if(c==='/'&&text[i+1]==='/'){while(i<text.length&&text[i]!=='\n')i++;continue;}
+    if(c==='/'&&text[i+1]==='*'){i+=2;while(i+1<text.length&&!(text[i]==='*'&&text[i+1]==='/'))i++;i+=2;continue;}
+    if(c==='{')depth++;
+    else if(c==='}'){depth--;if(depth===0)return text.slice(open+1,i);}
+    i++;
+  }
+  return '';
+}
 const resultAt=statsJava.indexOf('protected void onActivityResult');
 const importAt=statsJava.indexOf('requestCode == REQUEST_CODE_IMPORT_PGN',resultAt);
 const exportBranch=statsJava.slice(resultAt,importAt);
@@ -108,6 +123,22 @@ check(exportBranch.indexOf('pendingExportHTML = null')>=0
       &&exportBranch.indexOf("'cancelled'")>=0,
       'StatsActivity still has both export-slot cleanup statements and the cancelled receipt');
 check(exportBranch.indexOf('pendingExportHTML = null')<exportBranch.indexOf("'cancelled')")&&exportBranch.indexOf('_statsExportInFlight = false')<exportBranch.indexOf("'cancelled')"),'StatsActivity consumes and clears its one-shot export slot before every result branch');
+// round-169 (#118): RESULT_CANCELED with data == null must still clear the slot.
+//   Require the two cleanup statements to be unconditional direct statements of the
+//   resultCode != RESULT_OK branch (not nested under an if (data != null) guard).
+const cancelAt=exportBranch.indexOf('if (resultCode != RESULT_OK)');
+const cancelBlock=cancelAt>=0?javaBraceBlock(exportBranch,cancelAt):'';
+const cancelCode=cancelBlock.replace(/\/\/[^\n]*/g,'');
+const cancelGuardPrefix=cancelCode.slice(0,cancelCode.indexOf('pendingExportHTML = null'));
+check(cancelAt>=0
+      &&cancelCode.indexOf('pendingExportHTML = null')>=0
+      &&cancelCode.indexOf('_statsExportInFlight = false')>=0
+      &&cancelCode.indexOf("'cancelled'")>=0
+      &&cancelCode.indexOf('pendingExportHTML = null')<cancelCode.indexOf("'cancelled'")
+      &&cancelCode.indexOf('_statsExportInFlight = false')<cancelCode.indexOf("'cancelled'")
+      &&cancelCode.indexOf('_statsExportWriting = true')<0
+      &&!/\bif\s*\(/.test(cancelGuardPrefix)&&!/\bdata\b/.test(cancelCode),
+      'StatsActivity RESULT_CANCELED with null data clears the export slot unconditionally before the cancelled receipt',cancelCode);
 check(statsJava.includes('private static final String JS_EXPORT_FAILED_RECEIPT')&&statsJava.includes("onStatsHTMLExported(false,'','io_error')"),'picker-launch and writer failures share the explicit io_error receipt');
 
 if(failed){
