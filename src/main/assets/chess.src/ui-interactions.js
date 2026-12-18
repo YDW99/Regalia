@@ -126,6 +126,10 @@ function _restoreClocks(snap){
   //   freezes the clock. Clearing/skipping that freeze here charged the prompt wait to the
   //   player on decline (and could flag-fall). Keep the marker/interval stopped while the
   //   prompt is still open; normal undo/redo without a prompt keeps the round-136 reset.
+  //   NOTE: `showDrawClaimPrompt` is NOT a local/parameter of this function — it is the
+  //   module-level `let` declared in ui.js. All chess.src/*.js files are inlined into ONE
+  //   <script> block by build-chess.py, so that binding is visible here at runtime; the
+  //   typeof guard keeps this safe if the modules are ever loaded separately.
   const _claimPauseLive=(typeof showDrawClaimPrompt!=='undefined'&&!!showDrawClaimPrompt);
   if(typeof window!=='undefined'&&!_claimPauseLive)window._clockPauseStart=null;
   const now=_monoNow();
