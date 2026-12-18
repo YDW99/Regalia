@@ -184,6 +184,10 @@ public class ChessWebViewClient extends WebViewClient {
                 return;
             }
             activity.initEngineAfterPermissions();
+            // v1.2.4 round-175 (P1-04): the main document is now ready — let the
+            // Activity replay any one-shot review/import handoff that arrived
+            // while chess.html was still loading (previously cleared and lost).
+            try { activity.onChessPageFinished(); } catch (Throwable t) { Log.w(TAG, "onChessPageFinished failed", t); }
         }
     }
 

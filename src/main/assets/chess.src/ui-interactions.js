@@ -976,7 +976,7 @@ if(_playerMoveFrom&&!gameOver){
 }else{
   selectedSquare=null;legalMvs=[];legalSet=new Set();
 }
-render();requestEngineEval();if(steps>0&&!_aiOpeningUndo&&!gameOver&&!setupMode&&gameState.currentTurn!==playerColor){doAIMove();}}
+render();requestEngineEval();if(steps>0&&!gameOver&&!setupMode&&gameState.currentTurn!==playerColor){doAIMove();}}
 
 function redoMove(){
 if(isAIThinking)return;
@@ -1027,6 +1027,10 @@ if(selectedSquare){
   }
 }else{legalMvs=[];legalSet=new Set();}
 moveRecords=nxt.moveRecords;lastMove=nxt.lastMove;gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
+// v1.2.4 round-175 (P1-06): redo can land on a terminal position (mate/stalemate/
+//   75-move/fivefold). Re-derive gameOver BEFORE _restoreClocks so the finished
+//   game does not disappear and its clock interval is not restarted.
+try{const _redoSt=gameStatus(gameState);if(_redoSt)_applyGameOver(_redoSt);}catch(e){console.warn('[UI] redo terminal status failed:',e?.message?e.message:e);}
 // v1.2.3 round-23 (Q3 fix): restore clocks from snapshot after redo too.
 _restoreClocks(nxt.clocks);
 // v1.2.4 round-123 (R123-11): 重做后本回合的拒绝记录失效（只在本回合有效）。

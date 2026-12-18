@@ -3496,6 +3496,11 @@ public class StockfishNative {
         synchronized (_discardFlagLock) {
             _isPondering = false;
             _pendingBestmoveDiscards = 0;
+            // v1.2.4 round-175 (P1-02): retire the go-claim ledger with the retired
+            //   engine. Leaving _goClaimSeq < _goDispatchSeq made the FIRST idle
+            //   engineStop() after recovery believe an old search still owed a
+            //   bestmove, arm a discard flag, and swallow the next engine's first reply.
+            _goClaimSeq = _goDispatchSeq;
         }
         _multiPVData.clear();
         // v1.2.4 round-171 (#35): do NOT reset _initInFlight here — shutdownInternal(),
@@ -6250,42 +6255,43 @@ public class StockfishNative {
                     //   and the subsequent startEngine would launch a new engine
                     //   after the user exited. This closes the remaining race
                     //   window that CodeRabbit identified in v4 review.
-                    if (genAtShutdown != _lifecycleGeneration.get()) {
+                    // v1.2.4 round-175 (P1-01): the generation re-check and both
+                    //   shutdown-flag resets are ONE critical section against
+                    //   shutdownInternal()'s generation bump + flag writes. A check
+                    //   outside the lock let a concurrent shutdown land between the
+                    //   check and the resets, then the resets override shutdownRequested
+                    //   and this task launches a new engine after the user exited.
+                    boolean restartAborted;
+                    synchronized (_readyPublishLock) {
+                        restartAborted = genAtShutdown != _lifecycleGeneration.get();
+                        if (!restartAborted) {
+                            // v1.2.3 round-40: restart is proceeding — reset the
+                            //   external-shutdown flag alongside shutdownRequested so
+                            //   both "engine intentionally down" markers stay in sync
+                            //   (the :1541/:1951 guards' semantics are unchanged).
+                            shutdownRequested = false;
+                            _externalShutdownRequested = false;
+                            _engineExecutor.execute(new Runnable() {
+                                public void run() {
+                                    try {
+                                        startEngine();
+                                    } catch (Throwable e) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎重启任务线程因 Error 死亡
+                                        // v1.2.4 round-112 (WORK-CQ-01): stable bilingual
+                                        //   RESTART code on the page; the raw message
+                                        //   stays in the controlled Java log.
+                                        postEngineError(ENGINE_ERROR_RESTART, e);
+                                    } finally {
+                                        clearRestartInProgress();
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    if (restartAborted) {
                         Log.i(TAG, "Restart aborted — concurrent shutdown detected post-executor-recreation (gen " + genAtShutdown + " → " + _lifecycleGeneration.get() + ")"); // mobsf-ignore: android_logging
                         clearRestartInProgress();
                         return;
                     } // mobsf-ignore: android_logging
-                    // v1.2.3 round-13 (P0): shutdown() sets shutdownRequested=true.
-                    //   startEngineInternal() guards on shutdownRequested at the top
-                    //   (added v1.2.1 round-10 to prevent recoverEngine from racing
-                    //   with concurrent shutdown). Without resetting the flag here,
-                    //   the restart path bails at that guard and the engine never
-                    //   restarts — leaving the user with a permanently dead engine.
-                    //   v1.2.3 round-33: gen-token check before sleep.
-                    //   v1.2.3 round-34: gen-token re-check + interrupt check
-                    //     after sleep + gen-token final re-check before reset.
-                    //     Together these close all race windows between the initial
-                    //     shutdown() call and the startEngine submission.
-                    shutdownRequested = false;
-                    // v1.2.3 round-40: restart is proceeding — reset the
-                    //   external-shutdown flag alongside shutdownRequested so
-                    //   both "engine intentionally down" markers stay in sync
-                    //   (the :1541/:1951 guards' semantics are unchanged).
-                    _externalShutdownRequested = false;
-                    _engineExecutor.execute(new Runnable() {
-                        public void run() {
-                            try {
-                                startEngine();
-                            } catch (Throwable e) { // round-47: 有意兜底 —— 执行器任务 run() 的最外层捕获，防止引擎重启任务线程因 Error 死亡
-                                // v1.2.4 round-112 (WORK-CQ-01): stable bilingual
-                                //   RESTART code on the page; the raw message
-                                //   stays in the controlled Java log.
-                                postEngineError(ENGINE_ERROR_RESTART, e);
-                            } finally {
-                                clearRestartInProgress();
-                            }
-                        }
-                    });
                   } catch (Throwable t) {
                     // v1.2.4 round-115 (P2-9): an unexpected failure inside the restart
                     //   task — shutdownInternal() raising, executor recreation failing,

@@ -8125,13 +8125,11 @@ let _reviewEvalCache=new function(){
     // v1.2.4 round-124 (F17/P11): the token is read through the hoisted accessor
     //   only at WRITE time — the constructor's synchronous load must not touch a
     //   binding that is declared later in the module.
-    let token=(typeof _reviewGameToken==='function')?_reviewGameToken():'';
-    // v1.2.4 round-151: during the constructor's startup trim _reviewGameToken() hits the TDZ
-    //   of the later modules and returns the '0:' sentinel. Persisting it makes the NEXT cold
-    //   start compare start=0 against the real hash and clear the whole cache (R-03). A record
-    //   without a token is adopted by _reviewEvalCacheBindGame through the separate token key,
-    //   so the trim still lands on disk (P2-33) without poisoning the next launch.
+    // v1.2.4 round-175 (P1-07): a missing game identity must be a no-op, never a
+    //   cache purge/write based on the parseable '0:' sentinel.
+    let token=(typeof _reviewGameToken==='function')?_reviewGameToken():null;
     if(token==='0:')token=null;
+    if(token!==null&&typeof token!=='string')token=null;
     // v1.2.4 round-167 (K22): the constructor trim runs while _reviewGameToken() still hits its
     //   TDZ sentinel, but the record it is re-writing already carries the game it belongs to —
     //   keep that token. Legacy (pre-B9 array) records have none, so the separate token key
@@ -8735,19 +8733,22 @@ const _REVIEW_GAME_TOKEN_KEY='Regalia_reviewEvalCacheGame';
 //   computeHash ignores the Chess960 rook-file fields (round-152 R18) and is not a game-identity key.
 function _reviewGameToken(){
   try{
-    let _sh='0',_hm='';
-    if(typeof reviewBaseState!=='undefined'&&reviewBaseState){
-      if(typeof _positionKey==='function')_sh=_positionKey(reviewBaseState);
-      else if(typeof computeHash==='function')_sh=String(computeHash(reviewBaseState)>>>0);
-      // v1.2.4 round-169 (#22): the start position's halfmove clock is part of the game
-      //   identity. Two games with the same board, side and moves but a different starting
-      //   clock (e.g. 149 vs 0) have a different 75-move draw status, so a terminal draw
-      //   entry cached for one must not be read back for the other. It is kept OUT of
-      //   _positionKey() (FIDE repetition identity) and appended as a separate segment so
-      //   the canonical start key stays intact.
-      const _h=Number(reviewBaseState.halfMoveClock);
-      _hm='|h'+(Number.isFinite(_h)&&_h>0?Math.trunc(_h):0);
-    }
+    // v1.2.4 round-175 (P1-07): without a review base there is NO game identity to
+    //   claim. Returning the parseable sentinel '0:' made _reviewEvalCacheBindGame()
+    //   treat a normal-game export bind as a mismatching game and WIPE the cache.
+    if(typeof reviewBaseState==='undefined'||!reviewBaseState)return null;
+    let _sh='';
+    if(typeof _positionKey==='function')_sh=_positionKey(reviewBaseState);
+    else if(typeof computeHash==='function')_sh=String(computeHash(reviewBaseState)>>>0);
+    if(!_sh)return null;
+    // v1.2.4 round-169 (#22): the start position's halfmove clock is part of the game
+    //   identity. Two games with the same board, side and moves but a different starting
+    //   clock (e.g. 149 vs 0) have a different 75-move draw status, so a terminal draw
+    //   entry cached for one must not be read back for the other. It is kept OUT of
+    //   _positionKey() (FIDE repetition identity) and appended as a separate segment so
+    //   the canonical start key stays intact.
+    const _h=Number(reviewBaseState.halfMoveClock);
+    const _hm='|h'+(Number.isFinite(_h)&&_h>0?Math.trunc(_h):0);
     const _n=(typeof moveRecords!=='undefined'&&moveRecords)?moveRecords.length:0;
     const _mv=new Array(_n);
     for(let i=0;i<_n;i++){
@@ -8763,7 +8764,7 @@ function _reviewGameToken(){
       _mv[i]=h;
     }
     return _sh+_hm+':'+_mv.join(',');
-  }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);return '0:';}
+  }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);return null;}
 }
 
 // 解析 round-103 格式；缺 key 或 round-101/102 的单哈希旧格式一律返回 null，
@@ -8840,6 +8841,9 @@ function _reviewEvalCacheBindGame(){
   try{
     if(_reviewEvalCache===undefined||!_reviewEvalCache)return;
     const _tok=_reviewGameToken();
+    // v1.2.4 round-175 (P1-07): no current game identity (normal game without a
+    //   review base, or a token failure) — leave the cache/token untouched.
+    if(typeof _tok!=='string'||_tok===''||_tok==='0:')return;
     // v1.2.4 round-124 (B9): the record's own token is authoritative; the separate
     //   key is only a derived cache and is used when no record token exists.
     const _recTok=(typeof _reviewEvalCache.recordToken==='function')?_reviewEvalCache.recordToken():null;
@@ -12624,6 +12628,16 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
     return; // Don't update display (stale for current view)
   }
 
+  // v1.2.4 round-175 (P1-08): after _resetEvalState() the request identity no
+  //   longer matches the reset epoch. A callback from the pre-reset position must
+  //   never paint its score/depth/WDL onto the new position (normal mode skips the
+  //   re-dispatch in requestEngineEval when it becomes the AI's turn).
+  if(_evalRequestGen!==_evalStaleGen){
+    console.warn('[AIBridge] Stale eval callback dropped (request gen !== reset epoch)');
+    _evalLoading=false;
+    if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
+    return;
+  }
   // Normal (non-stale) user-nav callback — update display variables
   _evalLoading=false;
   if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
@@ -16412,7 +16426,7 @@ function _parsePGNText(pgnText){
       //   skipped, so _moveCount lagged by one and ALL subsequent annotations
       //   ([%eval]/[%csl]/[%cal]/comments) attached to the wrong move.
       // v1.2.3 round-38 (SonarCloud S5869): removed duplicate 'B' (see line ~213).
-      if(_depth===0&&/[a-hKQRBNO0]/.test(_ch)){
+      if(_depth===0&&/[a-hKQRBNOo0]/.test(_ch)){
         // Check if this looks like a SAN move (not a move number, result, etc.)
         // Read the token
         let _j=_i;
@@ -16560,7 +16574,7 @@ function _parsePGNText(pgnText){
   // v1.0.5 Round-6 Rev62 (2026.6.27) FIX: add 'O' to character class. PGN move
   // numbers followed by castling "O-O" without a dot were not being normalized
   // to "1. O-O".
-  text=text.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNO])/g,'$1$2. ');
+  text=text.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNOo])/g,'$1$2. ');
   // Strip any remaining standalone annotation symbols that survived earlier cleaning
   // Handle 1-5 character annotations (!, !!, !?, ?!, ??, !!!, etc.)
   text=text.replace(/\s[!?]{1,5}\s/g,' ');
@@ -18082,9 +18096,15 @@ function importPGN(pgnText,preText){
       // by _parsePGN are offset by 1 — _parsePGN doesn't know about the
       // placeholder that importPGN prepends AFTER parsing. Without this offset,
       // evals attach to the wrong step and are invisible on PGN re-export.
-      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null)?1:0;
+      // v1.2.4 round-175 (P1-11): only a REAL black-to-move placeholder gets +1;
+      //   a skipped first token is also a null in moveRecords but is already counted
+      //   by the text scanner (its reviewStep needs no shift).
+      const _skippedIdx0=(typeof _skippedMoveRecordIdx!=='undefined'&&_skippedMoveRecordIdx&&typeof _skippedMoveRecordIdx.has==='function'&&_skippedMoveRecordIdx.has(0));
+      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null&&!_skippedIdx0)?1:0;
       for(const _e of result.extractedEvals){
-        const _step=_e.reviewStep+_placeholderOffset;
+        // The starting-position eval (reviewStep 0) stays on step 0; only steps after
+        // the prepended placeholder move by one.
+        const _step=_e.reviewStep+((_placeholderOffset===1&&_e.reviewStep>0)?1:0);
         if(_step>=0&&_step<=_maxStep){
           // v1.2.4 round-152 (B05): preserve kind/result so terminal-draw entries
           //   survive PGN round-trips and don't get re-classified as cp 0.
@@ -18146,7 +18166,8 @@ function importPGN(pgnText,preText){
   try{
     if(result.extractedAnnotations&&result.extractedAnnotations.length>0&&typeof _visualAnnotationsCache!=='undefined'){
       // v1.0.7 PHASE 19: Apply same placeholder offset as eval cache above.
-      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null)?1:0;
+      const _skippedIdx0A=(typeof _skippedMoveRecordIdx!=='undefined'&&_skippedMoveRecordIdx&&typeof _skippedMoveRecordIdx.has==='function'&&_skippedMoveRecordIdx.has(0));
+      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null&&!_skippedIdx0A)?1:0;
       for(const _a of result.extractedAnnotations){
         const _idx=_a.moveIdx+_placeholderOffset;
         if(_idx>=0&&_idx<moveRecords.length){
@@ -18186,7 +18207,8 @@ function importPGN(pgnText,preText){
   try{
     if(result.extractedComments&&result.extractedComments.length>0){
       // v1.0.7 PHASE 19: Apply same placeholder offset as eval cache above.
-      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null)?1:0;
+      const _skippedIdx0C=(typeof _skippedMoveRecordIdx!=='undefined'&&_skippedMoveRecordIdx&&typeof _skippedMoveRecordIdx.has==='function'&&_skippedMoveRecordIdx.has(0));
+      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null&&!_skippedIdx0C)?1:0;
       for(const _c of result.extractedComments){
         const _idx=_c.moveIdx+_placeholderOffset;
         if(_idx>=0&&_idx<moveRecords.length&&moveRecords[_idx]){
@@ -18223,7 +18245,8 @@ function importPGN(pgnText,preText){
   //   路径上**：写在 [%eval] 写入处（try 内）的话，一旦后续抛错进入回滚，token 会
   //   停在失败那一局上，与回滚后的原局不匹配，反而把原局评估清掉。
   if(typeof _reviewGameToken==='function'&&typeof _reviewEvalCacheWriteToken==='function'){
-    _reviewEvalCacheWriteToken(_reviewGameToken());
+    const _tok=_reviewGameToken();
+    if(typeof _tok==='string'&&_tok!==''&&_tok!=='0:')_reviewEvalCacheWriteToken(_tok);
   }
   // v1.2.4 round-169 (#24): persist the imported player name only now that the import
   //   can no longer roll back.
@@ -18997,7 +19020,7 @@ function _pgnLooksParseable(text){
   body=body.replace(/\b1\s+-\s+0\b/g,'').replace(/\b0\s+-\s+1\b/g,'').replace(/\b1\/2\s+-\s+1\/2\b/g,'');
   body=body.replace(/\s+/g,' ').trim();
   body=_spaceAfterMoveNumDots(body);
-  body=body.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNO])/g,'$1$2. ');
+  body=body.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNOo])/g,'$1$2. ');
   body=body.replace(/\s[!?]{1,5}\s/g,' ').replace(/^[!?]{1,5}\s/g,'').replace(/\s[!?]{1,5}$/g,'');
   // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
   //   must not reject a file whose only move is written in lower case.
@@ -21342,7 +21365,7 @@ if(_playerMoveFrom&&!gameOver){
 }else{
   selectedSquare=null;legalMvs=[];legalSet=new Set();
 }
-render();requestEngineEval();if(steps>0&&!_aiOpeningUndo&&!gameOver&&!setupMode&&gameState.currentTurn!==playerColor){doAIMove();}}
+render();requestEngineEval();if(steps>0&&!gameOver&&!setupMode&&gameState.currentTurn!==playerColor){doAIMove();}}
 
 function redoMove(){
 if(isAIThinking)return;
@@ -21393,6 +21416,10 @@ if(selectedSquare){
   }
 }else{legalMvs=[];legalSet=new Set();}
 moveRecords=nxt.moveRecords;lastMove=nxt.lastMove;gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
+// v1.2.4 round-175 (P1-06): redo can land on a terminal position (mate/stalemate/
+//   75-move/fivefold). Re-derive gameOver BEFORE _restoreClocks so the finished
+//   game does not disappear and its clock interval is not restarted.
+try{const _redoSt=gameStatus(gameState);if(_redoSt)_applyGameOver(_redoSt);}catch(e){console.warn('[UI] redo terminal status failed:',e?.message?e.message:e);}
 // v1.2.3 round-23 (Q3 fix): restore clocks from snapshot after redo too.
 _restoreClocks(nxt.clocks);
 // v1.2.4 round-123 (R123-11): 重做后本回合的拒绝记录失效（只在本回合有效）。
@@ -32335,14 +32362,22 @@ function _pgnCacheSaveCurrent(){
     if(typeof _showPGNExportAnnotationDialog==='function'){
       _showPGNExportAnnotationDialog(function(includeAnn){
         if(includeAnn===null){_pgnCacheOpInProgress=false;return;} // cancelled
-        _pgnCacheSaveCurrentImpl(name,includeAnn);
-        // _pgnCacheSaveCurrentImpl may have: (a) saved synchronously via
-        // _pgnCachePersistSave (which resets the guard), or (b) shown the
-        // partial-eval dialog (async — guard is reset by the dialog's dismiss
-        // handlers). If it returned without doing either (e.g. empty PGN),
-        // reset here as a safety net.
-        if(!_pendingPGNCacheSave && !_pgnPartialEvalDialogActive){
-          _pgnCacheOpInProgress=false;
+        // v1.2.4 round-175 (P1-09): an exception here used to escape the callback
+        //   with _pgnCacheOpInProgress latched true, freezing every cache action.
+        try{
+          _pgnCacheSaveCurrentImpl(name,includeAnn);
+        }catch(e){
+          console.warn('[UI] pgn cache save failed:',e?.message?e.message:e);
+          try{showToast(T('pgn_cache_save_failed'),3750);}catch(e2){console.warn('[UI]',e2?.message?e2.message:e2);}
+        }finally{
+          // _pgnCacheSaveCurrentImpl may have: (a) saved synchronously via
+          // _pgnCachePersistSave (which resets the guard), or (b) shown the
+          // partial-eval dialog (async — guard is reset by the dialog's dismiss
+          // handlers). If it returned without doing either (e.g. empty PGN),
+          // reset here as a safety net — also after an exception.
+          if(!_pendingPGNCacheSave && !_pgnPartialEvalDialogActive){
+            _pgnCacheOpInProgress=false;
+          }
         }
       });
     }else{
@@ -32410,7 +32445,11 @@ function _pgnCacheBuildSaveContext(includeAnn){
     let _allImported=true;
     for(let i=0;i<moveRecords.length;i++){
       const mr=moveRecords[i];
-      if(mr?.time!==null&&mr.time!==undefined){_allImported=false;break;}
+      // v1.2.4 round-175 (P1-09): black-to-move placeholder and skipped PGN tokens
+      //   are null entries; reading mr.time on them threw TypeError inside the save
+      //   callback and latched _pgnCacheOpInProgress forever.
+      if(mr==null)continue;
+      if(mr.time!==null&&mr.time!==undefined){_allImported=false;break;}
     }
     if(_allImported)_useOriginal=true;
   }
@@ -32886,8 +32925,12 @@ function _pgnCacheEditTags(name){
   }
   const promptStr=T('pgn_cache_tags_prompt');
   const defaultStr=currentTags.join(', ');
-  let input='';
-  try{input=prompt(promptStr,defaultStr)||'';}catch(e){input='';}
+  let input=null;
+  try{input=prompt(promptStr,defaultStr);}catch(e){input=null;}
+  // v1.2.4 round-175 (P1-10): prompt cancellation returns null and MUST NOT be
+  //   folded into '' — that saved an empty tag array and erased every tag.
+  if(input==null)return;
+  if(typeof input!=='string')input=String(input);
   // Parse comma-separated input into tags (trim, dedupe, limit length)
   const tags=[];
   const seen=new Set();

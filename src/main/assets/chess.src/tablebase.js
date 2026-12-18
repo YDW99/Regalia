@@ -1172,7 +1172,7 @@ function _parsePGNText(pgnText){
       //   skipped, so _moveCount lagged by one and ALL subsequent annotations
       //   ([%eval]/[%csl]/[%cal]/comments) attached to the wrong move.
       // v1.2.3 round-38 (SonarCloud S5869): removed duplicate 'B' (see line ~213).
-      if(_depth===0&&/[a-hKQRBNO0]/.test(_ch)){
+      if(_depth===0&&/[a-hKQRBNOo0]/.test(_ch)){
         // Check if this looks like a SAN move (not a move number, result, etc.)
         // Read the token
         let _j=_i;
@@ -1320,7 +1320,7 @@ function _parsePGNText(pgnText){
   // v1.0.5 Round-6 Rev62 (2026.6.27) FIX: add 'O' to character class. PGN move
   // numbers followed by castling "O-O" without a dot were not being normalized
   // to "1. O-O".
-  text=text.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNO])/g,'$1$2. ');
+  text=text.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNOo])/g,'$1$2. ');
   // Strip any remaining standalone annotation symbols that survived earlier cleaning
   // Handle 1-5 character annotations (!, !!, !?, ?!, ??, !!!, etc.)
   text=text.replace(/\s[!?]{1,5}\s/g,' ');
@@ -2842,9 +2842,15 @@ function importPGN(pgnText,preText){
       // by _parsePGN are offset by 1 — _parsePGN doesn't know about the
       // placeholder that importPGN prepends AFTER parsing. Without this offset,
       // evals attach to the wrong step and are invisible on PGN re-export.
-      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null)?1:0;
+      // v1.2.4 round-175 (P1-11): only a REAL black-to-move placeholder gets +1;
+      //   a skipped first token is also a null in moveRecords but is already counted
+      //   by the text scanner (its reviewStep needs no shift).
+      const _skippedIdx0=(typeof _skippedMoveRecordIdx!=='undefined'&&_skippedMoveRecordIdx&&typeof _skippedMoveRecordIdx.has==='function'&&_skippedMoveRecordIdx.has(0));
+      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null&&!_skippedIdx0)?1:0;
       for(const _e of result.extractedEvals){
-        const _step=_e.reviewStep+_placeholderOffset;
+        // The starting-position eval (reviewStep 0) stays on step 0; only steps after
+        // the prepended placeholder move by one.
+        const _step=_e.reviewStep+((_placeholderOffset===1&&_e.reviewStep>0)?1:0);
         if(_step>=0&&_step<=_maxStep){
           // v1.2.4 round-152 (B05): preserve kind/result so terminal-draw entries
           //   survive PGN round-trips and don't get re-classified as cp 0.
@@ -2906,7 +2912,8 @@ function importPGN(pgnText,preText){
   try{
     if(result.extractedAnnotations&&result.extractedAnnotations.length>0&&typeof _visualAnnotationsCache!=='undefined'){
       // v1.0.7 PHASE 19: Apply same placeholder offset as eval cache above.
-      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null)?1:0;
+      const _skippedIdx0A=(typeof _skippedMoveRecordIdx!=='undefined'&&_skippedMoveRecordIdx&&typeof _skippedMoveRecordIdx.has==='function'&&_skippedMoveRecordIdx.has(0));
+      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null&&!_skippedIdx0A)?1:0;
       for(const _a of result.extractedAnnotations){
         const _idx=_a.moveIdx+_placeholderOffset;
         if(_idx>=0&&_idx<moveRecords.length){
@@ -2946,7 +2953,8 @@ function importPGN(pgnText,preText){
   try{
     if(result.extractedComments&&result.extractedComments.length>0){
       // v1.0.7 PHASE 19: Apply same placeholder offset as eval cache above.
-      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null)?1:0;
+      const _skippedIdx0C=(typeof _skippedMoveRecordIdx!=='undefined'&&_skippedMoveRecordIdx&&typeof _skippedMoveRecordIdx.has==='function'&&_skippedMoveRecordIdx.has(0));
+      const _placeholderOffset=(moveRecords.length>0&&moveRecords[0]===null&&!_skippedIdx0C)?1:0;
       for(const _c of result.extractedComments){
         const _idx=_c.moveIdx+_placeholderOffset;
         if(_idx>=0&&_idx<moveRecords.length&&moveRecords[_idx]){
@@ -2983,7 +2991,8 @@ function importPGN(pgnText,preText){
   //   路径上**：写在 [%eval] 写入处（try 内）的话，一旦后续抛错进入回滚，token 会
   //   停在失败那一局上，与回滚后的原局不匹配，反而把原局评估清掉。
   if(typeof _reviewGameToken==='function'&&typeof _reviewEvalCacheWriteToken==='function'){
-    _reviewEvalCacheWriteToken(_reviewGameToken());
+    const _tok=_reviewGameToken();
+    if(typeof _tok==='string'&&_tok!==''&&_tok!=='0:')_reviewEvalCacheWriteToken(_tok);
   }
   // v1.2.4 round-169 (#24): persist the imported player name only now that the import
   //   can no longer roll back.
@@ -3757,7 +3766,7 @@ function _pgnLooksParseable(text){
   body=body.replace(/\b1\s+-\s+0\b/g,'').replace(/\b0\s+-\s+1\b/g,'').replace(/\b1\/2\s+-\s+1\/2\b/g,'');
   body=body.replace(/\s+/g,' ').trim();
   body=_spaceAfterMoveNumDots(body);
-  body=body.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNO])/g,'$1$2. ');
+  body=body.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNOo])/g,'$1$2. ');
   body=body.replace(/\s[!?]{1,5}\s/g,' ').replace(/^[!?]{1,5}\s/g,'').replace(/\s[!?]{1,5}$/g,'');
   // v1.2.4 round-134: the SAN parser upper-cases, so o-o is a move it accepts; the pre-check
   //   must not reject a file whose only move is written in lower case.

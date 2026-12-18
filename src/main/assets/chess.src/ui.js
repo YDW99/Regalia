@@ -8586,14 +8586,22 @@ function _pgnCacheSaveCurrent(){
     if(typeof _showPGNExportAnnotationDialog==='function'){
       _showPGNExportAnnotationDialog(function(includeAnn){
         if(includeAnn===null){_pgnCacheOpInProgress=false;return;} // cancelled
-        _pgnCacheSaveCurrentImpl(name,includeAnn);
-        // _pgnCacheSaveCurrentImpl may have: (a) saved synchronously via
-        // _pgnCachePersistSave (which resets the guard), or (b) shown the
-        // partial-eval dialog (async — guard is reset by the dialog's dismiss
-        // handlers). If it returned without doing either (e.g. empty PGN),
-        // reset here as a safety net.
-        if(!_pendingPGNCacheSave && !_pgnPartialEvalDialogActive){
-          _pgnCacheOpInProgress=false;
+        // v1.2.4 round-175 (P1-09): an exception here used to escape the callback
+        //   with _pgnCacheOpInProgress latched true, freezing every cache action.
+        try{
+          _pgnCacheSaveCurrentImpl(name,includeAnn);
+        }catch(e){
+          console.warn('[UI] pgn cache save failed:',e?.message?e.message:e);
+          try{showToast(T('pgn_cache_save_failed'),3750);}catch(e2){console.warn('[UI]',e2?.message?e2.message:e2);}
+        }finally{
+          // _pgnCacheSaveCurrentImpl may have: (a) saved synchronously via
+          // _pgnCachePersistSave (which resets the guard), or (b) shown the
+          // partial-eval dialog (async — guard is reset by the dialog's dismiss
+          // handlers). If it returned without doing either (e.g. empty PGN),
+          // reset here as a safety net — also after an exception.
+          if(!_pendingPGNCacheSave && !_pgnPartialEvalDialogActive){
+            _pgnCacheOpInProgress=false;
+          }
         }
       });
     }else{
@@ -8661,7 +8669,11 @@ function _pgnCacheBuildSaveContext(includeAnn){
     let _allImported=true;
     for(let i=0;i<moveRecords.length;i++){
       const mr=moveRecords[i];
-      if(mr?.time!==null&&mr.time!==undefined){_allImported=false;break;}
+      // v1.2.4 round-175 (P1-09): black-to-move placeholder and skipped PGN tokens
+      //   are null entries; reading mr.time on them threw TypeError inside the save
+      //   callback and latched _pgnCacheOpInProgress forever.
+      if(mr==null)continue;
+      if(mr.time!==null&&mr.time!==undefined){_allImported=false;break;}
     }
     if(_allImported)_useOriginal=true;
   }
@@ -9137,8 +9149,12 @@ function _pgnCacheEditTags(name){
   }
   const promptStr=T('pgn_cache_tags_prompt');
   const defaultStr=currentTags.join(', ');
-  let input='';
-  try{input=prompt(promptStr,defaultStr)||'';}catch(e){input='';}
+  let input=null;
+  try{input=prompt(promptStr,defaultStr);}catch(e){input=null;}
+  // v1.2.4 round-175 (P1-10): prompt cancellation returns null and MUST NOT be
+  //   folded into '' — that saved an empty tag array and erased every tag.
+  if(input==null)return;
+  if(typeof input!=='string')input=String(input);
   // Parse comma-separated input into tags (trim, dedupe, limit length)
   const tags=[];
   const seen=new Set();

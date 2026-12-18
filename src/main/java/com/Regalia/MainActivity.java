@@ -1179,17 +1179,53 @@ public class MainActivity extends Activity {
             }
         }
 
-        // v1.0.2 FEATURE: Handle pending review request from StatsActivity.
-        if (pendingStatsReviewRequest) {
-            // round-47 (S2696 kept): pendingStatsReviewRequest 为跨 Activity 一次性请求标记（StatsActivity 写、此处消费），有意保持 static。
-            pendingStatsReviewRequest = false;
-            // Enter review mode on the main WebView
-            if (webView != null) {
-                webView.evaluateJavascript("if(typeof onStatsRequestReview==='function')onStatsRequestReview()", null);
-            }
-        }
+        // v1.2.4 round-175 (P1-04): only consume the one-shot review request
+        //   once the chess.html document has actually loaded and the JS callback
+        //   confirms receipt. Before load, evaluateJavascript ran in a blank page,
+        //   the flag was cleared first, and the review request was lost forever.
+        dispatchPendingStatsReview();
 
         dispatchPendingStatsImport();
+    }
+
+    /** Called by ChessWebViewClient.onPageFinished for the main chess.html page. */
+    void onChessPageFinished() {
+        _chessPageLoaded = true;
+        // A request may have arrived while the Activity was recreated or while the
+        // page was still loading. Replay both one-shot handoffs now that JS exists.
+        dispatchPendingStatsReview();
+        dispatchPendingStatsImport();
+    }
+
+    private volatile boolean _chessPageLoaded = false;
+
+    private void dispatchPendingStatsReview() {
+        if (!pendingStatsReviewRequest) return;
+        if (_destroyed || isFinishing()) return;
+        final WebView view = webView;
+        if (!_chessPageLoaded || view == null) return;
+        try {
+            view.evaluateJavascript(
+                "(function(){try{if(typeof onStatsRequestReview==='function'){onStatsRequestReview();return 'ok';}return 'not-ready';}catch(e){return 'error';}})()",
+                new android.webkit.ValueCallback<String>() {
+                    @Override public void onReceiveValue(String value) {
+                        String result = null;
+                        if (value != null) {
+                            try {
+                                Object parsed = new org.json.JSONTokener(value).nextValue();
+                                result = (parsed instanceof String) ? (String) parsed : null;
+                            } catch (Throwable ignored) {
+                                result = null;
+                            }
+                        }
+                        // Clear only after JS confirms the handler ran; otherwise a later
+                        // onResume (or onPageFinished retry) must be allowed to deliver it.
+                        if ("ok".equals(result)) pendingStatsReviewRequest = false;
+                    }
+                });
+        } catch (Throwable e) {
+            Log.w(TAG, "dispatchPendingStatsReview failed", e);
+        }
     }
 
     /**
@@ -1758,6 +1794,7 @@ public class MainActivity extends Activity {
     public void onDestroy() {
         // OPT: P0 - Set destroyed flag first so delayed callbacks check it before executing.
         _destroyed = true;
+        _chessPageLoaded = false;
 
         // v1.2.3 round-48 (BUG-2): unregister the API 33+ back callback so the
         //   dispatcher cannot invoke a destroyed Activity.

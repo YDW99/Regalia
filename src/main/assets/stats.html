@@ -5659,10 +5659,9 @@ function renderPGNText(parsed,evalData,comments){
     }
   }
   // v1.2.3 round-48 (PERF-1): sticky ('y') regexes anchored via lastIndex=i
-  //   replace movetext.substring(i).match(/^.../) in the mainline walk below —
-  //   identical matches without an O(n) substring per token. (The variation
-  //   inner loop operates on the already-extracted short variationText and is
-  //   intentionally left as-is — minimal diff.)
+  //   replace movetext.substring(i).match(/^.../) in BOTH the mainline walk and
+  //   the variation inner loop below — identical matches without an O(n)
+  //   substring per token.
   const _resTestSticky=/(1-0|0-1|1\/2-1\/2|\*)/y; // v1.2.3 round-49 (F4): dropped the trailing \b — `*` is a non-word char, so at a whitespace/EOS boundary there is no word boundary and a bare `*` (in-progress game) NEVER matched, losing its result-marker highlight. Tokens here are whitespace-delimited, so \b had no protective value; this also re-aligns the test regex with _resCapSticky below (no \b).
   const _resCapSticky=/(1-0|0-1|1\/2-1\/2|\*)/y;
   const _moveNumSticky=/(\d+\s*\.+)/y; // v1.2.4 round-136: the parser accepts "1 ..." — number it the same way; round-167: \s* also spans the newline parsePGN's whitespace tokenizer allows between number and dots
@@ -5775,7 +5774,10 @@ function renderPGNText(parsed,evalData,comments){
           vi=_j;
           continue;
         }
-        let vNumMatch=variationText.substring(vi).match(/^(\d+\s*\.+)/);
+        // v1.2.4 round-175 (P1-13): sticky regexes anchored via lastIndex avoid an
+        //   O(L) substring per token (an imported multi-MB variation is O(L^2)).
+        _moveNumSticky.lastIndex=vi;
+        let vNumMatch=_moveNumSticky.exec(variationText);
         if(vNumMatch){
           varRendered+='<span class="move-num">'+vNumMatch[0]+'</span> ';
           // If it ends with "...", next side is Black; otherwise White
@@ -5790,7 +5792,9 @@ function renderPGNText(parsed,evalData,comments){
         //   neither a check nor a mate. The suffix has to stay in the token —
         //   applySANMove() derives the replayed notation suffix from it.
         // v1.2.4 round-169 (#48): keep a no-equals promotion (e8Q+) in the variation token too.
-        let vMoveMatch=variationText.substring(vi).match(/^([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?=?[QRBN]?|O-O(?:-O)?[+#]?|0-0(?:-0)?[+#]?|[a-h]x?[a-h][1-8](?:=?[QRBN])?[+#]?|[a-h][1-8](?:=?[QRBN])?[+#]?)/);
+        // v1.2.4 round-175 (P1-13): sticky variant of the variation SAN parser.
+        _sanSticky.lastIndex=vi;
+        let vMoveMatch=_sanSticky.exec(variationText);
         if(vMoveMatch){
           // v1.0.3: First variation move without a preceding move number — use
           // the inferred side from mainIdxBefore.

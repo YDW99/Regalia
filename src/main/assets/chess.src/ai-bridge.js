@@ -190,13 +190,11 @@ let _reviewEvalCache=new function(){
     // v1.2.4 round-124 (F17/P11): the token is read through the hoisted accessor
     //   only at WRITE time — the constructor's synchronous load must not touch a
     //   binding that is declared later in the module.
-    let token=(typeof _reviewGameToken==='function')?_reviewGameToken():'';
-    // v1.2.4 round-151: during the constructor's startup trim _reviewGameToken() hits the TDZ
-    //   of the later modules and returns the '0:' sentinel. Persisting it makes the NEXT cold
-    //   start compare start=0 against the real hash and clear the whole cache (R-03). A record
-    //   without a token is adopted by _reviewEvalCacheBindGame through the separate token key,
-    //   so the trim still lands on disk (P2-33) without poisoning the next launch.
+    // v1.2.4 round-175 (P1-07): a missing game identity must be a no-op, never a
+    //   cache purge/write based on the parseable '0:' sentinel.
+    let token=(typeof _reviewGameToken==='function')?_reviewGameToken():null;
     if(token==='0:')token=null;
+    if(token!==null&&typeof token!=='string')token=null;
     // v1.2.4 round-167 (K22): the constructor trim runs while _reviewGameToken() still hits its
     //   TDZ sentinel, but the record it is re-writing already carries the game it belongs to —
     //   keep that token. Legacy (pre-B9 array) records have none, so the separate token key
@@ -800,19 +798,22 @@ const _REVIEW_GAME_TOKEN_KEY='Regalia_reviewEvalCacheGame';
 //   computeHash ignores the Chess960 rook-file fields (round-152 R18) and is not a game-identity key.
 function _reviewGameToken(){
   try{
-    let _sh='0',_hm='';
-    if(typeof reviewBaseState!=='undefined'&&reviewBaseState){
-      if(typeof _positionKey==='function')_sh=_positionKey(reviewBaseState);
-      else if(typeof computeHash==='function')_sh=String(computeHash(reviewBaseState)>>>0);
-      // v1.2.4 round-169 (#22): the start position's halfmove clock is part of the game
-      //   identity. Two games with the same board, side and moves but a different starting
-      //   clock (e.g. 149 vs 0) have a different 75-move draw status, so a terminal draw
-      //   entry cached for one must not be read back for the other. It is kept OUT of
-      //   _positionKey() (FIDE repetition identity) and appended as a separate segment so
-      //   the canonical start key stays intact.
-      const _h=Number(reviewBaseState.halfMoveClock);
-      _hm='|h'+(Number.isFinite(_h)&&_h>0?Math.trunc(_h):0);
-    }
+    // v1.2.4 round-175 (P1-07): without a review base there is NO game identity to
+    //   claim. Returning the parseable sentinel '0:' made _reviewEvalCacheBindGame()
+    //   treat a normal-game export bind as a mismatching game and WIPE the cache.
+    if(typeof reviewBaseState==='undefined'||!reviewBaseState)return null;
+    let _sh='';
+    if(typeof _positionKey==='function')_sh=_positionKey(reviewBaseState);
+    else if(typeof computeHash==='function')_sh=String(computeHash(reviewBaseState)>>>0);
+    if(!_sh)return null;
+    // v1.2.4 round-169 (#22): the start position's halfmove clock is part of the game
+    //   identity. Two games with the same board, side and moves but a different starting
+    //   clock (e.g. 149 vs 0) have a different 75-move draw status, so a terminal draw
+    //   entry cached for one must not be read back for the other. It is kept OUT of
+    //   _positionKey() (FIDE repetition identity) and appended as a separate segment so
+    //   the canonical start key stays intact.
+    const _h=Number(reviewBaseState.halfMoveClock);
+    const _hm='|h'+(Number.isFinite(_h)&&_h>0?Math.trunc(_h):0);
     const _n=(typeof moveRecords!=='undefined'&&moveRecords)?moveRecords.length:0;
     const _mv=new Array(_n);
     for(let i=0;i<_n;i++){
@@ -828,7 +829,7 @@ function _reviewGameToken(){
       _mv[i]=h;
     }
     return _sh+_hm+':'+_mv.join(',');
-  }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);return '0:';}
+  }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);return null;}
 }
 
 // 解析 round-103 格式；缺 key 或 round-101/102 的单哈希旧格式一律返回 null，
@@ -905,6 +906,9 @@ function _reviewEvalCacheBindGame(){
   try{
     if(_reviewEvalCache===undefined||!_reviewEvalCache)return;
     const _tok=_reviewGameToken();
+    // v1.2.4 round-175 (P1-07): no current game identity (normal game without a
+    //   review base, or a token failure) — leave the cache/token untouched.
+    if(typeof _tok!=='string'||_tok===''||_tok==='0:')return;
     // v1.2.4 round-124 (B9): the record's own token is authoritative; the separate
     //   key is only a derived cache and is used when no record token exists.
     const _recTok=(typeof _reviewEvalCache.recordToken==='function')?_reviewEvalCache.recordToken():null;
@@ -4689,6 +4693,16 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
     return; // Don't update display (stale for current view)
   }
 
+  // v1.2.4 round-175 (P1-08): after _resetEvalState() the request identity no
+  //   longer matches the reset epoch. A callback from the pre-reset position must
+  //   never paint its score/depth/WDL onto the new position (normal mode skips the
+  //   re-dispatch in requestEngineEval when it becomes the AI's turn).
+  if(_evalRequestGen!==_evalStaleGen){
+    console.warn('[AIBridge] Stale eval callback dropped (request gen !== reset epoch)');
+    _evalLoading=false;
+    if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
+    return;
+  }
   // Normal (non-stale) user-nav callback — update display variables
   _evalLoading=false;
   if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}

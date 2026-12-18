@@ -1573,9 +1573,18 @@ public class EngineConfigHelper {
             //   between the two sends and leave the engine with a LimitStrength
             //   flag and an Elo that disagree.
             synchronized (_engineOptionSendLock) {
-                callbacks.sendUciCommand("setoption name UCI_LimitStrength value " + enabled);
-                if (enabled) {
-                    callbacks.sendUciCommand(UCI_SETOPTION_ELO_PREFIX + elo);
+                // v1.2.4 round-175 (P1-03): a later setter/import that persisted
+                //   while we waited for the send lock owns the live pair now — send
+                //   the CURRENT stored pair, never this call's stale arguments.
+                final boolean currentLimit;
+                final int currentElo;
+                synchronized (_limitEloPairLock) {
+                    currentLimit = callbacks.getEngineLimitElo();
+                    currentElo = callbacks.getEngineElo();
+                }
+                callbacks.sendUciCommand("setoption name UCI_LimitStrength value " + currentLimit);
+                if (currentLimit) {
+                    callbacks.sendUciCommand(UCI_SETOPTION_ELO_PREFIX + currentElo);
                 }
             }
         }
@@ -1668,8 +1677,8 @@ public class EngineConfigHelper {
             //   length 7 (indices 0-6), so `level < ELO_MAP.length` is always
             //   true here — the fallback was unreachable.
             int elo = ELO_MAP[level];
-            limitEloForJs = true;
-            eloForJs = elo;
+            // v1.2.4 round-175 (P1-03): the JS receipt values are assigned from the
+            //   stored pair after acquiring the send lock (see below).
             // v1.2.4 round-138b: the preset pair is written under the SAME boundary as the
             //   settings-panel entry — a level-8 read must never see `true` with the old Elo.
             // v1.2.4 round-172 (B5): a refused pair save must ABORT the preset — the round-171
@@ -1690,12 +1699,24 @@ public class EngineConfigHelper {
             }
             if (!pairSaved) return;
             synchronized (_engineOptionSendLock) {
+                // v1.2.4 round-175 (P1-03): send the pair that is CURRENTLY stored
+                //   under the send lock; a concurrent setElo/setEngineLimitElo that
+                //   persisted while this call waited must win consistently with the
+                //   live engine and the JS receipt.
+                final boolean storedLimit;
+                final int storedElo;
+                synchronized (_limitEloPairLock) {
+                    storedLimit = callbacks.getEngineLimitElo();
+                    storedElo = callbacks.getEngineElo();
+                }
                 if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
-                    callbacks.sendUciCommand("setoption name UCI_LimitStrength value true");
+                    callbacks.sendUciCommand("setoption name UCI_LimitStrength value " + storedLimit);
                 }
-                if (callbacks.engineSupportsOption("UCI_Elo")) {
-                    callbacks.sendUciCommand(UCI_SETOPTION_ELO_PREFIX + elo);
+                if (storedLimit && callbacks.engineSupportsOption("UCI_Elo")) {
+                    callbacks.sendUciCommand(UCI_SETOPTION_ELO_PREFIX + storedElo);
                 }
+                limitEloForJs = storedLimit;
+                eloForJs = storedElo;
                 // v1.2.4 round-169 (J58): receipt enqueued under the same lock as the commands.
                 callbacks.postJsCallback("onGameDifficultyChanged", limitEloForJs, eloForJs);
             }
