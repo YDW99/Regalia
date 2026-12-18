@@ -97,6 +97,63 @@ _forbidden_api = re.compile(r'Object\.hasOwn\s*\(|structuredClone\s*\(|\.replace
 _forbidden_samples = ('Object.hasOwn (o, k)', 'structuredClone (o)', 's.replaceAll (/a/, "b")', 'a.at (0)')
 check(not _forbidden_api.search(_asset_js) and all(_forbidden_api.search(s) for s in _forbidden_samples),
       'shipped page JS stays within WebView 84 API floor')
+# v1.2.4 round-173: every bridge method a shipped page calls must be an annotated
+#   @JavascriptInterface declaration on the bridge class registered for THAT WebView.
+#   Positive diff only: extra Java declarations are allowed, unknown JS calls are not.
+def _strip_js_comments_strings(text):
+    out=[];i=0;n=len(text);prev=''
+    while i<n:
+        c=text[i]
+        if c in "'\"":
+            q=c;i+=1
+            while i<n and text[i]!=q:
+                if text[i]=='\\': i+=2
+                else: i+=1
+            i+=1;out.append(' ');prev=q;continue
+        if c=='`':
+            i+=1
+            while i<n and text[i]!='`':
+                if text[i]=='\\': i+=2
+                else: i+=1
+            i+=1;out.append(' ');prev='`';continue
+        if c=='/' and i+1<n and text[i+1]=='/':
+            while i<n and text[i]!='\n': i+=1
+            continue
+        if c=='/' and i+1<n and text[i+1]=='*':
+            i+=2
+            while i+1<n and not (text[i]=='*' and text[i+1]=='/'): i+=1
+            i+=2;continue
+        out.append(c)
+        if not c.isspace(): prev=c
+        i+=1
+    return ''.join(out)
+
+def _bridge_call_names(source):
+    clean=_strip_js_comments_strings(source)
+    names=set(re.findall(r'AndroidBridge\.([A-Za-z_$][\w$]*)',clean))
+    names.update(re.findall(r'\bbridge\.([A-Za-z_$][\w$]*)\s*\(',clean))
+    return names
+
+_bridge_decl_re=re.compile(r'@\s*(?:android\.webkit\.)?JavascriptInterface\s*(?:@\w+\s*)*'
+                           r'(?:public|private|protected)?\s*[\w<>\[\].]+\s+(\w+)\s*\(')
+def _bridge_declared(rel):
+    return set(_bridge_decl_re.findall(read(rel)))
+
+_bridge_self="// AndroidBridge.commentedOut()\n'AndroidBridge.inString()';\nAndroidBridge.realCall();\n_bridgeCall(function(bridge){bridge.callbackCall();});"
+check(_bridge_call_names(_bridge_self)=={'realCall','callbackCall'},
+      'bridge-call extractor ignores comments/strings and reads _bridgeCall callbacks')
+_chess_page_js='\n'.join(p.read_text(encoding='utf-8') for p in sorted((ROOT/'src/main/assets/chess.src').glob('*.js')))
+_chess_bridge_calls=_bridge_call_names(_chess_page_js)
+_chess_bridge_decl=_bridge_declared('src/main/java/com/Regalia/StockfishNative.java')
+check(bool(_chess_bridge_calls) and _chess_bridge_calls <= _chess_bridge_decl,
+      'chess.src bridge calls are all declared on StockfishNative (%d calls, missing=%s)'
+      % (len(_chess_bridge_calls), sorted(_chess_bridge_calls - _chess_bridge_decl)))
+_stats_match=re.search(r'<script\b[^>]*>([\s\S]*?)</script>', read('src/main/assets/stats.html'), re.I)
+_stats_bridge_calls=_bridge_call_names(_stats_match.group(1) if _stats_match else '')
+_stats_bridge_decl=_bridge_declared('src/main/java/com/Regalia/StatsActivity.java')
+check(bool(_stats_bridge_calls) and _stats_bridge_calls <= _stats_bridge_decl,
+      'stats.html bridge calls are all declared on StatsActivity (%d calls, missing=%s)'
+      % (len(_stats_bridge_calls), sorted(_stats_bridge_calls - _stats_bridge_decl)))
 
 for label,ok in checks: print(('PASS ' if ok else 'FAIL ')+label)
 print('source-checks passed=%d total=%d'%(sum(ok for _,ok in checks),len(checks)))

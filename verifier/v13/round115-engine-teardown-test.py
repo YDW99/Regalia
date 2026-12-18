@@ -195,31 +195,53 @@ public final class Log {
 }
 '''
 
-ELO_JSONOBJECT_STUB = '''package org.json;
+ELO_JSONOBJECT_STUB = r'''package org.json;
 public class JSONObject {
+  private final java.util.LinkedHashMap<String,Object> map = new java.util.LinkedHashMap<String,Object>();
   public JSONObject(){}
-  public JSONObject put(String k,Object v){return this;}
-  public JSONObject put(String k,int v){return this;}
-  public JSONObject put(String k,boolean v){return this;}
-  public JSONObject put(String k,double v){return this;}
-  public JSONObject put(String k,long v){return this;}
-  public String optString(String k,String def){return def;}
-  public JSONObject optJSONObject(String k){return null;}
-  public JSONObject getJSONObject(String k){return new JSONObject();}
-  public String toString(){return "{}";}
+  public JSONObject put(String k,Object v){map.put(k,v);return this;}
+  public JSONObject put(String k,int v){map.put(k,Integer.valueOf(v));return this;}
+  public JSONObject put(String k,boolean v){map.put(k,Boolean.valueOf(v));return this;}
+  public JSONObject put(String k,double v){map.put(k,Double.valueOf(v));return this;}
+  public JSONObject put(String k,long v){map.put(k,Long.valueOf(v));return this;}
+  public String optString(String k,String def){Object v=map.get(k);return v==null?def:String.valueOf(v);}
+  public JSONObject optJSONObject(String k){Object v=map.get(k);return v instanceof JSONObject?(JSONObject)v:null;}
+  public JSONObject getJSONObject(String k){Object v=map.get(k);return v instanceof JSONObject?(JSONObject)v:new JSONObject();}
+  public String toString(){
+    StringBuilder sb=new StringBuilder("{");boolean first=true;
+    for(java.util.Map.Entry<String,Object> e:map.entrySet()){
+      if(!first)sb.append(',');first=false;
+      sb.append('"').append(e.getKey()).append("\":");
+      Object v=e.getValue();
+      if(v instanceof String)sb.append('"').append(((String)v).replace("\\","\\\\").replace("\"","\\\"")).append('"');
+      else if(v instanceof JSONObject||v instanceof JSONArray)sb.append(v.toString());
+      else sb.append(String.valueOf(v));
+    }
+    return sb.append('}').toString();
+  }
 }
 '''
 
-ELO_JSONARRAY_STUB = '''package org.json;
+ELO_JSONARRAY_STUB = r'''package org.json;
 public class JSONArray {
+  private final java.util.ArrayList<Object> list = new java.util.ArrayList<Object>();
   public JSONArray(){}
   public JSONArray(String s){}
-  public JSONArray put(Object o){return this;}
-  public JSONArray put(int i){return this;}
-  public int length(){return 0;}
-  public JSONObject optJSONObject(int i){return null;}
-  public JSONObject getJSONObject(int i){return new JSONObject();}
-  public String toString(){return "[]";}
+  public JSONArray put(Object o){list.add(o);return this;}
+  public JSONArray put(int i){list.add(Integer.valueOf(i));return this;}
+  public int length(){return list.size();}
+  public JSONObject optJSONObject(int i){Object v=(i>=0&&i<list.size())?list.get(i):null;return v instanceof JSONObject?(JSONObject)v:null;}
+  public JSONObject getJSONObject(int i){Object v=(i>=0&&i<list.size())?list.get(i):null;return v instanceof JSONObject?(JSONObject)v:new JSONObject();}
+  public String toString(){
+    StringBuilder sb=new StringBuilder("[");boolean first=true;
+    for(Object v:list){
+      if(!first)sb.append(',');first=false;
+      if(v instanceof String)sb.append('"').append(((String)v).replace("\\","\\\\").replace("\"","\\\"")).append('"');
+      else if(v instanceof JSONObject||v instanceof JSONArray)sb.append(v.toString());
+      else sb.append(String.valueOf(v));
+    }
+    return sb.append(']').toString();
+  }
 }
 '''
 
@@ -287,6 +309,11 @@ public final class EloClampHarness {
     }
   }
   static final class SetCb implements EngineSettingsHelper.Callbacks {
+    boolean ready=false, autoConfig=false, applyRet=false, switchOffOnApply=false;
+    EngineConfigHelper.ApplyDispatch dispatch=null;
+    int applyCalls=0;
+    java.util.List<String> js=new java.util.ArrayList<String>();
+    java.util.List<String> reasserts=new java.util.ArrayList<String>();
     public String getEngineName(){return "Stockfish";}
     public String getEngineAuthor(){return "A";}
     public String getCurrentEnginePath(){return "";}
@@ -300,8 +327,8 @@ public final class EloClampHarness {
     public int getEngineSkillLevel(){return 20;}
     public boolean getEngineLimitElo(){return false;}
     public int getEngineElo(){return 2800;}
-    public boolean isAutoConfigEnabled(){return false;}
-    public boolean isEngineReady(){return false;}
+    public boolean isAutoConfigEnabled(){return autoConfig;}
+    public boolean isEngineReady(){return ready;}
     public void setEngineThreads(int v){}
     public void setEngineHash(int v){}
     public void setEngineMoveOverhead(int v){}
@@ -312,13 +339,21 @@ public final class EloClampHarness {
     public void setEngineLimitElo(boolean v){}
     public void setEngineElo(int v){}
     public boolean[] setEngineLimitEloPair(Boolean enabled,Integer elo){return new boolean[]{true,true};}
-    public boolean setAutoConfigEnabled(boolean v){return true;}
+    public boolean setAutoConfigEnabled(boolean v){autoConfig=v;return true;}
     public void stopAndWaitForBestmove(String callerTag){}
-    public boolean applySettings(){return false;}
+    public boolean applySettings(){applyCalls++;if(switchOffOnApply)autoConfig=false;return applyRet;}
+    public EngineConfigHelper.ApplyDispatch lastApplyDispatch(){return dispatch;}
     public void notifyEngineInfo(){}
-    public void postJsCallback(String jsExpression){}
-    public void safeExecute(Runnable r,String tag){}
-    public void reassertEngineOption(String name,String value){}
+    public void postJsCallback(String jsExpression){js.add(jsExpression);}
+    public void safeExecute(Runnable r,String tag){r.run();}
+    public void reassertEngineOption(String name,String value){reasserts.add(name+"="+value);}
+  }
+  static String lastJs(SetCb cb){return cb.js.isEmpty()?"":cb.js.get(cb.js.size()-1);}
+  static boolean hasDeferredKeys(String js){
+    return js.contains("\"deferred\":\"autoConfig\"")&&js.contains("\"applied\":false");
+  }
+  static boolean allApplied(String js){
+    return !js.contains("\"deferred\"")&&js.contains("\"applied\":true");
   }
   static int readInt(Object o,String f) throws Exception {
     java.lang.reflect.Field ff=o.getClass().getDeclaredField(f); ff.setAccessible(true); return ff.getInt(o);
@@ -399,6 +434,65 @@ public final class EloClampHarness {
           &&CfgCb.anyStartsWith(okPreset.uci,"setoption name UCI_Elo value ")
           &&CfgCb.anyStartsWith(okPreset.js,"onGameDifficultyChanged:true:"),
           "a successful preset still sends UCI_LimitStrength true + UCI_Elo and the true receipt");
+    // v1.2.4 round-173: execute importSettings() end-to-end against the real
+    //   EngineSettingsHelper and verify the dispatch record drives the deferral report.
+    String importFile="engine.autoConfig=true\nengine.threads=2\nengine.hash=64";
+    SetCb cbAutoFull=new SetCb(); cbAutoFull.ready=true; cbAutoFull.autoConfig=true; cbAutoFull.applyRet=true;
+    cbAutoFull.dispatch=new EngineConfigHelper.ApplyDispatch(EngineConfigHelper.ApplyDispatch.MODE_AUTO,true,true,true,true,true);
+    new EngineSettingsHelper(ctx,cbAutoFull).importSettings(importFile);
+    String jsAutoFull=lastJs(cbAutoFull);
+    check(cbAutoFull.applyCalls==1&&jsAutoFull.contains("deferred to autoConfig — live engine uses detected values")
+          &&hasDeferredKeys(jsAutoFull)&&cbAutoFull.reasserts.isEmpty(),
+          "java import MODE_AUTO full dispatch reports Threads/Hash deferred and never reasserts");
+    SetCb cbAutoPart=new SetCb(); cbAutoPart.ready=true; cbAutoPart.autoConfig=true; cbAutoPart.applyRet=true;
+    cbAutoPart.dispatch=new EngineConfigHelper.ApplyDispatch(EngineConfigHelper.ApplyDispatch.MODE_AUTO,true,true,false,true,true);
+    new EngineSettingsHelper(ctx,cbAutoPart).importSettings(importFile);
+    String jsAutoPart=lastJs(cbAutoPart);
+    check(jsAutoPart.contains("detection dispatched only partially")&&hasDeferredKeys(jsAutoPart)
+          &&cbAutoPart.reasserts.isEmpty(),
+          "java import MODE_AUTO partial dispatch (1/2) reports partial deferral and no reassert");
+    SetCb cbAutoZero=new SetCb(); cbAutoZero.ready=true; cbAutoZero.autoConfig=true; cbAutoZero.applyRet=true;
+    cbAutoZero.dispatch=new EngineConfigHelper.ApplyDispatch(EngineConfigHelper.ApplyDispatch.MODE_AUTO,true,false,false,true,true);
+    new EngineSettingsHelper(ctx,cbAutoZero).importSettings(importFile);
+    String jsAutoZero=lastJs(cbAutoZero);
+    check(jsAutoZero.contains("detection dispatched neither Threads nor Hash")&&hasDeferredKeys(jsAutoZero)
+          &&cbAutoZero.reasserts.isEmpty(),
+          "java import MODE_AUTO zero dispatch reports neither Threads nor Hash deferred and no reassert");
+    SetCb cbManual=new SetCb(); cbManual.ready=true; cbManual.autoConfig=true; cbManual.applyRet=false;
+    cbManual.dispatch=new EngineConfigHelper.ApplyDispatch(EngineConfigHelper.ApplyDispatch.MODE_MANUAL,true,true,true,false,false);
+    new EngineSettingsHelper(ctx,cbManual).importSettings(importFile);
+    String jsManual=lastJs(cbManual);
+    check(!jsManual.contains("deferred to autoConfig")&&!jsManual.contains("\"deferred\"")
+          &&allApplied(jsManual)&&cbManual.reasserts.isEmpty(),
+          "java import MODE_MANUAL dispatch reports Threads/Hash applied even when applySettings returned false");
+    SetCb cbNone=new SetCb(); cbNone.ready=true; cbNone.autoConfig=true; cbNone.applyRet=false;
+    cbNone.dispatch=EngineConfigHelper.ApplyDispatch.NONE;
+    new EngineSettingsHelper(ctx,cbNone).importSettings(importFile);
+    String jsNone=lastJs(cbNone);
+    check(!jsNone.contains("deferred to autoConfig")&&!jsNone.contains("\"deferred\"")
+          &&allApplied(jsNone)&&cbNone.reasserts.isEmpty(),
+          "java import MODE_NONE dispatch reports Threads/Hash applied with no deferral");
+    SetCb cbLegacyOff=new SetCb(); cbLegacyOff.ready=true; cbLegacyOff.autoConfig=true; cbLegacyOff.applyRet=false;
+    cbLegacyOff.switchOffOnApply=true; cbLegacyOff.dispatch=null;
+    new EngineSettingsHelper(ctx,cbLegacyOff).importSettings(importFile);
+    String jsLegacyOff=lastJs(cbLegacyOff);
+    check(!jsLegacyOff.contains("deferred to autoConfig")&&!jsLegacyOff.contains("\"deferred\"")
+          &&allApplied(jsLegacyOff)&&cbLegacyOff.reasserts.isEmpty(),
+          "java import legacy fallback with switch off during applySettings is not reported deferred");
+    SetCb cbLegacyOn=new SetCb(); cbLegacyOn.ready=true; cbLegacyOn.autoConfig=true; cbLegacyOn.applyRet=true;
+    cbLegacyOn.dispatch=null;
+    new EngineSettingsHelper(ctx,cbLegacyOn).importSettings(importFile);
+    String jsLegacyOn=lastJs(cbLegacyOn);
+    check(jsLegacyOn.contains("deferred to autoConfig — live engine uses detected values")
+          &&hasDeferredKeys(jsLegacyOn)&&cbLegacyOn.reasserts.isEmpty(),
+          "java import legacy fallback with switch still on reports Threads/Hash deferred");
+    SetCb cbNotReady=new SetCb(); cbNotReady.ready=false; cbNotReady.autoConfig=false; cbNotReady.applyRet=false;
+    new EngineSettingsHelper(ctx,cbNotReady).importSettings(importFile);
+    String jsNotReady=lastJs(cbNotReady);
+    check(cbNotReady.applyCalls==0
+          &&jsNotReady.contains("engine not ready — threads/hash saved; autoConfig will choose live values on next start")
+          &&hasDeferredKeys(jsNotReady)&&cbNotReady.reasserts.isEmpty(),
+          "java import while not ready defers Threads/Hash to autoConfig with no applySettings call");
     System.out.println("EloClampHarness passed="+passed+" failed="+failed);
     if(failed!=0) throw new AssertionError("ELO clamp matrix failed");
   }

@@ -302,6 +302,26 @@ function renderWithEvals(pgn,evals){
     check(_r168Clicks(pgn)==='0,1,2','C07 a standalone '+mark+' annotation does not consume a move index',_r168Clicks(pgn));
   }
 }
+// v1.2.4 round-173: the round-171 #53 zero-whitespace quoted FEN header branch and the
+//   `_pgmLeadingTagsEnd` tag-boundary branches have no behavior assertion in the stats twin.
+{
+  const fen='4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23';
+  const zeroSpace='[FEN"'+fen+'"]\n\ne5 *';
+  check(run('_statsFindFenHeader('+JSON.stringify('[FEN"'+fen+'"]')+')')===fen
+    &&run('_statsFindFenHeader('+JSON.stringify('[FEN"'+fen+'" ]')+')')===fen,
+    'R173 the FEN scanner accepts a quoted value directly after [FEN without whitespace');
+  check(run('extractMoveTimes('+JSON.stringify(zeroSpace)+').isBlackToMoveStart===true')
+    &&run('_statsFindFenHeader('+JSON.stringify('[FENx'+fen+']')+')')===null
+    &&run('_statsFindFenHeader('+JSON.stringify('[FEN"'+fen+']')+')')===null,
+    'R173 zero-whitespace quoted FEN keeps Black-to-move while [FENx and an unclosed quote stay rejected');
+  check(run("_pgmLeadingTagsEnd('[Event A] 1. e4',0)")===9
+    &&run("_pgmLeadingTagsEnd('[ Event \"A\"] 1. e4',0)")===12
+    &&run("_pgmLeadingTagsEnd('[Event \"A]B\"] 1. e4',0)")===13
+    &&run("_pgmLeadingTagsEnd('[Event\"A\"] 1. e4',0)")===10,
+    'R173 _pgmLeadingTagsEnd accepts unquoted, leading-space, ]-inside-quoted and zero-space quoted tags');
+  check(run("_pgmLeadingTagsEnd('[EventA] 1. e4',0)")===-1,
+    'R173 _pgmLeadingTagsEnd still requires a separator before an unquoted value');
+}
 // v1.2.4 round-168 (A00 pre-fix, Sonar S8786): the linear _pgmStripTrailingComments must
 //   match the former /;.*$/ regex output on every sample and stay linear on a long line.
 {

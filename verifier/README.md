@@ -1,4 +1,4 @@
-> **当前 bundle 摘要（round-172，2026-12-18）**：`chess.html` SHA-256 `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56`
+> **当前 bundle 摘要（round-173，2026-12-18）**：`chess.html` SHA-256 `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56`
 > / 2051692 B / 33284 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
@@ -715,4 +715,37 @@ asserted here.
   round113-eval 58/58; workflow 26 checks; round96 62/62; atomic 20/20; round112 8/8
   (pgn-rename 56/56); round166 36; source-checks 25/25; r67-bench OK; source-gates 40/40 & 27/27;
   integration 20/20 & 19/19. Bundle unchanged: 33,284 LF / 2,051,692 B / `97c8cc1d…`
+  (java-lines 21,592; v11-gate-lines 978; v13-gate-lines 1,166).
+
+## round-173 (2026-12-18) — test-only coverage gap closure (bundle unchanged)
+
+- Parsing (Node fixture): stats scanner now asserts the round-171 #53 zero-whitespace
+  quoted `[FEN"..."]` branch (Black-to-move kept, `[FENx` and unclosed quotes rejected) and
+  direct `_pgmLeadingTagsEnd` branches (unquoted, leading-space, `]` inside quoted,
+  zero-space quoted, `[EventA]` separator negative); round96 splitter contracts add the same
+  tag-boundary cases plus trailing `;`/`{}` comments after tags on both twins; game-runtime
+  adds direct helper contracts for `_pgnNormalizeText` (BOM/CR/NBSP), `_pgnCleanMoveText`
+  (comments preserved, backslash continuation), `_pgnHeaderTags` (zero-space quoted
+  `Event`/`FEN`, `]` in quoted value, `[EventA]` negative), `_pgnGameResult` (header/body,
+  comment/variation hijack, `*`) and `_spaceAfterMoveNumDotsPgn` (old-SAN-regex differential
+  + 50k move-number scan-work linearity).
+- Concurrency (JS fixture + host Java): game-runtime asserts a current `onEngineGoStarted`
+  ack syncs/clears the watchdog while a late ack after flag-fall cannot re-sync the request
+  or clear the new watchdog; init-recovery adds the two publish abort exits (shutdown
+  requested clears in-flight/restart state; dead process refuses readiness);
+  round112-o03-batch adds `getLastApplyDispatch()` runtime assertions for MODE_MANUAL
+  healthy/partial, MODE_NONE, and MODE_AUTO full/partial detection.
+- Bridge boundary (static source): `source-checks.py` adds a JS→Java positive diff per page
+  (comments/strings stripped, `_bridgeCall` callbacks included): chess.src calls ⊆
+  StockfishNative declarations, stats.html calls ⊆ StatsActivity declarations, plus an
+  extractor negative self-test (25→28 checks).
+- Engine settings import deferral (host Java): EloClampHarness executes the real
+  `EngineSettingsHelper.importSettings()` against the stateful JSON stubs and asserts the
+  dispatch record drives the deferral report for MODE_AUTO full/1-of-2/0, MODE_MANUAL,
+  MODE_NONE, legacy null-dispatch switch-off/on, and not-ready; no reassert leaks on
+  explicit autoConfig imports (35→43 checks).
+- Counts: round114 11 scripts / 712 (Chromium 12 / 730); round115 5/181; round116 3/37;
+  round113-eval 58/58; workflow 26 checks; round96 67/67; atomic 20/20; round112 8/8
+  (pgn-rename 56/56); round166 36; source-checks 28/28; r67-bench OK; source-gates 40/40 &
+  27/27; integration 20/20 & 19/19. Bundle unchanged: 33,284 LF / 2,051,692 B / `97c8cc1d…`
   (java-lines 21,592; v11-gate-lines 978; v13-gate-lines 1,166).

@@ -578,6 +578,25 @@ PUBLISH_IDENTITY_CASES = r'''
             n.publishReadyForTest(n._lifecycleGeneration.get(), n._engineSessionId);
             check(n.engineReady && !n._initInFlight, "unchanged identity did not publish");
         });
+        // v1.2.4 round-173: the two remaining abort exits of the publish block must never
+        //   report readiness. A shutdown requested at publish time clears the in-flight marker
+        //   and restart state; a dead engine process refuses readiness without publishing.
+        run("shutdown requested at publish aborts without readiness", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.shutdownRequested = true; n._externalShutdownRequested = false;
+            n._initInFlight = true; n.initStarted = true;
+            n.publishReadyForTest(n._lifecycleGeneration.get(), n._engineSessionId);
+            check(!n.engineReady && !n.initStarted && !n._initInFlight && n.restartClears >= 1,
+                  "shutdown at publish still marked ready or kept in-flight state");
+        });
+        run("dead engine process at publish refuses readiness", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.shutdownRequested = false; n._externalShutdownRequested = false;
+            n.processAlive = false;
+            n._initInFlight = true; n.initStarted = true;
+            n.publishReadyForTest(n._lifecycleGeneration.get(), n._engineSessionId);
+            check(!n.engineReady, "dead process at publish marked the engine ready");
+        });
 '''
 
 def main() -> int:

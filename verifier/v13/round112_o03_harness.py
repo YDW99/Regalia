@@ -410,7 +410,8 @@ __BATCH_RESULT_FIELD__
     private static Context context = new Context();
 
     // ---- fake engine configuration ---------------------------------------
-    private static final boolean AUTO_CONFIG = false;
+    // v1.2.4 round-173: mutable so the dispatch-record scenarios can exercise AUTO too.
+    private static boolean autoConfigEnabled = false;
     private static final int THREADS = 4;
     private static final int HASH = 64;
     private static final int MOVE_OVERHEAD = 100;
@@ -446,7 +447,7 @@ __BATCH_RESULT_FIELD__
         }
         return transport.engineReady || transport.initConfigInProgress;
     }
-    @Override public boolean isAutoConfigEnabled() { return AUTO_CONFIG; }
+    @Override public boolean isAutoConfigEnabled() { return autoConfigEnabled; }
     @Override public int getEngineThreads() { return THREADS; }
     @Override public int getEngineHash() { return HASH; }
     @Override public int getEngineMoveOverhead() { return MOVE_OVERHEAD; }
@@ -489,6 +490,7 @@ __BATCH_CALLBACK__
         transport.engineDead = false;
         transport.engineAlive = true;
         transport.engineReady = true;
+        autoConfigEnabled = false;
         transport.engineWriter = new java.io.OutputStreamWriter(
                 new java.io.ByteArrayOutputStream(), java.nio.charset.StandardCharsets.UTF_8);
         transport.initConfigInProgress = false;
@@ -856,7 +858,27 @@ def build_transport(stockfish_src, has_batch):
                 + " moveOverheadPersists=" + moveOverheadPersists
                 + " moveOverheadValue=" + moveOverheadValue
                 + " moveOverheadPersistUnderSendLock=" + moveOverheadPersistUnderSendLock
-                + " commands=" + transport.commands);'''
+                + " commands=" + transport.commands);
+
+        // v1.2.4 round-173: the round-169 dispatch record must match what THIS call really sent.
+        reset(-1, true);
+        transport.engineReady = false;
+        helper.applySettings();
+        report("dispatch-none", 0L);
+
+        reset(1, true); // Threads written, Hash write fails
+        helper.applySettings();
+        report("dispatch-manual-partial", 0L);
+
+        reset(-1, true);
+        autoConfigEnabled = true;
+        helper.applySettings();
+        report("dispatch-auto", 0L);
+
+        reset(1, true); // detection writes Threads, Hash write fails
+        autoConfigEnabled = true;
+        helper.applySettings();
+        report("dispatch-auto-partial", 0L);'''
     else:
         legacy_release = '''            CountDownLatch latch = readyOkLatchHolder;
             if (latch != null) latch.countDown();'''
@@ -908,7 +930,13 @@ def build_transport(stockfish_src, has_batch):
                                  '                    + " count=" + lastResult.count\n'
                                  '                    + " confirmed=" + lastResult.isConfirmed()\n'
                                  '                    + " pending=" + transport.pendingReadyCount());\n'
-                                 '        }')
+                                 '        }\n'
+                                 '        EngineConfigHelper.ApplyDispatch d = helper.getLastApplyDispatch();\n'
+                                 '        System.out.println("DISPATCH mode=" + d.mode + " dispatched=" + d.dispatched\n'
+                                 '                + " threads=" + d.threadsDispatched + " hash=" + d.hashDispatched\n'
+                                 '                + " autoThreads=" + d.autoConfigOwnedThreads\n'
+                                 '                + " autoHash=" + d.autoConfigOwnedHash\n'
+                                 '                + " autoCount=" + d.autoDispatchedCount());')
     else:
         harness = harness.replace('__BATCH_RESULT_FIELD__', '')
         harness = harness.replace('__BATCH_RESET__', '')
@@ -1003,6 +1031,9 @@ def parse_report(text):
         elif line.startswith('ENGINE_READY_UNDER_SEND_LOCK '):
             report['scenarios'][scenario]['ready_under_send_lock'] = (
                 line[len('ENGINE_READY_UNDER_SEND_LOCK '):].strip() == 'true')
+        elif line.startswith('DISPATCH '):
+            fields = dict(part.split('=', 1) for part in line[len('DISPATCH '):].split())
+            report['scenarios'][scenario]['dispatch'] = fields
     return report
 
 
