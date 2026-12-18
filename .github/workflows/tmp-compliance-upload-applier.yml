@@ -40,14 +40,14 @@ jobs:
           git diff --cached --name-status
           test "$(git diff --cached --name-only | wc -l)" -eq 12
           git commit -F - <<'MSG'
-fix(ci): Kimi Code Review compliance hardening (AI label, opt-out, credential guard)
+          fix(ci): Kimi Code Review compliance hardening (AI label, opt-out, credential guard)
 
-Rebased on upload@8ef534eb (keeps round-178 Verification facts).
+          Rebased on upload@8ef534eb (keeps round-178 Verification facts).
 
-- Append explicit AI-generated-content label to the PR review summary body, check-run output and job summary.
-- Per-PR opt-out: no-ai-review label or <!-- no-ai-review --> marker in the PR description skips the review job at trigger time.
-- Fail-closed credential filename guard (.env*, *.pem, *.key, *.keystore, *.jks, *.p12, *.pfx, id_rsa*) before sending content.
-- Preflight warning when the MOONSHOT_API_KEY Secret is missing (advisory check stays green).
-- Sync disclosure/opt-out wording across CONTRIBUTING, PRIVACY, README, wiki, PR templates and setup doc; align opt-out timing and AI-label scope wording.
-MSG
+          - Append explicit AI-generated-content label to the PR review summary body, check-run output and job summary.
+          - Per-PR opt-out: no-ai-review label or <!-- no-ai-review --> marker in the PR description skips the review job at trigger time.
+          - Fail-closed credential filename guard (.env*, *.pem, *.key, *.keystore, *.jks, *.p12, *.pfx, id_rsa*) before sending content.
+          - Preflight warning when the MOONSHOT_API_KEY Secret is missing (advisory check stays green).
+          - Sync disclosure/opt-out wording across CONTRIBUTING, PRIVACY, README, wiki, PR templates and setup doc; align opt-out timing and AI-label scope wording.
+          MSG
           git push origin HEAD:upload
