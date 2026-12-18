@@ -52,7 +52,7 @@
 | `mobsf.yml` | `main`, `upload` |
 | `pmd.yml` | `main`, `upload` |
 | `semgrep.yml` | `main`, `upload` |
-| `kimi-review.yml` | 目标分支为 `main` 或 `upload` 的 PR |
+| `kimi-review.yml` | 目标分支为 `main` 或 `upload` 的 PR；PR 带 `no-ai-review` 标签或描述含 `<!-- no-ai-review -->` 时跳过 `review` 作业 |
 | `release-helper.yml` | `release` 事件（created / published） |
 | `unzip-folder-optimized.yml` | `push`（`paths: ['upload.zip', '.github/workflows/unzip-folder-optimized.yml']`）+ `pull_request` + `workflow_dispatch` |
 | `publish-wiki.yml` | `push` 到 `upload`，且路径仅限 `docs/wiki/**` 或该 workflow 自身；另有 `workflow_dispatch`。先跑三个 wiki 门禁，通过才镜像发布 |

@@ -22,9 +22,13 @@ round96 把 CI 审查切到 Kimi Code 会员 key，并加了一层把请求
    使用范畴」。GitHub Actions 的自动 PR 审查正是脚本批量执行。
 
 所以「删掉 shim」只能解决第 1 条，**会员 key 跑 CI 本身仍可能越界**。
-本轮改为开放平台按量付费 key：官方开放平台文档明确支持第三方工具与
-自动化集成，且服务地址 `https://api.moonshot.cn/v1`、认证
-`Authorization: Bearer $MOONSHOT_API_KEY` 都是公开契约。
+本轮改为开放平台按量付费 key：官方《Kimi 开放平台服务协议》（2026-08-31
+生效）许可「以调用接口的形式使用本服务」，并限定「仅供您内部使用或向
+最终用户提供服务」；《Kimi Code 社区倡议》也把企业集成与其他开放平台
+需求指向开放平台。服务地址 `https://api.moonshot.cn/v1`、认证
+`Authorization: Bearer $MOONSHOT_API_KEY` 都是公开契约。官方**没有**
+「CI 自动化允许」的逐字条款，本接入的合规依据是上述正向许可，而不是
+一条专门为 CI 写的条文。
 
 **保留 v2 升级**：v2 新增的 `base_url` / `model` inputs 才是「让本仓库
 具备接 Kimi Code API 能力」的技术基础；v1.0.0 没有这两个 input。换凭据
@@ -54,6 +58,8 @@ round96 把 CI 审查切到 Kimi Code 会员 key，并加了一层把请求
 | Secret | 值 |
 |---|---|
 | `MOONSHOT_API_KEY` | 开放平台 key（`sk-…`） |
+
+可选：在仓库 Labels 中创建 `no-ai-review` 标签，作为 PR 级退出开关之一；PR 作者也可在描述中单独一行加入 `<!-- no-ai-review -->` 自行退出（见 §5 第 8 条）。
 
 round96 的 `KIMICODE_API_KEY` 已不再被 workflow 消费，可保留或删除。
 
@@ -180,6 +186,10 @@ verifier gate（`unzip-folder-optimized.yml`）本来就对所有 PR 无分支�
 4. `verifier_gate` 仍绿（27/38 计数未变）
 5. 日志确认 `.kimi-review.yml` 被解析（YAML 解析失败会静默回退默认规则）
 6. check 是 success/neutral；**不要**把它加进 branch protection 的 required checks
+7. PR 描述含 `<!-- no-ai-review -->` 或带 `no-ai-review` 标签 → `review` 作业在触发时跳过，不发送任何内容（事后追加不追溯，不中止已开始的审查）
+8. 审查完成后，review body、check-run 输出与 job summary 末出现「AI 生成内容声明」；若未出现，检查 `Label AI-generated review output` 步骤日志
+9. 未配置 `MOONSHOT_API_KEY` → 日志出现 `Kimi Code Review skipped` warning，`Run Kimi Code Review` 被跳过，不产生伪成功审查
+10. PR 改动命中 `.env*` / `*.pem` / `*.key` / `*.keystore` / `*.jks` / `*.p12` / `*.pfx` / `id_rsa*` → `Guard — skip review...` 将 `safe=false`，整单跳过并在 job summary 列出命中路径，不向 Moonshot 发送
 
 ---
 
@@ -242,9 +252,13 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 1. **代码会发到第三方**：256K 上下文读取 PR 全文件并调用云端 API。
    **round-99 (C3)**：`.kimi-review.yml` 的 `files.exclude` 只收窄逐文件
    审查范围；上游 v2 仍把未过滤的 `fileContents` Map 与原始 diff 放进
-   prompt，被排除路径的正文/差异**仍会发出**。三份披露（PRIVACY.md、
-   本文件、`.kimi-review.yml`）均按此口径，不把 exclude 当数据边界。
-   Regalia 是 AGPL v3 + 多许可证混合项目，启用前确认允许源码出境。
+   prompt，被排除路径的正文/差异**仍会发出**。披露文件（PRIVACY.md、README、
+   本文件、PR 模板、CONTRIBUTING 与 `.kimi-review.yml`）均按此口径，不把
+   exclude 当数据边界。workflow 另有 fail-closed 文件名守卫：PR 改动命中
+   `.env*` / `*.pem` / `*.key` / `*.keystore` / `*.jks` / `*.p12` / `*.pfx` /
+   `id_rsa*` 时整单跳过，不发送；其余被 exclude 的路径仍会发送。Regalia 是
+   AGPL v3 + 多许可证混合项目，公开仓库代码本已公开；限制主要在 PR 描述、
+   新增内容或私有分支中的个人信息/NDA 材料，启用前确认允许源码出境。
 2. **客户端身份**：本轮**不**设置、不伪造 User-Agent。若上游或代理层需要
    自定义 UA，应如实标识本集成（例如 `Regalia-kimi-reviewer/1.0`），
    不得冒充任何官方客户端标识。
@@ -256,7 +270,13 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
    `pull_request` 不暴露 secrets，已用 `if` 跳过，别改 `pull_request_target`。
 6. **YAML 解析失败会静默回退默认规则**：改 `.kimi-review.yml` 后看日志。
 7. **模型 / tag 随时间变化**：本文件结论基于 2026-12-03 可核实的上游 v2
-   源码与官方文档；升级前重新实测 `/v1/models` 与官方条款。
+   源码与官方文档，并于 2026-12-19 复核；升级前重新实测 `/v1/models` 与
+   官方条款。
+8. **AI 生成内容标识与退出机制（2026-12-19）**：用户协议 §六及《人工智能
+   生成合成内容标识办法》要求对生成内容标识。工作流在生成的 PR review
+   body、check-run 输出与 job summary 追加显式「AI 生成内容声明」；PR 作者可通过
+   `no-ai-review` 标签或描述中的 `<!-- no-ai-review -->` 标记退出，工作流
+   在触发时于 checkout 前即跳过（事后追加不追溯）。不要删除或绕过标识步骤。
 
 ---
 
@@ -274,6 +294,10 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 | 模式 B 仍自动审查 | 同时设 `enabled: false` 与 `onReviewRequest: false`，且合并到默认分支 |
 | `npm run dev` 起不来 / 报缺环境变量 | 忘了 `set -a; . ./.env; set +a` |
 | check 完全不出现 | base 分支 / draft / fork PR / workflow 是否直推 |
+| PR 没有触发 review | 目标分支不在 `[main, upload]`、draft、fork PR，或触发时 PR 带 `no-ai-review` 标签 / 描述含 `<!-- no-ai-review -->`（事后追加不追溯） |
+| Job 变绿但没有审查结果 | 看是否出现 `Kimi Code Review skipped` warning（`MOONSHOT_API_KEY` 未配置） |
+| review 评论缺少 AI 生成声明 | 查看 `Label AI-generated review output` 步骤；该步骤失败不会让 check 变红 |
+| PR 改了 `.env` / 证书 / 密钥文件导致没有 review | 命中 `Guard — skip review...`，查看 job summary 列出的路径；需要时走人工审查 |
 | `verifier_gate` OUT_OF_SCOPE | 直推包里的规则程序没落地 |
 
 ---
@@ -285,7 +309,7 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 `PATCH-NOTES.md` / `worklog.md` 条目是 append-only 历史，保留不影响门禁。
 **禁止** `git reset --hard` / `git clean -fdx` / `git restore .`。
 
-## 8. round98 合规依据（官方一手原文，核实于 2026-12-03）
+## 8. round98 合规依据（官方一手原文，核实于 2026-12-03；2026-12-19 复核）
 
 以下为**官方明文**；引用时不要把「工程建议」写成「条款」。
 
@@ -300,6 +324,9 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 | 两类 API 不通用 | 「Kimi Code API 与本平台提供的 API 服务相互独立，不通用」 | https://platform.kimi.com/docs/guide/product-plans |
 | 模型在架 | `kimi-k3.1-pro` / `kimi-k3` 在架；`kimi-k2.5`、`kimi-k2-0905-preview` 已下线；`kimi-k2.6` / `kimi-k2.7-code` 预计 2026-12 月底全面下线 | https://platform.moonshot.cn/docs/pricing/chat-v1 |
 | 速率 | Tier0：并发 1 / RPM 3 / TPD 150 万；Tier1（累计充值 ¥50）：并发 15 / RPM 100；超额返回 429 并带 `X-RateLimit-*` | https://platform.moonshot.cn/docs/pricing/limits |
+| AI 生成内容标识 | 「我们默认对所有生成内容添加显式与隐式标识」「您承诺并同意，不得违反法律法规规定和本协议，以任何方式移除、遮挡、篡改、隐藏或试图规避本服务默认添加的任何显式或隐式标识」 | 《Kimi 用户服务协议》§六（生效 2026-08-31） |
+| 输入含个人信息/商业信息 | 「若您的输入中涉及个人信息，请您确保您已经取得相关个人信息主体的知情同意……若您的输入中涉及商业信息（尤其涉及商业秘密），请您确保您有权处理相应的商业信息，同时，请在上传前进行必要的脱敏处理」 | 《Kimi 用户服务协议》§四.2（生效 2026-08-31） |
+| 自动化脚本限制 | 「通过编写或使用任何自动化脚本、程序、工具（包括但不限于机器人、爬虫、定时任务等）来模拟人工操作，以实现自动、批量使用我们的产品或服务」；该条位于消费端《用户服务协议》，开放平台接口调用由《开放平台服务协议》正向许可 | 《Kimi 用户服务协议》§四.6(5)；《Kimi 开放平台服务协议》§三.1 |
 
 **round-99 (CodeRabbit C2) — concurrency 口径**：`kimi-review.yml` 的
 `concurrency.group` 按 PR 分组，只保证**同一个 PR** 的多次 `synchronize`
@@ -309,13 +336,14 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 确保账户额度充足。不要把该注释读成全局速率控制。
 | 价格 | `kimi-k3.1-pro` 输入 ¥13/MTok、输出 ¥68/MTok、缓存命中 ¥1.30/MTok | https://platform.moonshot.cn/docs/pricing/chat-k3 |
 
-**未能核实**：`GET /v1/models` 无独立官方文档页；裸 `kimi-k2-0905` 从未出现在官方模型列表；官方无「CI 自动化允许」的逐字条款（只有上面的正面授权）。上线前必须实调 `curl -s https://api.moonshot.cn/v1/models -H "Authorization: Bearer $MOONSHOT_API_KEY"` 确认所选 ID 可用。
+**未能核实**：`GET /v1/models` 无独立官方文档页；裸 `kimi-k2-0905` 从未出现在官方模型列表；官方无「CI 自动化允许」的逐字条款（只有上面的正面授权；2026-12-19 复核仍无）。上线前必须实调 `curl -s https://api.moonshot.cn/v1/models -H "Authorization: Bearer $MOONSHOT_API_KEY"` 确认所选 ID 可用。
 
 ### 8.1 合规判定（分层）
 
 - Kimi Code 订阅禁令：已合规（不用会员 key、不伪造 UA、不非交互式消耗订阅）。
 - 开放平台协议：未见违规（用途落在「面向组织内部的产品及服务」正面授权内；key 走 Secret；无共享/转售）。
 - 仓库治理：round98 补齐模型 ID、最小权限、concurrency、内容过滤、第三方处理披露与静态防回归断言。
+- 2026-12-19 加固：AI 生成内容显式标识、PR 级退出（`no-ai-review` 标签 / 描述标记）、凭证类文件名 fail-closed 守卫、缺 Secret 时的非阻断 warning 预检；未改变权限、触发或凭据。
 
 ### 8.2 触发范围与覆盖矩阵（K-10）
 
@@ -328,6 +356,8 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 | head=upload、base 为其他分支 | 其他 | upload | ✘ | D7=a 保持 `[main, upload]`，不扩 |
 | fork PR | main/upload | fork | 触发但跳过 | `fork-notice` 显式说明；**禁止**改 `pull_request_target` |
 | draft PR | main/upload | 任意 | 跳过 | `ready_for_review` 已含 |
+| opt-out PR | main/upload | 任意 | 跳过 | 触发时带 `no-ai-review` 标签，或描述含 `<!-- no-ai-review -->`（2026-12-19；事后追加不追溯） |
+| 凭证路径 PR | main/upload | 任意 | 跳过 | 命中 `.env*` / `*.pem` / `*.key` / `*.keystore` / `*.jks` / `*.p12` / `*.pfx` / `id_rsa*`（2026-12-19 fail-closed 守卫） |
 | PR `dirty` 有合并冲突 | — | — | 条件性 | `pull_request` 依赖 merge ref；冲突可能抑制 check run，需解冲突后复验 |
 
 **上线排查顺序**：① 确认 `main` 与 `upload` 两端 workflow 同 SHA → ② 看 check runs 是否出现 `Kimi Code Review` → ③ 再看 fork/draft → ④ 再看 PR 冲突状态。
@@ -343,3 +373,5 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 ### 8.4 防回归静态断言
 
 `kimi-review.yml` 不得出现 UA 伪造字面量、`NODE_OPTIONS`、`api.kimi.com`、`pull_request_target`；必须保留 `fail_on: never`、`continue-on-error: true`、顶层 `contents: read`、job 内 `pull-requests: write` + `checks: write`、`branches: [main, upload]`。
+
+2026-12-19 追加：必须保留 `Label AI-generated review output` 步骤（显式「AI 生成内容声明」）、`no-ai-review` 标签/`<!-- no-ai-review -->` 描述标记的跳过条件、`Guard — skip review if PR touches credential-bearing files` 的 fail-closed 守卫，以及 `MOONSHOT_API_KEY` 缺失时的 `Kimi Code Review skipped` warning 预检（不阻断合并）。

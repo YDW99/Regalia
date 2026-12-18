@@ -94,6 +94,14 @@
 
 ---
 
+## 🤖 AI Code Review Notice
+
+<!-- Do not put personal data, customer data, NDA-covered material or credentials in the PR title, description, diff or changed files. -->
+
+- [ ] I understand that for PRs from branches in this repository, the PR's title, description, full diff and the full text of changed files are sent to the Moonshot open platform (`https://api.moonshot.cn/v1`) for AI code review (fork PRs do not run the review); AI-generated comments and check annotations are advisory and not professional advice. If I do not agree, I have opted out as described in `CONTRIBUTING-en.md` ("AI code review and opt-out") (ask a maintainer to add the `no-ai-review` label, or include the documented opt-out marker in the PR description).
+
+---
+
 ## Pre-Submission Checklist
 
 <!-- Ensure all items are checked before submitting -->

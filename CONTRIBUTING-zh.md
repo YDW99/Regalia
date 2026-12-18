@@ -185,6 +185,22 @@ refactor(android): 将 BoardActivity 拆分为多个 Fragment
 - 根据反馈修改后，请保持耐心，维护者会再次审查
 - 大型变更可能需要更长的审查时间
 
+### 6. AI 代码审查（第三方处理）与退出
+
+本仓库的 `Kimi Code Review` 工作流会在 PR 打开或更新时，将 **PR 标题、描述、完整 diff 以及所有改动文件的全文** 发送至月之暗面开放平台（`https://api.moonshot.cn/v1`）进行自动代码审查。`.kimi-review.yml` 的 `files.exclude` 只收窄逐文件审查范围，**不是**数据发送边界：被排除路径的正文和 diff 片段仍可能随请求发送。请勿在任何 PR 内容中放入个人数据、客户数据、NDA 材料或密钥。
+
+AI 生成的审查内容仅供参考，不构成专业建议，也不是合并门禁。工作流会在 PR review 汇总 body、check-run 输出与 job summary 末尾追加显式的「AI 生成内容声明」；行内评论与行内注解本身不逐条追加该声明。
+
+**退出方式（二选一）：**
+
+1. 在 PR 描述中单独一行加入下面的标记（保留在描述中即可）：
+   ```html
+   <!-- no-ai-review -->
+   ```
+2. 请维护者给 PR 添加 `no-ai-review` 标签。
+
+在触发事件（opened / synchronize / reopened / ready_for_review）发生时命中任一退出方式，`Kimi Code Review` 的 `review` 作业会跳过该 PR，不会把该 PR 的内容发送给月之暗面；已经开始的审查不会因事后追加标签或修改描述而中止。fork PR 本来就不会收到 Secret，因此不会运行审查。
+
 ---
 
 ## 🛠️ 开发环境搭建

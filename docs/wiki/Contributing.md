@@ -1,8 +1,8 @@
 # 贡献指南
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
-> **事实来源**：仓库 `CONTRIBUTING-zh.md`（**482 行**）、`CONTRIBUTING-en.md`
-> **最后核对**：2026-12-05 · 核对方式：`grep -n "^## " CONTRIBUTING-zh.md`
+> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `8ef534eb`
+> **事实来源**：仓库 `CONTRIBUTING-zh.md`（**497 行**）、`CONTRIBUTING-en.md`
+> **最后核对**：2026-12-19 · 核对方式：`grep -n "^## " CONTRIBUTING-zh.md`
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
@@ -84,6 +84,12 @@ scope 可选，用于指明影响范围（`engine`、`ui`、`pgn`、`build` 等�
 1. 改动是否引入了第二个状态所有者
 2. 桥接两侧的契约是否仍然对齐（方法名、参数个数、载荷类型）
 3. 验证器断言是否指向**性质**而非文本片段
+
+## AI 代码审查与退出
+
+`Kimi Code Review` 工作流会把 PR 标题、描述、完整 diff 与改动文件全文发送至月之暗面开放平台（`https://api.moonshot.cn/v1`）做 AI 审查；AI 生成的审查内容仅供参考，不是合并门禁；PR review 汇总 body、check-run 输出与 job summary 末尾会带显式的「AI 生成内容声明」（行内评论与行内注解不逐条追加）。`.kimi-review.yml` 的 `files.exclude` 不是数据发送边界——不要在任何 PR 内容中放入个人数据、客户数据、NDA 材料或密钥。
+
+如不同意第三方处理，可在 PR 描述中单独一行加入 `<!-- no-ai-review -->`，或请维护者添加 `no-ai-review` 标签；工作流会在触发事件（opened / synchronize / reopened / ready_for_review）时于 checkout 前跳过该 PR；已经开始的审查不会因事后追加标签或修改描述而中止。详见 [CONTRIBUTING-zh.md](https://github.com/YDW99/Regalia/blob/upload/CONTRIBUTING-zh.md)「AI 代码审查（第三方处理）与退出」。
 
 ## 相关页面
 

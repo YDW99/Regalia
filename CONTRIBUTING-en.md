@@ -186,6 +186,22 @@ Improve code maintainability and lay groundwork for tablet layouts.
 - Please be patient when revising based on feedback; maintainers will review again
 - Large changes may require a longer review period
 
+### 6. AI code review (third-party processing) and opt-out
+
+The repository's `Kimi Code Review` workflow sends the **PR title, description, full unified diff and the full text of every changed file** to the Moonshot open platform (`https://api.moonshot.cn/v1`) when a PR is opened or updated. The `files.exclude` patterns in `.kimi-review.yml` narrow only which files receive line-level findings; they are **not** a sending boundary, and excluded paths' text or diff hunks may still be included in the request. Do not put personal data, customer data, NDA-covered material or credentials in any PR content.
+
+AI-generated review content is advisory, not professional advice, and is not a merge gate. The workflow appends an explicit "AI 生成内容声明" label to the generated PR review summary body, the check-run output and the job summary; inline review comments and inline check annotations are not individually labelled.
+
+To opt out, use either method:
+
+1. Add the following marker on its own line in the PR description (keep it in the description):
+   ```html
+   <!-- no-ai-review -->
+   ```
+2. Ask a maintainer to add the `no-ai-review` label to the PR.
+
+When either opt-out is present at trigger time (opened / synchronize / reopened / ready_for_review), the `Kimi Code Review` `review` job skips the PR and does not send its content to Moonshot; a review already in progress is not cancelled by adding the label or editing the description afterwards. Fork PRs never receive repository Secrets and therefore never run the review.
+
 ---
 
 ## Development Environment Setup
