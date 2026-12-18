@@ -886,6 +886,9 @@ public final class @@CLASS@@ {
   volatile long _restartStartTimeMs = 0L;
   volatile boolean shutdownRequested = false;
   volatile boolean _externalShutdownRequested = false;
+  // v1.2.4 round-175 (P1-01): restartEngine's final generation re-check and
+  //   shutdown-flag resets share this lock with shutdownInternal().
+  final Object _readyPublishLock = new Object();
   volatile boolean initStarted = false;
   final AtomicInteger _lifecycleGeneration = new AtomicInteger(0);
   final List<String> errors = new ArrayList<String>();
@@ -1149,9 +1152,13 @@ def main() -> int:
 
     reader = method(production, "private void processEngineLine(String line)")
     clears = reader.count("_multiPVData.clear();")
-    assert clears >= 3, \
-        "the discard paths must release the stale MultiPV rows (found %d)" % clears
-    print("PASS the three discard paths release the stale MultiPV rows (%d clears)" % clears)
+    # v1.2.4 round-175 (P1-16): production has FOUR discard-path clears
+    #   (pending-discard latch release, stopLatch branch, _shouldDiscard branch,
+    #   handleBestMove pre-check). The old `>= 3` threshold let deletion of any one
+    #   of them — including the core _shouldDiscard repair — pass the gate.
+    assert clears == 4, \
+        "the four discard paths must release the stale MultiPV rows (found %d)" % clears
+    print("PASS the four discard paths release the stale MultiPV rows (%d clears)" % clears)
 
     # v1.2.4 round-163 (C3-1): the reader must bind the held-move slot to the ack
     # owner captured at claim time and drop a superseded bestmove instead of

@@ -28,9 +28,23 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 
-# F-04 (round-112): the sibling source_archive module is read ONLY to detect
-#   drift against the gate's OWN set below; the gate's predicate constant is
-#   defined IN PLACE, never taken from the tree under verification.
+# F-04 / v1.2.4 round-175 (P1-14): gate predicates imported from sibling helpers
+#   must be verified BEFORE they are imported/executed. Both directories sit in
+#   allowed_prefixes, so a modified _gate_common.py or source_archive.py used to
+#   be able to neuter the gate while source-gate.py itself stayed untouched.
+for _pin_rel, _pin_sha in {
+    "verifier/v11/_gate_common.py": "6024d31732a77ec90a905e96167b1276664c9e05fcd32b217f902183a682965d",
+    "verifier/v13/source_archive.py": "77785dd78f5ba568d057d66766068207185400624cd8676280139d284dea568d",
+}.items():
+    _pin_path = Path(__file__).resolve().parents[2] / _pin_rel
+    if not _pin_path.is_file():
+        raise SystemExit(f"gate helper missing from trusted tree: {_pin_rel}")
+    _pin_actual = hashlib.sha256(_pin_path.read_bytes()).hexdigest()
+    if _pin_actual != _pin_sha:
+        raise SystemExit(
+            f"gate helper '{_pin_rel}' changed vs the pinned trusted bytes "
+            f"({_pin_actual} != {_pin_sha}); review and update the pin explicitly")
+
 from source_archive import FORBIDDEN_SUFFIXES as _SOURCE_ARCHIVE_FORBIDDEN_SUFFIXES
 from source_archive import protected_license_metadata
 
@@ -664,9 +678,13 @@ def main() -> None:
     #   -- see the helper block above. Every other byte / every other line
     #   must still match the fixed base. No new check call: the 38
     #   statement-level count is unchanged.
+    # v1.2.4 round-175 (P1-15): gradlew sits in allowed_exact and was only checked
+    #   for its 100755 index mode — its bytes were never compared, so an arbitrary
+    #   replacement script passed all checks. Compare the content too.
     check("unchanged build dependencies and configuration",
           text(build_files[0]) == base_text(build_files[0])
-          and _o12_wrapper_properties_ok(text(build_files[1]), base_text(build_files[1])))
+          and _o12_wrapper_properties_ok(text(build_files[1]), base_text(build_files[1]))
+          and text("gradlew") == base_text("gradlew"))
     check("build.gradle effective dependencies and configuration unchanged",
           _o06_build_gradle_ok(effective_gradle_script(text("build.gradle")),
                                effective_gradle_script(base_text("build.gradle"))))

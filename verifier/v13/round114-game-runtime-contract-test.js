@@ -1314,8 +1314,8 @@ async function exercise(name,body){
     `);
     check(run(s,'__r165WhiteBefore.h===1&&__r165WhiteAfter.h===1&&__r165WhiteAfter.m===0&&__r165WhiteAfter.redo===0&&__r165WhiteAfter.ai===0'),
       'P1-05 a white new game undo is a no-op',run(s,'({b:__r165WhiteBefore,a:__r165WhiteAfter})'));
-    check(run(s,'__r165BlackBefore.h===2&&__r165BlackAfter.h===1&&__r165BlackAfter.m===0&&__r165BlackAfter.redo===0&&__r165BlackAfter.ai===0'),
-      'P1-05 black-opening AI move undo keeps the baseline, redo empty and AI not retriggered',run(s,'({b:__r165BlackBefore,a:__r165BlackAfter})'));
+    check(run(s,'__r165BlackBefore.h===2&&__r165BlackAfter.h===1&&__r165BlackAfter.m===0&&__r165BlackAfter.redo===0&&__r165BlackAfter.ai===1'),
+      'P1-05 black-opening AI move undo returns to baseline and restarts AI (no deadlock)',run(s,'({b:__r165BlackBefore,a:__r165BlackAfter})'));
     run(s,`
       playerColor='white';gameState=initState();stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null}];moveRecords=[];gameOver=null;_redoStack=[];window.__aim=0;
       executeMove({row:6,col:4},{row:4,col:4});undoMove();

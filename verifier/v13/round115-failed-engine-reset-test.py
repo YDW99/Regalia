@@ -189,6 +189,9 @@ public final class @@CLASS@@ {
   // discard count (round-169 #120). Both fields exist so either shape compiles.
   volatile boolean _discardingPonderBestmove = true;
   volatile int _pendingBestmoveDiscards = 1;
+  // v1.2.4 round-175 (P1-02): resetEngineRuntimeState now retires the go-claim ledger.
+  volatile long _goDispatchSeq = 0;
+  volatile long _goClaimSeq = 0;
   final ConcurrentHashMap<Integer, Object> _multiPVData =
       new ConcurrentHashMap<Integer, Object>();
   static volatile boolean sEngineThreadDied = true;
