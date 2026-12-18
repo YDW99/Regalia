@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-177，2026-12-19）**：`chess.html` SHA-256 `d83825fe17ef73b3106f08b28613309082a45df0e031ffa3e740549bddb1ce49`
-> / 2061209 B / 33412 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-177，2026-12-19）**：`chess.html` SHA-256 `ed4a71ad6c81800585b4ac8d4633b954dd51fb76b4ddd4b6cdf7be83634eb5c6`
+> / 2061710 B / 33418 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -792,6 +792,6 @@ asserted here.
 
 ## round-177 (2026-12-19) — PR #82 redo 申领提示棋钟冻结修复（rebase 到 upload round-176，bundle rebuilt）
 
-- 修复 PR #82 目标：`redoMove()` 先 `_applyGameOver()` 再 `_restoreClocks()` 时，若落到可申领和棋局面，`_applyGameOver()` 会打开申领提示并冻结棋钟（`_pauseGameClock()`），但随后 `_restoreClocks()` 无条件清除 `window._clockPauseStart` 且重启 tick；`_declineDrawClaim()` 的 `_resumeGameClock()` 因标记已丢直接返回，提示等待时长在下一 tick 被扣入行棋方棋钟，可导致超时判负。现 `_restoreClocks()` 在 `showDrawClaimPrompt` 为真时保留暂停标记并跳过 interval 重启，普通 undo/redo 行为不变。
-- 测试：`round114-game-runtime-contract-test.js` 新增 R176 两条行为断言（修复前红灯 marker=null/timer=true/display=20，修复后绿灯 marker 保留、display=30）；round114 当前计数 game-runtime 243、round114 总数 735→737、Chromium 753→755。
-- Bundle 两次确定性重建一致：33,412 LF / 2,061,209 B / SHA-256 `d83825fe17ef73b3106f08b28613309082a45df0e031ffa3e740549bddb1ce49`；v11/v13 `BUNDLE_SHA256`、9 份台账头与 wiki `fact:*` 同步更新，v13 门禁内 `source_archive.py` 的 SHA-256 钉死随新文件更新。
+- 修复 PR #82 目标：`redoMove()` 先 `_applyGameOver()` 再 `_restoreClocks()` 时，若落到可申领和棋局面，`_applyGameOver()` 会打开申领提示并冻结棋钟（`_pauseGameClock()`），但随后 `_restoreClocks()` 无条件清除 `window._clockPauseStart` 且重启 tick；`_declineDrawClaim()` 的 `_resumeGameClock()` 因标记已丢直接返回，提示等待时长在下一 tick 被扣入行棋方棋钟，可导致超时判负。现 `_restoreClocks()` 在 `showDrawClaimPrompt` 为真时保留暂停标记（interval 保持运行，`_tickGameClock` 凭暂停标记与提示状态早退，decline 后棋钟继续计时而不再停摆），普通 undo/redo 行为不变。
+- 测试：`round114-game-runtime-contract-test.js` 新增 R176 两条行为断言（修复前红灯 marker=null/display=20，修复后绿灯 marker 保留、提示期间 tick 不扣时、decline 后 timer=true 且 display=30）；round114 当前计数 game-runtime 243、round114 总数 735→737、Chromium 753→755。
+- Bundle 两次确定性重建一致：33,418 LF / 2,061,710 B / SHA-256 `ed4a71ad6c81800585b4ac8d4633b954dd51fb76b4ddd4b6cdf7be83634eb5c6`；v11/v13 `BUNDLE_SHA256`、9 份台账头与 wiki `fact:*` 同步更新，v13 门禁内 `source_archive.py` 的 SHA-256 钉死随新文件更新。
