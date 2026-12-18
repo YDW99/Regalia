@@ -1914,17 +1914,19 @@ async function exercise(name,body){
       _restoreClocks(_snapshotClocks());
       window.__r176AfterRestore={marker:window._clockPauseStart,timer:!!gameClockTimerId};
       __setNow(15000);
+      _tickGameClock();
+      window.__r176DuringPrompt={display:gameClocks.white.displayRemainingSec};
       _declineDrawClaim();
       _tickGameClock();
       window.__r176AfterDecline={marker:window._clockPauseStart,prompt:showDrawClaimPrompt,
-        remaining:gameClocks.white.remainingSec,display:gameClocks.white.displayRemainingSec,
-        lastMove:gameClocks.white.lastMoveTimestamp};
+        timer:!!gameClockTimerId,remaining:gameClocks.white.remainingSec,
+        display:gameClocks.white.displayRemainingSec,lastMove:gameClocks.white.lastMoveTimestamp};
     `);
-    check(run(s,'__r176AfterRestore.marker!=null&&__r176AfterRestore.timer===false'),
-      'R176 redo into a claimable position preserves the pause marker and does not start the tick interval',
-      run(s,'__r176AfterRestore'));
-    check(run(s,'__r176AfterDecline.marker===null&&__r176AfterDecline.prompt===false&&__r176AfterDecline.remaining===30&&__r176AfterDecline.display===30&&__r176AfterDecline.lastMove===15000'),
-      'R176 declining the claim prompt after redo does not charge the prompt wait to the clock',
+    check(run(s,'__r176AfterRestore.marker!=null&&__r176AfterRestore.timer===true&&__r176DuringPrompt.display===30'),
+      'R176 redo into a claimable position preserves the pause marker and the running tick stays frozen during the prompt',
+      run(s,'({afterRestore:__r176AfterRestore,duringPrompt:__r176DuringPrompt})'));
+    check(run(s,'__r176AfterDecline.marker===null&&__r176AfterDecline.prompt===false&&__r176AfterDecline.timer===true&&__r176AfterDecline.remaining===30&&__r176AfterDecline.display===30&&__r176AfterDecline.lastMove===15000'),
+      'R176 declining the claim prompt after redo resumes the tick without charging the prompt wait to the clock',
       run(s,'__r176AfterDecline'));
   });
 
