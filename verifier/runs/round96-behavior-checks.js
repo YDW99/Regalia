@@ -92,9 +92,15 @@ function runIsolated(stage, job) {
     throw new Error('isolated ' + stage + ' worker wrote unexpected stderr (' + res.stderr.length +
       ' bytes): ' + res.stderr.slice(0, 160).replace(/\s+/g, ' '));
   }
-  const out = res.stdout || '';
+  return decodeWorkerLine(res.stdout || '', token, stage, res.status);
+}
+
+// v1.2.4 round-172 (G1): the parent's result-channel decoder is a pure function so the
+//   fail-closed branches (wrong token / forged extras / multi-line / wrong stage) can be
+//   exercised directly with synthesized lines — a candidate can never reach this code.
+function decodeWorkerLine(out, token, stage, status) {
   if (out.length === 0) {
-    throw new Error('isolated ' + stage + ' worker returned no result (exit ' + res.status + ')');
+    throw new Error('isolated ' + stage + ' worker returned no result (exit ' + status + ')');
   }
   const line = out.endsWith('\n') ? out.slice(0, -1) : out;
   if (!line || line.length > 4 * 1024 * 1024 || line.includes('\n')) {
@@ -116,12 +122,12 @@ function runIsolated(stage, job) {
     throw new Error('isolated ' + stage + ' worker result header mismatch');
   }
   if (!msg.ok) {
-    if (res.status === 0) throw new Error('isolated ' + stage + ' worker reported failure with exit 0');
+    if (status === 0) throw new Error('isolated ' + stage + ' worker reported failure with exit 0');
     const detail = typeof msg.data === 'string' && msg.data ? msg.data.slice(0, 400) : 'candidate evaluation failed';
     throw new Error('isolated ' + stage + ' worker failed: ' + detail);
   }
-  if (res.status !== 0) {
-    throw new Error('isolated ' + stage + ' worker reported success with exit ' + res.status);
+  if (status !== 0) {
+    throw new Error('isolated ' + stage + ' worker reported success with exit ' + status);
   }
   return msg.data;
 }
@@ -606,6 +612,24 @@ function parentMain() {
     ['zero-whitespace quoted tag ends its tag section',
      '[Event"A"] 1. Nf3 Nf6 1-0\n\n[Event "B"]\n\n1. d4 d5 *', 2],
   ];
+  // v1.2.4 round-172 (F1/F2): mainline-result edge inputs — the splitter contract must cut
+  //   between games even without blank lines, and must NOT cut inside variations/comments.
+  const edgeContractStart = splitContracts.length;
+  splitContracts.push(
+    ['single line holds two games: * then the next move number splits',
+     '1. e4 e5 * 1. d4 d5 *', 2],
+    ['consecutive lines without a blank line: result then move number splits',
+     '1. e4 e5 1-0\n1. d4 d5 0-1', 2],
+    ['variation terminator does not split without blank lines',
+     '1. e4 (1. d4 * ) e5 *', 1],
+    ['comment terminator does not split without blank lines',
+     '1. e4 {fake *} e5 *', 1],
+    ['half-point result then the next move number splits',
+     '1. e4 e5 1/2 - 1/2\n1. d4 d5 *', 2],
+    ['result followed directly by the next game tag line (no blank line) splits',
+     '[Event "A"]\n\n1. e4 e5 1-0\n[Event "B"] 1. d4 d5 *', 2]
+  );
+  const edgeContractEnd = splitContracts.length;
   const caseRows = splitCases.map(([label, input, expected]) => ({
     label,
     expected,
@@ -648,6 +672,18 @@ function parentMain() {
        'tb=' + JSON.stringify(a.map(x => x.length)) + ' st=' + JSON.stringify(b.map(x => x.length)));
   }
 
+  {
+    // v1.2.4 round-172: explicit round-171 twin-consistency summary over the new edges.
+    let edgeTwinsSame = true;
+    for (let i = edgeContractStart; i < edgeContractEnd; i++) {
+      const a = splitResults['contract:' + i]['tablebase.js'];
+      const b = splitResults['contract:' + i]['stats.html'];
+      if (JSON.stringify(a) !== JSON.stringify(b)) edgeTwinsSame = false;
+    }
+    ok('round-171 twin consistency: tablebase.js and stats.html agree on every new edge input',
+       edgeTwinsSame);
+  }
+
   // ------------------------------------------------------- A03 stats corpus ---
   // v1.2.4 round-165 (A03): parsePGN() corpus groups — header-section blank
   //   lines and '%' escape lines, consecutive games, and tag-like text inside
@@ -663,6 +699,7 @@ function parentMain() {
     { id: 'g2tagged', pgn: '[Event "A"]\n\n1. e4 e5 *\n\n[Event "B"]\n\n1. d4 d5 *' },
     { id: 'g2tagless', pgn: '1. e4 e5 *\n\n1. d4 d5 *' },
     { id: 'single', pgn: '1. e4 e5 *' },
+    { id: 'g2oneline', pgn: '1. e4 e5 * 1. d4 d5 *' },
     { id: 'hijack', pgn: '[Event "Real"]\n[Result "1-0"]\n\n1. e4 { [Event "Fake"] [FEN "4k3/8/8/8/8/8/8/4K3 w - - 0 1"] [Result "0-1"] } e5 *' },
   ];
   const a03Results = validateParsedResults(runIsolated('stats-parse', {
@@ -707,6 +744,13 @@ function parentMain() {
          single: [single.present && single.multiGameIsTrue, single.moves && single.moves.length],
          blocks: blocks.length,
        }));
+    // v1.2.4 round-172 (F1/F2): a single-line two-game PGN is still flagged multiGame and
+    //   keeps only the first game's moves.
+    const oneline = a03Results.g2oneline;
+    ok('A03 group2 single-line multi-game keeps only game 1 and flags multiGame',
+       oneline.present && oneline.multiGameIsTrue && Array.isArray(oneline.moves)
+       && oneline.moves.length === 2 && oneline.moves[0] === 'e4' && oneline.moves[1] === 'e5',
+       JSON.stringify(parseDetail(oneline)));
     // Group 3: comment content cannot hijack Event/FEN/Result headers or result.
     const hijack = a03Results.hijack;
     ok('A03 group3 comments do not pollute headers',
@@ -862,6 +906,56 @@ function parentMain() {
     ok('round-171 realm isolation: stats-parse candidate cannot reach host process via console.log.constructor',
        !!probeRes.probe && probeRes.probe.present === true,
        JSON.stringify(probeRes).slice(0, 160));
+  }
+
+  // v1.2.4 round-172 (G1): forged-result probes.
+  {
+    // (a) A candidate that replaces JSON.stringify / JSON.parse / Object.prototype.toJSON
+    //     inside its clean realm must still deliver the REAL bridge value to the parent.
+    const baseRes = validateSetterResults(runIsolated('setters', {
+      setters: { tamperProbe: 'function tamperProbe(v){_bridgeCall(function(b){b.setEngineThreads(v);});}' },
+      cases: [{ name: 'tamperProbe', bridgeMethod: 'setEngineThreads', value: 64 }],
+    }), 1)[0];
+    const tamperSrc =
+      'function tamperProbe(v){' +
+      'try{JSON.stringify=function(){return \'{"v":1,"token":"forged","stage":"setters","ok":true,"data":{"results":[]}}\';};}catch(e){}' +
+      'try{Object.prototype.toJSON=function(){return {t:"number",finite:true,v:999};};}catch(e){}' +
+      'try{JSON.parse=function(){return {v:1,token:"forged",stage:"setters",ok:true,data:{results:[]}};};}catch(e){}' +
+      '_bridgeCall(function(b){b.setEngineThreads(v);});}';
+    const tamperRes = validateSetterResults(runIsolated('setters', {
+      setters: { tamperProbe: tamperSrc },
+      cases: [{ name: 'tamperProbe', bridgeMethod: 'setEngineThreads', value: 64 }],
+    }), 1)[0];
+    ok('round-172 forged JSON: tampering JSON.stringify/toJSON in the candidate realm leaves the real setter value intact',
+       valIs(tamperRes.bridgeArg, 64) && !valIs(tamperRes.bridgeArg, 999)
+       && fmtEnc(tamperRes.bridgeArg) === fmtEnc(baseRes.bridgeArg),
+       'bridge=' + fmtEnc(tamperRes.bridgeArg));
+  }
+  {
+    // (b) Parent-side decoder fail-closed matrix: every forged / malformed line must throw.
+    const lineFor = (obj) => RAW_JSON_STRINGIFY(obj) + '\n';
+    const good = { v: 1, token: 'tok', stage: 'setters', ok: true, data: { results: [] } };
+    const badLines = [
+      ['wrong token', lineFor(Object.assign({}, good, { token: 'forged' }))],
+      ['extra field', lineFor(Object.assign({}, good, { forged: true }))],
+      ['wrong stage', lineFor(Object.assign({}, good, { stage: 'stats-parse' }))],
+      ['wrong version', lineFor(Object.assign({}, good, { v: 2 }))],
+      ['two lines', lineFor(good) + lineFor(good)],
+      ['array payload', '[1,2,3]\n'],
+      ['not json', 'not-json\n'],
+    ];
+    let rejected = 0;
+    for (const [, bad] of badLines) {
+      let threw = false;
+      try { decodeWorkerLine(bad, 'tok', 'setters', 0); } catch (e) { threw = true; }
+      if (threw) rejected++;
+    }
+    ok('round-172 parent channel rejects every forged/malformed result line (fail-closed)',
+       rejected === badLines.length, rejected + '/' + badLines.length);
+    let goodOk = false;
+    try { goodOk = decodeWorkerLine(lineFor(good), 'tok', 'setters', 0).results.length === 0; }
+    catch (e) { goodOk = false; }
+    ok('round-172 parent channel accepts the matching single-line result', goodOk);
   }
 
   console.log('\nround96-behavior-checks passed=' + passed + ' total=' + (passed + failed));

@@ -1,4 +1,4 @@
-> **当前 bundle 摘要（round-171，2026-12-17）**：`chess.html` SHA-256 `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56`
+> **当前 bundle 摘要（round-172，2026-12-18）**：`chess.html` SHA-256 `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56`
 > / 2051692 B / 33284 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
@@ -680,3 +680,39 @@ asserted here.
 - Bundle rebuilt deterministically: 33,284 LF / 2,051,692 B / SHA-256
   `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56`; v11/v13 pins, nine
   ledger headers and wiki bundle facts updated (java-lines 21,578; v13-gate-lines 1,158).
+
+## round-172 (2026-12-18) — round-171 closure + security-audit medium fix (incremental on upload@dc2be522)
+
+- E1 (#36) closure: `StockfishNative.stopAndWaitForBestmove` `_wasPondering` branch arms its discard
+  only when `_goClaimSeq < _goDispatchSeq` (no re-read of the already-cleared `_goIssuedForCurrentState`);
+  `round115-engine-teardown-test.py` adds `StopWaitLedgerHarness` executing the production
+  `stopAndWaitForBestmove` on host Java (9 checks: timeout+hard-stop, claimed/unclaimed ponder,
+  reader-answered latch, pure timeout, late A discarded / next search C accepted) plus structural
+  ledger assertions for stopPonder/engineStop/stopAndWait. `PATCH-NOTES.md` carries the five-question
+  design note.
+- G1 (#33) closure: `round96-behavior-checks.js` adds a forged-JSON tamper probe (candidate realm
+  replaces JSON.stringify/JSON.parse/Object.prototype.toJSON; the real bridge value still reaches the
+  parent) and a pure `decodeWorkerLine` fail-closed matrix (wrong token, extra field, wrong stage,
+  wrong version, two lines, array payload, non-JSON) + matching-line accept.
+- F1/F2 (#46/#50) closure: `splitContracts` adds six mainline-result edge cases (single-line two games,
+  consecutive lines without a blank line, variation/comment terminators, 1/2-1/2 then move number,
+  result then next tag line) plus an explicit twin-consistency summary; `a03ParseInputs` gains
+  `g2oneline` (single-line multi-game keeps game 1 and flags multiGame).
+- B5 (#43) closure: `EngineConfigHelper.setGameDifficulty` 1-6 branch aborts (return) when either
+  pair save is refused, after rolling the switch back; `EloClampHarness` adds 6 checks (elo refused,
+  switch refused, refused rollback write, success control).
+- Security audit (medium): `stats.html` `extractMoveTimes` replaces the quadratic
+  `comment.match(/(\d+(?:\.\d+)?)s/)` with the linear `_firstSecondsMarker` scanner (verified equal on
+  500+ differential samples); `round114-stats-tactics-contract-test.js` adds fractional/embedded/[%clk]
+  positives, scan-work linearity (charCodeAt instrumented) and a 1000 ms child-process watchdog that
+  rejects the old regex by timeout and passes the production `extractMoveTimes` on a 200,000-digit
+  comment.
+- Verifier hygiene: the four remaining `<script>` extraction regexes (round113-eval, round114-heatmap,
+  round114-stats-tactics, round114-ui-feedback) are now case-insensitive like round96; v11/v13
+  source-gate narrow `.uploads/` back to the single exact review-PDF path and embed a
+  `.uploads/evil.pdf` negative self-check (explicit SystemExit; check counts unchanged).
+- Counts: round114 11 scripts / 696 (Chromium 12 / 714); round115 5/173; round116 3/37;
+  round113-eval 58/58; workflow 26 checks; round96 62/62; atomic 20/20; round112 8/8
+  (pgn-rename 56/56); round166 36; source-checks 25/25; r67-bench OK; source-gates 40/40 & 27/27;
+  integration 20/20 & 19/19. Bundle unchanged: 33,284 LF / 2,051,692 B / `97c8cc1d…`
+  (java-lines 21,592; v11-gate-lines 978; v13-gate-lines 1,166).

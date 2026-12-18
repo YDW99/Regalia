@@ -787,6 +787,10 @@ def main() -> None:
           and "getBuffer().length()" in pgn_cache_manager)
 
     allowed_exact = {
+        # v1.2.4 round-172 (C1): the round-171 .uploads/ prefix was too wide (any new file
+        #   there passed the gate). Narrowed to the single review PDF left by PR #80;
+        #   other .uploads/* paths are out of scope again. No new check() call.
+        '.uploads/cc8c7238-612d-417a-a1b5-a80b54f929a3_Re_ [YDW99_Regalia] feat_ Regalia 提交后正确性检查 (PR #77).pdf',
         ".github/workflows/codeql.yml", ".github/workflows/mobsf.yml", ".github/dependabot.yml", ".github/README.license",
         # round-97 (R97-X2): RANGE REGISTRATION for the GitHub-recognised
         #   README and its screenshot assets. These are documentation only
@@ -1022,7 +1026,7 @@ def main() -> None:
     # v1.2.3 round-79 (ROB-07 residue): match codeql.yml — never persist git
     #   credentials in the MobSF scan workflow either.
     check("MobSF checkout credentials disabled", "persist-credentials: false" in text(".github/workflows/mobsf.yml"))
-    allowed_prefixes = (".github/assets/", ".uploads/",  # round-171: PR #80 left .uploads/...pdf (PR #77 review PDF) in the tree; range registration only
+    allowed_prefixes = (".github/assets/",
                         # round-97 (R97-X2): .github/assets/ holds the
                         #   README screenshot and its license ledger.
                         "verifier/v4/", "verifier/v5/", "verifier/v6/", "verifier/v7/", "verifier/v8/",
@@ -1034,6 +1038,10 @@ def main() -> None:
                         #   needing a gate edit. Documentation only — RANGE
                         #   REGISTRATION, the 38 count is unchanged.
                         "docs/wiki/")
+    # v1.2.4 round-172 (C1): negative fixture — a synthetic new .uploads file must stay out of scope.
+    _uploads_probe = ".uploads/evil.pdf"
+    if _uploads_probe in allowed_exact or _uploads_probe.startswith(allowed_prefixes):
+        raise SystemExit("round-172 negative fixture failed: " + _uploads_probe + " would pass the gate")
     out_of_scope = sorted(rel for rel in all_changed
                           if rel not in allowed_exact and not rel.startswith(allowed_prefixes))
     # round-95 (W5-1): comment-only edits are fine; ANY effective-XML change

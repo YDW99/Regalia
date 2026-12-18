@@ -636,6 +636,10 @@ def main() -> None:
     check("Java changes are an allowed subset, not an exact working-tree set", (java_diff | java_untracked) <= allowed_java)
 
     allowed_exact = {
+        # v1.2.4 round-172 (C1): the round-171 .uploads/ prefix was too wide (any new file
+        #   there passed the gate). Narrowed to the single review PDF left by PR #80;
+        #   other .uploads/* paths are out of scope again. No new check() call.
+        '.uploads/cc8c7238-612d-417a-a1b5-a80b54f929a3_Re_ [YDW99_Regalia] feat_ Regalia 提交后正确性检查 (PR #77).pdf',
         ".github/workflows/codeql.yml", ".github/workflows/mobsf.yml", ".github/dependabot.yml", ".github/README.license",
         # round-97 (R97-X2): RANGE REGISTRATION for the GitHub-recognised
         #   README and its screenshot assets. These are documentation only
@@ -856,7 +860,7 @@ def main() -> None:
         "CONTRIBUTING-zh.md",
         "SECURITY_FIXES.md",
     }
-    allowed_prefixes = (".github/assets/", ".uploads/",  # round-171: PR #80 left .uploads/...pdf (PR #77 review PDF) in the tree; range registration only
+    allowed_prefixes = (".github/assets/",
                         # round-97 (R97-X2): .github/assets/ holds the
                         #   README screenshot and its license ledger.
                         # v1.2.4 round-108 (C-09): the four run-history prefixes that
@@ -911,6 +915,10 @@ def main() -> None:
         #   match the starting commit; unchanged content AND mode still pass.
         return index_mode(path) == tree_mode(ROUND72_START, path)
 
+    # v1.2.4 round-172 (C1): negative fixture — a synthetic new .uploads file must stay out of scope.
+    _uploads_probe = ".uploads/evil.pdf"
+    if _uploads_probe in allowed_exact or _uploads_probe.startswith(allowed_prefixes):
+        raise SystemExit("round-172 negative fixture failed: " + _uploads_probe + " would pass the gate")
     out_of_scope = sorted(
         path for path in all_changed
         if path not in allowed_exact and not path.startswith(allowed_prefixes)

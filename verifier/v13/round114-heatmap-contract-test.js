@@ -27,7 +27,8 @@ const revision=revIndex>=0?process.argv[revIndex+1]:null;
 const html=revision?execFileSync('git',['show',`${revision}:${relative}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,relative),'utf8');
 // codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
 //   script from stats.html into a Node vm context; there is no HTML sink to XSS.
-const match=html.match(/<script>([\s\S]*?)<\/script>/);
+// v1.2.4 round-172: match the tag case-insensitively (CodeQL js/bad-html-filtering-regexp).
+const match=html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
 if(!match)throw new Error('stats inline script not found');
 let passed=0,failed=0;
 function check(ok,label){if(ok){passed++;console.log('PASS '+label);}else{failed++;console.log('FAIL '+label);}}

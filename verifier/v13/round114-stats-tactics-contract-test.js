@@ -26,7 +26,8 @@ const index=process.argv.indexOf('--git-rev'),revision=index>=0?process.argv[ind
 const html=revision?execFileSync('git',['show',`${revision}:${relative}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,relative),'utf8');
 // codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
 //   script from stats.html into a Node vm context; there is no HTML sink to XSS.
-const match=html.match(/<script>([\s\S]*?)<\/script>/);if(!match)throw new Error('stats script missing');
+// v1.2.4 round-172: match the tag case-insensitively (CodeQL js/bad-html-filtering-regexp).
+const match=html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);if(!match)throw new Error('stats script missing');
 let passed=0,failed=0;function check(ok,label){if(ok){passed++;console.log('PASS '+label);}else{failed++;console.log('FAIL '+label);}}
 const sandbox=H.makeSandbox();sandbox.addEventListener=()=>{};sandbox.window.addEventListener=()=>{};
 const content=H.makeSandbox().document.createElement();sandbox.document.getElementById=id=>id==='content'?content:null;
@@ -50,14 +51,17 @@ function stat(html,label){
 //   own String primitives (charAt/indexOf/slice/substr/substring) and require a doubled
 //   input to grow the work near-linearly; a quadratic branch grows ~4x and still fails.
 function scanWork(fnExpr,input){
+  // v1.2.4 round-172: charCodeAt joins the instrumented primitives so the linear
+  //   seconds-marker scanner's per-character loop is visible to the work counter.
   run("globalThis.__scanWork=0;globalThis.__scanRestore=(function(){var p=''.__proto__;"
-    +"var c=p.charAt,ix=p.indexOf,sl=p.slice,sb=p.substr,su=p.substring;"
+    +"var c=p.charAt,cc=p.charCodeAt,ix=p.indexOf,sl=p.slice,sb=p.substr,su=p.substring;"
     +"p.charAt=function(x){__scanWork++;return c.call(this,x);};"
+    +"p.charCodeAt=function(x){__scanWork++;return cc.call(this,x);};"
     +"p.indexOf=function(q,f){var st=(f===undefined||f<0)?0:(f|0);var r=ix.call(this,q,st);__scanWork+=(r>=0?r-st+1:this.length-st+1);return r;};"
     +"p.slice=function(a,b){var r=sl.call(this,a,b);__scanWork+=r.length+1;return r;};"
     +"p.substr=function(a,b){var r=sb.call(this,a,b);__scanWork+=r.length+1;return r;};"
     +"p.substring=function(a,b){var r=su.call(this,a,b);__scanWork+=r.length+1;return r;};"
-    +"return function(){p.charAt=c;p.indexOf=ix;p.slice=sl;p.substr=sb;p.substring=su;};})();");
+    +"return function(){p.charAt=c;p.charCodeAt=cc;p.indexOf=ix;p.slice=sl;p.substr=sb;p.substring=su;};})();");
   sandbox.__scanInput=input;
   let out;
   try{ out=run(fnExpr+'(__scanInput)'); }
@@ -377,6 +381,79 @@ function renderWithEvals(pgn,evals){
     'cp values at or above the 90000 threshold collapse onto +/-99999');
   check(run('__r170Eval.nan===null&&__r170Eval.str===null&&__r170Eval.missing===null'),
     'non-finite, non-numeric and missing evals return null');
+}
+// v1.2.4 round-172 (security audit, medium): extractMoveTimes() time-comment parsing must
+//   stay linear. The old /(\d+(?:\.\d+)?)s/ regex rescans every start position on a long
+//   digit run without a trailing 's' (20k/40k/80k digits measured 0.67/3.15/12.2 s).
+{
+  const markerOld=/(\d+(?:\.\d+)?)s/;
+  const samples=['12s','1.25s','0.5s','12.5.6s','1.23.4s','1.2.3s','1.s','.5s','abc 0.5s e4','D22',
+    '0:05:30','[%clk 0:05:30]','','s','12ss','123.456s','12.34.56.78s','a1s','1-0','25...','0s','1..2s'];
+  let seed=12345;
+  const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;};
+  const alphabet=['0','1','2','5','9','.','s','a',' '];
+  for(let k=0;k<500;k++){
+    const n=Math.floor(rnd()*14);let t='';
+    for(let q=0;q<n;q++)t+=alphabet[Math.floor(rnd()*alphabet.length)];
+    samples.push(t);
+  }
+  let markerBad=0;
+  for(const t of samples){
+    const m=t.match(markerOld);
+    const want=m?m[1]:null;
+    if(run('_firstSecondsMarker('+JSON.stringify(t)+')')!==want)markerBad++;
+  }
+  check(markerBad===0,'SEC-172 linear seconds-marker scanner matches the old regex on every sample',markerBad);
+  const t125=run("extractMoveTimes('1. e4 {1.25s} e5 {0.5s} 2. Nf3 {12s} Nc6 {D22} *')");
+  check(t125.usedTimes[0]===1.25&&t125.usedTimes[1]===0.5&&t125.usedTimes[2]===12&&t125.usedTimes[3]==null,
+    'SEC-172 fractional/direct move times parse as before ({1.25s}, {0.5s}, {12s}; {D22} ignored)',t125.usedTimes);
+  const tEmbedded=run("extractMoveTimes('1. e4 {abc 0.5s e4} *')");
+  check(tEmbedded.usedTimes[0]===0.5,'SEC-172 an embedded <number>s marker is still the FIRST match',tEmbedded.usedTimes);
+  const tClk=run("extractMoveTimes('[TimeControl \"300+0\"]\\n[Event \"T\"]\\n\\n1. e4 {[%clk 0:05:00]} e5 {[%clk 0:04:55]} *')");
+  check(tClk.clkTimes[0]===300&&tClk.usedTimes[0]===0&&tClk.clkTimes[1]===295&&tClk.usedTimes[1]===5,
+    'SEC-172 [%clk] remaining-time parsing is unchanged after the linearisation',JSON.stringify({clk:tClk.clkTimes,used:tClk.usedTimes}));
+  const cHalf='1. e4 {'+'1'.repeat(100000)+'} e5 *', cFull='1. e4 {'+'1'.repeat(200000)+'} e5 *';
+  const wA=scanWork('extractMoveTimes',cHalf).work,wB=scanWork('extractMoveTimes',cFull).work;
+  check(wA>0&&wB<=wA*3+200,'SEC-172 200k-digit comment stays linear in instrumented scan work',{a:wA,b:wB});
+  // Independent watchdog (same fail-closed child-process pattern as round-169 A00): the old
+  //   regex must be rejected by timeout; the production extractMoveTimes end-to-end on a
+  //   200,000-digit comment must finish inside the 1000 ms budget.
+  function runChild(script,timeoutMs){
+    const res=spawnSync(process.execPath,['-e',script],{
+      encoding:'utf8',timeout:timeoutMs,killSignal:'SIGKILL',stdio:['ignore','pipe','pipe']
+    });
+    const timedOut=!!(res.error&&res.error.code==='ETIMEDOUT');
+    return {ok:!res.error&&res.status===0&&!res.signal&&res.stdout==='OK',timedOut,status:res.status,signal:res.signal};
+  }
+  const oldMarkerRes=runChild(`
+    const c='1'.repeat(200000);
+    const m=c.match(/(\\d+(?:\\.\\d+)?)s/);
+    if(m){process.stdout.write('MATCH');process.exit(3);}
+    process.stdout.write('OK');
+  `,1000);
+  check(!oldMarkerRes.ok&&oldMarkerRes.timedOut,
+    'SEC-172 independent watchdog rejects the old quadratic seconds regex by timeout',oldMarkerRes);
+  const prodScript=`
+    const fs=require('fs'),vm=require('vm');
+    const root=${JSON.stringify(root)};
+    const H=require(root+'/verifier/v13/bundle-harness.js');
+    const html=fs.readFileSync(root+'/src/main/assets/stats.html','utf8');
+    const s0=html.indexOf('<script>')+8;
+    const e0=html.indexOf('</script>',s0);
+    const sb=H.makeSandbox();
+    sb.addEventListener=()=>{};sb.window.addEventListener=()=>{};
+    const content=H.makeSandbox().document.createElement();
+    sb.document.getElementById=id=>id==='content'?content:null;
+    vm.runInContext(html.slice(s0,e0),sb,{filename:'stats.html'});
+    const pgn='1. e4 {'+String('1').repeat(200000)+'} e5 *';
+    const r=vm.runInContext('extractMoveTimes('+JSON.stringify(pgn)+')',sb);
+    if(!r||!Array.isArray(r.usedTimes)){process.stderr.write('bad result');process.exit(2);}
+    process.stdout.write('OK');
+  `;
+  const prodRes=runChild(prodScript,1000);
+  check(prodRes.ok,'SEC-172 extractMoveTimes finishes a 200,000-digit comment inside the 1000 ms budget',prodRes);
+  check(html.indexOf('comment.match(/(\\d+(?:\\.\\d+)?)s/)')<0,
+    'SEC-172 stats.html no longer carries the quadratic comment.match(/(\\d+(?:\\.\\d+)?)s/) call');
 }
 if(failed){console.error(`round114-stats-tactics-contract: passed=${passed} failed=${failed}`);process.exitCode=1;}
 else console.log(`round114-stats-tactics-contract: OK passed=${passed}`);

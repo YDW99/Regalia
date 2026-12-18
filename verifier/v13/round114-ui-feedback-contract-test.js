@@ -64,7 +64,8 @@ check(run("_i18n.file_picker_no_data.zh.length>0&&_i18n.file_picker_no_data.en.l
 const statsHtml=fs.readFileSync(path.join(root,'src/main/assets/stats.html'),'utf8');
 // codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
 //   script from stats.html into a Node vm context; there is no HTML sink to XSS.
-const match=statsHtml.match(/<script>([\s\S]*?)<\/script>/);
+// v1.2.4 round-172: match the tag case-insensitively (CodeQL js/bad-html-filtering-regexp).
+const match=statsHtml.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
 if(!match)throw new Error('stats inline script not found');
 const stats=H.makeSandbox();
 stats.addEventListener=()=>{};stats.window.addEventListener=()=>{};

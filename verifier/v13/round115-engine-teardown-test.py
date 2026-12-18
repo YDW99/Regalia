@@ -243,7 +243,16 @@ public final class EloClampHarness {
     boolean ready=false;
     boolean limitEnabled=false;
     int lastElo=-1;
+    // v1.2.4 round-172 (B5): refusal switches + JS receipt log for the preset abort checks.
+    boolean failLimit=false;
+    boolean failLimitRollback=false;
+    int limitCalls=0;
+    boolean failElo=false;
     java.util.List<String> uci=new java.util.ArrayList<String>();
+    java.util.List<String> js=new java.util.ArrayList<String>();
+    static boolean anyStartsWith(java.util.List<String> xs,String p){
+      for(String x:xs){if(x!=null&&x.startsWith(p))return true;}return false;
+    }
     public boolean isEngineReady(){return ready;}
     public boolean isAutoConfigEnabled(){return false;}
     public int getEngineThreads(){return 4;}
@@ -262,16 +271,20 @@ public final class EloClampHarness {
     public boolean setPonderField(boolean v){return true;}
     public boolean setShowWDLField(boolean v){return true;}
     public boolean setSkillLevelField(int v){return true;}
-    public boolean setLimitEloField(boolean v){limitEnabled=v;return true;}
-    public boolean setEloField(int v){lastElo=v;return true;}
+    public boolean setLimitEloField(boolean v){limitCalls++;if(failLimit)return false;if(failLimitRollback&&!v)return false;limitEnabled=v;return true;}
+    public boolean setEloField(int v){if(failElo)return false;lastElo=v;return true;}
     public boolean setAutoConfigField(boolean v){return true;}
     public boolean engineSupportsOption(String name){return true;}
     public boolean sendSetOptionAndWait(String name,String value){return true;}
     public EngineConfigHelper.OptionBatchResult sendSetOptionBatch(java.util.List<EngineConfigHelper.OptionRequest> options){return null;}
     public void sendUciCommand(String command){uci.add(command);}
     public void notifyEngineInfo(){}
-    public void postJsCallback(String jsExpression){}
-    public void postJsCallback(String eventName,Object... args){}
+    public void postJsCallback(String jsExpression){js.add(jsExpression);}
+    public void postJsCallback(String eventName,Object... args){
+      StringBuilder sb=new StringBuilder(String.valueOf(eventName));
+      for(Object a:args)sb.append(':').append(a);
+      js.add(sb.toString());
+    }
   }
   static final class SetCb implements EngineSettingsHelper.Callbacks {
     public String getEngineName(){return "Stockfish";}
@@ -350,6 +363,42 @@ public final class EloClampHarness {
       }
       check(rejected,"java import engine.elo='"+b+"' is rejected as not-an-integer");
     }
+    // v1.2.4 round-172 (B5): a refused preset pair save must abort the 1-6 branch —
+    //   no UCI_LimitStrength true / UCI_Elo, no onGameDifficultyChanged receipt, and the
+    //   switch rolled back to its old value (red on the round-171 code that kept sending).
+    CfgCb failPreset=new CfgCb(); failPreset.ready=true; failPreset.limitEnabled=false; failPreset.failElo=true;
+    new EngineConfigHelper(ctx,failPreset).setGameDifficulty(3);
+    check(failPreset.limitEnabled==false&&failPreset.lastElo==-1,
+          "preset elo refusal rolls the limitElo switch back to false (no elo persisted)");
+    check(!failPreset.uci.contains("setoption name UCI_LimitStrength value true")
+          &&!CfgCb.anyStartsWith(failPreset.uci,"setoption name UCI_Elo"),
+          "preset elo refusal sends no UCI_LimitStrength true / UCI_Elo");
+    check(!CfgCb.anyStartsWith(failPreset.js,"onGameDifficultyChanged"),
+          "preset elo refusal sends no onGameDifficultyChanged receipt");
+    CfgCb failSwitch=new CfgCb(); failSwitch.ready=true; failSwitch.limitEnabled=false; failSwitch.failLimit=true;
+    new EngineConfigHelper(ctx,failSwitch).setGameDifficulty(3);
+    check(failSwitch.limitEnabled==false&&failSwitch.lastElo==-1
+          &&!failSwitch.uci.contains("setoption name UCI_LimitStrength value true")
+          &&!CfgCb.anyStartsWith(failSwitch.uci,"setoption name UCI_Elo")
+          &&!CfgCb.anyStartsWith(failSwitch.js,"onGameDifficultyChanged"),
+          "preset switch refusal aborts with no UCI send and no receipt");
+    // v1.2.4 round-172 (B5 closure): even when the rollback write itself is refused,
+    //   the preset must still abort before any UCI send or JS receipt.
+    CfgCb failRollback=new CfgCb(); failRollback.ready=true; failRollback.limitEnabled=false;
+    failRollback.failElo=true; failRollback.failLimitRollback=true;
+    new EngineConfigHelper(ctx,failRollback).setGameDifficulty(3);
+    check(failRollback.limitCalls==2&&failRollback.limitEnabled==true&&failRollback.lastElo==-1
+          &&!failRollback.uci.contains("setoption name UCI_LimitStrength value true")
+          &&!CfgCb.anyStartsWith(failRollback.uci,"setoption name UCI_Elo")
+          &&!CfgCb.anyStartsWith(failRollback.js,"onGameDifficultyChanged"),
+          "preset elo refusal with refused switch rollback still aborts every UCI/JS send");
+    CfgCb okPreset=new CfgCb(); okPreset.ready=true;
+    new EngineConfigHelper(ctx,okPreset).setGameDifficulty(3);
+    check(okPreset.limitEnabled==true
+          &&okPreset.uci.contains("setoption name UCI_LimitStrength value true")
+          &&CfgCb.anyStartsWith(okPreset.uci,"setoption name UCI_Elo value ")
+          &&CfgCb.anyStartsWith(okPreset.js,"onGameDifficultyChanged:true:"),
+          "a successful preset still sends UCI_LimitStrength true + UCI_Elo and the true receipt");
     System.out.println("EloClampHarness passed="+passed+" failed="+failed);
     if(failed!=0) throw new AssertionError("ELO clamp matrix failed");
   }
@@ -516,6 +565,182 @@ public final class WriteBoundaryHarness {
     if (failed != 0) throw new AssertionError("round166 C01 write-boundary contract failed");
   }
 }"""
+
+
+# v1.2.4 round-172 (E1): executes the production stopAndWaitForBestmove() against host
+# doubles and pins the unclaimed-search ledger across the wait timeout / hard-stop /
+# reader-answered / _wasPondering paths. The hard-stop and reader helpers mirror the
+# production writes (engineStop body and the reader's discard consumption) whose
+# structure is asserted separately in main().
+STOP_WAIT_HARNESS = """import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+public final class StopWaitLedgerHarness {
+  private static final String TAG = "StockfishNative";
+  private static final int STATE_NONE = 0;
+  private static final int STATE_GO = 1;
+  private static final int STATE_PONDER = 4;
+  private static final long PONDER_STOP_GRACE_MS = 1000L;
+
+  static final class Log {
+    static void d(String t, String m) {}
+    static void i(String t, String m) {}
+    static void w(String t, String m) {}
+    static void w(String t, String m, Throwable x) {}
+    static void e(String t, String m) {}
+    static void e(String t, String m, Throwable x) {}
+  }
+
+  final Object _discardFlagLock = new Object();
+  final Object stateLock = new Object();
+  final Object _stopLatchLock = new Object();
+  volatile int currentState = STATE_GO;
+  volatile boolean _isPondering = false;
+  volatile boolean _goIssuedForCurrentState = false;
+  volatile int _pendingBestmoveDiscards = 0;
+  volatile long _goDispatchSeq = 0;
+  volatile long _goClaimSeq = 0;
+  volatile long _goSetupSeq = 0;
+  volatile long _stopRequestedSeq = 0;
+  volatile boolean engineReady = true;
+  volatile Process engineProcess = null;
+  CountDownLatch _stopLatch = null;
+  final List<String> sent = new ArrayList<String>();
+  boolean answerStopLatch = false;
+  int delivered = 0;
+
+  void sendUciCommand(String command) {
+    sent.add(command);
+    if (answerStopLatch && "stop".equals(command)) {
+      answerStopLatch = false;
+      final CountDownLatch latch;
+      synchronized (_stopLatchLock) { latch = _stopLatch; }
+      if (latch != null) latch.countDown();
+    }
+  }
+  void sleepGracefully(long ms) {}
+  private boolean isProcessAlive() { return true; }
+  private void markEngineThreadDead(String reason) {}
+
+@@STOP_WAIT@@
+
+  // Mirrors engineStop()'s ledger write: stateLock -> _discardFlagLock order; an unclaimed
+  //   dispatch is accounted by one pending discard and its claim advanced.
+  void hardStopDuringWait() {
+    synchronized (stateLock) { currentState = STATE_NONE; }
+    synchronized (_discardFlagLock) {
+      _stopRequestedSeq++;
+      _isPondering = false;
+      if (_goClaimSeq < _goDispatchSeq) {
+        _pendingBestmoveDiscards++;
+        _goClaimSeq = _goDispatchSeq;
+      }
+    }
+  }
+
+  // Mirrors the reader's bestmove consumption: a pending discard swallows the result;
+  //   otherwise the result is accepted and claims the current dispatch.
+  boolean deliverBestmove() {
+    synchronized (_discardFlagLock) {
+      if (_pendingBestmoveDiscards > 0) { _pendingBestmoveDiscards--; return false; }
+      _goIssuedForCurrentState = false;
+      _goClaimSeq = _goDispatchSeq;
+      delivered++;
+      return true;
+    }
+  }
+
+  private static int passed = 0;
+  private static int failed = 0;
+  private static void check(boolean ok, String label) {
+    if (ok) { passed++; System.out.println("PASS " + label); }
+    else { failed++; System.out.println("FAIL " + label); }
+  }
+
+  public static void main(String[] args) throws Exception {
+    // A) stop wait timeout after a hard stop already accounted the unclaimed dispatch.
+    final StopWaitLedgerHarness h1 = new StopWaitLedgerHarness();
+    h1.currentState = STATE_GO;
+    h1._isPondering = false;
+    h1._goIssuedForCurrentState = true;
+    h1._goDispatchSeq = 1;
+    h1._goClaimSeq = 0;
+    Thread stopper = new Thread(new Runnable() {
+      public void run() {
+        try { Thread.sleep(150L); } catch (InterruptedException e) { return; }
+        h1.hardStopDuringWait();
+      }
+    });
+    stopper.start();
+    h1.stopAndWaitForBestmove("t1");
+    stopper.join(2000L);
+    check(h1._pendingBestmoveDiscards == 1 && h1._goClaimSeq == 1 && h1._goDispatchSeq == 1,
+          "E1 timeout after a hard stop arms exactly ONE discard (dispatch already accounted)");
+    check(!h1._goIssuedForCurrentState && h1.currentState == STATE_NONE && h1.sent.contains("stop"),
+          "E1 the timeout path leaves the state idle and sends stop");
+    h1._goDispatchSeq++; // next search C registers dispatch 2
+    boolean lateA = h1.deliverBestmove();
+    boolean ownC = h1.deliverBestmove();
+    check(!lateA && ownC && h1._pendingBestmoveDiscards == 0 && h1.delivered == 1,
+          "E1 the late A bestmove is discarded and the next search C keeps its own bestmove");
+
+    // B) _wasPondering with an ALREADY-CLAIMED dispatch: no extra discard may be armed.
+    StopWaitLedgerHarness h2 = new StopWaitLedgerHarness();
+    h2.currentState = STATE_PONDER;
+    h2._isPondering = true;
+    h2._goIssuedForCurrentState = false;
+    h2._goDispatchSeq = 1;
+    h2._goClaimSeq = 1;
+    h2.stopAndWaitForBestmove("t2");
+    check(h2._pendingBestmoveDiscards == 0 && h2._goClaimSeq == h2._goDispatchSeq,
+          "E1 _wasPondering with an already-claimed dispatch arms NO discard");
+    check(h2.currentState == STATE_NONE && h2.sent.contains("stop"),
+          "E1 _wasPondering still stops the engine and clears the state");
+
+    // C) _wasPondering with an unclaimed dispatch still arms exactly one discard.
+    StopWaitLedgerHarness h3 = new StopWaitLedgerHarness();
+    h3.currentState = STATE_PONDER;
+    h3._isPondering = true;
+    h3._goDispatchSeq = 1;
+    h3._goClaimSeq = 0;
+    h3.stopAndWaitForBestmove("t3");
+    check(h3._pendingBestmoveDiscards == 1 && h3._goClaimSeq == 1 && !h3.deliverBestmove(),
+          "E1 _wasPondering with an unclaimed dispatch arms exactly ONE discard for its late bestmove");
+
+    // D) the reader answers the stop latch during the wait: no discard, claim resolved.
+    StopWaitLedgerHarness h4 = new StopWaitLedgerHarness();
+    h4.currentState = STATE_GO;
+    h4._goIssuedForCurrentState = true;
+    h4._goDispatchSeq = 1;
+    h4._goClaimSeq = 0;
+    h4.answerStopLatch = true;
+    h4.stopAndWaitForBestmove("t4");
+    check(h4._pendingBestmoveDiscards == 0 && h4._goClaimSeq == 1,
+          "E1 a reader-answered stop wait resolves the claim without arming a discard");
+
+    // E) pure timeout (no hard stop): arms one discard for the unclaimed dispatch.
+    StopWaitLedgerHarness h5 = new StopWaitLedgerHarness();
+    h5.currentState = STATE_GO;
+    h5._isPondering = false;
+    h5._goIssuedForCurrentState = true;
+    h5._goDispatchSeq = 1;
+    h5._goClaimSeq = 0;
+    h5.stopAndWaitForBestmove("t5");
+    check(h5._pendingBestmoveDiscards == 1 && h5._goClaimSeq == 1,
+          "E1 a pure stop/wait timeout arms one discard for the unclaimed dispatch");
+    h5._goDispatchSeq++; // next search C
+    boolean lateA5 = h5.deliverBestmove();
+    boolean ownC5 = h5.deliverBestmove();
+    check(!lateA5 && ownC5 && h5._pendingBestmoveDiscards == 0 && h5.delivered == 1,
+          "E1 pure timeout: the late result is discarded and the next search accepted");
+
+    System.out.println("StopWaitLedgerHarness passed=" + passed + " failed=" + failed);
+    if (failed != 0) throw new AssertionError("round-172 unclaimed-search ledger contract failed");
+  }
+}
+"""
 
 HARNESS = """import android.os.SystemClock;
 import java.util.ArrayList;
@@ -894,6 +1119,28 @@ def main() -> int:
     assert any("if (_wasPondering) _isPondering = false;" in body
                for body in lock_bodies(stop_p, "synchronized (_discardFlagLock)")), \
         "C3-2: stopPonder must check/clear _isPondering INSIDE the _discardFlagLock body"
+    # v1.2.4 round-172 (E1): the unclaimed-search ledger is wired on all three stop paths.
+    assert any("_armDiscard = _goIssuedForCurrentState && _goClaimSeq < _goDispatchSeq;" in body
+               and "_pendingBestmoveDiscards++;" in body and "_goClaimSeq = _goDispatchSeq;" in body
+               for body in lock_bodies(stop_p, "synchronized (_discardFlagLock)")), \
+        "E1: stopPonder must arm its discard only for an unclaimed dispatch (ledger)"
+    engine_stop = method(production, "public void engineStop()")
+    assert any("_armDiscard = _goClaimSeq < _goDispatchSeq;" in body
+               and "_pendingBestmoveDiscards++;" in body and "_goClaimSeq = _goDispatchSeq;" in body
+               for body in lock_bodies(engine_stop, "synchronized (_discardFlagLock)")), \
+        "E1: engineStop must arm its discard from the unclaimed ledger inside _discardFlagLock"
+    stop_wait = method(production, "private void stopAndWaitForBestmove(String callerTag)")
+    pondered = method(stop_wait, "if (_wasPondering) {")
+    pondered_locks = lock_bodies(pondered, "synchronized (_discardFlagLock)")
+    assert any("_pendingBestmoveDiscards++;" in body and "if (_goClaimSeq < _goDispatchSeq)" in body
+               for body in pondered_locks), \
+        "E1: _wasPondering must arm a discard ONLY when _goClaimSeq < _goDispatchSeq"
+    assert pondered.count("_pendingBestmoveDiscards++;") == \
+        sum(body.count("_pendingBestmoveDiscards++;") for body in pondered_locks), \
+        "E1: _wasPondering arms a discard outside the _discardFlagLock body"
+    assert stop_wait.count("if (_goClaimSeq < _goDispatchSeq)") >= 2, \
+        "E1: both the _wasPondering and timeout paths must consult the unclaimed ledger"
+    print("PASS E1 the unclaimed-search ledger is wired through stopPonder/engineStop/stopAndWait")
     reset_m = method(production, "private void resetEngineRuntimeState()")
     assert any("_isPondering = false;" in body
                for body in lock_bodies(reset_m, "synchronized (_discardFlagLock)")), \
@@ -953,6 +1200,8 @@ def main() -> int:
     control = build("TeardownBaselineHarness", baseline_source, True)
     readyok_src = READYOK_HARNESS.replace(
         "@@DEQUEUE@@", method(production, "private ReadyOkRequest dequeueReadyOkRequest()"))
+    stop_wait_src = STOP_WAIT_HARNESS.replace(
+        "@@STOP_WAIT@@", method(production, "private void stopAndWaitForBestmove(String callerTag)"))
     boundary_src = (WRITE_BOUNDARY_HARNESS
                     .replace('@@SEND_COMMANDS@@',
                              method(production, 'private synchronized boolean sendUciCommand(String command)')
@@ -971,6 +1220,7 @@ def main() -> int:
         (root / "src" / "TeardownHarness.java").write_text(candidate, encoding="utf-8")
         (root / "src" / "TeardownBaselineHarness.java").write_text(control, encoding="utf-8")
         (root / "src" / "WriteBoundaryHarness.java").write_text(boundary_src, encoding="utf-8")
+        (root / "src" / "StopWaitLedgerHarness.java").write_text(stop_wait_src, encoding="utf-8")
         (root / "src" / "ReadyOkDequeueHarness.java").write_text(readyok_src, encoding="utf-8")
         (root / "src" / "DeferDecisionHarness.java").write_text(defer_harness, encoding="utf-8")
         (root / "src" / "android" / "content").mkdir(parents=True)
@@ -994,6 +1244,7 @@ def main() -> int:
              str(root / "src" / "TeardownHarness.java"),
              str(root / "src" / "TeardownBaselineHarness.java"),
              str(root / "src" / "WriteBoundaryHarness.java"),
+             str(root / "src" / "StopWaitLedgerHarness.java"),
              str(root / "src" / "ReadyOkDequeueHarness.java"),
              str(root / "src" / "DeferDecisionHarness.java"),
              str(root / "src" / "android" / "content" / "Context.java"),
@@ -1015,7 +1266,8 @@ def main() -> int:
                            text=True, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=120)
             for name in ("TeardownHarness", "TeardownBaselineHarness", "WriteBoundaryHarness",
-                         "ReadyOkDequeueHarness", "DeferDecisionHarness", "EloClampHarness")
+                         "StopWaitLedgerHarness", "ReadyOkDequeueHarness", "DeferDecisionHarness",
+                         "EloClampHarness")
         ]
     for result in results:
         print(result.stdout, end="")
