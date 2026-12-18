@@ -4109,7 +4109,7 @@ public class StockfishNative {
                 processInfoLine(line);
             }
         } catch (Throwable e) {
-            Log.e(TAG, "Error processing engine line: " + line, e); // mobsf-ignore: android_logging
+            Log.e(TAG, "Error processing engine line (len=" + (line == null ? 0 : line.length()) + ")", e); // mobsf-ignore: android_logging // round-176 SEC-001 redacted
         }
     }
 

@@ -2492,3 +2492,26 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **172-C5（round-172 收口状态 / 优先级 / 风险 / 未做决策）**：R172-01（P0）以 Android CI 重跑 job `154818124928` success 收口，风险是首次失败根因未定位，若复发需取认证 job 日志并把 workflow 修复单独手动上传（workflow 不入 `upload.zip`）；R172-02/03/05/06/07（P1/P2）原检查已确认完成；R172-04/08（P2）已补“回滚写入被拒仍早退”断言与 `.uploads/evil.pdf` 负例并实跑通过；R172-09（P1）已完成文档/计数同步并交付《Regalia-round172-交付报告.md》；R172-10（P1）明确延期：PR #68 保持 blocked，main 与 upload 的 85 个冲突文件作为独立集成批次处理，不改写 upload 历史。**未做决策**：本轮不合并 main→upload、不改动 `.github/workflows/android-ci.yml`、不重跑完整 35 项原电池（原实现记录见 README，本轮只复核关键套件）、Chromium 714 与 `lintRelease`（无 release keystore）。
 - **验证（本地实跑）**：`compileDebugJavaWithJavac` BUILD SUCCESSFUL；`lintDebug` 0 errors / 51 warnings（25 条 `UnknownIssueId` 来自 `lint.xml`；`lintRelease` 无 release keystore 未跑）；Android Lint 重跑 job `154818124928` success；round114 11 / 696（Chromium 12 / 714 未跑）；round115 5 / 173；round116 3 / 37；round113-eval 58/58；workflow 26；round96 62/62；round112 8/8（pgn-rename 56、round166 36、atomic 20）；o04 262/262；source-checks 25/25；r67-bench OK；source-gates 40/40 & 27/27（v11 978 行 / v13 1166 行，`.uploads/evil.pdf` 负例自检通过）；integration 20/20 & 19/19；wiki 三项 OK；关键套件复核记录与未跑项（Chromium 714、lintRelease、完整 35 项原电池）见独立交付报告。
 - **bundle**：未改 `chess.src`（仅 `stats.html` 改动，不在 bundle），`chess.html` 保持 `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56` / 33,284 LF / 2,051,692 B。
+
+---
+
+## round-176 (2026-12-18) — 13 项 JS/Java 修复 + 3 处安全审计日志脱敏（bundle 重建，基线 upload@2338ce7）
+
+- **输入 / 基线**：`upload@2338ce742bc62322452209bad11e69b8e9254e08`（round-175）。本轮为增量补丁：业务文件 14 个（含 `chess.html` 重建、`stats.html` 12 项中的 2 项）、verifier 直推文件 9 个、文档 5 个。
+- **JS（ai-bridge / tablebase / ui / ui-interactions / ui-gameflow / stats.html）**：
+  - **B-02** `ai-bridge.js` 新增 `_settleDiscardedEngineEval()`：stale batch eval 回调（batch 守卫不匹配 / fen mismatch / gen mismatch）在 `return` 之前复位 `_evalLoading=false`、清 `_evalSafetyTimerId` 并刷新评估显示；此前这 3 条早退会让 `_evalLoading` 永久为真。
+  - **B-03** `_reviewEvalCacheWriteToken(tok)`：先 `_reviewEvalCacheSetMemoryOwner(tok)`，再 `_reviewEvalCache._flushSync()`；只有 flush 成功才 `_reviewEvalCachePersistToken(tok)`（sync 持久化在 flush 失败时跳过并返回 false），避免内存 token 与持久化 token 不一致。
+  - **B-04** `ui.js` `touchmove` 对空 `e.touches[0]` 早退；长按 IIFE 新增 `_suppressReleaseTimer`，`touchend` 长按触发后 300ms 自动清 `_suppressNextBoardClick`，`touchcancel` 统一清 `_longPressTimer`/`_suppressReleaseTimer`/`_suppressNextBoardClick`。
+  - **B-05** `_resignGame()` 调 `_invalidateAiRequest('resign')` 并清 `_aiSafetyTimerId`。
+  - **B-07** `tablebase.js` `importPGN` 两个伪造 `from/to` 分支把占位 record 写入 `stateHistory` 并登记 `_skippedMoveRecordIdx`，同时推进 `fullMoveNumber`/`currentTurn`/`hash`/`posKey`；此前占位只进 `moveRecords`，导致复盘栈与着法列表错位。
+  - **B-08** `stats.html` 新增 `_rejectAllStatsWorkerPending(w, reason)`：清 timer、reject 并清空 `w._pending`；`_getStatsWorker()` 的 `onerror` 与 `_computeHeatmapStatsAsync` 的超时分支统一走它，之后 `terminate`/`revokeObjectURL`；`_statsWorkerSupported=false` 时清 `_statsWorker`。
+  - **B-09** `selectMove(idx)` 开头校验 `_getParsed()` 与 `idx` 范围，越界时复位 `_variationMoves/_variationMeta/_fenSelected/_selectedMoveIdx` 并 `render()` 后返回；render 尾部滚动恢复改为 `_targetScroll>0 && _targetScroll!==_savedScrollY`。
+  - **B-10** `_triggerTbQuery` 记录 `_posKeyAtQuery`，回调要求 `board` 同一且 `_positionKey` 未变（同 board 原地走子也会被判 stale 丢弃）。
+  - **B-13** `_withPGNSaveCheck` 包住 `startGame()`（`ui-gameflow.js`）、`exitSetup()` 尾部（`ui-interactions.js`）以及 `_doPastePGN`/`_importFENWithSaveCheck`/`_importPGNFileWithSaveCheck`；返回 false（用户取消/忙）时不执行原实现。
+  - **B-14** `_pgnExportReceipt(ok, requestId)` 无 `requestId` 且无 `_pgnExportPendingAction` 时早退，避免误清 `_pgnExportPendingTimer/_pgnExportStaleTimer/_pgnExportPendingToken`。
+  - **B-15** `_renameHumanPlayer` 名称 trim 后去掉 `[ -]` 并把 `\`/`"` 规整为 `'`。
+  - **B-17** `ai-bridge.js` 新增 `_clearBestMovePonderState()`（推进 `_ponderGen`、清 `_ponderMoveSAN/_ponderBarInfo/_pendingPonderMoveUCI/_multiPVLines` 并刷新显示），在 terminal `(none)`、非终局 `(none)`、`uciToCoords` 失败、`!board[from]` 四个早退前调用；`gameOver` 分支清 `_pbmiTimerId`。
+  - **B-20** `tablebase.js` `#`/`M` 评估分支仅在 `!Number.isNaN(_mn) && _mn!==0` 时记分，避免 `NaN`/`M0` 产生无效 eval。
+- **Java（SEC-001/003/004）**：`StockfishNative.java:4112` 只记 `line.length()` 不再拼引擎原文；`ChessWebViewClient.java:120/125/130` 只记 `scheme + "://" + host`，不再拼完整 URL；`FileIoHelper.java:329/332/335` 只记 `new File(path).getName()`，不再拼全路径。
+- **verifier 直推**：`v11/source_archive.py:318` 与 `v13/source_archive.py:318` `BUNDLE_SHA256 = 8e359e7d…ef9fa0`；`v13/source-gate.py:37` helper pin 随 `source_archive.py` 改为 `fbb4fa3f2cd8a440fbb6780a9e43bc838d5b685d337635338120182341277af7`；`v13/round114-run-all.py` 的 `CHECKS` 追加 `round176-fix-contract-test.js`（第 12 个子项）；`v13/round176-fix-contract-test.js` 新增 23 条断言；`verifier/LIVE-MANIFEST.md` 登记；9 份台账头改 `round-176，2026-12-18`；`docs/wiki/Architecture.md`（`fact:bundle-lines 33406`、`fact:bundle-bytes 2060615`、`fact:bundle-sha256`）、`docs/wiki/Known-Issues.md:60` 同步。
+- **bundle / 验证**：`build-chess.py` 两次逐字节一致 **33,406 LF / 2,060,615 B / `8e359e7d9995f6ff8904957ba7e25b2afd44143fcd91d15781dcb80315ef9fa0`**；v13 source-gate **40/40**、v11 source-gate **27/27**、integration **20/20 & 19/19**、source-checks **28/28**、round114-run-all **12 脚本 / 735 条**（JDK 17 下含 init-recovery 38 例）、round113-eval **58/58**、round113-workflow **26/26**、round96 **67/67**、wiki 三项 OK、syntax-checks OK。未做：真机/APK 验证未跑。

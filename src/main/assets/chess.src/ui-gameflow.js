@@ -36,7 +36,7 @@
 
 // Regalia Chess — Game flow & clocks (ui-gameflow.js)
 function startGame(){
-  _withPGNSaveCheck(_startGameImpl);
+  if(_withPGNSaveCheck(_startGameImpl)===false)return; // round-176 (B-13)
 }
 
 function _startGameImpl(){

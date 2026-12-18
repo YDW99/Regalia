@@ -1981,7 +1981,7 @@ if(_doneSnap&&_doneSnap.fen&&moveRecords&&moveRecords.some(function(r){return r!
     return;
   }
 }
-_withPGNSaveCheck(_exitSetupImpl);}
+if(_withPGNSaveCheck(_exitSetupImpl)===false)return;} // round-176 (B-13)
 
 // v1.0.8 PHASE 29 (task 4 verification): Castle rights + en passant marker
 //   preservation audit. The full data flow has been verified end-to-end:
@@ -2709,6 +2709,10 @@ function _pgnExportStarted(requestId){
   if(_pgnExportPendingAction&&_pgnExportPendingId==null)_pgnExportPendingId=requestId;
 }
 function _pgnExportReceipt(ok,requestId){
+  // v1.2.4 round-176 (B-14): an id-less receipt is meaningful only while a parked
+  //   action is actually waiting for it; otherwise it must not clear timers/slots
+  //   that another flow just armed.
+  if(requestId==null&&!_pgnExportPendingAction)return;
   if(requestId!=null){
     // v1.2.4 round-156 (N07/N08): the timed-out export reporting back ends its grace
     //   window, but its follow-up was cancelled and must not run.
@@ -3170,6 +3174,10 @@ function _renameHumanPlayer(){
   let _newName='';
   try{_newName=prompt(T('rename_player_prompt'),_current)||'';}catch(e){_newName='';}
   _newName=_newName.trim();
+  // v1.2.4 round-176 (B-15): store a PGN-safe value — strip control characters and
+  //   replace backslash/double-quote before any consumer sees the stored name. The
+  //   export path still runs normalizeTagValue; this keeps the stored value itself safe.
+  _newName=_newName.replace(/[\u0000-\u001f\u007f]/g,'').replace(/[\\"]/g,"'");
   if(_newName.length>30)_newName=_newName.substring(0,30);
   // If the user typed the default name or cancelled, clear the rename
   if(!_newName||_newName===T('you')||_newName==='你'||_newName==='You'){
@@ -3289,6 +3297,11 @@ function _resignGame(){
         }
       }catch(e){console.warn('[UI]',e?.message?e.message:e);}
     }
+    // v1.2.4 round-176 (B-05): invalidate the engine request epoch for the finished
+    //   game (same as _onGameClockExpired) so a late bestmove/go-failure receipt is
+    //   discarded at the identity guard instead of touching post-game state.
+    if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('resign');
+    if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
     // v1.2.4 round-152 (R16): clear hint state so the safety timer doesn't restart
     //   the engine on a game that already ended.
     if(typeof isHintLoading!=='undefined')isHintLoading=false;
@@ -3330,7 +3343,7 @@ function _resignGame(){
 // Paste PGN from clipboard — uses prompt() for simplicity
 // v1.0.2: Wrapped with _withPGNSaveCheck to prompt save before clearing
 function _doPastePGN(){
-  _withPGNSaveCheck(function(){
+  if(_withPGNSaveCheck(function(){ // round-176 (B-13)
     // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — virtual
     //   list pipeline disabled by design; bookkeeping deleted.
     const text=prompt(T('pgn_paste_hint'));
@@ -3363,25 +3376,25 @@ function _doPastePGN(){
     }else{
       importPGN(text);
     }
-  });
+  })===false)return; // round-176 (B-13)
 }
 
 // v1.0.2: Wrapper for importFEN with PGN save check
 function _importFENWithSaveCheck(){
-  _withPGNSaveCheck(function(){
+  if(_withPGNSaveCheck(function(){ // round-176 (B-13)
     // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — virtual
     //   list pipeline disabled by design; bookkeeping deleted.
     importFEN();
-  });
+  })===false)return;
 }
 
 // v1.0.2: Wrapper for importPGNFile with PGN save check
 function _importPGNFileWithSaveCheck(){
-  _withPGNSaveCheck(function(){
+  if(_withPGNSaveCheck(function(){ // round-176 (B-13)
     // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — virtual
     //   list pipeline disabled by design; bookkeeping deleted.
     importPGNFile();
-  });
+  })===false)return;
 }
 
 export {_openModal,_closeModal,_r94ShowDialog,_r94DialogDismiss,_showStatsPgnHandoffPrompt,_showBridgeUnavailableDialog,_showImportFailureDetail,_showAutoConfigConfirm,_showFlipModeDialog,_applyFlipViewOnly,_applyFlipSwitchSide,sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};

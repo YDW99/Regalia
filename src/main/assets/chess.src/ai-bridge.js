@@ -899,7 +899,13 @@ function _reviewEvalCachePersistToken(tok){
 }
 function _reviewEvalCacheWriteToken(tok){
   _reviewEvalCacheSetMemoryOwner(tok);
-  _reviewEvalCachePersistToken(tok);
+  // v1.2.4 round-176 (B-03): the token must never outrun the cache it names. Flush the
+  //   record first; a failed flush leaves the persisted token on the old game so the next
+  //   bind still sees the mismatch and retries instead of adopting stale evals.
+  let _flushed=false;
+  try{_flushed=(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache._flushSync==='function')&&_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
+  if(_flushed)_reviewEvalCachePersistToken(tok);
+  return _flushed;
 }
 
 function _reviewEvalCacheBindGame(){
@@ -1260,6 +1266,17 @@ function _armEvalSafetyTimer(isReview){
       }catch(e){console.error('eval auto-retry dispatch error:',e);_evalLoading=false;_updateAllEvalDisplays();}
     }
   },isReview?45000:30000);
+}
+
+// v1.2.4 round-176 (B-02): every discard branch of onEngineEval must settle the
+//   manual-eval bookkeeping — a dropped callback delivers no result, so the loading
+//   flag and the watchdog are cleared and the eval displays are refreshed. The
+//   round-100 T-30 mode-mismatch branch already did this inline; the three stale
+//   branches below now share this helper.
+function _settleDiscardedEngineEval(){
+  _evalLoading=false;
+  if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
+  try{if(typeof _updateAllEvalDisplays==='function')_updateAllEvalDisplays();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
 }
 
 let _toastTimer=0;
@@ -3769,6 +3786,18 @@ function onEngineReady(){
   render();
 }
 
+// v1.2.4 round-176 (B-17): the invalid-bestmove retry branches return before the
+//   normal ponder/MultiPV cleanup; clear the previous search's display state before
+//   retrying so a late onPonderProgress cannot repopulate the bar.
+function _clearBestMovePonderState(){
+  _ponderGen++;
+  _ponderMoveSAN='';
+  _ponderBarInfo='';
+  _pendingPonderMoveUCI=null;
+  _multiPVLines=[];
+  try{if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  try{if(typeof _clearMultiPVDisplayCache==='function')_clearMultiPVDisplayCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+}
 // Callback: Best move received from engine (AI move)
 function onBestMove(uciMove,requestId){
   // v1.1.2 Phase 67: removed leftover console.log (Phase 66 cleanup miss; mirrors onHintMove).
@@ -3814,6 +3843,7 @@ function onBestMove(uciMove,requestId){
         if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
         isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
         console.warn('onBestMove: engine returned',uciMove,'at terminal position',_terminalStatus,'— game over applied');
+        _clearBestMovePonderState(); // round-176 (B-17)
         render();
         return;
       }
@@ -3822,6 +3852,7 @@ function onBestMove(uciMove,requestId){
     // retry behavior: leave isAIThinking=true and safety timer armed so the
     // auto-retry fires. After 3 retries doAIMove() will surface ai_timeout.
     console.error('onBestMove: engine returned empty bestmove (non-terminal):',uciMove);
+    _clearBestMovePonderState(); // round-176 (B-17)
     render();
     return;
   }
@@ -3836,6 +3867,7 @@ function onBestMove(uciMove,requestId){
     //   mismatch). Retry immediately instead; doAIMove() re-arms its own
     //   timer (clearing the stale one) and _aiRetryCount caps attempts at 3.
     isAIThinking=false;_aiBarInfo='';
+    _clearBestMovePonderState(); // round-176 (B-17)
     render();
     setTimeout(()=>{if(!gameOver&&!reviewMode&&!setupMode&&gameState.currentTurn!==playerColor)doAIMove();},0);
     return;
@@ -3845,6 +3877,7 @@ function onBestMove(uciMove,requestId){
     // v1.2.1 round-11 (review P3 fix): same reset as above.
     // v1.2.3 round-18 (bug fix): same immediate-retry fix as above.
     isAIThinking=false;_aiBarInfo='';
+    _clearBestMovePonderState(); // round-176 (B-17)
     render();
     setTimeout(()=>{if(!gameOver&&!reviewMode&&!setupMode&&gameState.currentTurn!==playerColor)doAIMove();},0);
     return;
@@ -3948,6 +3981,7 @@ function onBestMove(uciMove,requestId){
   //   move, variation processing, and ponder.
   if(typeof gameOver!=='undefined'&&gameOver){
     _pendingBestMoveInfo=null;
+    if(_pbmiTimerId){clearTimeout(_pbmiTimerId);_pbmiTimerId=null;} // round-176 (B-17)
     console.warn('onBestMove: discarding bestmove — game already over:',uciMove);
     render();
     return;
@@ -4518,6 +4552,7 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
       ?_sanitizeFenForEngine(generateFEN(reviewStates[_reviewAnalyzeStep].state)):null;
     if(!_bd||_bd.gen!==_evalRequestBatchGen||_bd.step!==_reviewAnalyzeStep||_bd.fen!==(_cbFen!==null?_cbFen:_expectedFen)){
       console.warn('[AIBridge] Stale batch eval callback dropped (step/gen/fen mismatch vs last dispatch)');
+      _settleDiscardedEngineEval(); // round-176 (B-02)
       return;
     }
     // Consume the dispatch record — one dispatch admits exactly one callback.
@@ -4591,6 +4626,7 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
     //   (shared with the G1 branch below) + now refreshes the move list too.
     _cacheStaleReviewEvalByFen(_cbFenNav,scoreCp,scoreMate,_bgWdlW,_bgWdlD,_bgWdlL,_bgDepth,_bgSeldepth);
     console.warn('[AIBridge] Stale eval callback dropped (fen mismatch vs last dispatched user-nav request)');
+    _settleDiscardedEngineEval(); // round-176 (B-02)
     return;
   }
 
@@ -4640,6 +4676,7 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
       return;
     }
     console.warn('[AIBridge] Stale eval callback dropped (gen '+_evalRequestGen+' !== last dispatched '+_evalLastDispatchedGen+')');
+    _settleDiscardedEngineEval(); // round-176 (B-02)
     return;
   }
 

@@ -117,17 +117,17 @@ public class ChessWebViewClient extends WebViewClient {
                         appCtx.startActivity(intent);
                     }
                 }
-                Log.i(TAG, "Opened external URL via WebViewClient: " + url); // mobsf-ignore: android_logging
+                Log.i(TAG, "Opened external URL via WebViewClient: " + scheme + "://" + parsed.getHost()); // mobsf-ignore: android_logging // round-176 SEC-003
             } catch (Exception e) {
                 // v1.2.3 (S1181): catch Exception, not Throwable — startActivity
                 //   throws ActivityNotFoundException/SecurityException/IllegalStateException
                 //   (all Exception subtypes). Errors (OOM etc.) must not be swallowed.
-                Log.w(TAG, "Failed to open external URL: " + url, e); // mobsf-ignore: android_logging
+                Log.w(TAG, "Failed to open external URL: " + scheme + "://" + parsed.getHost(), e); // mobsf-ignore: android_logging
             }
             return true; // Always return true so the WebView itself doesn't try to load it
         }
         // Block all other schemes (file:, content:, javascript:, intent:, etc.)
-        Log.w(TAG, "Blocked non-asset, non-http(s) URL: " + url); // mobsf-ignore: android_logging
+        Log.w(TAG, "Blocked non-asset, non-http(s) URL scheme=" + Uri.parse(url).getScheme()); // mobsf-ignore: android_logging
         return true;
     }
 

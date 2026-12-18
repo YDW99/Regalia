@@ -1073,7 +1073,9 @@ function _parsePGNText(pgnText){
           if(_val.startsWith('#')){
             // Mate notation: #5, #-3
             const _mn=Number.parseInt(_val.substring(1),10);
-            if(!Number.isNaN(_mn)){
+            // v1.2.4 round-176 (B-20): #0 is not a mate — reject it instead of storing
+            //   mate=0 with the -99999 sentinel (which later reads back as a Black win).
+            if(!Number.isNaN(_mn)&&_mn!==0){
               _mate=_mn;
               _ev=_mn>0?99999:-99999;
             }
@@ -1081,7 +1083,7 @@ function _parsePGNText(pgnText){
             // Alternate mate notation: M5, -M3, +M5 (rare, some engines)
             const _sign=_val.startsWith('-')?-1:1;
             const _mn=Number.parseInt(_val.replace(/^[-+]*M/i,''),10);
-            if(!Number.isNaN(_mn)){
+            if(!Number.isNaN(_mn)&&_mn!==0){
               _mate=_sign*_mn;
               _ev=_sign>0?99999:-99999;
             }
@@ -2358,6 +2360,15 @@ function importPGN(pgnText,preText){
     if(!parsedMove||!parsedMove.move||!parsedMove.move.from||!parsedMove.move.to){
       console.error('importPGN: skipping move with null from/to at index',moveIdx);
       replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
+      // v1.2.4 round-176 (B-07): mirror the skipped-token/divergence branches so
+      //   moveRecords/stateHistory stay index-aligned and the side-to-move advances.
+      stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
+      _skippedMoveRecordIdx.add(moveRecords.length);
+      moveRecords.push(null);
+      if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
+      replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
+      replayState.hash^=zobrist.side;
+      replayState.posKey=_positionKey(replayState);
       moveIdx++;continue;
     }
     const from=parsedMove.move.from;
@@ -2366,6 +2377,14 @@ function importPGN(pgnText,preText){
     if(typeof from.row!=='number'||typeof from.col!=='number'||typeof to.row!=='number'||typeof to.col!=='number'){
       console.error('importPGN: skipping move with invalid from/to at index',moveIdx,'from=',from,'to=',to);
       replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
+      // v1.2.4 round-176 (B-07): same placeholder + turn advance as the branch above.
+      stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
+      _skippedMoveRecordIdx.add(moveRecords.length);
+      moveRecords.push(null);
+      if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
+      replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
+      replayState.hash^=zobrist.side;
+      replayState.posKey=_positionKey(replayState);
       moveIdx++;continue;
     }
     const piece=replayState.board[from.row][from.col];
@@ -4173,6 +4192,9 @@ if(_tbLoading||isTbOffline())return;
 //   _tbLoading without a re-entry check) has replaced _tbLoadingOwner with
 //   ITS fresh token, and that flag is not ours to lower.
 const _boardAtQuery=gameState.board;
+// v1.2.4 round-176 (B-10): board identity alone misses in-place moves
+//   (makeMvInPlace mutates the same array), so also pin the position key.
+const _posKeyAtQuery=(typeof _positionKey==='function')?_positionKey(gameState):null;
 // round-69: a FRESH token object per manual query — never the board
 //   reference (see the _tbLoadingOwner declaration above for why).
 const _myOwnerToken={};
@@ -4181,7 +4203,8 @@ _tbLoading=true;render();
 probeTablebase(gameState).then(function(d){
 if(_tbLoadingOwner===_myOwnerToken){_tbLoading=false;_tbLoadingOwner=null;}
 // Auto-select piece on tablebase recommendation
-if(gameState.board===_boardAtQuery){
+if(gameState.board===_boardAtQuery
+   &&(_posKeyAtQuery===null||(typeof _positionKey==='function'&&_positionKey(gameState)===_posKeyAtQuery))){
 if(d){const bm=bestMoveFromTablebase(d);if(bm){autoSelectTablebaseMove(bm.uci);}}
 }
 render();

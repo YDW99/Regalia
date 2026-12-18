@@ -309,22 +309,36 @@ self.onmessage=function(e){
 };
 `;
 
+// v1.2.4 round-176 (B-08): every handler is bound to THIS worker via a local
+//   variable/helper instead of the mutable global _statsWorker, and a timeout
+//   settles every task parked on the dying worker (not only its own).
+function _rejectAllStatsWorkerPending(w,reason){
+  var pending=(w&&w._pending)||{};
+  if(w)w._pending={};
+  for(var tid in pending){
+    var task=pending[tid];
+    if(!task)continue;
+    if(task.timeout){clearTimeout(task.timeout);task.timeout=null;}
+    try{task.reject(new Error(reason));}catch(_e){}
+  }
+}
 function _getStatsWorker(){
   if(!_statsWorkerSupported)return null;
   if(_statsWorker)return _statsWorker;
+  var url=null;
   try{
     var blob=new Blob([_STATS_WORKER_SRC],{type:'application/javascript'});
-    var url=URL.createObjectURL(blob);
-    _statsWorker=new Worker(url);
-    _statsWorker._url=url;
-    _statsWorker._nextTaskId=1;
-    _statsWorker._pending={}; // taskId -> {resolve, reject, timeout}
-    _statsWorker.onmessage=function(e){
+    url=URL.createObjectURL(blob);
+    var w=new Worker(url);
+    w._url=url;
+    w._nextTaskId=1;
+    w._pending={}; // taskId -> {resolve, reject, timeout}
+    w.onmessage=function(e){
       var msg=e.data;
       if(!msg||!msg.taskId)return;
-      var task=_statsWorker._pending[msg.taskId];
+      var task=w._pending[msg.taskId];
       if(!task)return;
-      delete _statsWorker._pending[msg.taskId];
+      delete w._pending[msg.taskId];
       if(task.timeout){clearTimeout(task.timeout);task.timeout=null;}
       if(msg.type==='result'){
         task.resolve({ctrlW:msg.ctrlW,ctrlB:msg.ctrlB,posCount:msg.posCount});
@@ -332,27 +346,25 @@ function _getStatsWorker(){
         task.reject(new Error(msg.error||'Worker error'));
       }
     };
-    _statsWorker.onerror=function(e){
+    w.onerror=function(e){
       console.warn('Stats worker error:',e);
-      // Reject all pending tasks
-      for(var tid in _statsWorker._pending){
-        var task=_statsWorker._pending[tid];
-        if(task.timeout){clearTimeout(task.timeout);task.timeout=null;}
-        task.reject(new Error('Worker crashed'));
-      }
-      _statsWorker._pending={};
+      _rejectAllStatsWorkerPending(w,'Worker crashed');
       // v1.0.8 PHASE 28 (bug fix): terminate the worker + revoke the blob URL
       //   to prevent thread + memory leaks. Previously _statsWorker was nulled
       //   without .terminate() or URL.revokeObjectURL().
-      try{_statsWorker.terminate();}catch(_e){}
-      try{if(_statsWorker._url)URL.revokeObjectURL(_statsWorker._url);}catch(_e){}
+      try{w.terminate();}catch(_e){}
+      try{if(w._url)URL.revokeObjectURL(w._url);}catch(_e){}
+      w._url=null;
+      if(_statsWorker===w)_statsWorker=null;
       _statsWorkerSupported=false;
-      _statsWorker=null;
     };
-    return _statsWorker;
+    _statsWorker=w;
+    return w;
   }catch(e){
     console.warn('Stats worker creation failed, falling back to sync:',e);
+    if(url){try{URL.revokeObjectURL(url);}catch(_e){}} // round-176 (B-08)
     _statsWorkerSupported=false;
+    _statsWorker=null;
     return null;
   }
 }
@@ -389,10 +401,14 @@ function _computeHeatmapStatsAsync(boards){
       //   chained into another 30s timeout. Note: _statsWorkerSupported is
       //   intentionally left true — a single slow task doesn't condemn the
       //   worker feature; the next task gets a fresh worker.
+      // v1.2.4 round-176 (B-08): also settle every OTHER task parked on this
+      //   dying worker now instead of leaving each to its own 30s timeout.
+      _rejectAllStatsWorkerPending(w,'Heatmap worker timeout (30s)');
+      reject(new Error('Heatmap worker timeout (30s)'));
       try{w.terminate();}catch(_e){}
       try{if(w._url)URL.revokeObjectURL(w._url);}catch(_e){}
+      w._url=null;
       if(_statsWorker===w)_statsWorker=null;
-      reject(new Error('Heatmap worker timeout (30s)'));
     },30000);
     w._pending[taskId]={resolve:function(r){
       resolve({viaWorker:true,result:r});
@@ -6075,7 +6091,9 @@ function render(){
   // Restore scroll position (clamped to new max)
   const _newMaxScroll=Math.max(0,document.documentElement.scrollHeight-window.innerHeight);
   const _targetScroll=Math.min(_savedScrollY,_newMaxScroll);
-  if(_targetScroll>0&&Math.abs(_savedScrollY-_targetScroll)<(_savedMaxScroll+200)){
+  // v1.2.4 round-176 (B-09): the old Math.abs(...) < max+200 comparison was always
+  //   true (the clamped delta can never exceed the old max); only skip a no-op restore.
+  if(_targetScroll>0&&_targetScroll!==_savedScrollY){
     // Only restore if the saved position is still within a reasonable range
     // of the new max — avoids restoring a stale position when the user switched
     // between very different views (e.g., from a long variation back to mainline).
@@ -6087,6 +6105,14 @@ function render(){
 //   v1.0.3: Clears any variation selection first (mutually exclusive).
 function selectMove(idx){
   _haptic('BUTTON_PRESS');
+  // v1.2.4 round-176 (B-09): reject an out-of-range index instead of storing it —
+  //   render()'s range test would leave effectiveSelectedIdx out of bounds.
+  var _selParsed=_getParsed();
+  if(!_selParsed||!(idx>=0)||idx>=_selParsed.moves.length){
+    _variationMoves=null;_variationMeta=null;_fenSelected=false;_selectedMoveIdx=-1;
+    render();
+    return;
+  }
   // v1.0.3: Clear variation + FEN selection — mutually exclusive.
   _variationMoves=null;
   _variationMeta=null;

@@ -8834,7 +8834,13 @@ function _reviewEvalCachePersistToken(tok){
 }
 function _reviewEvalCacheWriteToken(tok){
   _reviewEvalCacheSetMemoryOwner(tok);
-  _reviewEvalCachePersistToken(tok);
+  // v1.2.4 round-176 (B-03): the token must never outrun the cache it names. Flush the
+  //   record first; a failed flush leaves the persisted token on the old game so the next
+  //   bind still sees the mismatch and retries instead of adopting stale evals.
+  let _flushed=false;
+  try{_flushed=(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache._flushSync==='function')&&_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
+  if(_flushed)_reviewEvalCachePersistToken(tok);
+  return _flushed;
 }
 
 function _reviewEvalCacheBindGame(){
@@ -9195,6 +9201,17 @@ function _armEvalSafetyTimer(isReview){
       }catch(e){console.error('eval auto-retry dispatch error:',e);_evalLoading=false;_updateAllEvalDisplays();}
     }
   },isReview?45000:30000);
+}
+
+// v1.2.4 round-176 (B-02): every discard branch of onEngineEval must settle the
+//   manual-eval bookkeeping — a dropped callback delivers no result, so the loading
+//   flag and the watchdog are cleared and the eval displays are refreshed. The
+//   round-100 T-30 mode-mismatch branch already did this inline; the three stale
+//   branches below now share this helper.
+function _settleDiscardedEngineEval(){
+  _evalLoading=false;
+  if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
+  try{if(typeof _updateAllEvalDisplays==='function')_updateAllEvalDisplays();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
 }
 
 let _toastTimer=0;
@@ -11704,6 +11721,18 @@ function onEngineReady(){
   render();
 }
 
+// v1.2.4 round-176 (B-17): the invalid-bestmove retry branches return before the
+//   normal ponder/MultiPV cleanup; clear the previous search's display state before
+//   retrying so a late onPonderProgress cannot repopulate the bar.
+function _clearBestMovePonderState(){
+  _ponderGen++;
+  _ponderMoveSAN='';
+  _ponderBarInfo='';
+  _pendingPonderMoveUCI=null;
+  _multiPVLines=[];
+  try{if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  try{if(typeof _clearMultiPVDisplayCache==='function')_clearMultiPVDisplayCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+}
 // Callback: Best move received from engine (AI move)
 function onBestMove(uciMove,requestId){
   // v1.1.2 Phase 67: removed leftover console.log (Phase 66 cleanup miss; mirrors onHintMove).
@@ -11749,6 +11778,7 @@ function onBestMove(uciMove,requestId){
         if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
         isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
         console.warn('onBestMove: engine returned',uciMove,'at terminal position',_terminalStatus,'— game over applied');
+        _clearBestMovePonderState(); // round-176 (B-17)
         render();
         return;
       }
@@ -11757,6 +11787,7 @@ function onBestMove(uciMove,requestId){
     // retry behavior: leave isAIThinking=true and safety timer armed so the
     // auto-retry fires. After 3 retries doAIMove() will surface ai_timeout.
     console.error('onBestMove: engine returned empty bestmove (non-terminal):',uciMove);
+    _clearBestMovePonderState(); // round-176 (B-17)
     render();
     return;
   }
@@ -11771,6 +11802,7 @@ function onBestMove(uciMove,requestId){
     //   mismatch). Retry immediately instead; doAIMove() re-arms its own
     //   timer (clearing the stale one) and _aiRetryCount caps attempts at 3.
     isAIThinking=false;_aiBarInfo='';
+    _clearBestMovePonderState(); // round-176 (B-17)
     render();
     setTimeout(()=>{if(!gameOver&&!reviewMode&&!setupMode&&gameState.currentTurn!==playerColor)doAIMove();},0);
     return;
@@ -11780,6 +11812,7 @@ function onBestMove(uciMove,requestId){
     // v1.2.1 round-11 (review P3 fix): same reset as above.
     // v1.2.3 round-18 (bug fix): same immediate-retry fix as above.
     isAIThinking=false;_aiBarInfo='';
+    _clearBestMovePonderState(); // round-176 (B-17)
     render();
     setTimeout(()=>{if(!gameOver&&!reviewMode&&!setupMode&&gameState.currentTurn!==playerColor)doAIMove();},0);
     return;
@@ -11883,6 +11916,7 @@ function onBestMove(uciMove,requestId){
   //   move, variation processing, and ponder.
   if(typeof gameOver!=='undefined'&&gameOver){
     _pendingBestMoveInfo=null;
+    if(_pbmiTimerId){clearTimeout(_pbmiTimerId);_pbmiTimerId=null;} // round-176 (B-17)
     console.warn('onBestMove: discarding bestmove — game already over:',uciMove);
     render();
     return;
@@ -12453,6 +12487,7 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
       ?_sanitizeFenForEngine(generateFEN(reviewStates[_reviewAnalyzeStep].state)):null;
     if(!_bd||_bd.gen!==_evalRequestBatchGen||_bd.step!==_reviewAnalyzeStep||_bd.fen!==(_cbFen!==null?_cbFen:_expectedFen)){
       console.warn('[AIBridge] Stale batch eval callback dropped (step/gen/fen mismatch vs last dispatch)');
+      _settleDiscardedEngineEval(); // round-176 (B-02)
       return;
     }
     // Consume the dispatch record — one dispatch admits exactly one callback.
@@ -12526,6 +12561,7 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
     //   (shared with the G1 branch below) + now refreshes the move list too.
     _cacheStaleReviewEvalByFen(_cbFenNav,scoreCp,scoreMate,_bgWdlW,_bgWdlD,_bgWdlL,_bgDepth,_bgSeldepth);
     console.warn('[AIBridge] Stale eval callback dropped (fen mismatch vs last dispatched user-nav request)');
+    _settleDiscardedEngineEval(); // round-176 (B-02)
     return;
   }
 
@@ -12575,6 +12611,7 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
       return;
     }
     console.warn('[AIBridge] Stale eval callback dropped (gen '+_evalRequestGen+' !== last dispatched '+_evalLastDispatchedGen+')');
+    _settleDiscardedEngineEval(); // round-176 (B-02)
     return;
   }
 
@@ -16327,7 +16364,9 @@ function _parsePGNText(pgnText){
           if(_val.startsWith('#')){
             // Mate notation: #5, #-3
             const _mn=Number.parseInt(_val.substring(1),10);
-            if(!Number.isNaN(_mn)){
+            // v1.2.4 round-176 (B-20): #0 is not a mate — reject it instead of storing
+            //   mate=0 with the -99999 sentinel (which later reads back as a Black win).
+            if(!Number.isNaN(_mn)&&_mn!==0){
               _mate=_mn;
               _ev=_mn>0?99999:-99999;
             }
@@ -16335,7 +16374,7 @@ function _parsePGNText(pgnText){
             // Alternate mate notation: M5, -M3, +M5 (rare, some engines)
             const _sign=_val.startsWith('-')?-1:1;
             const _mn=Number.parseInt(_val.replace(/^[-+]*M/i,''),10);
-            if(!Number.isNaN(_mn)){
+            if(!Number.isNaN(_mn)&&_mn!==0){
               _mate=_sign*_mn;
               _ev=_sign>0?99999:-99999;
             }
@@ -17612,6 +17651,15 @@ function importPGN(pgnText,preText){
     if(!parsedMove||!parsedMove.move||!parsedMove.move.from||!parsedMove.move.to){
       console.error('importPGN: skipping move with null from/to at index',moveIdx);
       replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
+      // v1.2.4 round-176 (B-07): mirror the skipped-token/divergence branches so
+      //   moveRecords/stateHistory stay index-aligned and the side-to-move advances.
+      stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
+      _skippedMoveRecordIdx.add(moveRecords.length);
+      moveRecords.push(null);
+      if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
+      replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
+      replayState.hash^=zobrist.side;
+      replayState.posKey=_positionKey(replayState);
       moveIdx++;continue;
     }
     const from=parsedMove.move.from;
@@ -17620,6 +17668,14 @@ function importPGN(pgnText,preText){
     if(typeof from.row!=='number'||typeof from.col!=='number'||typeof to.row!=='number'||typeof to.col!=='number'){
       console.error('importPGN: skipping move with invalid from/to at index',moveIdx,'from=',from,'to=',to);
       replayState.repetitionUnknown=true; // v1.2.4 round-126: see the skipped-token branch
+      // v1.2.4 round-176 (B-07): same placeholder + turn advance as the branch above.
+      stateHistory.push({state:cloneS(replayState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,selectedSquare:null});
+      _skippedMoveRecordIdx.add(moveRecords.length);
+      moveRecords.push(null);
+      if(replayState.currentTurn==='black')replayState.fullMoveNumber++;
+      replayState.currentTurn=OPP_COLOR[replayState.currentTurn];
+      replayState.hash^=zobrist.side;
+      replayState.posKey=_positionKey(replayState);
       moveIdx++;continue;
     }
     const piece=replayState.board[from.row][from.col];
@@ -19427,6 +19483,9 @@ if(_tbLoading||isTbOffline())return;
 //   _tbLoading without a re-entry check) has replaced _tbLoadingOwner with
 //   ITS fresh token, and that flag is not ours to lower.
 const _boardAtQuery=gameState.board;
+// v1.2.4 round-176 (B-10): board identity alone misses in-place moves
+//   (makeMvInPlace mutates the same array), so also pin the position key.
+const _posKeyAtQuery=(typeof _positionKey==='function')?_positionKey(gameState):null;
 // round-69: a FRESH token object per manual query — never the board
 //   reference (see the _tbLoadingOwner declaration above for why).
 const _myOwnerToken={};
@@ -19435,7 +19494,8 @@ _tbLoading=true;render();
 probeTablebase(gameState).then(function(d){
 if(_tbLoadingOwner===_myOwnerToken){_tbLoading=false;_tbLoadingOwner=null;}
 // Auto-select piece on tablebase recommendation
-if(gameState.board===_boardAtQuery){
+if(gameState.board===_boardAtQuery
+   &&(_posKeyAtQuery===null||(typeof _positionKey==='function'&&_positionKey(gameState)===_posKeyAtQuery))){
 if(d){const bm=bestMoveFromTablebase(d);if(bm){autoSelectTablebaseMove(bm.uci);}}
 }
 render();
@@ -19777,7 +19837,7 @@ function setEcoHashMaps(a,b,c){ecoHashMap=a;ecoHashMap2=b;ecoHashMap3=c;}
 
 // Regalia Chess — Game flow & clocks (ui-gameflow.js)
 function startGame(){
-  _withPGNSaveCheck(_startGameImpl);
+  if(_withPGNSaveCheck(_startGameImpl)===false)return; // round-176 (B-13)
 }
 
 function _startGameImpl(){
@@ -22370,7 +22430,7 @@ if(_doneSnap&&_doneSnap.fen&&moveRecords&&moveRecords.some(function(r){return r!
     return;
   }
 }
-_withPGNSaveCheck(_exitSetupImpl);}
+if(_withPGNSaveCheck(_exitSetupImpl)===false)return;} // round-176 (B-13)
 
 // v1.0.8 PHASE 29 (task 4 verification): Castle rights + en passant marker
 //   preservation audit. The full data flow has been verified end-to-end:
@@ -23098,6 +23158,10 @@ function _pgnExportStarted(requestId){
   if(_pgnExportPendingAction&&_pgnExportPendingId==null)_pgnExportPendingId=requestId;
 }
 function _pgnExportReceipt(ok,requestId){
+  // v1.2.4 round-176 (B-14): an id-less receipt is meaningful only while a parked
+  //   action is actually waiting for it; otherwise it must not clear timers/slots
+  //   that another flow just armed.
+  if(requestId==null&&!_pgnExportPendingAction)return;
   if(requestId!=null){
     // v1.2.4 round-156 (N07/N08): the timed-out export reporting back ends its grace
     //   window, but its follow-up was cancelled and must not run.
@@ -23559,6 +23623,10 @@ function _renameHumanPlayer(){
   let _newName='';
   try{_newName=prompt(T('rename_player_prompt'),_current)||'';}catch(e){_newName='';}
   _newName=_newName.trim();
+  // v1.2.4 round-176 (B-15): store a PGN-safe value — strip control characters and
+  //   replace backslash/double-quote before any consumer sees the stored name. The
+  //   export path still runs normalizeTagValue; this keeps the stored value itself safe.
+  _newName=_newName.replace(/[\u0000-\u001f\u007f]/g,'').replace(/[\\"]/g,"'");
   if(_newName.length>30)_newName=_newName.substring(0,30);
   // If the user typed the default name or cancelled, clear the rename
   if(!_newName||_newName===T('you')||_newName==='你'||_newName==='You'){
@@ -23678,6 +23746,11 @@ function _resignGame(){
         }
       }catch(e){console.warn('[UI]',e?.message?e.message:e);}
     }
+    // v1.2.4 round-176 (B-05): invalidate the engine request epoch for the finished
+    //   game (same as _onGameClockExpired) so a late bestmove/go-failure receipt is
+    //   discarded at the identity guard instead of touching post-game state.
+    if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('resign');
+    if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
     // v1.2.4 round-152 (R16): clear hint state so the safety timer doesn't restart
     //   the engine on a game that already ended.
     if(typeof isHintLoading!=='undefined')isHintLoading=false;
@@ -23719,7 +23792,7 @@ function _resignGame(){
 // Paste PGN from clipboard — uses prompt() for simplicity
 // v1.0.2: Wrapped with _withPGNSaveCheck to prompt save before clearing
 function _doPastePGN(){
-  _withPGNSaveCheck(function(){
+  if(_withPGNSaveCheck(function(){ // round-176 (B-13)
     // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — virtual
     //   list pipeline disabled by design; bookkeeping deleted.
     const text=prompt(T('pgn_paste_hint'));
@@ -23752,25 +23825,25 @@ function _doPastePGN(){
     }else{
       importPGN(text);
     }
-  });
+  })===false)return; // round-176 (B-13)
 }
 
 // v1.0.2: Wrapper for importFEN with PGN save check
 function _importFENWithSaveCheck(){
-  _withPGNSaveCheck(function(){
+  if(_withPGNSaveCheck(function(){ // round-176 (B-13)
     // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — virtual
     //   list pipeline disabled by design; bookkeeping deleted.
     importFEN();
-  });
+  })===false)return;
 }
 
 // v1.0.2: Wrapper for importPGNFile with PGN save check
 function _importPGNFileWithSaveCheck(){
-  _withPGNSaveCheck(function(){
+  if(_withPGNSaveCheck(function(){ // round-176 (B-13)
     // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — virtual
     //   list pipeline disabled by design; bookkeeping deleted.
     importPGNFile();
-  });
+  })===false)return;
 }
 
 
@@ -23889,6 +23962,7 @@ document.addEventListener('click', function(e) {
   document.addEventListener('touchmove',function(e){
     if(!_touchOnBoard)return;
     const t=e.touches[0];
+    if(!t)return; // round-176 (B-04): last finger lifted mid-gesture
     const dx=Math.abs(t.clientX-_touchStartX);
     const dy=Math.abs(t.clientY-_touchStartY);
     // v1.0.5 Rev49: cancel long-press if moved too much
@@ -23904,6 +23978,11 @@ document.addEventListener('click', function(e) {
       e.preventDefault();
     }
   },{passive:false});
+  // v1.2.4 round-176 (B-04): a long-press suppresses exactly the click that follows
+  //   ITS OWN touchend — the 300ms fallback only releases a stale flag when no click
+  //   arrives (e.g. the touchend landing off a board square). touchcancel clears both
+  //   the timer and the fired flag, so a cancelled gesture can never eat a later tap.
+  let _suppressReleaseTimer=null;
   document.addEventListener('touchend',function(e){
     // v1.0.5 Rev49: clear long-press timer on touch end
     if(_longPressTimer){clearTimeout(_longPressTimer);_longPressTimer=null;}
@@ -23914,11 +23993,15 @@ document.addEventListener('click', function(e) {
       _longPressFired=false;
       // Set a flag to suppress the next click on a board square
       window._suppressNextBoardClick=true;
-      setTimeout(function(){window._suppressNextBoardClick=false;},300);
+      if(_suppressReleaseTimer)clearTimeout(_suppressReleaseTimer);
+      _suppressReleaseTimer=setTimeout(function(){_suppressReleaseTimer=null;window._suppressNextBoardClick=false;},300);
     }
   },{passive:true});
   document.addEventListener('touchcancel',function(e){
     if(_longPressTimer){clearTimeout(_longPressTimer);_longPressTimer=null;}
+    if(_suppressReleaseTimer){clearTimeout(_suppressReleaseTimer);_suppressReleaseTimer=null;}
+    _longPressFired=false;
+    window._suppressNextBoardClick=false;
   },{passive:true});
 })();
 

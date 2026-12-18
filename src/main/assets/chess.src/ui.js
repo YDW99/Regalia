@@ -113,6 +113,7 @@ document.addEventListener('click', function(e) {
   document.addEventListener('touchmove',function(e){
     if(!_touchOnBoard)return;
     const t=e.touches[0];
+    if(!t)return; // round-176 (B-04): last finger lifted mid-gesture
     const dx=Math.abs(t.clientX-_touchStartX);
     const dy=Math.abs(t.clientY-_touchStartY);
     // v1.0.5 Rev49: cancel long-press if moved too much
@@ -128,6 +129,11 @@ document.addEventListener('click', function(e) {
       e.preventDefault();
     }
   },{passive:false});
+  // v1.2.4 round-176 (B-04): a long-press suppresses exactly the click that follows
+  //   ITS OWN touchend — the 300ms fallback only releases a stale flag when no click
+  //   arrives (e.g. the touchend landing off a board square). touchcancel clears both
+  //   the timer and the fired flag, so a cancelled gesture can never eat a later tap.
+  let _suppressReleaseTimer=null;
   document.addEventListener('touchend',function(e){
     // v1.0.5 Rev49: clear long-press timer on touch end
     if(_longPressTimer){clearTimeout(_longPressTimer);_longPressTimer=null;}
@@ -138,11 +144,15 @@ document.addEventListener('click', function(e) {
       _longPressFired=false;
       // Set a flag to suppress the next click on a board square
       window._suppressNextBoardClick=true;
-      setTimeout(function(){window._suppressNextBoardClick=false;},300);
+      if(_suppressReleaseTimer)clearTimeout(_suppressReleaseTimer);
+      _suppressReleaseTimer=setTimeout(function(){_suppressReleaseTimer=null;window._suppressNextBoardClick=false;},300);
     }
   },{passive:true});
   document.addEventListener('touchcancel',function(e){
     if(_longPressTimer){clearTimeout(_longPressTimer);_longPressTimer=null;}
+    if(_suppressReleaseTimer){clearTimeout(_suppressReleaseTimer);_suppressReleaseTimer=null;}
+    _longPressFired=false;
+    window._suppressNextBoardClick=false;
   },{passive:true});
 })();
 

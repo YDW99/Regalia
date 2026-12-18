@@ -326,13 +326,13 @@ public class FileIoHelper {
             //   Use the project's own atomic writer: tmp + fsync data +
             //   Os.rename + fsync parent dir.
             AtomicFileStore.writeUtf8(file, content);
-            Log.i(TAG, "File written (" + tag + "): " + path);
+            Log.i(TAG, "File written (" + tag + "): " + new File(path).getName()); // round-176 SEC-004 basename only
             return true;
         } catch (IOException | SecurityException e) {
-            Log.w(TAG, "writeTextFile " + tag + " failed: " + path, e);
+            Log.w(TAG, "writeTextFile " + tag + " failed: " + new File(path).getName(), e);
             throw e;
         } catch (Throwable e) {
-            Log.w(TAG, "writeTextFile " + tag + " failed: " + path, e);
+            Log.w(TAG, "writeTextFile " + tag + " failed: " + new File(path).getName(), e);
             return false;
         }
     }
