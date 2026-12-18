@@ -144,10 +144,45 @@ readyok_start = stockfish_code.find('if (line.startsWith("readyok"))')
 bestmove_start = stockfish_code.find('if (line.startsWith("bestmove"))', readyok_start + 1)
 readyok_branch = (stockfish_code[readyok_start:bestmove_start]
                   if readyok_start >= 0 and bestmove_start > readyok_start else '')
-check('onEngineReadyOk()' in readyok_branch,
-      'R-02: the reader delegates every readyok to the single FIFO resolver')
-check('readyOkLatchHolder' not in readyok_branch
-      and 'countDown()' not in readyok_branch,
+
+
+def brace_body_after(text, marker_pos):
+    """v1.2.4 round-171 (#30): extract the brace-matched body of the if at marker_pos."""
+    brace = text.find('{', marker_pos)
+    if brace < 0:
+        return ''
+    depth = 0
+    i = brace
+    in_string = False
+    while i < len(text):
+        c = text[i]
+        if in_string:
+            if c == chr(92):
+                i += 2
+                continue
+            if c == '"':
+                in_string = False
+        else:
+            if c == '"':
+                in_string = True
+            elif c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+                if depth == 0:
+                    return text[brace:i + 1]
+        i += 1
+    return ''
+
+
+readyok_body = brace_body_after(readyok_branch, 0) if readyok_branch else ''
+# v1.2.4 round-171 (#30): the assertion must be scoped to the readyok BRANCH BODY and
+#   require exactly one delegation — "somewhere between readyok and bestmove" also
+#   accepted a call in the else path or in a comment.
+check(readyok_body.count('onEngineReadyOk()') == 1,
+      'R-02: the reader delegates every readyok to the single FIFO resolver (exactly once)')
+check('readyOkLatchHolder' not in readyok_body
+      and 'countDown()' not in readyok_body,
       'R-02 RED removed: the reader cannot independently release a second owner')
 
 # Every producer of isready must use the same request type and queue. In

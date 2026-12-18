@@ -439,6 +439,17 @@ public final class PgnRenameHarness {
     boolean finishedEarly;
     try{ finishedEarly=writerDone.await(300L,TimeUnit.MILLISECONDS); }
     catch(InterruptedException ie){ throw new RuntimeException(ie); }
+    // v1.2.4 round-171 (#29): prove the writer is actually BLOCKED on CACHE_LOCK before the
+    //   reader proceeds — "blocked on the lock" and "never started" must be distinguishable.
+    boolean writerBlocked=false;
+    long _blockDeadline=System.nanoTime()+2000L*1000000L;
+    while(System.nanoTime()<_blockDeadline){
+      Thread.State _ws=raceWriter.getState();
+      if(_ws==Thread.State.BLOCKED){writerBlocked=true;break;}
+      if(_ws==Thread.State.TERMINATED)break;
+      try{Thread.sleep(5L);}catch(InterruptedException ie){Thread.currentThread().interrupt();break;}
+    }
+    check(writerBlocked,"B05 writer reaches BLOCKED on CACHE_LOCK before the reader releases it");
     probeProceed.countDown();
     raceReader.join(2000L);raceWriter.join(2000L);
     probeReader=null;

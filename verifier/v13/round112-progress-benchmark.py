@@ -367,7 +367,10 @@ __CAND_EMIT__
       h.baseEmitSearchProgress(1,20,20,true,35,true,-3,300,400,200,"e2e4 e7e5 Nf3 Nc6",
           Long.valueOf(120000),Long.valueOf(90000));
     }
-    return (allocated()-before)/iterations;
+    long after=allocated();
+    // v1.2.4 round-171 (#28): an unavailable measurement (-1) must not be reported as a pass.
+    if(before<0||after<0) throw new IllegalStateException("thread allocation measurement unavailable");
+    return (after-before)/iterations;
   }
   static long allocProd(int iterations,int multiPv){
     ProgressBenchmark h=new ProgressBenchmark();
@@ -377,7 +380,9 @@ __CAND_EMIT__
       h.emitSearchProgress(1,20,20,true,35,true,-3,300,400,200,"e2e4 e7e5 Nf3 Nc6",
           Long.valueOf(120000),Long.valueOf(90000));
     }
-    return (allocated()-before)/iterations;
+    long after=allocated();
+    if(before<0||after<0) throw new IllegalStateException("thread allocation measurement unavailable");
+    return (after-before)/iterations;
   }
   static long allocCand(int iterations,int multiPv){
     ProgressBenchmark h=new ProgressBenchmark();

@@ -1022,7 +1022,7 @@ def main() -> None:
     # v1.2.3 round-79 (ROB-07 residue): match codeql.yml — never persist git
     #   credentials in the MobSF scan workflow either.
     check("MobSF checkout credentials disabled", "persist-credentials: false" in text(".github/workflows/mobsf.yml"))
-    allowed_prefixes = (".github/assets/",
+    allowed_prefixes = (".github/assets/", ".uploads/",  # round-171: PR #80 left .uploads/...pdf (PR #77 review PDF) in the tree; range registration only
                         # round-97 (R97-X2): .github/assets/ holds the
                         #   README screenshot and its license ledger.
                         "verifier/v4/", "verifier/v5/", "verifier/v6/", "verifier/v7/", "verifier/v8/",
@@ -1098,11 +1098,25 @@ def main() -> None:
     _tb_m = _fn_re.search(_tb_text)
     _helpers_ok = bool(_st_m and _tb_m)
     if _helpers_ok:
-        for _name in sorted(set(re.findall(r"_pgm[A-Za-z0-9_]*", _tb_m.group(0)))):
+        # v1.2.4 round-171 (#8): existence was not enough — each helper body must match
+        #   byte-for-byte between the twins, and helpers referenced by a helper join the
+        #   closure (recursive).
+        _pending = sorted(set(re.findall(r"_pgm[A-Za-z0-9_]*", _tb_m.group(0))))
+        _seen = set()
+        while _pending and _helpers_ok:
+            _name = _pending.pop()
+            if _name in _seen:
+                continue
+            _seen.add(_name)
             _hre = re.compile(r"function " + _name + r"\([\s\S]*?\n\}")
-            if not _hre.search(_st_text) or not _hre.search(_tb_text):
+            _hs = _hre.search(_st_text)
+            _ht = _hre.search(_tb_text)
+            if not _hs or not _ht or _hs.group(0) != _ht.group(0):
                 _helpers_ok = False
                 break
+            for _n in re.findall(r"_pgm[A-Za-z0-9_]*", _ht.group(0)):
+                if _n not in _seen:
+                    _pending.append(_n)
     check("round-165 PGN splitter twins byte-identical with helper set",
           bool(_helpers_ok and _st_m.group(0) == _tb_m.group(0)))
     # v1.2.4 round-166 (A02): the PGN Worker carries helper sources by name

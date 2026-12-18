@@ -528,6 +528,31 @@ public final class StockfishNative {
             check(!n.isEngineInitInProgress(), "in-progress stayed true after publish");
             check(n.initStarted && n.engineReady, "initStarted/engineReady semantics changed");
         });
+        @@PUBLISH_IDENTITY_CASES@@
+        System.out.println("native-contract: passed=" + passed + " failed=" + failures);
+        if (failures != 0) throw new AssertionError("native initialization contract failed");
+    }
+}
+'''
+
+
+def production_int(source: str, name: str) -> int:
+    """v1.2.4 round-154: read an int constant from its production DECLARATION, so
+    the fixture cannot drift from it. A free scan past the name would read
+    `= DEFAULT_RETRIES;` as the next number anywhere in the file and `10_000L`
+    as 10, letting these checks silently pass on the wrong value."""
+    match = re.search(r"\b%s\s*=\s*(\d[\d_]*)[Ll]?\s*;" % re.escape(name), source)
+    if not match:
+        raise AssertionError(name + " is not a plain integer literal in MainActivity")
+    literal = match.group(1).replace("_", "")
+    # v1.2.4 round-167 (K96): Java reads a leading-zero literal as OCTAL (`010` is 8), so a
+    #   decimal-only reader must refuse it instead of silently reading 10.
+    if len(literal) > 1 and literal[0] == "0":
+        raise AssertionError(name + " is not a decimal integer literal: " + match.group(1))
+    return int(literal)
+
+
+PUBLISH_IDENTITY_CASES = r'''
         // v1.2.4 round-168 (C01): the identities are captured at START and passed into the
         //   publish. Advancing the generation or replacing the session in between must make
         //   this start stale (no engineReady); the unchanged pair must still publish.
@@ -553,28 +578,7 @@ public final class StockfishNative {
             n.publishReadyForTest(n._lifecycleGeneration.get(), n._engineSessionId);
             check(n.engineReady && !n._initInFlight, "unchanged identity did not publish");
         });
-        System.out.println("native-contract: passed=" + passed + " failed=" + failures);
-        if (failures != 0) throw new AssertionError("native initialization contract failed");
-    }
-}
 '''
-
-
-def production_int(source: str, name: str) -> int:
-    """v1.2.4 round-154: read an int constant from its production DECLARATION, so
-    the fixture cannot drift from it. A free scan past the name would read
-    `= DEFAULT_RETRIES;` as the next number anywhere in the file and `10_000L`
-    as 10, letting these checks silently pass on the wrong value."""
-    match = re.search(r"\b%s\s*=\s*(\d[\d_]*)[Ll]?\s*;" % re.escape(name), source)
-    if not match:
-        raise AssertionError(name + " is not a plain integer literal in MainActivity")
-    literal = match.group(1).replace("_", "")
-    # v1.2.4 round-167 (K96): Java reads a leading-zero literal as OCTAL (`010` is 8), so a
-    #   decimal-only reader must refuse it instead of silently reading 10.
-    if len(literal) > 1 and literal[0] == "0":
-        raise AssertionError(name + " is not a decimal integer literal: " + match.group(1))
-    return int(literal)
-
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -686,6 +690,10 @@ def main() -> int:
                            "    }")
     # v1.2.4 round-167 (K94/K95): execute the PRODUCTION readiness-publish block, so the
     #   success case observes the real `_initInFlight = false;` and not a stub's.
+    # v1.2.4 round-171 (#22): record whether publish_src is the production block or the
+    #   historical compatibility stub — the three publish-identity checks are skipped (SKIP
+    #   printed) only for the stub; the default mode still fails closed when the block is gone.
+    publish_is_production = True
     try:
         publish_src = method(native_source, "boolean processDiedBeforePublish = false;")
     except AssertionError:
@@ -695,12 +703,17 @@ def main() -> int:
                        "            engineReady = true;\n"
                        "            _initInFlight = false;\n"
                        "        }")
+        publish_is_production = False
     native_java = NATIVE_TEMPLATE.replace(
         "@@INIT_ENGINE@@", method(native_source, "public void initEngine()")
     ).replace(
         "@@IN_PROGRESS@@", in_progress_src
     ).replace(
         "@@PUBLISH@@", publish_src
+    ).replace(
+        "@@PUBLISH_IDENTITY_CASES@@",
+        PUBLISH_IDENTITY_CASES if publish_is_production
+        else '        System.out.println("SKIP publish identity contract on historical --git-rev baseline");\n'
     ).replace("Log.", "NativeLog.")
 
     if args.git_rev is None:

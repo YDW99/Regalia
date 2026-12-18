@@ -856,7 +856,7 @@ def main() -> None:
         "CONTRIBUTING-zh.md",
         "SECURITY_FIXES.md",
     }
-    allowed_prefixes = (".github/assets/",
+    allowed_prefixes = (".github/assets/", ".uploads/",  # round-171: PR #80 left .uploads/...pdf (PR #77 review PDF) in the tree; range registration only
                         # round-97 (R97-X2): .github/assets/ holds the
                         #   README screenshot and its license ledger.
                         # v1.2.4 round-108 (C-09): the four run-history prefixes that

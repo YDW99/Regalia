@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-170，2026-12-17）**：`chess.html` SHA-256 `cca161d913d6548aa1ae4c5eb0e4a74c75d2bef9e536695be81079c905c44fec`
-> / 2046666 B / 33156 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-171，2026-12-17）**：`chess.html` SHA-256 `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56`
+> / 2051692 B / 33284 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -641,3 +641,42 @@ asserted here.
   `cca161d913d6548aa1ae4c5eb0e4a74c75d2bef9e536695be81079c905c44fec`;
   v11/v13 pins, nine ledger headers and wiki bundle facts updated
   (java-lines 21,516 unchanged).
+
+## round-171 (2026-12-17) — 31 Quick win + 4 Heavy lift (append-only)
+
+- Workflow/config: `.kimi-review.yml` 8 rule descriptions carry their scope (filePattern is
+  metadata only); unzip workflow distinguishes empty vs all-protected upload.zip and archives
+  `verifier/v13/bundle-harness.js` in the PR-base harness bootstrap (guarded cat-file + fallback);
+  summary.yml strips only :// URLs + explicit non-// schemes + www. (plain `WebView:...` text
+  preserved); mobsf SARIF upload requires hashFiles. Workflow files stay manual-upload.
+- Java: `startPonder` duplicate compensation discard removed (#34); `resetEngineRuntimeState`
+  no longer clears `_initInFlight` (#35); stats export-settle retry skips a still-in-flight
+  duplicate but re-posts once when its receipt clears the record (#40); `buildImportMessage`
+  takes a dispatch-record flag so the legacy switch inference only runs without a record (#41);
+  paired limit-elo saves roll back the switch when the Elo write is refused (#43).
+- Heavy #36: unified unclaimed-search ledger — stopAndWait timeout arms a discard for every
+  unclaimed dispatch (no state guess), hard stop/timeout/write-boundary all record the
+  accounted dispatch, and `_goClaimSeq` only advances when the dispatch was claimed or a
+  discard was registered. Heavy #46/#50: PGN multi-game splitter contract adds mainline result
+  token + next-game start (`[` or `\d+\.`) splitting via a self-contained linear helper
+  carried to the PGN worker; tablebase.js and stats.html twins byte-identical. Heavy #33:
+  round96 stats-parse/setters candidates now run in a clean `vm.createContext(Object.create(null))`
+  realm with in-realm stubs (no host console/Object/JSON/Function reachable) plus two escape
+  probes; SCRIPT tag extraction regex made case-insensitive.
+- Verifier/test Quick wins: source-gate helper twin check compares helper bodies recursively;
+  fileio asserts `toPath(`; teardown asserts lock body and `_pendingBestmoveDiscards == 1`;
+  run-all child decode utf-8; recovery-v2 persisted-content/order assertions; init-recovery
+  marks stub publish blocks and skips the three identity checks on historical --git-rev only;
+  game-runtime junk cache keys + differing history clocks; eval ELO non-default start;
+  saf-i18n strips Java comments before extracting cleanup JS; progress benchmark rejects
+  unavailable allocation measurements; pgn-rename waits for BLOCKED writer; o03-batch scans
+  the readyok brace body for exactly one onEngineReadyOk(); stats.html `%` escape ordering,
+  result-token right boundary, `[+!#?]` suffix set, quoted [FEN] whitespace; setup-restore
+  continues the original game silently; RAV boundary spaces keep the result marker.
+- Counts: round114 11 scripts / 688 (Chromium 12 / 714); round115 5/157; round116 3/37;
+  round113-eval 58/58; workflow 26 checks; round96 51/51; atomic 20/20; round112 8/8
+  (pgn-rename 56/56); round166 36; source-checks 25/25; r67-bench OK; source-gates 40/40 &
+  27/27; integration 20/20 & 19/19.
+- Bundle rebuilt deterministically: 33,284 LF / 2,051,692 B / SHA-256
+  `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56`; v11/v13 pins, nine
+  ledger headers and wiki bundle facts updated (java-lines 21,578; v13-gate-lines 1,158).

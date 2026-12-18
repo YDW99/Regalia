@@ -558,12 +558,15 @@ async function main() {
   pass('harmless prompt-injection fixture cannot publish active links, mentions, HTML or Markdown');
 
   // v1.2.4 round-168 (E03): RFC 3986 schemes do not require "//" after the colon.
+  // v1.2.4 round-171 (#7): the generic scheme pattern also ate plain "WebView:无法打开文件"
+  //   text, so the sanitizer now strips only :// URLs, the explicit non-// URI schemes and
+  //   www. — the fixture is updated to that allow-list and a new contrast case is added.
   const schemeOnly = summarySandbox(
-    'data:text/plain,hello mailto:user@example.com javascript:alert(1) custom+x:foo');
+    'data:text/plain,hello mailto:user@example.com javascript:alert(1) sms:12345');
   await execute(summaryScript, schemeOnly.sandbox);
   assert.equal(schemeOnly.calls.comments.length, 1);
   const schemeBody = schemeOnly.calls.comments[0].body;
-  for (const scheme of ['data:', 'mailto:', 'javascript:', 'custom+x:']) {
+  for (const scheme of ['data:', 'mailto:', 'javascript:', 'sms:']) {
     assert.ok(!schemeBody.includes(scheme), `non-:// scheme survived: ${scheme}`);
   }
   assert.equal((schemeBody.match(/\\\[link omitted\\\]/g) || []).length, 4);
@@ -573,6 +576,11 @@ async function main() {
   assert.ok(colonText.calls.comments[0].body.includes('错误:无法打开文件'));
   assert.ok(colonText.calls.comments[0].body.includes('Note: this stays readable'));
   pass('non-:// URI schemes are stripped while ordinary colon text is preserved');
+  const webViewText = summarySandbox('WebView:无法打开文件');
+  await execute(summaryScript, webViewText.sandbox);
+  assert.equal(webViewText.calls.comments.length, 1);
+  assert.ok(webViewText.calls.comments[0].body.includes('WebView:无法打开文件'));
+  pass('a Word:description colon text is preserved instead of being treated as a scheme URL');
 
   // v1.2.4 round-167 (K87): the mixed fixture above cannot tell "address removed" from
   //   "address Markdown-escaped" — a www-only answer pins the replaced text itself.

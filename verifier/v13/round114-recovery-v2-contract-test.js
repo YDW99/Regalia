@@ -61,7 +61,7 @@ exercise('chess960 recovery pushes UCI_Chess960 before any dispatch',s=>{
   `);
   check(run(s,'__applied===true'),'a chess960 snapshot applies');
   check(run(s,'__c960.length===1&&__c960[0]===true'),'recovery pushes UCI_Chess960=true');
-  check(run(s,'__order.length>0&&__order[0]==="chess960"'),'UCI_Chess960 is pushed before any eval/search dispatch',run(s,'__order'));
+  check(run(s,'__order.length>1&&__order[0]==="chess960"&&__order[1]==="eval"'),'UCI_Chess960 is pushed before any eval/search dispatch',run(s,'__order'));
 });
 
 exercise('schema v2 round trip',s=>{
@@ -334,7 +334,7 @@ exercise('exit and lifecycle flushes write the recovery snapshot',s=>{
     window._recovery.applying=false;
   `);
   check(run(s,'__empty===null'),'exit save: an untouched game writes no snapshot');
-  check(run(s,'!!__saved&&JSON.parse(__saved).moveRecords.length===1&&__persistedCount===1&&__persisted[0][0]==="Regalia_recovery"'),'exit save: a game in progress is written to localStorage and the Java store');
+  check(run(s,'!!__saved&&JSON.parse(__saved).moveRecords.length===1&&__persistedCount===1&&__persisted[0][0]==="Regalia_recovery"&&__persisted[0][1]===__saved'),'exit save: a game in progress is written to localStorage and the Java store');
   check(run(s,'__duringApply===null'),'exit save: no snapshot is captured while a restore is being applied');
 });
 

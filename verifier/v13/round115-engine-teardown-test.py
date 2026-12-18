@@ -490,7 +490,7 @@ public final class WriteBoundaryHarness {
     active.writer.stopDuringGoWrite = true;
     boolean activeSent = active.sendUciCommand("go depth 1", 4);
     report("C01 a stop during the go write arms the discard flag and issues a post-write stop",
-           activeSent && active._goIssuedForCurrentState && active._pendingBestmoveDiscards > 0
+           activeSent && active._goIssuedForCurrentState && active._pendingBestmoveDiscards == 1
                && active.writer.lines.size() == 2
                && "go depth 1".equals(active.writer.lines.get(0))
                && "stop".equals(active.writer.lines.get(1)),
@@ -558,6 +558,9 @@ public final class @@CLASS@@ {
   final ConcurrentHashMap<Integer, Object> _multiPVData =
       new ConcurrentHashMap<Integer, Object>();
   final List<String> sent = new ArrayList<String>();
+  // v1.2.4 round-171 (#36): stopPonder records the accounted dispatch in the unclaimed ledger.
+  volatile long _goDispatchSeq = 1;
+  volatile long _goClaimSeq = 0;
 
   final Object _restartLock = new Object();
   volatile boolean _restartInProgress = false;
@@ -849,10 +852,13 @@ def main() -> int:
     best = method(production, "private void handleBestMove(String uciMove, long jsRequestId, boolean claimedAckPending,")
     assert "long claimedAckOwner, long claimedGoSeq, long claimedSetupSeq)" in production, \
         "C3-1: handleBestMove signature lost the claimed ack owner"
-    owner_guard = best.find("_goStartAckOwner != claimedAckOwner")
-    hold = best.find("_heldBestMoveUci = uciMove;")
-    assert owner_guard > 0 and hold > owner_guard, \
-        "C3-1: the ack-owner guard must run BEFORE the held-move slot is written"
+    # v1.2.4 round-171 (#11): offsets alone did not require a lock — prove the guard and
+    #   the held-move write sit inside the SAME synchronized (_goStartAckLock) body.
+    ack_body_locked = any("_goStartAckOwner != claimedAckOwner" in body
+                          and "_heldBestMoveUci = uciMove;" in body
+                          for body in lock_bodies(best, "synchronized (_goStartAckLock)"))
+    assert ack_body_locked, \
+        "C3-1: the ack-owner guard and the held-move write must share one _goStartAckLock body"
     assert "if (!claimedAckPending || claimedAckOwner == 0L" in best, \
         "C3-1: an unpending/zero owner bestmove can still be held for a newer request"
     print("PASS C3-1 the held bestmove slot is bound to the go-start ack owner")

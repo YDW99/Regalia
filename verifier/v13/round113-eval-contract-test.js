@@ -203,7 +203,9 @@ for(const [input,want] of [[0,1320],[500,1320],[1320,1320],[3190,3190],[3500,319
   const lit=Number.isNaN(input)?'NaN':(input===Infinity?'Infinity':String(input));
   // round-169 (#91): reset the bridge log per call and require exactly one new call
   //   with the expected value, so an early return cannot reuse the previous result.
-  run('window.__eloSent=[];_applyConfigElo('+lit+');window.__r165Calls=__eloSent.slice();');
+  // v1.2.4 round-171 (#26): start from a non-default value (3190) so the non-finite
+  //   fallback cannot pass by accidentally being the initial 2800.
+  run('window.__eloSent=[];engineSettingsData.elo=3190;_applyConfigElo('+lit+');window.__r165Calls=__eloSent.slice();');
   check(run('__r165Calls.length===1&&__r165Calls[0]==='+want+'&&engineSettingsData.elo==='+want),
     'B03 JS _applyConfigElo('+lit+') clamps to '+want,run('__r165Calls'));
 }

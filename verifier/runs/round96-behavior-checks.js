@@ -12,6 +12,10 @@
  *   read-only model when available). The parent reads candidate text, validates
  *   the single-line token-authenticated JSON result channel, and decides every
  *   verdict itself.
+ *   round-171 (#33): stats-parse / setters build their sandbox inside a CLEAN vm
+ *   realm (Object.create(null)) with in-realm document/localStorage/console stubs —
+ *   no host console/Object/JSON/Function binding is reachable from candidate code,
+ *   so a candidate can no longer obtain host process or rewrite the token line.
  */
 'use strict';
 const fs = require('fs');
@@ -358,6 +362,49 @@ function runSplitStage(job) {
   return { results };
 }
 
+// v1.2.4 round-171 (#33): in-realm sandbox preamble for stats-parse / setters. This
+//   string is evaluated inside a fresh vm context and only uses that realm's own
+//   built-ins — no host function or object is ever placed on the global.
+const CLEAN_SANDBOX_PREAMBLE = `(function(){
+  function __mkEl(){return {style:{},classList:{add:function(){},remove:function(){},toggle:function(){},contains:function(){return false;}},
+    addEventListener:function(){},removeEventListener:function(){},appendChild:function(){},setAttribute:function(){},getAttribute:function(){return null;},
+    querySelector:function(){return null},querySelectorAll:function(){return []},innerHTML:'',textContent:'',title:'',
+    clientHeight:100,clientWidth:100,getContext:function(){return null},remove:function(){},focus:function(){},click:function(){},
+    dataset:{},disabled:false,value:'',checked:false};}
+  globalThis.console = {warn:function(){},log:function(){},error:function(){}};
+  globalThis.setTimeout = function(){return 0};
+  globalThis.clearTimeout = function(){};
+  globalThis.setInterval = function(){return 0};
+  globalThis.clearInterval = function(){};
+  globalThis.queueMicrotask = function(){};
+  globalThis.requestAnimationFrame = function(){return 0};
+  globalThis.cancelAnimationFrame = function(){};
+  globalThis.performance = {now:function(){return 0}};
+  globalThis.addEventListener = function(){};
+  globalThis.removeEventListener = function(){};
+  globalThis.dispatchEvent = function(){return true};
+  globalThis.innerWidth = 400;
+  globalThis.innerHeight = 800;
+  globalThis.devicePixelRatio = 2;
+  globalThis.navigator = {language:'zh-CN',userAgent:'node'};
+  globalThis.location = {href:'file:///android_asset/chess.html',protocol:'file:'};
+  globalThis.btoa = function(){return ''};
+  globalThis.atob = function(){return ''};
+  globalThis.matchMedia = function(){return {matches:false,addEventListener:function(){},removeEventListener:function(){}}};
+  globalThis.getComputedStyle = function(){return {getPropertyValue:function(){return ''}}};
+  var __lsMap = new Map();
+  globalThis.localStorage = {getItem:function(k){return __lsMap.has(k)?__lsMap.get(k):null;},
+    setItem:function(k,v){__lsMap.set(k,String(v));},removeItem:function(k){__lsMap.delete(k);},clear:function(){__lsMap.clear();}};
+  var __content = __mkEl();
+  globalThis.__mkEl = __mkEl;
+  globalThis.document = { getElementById:function(id){return id==='content'?__content:null;},
+    querySelector:function(){return null;},querySelectorAll:function(){return [];},
+    createElement:function(){return __mkEl();},createTextNode:function(){return {};},
+    addEventListener:function(){},removeEventListener:function(){} };
+  globalThis.window = globalThis;
+  globalThis.self = globalThis;
+})();`;
+
 function encodeParseResult(r) {
   if (!r || typeof r !== 'object') return { present: false };
   const h = (r.headers && typeof r.headers === 'object') ? r.headers : {};
@@ -382,13 +429,16 @@ function runStatsParseStage(job) {
       !Array.isArray(job.inputs)) {
     throw new Error('invalid stats-parse job');
   }
-  const makeSandbox = new Function('vm', 'return (' + job.sandboxFactory + ');')(vm);
-  if (typeof makeSandbox !== 'function') throw new Error('invalid sandbox factory');
-  const statsBox = makeSandbox();
-  statsBox.addEventListener = () => {};
-  statsBox.window.addEventListener = () => {};
-  const statsContent = makeSandbox().document.createElement();
-  statsBox.document.getElementById = (id) => id === 'content' ? statsContent : null;
+  if (typeof job.statsScript !== 'string' || !Array.isArray(job.inputs) ||
+      typeof job.sandboxFactory !== 'string') {
+    throw new Error('invalid stats-parse job');
+  }
+  // v1.2.4 round-171 (#33): build the sandbox INSIDE a clean realm. The old path used
+  //   new Function('vm', ...) on the host with the factory text — candidate code could
+  //   obtain the host Function/process, and the setters stage exposed host console.
+  //   Nothing from the host realm is passed in here: all stubs come from the preamble.
+  const statsBox = vm.createContext(Object.create(null));
+  vm.runInContext(CLEAN_SANDBOX_PREAMBLE, statsBox, { filename: 'sandbox-stub.js' });
   vm.runInContext(job.statsScript, statsBox, { filename: 'stats.html' });
   const results = {};
   for (const inp of job.inputs) {
@@ -446,14 +496,17 @@ function runSettersStage(job) {
       throw new Error('invalid setter case');
     }
     const src = job.setters[c.name];
-    const ctx = {
-      engineSettingsData: { moveOverhead: 0, skillLevel: 0 },
-      bridgeArg: undefined,
-      _bridgeCall(f) { f({ [c.bridgeMethod]: (v) => { ctx.bridgeArg = v; } }); },
-      renderEngineConfigAndUpdate() {},
-      console,
-    };
-    vm.createContext(ctx);
+    // v1.2.4 round-171 (#33): clean realm per case — no host console/Object/JSON/Function
+    //   binding; all stub functions and state live inside the context itself.
+    const ctx = vm.createContext(Object.create(null));
+    vm.runInContext(CLEAN_SANDBOX_PREAMBLE, ctx, { filename: 'sandbox-stub.js' });
+    vm.runInContext(
+      'globalThis.engineSettingsData = { moveOverhead: 0, skillLevel: 0 };' +
+      'globalThis.bridgeArg = undefined;' +
+      'globalThis.renderEngineConfigAndUpdate = function(){};' +
+      'globalThis._bridgeCall = function(f){ f({ ' + RAW_JSON_STRINGIFY(c.bridgeMethod) +
+      ': function(v){ globalThis.bridgeArg = v; } }); };',
+      ctx, { filename: 'setter-stub.js' });
     vm.runInContext(src + '\n' + c.name + '(' + RAW_JSON_STRINGIFY(c.value) + ');', ctx);
     results.push({
       bridgeArg: encVal(ctx.bridgeArg),
@@ -600,7 +653,8 @@ function parentMain() {
   //   lines and '%' escape lines, consecutive games, and tag-like text inside
   //   comments must not overwrite real headers.
   const H = require('../v13/bundle-harness.js');
-  const statsScriptMatch = st.match(/<script>([\s\S]*?)<\/script>/);
+  // v1.2.4 round-171: match the tag case-insensitively (CodeQL js/bad-html-filtering-regexp).
+  const statsScriptMatch = st.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
   if (!statsScriptMatch) throw new Error('stats.html script block not found');
   const statsScript = statsScriptMatch[1];
   const a03ParseInputs = [
@@ -782,6 +836,33 @@ function parentMain() {
        const i = sn.indexOf('private void resetEngineRuntimeState()');
        return i >= 0 && sn.slice(i, i + 700).includes('_goIssuedForCurrentState = false');
      })());
+
+  // v1.2.4 round-171 (#33): escape probes — a candidate that reaches the host through
+  //   console.log.constructor gets the host process and can exit the worker (exit 7) or
+  //   forge the token line; a clean realm must block it. Both probes fail closed.
+  {
+    const probeSrc = 'function escapeProbe(v){try{var p=console.log.constructor("return process")();' +
+      'globalThis.bridgeArg=typeof p;}catch(e){globalThis.bridgeArg="blocked";}}';
+    const probeRes = validateSetterResults(runIsolated('setters', {
+      setters: { escapeProbe: probeSrc },
+      cases: [{ name: 'escapeProbe', bridgeMethod: 'setEngineThreads', value: 1 }],
+    }), 1)[0];
+    ok('round-171 realm isolation: setter candidate cannot reach host process via console.log.constructor',
+       valIs(probeRes.bridgeArg, 'blocked') || valIs(probeRes.bridgeArg, 'undefined'),
+       'bridge=' + fmtEnc(probeRes.bridgeArg));
+  }
+  {
+    const hostilePrefix = 'try{console.log.constructor("return process")().exit(7);}catch(e){}\n';
+    const probeInputs = [{ id: 'probe', pgn: '1. e4 e5 *' }];
+    const probeRes = validateParsedResults(runIsolated('stats-parse', {
+      statsScript: hostilePrefix + statsScript,
+      sandboxFactory: H.makeSandbox.toString(),
+      inputs: probeInputs,
+    }), probeInputs);
+    ok('round-171 realm isolation: stats-parse candidate cannot reach host process via console.log.constructor',
+       !!probeRes.probe && probeRes.probe.present === true,
+       JSON.stringify(probeRes).slice(0, 160));
+  }
 
   console.log('\nround96-behavior-checks passed=' + passed + ' total=' + (passed + failed));
   process.exit(failed === 0 ? 0 : 1);

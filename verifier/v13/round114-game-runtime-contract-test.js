@@ -858,11 +858,14 @@ async function exercise(name,body){
       window.__tks=[0,1,2,3].map(__mkToken);
       // v1.2.4 round-169 (#14/#32/#33/#38/#39): the handoff clock lives on the record itself.
       window.__tks[1].turnClocks=_r2;
+      // v1.2.4 round-171 (#25): history clocks are deliberately different (999) from the
+      //   branch record's turnClocks — the restored clock must come from the branch record.
+      const _altHist=function(c){return {type:c.type,baseSec:c.baseSec,white:{remainingSec:999,displayRemainingSec:999,lastMoveTimestamp:0},black:{remainingSec:999,displayRemainingSec:999,lastMoveTimestamp:0}};};
       window.__c14Setup(__tks,[
-        {recs:[],clocks:_r0},
-        {recs:[__tks[0]],clocks:_r1},
-        {recs:[__tks[0],__tks[1]],clocks:_r2},
-        {recs:[__tks[0],__tks[1],__tks[2]],clocks:_r3}
+        {recs:[],clocks:_altHist(_r0)},
+        {recs:[__tks[0]],clocks:_altHist(_r1)},
+        {recs:[__tks[0],__tks[1]],clocks:_altHist(_r2)},
+        {recs:[__tks[0],__tks[1],__tks[2]],clocks:_altHist(_r3)}
       ],2);
       window.__c14A={result:__c14Result,moves:moveRecords.length,hist:stateHistory.length,histLens:stateHistory.map(function(h){return h.moveRecords.length;}),order:__order.slice(),snapId:__restored&&__restored.white.remainingSec,cw:gameClocks.white.remainingSec,cb:gameClocks.black.remainingSec,resumed:window._clockPauseStart===null};
     `);
@@ -1011,6 +1014,8 @@ async function exercise(name,body){
       reviewStates=Array.from({length:2006},function(){return {state:initState()};});
       // Fake cache holding only 0..50 resident plus junk keys; records _mutGen supports memo invalidation.
       window.__cacheMap=new Map();for(let i=0;i<=50;i++)__cacheMap.set(i,{eval:0});
+      // v1.2.4 round-171 (#24): junk keys in the resident cache must be ignored, not counted.
+      __cacheMap.set(-1,{eval:0});__cacheMap.set(1.5,{eval:0});__cacheMap.set(2006,{eval:0});
       window.__cacheGen=0;
       window.__origCache=_reviewEvalCache;
       _reviewEvalCache={

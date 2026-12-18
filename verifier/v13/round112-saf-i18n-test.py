@@ -133,15 +133,67 @@ check("if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay')" in
 # v1.2.4 round-167 (K82): the checks above only prove the string exists. Run the callback's
 #   own JS against a page that holds the engine-config overlay, the file-browser overlay and
 #   an unrelated dialog: only the two named overlays may disappear.
+def _strip_java_comments(java):
+    """v1.2.4 round-171 (#27): drop // and /* */ comments while keeping string literals."""
+    out = []
+    i = 0
+    n = len(java)
+    state = None
+    while i < n:
+        c = java[i]
+        nxt = java[i + 1] if i + 1 < n else ''
+        if state == 'line':
+            if c == '\n':
+                state = None
+                out.append(c)
+            i += 1
+            continue
+        if state == 'block':
+            if c == '*' and nxt == '/':
+                state = None
+                i += 2
+            else:
+                i += 1
+            continue
+        if state in ('str', 'chr'):
+            out.append(c)
+            if c == '\\' and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if (state == 'str' and c == '"') or (state == 'chr' and c == "'"):
+                state = None
+            i += 1
+            continue
+        if c == '/' and nxt == '/':
+            state = 'line'
+            i += 2
+            continue
+        if c == '/' and nxt == '*':
+            state = 'block'
+            i += 2
+            continue
+        out.append(c)
+        if c == '"':
+            state = 'str'
+        elif c == "'":
+            state = 'chr'
+        i += 1
+    return ''.join(out)
+
+
 def _c35_script(text):
     # round-169 (#89): scope the dispatch to handleImportResult() BEFORE the read
     #   worker starts, so moving the overlay cleanup into the read-failure catch
     #   can no longer satisfy the extraction.
+    # v1.2.4 round-171 (#27): a commented-out postJsCallback() must not satisfy the
+    #   regex — scan the comment-stripped copy of the dispatch slice.
     entry = text.find('public void handleImportResult(')
     if entry < 0:
         return ''
     read_start = text.find('new Thread', entry)
     dispatch = text[entry:read_start] if read_start >= 0 else text[entry:]
+    dispatch = _strip_java_comments(dispatch)
     match = re.search(r'callbacks\.postJsCallback\(\s*"((?:[^"\\]|\\.)*_engineConfigOverlay(?:[^"\\]|\\.)*)"\s*\)',
                       dispatch)
     return bytes(match.group(1), 'utf-8').decode('unicode_escape') if match else ''
