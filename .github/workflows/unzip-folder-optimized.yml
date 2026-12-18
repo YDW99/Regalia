@@ -1671,6 +1671,28 @@ jobs:
               `on ${ref} for the newly committed SHA — this DISCOVERS a broken tree, ` +
               `it cannot PREVENT one from landing (the commit is already pushed)`);
 
+      - name: Trigger security scan workflows on the newly pushed commit
+        # v1.2.4 round-175 (P1-17): a GITHUB_TOKEN push does not start push-triggered
+        #   workflows either, so CodeQL/PMD/MobSF/Semgrep were silently absent on
+        #   every auto-unzip delivery. Dispatch all four explicitly on the same ref.
+        if: ${{ steps.commit.outputs.pushed == 'true' }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const ref = process.env.GITHUB_REF_NAME; // a branch name containing ' would end the JS string
+            for (const workflow_id of ['codeql.yml', 'semgrep.yml', 'pmd.yml', 'mobsf.yml']) {
+              await github.rest.actions.createWorkflowDispatch({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                workflow_id,
+                ref,
+              });
+            }
+            console.log(
+              `::notice::dispatched security scans (codeql/semgrep/pmd/mobsf) on ${ref} ` +
+              `for the newly committed SHA`);
+
       - name: Trigger wiki publish on the newly pushed commit
         # round-123 (R123-38): publish-wiki.yml only starts on a push whose
         #   paths match docs/wiki/** (or on workflow_dispatch). This job pushes
