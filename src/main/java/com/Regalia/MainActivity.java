@@ -1203,6 +1203,10 @@ public class MainActivity extends Activity {
      * activity, prompt "🗃️ Import PGN to game?" Yes/No/Cancel.
      */
     private void dispatchPendingStatsImport() {
+        dispatchPendingStatsImport(false);
+    }
+
+    private void dispatchPendingStatsImport(boolean fromExportSettle) {
         // The imported PGN text is stashed in StatsActivity.importedPGNOnStats
         // (a static volatile field) by the stats page's setImportedPGN() bridge
         // method. We read it here (one-shot — clear immediately so a subsequent
@@ -1241,6 +1245,9 @@ public class MainActivity extends Activity {
             //   NUMBER, not by text — the same PGN imported twice is two
             //   requests, and the second one must be dispatched.
             Log.i(TAG, "Stats import-back handoff still in flight — skipping duplicate dispatch"); // mobsf-ignore: android_logging
+            // v1.2.4 round-171 (#40): remember an export-settle retry that was skipped behind
+            //   this in-flight request; its receipt posts exactly one retry afterwards.
+            if (fromExportSettle) _statsImportSettleRetryArmed = true;
         } else if (pendingStatsPgn != null) {
             final String importedPGN = pendingStatsPgn;
             if (webView != null && importedPGN.length() > 0) {
@@ -1314,6 +1321,25 @@ public class MainActivity extends Activity {
                             //   still belongs to THIS dispatch; a newer dispatch's record
                             //   must survive an older receipt.
                             _clearStatsImportHandoffIfOwned(myDispatchSeq);
+                            // v1.2.4 round-171 (#40): an export-settle retry skipped behind this
+                            //   in-flight request is posted once now that the record is cleared, but
+                            //   only if the SAME request and payload are still pending. The flag is
+                            //   consumed before posting, so a settle can retry at most once.
+                            if (_statsImportSettleRetryArmed) {
+                                _statsImportSettleRetryArmed = false;
+                                if (StatsActivity.importedPGNOnStats != null
+                                        && StatsActivity.importedPgnRequestNo == pendingStatsPgnReq) {
+                                    final WebView retryView = webView;
+                                    if (retryView != null && !_destroyed && !isFinishing()) {
+                                        retryView.post(new Runnable() {
+                                            @Override public void run() {
+                                                if (_destroyed || isFinishing()) return;
+                                                dispatchPendingStatsImport();
+                                            }
+                                        });
+                                    }
+                                }
+                            }
                         }
                     });
             }
@@ -1335,7 +1361,7 @@ public class MainActivity extends Activity {
         view.post(new Runnable() {
             @Override public void run() {
                 if (_destroyed || isFinishing()) return; // a retired page gets no new import
-                dispatchPendingStatsImport();
+                dispatchPendingStatsImport(true);
             }
         });
     }
@@ -1376,6 +1402,9 @@ public class MainActivity extends Activity {
             new java.util.concurrent.atomic.AtomicLong(0L);
     private static final java.util.concurrent.atomic.AtomicLong _statsImportHandoffDispatchedSeq =
             new java.util.concurrent.atomic.AtomicLong(0L);
+    // v1.2.4 round-171 (#40): one-shot retry for an export-settle dispatch that was skipped
+    //   because the SAME request was still in flight. Consumed by its receipt; never loops.
+    private boolean _statsImportSettleRetryArmed = false;
 
     /**
      * v1.2.4 round-120b: claim the next dispatch identity and publish the record.

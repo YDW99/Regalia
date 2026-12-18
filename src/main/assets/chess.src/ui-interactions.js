@@ -1924,19 +1924,17 @@ function _showSetupModifiedDialog(snap){
       return;
     }
     if(choice==='restore'&&_canRestore){
-      // v1.2.3 round-49 Stage-3 (review-2 P1): roll the board back to the
-      //   pre-setup snapshot and STAY in setup mode (the old "exit and resume
-      //   the game" behavior was only safe on the non-destructive toggle
-      //   path, and desynced board/moveRecords/PGN-anchor/undo whenever the
-      //   dialog fired after _exitSetupImpl's restart). Keep the snapshot
-      //   ARMED: the restored board compares EQUAL to snap.fen, so the next
-      //   Done exits silently; any further modification re-arms the dialog.
-      //   Re-seed the castle/ep markers from the restored castlingRights /
-      //   enPassantTarget — validateSetupPosition re-derives the rights from
-      //   the markers on the next Done, so un-seeded (user-modified) markers
-      //   would desync the markers from the restored board.
+      // v1.2.3 round-49 Stage-3 (review-2 P1): roll the board back to the pre-setup
+      //   snapshot and re-seed the castle/ep markers from the restored rights.
+      // v1.2.4 round-171 (#47): "还原棋盘，继续本局" must continue the ORIGINAL game, not
+      //   stay in setup mode or start a new one — after rolling back, take the silent
+      //   toggle-exit epilogue (state cleared + snapshot dropped + clock/eval/AI resumed).
+      //   Only 'restart' routes through _exitSetupImpl (which commits a NEW game).
       _restoreSetupEntrySnap(snap);
       _seedSetupMarkersFromState();
+      setupMode=false;
+      window._setupEntrySnap=null;
+      if(typeof _finishToggleSetupExit==='function')_finishToggleSetupExit(snap.over);
       render();
       if(_reopenSel)_restoreFocusBySelector(_reopenSel);
       return;

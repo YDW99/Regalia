@@ -362,6 +362,10 @@ public class EngineSettingsHelper {
                         // v1.2.4 round-169 (#28/#55): how many of the autoConfig pair this call
                         //   really wrote (0..2) when the AUTO branch owned Threads/Hash; -1 otherwise.
                         int autoDispatchItems = -1;
+                        // v1.2.4 round-171 (#41): whether this applySettings() produced a dispatch
+                        //   record. The legacy else-if in buildImportMessage may only use the later
+                        //   switch state when no record exists (dispatch == null).
+                        boolean dispatchRecordPresent = false;
                         // v1.2.4 round-164: remember whether an explicitly imported autoConfig=ON
                         //   owns the imported Threads/Hash values even when the engine is not ready.
                         //   The not-ready message must not promise that those manual values will be
@@ -388,6 +392,7 @@ public class EngineSettingsHelper {
                             //   value or the later engine-readiness state no longer infer it.
                             final EngineConfigHelper.ApplyDispatch dispatch = callbacks.lastApplyDispatch();
                             if (dispatch != null) {
+                                dispatchRecordPresent = true;
                                 if (dispatch.mode == EngineConfigHelper.ApplyDispatch.MODE_AUTO
                                         && importedThreadsHash) {
                                     // autoConfig owned the live pair: the imported values were NOT
@@ -461,7 +466,8 @@ public class EngineSettingsHelper {
                             message = "Import failed: none of the " + appliedCount + " setting(s) could be saved";
                         } else {
                             message = buildImportMessage(savedCount, skippedAutoConfigCount, clampedCount,
-                                    deferredToAutoConfig, autoConfigOwnsImportedThreadsHash, autoDispatchItems)
+                                    deferredToAutoConfig, autoConfigOwnsImportedThreadsHash, autoDispatchItems,
+                                    dispatchRecordPresent)
                                     + (notSavedCount > 0 ? " (partial: " + notSavedCount + " setting(s) not saved)" : "");
                         }
                         // round-159 (N63): a refused autoConfig=false leaves the old mode on — say so.
@@ -844,7 +850,8 @@ public class EngineSettingsHelper {
     private String buildImportMessage(int appliedCount, int skippedAutoConfigCount, int clampedCount,
                                       boolean deferredToAutoConfig,
                                       boolean autoConfigOwnsImportedThreadsHash,
-                                      int autoDispatchItems) {
+                                      int autoDispatchItems,
+                                      boolean dispatchRecordPresent) {
         String message = "Imported " + appliedCount + " settings successfully";
         if (clampedCount > 0) {
             message += " (" + clampedCount + " clamped to safe ranges)";
@@ -865,7 +872,7 @@ public class EngineSettingsHelper {
             } else {
                 message += " (threads/hash deferred to autoConfig — live engine uses detected values)";
             }
-        } else if (autoConfigOwnsImportedThreadsHash && callbacks.isEngineReady()
+        } else if (!dispatchRecordPresent && autoConfigOwnsImportedThreadsHash && callbacks.isEngineReady()
                 && defersToAutoConfig(deferredToAutoConfig, autoConfigOwnsImportedThreadsHash,
                         callbacks.isAutoConfigEnabled())) {
             // v1.2.4 round-168 (B04): only claim a partial detection dispatch while autoConfig is

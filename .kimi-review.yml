@@ -16,8 +16,9 @@
 #   上游 v2 在构造 prompt 时仍遍历未过滤的 fileContents Map 与原始 diff。
 #   数据边界请看 PRIVACY.md 的 round-99 段落，本配置不是隐私边界保证。
 # files 仍只用 exclude（收窄审查范围：生成物/文档/二进制）：Regalia 有大量历史台账，
-#   include 需要逐目录枚举，收益不足以承担漏审风险。审查范围由下方 8 条
-#   rules 的 filePattern 收敛到业务源码。
+#   include 需要逐目录枚举，收益不足以承担漏审风险。审查范围写在每条 rule 的
+#   description 首句（「适用范围：...」）；filePattern 仅配置元数据，不保证被执行
+#   （当前 Action 版本不按 filePattern 限制规则范围）。
 # 注意：v2 的 config/loader.ts 硬编码文件名 .kimi-review.yml，workflow 的
 #   config_path input 当前未被读取——保持默认路径即可。
 # =============================================================================
@@ -96,7 +97,7 @@ files:
 rules:
   - name: Java 桥接方法必须带 JavascriptInterface 注解
     description: >-
-      任何通过 addJavascriptInterface 暴露给 WebView 的 public 方法都必须带
+      适用范围：src/main/java/**/*.java。任何通过 addJavascriptInterface 暴露给 WebView 的 public 方法都必须带
       @JavascriptInterface（或 @android.webkit.JavascriptInterface）。
       Regalia 当前有 107 个这样的入口（以 verifier/v13/wiki-facts.py 的 bridge-methods 为准），漏注解会导致 JS 侧静默调用失败。
       同时检查 JS 侧 bridge.X() / AndroidBridge.X() 引用的方法都能在 Java
@@ -108,35 +109,35 @@ rules:
 
   - name: postJsCallback 必须指向真实存在的 JS 函数
     description: >-
-      Java 里 postJsCallback("name(" 传入的回调名，必须在 chess.src 模块里有
+      适用范围：src/main/java/**/*.java。Java 里 postJsCallback("name(" 传入的回调名，必须在 chess.src 模块里有
       function 定义；拼接的字符串不得含未消毒的用户输入或换行。
     severity: critical
     filePattern: "src/main/java/**/*.java"
 
   - name: 禁止硬编码密钥与凭据
     description: >-
-      不得出现 API Key、token、PEM 私钥、keystore 密码的字面量；
+      适用范围：src/main/**/*。不得出现 API Key、token、PEM 私钥、keystore 密码的字面量；
       一律走仓库 Secrets 或 app 私有文件。
     severity: critical
     filePattern: "src/main/**/*"
 
   - name: UI 线程禁止做文件 I/O 与 SAF 读取
     description: >-
-      SAF openInputStream、文件读写、数据库操作必须移到后台线程；
+      适用范围：src/main/java/**/*.java。SAF openInputStream、文件读写、数据库操作必须移到后台线程；
       requestPermissions 等必须在 runOnUiThread 执行，两者方向不能搞反。
     severity: warning
     filePattern: "src/main/java/**/*.java"
 
   - name: position fen 必须消毒换行
     description: >-
-      所有 sendUciCommand("position fen ...") 必须走 stripNewlines，
+      适用范围：src/main/java/**/*.java。所有 sendUciCommand("position fen ...") 必须走 stripNewlines，
       防止含换行的 FEN 注入额外 UCI 命令。
     severity: critical
     filePattern: "src/main/java/**/*.java"
 
   - name: chess.html 必须由 build-chess.py 重建
     description: >-
-      chess.html 是 10 个 chess.src 模块拼接的生成物，禁止手工编辑。
+      适用范围：src/main/assets/**/*。chess.html 是 10 个 chess.src 模块拼接的生成物，禁止手工编辑。
       任何 chess.src 变更都必须两次重建逐字节一致，并同步 v11/v13
       BUNDLE_SHA256 与 7 份 README.license；三者不同批次会触发
       source bundle hash mismatch。
@@ -145,7 +146,7 @@ rules:
 
   - name: 新增多选项弹窗的 BACK 必须执行消极选择
     description: >-
-      任何 .dov[role=dialog] 弹窗的返回键与背板点击必须共用同一个
+      适用范围：src/main/assets/chess.src/*.js。任何 .dov[role=dialog] 弹窗的返回键与背板点击必须共用同一个
       _xxxDismiss()，且执行取消 / 放弃 / 稍后 / 不翻转 / 不开启；
       统计页消费了 BACK 但留在页面时必须 _ackStatsBack()。
     severity: warning
@@ -153,7 +154,7 @@ rules:
 
   - name: PGN 导入失败必须自动回滚且返回显式结果
     description: >-
-      importPGN 失败要恢复原对局状态并返回 boolean，调用方不得用
+      适用范围：src/main/assets/chess.src/*.js。importPGN 失败要恢复原对局状态并返回 boolean，调用方不得用
       gameState 前后比较来猜成功；导出写入必须走 AtomicFileStore。
     severity: critical
     filePattern: "src/main/assets/chess.src/*.js"

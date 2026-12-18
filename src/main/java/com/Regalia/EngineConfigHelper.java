@@ -1555,8 +1555,17 @@ public class EngineConfigHelper {
         //   see the new switch with the old Elo.
         synchronized (_limitEloPairLock) {
             // v1.2.4 round-169 (J56): a refused side ends the setter before any UCI send.
+            // v1.2.4 round-171 (#43): a refused SECOND side must not leave the switch committed
+            //   without its Elo — snapshot the old switch value under the lock and roll the first
+            //   write back (best-effort) before returning.
+            final boolean prevLimit = callbacks.getEngineLimitElo();
             if (!persistField(callbacks.setLimitEloField(enabled), PREF_LIMIT_ELO)) return;
-            if (!persistField(callbacks.setEloField(elo), "elo")) return;
+            if (!persistField(callbacks.setEloField(elo), "elo")) {
+                if (prevLimit != enabled && !callbacks.setLimitEloField(prevLimit)) {
+                    Log.w(TAG, "failed to roll back limitElo switch after elo save refusal");
+                }
+                return;
+            }
         }
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): UCI_LimitStrength and UCI_Elo go out under ONE
@@ -1664,8 +1673,14 @@ public class EngineConfigHelper {
             // v1.2.4 round-138b: the preset pair is written under the SAME boundary as the
             //   settings-panel entry — a level-8 read must never see `true` with the old Elo.
             synchronized (_limitEloPairLock) {
-                persistField(callbacks.setLimitEloField(true), PREF_LIMIT_ELO);
-                persistField(callbacks.setEloField(elo), "elo");
+                // v1.2.4 round-171 (#43): same pair rollback as setEngineLimitElo — a refused Elo
+                //   write must not leave the switch turned on with the old Elo.
+                final boolean prevLimit = callbacks.getEngineLimitElo();
+                if (persistField(callbacks.setLimitEloField(true), PREF_LIMIT_ELO)
+                        && !persistField(callbacks.setEloField(elo), "elo")
+                        && !prevLimit && !callbacks.setLimitEloField(prevLimit)) {
+                    Log.w(TAG, "failed to roll back limitElo switch after preset elo save refusal");
+                }
             }
             synchronized (_engineOptionSendLock) {
                 if (callbacks.engineSupportsOption("UCI_LimitStrength")) {

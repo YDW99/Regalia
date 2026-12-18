@@ -209,11 +209,130 @@ function _pgmStripTrailingComments(rest){
   const _semi=_out.indexOf(';',_tail);
   return _semi<0?_out:(_out.slice(0,_semi)+' ');
 }
+// v1.2.4 round-171 (#46/#50): mainline-terminator multi-game splitter helper. A PGN does
+//   not require a blank line between games — a depth-0 result token followed by a next-game
+//   start ('[' or a move number like 1.) is a boundary. Self-contained + linear (no
+//   backtracking regex); carried to the PGN worker via _pgnWorkerSource().
+function _pgmResultSplit(t) {
+  const _resEnd = function (s, i) {
+    const _n = s.length;
+    const _c = s.charCodeAt(i);
+    if (_c === 42) return i + 1; // '*'
+    if (_c !== 49 && _c !== 48) return -1; // must start with '1' or '0'
+    if (i > 0) {
+      const _p = s.charCodeAt(i - 1);
+      if (_p !== 32 && _p !== 9 && _p !== 10 && _p !== 13 && _p !== 12 && _p !== 11) return -1;
+    }
+    let j = i;
+    let _half = false;
+    if (_c === 49 && s.charCodeAt(i + 1) === 47 && s.charCodeAt(i + 2) === 50) { _half = true; j = i + 3; } else { j = i + 1; }
+    while (j < _n && (s.charCodeAt(j) === 32 || s.charCodeAt(j) === 9)) j++;
+    if (s.charCodeAt(j) !== 45) return -1; // '-'
+    j++;
+    while (j < _n && (s.charCodeAt(j) === 32 || s.charCodeAt(j) === 9)) j++;
+    if (_half) {
+      if (!(s.charCodeAt(j) === 49 && s.charCodeAt(j + 1) === 47 && s.charCodeAt(j + 2) === 50)) return -1;
+      j += 3;
+    } else {
+      if (s.charCodeAt(j) !== (_c === 49 ? 48 : 49)) return -1;
+      j++;
+    }
+    if (j < _n) {
+      const _x = s.charCodeAt(j);
+      if (_x !== 32 && _x !== 9 && _x !== 10 && _x !== 13 && _x !== 12 && _x !== 11) return -1;
+    }
+    return j;
+  };
+  const _nextStart = function (s, j) {
+    if (j >= s.length) return false;
+    const _c = s.charCodeAt(j);
+    if (_c === 91) return true; // '['
+    if (_c >= 48 && _c <= 57) {
+      let k = j + 1;
+      while (k < s.length && s.charCodeAt(k) >= 48 && s.charCodeAt(k) <= 57) k++;
+      return s.charCodeAt(k) === 46; // '.'
+    }
+    return false;
+  };
+  const _cuts = [];
+  const _n = t.length;
+  let _varDepth = 0;
+  let _i = 0;
+  while (_i < _n) {
+    const _c = t.charCodeAt(_i);
+    if (_c === 59) { // ';' comment to end of line
+      const _nl = t.indexOf('\n', _i);
+      _i = _nl < 0 ? _n : _nl + 1;
+      continue;
+    }
+    if (_c === 37 && (_i === 0 || t.charCodeAt(_i - 1) === 10)) { // '%' escape line
+      const _nl = t.indexOf('\n', _i);
+      _i = _nl < 0 ? _n : _nl + 1;
+      continue;
+    }
+    if (_c === 123) { // '{' comment
+      const _e = t.indexOf('}', _i + 1);
+      _i = _e < 0 ? _n : _e + 1;
+      continue;
+    }
+    if (_c === 91) { // '[' tag / bracket: skip to its matching ']' honoring quotes
+      let j = _i + 1, _q = false, _e = false;
+      while (j < _n) {
+        const ch = t.charCodeAt(j);
+        if (_q) { if (_e) _e = false; else if (ch === 92) _e = true; else if (ch === 34) _q = false; }
+        else if (ch === 34) _q = true;
+        else if (ch === 93) break;
+        j++;
+      }
+      if (j >= _n) { _i = _n; break; }
+      _i = j + 1;
+      continue;
+    }
+    if (_c === 40) { _varDepth++; _i++; continue; }
+    if (_c === 41) { if (_varDepth > 0) _varDepth--; _i++; continue; }
+    if (_varDepth === 0) {
+      const _end = _resEnd(t, _i);
+      if (_end > _i) {
+        let j = _end;
+        while (j < _n) {
+          const _w = t.charCodeAt(j);
+          if (_w !== 32 && _w !== 9 && _w !== 10 && _w !== 13 && _w !== 12 && _w !== 11) break;
+          j++;
+        }
+        while (j < _n) {
+          const ch = t.charCodeAt(j);
+          if (ch === 123) {
+            const k = t.indexOf('}', j + 1);
+            if (k < 0) { j = _n; break; }
+            j = k + 1;
+            while (j < _n) { const _w2 = t.charCodeAt(j); if (_w2 !== 32 && _w2 !== 9 && _w2 !== 10 && _w2 !== 13 && _w2 !== 12 && _w2 !== 11) break; j++; }
+            continue;
+          }
+          if (ch === 59) {
+            const k = t.indexOf('\n', j);
+            if (k < 0) { j = _n; break; }
+            j = k + 1;
+            while (j < _n) { const _w3 = t.charCodeAt(j); if (_w3 !== 32 && _w3 !== 9 && _w3 !== 10 && _w3 !== 13 && _w3 !== 12 && _w3 !== 11) break; j++; }
+            continue;
+          }
+          break;
+        }
+        if (j < _n && _nextStart(t, j)) { _cuts.push([_end, j]); _i = j; continue; }
+      }
+    }
+    _i++;
+  }
+  if (!_cuts.length) return [t];
+  const _out = [t.slice(0, _cuts[0][0])];
+  for (let _k = 1; _k < _cuts.length; _k++) _out.push(t.slice(_cuts[_k - 1][1], _cuts[_k][0]));
+  _out.push(t.slice(_cuts[_cuts.length - 1][1]));
+  return _out;
+}
 function _pgnFirstGameSplit(text){
-  // v1.2.4 round-166 (A01/A05): no real newline means no blank-line boundary can
-  //   exist, so the single block is the whole text. This fast path is exact and
-  //   removes the per-character state-machine cost on 10MB single-line input.
-  if(text.indexOf('\n')<0)return [text];
+  // v1.2.4 round-171 (#46/#50): a single line can hold several games ("... * 1. d4 ..."),
+  //   so the no-newline path still runs the mainline-result splitter instead of returning
+  //   the whole text as one block. The blank-line line scanner stays for multi-line input.
+  if(text.indexOf('\n')<0)return _pgmResultSplit(text);
   const _ls=text.split('\n');
   const _pos=new Array(_ls.length+1);
   const _cuts=[];
@@ -281,8 +400,10 @@ function _pgnFirstGameSplit(text){
       const _ch=s.charAt(_k);
       if(_ch==='{'){const _e=s.indexOf('}',_k+1);if(_e<0)break;_k=_e;continue;}
       if(_ch===';')break;
-      if(_ch==='('){_varDepth++;continue;}
-      if(_ch===')'){if(_varDepth>0)_varDepth--;continue;}
+      // v1.2.4 round-171 (#57): keep a token separator when a top-level variation opens or
+      //   closes, so "e5(1...d5)1-0" scans as "e5 1-0" and the result marker is still found.
+      if(_ch==='('){if(_varDepth===0)_m+=' ';_varDepth++;continue;}
+      if(_ch===')'){if(_varDepth>0){_varDepth--;if(_varDepth===0)_m+=' ';}continue;}
       if(_varDepth===0)_m+=_ch;
     }
     return /(?:\*|(?:^|\s)(?:1-0|0-1|1\/2-1\/2|1\s+-\s+0|0\s+-\s+1|1\/2\s+-\s+1\/2)(?=\s|$))/.test(_m);
@@ -416,11 +537,18 @@ function _pgnFirstGameSplit(text){
     if(!_isBlank){_run=-1;}
     else if(_run===-1){_run=_i;}
   }
-  if(!_cuts.length)return [text];
+  if(!_cuts.length)return _pgmResultSplit(text);
   const _out=[text.slice(0,_cuts[0][0])];
   for(_i=1;_i<_cuts.length;_i++)_out.push(text.slice(_cuts[_i-1][1],_cuts[_i][0]));
   _out.push(text.slice(_cuts[_cuts.length-1][1]));
-  return _out;
+  // v1.2.4 round-171 (#46/#50): a blank-line block may still contain several games
+  //   (one line with two results, or consecutive movetext lines without blank lines).
+  const _final=[];
+  for(const _piece of _out){
+    const _subs=_pgmResultSplit(_piece);
+    for(const _sp of _subs)_final.push(_sp);
+  }
+  return _final;
 }
 // v1.2.4 round-154 (B22/N37-N39/N49): the ONE line-ending normalizer. The text stage
 //   and the file pre-check MUST split the same bytes — splitting the RAW text left
@@ -3016,6 +3144,8 @@ function _pgnWorkerSource(){
     //   made every worker parse fail with "is not defined" (caught by o04 in CI).
     _pgmLeadingTagsEnd.toString(),
     _pgmStripTrailingComments.toString(),
+    // v1.2.4 round-171 (#46/#50): mainline-result split helper travels with the splitter.
+    _pgmResultSplit.toString(),
     _pgnFirstGameSplit.toString(),
     // v1.2.4 round-154 (N37-N39): _parsePGNText normalizes through this helper before it
     //   splits, so the worker needs its source text too.

@@ -1553,7 +1553,11 @@ public class StockfishNative {
             //   atomic w.r.t. this set. Previously the bare write raced with
             //   the reader's locked clear.
             synchronized (_discardFlagLock) {
-                _pendingBestmoveDiscards++; // FIX (#120): one pending discard for THIS stopped ponder
+                // v1.2.4 round-171 (#36): one discard for the stopped ponder and record the
+                //   dispatch as accounted, so a later stop path cannot arm a second discard for
+                //   the same bestmove (unclaimed ledger: _goClaimSeq < _goDispatchSeq).
+                _pendingBestmoveDiscards++;
+                _goClaimSeq = _goDispatchSeq;
             }
             synchronized (stateLock) {
                 currentState = STATE_NONE;
@@ -1576,8 +1580,13 @@ public class StockfishNative {
             _stopLatch = stopLatch;
             sendUciCommand("stop");
         }
+        boolean _discardArmedForWait = false;
+        boolean _latchConsumedByReader = false;
+        boolean _stopWaitAnswered = false;
         try {
-            if (!stopLatch.await(1, TimeUnit.SECONDS)) {
+            final boolean _latchAnswered = stopLatch.await(1, TimeUnit.SECONDS);
+            _stopWaitAnswered = _latchAnswered;
+            if (!_latchAnswered) {
                 // v1.0.7 PHASE 19 (bug fix): Engine didn't respond to "stop" within
                 // 1 second — likely a frozen/zombie engine. Set the discard flag so
                 // the eventual late bestmove is NOT routed to handleBestMove as a
@@ -1619,28 +1628,27 @@ public class StockfishNative {
                         //       engineStop()/stopPonder() arm the flag themselves
                         //       when they reset state, so a genuinely in-flight
                         //       stale bestmove is still discarded.
-                        int stateAtTimeout;
                         // v1.2.4 round-161 (N31): a go result that was ALREADY CLAIMED by the
-                        //   bestmove handler is not an unclaimed search. currentState is cleared
-                        //   only AFTER handleBestMove() returns, so the state test alone armed the
-                        //   discard flag for a result that was in fact consumed — and the flag
-                        //   then swallowed the NEXT legitimate bestmove. Check the claim first
-                        //   (same _discardFlagLock), then the state (lock order
-                        //   _discardFlagLock -> stateLock, as in the post-handler clear).
-                        boolean _unclaimed;
+                        //   bestmove handler is not an unclaimed search — only an unclaimed dispatch
+                        //   owes a late result.
+                        // v1.2.4 round-171 (#36): arm the discard for EVERY unclaimed dispatch, even
+                        //   when a hard stop already reset currentState to STATE_NONE. Checking the
+                        //   state here left the late bestmove un-discarded, and the finally block's
+                        //   unconditional _goClaimSeq push then let the NEXT search claim that stale
+                        //   result under its own identity. The unclaimed ledger is the source of truth.
+                        boolean _discardArmedNow = false;
                         synchronized (_discardFlagLock) {
-                            _unclaimed = _goClaimSeq < _goDispatchSeq;
-                            synchronized (stateLock) {
-                                stateAtTimeout = currentState;
-                            }
-                            if (_unclaimed && stateAtTimeout != STATE_NONE) {
+                            if (_goClaimSeq < _goDispatchSeq) {
                                 _pendingBestmoveDiscards++;
+                                _goClaimSeq = _goDispatchSeq;
+                                _discardArmedForWait = true;
                             }
+                            _discardArmedNow = _discardArmedForWait;
                         }
-                        if (_unclaimed && stateAtTimeout != STATE_NONE) {
+                        if (_discardArmedNow) {
                             Log.w(TAG, callerTag + ": stopAndWaitForBestmove timed out — discarding late bestmove"); // mobsf-ignore: android_logging
                         } else {
-                            Log.d(TAG, callerTag + ": stopAndWaitForBestmove timed out but the go result was already consumed (claim/state resolved) — no discard needed");
+                            Log.d(TAG, callerTag + ": stopAndWaitForBestmove timed out but the go result was already consumed (claim resolved) — no discard needed");
                         }
                         // v1.2.3 P2 (Round 17 P2-5): After a stop-timeout, check
                         //   whether the engine process is actually alive. A
@@ -1664,6 +1672,7 @@ public class StockfishNative {
                         // timeout — the late bestmove was already consumed. Do NOT
                         // arm the discard flag.
                         Log.d(TAG, callerTag + ": stopAndWaitForBestmove timed out but bestmove was already consumed (race resolved)"); // mobsf-ignore: android_logging
+                        _latchConsumedByReader = true;
                     }
                 }
             }
@@ -1680,9 +1689,13 @@ public class StockfishNative {
         synchronized (_discardFlagLock) {
             // v1.2.4 round-162 (N05): the stop/wait has CONCLUDED the in-flight search —
             // either the reader claimed its bestmove during the wait, or the timeout path
-            // armed the discard flag for a late one. Mark that dispatch consumed so a later
-            // stop-timeout cannot misread the old _goClaimSeq < _goDispatchSeq as unclaimed.
-            if (_goClaimSeq < _goDispatchSeq) {
+            // armed the discard flag for a late one.
+            // v1.2.4 round-171 (#36): advance _goClaimSeq ONLY when this wait actually accounted
+            // the dispatch (latch answered, reader claimed it, or a discard was registered).
+            // When a hard stop released the wait without either, advancing here would let the
+            // late bestmove be claimed by the NEXT search's identity.
+            if (_goClaimSeq < _goDispatchSeq
+                    && (_latchConsumedByReader || _discardArmedForWait || _stopWaitAnswered)) {
                 _goClaimSeq = _goDispatchSeq;
             }
             _goSetupSeq++;
@@ -3478,7 +3491,9 @@ public class StockfishNative {
             _pendingBestmoveDiscards = 0;
         }
         _multiPVData.clear();
-        _initInFlight = false;
+        // v1.2.4 round-171 (#35): do NOT reset _initInFlight here — shutdownInternal(),
+        //   every startEngineInternal() exit path and cleanupFailedEngine()'s callers already
+        //   clear their own initialisation flag; this reset cleared another task's in-flight state.
         clearEngineThreadDeadFlag();
         synchronized (_stopLatchLock) {
             _stopLatch = null;
@@ -4921,6 +4936,9 @@ public class StockfishNative {
                 synchronized (_discardFlagLock) {
                     if (_stopRequestedSeq != _stopSeqAtDispatch) {
                         Log.i(TAG, "go cancelled before write - a stop arrived during setup");
+                        // v1.2.4 round-171 (#36): this go never reached the engine — account the
+                        //   dispatch immediately so the unclaimed ledger does not owe a bestmove.
+                        _goClaimSeq = _goDispatchSeq;
                         return false;
                     }
                 }
@@ -4960,6 +4978,10 @@ public class StockfishNative {
                         if (_unclaimed) { _goIssuedForCurrentState = true; }
                         if (_unclaimed && _stopRequestedSeq != _stopSeqAtDispatch) {
                             _pendingBestmoveDiscards++;
+                            // v1.2.4 round-171 (#36): account the dispatch by this discard so a
+                            //   later engineStop()/timeout cannot arm a SECOND discard for the
+                            //   same pending bestmove.
+                            _goClaimSeq = _goDispatchSeq;
                             _stopAfterGoWrite = true;
                         }
                     }
@@ -5002,7 +5024,12 @@ public class StockfishNative {
                 if (_isGoCommand) {
                     // round-105 (T-04): rollback now under the same lock, so it cannot
                     //   interleave with the reader claim.
-                    synchronized (_discardFlagLock) { _goIssuedForCurrentState = false; }
+                    synchronized (_discardFlagLock) {
+                        _goIssuedForCurrentState = false;
+                        // v1.2.4 round-171 (#36): a go whose write failed owes no bestmove —
+                        //   account the dispatch so engineStop()/timeout cannot arm a phantom discard.
+                        _goClaimSeq = _goDispatchSeq;
+                    }
                     synchronized (stateLock) { currentState = STATE_NONE; }
                 }
                 // v1.2.4 round-112 (O-03): the write failed — the command did
@@ -6682,35 +6709,12 @@ public class StockfishNative {
                     rollbackFailedPositionSetup(sessionAtStart, setupSeqAtStart, true, false);
                     return;
                 }
-                // v1.2.4 round-123 (R123-04): a stop that landed BEFORE the go
-                //   was written is invisible to sendUciCommand()'s own checks:
-                //   it takes its stop baseline when the write starts, so the
-                //   already-incremented _stopRequestedSeq looks unchanged and
-                //   neither the pre-write check nor the post-write
-                //   compensation sees it. The engine would then keep pondering
-                //   with nobody able to stop it. Re-check the stop epoch at the
-                //   write boundary and compensate with the same "stop" that
-                //   stopPonder() would send.
-                if (_lastStopSeq >= enqSeq) {
-                    Log.i(TAG, "startPonder: stop arrived during the go write — sending a compensating stop"); // mobsf-ignore: android_logging
-                    boolean _armDiscard;
-                    synchronized (_discardFlagLock) {
-                        _armDiscard = _goIssuedForCurrentState;
-                        if (_armDiscard) {
-                            // The ponder's bestmove must be discarded — the
-                            // search is stopped, exactly like stopPonder().
-                            _pendingBestmoveDiscards++;
-                        }
-                    }
-                    _clearPonderingFlag();
-                    synchronized (stateLock) { currentState = STATE_NONE; }
-                    if (_armDiscard) {
-                        _multiPVData.clear();
-                        clearPendingMultiPvJs();
-                        sendUciCommand("stop");
-                    }
-                    return;
-                }
+                // v1.2.4 round-171 (#34): the stop-before-write case is already rejected by
+                //   sendUciCommand()'s own boundary check (returns false -> _ponderWritten false
+                //   -> rollback above), and a stop landing DURING the write is already handled by
+                //   that same boundary (one pending discard + a post-write stop). This compensation
+                //   block ran only when the boundary had already handled it and could register a
+                //   SECOND discard for the same ponder bestmove; removed.
                 // v1.2.3 round-44 (A3/A4): if ponderHit() raced ahead of this
                 //   queued "go ponder" (its direct ponderhit reached an idle
                 //   engine as a no-op), re-apply it here: the engine switches
@@ -6823,9 +6827,12 @@ public class StockfishNative {
             //   itself via _lastStopSeq, and any later go captures the new value as
             //   its own baseline.
             _stopRequestedSeq++;
-            _armDiscard = _goIssuedForCurrentState;
+            _armDiscard = _goIssuedForCurrentState && _goClaimSeq < _goDispatchSeq;
             if (_armDiscard) {
                 _pendingBestmoveDiscards++; // Discard the ponder's bestmove when it arrives
+                // v1.2.4 round-171 (#36): account the dispatch so a later stop path cannot arm
+                //   a second discard for the same ponder bestmove.
+                _goClaimSeq = _goDispatchSeq;
             }
         }
         synchronized (stateLock) {
@@ -6913,9 +6920,13 @@ public class StockfishNative {
         synchronized (_discardFlagLock) {
           _stopRequestedSeq++;
           _isPondering = false;
-          _armDiscard = stateBefore != STATE_NONE && _goIssuedForCurrentState;
+          // v1.2.4 round-171 (#36): the unclaimed ledger replaces the state/goIssued guess —
+          //   an unclaimed dispatched search owes a bestmove even when a concurrent wait already
+          //   cleared _goIssuedForCurrentState or a hard stop already set STATE_NONE.
+          _armDiscard = _goClaimSeq < _goDispatchSeq;
           if (_armDiscard) {
             _pendingBestmoveDiscards++;
+            _goClaimSeq = _goDispatchSeq;
           }
         }
         if (_armDiscard) {
