@@ -426,7 +426,10 @@ function formatNagToken(nag){
 //     Y = Yellow — mover's piece threatens enemy queen (arrow from attacker to queen)
 //     G = Green  — checked king position → escape square (avoidance paths)
 
-const _CSL_COLOR_CODES={G:'G',R:'R',B:'B',Y:'Y'};
+// v1.2.4 round-174: validate the four PGN annotation colors directly instead
+//   of routing them through an identity lookup table (still case-sensitive and
+//   still silently dropping any other value at the export boundary).
+const _CSL_COLOR_RE=/^[GRBY]$/;
 
 /**
  * Build a [%csl ...] comment annotation for square highlights.
@@ -438,11 +441,10 @@ function formatCslTag(highlights){
   const parts=[];
   for(const h of highlights){
     if(!h||!h.color||!h.square)continue;
-    const code=_CSL_COLOR_CODES[h.color];
-    if(!code)continue;
+    if(typeof h.color!=='string'||!_CSL_COLOR_RE.test(h.color))continue;
     // Validate square format (a-h followed by 1-8)
     if(!/^[a-h][1-8]$/.test(h.square))continue;
-    parts.push(code+h.square);
+    parts.push(h.color+h.square);
   }
   if(!parts.length)return '';
   return '[%csl '+parts.join(',')+']';
@@ -462,19 +464,17 @@ function _filterDuplicateBlueArrows(arrows){
   const nonBluePairs=new Set();
   for(const a of arrows){
     if(!a||!a.color||!a.from||!a.to)continue;
-    const code=_CSL_COLOR_CODES[a.color];
-    if(!code)continue;
+    if(typeof a.color!=='string'||!_CSL_COLOR_RE.test(a.color))continue;
     if(!/^[a-h][1-8]$/.test(a.from)||!/^[a-h][1-8]$/.test(a.to))continue;
     if(a.from===a.to)continue;
     valid.push(a);
-    if(code!=='B')nonBluePairs.add(a.from+'->'+a.to);
+    if(a.color!=='B')nonBluePairs.add(a.from+'->'+a.to);
   }
   const seen=new Set();
   const out=[];
   for(const a of valid){
-    const code=_CSL_COLOR_CODES[a.color];
-    if(code==='B'&&nonBluePairs.has(a.from+'->'+a.to))continue;
-    const key=code+a.from+a.to;
+    if(a.color==='B'&&nonBluePairs.has(a.from+'->'+a.to))continue;
+    const key=a.color+a.from+a.to;
     if(seen.has(key))continue;
     seen.add(key);
     out.push(a);
@@ -484,7 +484,7 @@ function _filterDuplicateBlueArrows(arrows){
 function formatCalTag(arrows){
   const kept=_filterDuplicateBlueArrows(arrows);
   if(!kept.length)return '';
-  const parts=kept.map(a=>_CSL_COLOR_CODES[a.color]+a.from+a.to);
+  const parts=kept.map(a=>a.color+a.from+a.to);
   return '[%cal '+parts.join(',')+']';
 }
 

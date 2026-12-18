@@ -2833,7 +2833,6 @@ function _parcelStringBytes(s){
 //   feedback the moment the dialog closes instead of silence.
 function onPermissionResult(granted,kind){
   const _k=String(kind||'');
-  console.log('[AIBridge] onPermissionResult: kind='+_k+' granted='+!!granted);
   try{
     if(_k==='notification'){
       showToast(granted?T('notification_permission_granted'):T('notification_permission_denied'));
@@ -5374,7 +5373,6 @@ function onSettingsExported(success,fileName,requestId){
 //   AndroidBridge.openPGNFilePicker), so there is no state to clear here.
 //   which: 'settings' | 'pgn'.
 function onImportCancelled(which,requestId){
-  console.log('[AIBridge] import picker cancelled ('+(which||'unknown')+')');
   // v1.2.4 round-124 (B7-06): the PGN receipt carries the id of the pick that
   //   was cancelled, so an earlier read that is still running is not discarded.
   if(which==='pgn'&&typeof onPGNImportCancelled==='function'){
@@ -5467,7 +5465,6 @@ function onSettingsImported(result){
         if(_deferredKeys.length){
           suffix+=' ['+T('deferred')+': '+_deferredKeys.slice(0,6).join(', ')+(_deferredKeys.length>6?'…':'')+']';
         }
-        try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k?.key||'?')+(k?.clamped?'(clamped)':(k?.applied===false?'(deferred)':''));}).join(', '));}catch(error_){}
       }
       showToast(baseMsg+suffix);
       // Also remove any file-browser overlay that might still be open
@@ -6940,7 +6937,6 @@ function _requestBatchEval(step){
     //   to resume the batch when the engine becomes ready, so we just
     //   leave the batch paused and let that callback pick it up.
     // v1.2.3 round-30 (robustness): removed the spinning-retry timer.
-    console.log('[AIBridge] Batch eval paused — engine not ready. Will resume on onEngineReady.');
     // v1.2.3 round-44 (T4): count the pause as a dispatch failure; at 3
     //   consecutive failures terminate the batch instead of ghost-looping on
     //   the 60s safety net (which also spammed a progress toast every 3 steps).

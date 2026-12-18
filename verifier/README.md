@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-173，2026-12-18）**：`chess.html` SHA-256 `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56`
-> / 2051692 B / 33284 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-174，2026-12-18）**：`chess.html` SHA-256 `0306cb0b273e89f638e62cf88084b62ec274805a36a10a09224c70a16c1ac172`
+> / 2051411 B / 33280 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -749,3 +749,27 @@ asserted here.
   (pgn-rename 56/56); round166 36; source-checks 28/28; r67-bench OK; source-gates 40/40 &
   27/27; integration 20/20 & 19/19. Bundle unchanged: 33,284 LF / 2,051,692 B / `97c8cc1d…`
   (java-lines 21,592; v11-gate-lines 978; v13-gate-lines 1,166).
+
+## round-174 (2026-12-18) — round-172 review retained findings (bundle rebuilt)
+
+- Repo hygiene: removed the tracked `.uploads/` PR #77 notification PDF (239,488 B);
+  added `.uploads/` to `.gitignore` and `.uploads` to the upload preflight
+  `PROTECTED_SKIP_COMPONENTS` so the ZIP channel skips any such member at any depth.
+  The exact legacy path stays in v11/v13 `allowed_exact` for this deletion round
+  (round-108 baseline rule: removal lands in `all_changed`).
+- Redundancy cleanup: removed the four diagnostic `console.log` statements from
+  `src/main/assets/chess.src/ai-bridge.js` (onPermissionResult, onImportCancelled,
+  settings import per-key, batch paused).
+- Simplification: replaced the identity `_CSL_COLOR_CODES` table in
+  `pgn-standard.js` with a direct `_CSL_COLOR_RE=/^[GRBY]$/` validation; the
+  case-sensitive four-color whitelist and silent-drop semantics are unchanged.
+- Bundle rebuilt deterministically twice: 33,280 LF / 2,051,411 B / SHA-256
+  `0306cb0b273e89f638e62cf88084b62ec274805a36a10a09224c70a16c1ac172`; v11/v13
+  `BUNDLE_SHA256`, the 9 ledger headers and the two wiki `fact:*` pages updated.
+- Local verification: `build-chess.py` x2 byte-identical; `source-checks.py` 28/28;
+  `round113-eval-contract-test.js` 58/58; `round114-game-runtime-contract-test.js`
+  241/241; `round114-stats-tactics-contract-test.js` 76/76; `perft-test.js` 23/23;
+  `round113-workflow-contract-test.js` 26/26; `pgn-clock-nag-test.js` 51/51;
+  `wiki-facts.py`, `wiki-ledger.py`, `wiki-links.py`, `syntax-checks.py`,
+  `round116-verifier-manifest-test.py` OK; v13 source-gate 40/40 and v11 source-gate
+  27/27 against fixed baseline `f783179` (host-Java suites need JDK 17, not run here).
