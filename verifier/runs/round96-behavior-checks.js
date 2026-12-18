@@ -627,7 +627,18 @@ function parentMain() {
     ['half-point result then the next move number splits',
      '1. e4 e5 1/2 - 1/2\n1. d4 d5 *', 2],
     ['result followed directly by the next game tag line (no blank line) splits',
-     '[Event "A"]\n\n1. e4 e5 1-0\n[Event "B"] 1. d4 d5 *', 2]
+     '[Event "A"]\n\n1. e4 e5 1-0\n[Event "B"] 1. d4 d5 *', 2],
+    // v1.2.4 round-173: _pgmLeadingTagsEnd branches not covered by the quoted-tag cases.
+    ['unquoted tag line with movetext ends the tag section so the next game splits',
+     '[Event A] 1. e4 e5\n\n[Event B] 1. d4 d5 *', 2],
+    ['whitespace after [ recognizes a quoted tag line so the next game splits',
+     '[ Event "A"] 1. e4 e5\n\n[ Event "B"] 1. d4 d5 *', 2],
+    ['] inside a quoted tag value stays part of the same tag section',
+     '[Event "A]B"]\n\n[Event "C"] 1. d4 d5 *', 1],
+    ['trailing ; comment after a tag line is stripped before the tag scan',
+     '[Event "A"] ; note [Event "X"]\n\n1. e4 e5 *\n\n[Event "B"] 1. d4 d5 *', 2],
+    ['trailing brace comment after a tag line is stripped before the tag scan',
+     '[Event "A"] {note [Event "X"]}\n\n1. e4 e5 *\n\n[Event "B"] 1. d4 d5 *', 2]
   );
   const edgeContractEnd = splitContracts.length;
   const caseRows = splitCases.map(([label, input, expected]) => ({

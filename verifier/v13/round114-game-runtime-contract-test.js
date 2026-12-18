@@ -675,6 +675,34 @@ async function exercise(name,body){
       'B02 a go-write failure in a live game still retries and spends one retry',run(s,'__liveRetry'));
   });
 
+  await exercise('R173 a late go-start ack after flag-fall cannot re-sync the request',async s=>{
+    run(s,`
+      __newGame();
+      gameState.currentTurn='black';playerColor='white';
+      AndroidBridge.isEngineReady=function(){return true;};
+      _engineReady=true;
+      window.__toasts=[];showToast=function(t){__toasts.push(t);};
+      window.__dispatches=0;doAIMove=function(){__dispatches++;};
+      window.__req=_aiMoveRequestId=77;
+      _currentAiRequestId=0;_goAckRetryCount=2;
+      _armGoAckWatchdog(__req);
+      window.__armedBefore={timer:!!_goAckTimerId,req:_goAckRequestId};
+      onEngineGoStarted(__req);
+      window.__currentAck={current:_currentAiRequestId,budget:_goAckRetryCount,timer:!!_goAckTimerId,req:_goAckRequestId};
+      gameClocks={type:'sudden',baseSec:300,incrementSec:0,delaySec:0,white:{remainingSec:0,displayRemainingSec:0},black:{remainingSec:300,displayRemainingSec:300}};
+      _onGameClockExpired('white');
+      window.__newEpoch=_aiMoveRequestId;
+      _currentAiRequestId=0;_goAckRetryCount=2;
+      _armGoAckWatchdog(__newEpoch);
+      onEngineGoStarted(__req);
+      window.__lateAck={current:_currentAiRequestId,budget:_goAckRetryCount,timer:!!_goAckTimerId,req:_goAckRequestId,epoch:_aiMoveRequestId};
+    `);
+    check(run(s,'__armedBefore.timer===true&&__currentAck.current===__req&&__currentAck.budget===0&&__currentAck.timer===false'),
+      'R173 a go-start ack for the current request syncs the request id and clears the ack watchdog',run(s,'__currentAck'));
+    check(run(s,'__newEpoch>__req&&__lateAck.current===0&&__lateAck.budget===2&&__lateAck.timer===true&&__lateAck.req===__newEpoch'),
+      'R173 a late go-start ack from before flag-fall cannot re-sync the current request or clear the new watchdog',run(s,'__lateAck'));
+  });
+
   await exercise('R134 cancelling the third pick keeps the request chain',async s=>{
     run(s,`
       __newGame();
@@ -1801,6 +1829,75 @@ async function exercise(name,body){
       'a control-map white-count change invalidates the shared signature and rewrites the square',run(s,'({rewrote:__rewrote1,sig:__sig1})'));
     check(run(s,'__skip2===true&&__sig3!==__sig2&&__sig3.indexOf("|2.1")>0'),
       'both render paths agree after a white-count update and a later black-count change invalidates the signature',run(s,'({skip:__skip2,sig2:__sig2,sig3:__sig3})'));
+  });
+
+  await exercise('R173 PGN text-stage helper edge contracts',async s=>{
+    const normIn=['\uFEFF[Event "A"]\r\n1. e4\r*','a\u00a0b'];
+    const cleanIn={
+      tag:'[Event "A"]\n1. e4 *',
+      semi:'; [Event "Fake"]\\\n1. e4 *',
+      brace:'{ [Event "Fake"] } 1. e4 *',
+      cont:'[Event "A"]\\\n1. e4 *',
+      zeroTag:'[Event"A"] 1. e4 *',
+      unquotedTag:'[Event A] 1. e4 *',
+      bracketTag:'[Event "A]B"] 1. e4 *'
+    };
+    const hdrIn={
+      zero:'[Event"A"]\n[FEN"4k3/8/8/8/8/8/8/4K3 w - - 0 1"]\n1. e4 *',
+      noSepUnquoted:'[EventA]\n1. e4 *',
+      bracket:'[Event "A]B"]\n1. e4 *',
+      spaced:'[ Event "A"]\n1. e4 *',
+      unquoted:'[Event A]\n1. e4 *'
+    };
+    const resultIn={
+      header:'[Result "0-1"]\n\n1. e4 e5 *',
+      body:'1. e4 e5 1-0',
+      spaced:'1. e4 e5 1 - 0',
+      commentHijack:'1. e4 {[Result "0-1"]} e5 *',
+      varHijack:'1. e4 (1. d4 0-1) e5 *',
+      semiHijack:'1. e4 ; 0-1\n e5 *',
+      unfinished:'[Result "*"]\n\n1. e4 e5 *',
+      bodyWins:'1. e4 {[Result "0-1"]} e5 1-0'
+    };
+    const spaceSamples=['1.e4','1...e4','12..Nf3','1.O-O','1.o-o','1...E4','1...P','1...p','1...x','1...A','1...a','1... ','1...','123','a1.e4','1..2.e4','1.e4 1...e5','x1..Z','1...b','1...R','1...Q','1...B','1...N','1...O'];
+    run(s,`
+      window.__r173Norm=${JSON.stringify(normIn)}.map(function(x){return _pgnNormalizeText(x);});
+      window.__r173CleanIn=${JSON.stringify(cleanIn)};
+      window.__r173Clean={};
+      for(const k in __r173CleanIn)__r173Clean[k]=_pgnCleanMoveText(__r173CleanIn[k]);
+      window.__r173HdrIn=${JSON.stringify(hdrIn)};
+      window.__r173Hdr={};
+      for(const k in __r173HdrIn)__r173Hdr[k]=_pgnHeaderTags(__r173HdrIn[k]);
+      window.__r173ResultIn=${JSON.stringify(resultIn)};
+      window.__r173Result={};
+      for(const k in __r173ResultIn)__r173Result[k]=_pgnGameResult(__r173ResultIn[k]);
+      window.__r173OldSpace=function(x){return x.replace(/(\\d+\\.+)(?=[a-hKQRBNO])/gi,'$1 ');};
+      window.__r173SpaceSamples=${JSON.stringify(spaceSamples)};
+      window.__r173SpaceBad=__r173SpaceSamples.filter(function(x){return _spaceAfterMoveNumDotsPgn(x)!==__r173OldSpace(x);});
+      window.__r173SpaceOut=_spaceAfterMoveNumDotsPgn('1.e4 1...e4 1.O-O 1...P 1...x 1... e4');
+    `);
+    const expectedNorm=['[Event "A"]\n1. e4\n*','a b'];
+    check(run(s,'JSON.stringify(__r173Norm)')===JSON.stringify(expectedNorm),
+      'R173 _pgnNormalizeText strips BOM, normalizes CR/CRLF to LF and NBSP to a space',run(s,'__r173Norm'));
+    const expectedClean={
+      tag:'\n1. e4 *',semi:cleanIn.semi,brace:cleanIn.brace,cont:' 1. e4 *',
+      zeroTag:' 1. e4 *',unquotedTag:' 1. e4 *',bracketTag:' 1. e4 *'
+    };
+    check(run(s,'JSON.stringify(__r173Clean)')===JSON.stringify(expectedClean),
+      'R173 _pgnCleanMoveText strips quoted/zero-space/unquoted/bracket tag lines while preserving comments and continuation',run(s,'__r173Clean'));
+    check(run(s,"__r173Hdr.zero.event==='A'&&__r173Hdr.zero.fen==='4k3/8/8/8/8/8/8/4K3 w - - 0 1'&&__r173Hdr.bracket.event==='A]B'"),
+      'R173 _pgnHeaderTags parses zero-space quoted Event/FEN and ] inside a quoted value',run(s,'__r173Hdr'));
+    check(run(s,"Object.keys(__r173Hdr.noSepUnquoted).length===0&&__r173Hdr.spaced.event==='A'&&__r173Hdr.unquoted.event==='A'"),
+      'R173 _pgnHeaderTags rejects [EventA] without a separator while accepting spaced and unquoted tags',run(s,'__r173Hdr'));
+    check(run(s,"__r173Result.header==='0-1'&&__r173Result.body==='1-0'&&__r173Result.spaced==='1-0'&&__r173Result.bodyWins==='1-0'"),
+      'R173 _pgnGameResult resolves header, compact, spaced and body results',run(s,'__r173Result'));
+    check(run(s,'__r173Result.commentHijack===null&&__r173Result.varHijack===null&&__r173Result.semiHijack===null&&__r173Result.unfinished===null'),
+      'R173 _pgnGameResult ignores results inside comments/variations and the unfinished * marker',run(s,'__r173Result'));
+    check(run(s,'__r173SpaceBad.length===0')&&run(s,'__r173SpaceOut')==='1. e4 1... e4 1. O-O 1...P 1...x 1... e4',
+      'R173 _spaceAfterMoveNumDotsPgn matches the old SAN regex on every differential sample',run(s,'({bad:__r173SpaceBad,out:__r173SpaceOut})'));
+    const swA=scanWork(s,'_spaceAfterMoveNumDotsPgn','1.e4 '.repeat(25000)).work;
+    const swB=scanWork(s,'_spaceAfterMoveNumDotsPgn','1.e4 '.repeat(50000)).work;
+    check(swA>0&&swB<=swA*3+200,'R173 _spaceAfterMoveNumDotsPgn stays linear on 50k move numbers (scan work)',{a:swA,b:swB});
   });
 
   console.log('round114-game-runtime-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));

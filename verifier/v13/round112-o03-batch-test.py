@@ -419,6 +419,30 @@ check('RESULT failedIndex=-1' in raw and 'confirmed=true pending=0' in raw,
       'R-02 runtime: healthy batch is confirmed and leaves no queue residue')
 check('RESULT failedIndex=2' in raw and 'confirmed=false pending=0' in raw,
       'R-02 runtime: failed option write leaves no phantom isready owner')
+# v1.2.4 round-173: the round-169 getLastApplyDispatch() record must reflect what THIS
+#   applySettings() call really sent, not the caller's switch snapshot.
+def _dispatch(scenario):
+    return scenarios[scenario].get('dispatch', {})
+_d_healthy = _dispatch('healthy')
+check(_d_healthy == {'mode': '1', 'dispatched': 'true', 'threads': 'true', 'hash': 'true',
+                     'autoThreads': 'false', 'autoHash': 'false', 'autoCount': '-1'},
+      'R173 runtime: a healthy manual applySettings records MODE_MANUAL with both Threads and Hash dispatched')
+_d_partial = _dispatch('dispatch-manual-partial')
+check(_d_partial == {'mode': '1', 'dispatched': 'true', 'threads': 'true', 'hash': 'false',
+                     'autoThreads': 'false', 'autoHash': 'false', 'autoCount': '-1'},
+      'R173 runtime: a manual applySettings whose Hash write fails records Threads only')
+_d_none = _dispatch('dispatch-none')
+check(_d_none == {'mode': '0', 'dispatched': 'false', 'threads': 'false', 'hash': 'false',
+                  'autoThreads': 'false', 'autoHash': 'false', 'autoCount': '-1'},
+      'R173 runtime: a not-ready applySettings records MODE_NONE with nothing dispatched')
+_d_auto = _dispatch('dispatch-auto')
+check(_d_auto == {'mode': '2', 'dispatched': 'true', 'threads': 'true', 'hash': 'true',
+                  'autoThreads': 'true', 'autoHash': 'true', 'autoCount': '2'},
+      'R173 runtime: an autoConfig detection applySettings records MODE_AUTO with both detected options')
+_d_auto_partial = _dispatch('dispatch-auto-partial')
+check(_d_auto_partial == {'mode': '2', 'dispatched': 'true', 'threads': 'true', 'hash': 'false',
+                          'autoThreads': 'true', 'autoHash': 'true', 'autoCount': '1'},
+      'R173 runtime: an autoConfig detection whose Hash write fails records a partial dispatch (count 1)')
 
 if failures:
     raise SystemExit('round112-o03-batch-test: FAILED ' + ', '.join(failures))
