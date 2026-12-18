@@ -17,13 +17,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
+          ref: upload
           fetch-depth: 0
       - name: Apply prepared compliance files
         env:
           BUNDLE_URL: https://aka.doubaocdn.com/s/E9t47fuEFY
           BUNDLE_SHA256: 2a06a4bbc5d0a3fc2c8e33698f905f00f849384db0edd934c08b06926c888812
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'echo "::error title=applier::$BASH_COMMAND failed at line $LINENO"' ERR
           curl -fsSL --retry 3 --retry-delay 2 --max-time 120 "$BUNDLE_URL" -o /tmp/bundle.zip
           echo "$BUNDLE_SHA256  /tmp/bundle.zip" | sha256sum -c -
           rm -rf /tmp/bundle && mkdir -p /tmp/bundle
@@ -32,7 +34,7 @@ jobs:
           (cd /tmp/bundle && find . -type f | LC_ALL=C sort)
           test "$(cd /tmp/bundle && find . -type f | wc -l)" -eq 11
           cp -a /tmp/bundle/. .
-          git rm --quiet .github/workflows/tmp-compliance-upload-applier.yml
+          git rm .github/workflows/tmp-compliance-upload-applier.yml
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -A
@@ -40,4 +42,4 @@ jobs:
           git diff --cached --name-status
           test "$(git diff --cached --name-only | wc -l)" -eq 12
           git commit -m 'fix(ci): Kimi Code Review compliance hardening (AI label, opt-out, credential guard)' -m 'Rebased on upload@8ef534eb (keeps round-178 Verification facts). Adds explicit AI-generated-content label, per-PR opt-out, fail-closed credential filename guard, missing-secret preflight warning, and syncs disclosure wording.'
-          git push origin HEAD:upload
+          git push origin HEAD:refs/heads/upload
