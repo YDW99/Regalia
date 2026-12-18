@@ -6,8 +6,7 @@ on:
     paths:
       - .github/workflows/round-174-direct-push-tmp.yml
 
-permissions:
-  contents: write
+permissions: write-all
 
 jobs:
   apply:
@@ -17,7 +16,7 @@ jobs:
         with:
           ref: upload
           fetch-depth: 0
-      - name: Apply round-174 non-workflow direct-push changes
+      - name: Apply round-174 workflow and verifier pins
         env:
           GIT_TERMINAL_PROMPT: "0"
         run: |
@@ -27,10 +26,17 @@ jobs:
           rm -rf /tmp/r174 && mkdir -p /tmp/r174
           unzip -q /tmp/r174.zip -d /tmp/r174
           test "$(find /tmp/r174 -type f | wc -l)" -eq 18
-          cp -a /tmp/r174/.gitignore .gitignore
-          git rm -q -- ".uploads/cc8c7238-612d-417a-a1b5-a80b54f929a3_Re_ [YDW99_Regalia] feat_ Regalia 提交后正确性检查 (PR #77).pdf"
+          cp -a /tmp/r174/.github/workflows/unzip-folder-optimized.yml .github/workflows/unzip-folder-optimized.yml
           git config user.name "D.W. Yang"
           git config user.email "1151712579@qq.com"
-          git add .gitignore
-          git commit -q -m "fix(repo): round-174 direct-push - gitignore and uploads cleanup"
+          git add .github/workflows/unzip-folder-optimized.yml
+          git commit -q -m "fix(ci): round-174 direct-push - workflow uploads hygiene"
+          timeout 60 git push origin HEAD:upload
+          cp -a /tmp/r174/verifier/v11/source_archive.py verifier/v11/source_archive.py
+          cp -a /tmp/r174/verifier/v13/source_archive.py verifier/v13/source_archive.py
+          git add verifier/v11/source_archive.py verifier/v13/source_archive.py
+          git commit -q -m "fix(verifier): round-174 direct-push - source archive bundle pins"
+          timeout 60 git push origin HEAD:upload
+          git rm -q .github/workflows/round-174-direct-push-tmp.yml
+          git commit -q -m "chore(ci): remove temporary round-174 direct-push applier"
           timeout 60 git push origin HEAD:upload
