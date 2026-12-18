@@ -1,0 +1,48 @@
+name: Round 176 upload.zip applier
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - .github/workflows/round-176-upload-zip-applier-tmp.yml
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: upload
+          fetch-depth: 0
+      - name: Upload corrected round-176 upload.zip, remove temp applier, dispatch Auto Unzip
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -4 -fsSL --connect-timeout 15 --max-time 180 --retry 3 -o /tmp/upload.zip "https://aka.doubaocdn.com/s/3jminqdXWp"
+          echo "54377ec6037922f8fbc5ebd3b0853a1b1b9cb97aeb985eaf892831dc74cfad1e  /tmp/upload.zip" | sha256sum -c -
+          test "$(stat -c%s /tmp/upload.zip)" -eq 2083796
+          cp /tmp/upload.zip upload.zip
+          git rm -q .github/workflows/round-176-upload-zip-applier-tmp.yml
+          git config user.name "D.W. Yang"
+          git config user.email "1151712579@qq.com"
+          git add upload.zip
+          git commit -q -m "chore(upload): add corrected round-176 upload.zip (22 members)"
+          timeout 60 git push origin HEAD:upload
+          echo "pushed $(git rev-parse HEAD)"
+          code=$(curl -sS -o /tmp/dispatch.out -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/unzip-folder-optimized.yml/dispatches" \
+            -d '{"ref":"upload","inputs":{"confirm_overwrite":"true"}}')
+          echo "dispatch_http_status=${code}"
+          if [ "${code}" != "204" ]; then
+            cat /tmp/dispatch.out || true
+            exit 1
+          fi
