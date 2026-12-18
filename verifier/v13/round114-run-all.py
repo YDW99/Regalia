@@ -75,6 +75,10 @@ def _run_check(check, env):
     try:
         proc = subprocess.run(
             command, cwd=HERE.parents[1], env=env, text=True,
+            # v1.2.4 round-171 (#17): never let a child's non-UTF-8 output crash the runner
+            #   with a UnicodeDecodeError under a C/POSIX locale; decode as UTF-8 with
+            #   replacement so the failure surfaces as the child's own result.
+            encoding="utf-8", errors="replace",
             # v1.2.4 round-139m: 300s (was 180s) — with the pool a legitimate slow script
             #   must not be killed just because the runner is busier.
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300,
