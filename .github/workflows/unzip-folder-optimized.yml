@@ -600,7 +600,7 @@ jobs:
           #   src/main/jniLibs/ (not only *.so). Refuse the whole directory
           #   in preflight, at ANY nesting depth, case-insensitively.
           PROTECTED_PATH_TRIPLES = (("src", "main", "jnilibs"),)
-          PROTECTED_SKIP_COMPONENTS = {"__pycache__", ".pytest_cache", ".gradle"}
+          PROTECTED_SKIP_COMPONENTS = {"__pycache__", ".pytest_cache", ".gradle", ".uploads"}
           PROTECTED_BASENAMES = {"gradlew", "gradlew.bat", "local.properties",
                                  "keystore.properties", "keystore-info.txt"}
           PROTECTED_SUFFIXES = (".keystore", ".jks", ".p12", ".pfx", ".idsig", ".so")
