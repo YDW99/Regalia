@@ -20570,7 +20570,19 @@ function _restoreClocks(snap){
   }
   // v1.2.4 round-136: a restored live clock must not inherit the pause marker a timeout judged
   //   before a claim left behind — the next _pauseGameClock() would skip the settlement.
-  if(typeof window!=='undefined')window._clockPauseStart=null;
+  // v1.2.4 round-176 (PR #82 redo claim-prompt follow-up): a redo landing on a claimable position
+  //   runs _applyGameOver() BEFORE _restoreClocks(), and that opens the draw-claim prompt and
+  //   freezes the clock. Clearing that freeze here charged the prompt wait to the player on
+  //   decline (and could flag-fall). Keep the pause marker while the prompt is still open; the
+  //   tick interval keeps running because _tickGameClock early-returns on the marker and on
+  //   showDrawClaimPrompt — stopping it left the clock dead after a decline (round-177).
+  //   Normal undo/redo without a prompt keeps the round-136 reset.
+  //   NOTE: `showDrawClaimPrompt` is NOT a local/parameter of this function — it is the
+  //   module-level `let` declared in ui.js. All chess.src/*.js files are inlined into ONE
+  //   <script> block by build-chess.py, so that binding is visible here at runtime; the
+  //   typeof guard keeps this safe if the modules are ever loaded separately.
+  const _claimPauseLive=(typeof showDrawClaimPrompt!=='undefined'&&!!showDrawClaimPrompt);
+  if(typeof window!=='undefined'&&!_claimPauseLive)window._clockPauseStart=null;
   const now=_monoNow();
   gameClocks.type=snap.type;
   if(snap.baseSec!==undefined)gameClocks.baseSec=snap.baseSec;
