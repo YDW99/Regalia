@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-175，2026-12-18）**：`chess.html` SHA-256 `a4d8aad292fd8e99a30bac63f547bbf8759a0c227038f12fcff7827de131aeb0`
-> / 2054578 B / 33323 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-176，2026-12-18）**：`chess.html` SHA-256 `8e359e7d9995f6ff8904957ba7e25b2afd44143fcd91d15781dcb80315ef9fa0`
+> / 2060615 B / 33406 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -781,3 +781,10 @@ asserted here.
 - 门禁/测试/工作流：`verifier/v13/source-gate.py` 导入 `_gate_common.py` / `source_archive.py` 前按 SHA-256 钉死，并把 `gradlew` 字节纳入比较（P1-14/P1-15）；MultiPV 清理断言收紧为精确 4（P1-16）；上传提交后补 dispatch CodeQL/Semgrep/PMD/MobSF，并为 CodeQL/Semgrep 增加 `workflow_dispatch`（P1-17）。
 - Bundle 两次确定性重建一致：33,323 LF / 2,054,578 B / SHA-256 `a4d8aad292fd8e99a30bac63f547bbf8759a0c227038f12fcff7827de131aeb0`；v11/v13 `BUNDLE_SHA256`、9 份台账头与 wiki `fact:*` 同步更新，v13 门禁内 `source_archive.py` 的 SHA-256 钉死随新文件更新。
 - 本地验证：`build-chess.py` 两次逐字节一致；v13 `source-gate.py` 40/40；`source-checks.py` 28/28；`round114-game-runtime-contract-test.js` 241/241；`round114-stats-tactics-contract-test.js` 76/76；`round113-eval-contract-test.js` 58/58；`round96-behavior-checks.js` 67/67；`round113-workflow-contract-test.js` 26/26；`wiki-facts.py` / `wiki-ledger.py` / `wiki-links.py` / `syntax-checks.py` OK（host-Java 套件需 JDK 17，未在本机运行）。
+
+## round-176 (2026-12-18) — 13 JS/Java fixes + SEC-001/003/004 log redaction (bundle rebuilt)
+
+- JS: `ai-bridge.js` `_settleDiscardedEngineEval()` on three stale batch-eval returns (B-02) and `_clearBestMovePonderState()` on four bestmove early returns (B-17), `_reviewEvalCacheWriteToken()` flush-before-persist (B-03); `ui.js` long-press `_suppressReleaseTimer` + `touchend`/`touchcancel` cleanup (B-04); `ui-interactions.js` `_resignGame()` AI invalidation (B-05), `_withPGNSaveCheck` wrappers on startGame/exitSetup/paste/FEN/PGN import (B-13), `_pgnExportReceipt()` early return (B-14), `_renameHumanPlayer` control-char/quote sanitization (B-15); `ui-gameflow.js` `startGame()` wrapper (B-13); `tablebase.js` forged-move history sync (B-07), `_posKeyAtQuery` re-check (B-10), `#`/`M` NaN guard (B-20); `stats.html` `_rejectAllStatsWorkerPending()` (B-08), `selectMove()` bounds (B-09).
+- Java: SEC-001 `StockfishNative.java:4112` line length only; SEC-003 `ChessWebViewClient.java:120/125/130` scheme://host only; SEC-004 `FileIoHelper.java:329/332/335` basename only.
+- Verifier: `v11/source_archive.py:318` + `v13/source_archive.py:318` `BUNDLE_SHA256`; `v13/source-gate.py:37` helper pin updated; `v13/round114-run-all.py` CHECKS +1 (`round176-fix-contract-test.js`); new `v13/round176-fix-contract-test.js` (23 checks); `LIVE-MANIFEST.md`; 9 ledger headers `round-176，2026-12-18`; wiki facts (`bundle-lines 33406`, `bundle-bytes 2060615`, `bundle-sha256`).
+- Bundle: twice byte-identical 33,406 LF / 2,060,615 B / `8e359e7d9995f6ff8904957ba7e25b2afd44143fcd91d15781dcb80315ef9fa0`. Local: v13 source-gate 40/40, v11 27/27, integration 20/20 & 19/19, source-checks 28/28, round114-run-all 12/735 (with JDK 17), round113-eval 58/58, round113-workflow 26/26, round96 67/67, wiki OK.

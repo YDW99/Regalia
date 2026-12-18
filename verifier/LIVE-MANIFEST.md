@@ -105,6 +105,7 @@ _(none)_
 | `verifier/v13/round116-perf-contract-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round116-run-all.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/round116-verifier-manifest-test.py` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/round176-fix-contract-test.js` | live | round-176 修复回归：23 条 JS/Java 断言（B-02/B-03/B-04/B-05/B-07/B-08/B-09/B-10/B-13/B-14/B-15/B-17/B-20 与 SEC-001/003/004），加载真实 bundle 与 stats.html |
 | `verifier/v13/run-and-log.sh` | archived | not referenced by any workflow, so it takes no part in the current gate execution; still a required file of the source archive |
 | `verifier/v13/source-checks.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/source-gate.py` | live | invoked by a workflow, a live runner, or imported by one |
