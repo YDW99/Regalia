@@ -18,6 +18,9 @@ on:
     branches: [ "main", "upload" ]
   schedule:
     - cron: '45 23 * * 1'
+  # v1.2.4 round-175 (P1-17): explicit dispatch from the upload.zip channel
+  #   (GITHUB_TOKEN pushes do not start push-triggered workflows).
+  workflow_dispatch:
 
 jobs:
   analyze:
