@@ -498,7 +498,8 @@ jobs:
           HARNESS_SHA="$TRUSTED_SHA"
           if [ "${{ github.event_name }}" = "pull_request" ] \
               && { ! git cat-file -e "$TRUSTED_SHA:verifier/runs/r67-bench.js" 2>/dev/null \
-                   || ! git cat-file -e "$TRUSTED_SHA:verifier/runs/round96-behavior-checks.js" 2>/dev/null; }; then
+                   || ! git cat-file -e "$TRUSTED_SHA:verifier/runs/round96-behavior-checks.js" 2>/dev/null \
+                   || ! git cat-file -e "$TRUSTED_SHA:verifier/v13/bundle-harness.js" 2>/dev/null; }; then
             HARNESS_SHA='1b1edab3163a6d05f1a22d5cf1872a93d67f122e'
             if ! printf '%s' "$HARNESS_SHA" | grep -Eq '^[0-9a-f]{40}$' \
                 || printf '%s' "$HARNESS_SHA" | grep -Eq '^0{40}$'; then
@@ -516,14 +517,33 @@ jobs:
             echo "::error::trusted object $TRUSTED_SHA has no complete verifier/v11 + verifier/v13 archive"
             exit 1
           fi
+          # v1.2.4 round-171 (#5): round96-behavior-checks.js requires ../v13/bundle-harness.js.
+          #   The bootstrap pin must cover it too; if the pin lacks it, fall back to the
+          #   baseline for that one file and fail closed when neither object has it.
+          BUNDLE_HARNESS_SHA="$HARNESS_SHA"
+          if ! git cat-file -e "$HARNESS_SHA:verifier/v13/bundle-harness.js" 2>/dev/null; then
+            if git cat-file -e "$TRUSTED_SHA:verifier/v13/bundle-harness.js" 2>/dev/null; then
+              echo "::error::bundle-harness.js missing from bootstrap pin $HARNESS_SHA — falling back to baseline $TRUSTED_SHA for that file"
+              BUNDLE_HARNESS_SHA="$TRUSTED_SHA"
+            else
+              echo "::error::bundle-harness.js missing from both bootstrap pin $HARNESS_SHA and baseline $TRUSTED_SHA"
+              exit 1
+            fi
+          fi
           if ! git archive "$HARNESS_SHA" \
               verifier/runs/r67-bench.js verifier/runs/round96-behavior-checks.js \
               | tar -x --strip-components=1 -C /tmp/trusted-verifier; then
             echo "::error::harness object $HARNESS_SHA has no complete verifier/runs archive"
             exit 1
           fi
+          if ! git archive "$BUNDLE_HARNESS_SHA" verifier/v13/bundle-harness.js \
+              | tar -x --strip-components=1 -C /tmp/trusted-verifier; then
+            echo "::error::bundle-harness object $BUNDLE_HARNESS_SHA has no verifier/v13/bundle-harness.js"
+            exit 1
+          fi
           test -f /tmp/trusted-verifier/v11/source-gate.py
           test -f /tmp/trusted-verifier/v13/source-gate.py
+          test -f /tmp/trusted-verifier/v13/bundle-harness.js
           test -f /tmp/trusted-verifier/runs/r67-bench.js
           test -f /tmp/trusted-verifier/runs/round96-behavior-checks.js
           chmod -R a-w /tmp/trusted-verifier
@@ -1550,7 +1570,7 @@ jobs:
           if [ -s /tmp/channel/add-pathspecs.txt ]; then
             git add -f --pathspec-from-file=/tmp/channel/add-pathspecs.txt
           else
-            echo "::error::every member of upload.zip was a protected path — nothing to stage; upload.zip will NOT be consumed"
+            echo "::error::no file members to stage — upload.zip had no file entries, or every member was a protected path (see the verifier_gate protected-paths warning); upload.zip will NOT be consumed"
             exit 1
           fi
 

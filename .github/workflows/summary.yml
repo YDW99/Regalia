@@ -60,7 +60,7 @@ jobs:
               //   (data:text/plain,hello / mailto: / javascript:). A colon followed by
               //   whitespace stays ordinary text ("错误:无法打开文件" / "Note: ..."), so the
               //   match still needs at least one non-space character right after the scheme.
-              .replace(/(?:[a-z][a-z0-9+.-]*:(?:\/\/)?|www\.)\S+/gi, '[link omitted]')
+              .replace(/(?:[a-z][a-z0-9+.-]*:\/\/|(?:mailto|data|javascript|tel|file|about|blob|sms):|www\.)\S+/gi, '[link omitted]')
               .replace(/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}\b/gi, '[commit omitted]')
               .replace(/&/g, '&amp;')
               .replace(/</g, '&lt;')
