@@ -1,4 +1,4 @@
-name: Round 174 workflow create probe
+name: Round 174 probe cleanup
 
 on:
   push:
@@ -10,20 +10,18 @@ permissions:
   contents: write
 
 jobs:
-  probe:
+  cleanup:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: upload
           fetch-depth: 0
-      - name: Try creating a tiny new workflow file with GITHUB_TOKEN
+      - name: Delete probe file after workflow run
         run: |
           set -euo pipefail
-          mkdir -p .github/workflows
-          printf 'name: probe-created\non: workflow_dispatch\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n' > .github/workflows/probe-created.yml
+          git rm -q .github/workflows/round-174-probe-tmp.yml
           git config user.name "D.W. Yang"
           git config user.email "1151712579@qq.com"
-          git add .github/workflows/probe-created.yml
-          git commit -q -m "probe: create workflow file with token"
+          git commit -q -m "chore(ci): cleanup workflow creation probe"
           timeout 60 git push origin HEAD:upload
