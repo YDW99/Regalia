@@ -5,14 +5,14 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树实施 **round-169**（2026-12-17）：新一批 CodeRabbit 双批评审 124 条分诊（采纳 116——含 12 条 Heavy lift 全部实施 / 已覆盖 5 / 不值得 3 / 误报 0）；生产修复覆盖设置读取空响应校验、复盘缓存 halfmove 标识、ECO 导出全历史、PGN twin 切分/页头/计时对齐、按着法棋钟完整性 + turnClocks 交接快照、reviewStep 清理、严格恢复与旧副本保留、将杀赢家一致性，以及 Java 侧 AtomicFileStore/EngineConfigHelper/EngineSettingsHelper/JsBridgeGateway/MainActivity/PgnCacheManager/SafPickerHelper/StatsActivity 定点与 Heavy lift（applySettings 派发结果回执、SafPicker 两阶段读取、StockfishNative reader/搜索所有权与待丢弃计数、延迟 ponder 身份、rollback/restore 写边界校验）；verifier 加强 r62 三一致校验、round96/112–115/166 夹具、r67-bench/round96 候选 JS 隔离进程、init-recovery 历史基线预检、A00 watchdog 性能对照、workflow bootstrap 信任回退；workflow 作业内容（release-helper persist-credentials、unzip r67-bench 串行、PR base 缺 harness 的固定 pin 回退，需手动上传）与文档台账（round-167/168/169 条目、77 条 P3 摘要回填）。bundle `0f7891d5…`（33,154 LF / 2,046,502 B，Java 21,516 行）；全量电池 BATTERY_EXIT=0（round114 670 / Chromium 696、round115 157 / round116 37 / round113-eval 58 / workflow 15 / round96 49 / atomic 16），lint 0 errors / 43 warnings；版本保持 1.2.4／10204，不出 APK。
+> **交付轮次**：本树实施 **round-172**（2026-12-18，基线 `upload@dc2be522`）：闭合 round-171 补丁完整性检查的 5 个 ⚠️ 项与交付问题（E1 `_wasPondering` 未领取账本守卫 + 五问设计说明 + host-Java 行为断言、G1 伪造 token/JSON 篡改负例、F1/F2 PGN 单行/边缘切分用例与 twin 汇总、B5 preset pair 拒绝后中止 UCI/JS、4 个 `<script>` 正则大小写兼容），修复安全审计中危 DoS（`stats.html` `extractMoveTimes` 注释时间解析线性化 + 200,000 位数字注释 watchdog 负例与差分正例），并把 `.uploads/` 宽前缀收敛为精确文件路径；同时补录 round-171 逐项证据与 E1 五问设计说明。bundle 不变 `97c8cc1d…`（33,284 LF / 2,051,692 B，Java 21,592 行）；原实现记录本地 35 项电池 `BATTERY_EXIT=0`（round114 11 / 696、round115 5 / 173、round116 3 / 37、round113-eval 58、workflow 26、round96 62、atomic 20、round112 8 含 pgn-rename 56、source-checks 25）；本轮补全复核实跑 round114 11 / 696（Chromium 12 / 714 未跑）、round115 5 / 173、round116 3 / 37、round113-eval 58/58、workflow 26、round96 62/62、round112 8/8、source-checks 25/25、source-gates 40/40 & 27/27、integration 20/20 & 19/19，未重跑完整 35 项原电池，详见《Regalia-round172-交付报告.md》；`lintDebug` **0 errors / 51 warnings**（25 条为 `lint.xml` 的 `UnknownIssueId`；`lintRelease` 无 release keystore 未跑）；Android CI 的 Android Lint 首次 job `154811886506` 为瞬时失败，重跑 job `154818124928` success；版本保持 1.2.4／10204，默认不出 APK；3 个 workflow 文件已入库（`54fa960`）。
 
 # Regalia ♔
 
 <!-- AI-GEN: AI assisted
      This document was AI-assisted and has been reviewed for AGPL v3 compliance. -->
 
-A standalone, open-source chess app for Android — play offline against Stockfish 19, analyze your games, and explore openings. No account, no tracking; offline-first — the only network access is the optional Lichess tablebase probe (certificate-pinned, on explicit user request; auto-disabled when offline). Now with **Chess960 (Fischer Random Chess)** support (v1.0.4). The optional tablebase lookup has **two network paths** (both limited to ≤7 pieces): a user-triggered manual query, and an automatic AI-move probe at **AI level 7** when the position has ≤7 pieces. Other levels and larger positions never query it. A cache hit issues no request, and repeated failures arm a 60 s offline flag. Certificate pinning via `network_security_config.xml` applies on **API 24+ only**; API 23 falls back to the system trust store.
+A standalone, open-source chess app for Android — play offline against Stockfish 19, analyze your games, and explore openings. No account, no tracking; offline-first — the only network access is the optional Lichess tablebase probe (certificate-pinned, on explicit user request; auto-disabled when offline). Now with **Chess960 (Fischer Random Chess)** support (v1.0.4). The optional tablebase lookup has **two network paths** (both limited to ≤7 pieces): a user-triggered manual query, and an automatic AI-move probe at **AI level 7** when the position has ≤7 pieces. Other levels and larger positions never query it automatically (a manual query remains available). A cache hit issues no request, and repeated failures arm a 60 s offline flag. Certificate pinning via `network_security_config.xml` is enforced in **release builds on API 24+ only, until the pins expire on 2028-12-31**; API 23 falls back to the system trust store, and **debug builds bypass the pin-set** via `<debug-overrides>` (system + user CAs, `overridePins` defaults to true).
 
 "Regalia" is used solely as a project name for this open-source chess app. No trademark rights are claimed. Anyone is free to fork and rename their own version.
 
@@ -43,7 +43,7 @@ Portrait mode — evaluation bar, move history, AI opponent display with ponder 
 - **Review Mode** — full game replay with evaluation trend chart, move-by-move analysis, move classification (brilliant/good/blunder), and engine evaluation cache. Scores, ordinary per-move deltas and the trend chart are White-POV (positive = White, negative = Black); emoji/text advantage reports remain player-POV; mate labels use `#+` / `#-`
 - **MultiPV Analysis** — 1–8 lines of analysis simultaneously
 - **ECO Opening Classification** — 500+ standard openings with search, category filtering, and book move recommendations
-- **Syzygy Endgame Tablebases** — 7-piece endgame lookup via the Lichess Tablebase API, **user-triggered or automatically probed at AI level 7** (both only when the position has ≤7 pieces; requires network; auto-disables after repeated failures and recovers after 60 s; cached positions make no request). Certificate pinning is enforced on **API 24+**; API 23 uses the system trust store only.
+- **Syzygy Endgame Tablebases** — 7-piece endgame lookup via the Lichess Tablebase API, **user-triggered or automatically probed at AI level 7** (both only when the position has ≤7 pieces; requires network; auto-disables after repeated failures and recovers after 60 s; cached positions make no request). Certificate pinning is enforced in **release builds on API 24+** while the pins are unexpired (expiration 2028-12-31); API 23 uses the system trust store only, and debug builds bypass the pin-set via `<debug-overrides>`.
 - **Position Setup** — custom board editing with FEN copy/import
 - **Ponder Mode** — engine thinks on opponent's time for stronger play
 - **WDL Display** — Win/Draw/Loss probability shown alongside evaluation
@@ -103,7 +103,7 @@ Bilingual, self-contained HTML manuals (open in any browser):
 - Gradle 8.11.1 (wrapper included)
 - Stockfish 19 engine binary for arm64-v8a (universal build)
 
-> **Debug builds**: no development keystore is required. round-113 (B-03) removed the explicit debug signingConfig, so AGP generates and uses its standard `~/.android/debug.keystore` on a clean clone or CI host; `.gitignore` still ignores `*.keystore`. CI runs `assembleDebug` and verifies the produced APK's signature (it does not compare the keystore certificate with the APK signing certificate), so a signing problem is visible there too. Do NOT add a development keystore to the repository.
+> **Debug builds**: no development keystore is required. round-113 (B-03) removed the explicit debug signingConfig, so AGP generates and uses its standard `~/.android/debug.keystore` on a clean clone or CI host; `.gitignore` still ignores `*.keystore`. CI runs `assembleDebug` and verifies the produced APK (including the debug keystore it actually used), so a signing problem is visible there too. Do NOT add a development keystore to the repository.
 
 ### Build Steps
 
@@ -247,8 +247,8 @@ Regalia/
 │   ├── v4/ … v10/              # Historical acceptance verifiers (append-only; v9 verify-apk superseded by v13)
 │   ├── v11/                    # Authoritative source gate since round-72: fixed baseline, recursive archive scan, full manifest, negative + integration tests
 │   ├── v13/                    # Round-77+ gate: atomic writes, NDK/engine identity, license pin, APK + source-zip direct verification
-│   │   ├── round113-eval-contract-test.js / round113-workflow-contract-test.js  # 48 evaluation + 12 workflow/documentation contracts
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 11 CI-mode scripts / 477 PASS assertions; optional Chromium adds 17 SP-ID checks
+│   │   ├── round113-eval-contract-test.js / round113-workflow-contract-test.js  # 48 evaluation + 12 workflow/documentation contracts (round-152 run)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 11 CI-mode scripts / 477 PASS assertions (round-152 run); optional Chromium adds 17 SP-ID checks
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
@@ -261,13 +261,13 @@ Regalia/
 │   │   ├── round114-recovery-v2-contract-test.js # Recovery schema v2, legacy fallback and clock rebase
 │   │   ├── round114-stats-tactics-contract-test.js # Statistics tactics and local export feedback contracts
 │   │   ├── round114-ui-feedback-contract-test.js # Bilingual picker/export/copy/engine feedback contracts
-│   │   ├── round115-run-all.py # Fail-closed aggregate: 5 host-Java scripts / 107 PASS assertions
+│   │   ├── round115-run-all.py # Fail-closed aggregate: 5 host-Java scripts / 111 PASS assertions (round-152 run)
 │   │   ├── round115-fileio-null-test.py # writeTextFile unusable-path contract (P2-22)
 │   │   ├── round115-failed-engine-reset-test.py # Failed-handshake runtime reset (P2-13)
 │   │   ├── round115-batch-lifecycle-test.py # Batch ownership, option epoch and teardown (P1-9/P2-11/P2-7)
 │   │   ├── round115-engine-teardown-test.py # MultiPV release, shutdown order, restart lock (P2-14/P2-10/P2-9)
 │   │   ├── round115-persistence-test.py # Flush-only ref, rename fsync, residue sweep (P1-14/P2-38/P2-39)
-│   │   ├── round116-run-all.py # Fail-closed aggregate: 3 scripts / 30 PASS assertions
+│   │   ├── round116-run-all.py # Fail-closed aggregate: 3 scripts / 30 PASS assertions (round-152 run)
 │   │   ├── round116-perf-contract-test.js # P2-27/28/33/34/36 performance contracts
 │   │   ├── round116-java-stream-test.py # P2-32 streaming eval-cache write and byte cap
 │   │   └── round116-verifier-manifest-test.py # live/manual/archived manifest gate
@@ -330,10 +330,18 @@ See [CONTRIBUTING-zh.md](../CONTRIBUTING-zh.md) (中文) and
 ## Privacy
 
 Regalia collects no personal data and ships no advertising or analytics
-SDKs. It works fully offline; the only network access is the optional
+SDKs. Its core features work offline; the only network access is the
 Lichess tablebase lookup (`tablebase.lichess.ovh`, positions with 7 or
-fewer pieces). See [PRIVACY.md](../PRIVACY.md) for the full privacy policy
-(permissions table, network access, local data).
+fewer pieces): the explicit query button sends a request, and a query is
+also sent automatically before an AI move when the dispatch AI difficulty
+level is 7 — either the effective level is 7 (the Elo limit is switched
+off) or a just-selected level 7 is still awaiting its native settings
+callback — only once the native strength is already known (an unhydrated
+pending level 7 alone does not trigger the probe; a hydration reset followed
+by a failed read keeps the strength unknown) — and seven or fewer pieces are
+on the board on a cache miss. See
+[PRIVACY.md](../PRIVACY.md) for the full privacy policy (permissions table,
+network access, local data).
 
 ## Licensing
 
