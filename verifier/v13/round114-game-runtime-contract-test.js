@@ -1900,6 +1900,34 @@ async function exercise(name,body){
     check(swA>0&&swB<=swA*3+200,'R173 _spaceAfterMoveNumDotsPgn stays linear on 50k move numbers (scan work)',{a:swA,b:swB});
   });
 
+  await exercise('R176 redo into a draw-claim prompt keeps the clock frozen across decline',async s=>{
+    run(s,`
+      __newGame();
+      playerColor='white';setupMode=false;reviewMode=false;gameOver=null;
+      gameState=initState();
+      __setNow(5000);
+      gameClocks={type:'sudden',baseSec:60,incrementSec:0,delaySec:0,delayUsedSec:0,
+        white:{remainingSec:30,displayRemainingSec:30,lastMoveTimestamp:5000},
+        black:{remainingSec:30,displayRemainingSec:30,lastMoveTimestamp:5000}};
+      if(_settleClockBeforeClaimPrompt())throw new Error('unexpected timeout');
+      showDrawClaimPrompt=true;_drawClaimStatusKey='claim_50move';_drawClaimPausedClock=true;
+      _restoreClocks(_snapshotClocks());
+      window.__r176AfterRestore={marker:window._clockPauseStart,timer:!!gameClockTimerId};
+      __setNow(15000);
+      _declineDrawClaim();
+      _tickGameClock();
+      window.__r176AfterDecline={marker:window._clockPauseStart,prompt:showDrawClaimPrompt,
+        remaining:gameClocks.white.remainingSec,display:gameClocks.white.displayRemainingSec,
+        lastMove:gameClocks.white.lastMoveTimestamp};
+    `);
+    check(run(s,'__r176AfterRestore.marker!=null&&__r176AfterRestore.timer===false'),
+      'R176 redo into a claimable position preserves the pause marker and does not start the tick interval',
+      run(s,'__r176AfterRestore'));
+    check(run(s,'__r176AfterDecline.marker===null&&__r176AfterDecline.prompt===false&&__r176AfterDecline.remaining===30&&__r176AfterDecline.display===30&&__r176AfterDecline.lastMove===15000'),
+      'R176 declining the claim prompt after redo does not charge the prompt wait to the clock',
+      run(s,'__r176AfterDecline'));
+  });
+
   console.log('round114-game-runtime-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
   if(failed)process.exitCode=1;
 })().catch(e=>{console.error(e&&e.stack||e);process.exitCode=1;});

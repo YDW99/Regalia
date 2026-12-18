@@ -121,7 +121,13 @@ function _restoreClocks(snap){
   }
   // v1.2.4 round-136: a restored live clock must not inherit the pause marker a timeout judged
   //   before a claim left behind — the next _pauseGameClock() would skip the settlement.
-  if(typeof window!=='undefined')window._clockPauseStart=null;
+  // v1.2.4 round-176 (PR #82 redo claim-prompt follow-up): a redo landing on a claimable position
+  //   runs _applyGameOver() BEFORE _restoreClocks(), and that opens the draw-claim prompt and
+  //   freezes the clock. Clearing/skipping that freeze here charged the prompt wait to the
+  //   player on decline (and could flag-fall). Keep the marker/interval stopped while the
+  //   prompt is still open; normal undo/redo without a prompt keeps the round-136 reset.
+  const _claimPauseLive=(typeof showDrawClaimPrompt!=='undefined'&&!!showDrawClaimPrompt);
+  if(typeof window!=='undefined'&&!_claimPauseLive)window._clockPauseStart=null;
   const now=_monoNow();
   gameClocks.type=snap.type;
   if(snap.baseSec!==undefined)gameClocks.baseSec=snap.baseSec;
@@ -163,7 +169,7 @@ function _restoreClocks(snap){
   //   clock values. Matches initGameClocks's interval setup exactly.
   if(typeof gameClockTimerId!=='undefined'){
     if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
-    if(typeof _tickGameClock==='function'&&!gameOver){
+    if(typeof _tickGameClock==='function'&&!gameOver&&!_claimPauseLive){
       gameClockTimerId=setInterval(_tickGameClock,200);
     }
   }
