@@ -45,3 +45,8 @@ src/main/jniLibs/
 .idea/
 *.iml
 .DS_Store
+
+# v1.2.4 round-174: ad-hoc email / PR-review PDFs dropped under .uploads/
+#   must never be committed again (the legacy PR #80 review PDF was removed
+#   and the upload preflight also skips any .uploads member).
+.uploads/
