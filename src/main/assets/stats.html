@@ -2806,6 +2806,47 @@ function _statsStripLegacyTags(text){
   }
   return out+text.slice(last);
 }
+// v1.2.4 round-172 (security audit, medium): linear replacement for the
+//   /(\d+(?:\.\d+)?)s/ regex used by extractMoveTimes(). The regex is quadratic on a
+//   long digit run without a trailing 's' (every start position rescans the run), so
+//   a crafted PGN comment could block the WebView main thread. This scanner returns
+//   the same first-match string as the regex without backtracking: a match starts at
+//   a digit run (all start positions inside one run share its end and outcome),
+//   optionally continues with ".<digits>", and must be followed by 's'.
+function _firstSecondsMarker(text){
+  const n=text.length;
+  let i=0;
+  while(i<n){
+    const c=text.charCodeAt(i);
+    if(c>=48&&c<=57){
+      let dEnd=i+1;
+      while(dEnd<n){
+        const d=text.charCodeAt(dEnd);
+        if(d<48||d>57)break;
+        dEnd++;
+      }
+      if(dEnd<n&&text.charCodeAt(dEnd)===115){ // 's'
+        return text.slice(i,dEnd);
+      }
+      if(dEnd+1<n&&text.charCodeAt(dEnd)===46){ // '.'
+        const f=text.charCodeAt(dEnd+1);
+        if(f>=48&&f<=57){
+          let fEnd=dEnd+2;
+          while(fEnd<n&&text.charCodeAt(fEnd)>=48&&text.charCodeAt(fEnd)<=57)fEnd++;
+          if(fEnd<n&&text.charCodeAt(fEnd)===115){
+            return text.slice(i,fEnd);
+          }
+        }
+      }
+      // This run failed. Positions inside the run share the same outcome; the next
+      // candidate is the run after the separator (if any), handled by the outer loop.
+      i=dEnd;
+      continue;
+    }
+    i++;
+  }
+  return null;
+}
 function extractMoveTimes(pgnText){
   if(!pgnText)return {usedTimes:[],clkTimes:[],hasTimeControl:false,baseTime:null,increment:null,isBlackToMoveStart:false};
   let text=pgnText.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
@@ -2917,7 +2958,8 @@ function extractMoveTimes(pgnText){
       // Direct used-time format: "<number>s" (e.g. "3.2s", "0.5s", "12s").
       // This is the v1.0.3 native format. We match the FIRST <number>s in the
       // comment — but NOT "D22" (no 's' suffix) or "0:05:30" (no 's' suffix).
-      const timeMatch=comment.match(/(\d+(?:\.\d+)?)s/);
+      // v1.2.4 round-172: linear scanner (same first-match result as the old regex).
+      const timeMarker=_firstSecondsMarker(comment);
       // Clock-remaining format: [%clk HH:MM:SS]
       // v1.2.3 round-38 (SonarCloud S6353): use \d instead of [0-9] (concise form).
       // v1.2.3 round-45 (PR53 R8, S8786): (?:\.\d+)? removes the \d+\d* shared
@@ -2966,11 +3008,11 @@ function extractMoveTimes(pgnText){
           }
         }
       }
-      if(timeMatch){
+      if(timeMarker!==null){
         // v1.2.3 round-37 (SonarCloud S7773): Number.parseFloat is preferred
         //   over the global parseFloat (clearer lexical scope, no implicit
         //   global). Behavior is identical.
-        const sec=Number.parseFloat(timeMatch[1]);
+        const sec=Number.parseFloat(timeMarker);
         if(!Number.isNaN(sec)){
           usedTimes[targetIdx]=sec;
         }

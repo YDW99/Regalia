@@ -2398,3 +2398,97 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **Heavy（E/F/G）**：#36 StockfishNative 统一未领取搜索账本（timeout/hard-stop/写边界全部按 `_goClaimSeq < _goDispatchSeq` 登记 discard 并推进 claim，wait 收尾仅在 claimed/discard 时推进）；#46/#50 新增自包含 `_pgmResultSplit`（主线终止符 + `[`/`\d+\.` 下一局起点）接入 twin 与 `_pgnWorkerSource`；#33 round96 stats-parse/setters 改用 Object.create(null) 干净 realm + in-realm 桩，新增两条逃逸负例探针（round96 49→51），SCRIPT 正则 `/i`。
 - **bundle / 指纹**：两次 `build-chess.py` 逐字节一致 **33,284 LF / 2,051,692 B / 97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56**；v11/v13 pin、9 处台账头、wiki facts（bundle-*、java-lines 21,578、v13-gate-lines 1,158）同步。
 - **验证**：`compileDebugJavaWithJavac` 通过；round112 8/8（pgn-rename 56/56，round166 36，atomic 20/20）；round113-eval 58/58；workflow 26 checks；round114 11 scripts / 688；round115 5/157；round116 3/37；round96 51/51；source-checks 25/25；r67-bench OK；wiki-facts OK；完整 35 项电池与 lint 以交付报告实跑为准。
+
+---
+
+## round-171 逐项证据补录（round-172 补证）
+
+> 补丁完整性检查报告指出 round-171 条目缺逐项 `file:line` 证据与 Heavy 设计说明。下表按原 35 项补录（行号取 round-172 树，符号名稳定）；红→绿与实跑计数见 round-172 条目。
+
+**Quick win — workflow / 配置（5）**
+
+| 项 | 位置 | 改动 | 验证 |
+|---|---|---|---|
+| #2 | `.kimi-review.yml:100-112` | 8 条 rule 描述首句写「适用范围：…」；注释说明 filePattern 仅元数据 | workflow-contract 26 checks |
+| #4 | `.github/workflows/unzip-folder-optimized.yml:1573` | 空 zip 与全受保护 zip 的报错文案区分 | workflow-contract |
+| #5 | `.github/workflows/unzip-folder-optimized.yml:520-545` | PR-base harness bootstrap 归档 `verifier/v13/bundle-harness.js`（cat-file 守卫 + 回退 + `test -f`） | workflow-contract 26 checks |
+| #7 | `.github/workflows/summary.yml:63`；`verifier/v13/round113-workflow-contract-test.js` | 净化正则收敛为 `://` / 明确非 `//` scheme / `www.`；新增 `WebView:无法打开文件` 对照用例 | workflow 26 checks |
+| #56 | `.github/workflows/mobsf.yml:77` | SARIF 上传加 `hashFiles('mobsf-results.sarif') != ''` | workflow-contract |
+
+**Quick win — Java（5）**
+
+| 项 | 位置 | 改动 | 验证 |
+|---|---|---|---|
+| #34 | `StockfishNative.java:6719` | 删除 startPonder 的重复补偿 discard 块 | compile + round115 |
+| #35 | `StockfishNative.java:3501` | `resetEngineRuntimeState` 不再清 `_initInFlight` | compile + round115 |
+| #40 | `MainActivity.java:1248,1324` | export-settle 被 in-flight 跳过时置一次性 retry 标志，回执清记录后同 req 仍待才 post 一次 | compile + round115 |
+| #41 | `EngineSettingsHelper.java:368,395` | `buildImportMessage` 增 `dispatchRecordPresent`，legacy else-if 仅无 dispatch 记录时生效 | compile + round115 |
+| #43 | `EngineConfigHelper.java:1558-1568` | `setEngineLimitElo` 成对保存快照旧开关、Elo 被拒回滚开关；preset 分支同样回滚（round-172 B5 补齐中止） | compile + EloClampHarness 35 条 |
+
+**Quick win — 验证器 / 测试（15）**
+
+| 项 | 位置 | 改动 | 验证 |
+|---|---|---|---|
+| #8 | `verifier/v13/source-gate.py:1107` | helper twin 校验改为递归逐函数体逐字节比较 | source-gate 40/40 |
+| #10 | `verifier/v13/round115-fileio-null-test.py:430` | 断言 `"toPath(" not in` | round115 |
+| #11 | `verifier/v13/round115-engine-teardown-test.py`（ack 锁体断言） | ack owner 守卫与 held-move 写入必须同一 `_goStartAckLock` 体 | round115 |
+| #12 | `verifier/v13/round115-engine-teardown-test.py`（C01 写入边界） | `_pendingBestmoveDiscards == 1`（原 `> 0`） | round115 |
+| #17 | `verifier/v13/round114-run-all.py:81` | 子进程 `encoding="utf-8", errors="replace"` | round114 696 |
+| #18/#19 | `verifier/v13/round114-recovery-v2-contract-test.js:337,64` | 持久化内容相等与第二个 dispatch 顺序断言 | round114 696 |
+| #22 | `verifier/v13/round114-init-recovery-test.py:696` | `publish_is_production` 标记；仅历史 `--git-rev` stub 跳过 3 条发布身份检查 | round114 696 |
+| #24 | `verifier/v13/round114-game-runtime-contract-test.js:1017` | 缓存注入 -1/1.5/2006 垃圾键 | round114 696 |
+| #25 | `verifier/v13/round114-game-runtime-contract-test.js:861` | history clocks 用 999 与分支记录区分 | round114 696 |
+| #26 | `verifier/v13/round113-eval-contract-test.js:209` | Elo 初值改 3190（非默认） | round113-eval 58/58 |
+| #27 | `verifier/v13/round112-saf-i18n-test.py:136` | `_strip_java_comments` 后提取 cleanup JS | round112 8/8 |
+| #28 | `verifier/v13/round112-progress-benchmark.py:371` | 分配量采集 <0 抛错 | round112 8/8 |
+| #29 | `verifier/v13/round112-pgn-rename-test.py:452` | 轮询 writer 进入 `BLOCKED` 再放行 | round112（pgn-rename 56/56） |
+| #30 | `verifier/v13/round112-o03-batch-test.py:149-182` | brace 匹配提取 readyok 分支体，恰一次 `onEngineReadyOk()` | round112 8/8 |
+
+**Quick win — JS / 页面（6）**
+
+| 项 | 位置 | 改动 | 验证 |
+|---|---|---|---|
+| #1 | `src/main/assets/stats.html:4260` | `%` 转义行判断移到 brace-depth 记账之前 | round114 696 |
+| #47 | `src/main/assets/chess.src/ui-interactions.js:1929` | 摆棋 restore 后静默退出继续原局（`_finishToggleSetupExit`） | round114 696（重建 bundle） |
+| #51 | `src/main/assets/stats.html:2934` | 结果记号右边界 `(?!\w)` | round114 696 |
+| #52 | `src/main/assets/stats.html:3109` | SAN 后缀集扩为 `[+!#?]` | round114 696 |
+| #53 | `src/main/assets/stats.html:2691,5271,5491` | 三处 `[FEN "..."]` 允许无空白、非引号分支仍要求空白 | round114 696 |
+| #57 | `src/main/assets/stats.html:988`；`chess.src/tablebase.js:403` | RAV 最外层进出补空格（twin 同步） | round96 / round114 |
+
+**Heavy lift（3 项 / 4 条）**
+
+| 项 | 位置 | 改动 | 验证 |
+|---|---|---|---|
+| #36 | `StockfishNative.java`：`stopAndWaitForBestmove`（1539+）、`sendUciCommand` 写边界（4928-5031）、`stopPonder`（6818-6836）、`engineStop`（6920-6930） | 统一未领取搜索账本 `_goClaimSeq < _goDispatchSeq`；所有停止/超时/写边界只在未领取时登记 discard 并推进 claim；wait 收尾仅在 claimed/answered/discard 时推进 | round115 172（含 StopWaitLedgerHarness 9 条）、compile |
+| #46/#50 | `src/main/assets/chess.src/tablebase.js:216`；`src/main/assets/stats.html:801` | 自包含 `_pgmResultSplit`：深度 0 主线终止符 + 下一局起点（`[` / `\d+\.`）切分，twin 逐字节一致并注入 `_pgnWorkerSource()` | round96 62/62、o04 262/262、r67-bench OK、source-gate 40/40 |
+| #33 | `verifier/runs/round96-behavior-checks.js:374`（`CLEAN_SANDBOX_PREAMBLE`）+ 探针 | stats-parse / setters 迁入 `vm.createContext(Object.create(null))` 干净 realm + in-realm 桩；2 条 `console.log.constructor` 逃逸负例；`<script>` 正则 `/i` | round96 62/62 |
+
+- round-171 bundle：两次重建逐字节一致 **33,284 LF / 2,051,692 B / 97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56**；v11/v13 pin、9 处台账头、wiki facts 同步（当轮实跑计数 688/157/37/58/26/51/20/8 已在 round-172 重跑复核：696/172/37/58/26/62/20/8）。
+- 附注（round-171 遗留）：4 个夹具 `<script>` 正则已在 round-172 全部改为大小写兼容（不再「本轮不做」）。
+
+---
+
+## round-172 (2026-12-18) — round-171 收口 + 安全审计中危线性化（增量补丁，基线 upload@dc2be522）
+
+- **输入 / 基线**：`upload@dc2be522`（round-171 三包已直推/上传并由 Auto Unzip `dc2be522` 落地，工作树与该提交内容一致）。本轮是**增量补丁**（只含 172 修改文件），不再整包重发 round-171。依据：《Regalia-round171-补丁完整性检查报告.md》（5 ⚠️ + 交付/文档问题）与《安全审计.md》（中危 1）。
+- **172-A1（E1 运行时守卫）**：`StockfishNative.java:1559` `_wasPondering` 分支改为 `if (_goClaimSeq < _goDispatchSeq)` 才 `_pendingBestmoveDiscards++` / `_goClaimSeq = _goDispatchSeq`。不照报告字面加 `_goIssuedForCurrentState`——该方法入口（1522 行）已先把它清为 false，加它会永不登记。**红→绿**：旧实现上 `StopWaitLedgerHarness` 9 条中 `_wasPondering with an already-claimed dispatch arms NO discard` 失败（passed=8 failed=1），新实现 9/9。
+- **172-A2（E1 五问设计说明）**：
+  1. 等待期间硬停：`engineStop()` 在 `_discardFlagLock` 内按 `_goClaimSeq < _goDispatchSeq` 登记 1 个 pending discard 并推进 claim；等待线程超时后发现 claim 已结清，不再重复登记。
+  2. 超时 `_unclaimed == false` 的证明：`_goClaimSeq == _goDispatchSeq` 只可能来自「reader 在 `_discardFlagLock` 内领取并置 claim」或「某停止路径在同一锁内登记 discard 并置 claim」，两者都意味着该 dispatch 已有归属，超时分支无需再记。
+  3. `_goClaimSeq` 推进点：`stopAndWaitForBestmove` 的 `_wasPondering`（仅未领取）/超时（仅未领取）/wait 收尾（仅 `_latchConsumedByReader || _discardArmedForWait || _stopWaitAnswered`）、`engineStop`/`stopPonder`（仅未领取）、写边界取消/IOException 回滚（该 go 从未到达引擎，直接按已结清记账）、reader 领取（必置 claim）。
+  4. 下一次搜索拒绝迟到结果：新搜索 `_goDispatchSeq++` 后 claim 仍停在旧值 → 未领取；延迟 bestmove 到达时 `_pendingBestmoveDiscards > 0` 先在 `_discardFlagLock` 内消费并 return，不进入 `handleBestMove`；该搜索自己的 bestmove 在 discards 归零后被正常领取。
+  5. 锁序：`stateLock → _discardFlagLock`（engineStop/hard-stop 写入序）、`_stopLatchLock → _discardFlagLock`（超时分支内嵌，未见反向）；`_discardFlagLock → _goStartAckLock` 仅在 reader 领取侧，`stopAndWait`/`engineStop` 不取 `_goStartAckLock`，无环路。`_wasPondering` 特殊说明：该方法入口已清 `_goIssuedForCurrentState`，只以 unclaimed 账本判断；已有结构断言在 `round115-engine-teardown-test.py:1120` 等三路锁体。
+- **172-A3（E1 行为断言）**：`round115-engine-teardown-test.py` 新增 `StopWaitLedgerHarness`（真实生产 `stopAndWaitForBestmove` 抽取执行，`STOP_WAIT_HARNESS` 定义在 563 行，1191 行注入）9 条：超时+硬停只记 1 个 discard / 状态复位并发送 stop / 迟到 A 被吞且 C 被接受 / `_wasPondering` 已领取不记 discard（**旧实现红**）/ 未领取仍记 1 个 / reader 应答 latch 不记 discard / 纯超时记 1 个且 A 吞 C 收；另加 stopPonder、engineStop、stopAndWait 三路账本结构断言（锁体内）。
+- **172-A4（G1 伪造探针）**：`round96-behavior-checks.js:929` 篡改探针（候选 realm 覆盖 `JSON.stringify`/`JSON.parse`/`Object.prototype.toJSON` 后，父进程仍收到真实 bridge 值 64 而非 999）；`decodeWorkerLine`（101 行）抽出为纯函数并做 fail-closed 矩阵（错 token / 多字段 / 错 stage / 错版本 / 两行 / 数组 / 非 JSON 全部拒绝 + 合法单行接受），round96 51→62。
+- **172-A5（F1/F2 边缘与 twin）**：`splitContracts` 追加 6 类输入（单行两局 →2、连续行无空行 →2、变例内终止符 →1、注释内终止符 →1、`1/2 - 1/2` 后走子号 →2、结果后下一局以 `[` 开头无空行 →2），并加显式 twin 一致汇总断言；`a03ParseInputs` 加 `g2oneline`，断言 `multiGame=true` 且只保留 e4 e5。注：多行 tag-only 头紧跟上一局结果时，现有外层扫描会多切出一个 tag-only 块（历史行为，本轮未改切分器，只记录边界）。
+- **172-A6（B5 preset 中止）**：`EngineConfigHelper.java:1675-1697` 1–6 preset 分支改为 `pairSaved` 布尔：第一项被拒直接 `pairSaved=false`；第二项被拒回滚开关（`!prevLimit` 时）；`if (!pairSaved) return;` 跳过 `UCI_LimitStrength true` / `UCI_Elo` / `onGameDifficultyChanged`。**红→绿**：旧实现 3 条检查 FAIL（仍发 true UCI 与回执；第一项被拒也仍发），新实现 35/35（补测回滚写入被拒时仍中止所有 UCI/JS 发送）。
+- **172-A7**：`round113-eval-contract-test.js:142`、`round114-heatmap-contract-test.js:30`、`round114-stats-tactics-contract-test.js:29`、`round114-ui-feedback-contract-test.js:67` 的 `<script>` 提取正则统一为 `/<script\b[^>]*>([\s\S]*?)<\/script>/i`（与 round96 一致），CodeQL `js/bad-html-filtering-regexp` 5 处全消。
+- **172-B1（安全审计中危）**：`src/main/assets/stats.html:2816` 新增 `_firstSecondsMarker(text)` 线性扫描器并在 `2962` 调用，替换 `comment.match(/(\d+(?:\.\d+)?)s/)`。根因：旧正则在无 `s` 的长数字串上对每个起始位置重扫整串（Θ(N²)，审计实测 20k/40k/80k 位 0.67/3.15/12.2s）；新扫描器线性（每个数字串至多扫两遍，无回溯正则），与旧 `match[1]` 在 200,000 随机差分样本 + 22 个手选样例上逐项一致（0 mismatch）。未用 `replaceAll`/`.at`/`structuredClone`/`Object.hasOwn`（source-checks 25/25 通过）。
+- **172-B2（回归）**：`round114-stats-tactics-contract-test.js:390+` 新增 8 条（stats-tactics 64→72）：500 样例差分、`{1.25s}/{0.5s}/{12s}/{D22}`、嵌入 `{abc 0.5s e4}`、`[%clk]` 剩余时钟、scanWork 线性（`charCodeAt` 已纳入插桩）、1000ms 子进程 watchdog 报旧正则超时 + 生产 `extractMoveTimes` 端到端 200,000 位数字注释在预算内完成 + 源码不再含旧 `comment.match(...)` 调用。边界：未做真机 ANR 验证，证据为 watchdog + 差分 + 复杂度。
+- **172-C1（门禁收敛）**：`verifier/v13/source-gate.py:793` 与 `verifier/v11/source-gate.py:642` 将 `.uploads/` 宽前缀改为精确路径（PR #80 遗留的 PR #77 review PDF 文件名逐字登记），`allowed_prefixes` 移除 `.uploads/`；两门禁内嵌 `.uploads/evil.pdf` 负例自检（命中允许集即 `SystemExit`），check 数不变（v13 40/40、v11 27/27、integration 20/20 & 19/19）。
+- **172-C2/C3（文档/计数）**：本文件上文 round-171 表格 + 本段；`README.md` 顶部改实跑口径；`verifier/README.md` round-172 段；`docs/wiki/Verification.md` 计数与 `fact:v11-gate-lines` 978 / `fact:v13-gate-lines` 1166；`docs/wiki/Architecture.md`、`Code-Map.md` `fact:java-lines` 21,592；9 处台账头改 `round-172，2026-12-18`（bundle 哈希/字节/LF 不变）。
+- **172-C0（R172-01 CI lint 收口）**：2026-12-18T01:17:57Z 重跑的 Android CI lint job `154818124928` 中 `Run Android lint` 于 01:18:54Z success，workflow run `50197978510` 整体 SUCCESS；首次 job `154811886506` 的 exit 1 在本地同树 `lintDebug`（0 errors / 51 warnings，exit 0）无法复现，判定为瞬时 runner/环境失败而非代码回归，未修改 workflow（保留现有 `if: always()` lint report 上传）。根因未能从公开日志取得，不宣称已定位。
+- **172-C4（R172-10 PR #68 集成决策）**：本地 `origin/main@21df062` 与 `origin/upload@dc2be52` 合并预演产生 **85 个冲突文件**（42 个双方修改 UU + 43 个 add/add AA），覆盖 `build.gradle`、`.github/workflows/android-ci.yml`、核心 Java/JS、stats/chess.html 与 verifier；本轮决定**不把 main 合入 upload、不改写 upload 历史**，作为独立集成批次处理（PR #68 保持 conflict/blocked 记录，CodeRabbit 仍因 207 文件超限 skipped）。
+- **172-C5（round-172 收口状态 / 优先级 / 风险 / 未做决策）**：R172-01（P0）以 Android CI 重跑 job `154818124928` success 收口，风险是首次失败根因未定位，若复发需取认证 job 日志并把 workflow 修复单独手动上传（workflow 不入 `upload.zip`）；R172-02/03/05/06/07（P1/P2）原检查已确认完成；R172-04/08（P2）已补“回滚写入被拒仍早退”断言与 `.uploads/evil.pdf` 负例并实跑通过；R172-09（P1）已完成文档/计数同步并交付《Regalia-round172-交付报告.md》；R172-10（P1）明确延期：PR #68 保持 blocked，main 与 upload 的 85 个冲突文件作为独立集成批次处理，不改写 upload 历史。**未做决策**：本轮不合并 main→upload、不改动 `.github/workflows/android-ci.yml`、不重跑完整 35 项原电池（原实现记录见 README，本轮只复核关键套件）、Chromium 714 与 `lintRelease`（无 release keystore）。
+- **验证（本地实跑）**：`compileDebugJavaWithJavac` BUILD SUCCESSFUL；`lintDebug` 0 errors / 51 warnings（25 条 `UnknownIssueId` 来自 `lint.xml`；`lintRelease` 无 release keystore 未跑）；Android Lint 重跑 job `154818124928` success；round114 11 / 696（Chromium 12 / 714 未跑）；round115 5 / 173；round116 3 / 37；round113-eval 58/58；workflow 26；round96 62/62；round112 8/8（pgn-rename 56、round166 36、atomic 20）；o04 262/262；source-checks 25/25；r67-bench OK；source-gates 40/40 & 27/27（v11 978 行 / v13 1166 行，`.uploads/evil.pdf` 负例自检通过）；integration 20/20 & 19/19；wiki 三项 OK；关键套件复核记录与未跑项（Chromium 714、lintRelease、完整 35 项原电池）见独立交付报告。
+- **bundle**：未改 `chess.src`（仅 `stats.html` 改动，不在 bundle），`chess.html` 保持 `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56` / 33,284 LF / 2,051,692 B。

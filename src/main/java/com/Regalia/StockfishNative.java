@@ -1556,8 +1556,15 @@ public class StockfishNative {
                 // v1.2.4 round-171 (#36): one discard for the stopped ponder and record the
                 //   dispatch as accounted, so a later stop path cannot arm a second discard for
                 //   the same bestmove (unclaimed ledger: _goClaimSeq < _goDispatchSeq).
-                _pendingBestmoveDiscards++;
-                _goClaimSeq = _goDispatchSeq;
+                // v1.2.4 round-172 (E1): only an UNCLAIMED dispatch owes a discard. When the
+                //   reader already claimed this ponder's bestmove (_goClaimSeq == _goDispatchSeq)
+                //   arming another pending discard would swallow the NEXT search's bestmove.
+                //   Do NOT re-read _goIssuedForCurrentState here — it was cleared at method
+                //   entry (round-95 C9); _wasPondering itself already proves a go was submitted.
+                if (_goClaimSeq < _goDispatchSeq) {
+                    _pendingBestmoveDiscards++;
+                    _goClaimSeq = _goDispatchSeq;
+                }
             }
             synchronized (stateLock) {
                 currentState = STATE_NONE;

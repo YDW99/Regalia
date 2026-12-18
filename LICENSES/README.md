@@ -1,4 +1,4 @@
-> **当前 bundle 摘要（round-171，2026-12-17）**：`chess.html` SHA-256 `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56`
+> **当前 bundle 摘要（round-172，2026-12-18）**：`chess.html` SHA-256 `97c8cc1d2007205ca568b8c90299e3c5bc6649f3afaafb9c7f324a0a7032ff56`
 > / 2051692 B / 33284 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 

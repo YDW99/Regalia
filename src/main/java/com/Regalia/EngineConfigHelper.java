@@ -1672,16 +1672,23 @@ public class EngineConfigHelper {
             eloForJs = elo;
             // v1.2.4 round-138b: the preset pair is written under the SAME boundary as the
             //   settings-panel entry — a level-8 read must never see `true` with the old Elo.
+            // v1.2.4 round-172 (B5): a refused pair save must ABORT the preset — the round-171
+            //   rollback restored the stored switch but still sent UCI_LimitStrength true /
+            //   UCI_Elo and the JS receipt, leaving the runtime at true while disk said false.
+            //   Same return semantics as setEngineLimitElo().
+            boolean pairSaved = false;
             synchronized (_limitEloPairLock) {
                 // v1.2.4 round-171 (#43): same pair rollback as setEngineLimitElo — a refused Elo
                 //   write must not leave the switch turned on with the old Elo.
                 final boolean prevLimit = callbacks.getEngineLimitElo();
-                if (persistField(callbacks.setLimitEloField(true), PREF_LIMIT_ELO)
-                        && !persistField(callbacks.setEloField(elo), "elo")
-                        && !prevLimit && !callbacks.setLimitEloField(prevLimit)) {
-                    Log.w(TAG, "failed to roll back limitElo switch after preset elo save refusal");
+                if (persistField(callbacks.setLimitEloField(true), PREF_LIMIT_ELO)) {
+                    pairSaved = persistField(callbacks.setEloField(elo), "elo");
+                    if (!pairSaved && !prevLimit && !callbacks.setLimitEloField(prevLimit)) {
+                        Log.w(TAG, "failed to roll back limitElo switch after preset elo save refusal");
+                    }
                 }
             }
+            if (!pairSaved) return;
             synchronized (_engineOptionSendLock) {
                 if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                     callbacks.sendUciCommand("setoption name UCI_LimitStrength value true");
