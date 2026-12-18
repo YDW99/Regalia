@@ -795,3 +795,37 @@ asserted here.
 - 修复 PR #82 目标：`redoMove()` 先 `_applyGameOver()` 再 `_restoreClocks()` 时，若落到可申领和棋局面，`_applyGameOver()` 会打开申领提示并冻结棋钟（`_pauseGameClock()`），但随后 `_restoreClocks()` 无条件清除 `window._clockPauseStart` 且重启 tick；`_declineDrawClaim()` 的 `_resumeGameClock()` 因标记已丢直接返回，提示等待时长在下一 tick 被扣入行棋方棋钟，可导致超时判负。现 `_restoreClocks()` 在 `showDrawClaimPrompt` 为真时保留暂停标记（interval 保持运行，`_tickGameClock` 凭暂停标记与提示状态早退，decline 后棋钟继续计时而不再停摆），普通 undo/redo 行为不变。
 - 测试：`round114-game-runtime-contract-test.js` 新增 R176 两条行为断言（修复前红灯 marker=null/display=20，修复后绿灯 marker 保留、提示期间 tick 不扣时、decline 后 timer=true 且 display=30）；round114 当前计数 game-runtime 243、round114 总数 735→737、Chromium 753→755。
 - Bundle 两次确定性重建一致：33,418 LF / 2,061,710 B / SHA-256 `ed4a71ad6c81800585b4ac8d4633b954dd51fb76b4ddd4b6cdf7be83634eb5c6`；v11/v13 `BUNDLE_SHA256`、9 份台账头与 wiki `fact:*` 同步更新，v13 门禁内 `source_archive.py` 的 SHA-256 钉死随新文件更新。
+
+## round-178 (2026-12-19) — PR #83 test-only coverage gap closure for round-176/175 branches (bundle unchanged)
+
+- Extended `verifier/v13/round176-fix-contract-test.js` (23 → 46 checks) with
+  behavior/negative contracts for branches the round-176/175 fixes changed but
+  previously only source-regex or single-path asserted:
+  - B-04 drives the real `touchstart`/`touchmove`/`touchend`/`touchcancel`
+    listeners (empty touchlist no-op, 300 ms suppression fallback, cancel clears
+    flag + timer); B-05 asserts the resigned request epoch, go-ack watchdog and
+    late `onBestMove`/`onEngineGoFailed` rejection; B-07 covers both the
+    non-numeric-coordinate and diverged-replay placeholder branches; B-08
+    replaces the placeholder timeout check with a fake-timer assertion that a
+    30 s timeout rejects every parked worker task and terminates it; B-09 adds
+    negative/NaN/past-end and last-index toggle cases; B-13 covers the paste/FEN/
+    PGN-file wrappers; B-14 adds the id-less receipt positive settlement path;
+    B-15 adds DEL stripping and the 30-char cap; B-17 covers no-piece-at-from,
+    spurious `(none)` and terminal `(none)`.
+  - P1-06 redo landing on checkmate re-applies game over; P1-07 missing review
+    base plus `0:` sentinel leave the eval cache/token untouched; P1-08 a
+    pre-reset eval callback cannot overwrite the display; P1-09 exception
+    releases the PGN-cache guard and null placeholder records are tolerated;
+    P1-10 cancel vs empty-string tag edits.
+- `verifier/v3/round54-pr56-triage.js` V3-49 gate updated to the round-176 B-10
+  position-key gate (was stale on the old board-only shape).
+- Counts: round114-run-all 12 scripts / **760** assertions (Chromium opt-in 13 /
+  **778**); round176-fix-contract 46/46; round115 5/181; round116 3/37;
+  round112 8/8; round113-eval 58/58; round113-workflow 26/26; round96 67/67;
+  source-checks 28/28; atomic 20/20; r62 negative OK (13 gates, baseline debt
+  isolated); v13/v11 source-gate 40/40 & 27/27; integration 20/20 & 19/19; wiki
+  gates OK. Bundle unchanged from upload round-177 (33,418 LF / 2,061,710 B /
+  `ed4a71ad…`), generated `chess.html` byte-identical to source assembly and
+  `build-chess.py` output.
+  Red checks in a scratch copy (guard removal) made each new negative assertion
+  fail before restoring green.

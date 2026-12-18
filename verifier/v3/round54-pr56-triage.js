@@ -797,7 +797,12 @@ ok('V3-49 tablebase query callbacks ownership-gated (_tbLoadingOwner fresh-objec
      if (!/const _boardAtQuery=gameState\.board;\n[\s\S]{0,400}?const _myOwnerToken=\{\};\n_tbLoadingOwner=_myOwnerToken;/.test(tb)) return false;
      const gatedLower = "if(_tbLoadingOwner===_myOwnerToken){_tbLoading=false;_tbLoadingOwner=null;}";
      if ((tb.match(new RegExp(gatedLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length !== 2) return false;
-     if (!/if\(gameState\.board===_boardAtQuery\)\{\nif\(d\)\{const bm=bestMoveFromTablebase\(d\);if\(bm\)\{autoSelectTablebaseMove\(bm\.uci\);\}\}\n\}/.test(tb)) return false;
+     // v1.2.4 round-176 (B-10): board identity alone misses in-place moves, so the
+     //   autoSelect gate now also requires the captured position key to match.
+     const posKeyGate="if(gameState.board===_boardAtQuery\n"
+       +"   &&(_posKeyAtQuery===null||(typeof _positionKey==='function'&&_positionKey(gameState)===_posKeyAtQuery))){\n"
+       +"if(d){const bm=bestMoveFromTablebase(d);if(bm){autoSelectTablebaseMove(bm.uci);}}\n}";
+     if (!tb.includes(posKeyGate)) return false;
      if (/probeTablebase\(gameState\)\.then\(function\(d\)\{\n_tbLoading=false;/.test(tb)) return false;
      // v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): game-logic's
      //   cross-module writes are routed through tablebase.js's accessors —
