@@ -123,9 +123,11 @@ function _restoreClocks(snap){
   //   before a claim left behind — the next _pauseGameClock() would skip the settlement.
   // v1.2.4 round-176 (PR #82 redo claim-prompt follow-up): a redo landing on a claimable position
   //   runs _applyGameOver() BEFORE _restoreClocks(), and that opens the draw-claim prompt and
-  //   freezes the clock. Clearing/skipping that freeze here charged the prompt wait to the
-  //   player on decline (and could flag-fall). Keep the marker/interval stopped while the
-  //   prompt is still open; normal undo/redo without a prompt keeps the round-136 reset.
+  //   freezes the clock. Clearing that freeze here charged the prompt wait to the player on
+  //   decline (and could flag-fall). Keep the pause marker while the prompt is still open; the
+  //   tick interval keeps running because _tickGameClock early-returns on the marker and on
+  //   showDrawClaimPrompt — stopping it left the clock dead after a decline (round-177).
+  //   Normal undo/redo without a prompt keeps the round-136 reset.
   //   NOTE: `showDrawClaimPrompt` is NOT a local/parameter of this function — it is the
   //   module-level `let` declared in ui.js. All chess.src/*.js files are inlined into ONE
   //   <script> block by build-chess.py, so that binding is visible here at runtime; the
@@ -173,7 +175,7 @@ function _restoreClocks(snap){
   //   clock values. Matches initGameClocks's interval setup exactly.
   if(typeof gameClockTimerId!=='undefined'){
     if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
-    if(typeof _tickGameClock==='function'&&!gameOver&&!_claimPauseLive){
+    if(typeof _tickGameClock==='function'&&!gameOver){
       gameClockTimerId=setInterval(_tickGameClock,200);
     }
   }
