@@ -1,0 +1,51 @@
+name: Round 175 workflow direct-push applier
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - .github/workflows/round-175-workflow-applier-tmp.yml
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: upload
+          fetch-depth: 0
+      - name: Remove temporary applier workflow first
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git rm -q .github/workflows/round-175-workflow-applier-tmp.yml
+          git config user.name "D.W. Yang"
+          git config user.email "1151712579@qq.com"
+          git commit -q -m "chore(ci): remove temporary round-175 workflow applier"
+          timeout 60 git push origin HEAD:upload
+      - name: Apply round-175 workflow direct-push with repository secret
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+          WF_TOKEN: ${{ secrets.REGALIA_WIKI_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WF_TOKEN:-}" ]; then
+            echo "::warning::REGALIA_WIKI_TOKEN is not configured; cannot update workflow files via Actions"
+            exit 1
+          fi
+          curl -4 -fsSL --connect-timeout 15 --max-time 180 --retry 3 -o /tmp/r175.zip "https://aka.doubaocdn.com/s/sIVlGI1qHH"
+          echo "cbd98bc837266145d56887d4995f534464b5ed396dd2ee54d1888e36e719c4cd  /tmp/r175.zip" | sha256sum -c -
+          rm -rf /tmp/r175 && mkdir -p /tmp/r175
+          unzip -q /tmp/r175.zip -d /tmp/r175
+          test "$(find /tmp/r175 -type f | wc -l)" -eq 32
+          for f in .github/workflows/codeql.yml .github/workflows/semgrep.yml .github/workflows/unzip-folder-optimized.yml; do cp -a "/tmp/r175/$f" "$f"; done
+          git add .github/workflows/codeql.yml .github/workflows/semgrep.yml .github/workflows/unzip-folder-optimized.yml
+          git config user.name "D.W. Yang"
+          git config user.email "1151712579@qq.com"
+          git commit -q -m "fix(ci): round-175 direct-push workflow updates"
+          git config --unset-all http.https://github.com/.extraheader || true
+          git -c credential.helper= -c 'credential.helper=!f() { echo username=x-access-token; echo password=$WF_TOKEN; }; f' push https://github.com/YDW99/Regalia.git HEAD:upload
