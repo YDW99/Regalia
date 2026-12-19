@@ -273,7 +273,7 @@ function checkDocumentationContracts() {
     assert.equal(hits.length, 1, `${required} is not invoked exactly once on the battery path`);
     assert.equal(hits[0].depth, 0, `${required} sits inside a branch that may never run`);
     // round-169 (#95/#96/#97): only a TOP-LEVEL run_queued is reachable; a flush
-    // parked inside a branch (e.g. if false) must not satisfy the deferred check.
+    //   parked inside a branch (e.g. if false) must not satisfy the deferred check.
     assert.ok(!hits[0].deferred || (battery.flushAt > hits[0].at
       && battery.flushes.some((flush) => flush.depth === 0 && flush.at > hits[0].at)),
       `${required} is deferred and never flushed by a top-level run_queued`);
@@ -545,7 +545,7 @@ async function main() {
   const publicBody = hostile.calls.comments[0].body;
   assert.ok(!publicBody.includes('https://'));
   // v1.2.4 round-161 (N04): any scheme URL must be removed, not only http(s)/www — the
-  // sanitizer pattern is broadened to `[a-z][a-z0-9+.-]*://` and this asserts it.
+  //   sanitizer pattern is broadened to `[a-z][a-z0-9+.-]*://` and this asserts it.
   assert.ok(!publicBody.includes('ftp://'));
   assert.ok(!publicBody.includes('sftp://'));
   assert.ok(!publicBody.includes('www.evil.example'));
@@ -559,8 +559,8 @@ async function main() {
 
   // v1.2.4 round-168 (E03): RFC 3986 schemes do not require "//" after the colon.
   // v1.2.4 round-171 (#7): the generic scheme pattern also ate plain "WebView:无法打开文件"
-  // text, so the sanitizer now strips only :// URLs, the explicit non-// URI schemes and
-  // www. — the fixture is updated to that allow-list and a new contrast case is added.
+  //   text, so the sanitizer now strips only :// URLs, the explicit non-// URI schemes and
+  //   www. — the fixture is updated to that allow-list and a new contrast case is added.
   const schemeOnly = summarySandbox(
     'data:text/plain,hello mailto:user@example.com javascript:alert(1) sms:12345');
   await execute(summaryScript, schemeOnly.sandbox);
@@ -583,7 +583,7 @@ async function main() {
   pass('a Word:description colon text is preserved instead of being treated as a scheme URL');
 
   // v1.2.4 round-167 (K87): the mixed fixture above cannot tell "address removed" from
-  // "address Markdown-escaped" — a www-only answer pins the replaced text itself.
+  //   "address Markdown-escaped" — a www-only answer pins the replaced text itself.
   const wwwOnly = summarySandbox('www.evil.example');
   await execute(summaryScript, wwwOnly.sandbox);
   assert.equal(wwwOnly.calls.comments.length, 1);
