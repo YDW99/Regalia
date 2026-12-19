@@ -1,8 +1,8 @@
 # Kimi Code Reviewer 接入说明（YDW99/Regalia）
 
 > 目标 Action：`howardpen9/kimi-code-reviewer`（社区维护，MIT）；2026-12-19 起钉
-> Regalia fork `YDW99/kimi-code-reviewer@03663f7f0d266e663adc661d50116ff23c5da21e`
-> （仅把客户端请求超时从 300 s 提到 900 s，其余与上游 `460ade8b` 相同，见 §5 第 9 条）
+> Regalia fork `YDW99/kimi-code-reviewer@75da513e77f7472b274faa4e3d224fb622e6a15a`
+> （仅把客户端请求超时从 300 s 提到 900 s，且计时器覆盖到响应正文读取完成；其余与上游 `460ade8b` 相同，见 §5 第 9 条）
 > 当前落地：**round97 — 选项 A（合规更正）**：保留 **v2**（钉 commit
 > `460ade8bd46be58626af4e6242295742b27c86b9`），默认凭据改为
 > **Moonshot 开放平台按量付费 key**，**移除 UA shim**
@@ -284,10 +284,12 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
    `action/dist/index.js`）。PR #84 的审查请求用了 47,996 输入 tokens，在 300 s
    整被该超时 abort（报错 `This operation was aborted`，Moonshot 侧同一秒已生成
    完 4,789 输出 tokens），导致 check-run failure 且无 review。现钉 fork
-   `YDW99/kimi-code-reviewer@03663f7f0d266e663adc661d50116ff23c5da21e`：
+   `YDW99/kimi-code-reviewer@75da513e77f7472b274faa4e3d224fb622e6a15a`：
    新增 `action/dist/entry.js` 包装入口，仅对 `/chat/completions` 请求丢弃上游的
-   300 s signal 并改为 900 s 上限，其余请求与上游 bundle 均未改动。升级上游前
-   先确认其是否已提供可配置超时。
+   300 s signal 并改为 900 s 上限；计时器在发出请求时启动，直到响应正文读取方法
+   （`res.json()` / `res.text()` 等）成功或失败后才清除，因此同时覆盖等待响应头
+   和等待响应正文（PR #85 的 CodeRabbit 建议）。其余请求与上游 bundle 均未改动。
+   升级上游前先确认其是否已提供可配置超时。
 
 ---
 
