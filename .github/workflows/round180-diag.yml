@@ -1,0 +1,40 @@
+name: round-180 diag
+
+on:
+  push:
+    branches:
+      - upload
+    paths:
+      - .github/workflows/round180-diag.yml
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: upload
+          fetch-depth: 1
+      - name: diag node check
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "::notice::node=$(node --version) which=$(command -v node)"
+          python3 - <<'PY'
+          import zipfile, pathlib
+          with zipfile.ZipFile('upload.zip') as z:
+              pathlib.Path('/tmp/ui_from_zip.js').write_bytes(z.read('src/main/assets/chess.src/ui.js'))
+          PY
+          sha256sum /tmp/ui_from_zip.js src/main/assets/chess.src/ui.js
+          set +e
+          node --check /tmp/ui_from_zip.js 2>/tmp/err1
+          rc1=$?
+          node --check src/main/assets/chess.src/ui.js 2>/tmp/err2
+          rc2=$?
+          echo "::notice::rc_zip=$rc1 rc_repo=$rc2"
+          if [ $rc1 -ne 0 ]; then echo "::error::zip err: $(head -5 /tmp/err1 | tr '\n' ' ')"; fi
+          if [ $rc2 -ne 0 ]; then echo "::error::repo err: $(head -5 /tmp/err2 | tr '\n' ' ')"; fi
+          if [ $rc1 -ne 0 ] || [ $rc2 -ne 0 ]; then exit 1; fi
