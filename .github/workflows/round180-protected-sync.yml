@@ -26,8 +26,8 @@ jobs:
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           BASE=a355101707a48c8c951778e5c7bffe95ab7e937d
-          curl -fsSL --retry 3 -o /tmp/round180-patch.zip "https://aka.doubaocdn.com/s/CpUnoJNTTQ" || fail "curl download failed"
-          echo "::notice::downloaded $(stat -c%s /tmp/round180-patch.zip) bytes"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 60 -o /tmp/round180-protected.zip "https://aka.doubaocdn.com/s/B08Qu8oanq" || fail "curl download failed"
+          echo "::notice::downloaded $(stat -c%s /tmp/round180-protected.zip) bytes"
           cat > /tmp/apply_round180.py <<'PY'
           import hashlib, pathlib, zipfile
           targets = {
@@ -40,7 +40,7 @@ jobs:
               'verifier/v13/round180-a11y-contract-test.js': '298092a20988bf506663d801fa605e4e008d6a8a9a897f8ff9a6c2d2c5469ef4',
               'verifier/v13/round180-a11y-chromium.py': 'c975879f8c533f64518225d95dd117cdb6fff56ecfc22bcc5cbba1b42ef0b392',
           }
-          with zipfile.ZipFile('/tmp/round180-patch.zip') as z:
+          with zipfile.ZipFile('/tmp/round180-protected.zip') as z:
               for path, expected in targets.items():
                   data = z.read(path)
                   actual = hashlib.sha256(data).hexdigest()
