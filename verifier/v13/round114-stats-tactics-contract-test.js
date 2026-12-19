@@ -272,11 +272,24 @@ function renderWithEvals(pgn,evals){
 }
 // v1.2.4 round-166 (B15): both import entry points clear the FEN view selection.
 {
-  run("globalThis.__b15RenderCalls=0;render=function(){__b15RenderCalls++;};prompt=function(){return '1. d4 d5 *';};document.querySelector=function(){return null;};_haptic=function(){};");
+  // v1.2.4 round-180 (D05): paste now runs through the in-page dialog instead of
+  //   window.prompt(). Stub just enough DOM for the dialog wiring, then invoke the
+  //   OK button handler with the typed PGN; same payload/render outcome is required.
+  sandbox.__b15Content=content;
+  run("globalThis.__b15RenderCalls=0;render=function(){__b15RenderCalls++;};document.querySelector=function(){return null;};_haptic=function(){};");
+  run("globalThis.__b15OldGE=document.getElementById;globalThis.__b15OldCreate=document.createElement;globalThis.__b15OldBody=document.body;globalThis.__b15Nodes={};"+
+      "document.createElement=function(){return {className:'',style:{},attrs:{},parentNode:null,isConnected:true,value:'',dataset:{},"+
+      "setAttribute:function(k,v){this.attrs[k]=String(v);},getAttribute:function(k){return Object.prototype.hasOwnProperty.call(this.attrs,k)?this.attrs[k]:null;},"+
+      "hasAttribute:function(k){return Object.prototype.hasOwnProperty.call(this.attrs,k);},addEventListener:function(ev,fn){this['_'+ev]=fn;},"+
+      "removeEventListener:function(){},appendChild:function(){},querySelector:function(){return null;},querySelectorAll:function(){return [];},"+
+      "focus:function(){},remove:function(){}};};"+
+      "document.getElementById=function(id){if(id==='content')return __b15Content;if(!__b15Nodes[id])__b15Nodes[id]=document.createElement();return __b15Nodes[id];};"+
+      "document.body={appendChild:function(){}};");
   run("_payload={pgn:null,moveRecords:null,evals:null};_fenSelected=true;_selectedMoveIdx=4;");
-  run("_statsPastePGN();");
+  run("__b15Nodes.statsPasteText=document.createElement();_statsPastePGN();__b15Nodes.statsPasteText.value='1. d4 d5 *';if(__b15Nodes.statsPasteOk&&typeof __b15Nodes.statsPasteOk._click==='function')__b15Nodes.statsPasteOk._click();");
   check(run("_fenSelected===false&&_selectedMoveIdx===-1&&_payload.pgn==='1. d4 d5 *'&&__b15RenderCalls===1"),
     'B15 paste import clears FEN selection and resets move selection');
+  run("document.getElementById=__b15OldGE;document.createElement=__b15OldCreate;document.body=__b15OldBody;delete globalThis.__b15Content;delete globalThis.__b15Nodes;");
   run("_payload={pgn:null,moveRecords:null,evals:null};_fenSelected=true;_selectedMoveIdx=4;_statsSetImportToken('b15-current');");
   run("onStatsPGNFileRead('1. e4 e5 *',false,'b15-current');");
   check(run("_fenSelected===false&&_selectedMoveIdx===-1&&_payload.pgn==='1. e4 e5 *'&&__b15RenderCalls===2"),

@@ -34,7 +34,7 @@ import xml.etree.ElementTree as ET
 #   be able to neuter the gate while source-gate.py itself stayed untouched.
 for _pin_rel, _pin_sha in {
     "verifier/v11/_gate_common.py": "6024d31732a77ec90a905e96167b1276664c9e05fcd32b217f902183a682965d",
-    "verifier/v13/source_archive.py": "dcd3c195c6adeb43ad73dc4d7745c0a601f7734a350bacfab82d8e809da1697a",
+    "verifier/v13/source_archive.py": "72ec5042081c7d432632dd141025c00adf0aa39aa0d5c548d15fb2ec1ace48fa",
 }.items():
     _pin_path = Path(__file__).resolve().parents[2] / _pin_rel
     if not _pin_path.is_file():

@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-179**（2026-12-19，基线 `upload@50235fe`）：安全 P1 + 低风险修复 + 文档同步。写沙箱收紧为 `filesDir/export` 白名单并拒绝 `.so`；缓存引擎哈希校验 fail-closed；`sh -c` chmod 路径转义；统计页失败不再自动写剪贴板（Toast）；易位消歧弹窗占用时提示不自动走子；导入结果白名单与转义；延迟重试服务 IPC 移出锁；资产 URL 精确匹配；`setTags` 按 UTF-8 字节校验；崩溃文件脱敏；持久化 KV 上限。`chess.html` 重建为 **33,420 LF / 2,061,782 B / SHA-256 `d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade`**。版本号保持 1.2.4 / 10204。
+> **交付轮次**：本树处于 **round-180**（2026-12-20，基线 `upload@a355101`）：WCAG 2.1 AA 无障碍改造（chess 棋盘/地标/对话框语义、roving tabindex、方向键、焦点圈闭与 Esc、焦点可见双环与 AA 对比度 tokens、skip link；stats.html 语言/地标/走法 listbox/页内对话框/AA 色彩与亮底深字热力图；原生 fontScale textZoom、paneTitle、降级页重试按钮与 800ms 返回兜底；新增 round180 无障碍契约与 Chromium+axe 本地证据脚本，新增 wiki Accessibility 页）。`chess.html` 重建为 **33,846 LF / 2,089,660 B / SHA-256 `ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3`**。版本号保持 1.2.4 / 10204。
 
 # Regalia ♔
 
@@ -251,7 +251,9 @@ Regalia/
 │   │   ├── round166-saf-read-generation-test.py # SAF PGN read generation receipts (round-166; run by round112 battery)
 │   │   ├── round176-fix-contract-test.js # Round-176 bundle/stats/Java log-redaction contracts (46 assertions)
 │   │   ├── round179-fix-contract-test.js # Round-179 sandbox/write-gate, import/PGN escaping, stats receipt and concurrency contracts (23 assertions)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 13 scripts / 783 PASS assertions (includes round-176 and round-179 fix contracts)
+│   │   ├── round180-a11y-contract-test.js # Round-180 WCAG 2.1 AA static/behavior contracts (125 assertions)
+│   │   ├── round180-a11y-chromium.py # Round-180 local Playwright/Chromium + axe matrix, layout and keyboard E2E (manual; axe not vendored)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 14 scripts / 908 PASS assertions (includes round-176, round-179 and round-180 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
@@ -281,9 +283,10 @@ Regalia/
 │   ├── kimi-code-reviewer-app-manifest.json # Android app manifest for the Kimi reviewer app
 │   ├── kimi-code-reviewer-app.env.example   # Env template for the Kimi reviewer app
 │   ├── round96-ROB-01-design-review.md / round96-W5-r67-bench.md / round98-sonarcloud-triage.md
-│   ├── wiki/                     # 18 pages + README.license; published by publish-wiki.yml
+│   ├── wiki/                     # 19 pages + README.license; published by publish-wiki.yml
 │   │   ├── Home.md / Installation.md / Building.md / Manual-Index.md / Releases.md
 │   │   ├── Architecture.md / Code-Map.md / Engine-Integration.md / Verification.md
+│   │   ├── Accessibility.md
 │   │   ├── Security-Posture.md / Known-Issues.md / Troubleshooting.md / License.md
 │   │   ├── Glossary.md / Contributing.md
 │   │   ├── _Sidebar.md / _Footer.md / _Page-Template.md
