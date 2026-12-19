@@ -1,0 +1,286 @@
+# =============================================================================
+# Kimi Code Review — howardpen9/kimi-code-reviewer
+# -----------------------------------------------------------------------------
+# round-97 (option A): withdrew the Kimi Code MEMBERSHIP key and the
+#   User-Agent shim. round-98 completes the compliance work:
+#     * model ID -> kimi-k3.1-pro (official, in-catalogue; the previous
+#       kimi-k2-0905 fallback came from an OUTDATED upstream .env.example and
+#       upstream's own default kimi-k2.5 is already retired)
+#     * least-privilege token, concurrency gate, fork-PR notice, content
+#       filtering, third-party processing disclosure, static regressions.
+#   See docs/kimi-code-reviewer-setup.md for the official-rule citations.
+#
+# 2026-12-19 COMPLIANCE HARDENING (no permission/trigger/credential change):
+#   * Explicit AI-generated content label appended to the generated PR review,
+#     check-run output and job summary (用户服务协议 §六 / 《人工智能生成合成内容标识办法》).
+#   * Per-PR opt-out: the `no-ai-review` label or an `<!-- no-ai-review -->`
+#     marker in the PR body makes the `review` job skip the PR entirely.
+#   * Fail-closed filename guard: if changed paths look credential-bearing
+#     (e.g. `.env*`, `*.pem`, `*.key`, `*.keystore`), skip the review instead
+#     of sending them; the upstream Action cannot redact excluded paths.
+#   * Preflight warns (without failing the advisory check) when the
+#     MOONSHOT_API_KEY Secret is missing, instead of silently showing green.
+#   * The generated label step is additive and `continue-on-error: true`; all
+#     existing advisory guarantees remain unchanged.
+#
+# TRIGGER SEMANTICS (round-98 K-10): on.pull_request.branches filters the
+#   **base** branch, NOT the head. PR #68 is upload -> main (matched by
+#   `main`); a PR targeting `upload` is matched by `upload`. D7=a keeps
+#   [main, upload]. Filtering by head branch is done in the job-level `if`.
+#   This file MUST be pushed to BOTH main and upload (same bytes); a workflow
+#   file missing on the base branch cannot produce a check run for that PR.
+#   The PR is currently mergeable_state=dirty, which may also suppress the
+#   pull_request merge ref — verify the check run after resolving conflicts.
+#
+# COMPLIANCE INVARIANTS (do not regress):
+#   * No client-identity tampering and no runtime header injection.
+#   * ONLY a Moonshot OPEN PLATFORM pay-as-you-go key (MOONSHOT_API_KEY).
+#     A Kimi Code membership key is personal-interactive-only and the two
+#     APIs are explicitly NOT interchangeable.
+#   * Never switch to a trigger that exposes secrets to forked code.
+#   * The key exists only as an encrypted Secret; never in logs or env files.
+#   * This check is ADVISORY: fail_on=never + continue-on-error. Do NOT add
+#     it to branch protection required checks.
+# .github/ is structurally skipped by the upload channel — push DIRECTLY.
+# =============================================================================
+name: Kimi Code Review
+
+on:
+  pull_request:
+    branches: [main, upload]
+    types: [opened, synchronize, reopened, ready_for_review]
+  # round-99 (CodeRabbit C1): workflow_dispatch was a DEAD ENTRY. Both jobs
+  #   gate on github.event.pull_request.* / event_name == 'pull_request', and
+  #   the upstream v2 Action's 12-step pipeline itself starts from a PR event.
+  #   A manual run skipped both jobs, so it could never perform a review.
+  #   Removed rather than left as a misleading affordance; PR triggers unchanged.
+
+# Least privilege by default; write scopes are granted ONLY to the two jobs
+# that actually need them (S1). The third-party Action never gets contents:write.
+permissions:
+  contents: read
+
+concurrency:
+  # S3: Tier0 allows 1 concurrent request / 3 RPM. Serialise all review runs
+  # for the same PR so a burst of synchronize events cannot collide with 429.
+  group: kimi-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    # v1.2.4 round-120 (R120-27): keep a JOB-level backstop (the workflow-contract
+    #   gate requires a positive job timeout) but make it LARGER than the 30-minute
+    #   step cap, so the step fires first and continue-on-error turns it into success.
+    timeout-minutes: 60
+
+    # 2026-12-19: per-PR opt-out (label or PR-body marker) is evaluated from the
+    #   event payload. Fork PRs never receive secrets and are handled by
+    #   fork-notice; draft PRs and opt-out PRs are skipped before any checkout.
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !contains(github.event.pull_request.labels.*.name, 'no-ai-review') &&
+      !contains(github.event.pull_request.body || '', '<!-- no-ai-review -->')
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+    steps:
+      - name: Preflight — verify Moonshot open-platform key is configured
+        id: preflight
+        env:
+          # A boolean only: the key itself is never placed in the shell env.
+          HAS_MOONSHOT_API_KEY: ${{ secrets.MOONSHOT_API_KEY != '' }}
+        run: |
+          if [ "$HAS_MOONSHOT_API_KEY" = "true" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Kimi Code Review skipped::Repository secret MOONSHOT_API_KEY is not configured; see docs/kimi-code-reviewer-setup.md §1.1. This advisory check stays green but no review runs."
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        if: steps.preflight.outputs.configured == 'true'
+        with:
+          fetch-depth: 0
+          # K-10f: the Action already receives github_token explicitly; do not
+          # leave a credential-bearing remote in the workspace.
+          persist-credentials: false
+
+      - name: Guard — skip review if PR touches credential-bearing files
+        # 2026-12-19: the pinned upstream Action cannot redact excluded paths
+        #   from the prompt, so fail closed here: if the PR touches credential
+        #   file names, skip the review entirely instead of sending them.
+        id: privacy_guard
+        if: steps.preflight.outputs.configured == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ! CHANGED="$(git diff --name-only "$BASE_SHA...$HEAD_SHA" 2>/dev/null)"; then
+            echo "safe=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Kimi Code Review skipped::Could not determine the changed-file list; skipping to avoid sending unexpected content."
+            {
+              echo "### Kimi Code Review skipped"
+              echo "Could not determine the changed-file list; the review was not sent."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          SENSITIVE="$(printf '%s\n' "$CHANGED" | grep -Ei '(^|/)(\.env[^/]*|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|[^/]*\.(keystore|jks|pem|key|p12|pfx))$' || true)"
+          if [ -n "$SENSITIVE" ]; then
+            echo "safe=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Kimi Code Review skipped::PR touches credential-bearing paths; the review was not sent to Moonshot."
+            {
+              echo "### Kimi Code Review skipped"
+              echo "The PR touches credential-bearing paths, so the workflow did not send the PR to Moonshot:"
+              echo
+              printf '%s\n' "$SENSITIVE" | sed 's/^/- /'
+              echo
+              echo "Ask a maintainer for a manual review if AI review is still needed."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "safe=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Kimi Code Review
+        id: kimi
+        if: >-
+          steps.preflight.outputs.configured == 'true' &&
+          steps.privacy_guard.outputs.safe == 'true'
+        # Upstream v2 tag resolved via git ls-remote + shallow clone.
+        # Audit date 2026-12-03: client sends only Authorization + Content-Type,
+        # does not spoof UA and does not print the key. Pin by SHA, not tag.
+        uses: howardpen9/kimi-code-reviewer@460ade8bd46be58626af4e6242295742b27c86b9
+        # S5: an API outage, quota exhaustion or a false-positive finding must
+        # degrade to a warning, never block a merge.
+        continue-on-error: true
+        # v1.2.4 round-120 (R120-27): the 30-minute cap used to sit at JOB level, where
+        #   reaching it cancels the whole job and continue-on-error cannot rescue it —
+        #   an advisory check could then end in a non-success state. A step-level
+        #   timeout only fails this step, which continue-on-error turns into success.
+        timeout-minutes: 30
+        with:
+          kimi_api_key: ${{ secrets.MOONSHOT_API_KEY }}
+          github_token: ${{ github.token }}
+          base_url: https://api.moonshot.cn/v1
+          # D1=a. Verify with GET /v1/models before changing. Override via the
+          # repository variable MOONSHOT_MODEL_ID without editing this file.
+          model: ${{ vars.MOONSHOT_MODEL_ID || 'kimi-k3.1-pro' }}
+          language: zh-CN
+          fail_on: never
+          # round-100 (T-15): the `config_path: .kimi-review.yml` input that
+          #   used to sit here was a DEAD INPUT — upstream v2's config/loader.ts
+          #   hardcodes the file name `.kimi-review.yml` and never reads the
+          #   workflow input. Keeping it suggested a knob that does not exist,
+          #   so it is REMOVED; the loader picks up the repository-root
+          #   `.kimi-review.yml` by default. (See the same note at the top of
+          #   .kimi-review.yml and docs/kimi-code-reviewer-setup.md.)
+          #   Nothing else in this `with:` block changed: kimi_api_key,
+          #   github_token, base_url, model, language and fail_on are byte-
+          #   identical to the previous revision.
+
+      - name: Label AI-generated review output
+        # 2026-12-19 compliance hardening: append an explicit "AI 生成" label to
+        #   the generated PR review body and the completed check-run output.
+        #   Additive only; existing check annotations are not rewritten.
+        #   Advisory: a failure here must not turn the check red.
+        if: steps.kimi.outcome == 'success'
+        continue-on-error: true
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
+        with:
+          script: |
+            const fs = require('fs');
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pull_number = context.issue.number;
+            const headSha = context.payload.pull_request.head.sha;
+            const marker = 'AI 生成内容声明';
+            const reviewDisclaimer = '\n\n---\n> **AI 生成内容声明 / AI-generated content**：以上审查评论由 AI 模型（Moonshot Kimi）自动生成，仅供参考，不构成专业建议；请人工复核后再决定是否采纳。\n';
+
+            const reviews = await github.paginate(github.rest.pulls.listReviews, {
+              owner, repo, pull_number, per_page: 100,
+            });
+            const candidate = reviews
+              .filter((r) =>
+                r.user && r.user.login === 'github-actions[bot]' &&
+                r.commit_id === headSha &&
+                typeof r.body === 'string' &&
+                r.body.includes('Kimi Code Review') &&
+                !r.body.includes(marker))
+              .sort((a, b) => new Date(b.submitted_at || 0) - new Date(a.submitted_at || 0))[0];
+            if (candidate) {
+              await github.rest.pulls.updateReview({
+                owner, repo, pull_number,
+                review_id: candidate.id,
+                body: candidate.body + reviewDisclaimer,
+              });
+              core.info('Added AI-generated label to the PR review body.');
+            }
+
+            const checkRuns = await github.rest.checks.listForRef({
+              owner, repo, ref: headSha, check_name: 'Kimi Code Review', per_page: 100,
+            });
+            const check = (checkRuns.data.check_runs || []).find((c) =>
+              c.name === 'Kimi Code Review' &&
+              c.status === 'completed' &&
+              c.output && typeof c.output.summary === 'string' &&
+              !(c.output.text || '').includes(marker));
+            if (check) {
+              await github.rest.checks.update({
+                owner, repo, check_run_id: check.id,
+                output: {
+                  title: check.output.title || 'Kimi Code Review',
+                  summary: check.output.summary,
+                  text: (check.output.text ? check.output.text + '\n\n' : '') +
+                    '> **AI 生成内容声明 / AI-generated content**：以上检查结果与行内注解由 AI 模型（Moonshot Kimi）自动生成，仅供参考；请人工复核后再采纳。',
+                },
+              });
+              core.info('Added AI-generated label to the check-run output.');
+            }
+
+            const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+            if (summaryPath && fs.existsSync(summaryPath) && !fs.readFileSync(summaryPath, 'utf8').includes(marker)) {
+              fs.appendFileSync(summaryPath, '\n\n---\n> **AI 生成内容声明 / AI-generated content**：本页审查结果由 AI 模型（Moonshot Kimi）自动生成，仅供参考；请人工复核后再采纳。\n');
+              core.info('Added AI-generated label to the job summary.');
+            }
+
+  # K-10d: fork PRs cannot receive repository secrets. Say so explicitly
+  # instead of silently skipping. This job holds NO API key and checks out
+  # NO untrusted code.
+  fork-notice:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Notify fork PR or fall back to the job summary
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
+        with:
+          script: |
+            const message = 'Kimi Code Review skipped: fork PRs do not receive repository secrets. ' +
+                  'This is intentional (never switch to a trigger that leaks secrets to forks). ' +
+                  'Re-running this workflow does NOT restore the review: GitHub reuses the ' +
+                  'original event payload, so head.repo.full_name still points at the fork. ' +
+                  'Push the branch into this repository and open a NEW pull request to get ' +
+                  'a review.';
+            try {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: message,
+              });
+            } catch (error) {
+              // Fork pull_request tokens are normally read-only even when this
+              // job declares pull-requests:write. A 403 must not hide the notice;
+              // use this job's own summary instead. Other failures remain fatal.
+              if (error.status !== 403) throw error;
+              core.warning('Fork notice comment returned 403; using the job summary instead.');
+              await core.summary.addHeading('Kimi Code Review fork notice', 2)
+                .addRaw(message).write();
+            }
