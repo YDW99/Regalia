@@ -25,6 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
+          BASE=a355101707a48c8c951778e5c7bffe95ab7e937d
           curl -fsSL --retry 3 -o /tmp/round180-patch.zip "https://aka.doubaocdn.com/s/CpUnoJNTTQ" || fail "curl download failed"
           echo "::notice::downloaded $(stat -c%s /tmp/round180-patch.zip) bytes"
           cat > /tmp/apply_round180.py <<'PY'
@@ -51,8 +52,9 @@ jobs:
           python3 /tmp/apply_round180.py || fail "python apply failed"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git reset --soft HEAD^ || fail "git reset failed"
-          git rm -q .github/workflows/round180-protected-sync.yml || fail "git rm workflow failed"
+          git fetch --depth=1 origin "$BASE" || fail "git fetch base failed"
+          git reset --soft "$BASE" || fail "git reset base failed"
+          git rm -qf .github/workflows/round180-protected-sync.yml || fail "git rm workflow failed"
           git add -- .github/README.md verifier/v11/source_archive.py verifier/v13/source_archive.py verifier/v13/source-gate.py verifier/v13/round114-run-all.py verifier/v13/round114-stats-tactics-contract-test.js verifier/v13/round180-a11y-contract-test.js verifier/v13/round180-a11y-chromium.py || fail "git add failed"
           git commit -m 'fix(round-180): direct-push protected verifier, contract tests and docs' || fail "git commit failed"
           echo "::notice::commit $(git rev-parse HEAD) parent $(git rev-parse HEAD^)"
