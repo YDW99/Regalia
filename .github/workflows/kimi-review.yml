@@ -155,9 +155,10 @@ jobs:
         #   (src/kimi/client.ts: config.timeout ?? 300_000), which aborted the
         #   47,996-prompt-token review on PR #84 at 300 s right as Moonshot
         #   finished ("Kimi review failed: This operation was aborted").
-        #   YDW99/kimi-code-reviewer@03663f7 adds an entry wrapper that raises
-        #   the chat/completions timeout to 900 s; everything else is upstream.
-        uses: YDW99/kimi-code-reviewer@03663f7f0d266e663adc661d50116ff23c5da21e
+        #   YDW99/kimi-code-reviewer@75da513 adds an entry wrapper that raises
+        #   the chat/completions timeout to 900 s and keeps it armed until the
+        #   response body is read; everything else is upstream.
+        uses: YDW99/kimi-code-reviewer@75da513e77f7472b274faa4e3d224fb622e6a15a
         # S5: an API outage, quota exhaustion or a false-positive finding must
         # degrade to a warning, never block a merge.
         continue-on-error: true
