@@ -20,7 +20,7 @@ jobs:
         with:
           ref: upload
           fetch-depth: 2
-      - name: Apply protected files and replace bootstrap commit
+      - name: Apply protected files and fast-forward upload
         shell: bash
         run: |
           set -euo pipefail
@@ -56,7 +56,8 @@ jobs:
           git reset --soft "$BASE" || fail "git reset base failed"
           git rm -qf .github/workflows/round180-protected-sync.yml || fail "git rm workflow failed"
           git add -- .github/README.md verifier/v11/source_archive.py verifier/v13/source_archive.py verifier/v13/source-gate.py verifier/v13/round114-run-all.py verifier/v13/round114-stats-tactics-contract-test.js verifier/v13/round180-a11y-contract-test.js verifier/v13/round180-a11y-chromium.py || fail "git add failed"
-          git commit -m 'fix(round-180): direct-push protected verifier, contract tests and docs' || fail "git commit failed"
-          echo "::notice::commit $(git rev-parse HEAD) parent $(git rev-parse HEAD^)"
-          git push --force-with-lease=refs/heads/upload:${{ github.sha }} origin HEAD:refs/heads/upload || fail "git push failed (force-with-lease) $(git rev-parse HEAD)"
-          echo "::notice::direct push applied $(git rev-parse HEAD)"
+          TREE=$(git write-tree) || fail "git write-tree failed"
+          COMMIT=$(printf '%s\n' 'fix(round-180): direct-push protected verifier, contract tests and docs' | git commit-tree "$TREE" -p "${{ github.sha }}") || fail "git commit-tree failed"
+          echo "::notice::commit $COMMIT parent ${{ github.sha }}"
+          git push origin "$COMMIT:refs/heads/upload" || fail "git push failed $COMMIT"
+          echo "::notice::direct push applied $COMMIT"
