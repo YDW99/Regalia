@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-177，2026-12-19）**：`chess.html` SHA-256 `ed4a71ad6c81800585b4ac8d4633b954dd51fb76b4ddd4b6cdf7be83634eb5c6`
-> / 2061710 B / 33418 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-179，2026-12-19）**：`chess.html` SHA-256 `d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade`
+> / 2061782 B / 33420 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -829,3 +829,13 @@ asserted here.
   `build-chess.py` output.
   Red checks in a scratch copy (guard removal) made each new negative assertion
   fail before restoring green.
+
+## round-179 (2026-12-19)
+
+Round-179 security P1 + low-risk fixes; bundle rebuilt twice byte-identical
+(33,420 LF / 2,061,782 B / SHA-256 `d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade`).
+- `v11/source_archive.py` & `v13/source_archive.py`: `BUNDLE_SHA256` moved to the new bundle; v13 `source-gate.py` helper pin updated to the new `source_archive.py` digest.
+- Java: `JsBridgeGateway` write allow-list (`resolveWritablePathInSandbox`, rejects `.so`), `StockfishNative` fail-closed cached-engine hash check, stats page lifecycle guard, canonical `readTextFile`, `CATEGORY_BROWSABLE` on external URL, persistent KV caps; `EngineProcessManager` shell quoting; `EngineService.retryStartIfPending` IPC outside the lock; `PgnCacheManager.setTags` UTF-8 byte length; `ChessApp` crash-file redaction and null-default-handler termination; `ChessWebViewClient`/`StatsActivity` exact asset URL matching.
+- JS: castle-disambiguation dialog-busy toast, imported-result whitelist + escaping, no automatic clipboard write on stats failure, PGN tag control-character strip.
+- Docs: `BUILDING.md` release identity table, `PRIVACY.md` round-179 disclosure, `SECURITY_FIXES.md` engine digest correction; `.github/README.md` directory tree synced with the root README; Manual zh/en changelog bridge date fixed to 2026-12-19 and `Manual/README.license` current-digest pointer recomputed.
+- Verifier: new `v13/round179-fix-contract-test.js` (23 behavior + Java-source assertions) wired into `v13/round114-run-all.py` CHECKS (13 scripts) and registered in `LIVE-MANIFEST.md`; `v13/source_archive.py` helper pin updated; `verifier/README.md` round-177 historical digest preserved (`ed4a71ad…`); `ChessWebViewClient.isAssetUrl` tightened to an exact `file:///android_asset/chess.html` match; stale stats-handoff clipboard comments and the unused `_statsHandoffPGN` binding removed.

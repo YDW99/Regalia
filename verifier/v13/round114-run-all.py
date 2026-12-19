@@ -53,6 +53,7 @@ CHECKS = [
     ("SAN check/checkmate bilingual tactics", "round114-stats-tactics-contract-test.js", "node"),
     ("file-picker/export bilingual UI feedback", "round114-ui-feedback-contract-test.js", "node"),
     ("round-176 fix contracts (bundle + stats + Java log redaction)", "round176-fix-contract-test.js", "node"),
+    ("round-179 fix contracts (bundle + Java sandbox/escaping/receipts)", "round179-fix-contract-test.js", "node"),
 ]
 CHROMIUM = ("Chromium Chess960 SP-ID input matrix", "round114-chromium-spid-test.py", "python")
 
