@@ -1,0 +1,53 @@
+name: tmp-round179-apply
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/tmp-round179-apply.yml'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: upload
+          fetch-depth: 0
+      - name: Apply verified round-179 direct files and upload.zip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          curl -fsSL -o /tmp/patch.zip "https://aka.doubaocdn.com/s/0Nteqb4MK0"
+          echo "8112efc7cd53f35b80a9babde8fd2f81d562188b04caa989e035bdfa124c0f2c  /tmp/patch.zip" | sha256sum -c -
+          rm -rf /tmp/patch && mkdir -p /tmp/patch
+          unzip -q /tmp/patch.zip -d /tmp/patch
+          for f in \
+            verifier/v13/source_archive.py \
+            verifier/v13/source-gate.py \
+            verifier/v11/source_archive.py \
+            verifier/v13/round114-run-all.py \
+            verifier/v13/round179-fix-contract-test.js \
+            verifier/LIVE-MANIFEST.md \
+            verifier/README.md \
+            verifier/README.license \
+            .github/README.md; do
+            cp "/tmp/patch/$f" "$f"
+          done
+          git rm -q .github/workflows/tmp-round179-apply.yml
+          git add verifier/v13/source_archive.py verifier/v13/source-gate.py verifier/v11/source_archive.py verifier/v13/round114-run-all.py verifier/v13/round179-fix-contract-test.js verifier/LIVE-MANIFEST.md verifier/README.md verifier/README.license .github/README.md
+          git commit -m "fix(round-179): verifier contracts, pins and ledgers"
+          git push origin HEAD:upload
+          curl -fsSL -o upload.zip "https://aka.doubaocdn.com/s/BKTVBmDL5p"
+          echo "9c45170472667c1146115be85ac58975bdbdd1f86157c9e0a662ac90ab66b47c  upload.zip" | sha256sum -c -
+          git add upload.zip
+          git commit -m "chore(round-179): upload business patch archive"
+          git push origin HEAD:upload
+          gh workflow run unzip-folder-optimized.yml --repo YDW99/Regalia --ref upload -f confirm_overwrite=true
