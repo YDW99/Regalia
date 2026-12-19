@@ -49,4 +49,4 @@ v1.2.4 中文约 3.4 MB、英文约 3.5 MB（v1.2.3 约 1.2–1.3 MB），**完�
 ## 相关页面
 
 - [安装与首次启动](Installation) · [常见故障](Troubleshooting)
-- [术语表](Glossary) · [首页](Home)
+- [术语表](Glossary) · [无障碍（WCAG 2.1 AA）](Accessibility) · [首页](Home)

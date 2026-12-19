@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-179，2026-12-19）**：`chess.html` SHA-256 `d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade`
-> / 2061782 B / 33420 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-180，2026-12-20）**：`chess.html` SHA-256 `ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3`
+> / 2089660 B / 33846 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 > round-97: `chess.html` rebuilt; SHA-256 `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0` / 1584899 B / 25775 LF (was round-96 `7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2`). The round-89 line below is retained as history. See `PATCH-NOTES.md` top.
@@ -211,3 +211,5 @@ v1.2.4 round-114 (2026-12-06): complete filename/license inventory.
 > 2,046,502 B / 33,154 LF).
 
 > round-179 (2026-12-19): no new third-party component or license classification change; the round-179 security/doc batch is recorded in the per-directory ledgers (chess.html pin d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade / 2,061,782 B / 33,420 LF).
+
+> round-180 (2026-12-20): no new third-party component or license classification change; the round-180 WCAG 2.1 AA accessibility batch is recorded in the per-directory ledgers (chess.html pin ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3 / 2,089,660 B / 33,846 LF).

@@ -54,7 +54,7 @@
    All other component colors use CSS variables so the theme switch is
    comprehensive. The king icon (♔ dark / ♚ light) is swapped by JS
    (see ui.js _hdrKingIconHTML + ai-bridge.js _loadingKingIconHTML). */
-:root{color-scheme:dark light;--bg:#1a0a0a;--card:#221015;--card2:#2a1418;--hdr-bg:#1a0a0a;--border:#8b6914;--border2:#d4a017;--text:#f5e6c8;--muted:#a08050;--placeholder:#c0a070;--accent:#d4a017;--accent2:#ffd700;--blue:#4a90d9;--red:#c0392b;--purple:#8e44ad;--green:#27ae60;--danger:#c0392b;--btn-bg:#221015;--btn-bg-hover:#2d1a22;--btn-a-bg:#c49512;--btn-a-hover:#d4a017;--btn-g-bg:#229954;--btn-g-border:#2ecc71;--btn-p-bg:#3a78b4;--btn-p-hover:#4d9ccf;--btn-p-border:#5dade2;--btn-shadow:inset 0 1px 0 rgba(255,215,0,.1);--overlay-bg:rgba(26,10,10,.97);--overlay-card-bg:#221015;--input-bg:#1a0a0a;--toggle-bg:#1a0a0a;--toggle-on-bg:#c49512;--toggle-dot:#ffd700;--toggle-dot-on:#1a0a0a;--toggle-dot-shadow:0 1px 4px rgba(0,0,0,.5);--bwrap-bg:#1a0a0a;--diffsel-bg:#1a0a0a;--ev-bg:rgba(42,21,32,.8);--panel-shadow:0 0 6px rgba(212,160,23,.08),0 4px 14px rgba(0,0,0,.40),inset 0 0 4px rgba(0,0,0,.08);--sq-sel:#5a4030;--sq-hover:rgba(255,215,0,.04);--scrollbar-track:rgba(26,10,10,.5);--op-active-bg:#2a1520;--setup-del-hover:rgba(192,57,43,.2);--setup-err-color:#ff6b5a;--mvar-color:rgba(212,160,23,.05);--mnum-color:rgba(212,160,23,.1);--last-to:#8bc34a;--last-from:#ffd700;--last-to-glow:rgba(139,195,74,.15);--castle-ring:#ffd700;--setup-castle-mark:#ffd700;--setup-ep-mark:#9b59b6;--chart-line:#5dade2;--chart-fill:#e74c3c;--chart-grid:#4a3020;--chart-axis:#8a6a3a;--chart-text-stroke:#1a0a0a;--chart-critical:#ffd700;--chart-critical-text:#ffd700;--chart-label:#f5e6c8}
+:root{color-scheme:dark light;--bg:#1a0a0a;--card:#221015;--card2:#2a1418;--hdr-bg:#1a0a0a;--border:#8b6914;--border2:#d4a017;--text:#f5e6c8;--muted:#b89a6a;--placeholder:#d4b888;--accent:#d4a017;--accent2:#ffd700;--blue:#4a90d9;--red:#ff6b5a;--purple:#8e44ad;--green:#27ae60;--danger:#c0392b;--btn-bg:#221015;--btn-bg-hover:#2d1a22;--btn-a-bg:#c49512;--btn-a-hover:#d4a017;--btn-g-bg:#1e7e34;--btn-g-border:#2ecc71;--btn-p-bg:#3a78b4;--btn-p-hover:#4d9ccf;--btn-p-border:#5dade2;--btn-shadow:inset 0 1px 0 rgba(255,215,0,.1);--overlay-bg:rgba(26,10,10,.97);--overlay-card-bg:#221015;--input-bg:#1a0a0a;--toggle-bg:#1a0a0a;--toggle-on-bg:#c49512;--toggle-dot:#ffd700;--toggle-dot-on:#1a0a0a;--toggle-dot-shadow:0 1px 4px rgba(0,0,0,.5);--bwrap-bg:#1a0a0a;--diffsel-bg:#1a0a0a;--ev-bg:rgba(42,21,32,.8);--panel-shadow:0 0 6px rgba(212,160,23,.08),0 4px 14px rgba(0,0,0,.40),inset 0 0 4px rgba(0,0,0,.08);--sq-sel:#5a4030;--sq-hover:rgba(255,215,0,.04);--scrollbar-track:rgba(26,10,10,.5);--op-active-bg:#2a1520;--setup-del-hover:rgba(192,57,43,.2);--setup-err-color:#ff6b5a;--mvar-color:rgba(212,160,23,.05);--mnum-color:rgba(212,160,23,.1);--last-to:#8bc34a;--last-from:#ffd700;--last-to-glow:rgba(139,195,74,.15);--castle-ring:#ffd700;--setup-castle-mark:#ffd700;--setup-ep-mark:#9b59b6;--chart-line:#5dade2;--chart-fill:#e74c3c;--chart-grid:#4a3020;--chart-axis:#8a6a3a;--chart-text-stroke:#1a0a0a;--chart-critical:#ffd700;--chart-critical-text:#ffd700;--chart-label:#f5e6c8;--king-w-color:#E8E8F0;--king-b-color:#1A1A2E;--king-b-bg:#c79b4e;--king-b-pad:1px 3px;--king-b-radius:5px;--king-w-shadow:0 0 .8px rgba(30,15,0,.55);--king-b-shadow:none;--tind-ok:#4ade80;--resign-color:#e57373}
 /* v1.0.8 PHASE 22 (third supplement): Light mode redesigned to elegant silver tones.
    Design goal: "典雅庄重的白银色调" — silver-gray background + deep slate text +
    soft silver accents. Every color (except board squares & pieces) differs from
@@ -71,15 +71,15 @@
    Both selectors use the same silver palette. The :root dark-mode variables
    are the default; light-mode variables override when either selector matches. */
 @media (prefers-color-scheme: light){
-  :root{color-scheme:light dark;--bg:#f0f0f3;--card:#e0e0e5;--card2:#d4d4da;--hdr-bg:#f0f0f3;--border:#8a8a94;--border2:#5a5a66;--text:#2c2c34;--muted:#6a6a76;--placeholder:#4a4a52;--accent:#4a4a52;--accent2:#2c2c34;--blue:#2c5f8d;--red:#a02818;--purple:#6a2c8e;--green:#1e7e34;--danger:#a02818;--btn-bg:#e0e0e5;--btn-bg-hover:#d4d4da;--btn-a-bg:#6a6a76;--btn-a-hover:#5a5a66;--btn-g-bg:#229954;--btn-g-border:#2ecc71;--btn-p-bg:#3a78b4;--btn-p-hover:#4d9ccf;--btn-p-border:#5dade2;--btn-shadow:inset 0 1px 0 rgba(255,255,255,.6);--overlay-bg:rgba(240,240,243,.97);--overlay-card-bg:#e0e0e5;--input-bg:#f0f0f3;--toggle-bg:#d4d4da;--toggle-on-bg:#5a5a66;--toggle-dot:#5a5a66;--toggle-dot-on:#f0f0f3;--toggle-dot-shadow:0 1px 3px rgba(0,0,0,.25);--bwrap-bg:#e8d5b0;--diffsel-bg:#e0e0e5;--ev-bg:rgba(208,208,214,.8);--panel-shadow:0 0 6px rgba(90,90,102,.10),0 4px 14px rgba(0,0,0,.10),inset 0 0 4px rgba(0,0,0,.03);--sq-sel:#b8b8c0;--sq-hover:rgba(90,90,102,.06);--scrollbar-track:rgba(208,208,214,.6);--op-active-bg:#d4d4da;--setup-del-hover:rgba(160,40,24,.15);--setup-err-color:#a02818;--mvar-color:rgba(90,90,102,.06);--mnum-color:rgba(90,90,102,.1);--last-to:#8bc34a;--last-from:#ffd700;--last-to-glow:rgba(139,195,74,.15);--castle-ring:#5a5a66;--setup-castle-mark:#5a5a66;--setup-ep-mark:#6a2c8e;--chart-line:#2c5f8d;--chart-fill:#c0392b;--chart-grid:#b0b0b8;--chart-axis:#8a8a94;--chart-text-stroke:#f0f0f3;--chart-critical:#d4a017;--chart-critical-text:#2c2c34;--chart-label:#2c2c34}
+  :root{color-scheme:light dark;--bg:#f0f0f3;--card:#e0e0e5;--card2:#d4d4da;--hdr-bg:#f0f0f3;--border:#8a8a94;--border2:#5a5a66;--text:#2c2c34;--muted:#5a5a66;--placeholder:#4a4a52;--accent:#4a4a52;--accent2:#2c2c34;--blue:#2c5f8d;--red:#a02818;--purple:#6a2c8e;--green:#1e7e34;--danger:#a02818;--btn-bg:#e0e0e5;--btn-bg-hover:#d4d4da;--btn-a-bg:#6a6a76;--btn-a-hover:#5a5a66;--btn-g-bg:#1e7e34;--btn-g-border:#2ecc71;--btn-p-bg:#3a78b4;--btn-p-hover:#4d9ccf;--btn-p-border:#5dade2;--btn-shadow:inset 0 1px 0 rgba(255,255,255,.6);--overlay-bg:rgba(240,240,243,.97);--overlay-card-bg:#e0e0e5;--input-bg:#f0f0f3;--toggle-bg:#d4d4da;--toggle-on-bg:#5a5a66;--toggle-dot:#5a5a66;--toggle-dot-on:#f0f0f3;--toggle-dot-shadow:0 1px 3px rgba(0,0,0,.25);--bwrap-bg:#e8d5b0;--diffsel-bg:#e0e0e5;--ev-bg:rgba(208,208,214,.8);--panel-shadow:0 0 6px rgba(90,90,102,.10),0 4px 14px rgba(0,0,0,.10),inset 0 0 4px rgba(0,0,0,.03);--sq-sel:#b8b8c0;--sq-hover:rgba(90,90,102,.06);--scrollbar-track:rgba(208,208,214,.6);--op-active-bg:#d4d4da;--setup-del-hover:rgba(160,40,24,.15);--setup-err-color:#a02818;--mvar-color:rgba(90,90,102,.06);--mnum-color:rgba(90,90,102,.1);--last-to:#8bc34a;--last-from:#ffd700;--last-to-glow:rgba(139,195,74,.15);--castle-ring:#5a5a66;--setup-castle-mark:#5a5a66;--setup-ep-mark:#6a2c8e;--chart-line:#2c5f8d;--chart-fill:#c0392b;--chart-grid:#b0b0b8;--chart-axis:#8a8a94;--chart-text-stroke:#f0f0f3;--chart-critical:#d4a017;--chart-critical-text:#2c2c34;--chart-label:#2c2c34;--king-w-color:#3a3528;--king-b-color:#1A1A2E;--king-b-bg:transparent;--king-b-pad:0;--king-b-radius:0;--king-w-shadow:none;--king-b-shadow:none;--tind-ok:#16632a;--resign-color:#8f1f12}
 }
 /* JS-driven light theme (Xiaomi HyperOS 3 compatibility) — same silver palette */
-html[data-theme="light"]{color-scheme:light;--bg:#f0f0f3;--card:#e0e0e5;--card2:#d4d4da;--hdr-bg:#f0f0f3;--border:#8a8a94;--border2:#5a5a66;--text:#2c2c34;--muted:#6a6a76;--placeholder:#4a4a52;--accent:#4a4a52;--accent2:#2c2c34;--blue:#2c5f8d;--red:#a02818;--purple:#6a2c8e;--green:#1e7e34;--danger:#a02818;--btn-bg:#e0e0e5;--btn-bg-hover:#d4d4da;--btn-a-bg:#6a6a76;--btn-a-hover:#5a5a66;--btn-g-bg:#229954;--btn-g-border:#2ecc71;--btn-p-bg:#3a78b4;--btn-p-hover:#4d9ccf;--btn-p-border:#5dade2;--btn-shadow:inset 0 1px 0 rgba(255,255,255,.6);--overlay-bg:rgba(240,240,243,.97);--overlay-card-bg:#e0e0e5;--input-bg:#f0f0f3;--toggle-bg:#d4d4da;--toggle-on-bg:#5a5a66;--toggle-dot:#5a5a66;--toggle-dot-on:#f0f0f3;--toggle-dot-shadow:0 1px 3px rgba(0,0,0,.25);--bwrap-bg:#e8d5b0;--diffsel-bg:#e0e0e5;--ev-bg:rgba(208,208,214,.8);--panel-shadow:0 0 6px rgba(90,90,102,.10),0 4px 14px rgba(0,0,0,.10),inset 0 0 4px rgba(0,0,0,.03);--sq-sel:#b8b8c0;--sq-hover:rgba(90,90,102,.06);--scrollbar-track:rgba(208,208,214,.6);--op-active-bg:#d4d4da;--setup-del-hover:rgba(160,40,24,.15);--setup-err-color:#a02818;--mvar-color:rgba(90,90,102,.06);--mnum-color:rgba(90,90,102,.1);--last-to:#8bc34a;--last-from:#ffd700;--last-to-glow:rgba(139,195,74,.15);--castle-ring:#5a5a66;--setup-castle-mark:#5a5a66;--setup-ep-mark:#6a2c8e;--chart-line:#2c5f8d;--chart-fill:#c0392b;--chart-grid:#b0b0b8;--chart-axis:#8a8a94;--chart-text-stroke:#f0f0f3;--chart-critical:#d4a017;--chart-critical-text:#2c2c34;--chart-label:#2c2c34}
+html[data-theme="light"]{color-scheme:light;--bg:#f0f0f3;--card:#e0e0e5;--card2:#d4d4da;--hdr-bg:#f0f0f3;--border:#8a8a94;--border2:#5a5a66;--text:#2c2c34;--muted:#5a5a66;--placeholder:#4a4a52;--accent:#4a4a52;--accent2:#2c2c34;--blue:#2c5f8d;--red:#a02818;--purple:#6a2c8e;--green:#1e7e34;--danger:#a02818;--btn-bg:#e0e0e5;--btn-bg-hover:#d4d4da;--btn-a-bg:#6a6a76;--btn-a-hover:#5a5a66;--btn-g-bg:#1e7e34;--btn-g-border:#2ecc71;--btn-p-bg:#3a78b4;--btn-p-hover:#4d9ccf;--btn-p-border:#5dade2;--btn-shadow:inset 0 1px 0 rgba(255,255,255,.6);--overlay-bg:rgba(240,240,243,.97);--overlay-card-bg:#e0e0e5;--input-bg:#f0f0f3;--toggle-bg:#d4d4da;--toggle-on-bg:#5a5a66;--toggle-dot:#5a5a66;--toggle-dot-on:#f0f0f3;--toggle-dot-shadow:0 1px 3px rgba(0,0,0,.25);--bwrap-bg:#e8d5b0;--diffsel-bg:#e0e0e5;--ev-bg:rgba(208,208,214,.8);--panel-shadow:0 0 6px rgba(90,90,102,.10),0 4px 14px rgba(0,0,0,.10),inset 0 0 4px rgba(0,0,0,.03);--sq-sel:#b8b8c0;--sq-hover:rgba(90,90,102,.06);--scrollbar-track:rgba(208,208,214,.6);--op-active-bg:#d4d4da;--setup-del-hover:rgba(160,40,24,.15);--setup-err-color:#a02818;--mvar-color:rgba(90,90,102,.06);--mnum-color:rgba(90,90,102,.1);--last-to:#8bc34a;--last-from:#ffd700;--last-to-glow:rgba(139,195,74,.15);--castle-ring:#5a5a66;--setup-castle-mark:#5a5a66;--setup-ep-mark:#6a2c8e;--chart-line:#2c5f8d;--chart-fill:#c0392b;--chart-grid:#b0b0b8;--chart-axis:#8a8a94;--chart-text-stroke:#f0f0f3;--chart-critical:#d4a017;--chart-critical-text:#2c2c34;--chart-label:#2c2c34;--king-w-color:#3a3528;--king-b-color:#1A1A2E;--king-b-bg:transparent;--king-b-pad:0;--king-b-radius:0;--king-w-shadow:none;--king-b-shadow:none;--tind-ok:#16632a;--resign-color:#8f1f12}
 /* JS-driven dark theme (Xiaomi HyperOS 3 compatibility) — restores the FULL dark
    palette when the system reports light but JS forces dark via data-theme="dark".
    v1.0.8 PHASE 24 (bug fix): previously only restored 7 chart variables, leaving
    the rest of the page light when the system was light but JS forced dark. */
-html[data-theme="dark"]{color-scheme:dark;--bg:#1a0a0a;--card:#221015;--card2:#2a1418;--hdr-bg:#1a0a0a;--border:#8b6914;--border2:#d4a017;--text:#f5e6c8;--muted:#a08050;--placeholder:#c0a070;--accent:#d4a017;--accent2:#ffd700;--blue:#4a90d9;--red:#c0392b;--purple:#8e44ad;--green:#27ae60;--danger:#c0392b;--btn-bg:#221015;--btn-bg-hover:#2d1a22;--btn-a-bg:#c49512;--btn-a-hover:#d4a017;--btn-g-bg:#229954;--btn-g-border:#2ecc71;--btn-p-bg:#3a78b4;--btn-p-hover:#4d9ccf;--btn-p-border:#5dade2;--btn-shadow:inset 0 1px 0 rgba(255,215,0,.1);--overlay-bg:rgba(26,10,10,.97);--overlay-card-bg:#221015;--input-bg:#1a0a0a;--toggle-bg:#1a0a0a;--toggle-on-bg:#c49512;--toggle-dot:#ffd700;--toggle-dot-on:#1a0a0a;--toggle-dot-shadow:0 1px 4px rgba(0,0,0,.5);--bwrap-bg:#1a0a0a;--diffsel-bg:#1a0a0a;--ev-bg:rgba(42,21,32,.8);--panel-shadow:0 0 6px rgba(212,160,23,.08),0 4px 14px rgba(0,0,0,.40),inset 0 0 4px rgba(0,0,0,.08);--sq-sel:#5a4030;--sq-hover:rgba(255,215,0,.04);--scrollbar-track:rgba(26,10,10,.5);--op-active-bg:#2a1520;--setup-del-hover:rgba(192,57,43,.2);--setup-err-color:#ff6b5a;--mvar-color:rgba(212,160,23,.05);--mnum-color:rgba(212,160,23,.1);--last-to:#8bc34a;--last-from:#ffd700;--last-to-glow:rgba(139,195,74,.15);--castle-ring:#ffd700;--setup-castle-mark:#ffd700;--setup-ep-mark:#9b59b6;--chart-line:#5dade2;--chart-fill:#e74c3c;--chart-grid:#4a3020;--chart-axis:#8a6a3a;--chart-text-stroke:#1a0a0a;--chart-critical:#ffd700;--chart-critical-text:#ffd700;--chart-label:#f5e6c8}
+html[data-theme="dark"]{color-scheme:dark;--bg:#1a0a0a;--card:#221015;--card2:#2a1418;--hdr-bg:#1a0a0a;--border:#8b6914;--border2:#d4a017;--text:#f5e6c8;--muted:#b89a6a;--placeholder:#d4b888;--accent:#d4a017;--accent2:#ffd700;--blue:#4a90d9;--red:#ff6b5a;--purple:#8e44ad;--green:#27ae60;--danger:#c0392b;--btn-bg:#221015;--btn-bg-hover:#2d1a22;--btn-a-bg:#c49512;--btn-a-hover:#d4a017;--btn-g-bg:#1e7e34;--btn-g-border:#2ecc71;--btn-p-bg:#3a78b4;--btn-p-hover:#4d9ccf;--btn-p-border:#5dade2;--btn-shadow:inset 0 1px 0 rgba(255,215,0,.1);--overlay-bg:rgba(26,10,10,.97);--overlay-card-bg:#221015;--input-bg:#1a0a0a;--toggle-bg:#1a0a0a;--toggle-on-bg:#c49512;--toggle-dot:#ffd700;--toggle-dot-on:#1a0a0a;--toggle-dot-shadow:0 1px 4px rgba(0,0,0,.5);--bwrap-bg:#1a0a0a;--diffsel-bg:#1a0a0a;--ev-bg:rgba(42,21,32,.8);--panel-shadow:0 0 6px rgba(212,160,23,.08),0 4px 14px rgba(0,0,0,.40),inset 0 0 4px rgba(0,0,0,.08);--sq-sel:#5a4030;--sq-hover:rgba(255,215,0,.04);--scrollbar-track:rgba(26,10,10,.5);--op-active-bg:#2a1520;--setup-del-hover:rgba(192,57,43,.2);--setup-err-color:#ff6b5a;--mvar-color:rgba(212,160,23,.05);--mnum-color:rgba(212,160,23,.1);--last-to:#8bc34a;--last-from:#ffd700;--last-to-glow:rgba(139,195,74,.15);--castle-ring:#ffd700;--setup-castle-mark:#ffd700;--setup-ep-mark:#9b59b6;--chart-line:#5dade2;--chart-fill:#e74c3c;--chart-grid:#4a3020;--chart-axis:#8a6a3a;--chart-text-stroke:#1a0a0a;--chart-critical:#ffd700;--chart-critical-text:#ffd700;--chart-label:#f5e6c8;--king-w-color:#E8E8F0;--king-b-color:#1A1A2E;--king-b-bg:#c79b4e;--king-b-pad:1px 3px;--king-b-radius:5px;--king-w-shadow:0 0 .8px rgba(30,15,0,.55);--king-b-shadow:none;--tind-ok:#4ade80;--resign-color:#e57373}
 /* v1.0.7: html + body + #app ALL get overflow-x:hidden. html uses max-width:100%
    (NOT 100vw — 100vw includes safe-area insets and causes overflow on notched phones).
    body gets padding for safe-area only (NOT the 3px finger-grip — that's handled
@@ -87,7 +87,9 @@ html[data-theme="dark"]{color-scheme:dark;--bg:#1a0a0a;--card:#221015;--card2:#2
    #app gets margin-right:calc(env(safe-area-inset-right) + 3px) for the 3px
    finger-grip clearance, and margin-left for safe-area. This way body's
    overflow:hidden doesn't clip content — the margin creates visible space. */
-html{overflow-x:hidden;max-width:100%}
+/* v1.2.4 round-180 (C02): fluid root font size (375px baseline) so every
+   rem-sized label follows the viewport instead of staying at 16px. */
+html{overflow-x:hidden;max-width:100%;font-size:clamp(15px,4vw,19px)}
 body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;overflow-x:hidden;max-width:100%;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) 0;touch-action:pan-y;-webkit-tap-highlight-color:transparent}
 /* v1.0.7 PHASE 6 FIRST-PRINCIPLES FIX for "right-edge content cut off".
    ROOT CAUSE (after 10+ prior failed attempts): #app used
@@ -227,12 +229,16 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
 .sq:hover .pc{transform:scale(1.05) translateZ(0)}
 /* 黑子 — 深曜石：亮金描边 + 亮金微光 (深/浅色背景上均可辨) */
 .sq .pc.bk,.prom-btn.bk-prom,.setup-btn.sb,.move-anim.bk-piece,.rv-bk{color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55)}
+/* v1.2.4 round-180 (C08/C06): board/review white pieces gain a dark outline
+   (they sit on the wood squares in both themes); dialog/setup white glyphs
+   follow --king-w-color so light theme gets a dark glyph on the silver card. */
 /* 白子 — 银曜石：浓棕描边 + 浓棕微光 (深/浅色背景上均可辨) */
-.sq .pc.w,.prom-btn.w-prom,.setup-btn.sw,.move-anim.w-piece,.rv-w{color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55)}
+.sq .pc.w,.move-anim.w-piece,.rv-w{color:#E8E8F0;-webkit-text-stroke:.6px #3a2408;text-shadow:0 0 1.2px #3a2408,0 0 1.2px #3a2408,0 0 1px #000}
+.prom-btn.w-prom,.setup-btn.sw{color:var(--king-w-color,#E8E8F0);-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:var(--king-w-shadow,0 0 .8px rgba(30,15,0,.55))}
 /* 复盘棋子：字体与棋盘一致，避免字形跳变 */
 .rv-w,.rv-bk{font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;-webkit-font-variant-emoji:text;font-weight:400}
-.sq .dot{width:18px;height:18px;border-radius:50%;background:radial-gradient(circle,rgba(255,140,0,.6),rgba(255,140,0,.35));pointer-events:none;z-index:1;box-shadow:0 0 3px rgba(255,140,0,.2)}
-.sq .ring{position:absolute;inset:3px;border-radius:50%;border:3px solid rgba(255,140,0,.55);pointer-events:none;z-index:1;box-shadow:0 0 2px rgba(255,140,0,.10)}
+.sq .dot{width:18px;height:18px;border-radius:50%;background:radial-gradient(circle,rgba(255,140,0,.9),rgba(255,140,0,.75));pointer-events:none;z-index:1;box-shadow:0 0 0 1.5px #1a0a0a,0 0 3px rgba(255,140,0,.2)}
+.sq .ring{position:absolute;inset:3px;border-radius:50%;border:3px solid rgba(255,140,0,.9);pointer-events:none;z-index:1;box-shadow:0 0 0 1.5px #1a0a0a}
 /* v1.0.6: Castling rook marker — golden dashed ring. Distinct from the orange
    capture ring (.ring) so the user can tell "click to castle" apart from
    "click to capture". Uses the same gold (#ffd700) as the app's accent color
@@ -1153,6 +1159,8 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
 /* Last move highlight - high-saturation yellow-green for visibility */
 .sq.last-from{box-shadow:inset 0 0 0 3px var(--last-from),inset 0 0 6px rgba(255,215,0,.15)!important;z-index:2}
 .sq.last-to{box-shadow:inset 0 0 0 3px var(--last-to),inset 0 0 6px var(--last-to-glow)!important;z-index:2}
+.sq.last-from::before,.sq.last-to::before{content:'';position:absolute;left:2px;top:2px;width:0;height:0;border-left:8px solid transparent;border-top:8px solid var(--last-from);pointer-events:none;z-index:4}
+.sq.last-to::before{border-top-color:var(--last-to)}
 .tips{font-size:.75rem;color:var(--muted);line-height:1.6;font-family:system-ui,-apple-system,sans-serif}
 .tip-item{margin-bottom:4px}
 /* Move animation overlay - per-piece types, GPU-accelerated.
@@ -1301,6 +1309,29 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
 .setup-ep-mark{position:absolute;bottom:1px;right:2px;font-size:1rem;line-height:1;pointer-events:none;z-index:3;font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif}
 .setup-castle-mark{font-variant-emoji:text;-webkit-font-variant-emoji:text;color:var(--setup-castle-mark);-webkit-text-stroke:.3px rgba(0,0,0,.85);paint-order:stroke fill}
 .setup-ep-mark{text-shadow:0 0 1px rgba(0,0,0,.85),0 0 2px rgba(0,0,0,.6)}
+
+/* v1.2.4 round-180 (B07/C03/A09): dual-ring keyboard focus indicator
+   (outer bright #ffd966 + inner dark #1a0a0a: at least one ring is >=3:1 on
+   every background) and the skip-to-board link shown only on focus. */
+:root{--focus-outer:#ffd966;--focus-inner:#1a0a0a}
+:focus-visible{outline:3px solid var(--focus-outer);outline-offset:2px;box-shadow:0 0 0 2px var(--focus-inner);border-radius:4px}
+.sq:focus-visible{outline:none}
+.sq:focus-visible::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:6;
+  box-shadow:inset 0 0 0 2px var(--focus-inner),inset 0 0 0 5px var(--focus-outer)}
+.skip-link{position:absolute;left:8px;top:-48px;z-index:100001;background:#ffd700;color:#1a1010;padding:10px 16px;border-radius:6px;font-weight:700;font-size:.9rem;text-decoration:underline;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+.skip-link:focus{top:8px}
+@media(forced-colors:active){:focus-visible{outline-color:Highlight}.sq:focus-visible::after{box-shadow:none;outline:3px solid Highlight;outline-offset:-3px}}
+/* v1.2.4 round-180 (C11): opt-out switch restores the pre-round-180 palette. */
+html[data-a11y-contrast="off"]{--muted:#a08050;--placeholder:#a08050;--btn-g-bg:#229954;--ok:#4ade80;--tind-ok:#4ade80;--king-w-color:#E8E8F0;--text-dim:#64748b;--resign-fg:#e57373;--resign-color:#e57373}
+html[data-theme="light"][data-a11y-contrast="off"]{--muted:#6a6a76;--resign-fg:#e57373;--resign-color:#e57373;--resign-bg:rgba(192,57,43,.12);--resign-bd:rgba(192,57,43,.6);--ok:#4ade80;--tind-ok:#4ade80}
+/* v1.2.4 round-180 (C02): 44px minimum targets on compact controls. */
+.hdr-btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.hdr-btn-lg{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+.btn{min-height:44px}
+.toggle{min-height:44px}
+.mw,.mb{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+.mvar{min-height:44px;display:inline-flex;align-items:center}
+.diff-b{min-width:44px;min-height:44px}
 </style>
 </head>
 <body>
@@ -1757,6 +1788,16 @@ const _i18n={
 'fen_copy_prefix':{zh:'FEN已复制: ',en:'FEN copied: '},
 'no_valid_review':{zh:'无有效复盘局面',en:'No valid review position'},
 'board':{zh:'棋盘',en:'Board'},
+// v1.2.4 round-180 (A02/A04/A09): accessibility strings shared by the board
+//   grid aria-labels, the skip link and the ECO family selector. The spoken
+//   piece names live in PN_A11Y / PN_A11Y_EN below so the visible PN / PN_EN
+//   abbreviations (used in PGN / move lists) stay untouched.
+'a11y_board':{zh:'棋盘，8乘8',en:'Chess board, 8 by 8'},
+'a11y_empty':{zh:'空格',en:'empty'},
+'a11y_selected':{zh:'已选中',en:'selected'},
+'a11y_legal':{zh:'合法目标',en:'legal move'},
+'a11y_skip':{zh:'跳到棋盘',en:'Skip to board'},
+'eco_family_label':{zh:'开局分类',en:'Opening family'},
 'chart_global':{zh:'↹全局',en:'↹Global'},
 'step_label':{zh:'第',en:'Step'},
 // v1.2.3 round-12 (SonarCloud Bug #1 fix): Descriptive aria-label for the
@@ -2193,10 +2234,37 @@ const _KING_PIECE_STYLE={
 // Mirrors the board-piece CSS (.sq .pc.w / .sq .pc.bk) attribute-for-attribute:
 // same font stack, weight 400, text emoji presentation, stroke and glow.
 function _kingGlyphHTML(color,fontSizeRem,extraStyle){
-  const ps=_KING_PIECE_STYLE[color==='black'?'black':'white'];
-  return '<span style="font-size:'+fontSizeRem+'rem;font-weight:400;font-variant-emoji:text;-webkit-font-variant-emoji:text;color:'+ps.color+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;'+(extraStyle||'')+'">'+ps.sym+'\uFE0E</span>';
+  // v1.2.4 round-180 (A08/C06): decorative glyph (aria-hidden) whose colours
+  //   follow the theme tokens --king-w-color / --king-b-* so the white king
+  //   stays readable on light surfaces and the black king gets a gold plaque
+  //   in dark mode (see index.html.tpl theme blocks).
+  const isB=color==='black';
+  const ps=_KING_PIECE_STYLE[isB?'black':'white'];
+  const box=isB?'background:var(--king-b-bg,transparent);padding:var(--king-b-pad,0);border-radius:var(--king-b-radius,0);':'';
+  return '<span aria-hidden="true" style="'+box+'font-size:'+fontSizeRem+'rem;font-weight:400;font-variant-emoji:text;-webkit-font-variant-emoji:text;color:'+(isB?'var(--king-b-color,#1A1A2E)':'var(--king-w-color,#E8E8F0)')+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;'+(extraStyle||'')+'">'+ps.sym+'\uFE0E</span>';
 }
 function pieceName(type){return _lang==='en'?(PN_EN[type]||type):(PN[type]||type);}
+// v1.2.4 round-180 (A02): spoken piece names for the board grid's aria-label.
+//   PN / PN_EN are abbreviations used by PGN notation and move lists; screen
+//   readers get the full piece word instead (王/后/车/象/马/兵, King/Queen/...).
+const PN_A11Y={king:'王',queen:'后',rook:'车',bishop:'象',knight:'马',pawn:'兵'};
+const PN_A11Y_EN={king:'King',queen:'Queen',rook:'Rook',bishop:'Bishop',knight:'Knight',pawn:'Pawn'};
+function a11yPieceName(type){return _lang==='en'?(PN_A11Y_EN[type]||type):(PN_A11Y[type]||type);}
+// v1.2.4 round-180 (A02): aria-label for one logical square (rr=0 is rank 8,
+//   cc=0 is file a). Format: "<col><row> <piece>[, selected][, legal move]"
+//   or "<col><row> empty". Columns use the spoken file letter a-h.
+function a11ySqLabel(rr,cc,p,isSel,isLegal){
+  const sq=String.fromCharCode(97+cc)+(8-rr);
+  let t=sq+' '+(p?a11yPieceName(p.type)+' '+(p.color==='white'?'white':'black'):T('a11y_empty'));
+  if(isSel)t+=', '+T('a11y_selected');
+  if(isLegal)t+=', '+T('a11y_legal');
+  return t;
+}
+// v1.2.4 round-180 (A02/B03): the single roving tab stop of the 8x8 board
+//   grid, keyed by logical square rr*8+cc. 0 = a8 (top-left, the first cell
+//   in DOM order) so the initial render has exactly one tabindex="0" cell.
+let _a11yCurKey=0;
+function a11yTabFor(rr,cc){return (rr*8+cc)===_a11yCurKey?0:-1;}
 function _principlesHTML(){
 const zh='<div class="tip-item"><b>中心控制</b>：尽早控制中心格(d4,d5,e4,e5)，这是棋盘各方向的交叉点。马在中心控制8格，在边角仅2-4格。控制中心能最大化子力效能，限制对手发展，迫其在局促边翼行棋</div><div class="tip-item"><b>快速出子</b>：尽快出动轻子（马、象）投入战斗，避免重复走同一子或过早出后。让全军协同作战，而非让个别棋子成为"孤狼"</div><div class="tip-item"><b>王的安全</b>：不要轻率推进王城兵（f,g,h兵），兵墙是王翼的坚固堡垒，推进会破坏兵链暴露致命斜线和开放线。尽早易位将王藏于兵盾之后</div><div class="tip-item"><b>兵链完整</b>：孤兵、叠兵和落后兵机动性受限且极易成为攻击靶子。维持相互保护的兵链是确保阵地稳固的关键，正如卡斯帕罗夫所言："兵的结构决定局面的长期优劣"</div><div class="tip-item"><b>空间优势</b>：用稳健的兵链向前推进挤压对手生存空间，使其子力互相干涉、协调困难，从而为你创造致命的战术漏洞</div><div class="tip-item"><b>通路兵</b>：制造并推进通路兵（尤其是连接通路兵），它是中残局的终极武器。通路兵能牵制对手大量子力防守，逼近底线升变将直接决定胜负</div><div class="tip-item"><b>子力协调</b>：单个棋子无论多强都无法独自赢棋。优秀的协调意味着子力间相互支援、合力攻击同一目标，并避免"孤狼综合征"</div><div class="tip-item"><b>开放线</b>：一旦出现开放线或半开放线，迅速用车（或双车重叠）占领，这是重子入侵敌方底线的最有效途径</div><div class="tip-item"><b>侧翼突破</b>：中心封闭时，沿兵链指向的侧翼发起兵突破打开战线。例如：白方兵链d4-e5指向王翼应在王翼突破；黑方d5-e6指向后翼应在后翼突破</div><div class="tip-item"><b>兑换原则</b>："优势时简化，劣势时复杂"。占优时主动兑换导入胜势残局；劣势时保留复杂以寻找战术反击（如长将、陷阱）的机会</div>';
 const en='<div class="tip-item"><b>Center Control</b>: Seize center squares (d4, d5, e4, e5) early — the crossroads of the board. A Knight in the center controls 8 squares vs. only 2-4 on the edge. Controlling the center maximizes piece efficiency, restricts the opponent, and forces them to play on cramped wings</div><div class="tip-item"><b>Piece Development</b>: Develop minor pieces (Knights, Bishops) quickly into battle; avoid moving the same piece twice or bringing the Queen out too early. Let your army fight as a team, not as lone wolves</div><div class="tip-item"><b>King Safety</b>: Do not push kingside pawns (f, g, h) prematurely — the pawn wall is the King\'s fortress. Pushing them breaks the pawn chain and exposes fatal diagonals and open files. Castle early to tuck the King behind the pawn shield</div><div class="tip-item"><b>Pawn Structure</b>: Isolated, doubled, and backward pawns have limited mobility and become easy targets. Maintain a mutually protective pawn chain to secure your position. As Kasparov noted: "Pawn structure determines the long-term character of the position"</div><div class="tip-item"><b>Space Advantage</b>: Advance your pawn chain to squeeze the opponent\'s space, causing their pieces to interfere with each other and creating fatal tactical vulnerabilities</div><div class="tip-item"><b>Passed Pawns</b>: Create and advance passed pawns (especially connected passed pawns) — the ultimate weapon in the middlegame and endgame. They tie down enemy pieces for defense, and promotion near the back rank decides the game</div><div class="tip-item"><b>Piece Coordination</b>: No single piece, however powerful, can win a game alone. Good coordination means pieces support each other and attack the same target — avoid the "lone wolf syndrome"</div><div class="tip-item"><b>Open Files</b>: Once an open or semi-open file appears, quickly occupy it with Rooks (or doubled Rooks) — the most effective path for heavy pieces to invade the opponent\'s back rank</div><div class="tip-item"><b>Flank Breakthrough</b>: When the center is locked, launch a pawn break on the flank where your pawn chain points. E.g., White pawns d4-e5 point kingside → break kingside; Black pawns d5-e6 point queenside → break queenside</div><div class="tip-item"><b>Exchange Principle</b>: "Simplify when ahead, complicate when behind." Actively trade pieces to reach a winning endgame when you have the advantage; keep the position complex to find tactical counterplay (perpetual check, traps) when behind</div>';
@@ -9268,6 +9336,10 @@ function showToast(msg,duration=3750){
   if(_toastRemoveTimer)clearTimeout(_toastRemoveTimer);
   const t=document.createElement('div');
   t.id='_toast';
+  // v1.2.4 round-180 (A05): toast messages are announced politely by screen
+  //   readers (role=status / aria-live=polite) without stealing focus.
+  t.setAttribute('role','status');
+  t.setAttribute('aria-live','polite');
   t.style.cssText='position:fixed;bottom:60px;left:50%;transform:translateX(-50%);background:var(--overlay-card-bg);color:var(--text);padding:10px 24px;border-radius:6px;font-size:.85rem;z-index:10000;border:1px solid var(--border2);box-shadow:var(--panel-shadow);pointer-events:none;opacity:0;transition:opacity .3s;font-family:system-ui,-apple-system,sans-serif';
   t.textContent=msg;
   document.body.appendChild(t);
@@ -9416,6 +9488,11 @@ function _showLoadingOverlay(){
   if(typeof window!=='undefined'&&window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);window._loadingErrorHideTimer=null;}
   if(document.getElementById('_loadingOverlay'))return;
   const lo=document.createElement('div');lo.id='_loadingOverlay';
+  // v1.2.4 round-180 (A05): the loading overlay is a polite status region
+  //   (named + tabindex=-1 so focus/AT can land on it without entering tab order).
+  lo.setAttribute('role','status');
+  lo.setAttribute('aria-label',T('loading_ui'));
+  lo.setAttribute('tabindex','-1');
   // v1.0.8 PHASE 22: overlay background uses CSS var so it follows light/dark theme
   lo.style.cssText='position:fixed;inset:0;background:var(--overlay-bg);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:99999;font-family:system-ui,-apple-system,sans-serif';
   lo.innerHTML=`${_loadingKingIconHTML()}<div style="font-size:1.3rem;font-weight:900;color:var(--accent2);letter-spacing:2px;margin-bottom:12px">${T('loading_title')}</div><div id="_loadingStatus" style="color:var(--muted);font-size:.85rem;margin-bottom:20px">${T('loading_ui')}</div><div style="width:200px;height:4px;background:var(--input-bg);border-radius:2px;overflow:hidden;position:relative"><div id="_loadingBar" style="width:0%;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:2px;transition:width .4s cubic-bezier(.4,0,.2,1)"></div></div><div id="_loadingPct" style="color:var(--accent2);font-size:.7rem;margin-top:8px;font-weight:700;letter-spacing:1px">0%</div>`;
@@ -11078,7 +11155,7 @@ function _formatVariationGroups(variations, moveNum, isAfterWhiteMove){
   for(let i=0;i<norm.length;i++){
     const line=norm[i];
     const lineNum=i+1;
-    h+='<div class="mvar"><span style="color:#7eb8da;font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(line.san)+'</span></div>';
+    h+='<div class="mvar" role="option" aria-selected="false" tabindex="-1"><span style="color:var(--blue,#7eb8da);font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(line.san)+'</span></div>';
   }
   return h;
 }
@@ -12748,7 +12825,7 @@ function renderEngineConfig(){
     // Settings tab
     const auto=!!settings.autoConfig;
     h+='<div class="dlg-sec"><h3>'+T('auto_config')+'</h3>';
-    h+='<div class="toggle" onclick="toggleAutoConfig()" style="margin-bottom:6px"><span>'+T('auto_config_hardware')+'</span><div class="toggle-sw'+(auto?' on':'')+'"></div></div>';
+    h+='<div class="toggle" role="switch" tabindex="0" aria-checked="'+(auto?'true':'false')+'" aria-label="'+T('auto_config_hardware')+'" data-a11y-key="toggle:engine_auto" onclick="toggleAutoConfig()" style="margin-bottom:6px"><span>'+T('auto_config_hardware')+'</span><div class="toggle-sw'+(auto?' on':'')+'"></div></div>';
     h+='<div style="font-size:.72rem;color:var(--muted);margin-bottom:10px">'+T('auto_config_desc')+'</div>';
     h+='</div>';
     if(!auto){
@@ -12765,9 +12842,9 @@ function renderEngineConfig(){
       h+='</div>';
     }
     // Ponder
-    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('ponder_hint')+'</span><div class="toggle" onclick="togglePonder()"><div class="toggle-sw'+(settings.ponder?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('ponder_desc')+'</div></div>';
+    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('ponder_hint')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.ponder?'true':'false')+'" aria-label="'+T('ponder_hint')+'" data-a11y-key="toggle:engine_ponder" onclick="togglePonder()"><div class="toggle-sw'+(settings.ponder?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('ponder_desc')+'</div></div>';
     // Show WDL
-    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('show_wdl_label')+'</span><div class="toggle" onclick="toggleShowWDL()"><div class="toggle-sw'+(settings.showWDL?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('show_wdl_desc')+'</div></div>';
+    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('show_wdl_label')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.showWDL?'true':'false')+'" aria-label="'+T('show_wdl_label')+'" data-a11y-key="toggle:engine_wdl" onclick="toggleShowWDL()"><div class="toggle-sw'+(settings.showWDL?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('show_wdl_desc')+'</div></div>';
     // Skill Level
     // v1.0.6 GRAY-OUT UNIFICATION: Only the +/- stepper buttons are dimmed and
     // disabled when limitStrength is on — the label "技能等级"/"Skill Level",
@@ -12777,7 +12854,7 @@ function renderEngineConfig(){
     // explanation color (var(--red)) for consistency across both dialogs.
     h+='<div class="dlg-sec"><div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('skill_level_label')+'</span><div style="display:flex;align-items:center;gap:4px;opacity:'+(settings.limitStrength?'0.4':'1')+';pointer-events:'+(settings.limitStrength?'none':'auto')+'"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigSkillLevel('+(settings.skillLevel-1)+')">-</button><span style="min-width:24px;text-align:center;font-weight:700">'+(settings.skillLevel!=null?settings.skillLevel:20)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigSkillLevel('+(settings.skillLevel+1)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('skill_level_desc')+(settings.limitStrength?'<br><span style="color:var(--red)">'+T('skill_elo_note')+'</span>':'')+'</div></div></div>';
     // Limit Elo
-    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:.8rem">'+T('limit_elo_label')+'</span><div class="toggle" onclick="toggleLimitElo()"><div class="toggle-sw'+(settings.limitStrength?' on':'')+'"></div></div></div>';
+    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:.8rem">'+T('limit_elo_label')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.limitStrength?'true':'false')+'" aria-label="'+T('limit_elo_label')+'" data-a11y-key="toggle:engine_limitelo" onclick="toggleLimitElo()"><div class="toggle-sw'+(settings.limitStrength?' on':'')+'"></div></div></div>';
     if(settings.limitStrength){
       // v1.2.4 round-128: the value is now a real number field, so a target can be typed
       //   directly; it is clamped to the engine's declared UCI_Elo range on commit.
@@ -21545,7 +21622,14 @@ function _restoreFocusBySelector(selector){
     const _ae=document.activeElement;
     if(_ae&&_ae!==document.body&&typeof _ae.closest==='function'&&_ae.closest('.dov'))return false;
     let el=null;
-    try{el=document.querySelector(selector);}catch(e){return false;}
+    // v1.2.4 round-180 (B01): _a11yKeyOf() keys -- "id:<id>" or "k:<data-a11y-key>".
+    try{
+      if(typeof selector==='string'&&selector.indexOf('id:')===0)el=document.getElementById(selector.slice(3));
+      else if(typeof selector==='string'&&selector.indexOf('k:')===0){
+        const _k=selector.slice(2);const _l=document.querySelectorAll('[data-a11y-key]');
+        for(let _i=0;_i<_l.length;_i++){if(_l[_i].getAttribute('data-a11y-key')===_k){el=_l[_i];break;}}
+      }else el=document.querySelector(selector);
+    }catch(e){return false;}
     if(!el||typeof el.focus!=='function')return false;
     try{el.focus({preventScroll:true});}catch(e){try{el.focus();}catch(_){}}
     return true;
@@ -21558,7 +21642,10 @@ function _openModal(overlay,dlg,onEscape){
   //   render() 重建，旧节点断开后只能按 selector 找回新节点（头部「完成」
   //   按钮的 id 由 ui.js 提供）。
   const _prev=document.activeElement;
-  const state={previousFocus:_prev,previousSelector:(_prev&&_prev.id)?('#'+_prev.id):null,onEscape:onEscape,keydown:null};
+  // v1.2.4 round-180 (B01): restore by stable key (id: or k:data-a11y-key) so
+  //   triggers rebuilt by render() are found again after the modal closes.
+  const _prevKey=(typeof _a11yKeyOf==='function')?_a11yKeyOf(_prev):((_prev&&_prev.id)?('id:'+_prev.id):'');
+  const state={previousFocus:_prev,previousSelector:_prevKey||null,onEscape:onEscape,keydown:null};
   if(typeof dlg.hasAttribute!=='function'||!dlg.hasAttribute('tabindex'))dlg.setAttribute('tabindex','-1');
   state.keydown=function(e){
     if(_appModalStates.get(overlay)!==state)return;
@@ -23858,6 +23945,192 @@ function _importPGNFileWithSaveCheck(){
     //   list pipeline disabled by design; bookkeeping deleted.
     importPGNFile();
   })===false)return;
+}
+
+// ==========================================================================
+// v1.2.4 round-180 (B04/B05): delegated keyboard model.
+//   * main board grid: arrows / Home / End move the roving tab stop (logical
+//     a11yCurKey), Enter / Space play the focused square (sqClick).
+//   * role=switch .toggle and listbox [role=option] items: arrows move the
+//     roving stop, Enter / Space activate (click).
+//   * review overlay: while reviewMode is on and no .dov dialog is open, Tab
+//     is trapped inside .review-overlay.
+//   * focusin records window._a11yFocusKey so a render triggered by a touch
+//     tap (activeElement already moved to body) can still restore focus.
+// ==========================================================================
+// v1.2.4 round-180 (B04): pure visual-direction step for the board grid.
+//   flip=true means the board is seen from Black's side (matches ui.js flip).
+function _a11yStep(r,c,key,flip){
+  let vr=r,vc=c;
+  if(key==='ArrowUp')vr+=flip?1:-1; else if(key==='ArrowDown')vr+=flip?-1:1;
+  else if(key==='ArrowLeft')vc+=flip?1:-1; else if(key==='ArrowRight')vc+=flip?-1:1;
+  else if(key==='Home')vc=flip?7:0; else if(key==='End')vc=flip?0:7;
+  else return null;
+  return (vr<0||vr>7||vc<0||vc>7)?null:{vr:vr,vc:vc};
+}
+function _a11yBoardKey(t,e){
+  const k=e.key;
+  if(!(k==='ArrowUp'||k==='ArrowDown'||k==='ArrowLeft'||k==='ArrowRight'||k==='Home'||k==='End'))return false;
+  const grid=document.getElementById('board-grid');
+  if(!grid)return false;
+  const squares=grid.querySelectorAll('.sq');
+  if(!squares.length)return false;
+  const dr=Number(t.getAttribute('data-r')),dc=Number(t.getAttribute('data-c'));
+  if(!isFinite(dr)||!isFinite(dc))return false;
+  const flip=(typeof playerColor!=='undefined'&&playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
+  let r=flip?7-dr:dr,c=flip?7-dc:dc;
+  if(k==='ArrowUp')r=Math.max(0,r-1);
+  else if(k==='ArrowDown')r=Math.min(7,r+1);
+  else if(k==='ArrowLeft')c=Math.max(0,c-1);
+  else if(k==='ArrowRight')c=Math.min(7,c+1);
+  else if(k==='End')c=7;
+  const rr=flip?7-r:r,cc=flip?7-c:c;
+  _a11yCurKey=rr*8+cc;
+  for(let i=0;i<squares.length;i++){squares[i].setAttribute('tabindex',i===r*8+c?'0':'-1');}
+  try{squares[r*8+c].focus();}catch(_e){}
+  return true;
+}
+function _a11yMoveRoving(t,opts,idx){
+  for(let i=0;i<opts.length;i++)opts[i].setAttribute('tabindex',i===idx?'0':'-1');
+  const key=(typeof opts[idx].getAttribute==='function')?opts[idx].getAttribute('data-a11y-key'):null;
+  if(key&&key.indexOf('move:')===0){const n=parseInt(key.slice(5),10);if(!isNaN(n))_a11yMoveCur=n;}
+  try{opts[idx].focus();}catch(_e){}
+}
+function _a11yKeydown(e){
+  try{
+    if(!e||e.defaultPrevented)return;
+    // v1.2.4 round-180 (B01): Escape dismisses the topmost rendered dialog
+    // through the same handleBackPress() route as the Android BACK button.
+    // App-modal overlays opened via _openModal run their own Escape handler
+    // and stopPropagation, so this branch only sees render-type dialogs and
+    // the review overlay (no dialog open => no side effect).
+    if(e.key==='Escape'||e.key==='Esc'){
+      if(typeof document!=='undefined'&&document.querySelector&&document.querySelector('[role="dialog"][aria-modal="true"]')){
+        e.preventDefault();
+        if(typeof handleBackPress==='function')handleBackPress();
+      }
+      return;
+    }
+    const t=e.target;
+    if(!t||typeof t.closest!=='function')return;
+    if(t.classList&&t.classList.contains('sq')&&t.closest('#board-grid')){
+      if(_a11yBoardKey(t,e)){e.preventDefault();return;}
+      if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){
+        e.preventDefault();
+        const rr=Number(t.getAttribute('data-r')),cc=Number(t.getAttribute('data-c'));
+        if(typeof sqClick==='function'&&isFinite(rr)&&isFinite(cc))sqClick(rr,cc);
+      }
+      return;
+    }
+    if(t.classList&&t.classList.contains('toggle')){
+      if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){
+        e.preventDefault();
+        if(typeof t.click==='function')t.click();
+      }
+      return;
+    }
+    if(typeof t.getAttribute==='function'&&t.getAttribute('role')==='option'){
+      const list=t.closest('[role="listbox"]');
+      if(!list)return;
+      const opts=Array.prototype.slice.call(list.querySelectorAll('[role="option"]'));
+      const idx=opts.indexOf(t);
+      if(idx<0)return;
+      if(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='Home'||e.key==='End'){
+        e.preventDefault();
+        let n=idx;
+        if(e.key==='ArrowDown')n=Math.min(opts.length-1,idx+1);
+        else if(e.key==='ArrowUp')n=Math.max(0,idx-1);
+        else if(e.key==='End')n=opts.length-1;
+        _a11yMoveRoving(t,opts,n);
+      }else if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){
+        e.preventDefault();
+        _a11yMoveRoving(t,opts,idx);
+        if(typeof t.click==='function'&&t.getAttribute('onclick')!==null)t.click();
+      }
+    }
+  }catch(err){}
+}
+// v1.2.4 round-180 (B02/B05): topmost rendered dialog + Tab wrap. Covers both
+//   render-type .dov dialogs (new game / about / confirm ...) and the review
+//   overlay; app-modal .dov dialogs opened via _openModal keep their own trap.
+function _a11yTopDialog(){
+  try{
+    if(typeof document==='undefined'||!document.querySelectorAll)return null;
+    const list=document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+    for(let i=list.length-1;i>=0;i--){
+      const el=list[i];
+      if(!el||!el.getAttribute||el.getAttribute('aria-hidden')==='true')continue;
+      try{if(typeof _appModalStates!=='undefined'&&_appModalStates.has&&_appModalStates.has(el))continue;}catch(_e){}
+      return el;
+    }
+  }catch(_e){}
+  return null;
+}
+// Pure focus-wrap decision: returns true when Tab / Shift+Tab was handled.
+function _a11yTabWrap(e,root){
+  if(!e||e.key!=='Tab'||e.defaultPrevented)return false;
+  const dlg=root||_a11yTopDialog();
+  if(!dlg||typeof dlg.querySelector!=='function')return false;
+  const box=dlg.querySelector('.dlg')||dlg;
+  const items=_appModalFocusables(box);
+  if(!items.length){e.preventDefault();try{box.focus();}catch(_e){}return true;}
+  const first=items[0],last=items[items.length-1],active=document.activeElement;
+  if(e.shiftKey){
+    if(active===first||!box.contains(active)){e.preventDefault();try{last.focus();}catch(_e){}return true;}
+  }else if(active===last||!box.contains(active)){
+    e.preventDefault();try{first.focus();}catch(_e){}return true;
+  }
+  return false;
+}
+// Put initial focus inside a rendered dialog (B02) when focus is not already
+// there (e.g. a fresh open, or the previous owner was destroyed by render()).
+function _a11yArmRenderedDialogs(){
+  try{
+    const dlg=_a11yTopDialog();
+    if(!dlg)return false;
+    const box=dlg.querySelector('.dlg')||dlg;
+    if(typeof box.hasAttribute==='function'&&!box.hasAttribute('tabindex'))box.setAttribute('tabindex','-1');
+    const active=document.activeElement;
+    if(active&&active!==document.body&&typeof dlg.contains==='function'&&dlg.contains(active))return true;
+    const items=_appModalFocusables(box);
+    const target=items[0]||box;
+    try{target.focus({preventScroll:true});}catch(_e){try{target.focus();}catch(__){}}
+    return true;
+  }catch(_e){return false;}
+}
+function _a11ySkipClick(ev){
+  try{if(ev&&typeof ev.preventDefault==='function')ev.preventDefault();}catch(e){}
+  if(ev){try{ev.stopPropagation();}catch(e){}}
+  var b=null;
+  try{b=document.querySelector('#board-grid .sq[tabindex="0"]');}catch(e){}
+  if(!b){try{b=document.querySelector('#board-grid .sq');}catch(e){}}
+  if(b&&typeof b.focus==='function'){try{b.focus();}catch(e){}}
+  return false;
+}
+function _a11yReviewTrap(e){
+  try{
+    if(!e||e.key!=='Tab')return;
+    _a11yTabWrap(e);
+  }catch(err){}
+}
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){
+  document.addEventListener('keydown',_a11yKeydown);
+  document.addEventListener('keydown',_a11yReviewTrap,true);
+  document.addEventListener('focusin',function(e){
+    try{if(typeof window!=='undefined')window._a11yFocusKey=_a11yKeyOf(e.target);}catch(_e){}
+  },true);
+  // v1.2.4 round-180 (B03/S-03): an actual blur must clear the touch fallback;
+  //   otherwise a render right after blur would steal focus back to the old field.
+  document.addEventListener('focusout',function(e){
+    try{
+      const _t=e&&e.target;if(!_t)return;
+      const _k=_a11yKeyOf(_t);
+      if(!_k||typeof window==='undefined'||window._a11yFocusKey!==_k)return;
+      const _ra=e.relatedTarget;
+      if(_ra&&_ra!==document.body&&_a11yKeyOf(_ra))return;
+      window._a11yFocusKey='';
+    }catch(_e){}
+  },true);
 }
 
 
@@ -26592,15 +26865,16 @@ function _applyGameOver(cachedSt){
 // overlay. Behavior is identical to the previous inline expression; the helpers
 // just give each branch a name so the dispatch is readable.
 function _gameOverIconStyle(){
-  // Checkmate: render the losing side's king glyph in its color.
-  // Other endings (resign/timeout/draw) use the system emoji font.
+  // Checkmate: render the mated side's king glyph. v1.2.4 round-180 (C06):
+  // the glyph follows the theme tokens (--king-w-color / --king-b-*) so it
+  // stays readable on the dark and light --overlay-bg backdrops.
   if(_gameOverStatusKey==='checkmate'){
     if(gameState.currentTurn==='black'){
-      // White gave checkmate — black king on light backdrop
-      return 'color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55)';
+      // White gave checkmate — black king glyph
+      return 'color:var(--king-b-color,#1A1A2E);background:var(--king-b-bg,transparent);padding:var(--king-b-pad,0);border-radius:var(--king-b-radius,0);-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:var(--king-b-shadow,none)';
     }
-    // Black gave checkmate — white king on dark backdrop
-    return 'color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55)';
+    // Black gave checkmate — white king glyph
+    return 'color:var(--king-w-color,#E8E8F0);-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:var(--king-w-shadow,0 0 .8px rgba(30,15,0,.55))';
   }
   return 'font-family:system-ui,sans-serif';
 }
@@ -27275,7 +27549,7 @@ function render(){
  */
 function _renderNewGameDialog(h){
 h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('new_game_settings')}" onclick="if(event.target===this){showNewGameDialog=false;render()}"><div class="dlg"><h2>⚔️ ${T('new_game_settings')}</h2><div class="dlg-content">`;
-h+=`<div class="dlg-sec"><h3>${T('play_color')}</h3><div class="clr-row"><button class="clr-btn${dlgPlayerColor==='white'?' act':''}" onclick="dlgPlayerColor='white';render()"><span style="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text;font-size:1.6rem">♔&#xFE0E;</span>${T('white_first')}</button><button class="clr-btn${dlgPlayerColor==='black'?' act':''}" onclick="dlgPlayerColor='black';render()"><span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text;font-size:1.6rem">♚&#xFE0E;</span>${T('black_second')}</button></div></div>`;
+h+=`<div class="dlg-sec"><h3>${T('play_color')}</h3><div class="clr-row"><button type="button" class="clr-btn${dlgPlayerColor==='white'?' act':''}" aria-pressed="${dlgPlayerColor==='white'?'true':'false'}" data-a11y-key="newgame:color_white" onclick="dlgPlayerColor='white';render()"><span aria-hidden="true" style="color:var(--king-w-color,#E8E8F0);-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:var(--king-w-shadow,0 0 .8px rgba(30,15,0,.55));font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text;font-size:1.6rem">♔&#xFE0E;</span>${T('white_first')}</button><button type="button" class="clr-btn${dlgPlayerColor==='black'?' act':''}" aria-pressed="${dlgPlayerColor==='black'?'true':'false'}" data-a11y-key="newgame:color_black" onclick="dlgPlayerColor='black';render()"><span aria-hidden="true" style="color:var(--king-b-color,#1A1A2E);background:var(--king-b-bg,transparent);padding:var(--king-b-pad,0);border-radius:var(--king-b-radius,0);-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:var(--king-b-shadow,none);font-family:&#x27;DejaVu Sans&#x27;,&#x27;Noto Sans&#x27;,&#x27;Segoe UI Symbol&#x27;,sans-serif;font-variant-emoji:text;font-size:1.6rem">♚&#xFE0E;</span>${T('black_second')}</button></div></div>`;
 const _ch960Grayed=dlgBookMoves;
 // v1.2.4 round-108 (7.4): javascript:S4624 — the nested template literals are
 //   lifted into named consts so the outer literal holds only ${var} references.
@@ -27283,21 +27557,21 @@ const _ch960Grayed=dlgBookMoves;
 const _ch960Onclick=_ch960Grayed?'':`dlgChess960=!dlgChess960;HapticManager.fire(dlgChess960?'TOGGLE_ON':'TOGGLE_OFF');if(dlgChess960){dlgOpeningId=null;}render()`;
 const _ch960GrayStyle=_ch960Grayed?'opacity:.4;pointer-events:none':'';
 const _ch960GrayNote=_ch960Grayed?`<div style="font-size:.7rem;color:var(--red);margin-top:-4px;margin-bottom:6px">${T('gray_disabled_by_eco_book')}</div>`:'';
-h+=`<div class="dlg-sec"><h3>${T('chess960_label')}</h3><div class="toggle" onclick="${_ch960Onclick}" style="margin-bottom:10px;${_ch960GrayStyle}"><span>${T('chess960_enable')}</span><div class="toggle-sw${dlgChess960?' on':''}"></div></div>${_ch960GrayNote}</div>`;
+h+=`<div class="dlg-sec"><h3>${T('chess960_label')}</h3><div class="toggle" role="switch" tabindex="0" aria-checked="${dlgChess960?'true':'false'}" aria-label="${T('chess960_enable')}" data-a11y-key="toggle:newgame_chess960" onclick="${_ch960Onclick}" style="margin-bottom:10px;${_ch960GrayStyle}"><span>${T('chess960_enable')}</span><div class="toggle-sw${dlgChess960?' on':''}"></div></div>${_ch960GrayNote}</div>`;
 h+=`<div class="dlg-sec"><h3>${T('time_control_label')}</h3>`;
-h+=`<select id="timeControlType" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;cursor:pointer;margin-bottom:10px" onchange="HapticManager.fire('BUTTON_PRESS');dlgTimeControl.type=this.value;render()">`;
+h+=`<select id="timeControlType" aria-label="${T('time_control_label')}" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;cursor:pointer;margin-bottom:10px" onchange="HapticManager.fire('BUTTON_PRESS');dlgTimeControl.type=this.value;render()">`;
 const _tcTypes=[['off','time_control_off'],['sudden','time_control_sudden'],['fischer','time_control_fischer'],['bronstein','time_control_bronstein'],['usdelay','time_control_usdelay']];
 for(const [v,key] of _tcTypes){
   h+=`<option value="${v}"${dlgTimeControl.type===v?' selected':''}>${T(key)}</option>`;
 }
 h+=`</select>`;
 if(dlgTimeControl.type!=='off'){
-  h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_base_min')}</label><input type="number" min="1" max="600" value="${Math.round((dlgTimeControl.baseSec||300)/60)}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<1){return;}if(v>600){this.value=600;dlgTimeControl.baseSec=600*60;return;}dlgTimeControl.baseSec=v*60;"></div>`;
+  h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_base_min')}</label><input type="number" inputmode="numeric" autocomplete="off" aria-label="${T('time_control_base_min')}" min="1" max="600" value="${Math.round((dlgTimeControl.baseSec||300)/60)}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<1){return;}if(v>600){this.value=600;dlgTimeControl.baseSec=600*60;return;}dlgTimeControl.baseSec=v*60;"></div>`;
   if(dlgTimeControl.type==='fischer'){
-    h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_inc_sec')}</label><input type="number" min="0" max="60" value="${dlgTimeControl.incrementSec||0}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0){return;}if(v>60){this.value=60;dlgTimeControl.incrementSec=60;return;}dlgTimeControl.incrementSec=v;"></div>`;
+    h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_inc_sec')}</label><input type="number" inputmode="numeric" autocomplete="off" aria-label="${T('time_control_inc_sec')}" min="0" max="60" value="${dlgTimeControl.incrementSec||0}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0){return;}if(v>60){this.value=60;dlgTimeControl.incrementSec=60;return;}dlgTimeControl.incrementSec=v;"></div>`;
   }
   if(dlgTimeControl.type==='bronstein'||dlgTimeControl.type==='usdelay'){
-    h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_delay_sec')}</label><input type="number" min="0" max="60" value="${dlgTimeControl.delaySec||0}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0){return;}if(v>60){this.value=60;dlgTimeControl.delaySec=60;return;}dlgTimeControl.delaySec=v;"></div>`;
+    h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_delay_sec')}</label><input type="number" inputmode="numeric" autocomplete="off" aria-label="${T('time_control_delay_sec')}" min="0" max="60" value="${dlgTimeControl.delaySec||0}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0){return;}if(v>60){this.value=60;dlgTimeControl.delaySec=60;return;}dlgTimeControl.delaySec=v;"></div>`;
   }
 }
 h+=`<div style="font-size:.7rem;color:var(--muted);margin-top:4px">${T('time_control_note')}</div>`;
@@ -27314,7 +27588,7 @@ const _ecoGrayed=dlgChess960;
 const _ecoBookOnclick=_ecoGrayed?'':`dlgBookMoves=!dlgBookMoves;HapticManager.fire(dlgBookMoves?'TOGGLE_ON':'TOGGLE_OFF');render()`;
 const _ecoGrayStyle=_ecoGrayed?'opacity:.4;pointer-events:none':'';
 const _ecoGrayNote=_ecoGrayed?`<div style="font-size:.7rem;color:var(--red);margin-top:-4px;margin-bottom:6px">${T('gray_disabled_by_chess960')}</div>`:'';
-h+=`<div class="dlg-sec"><h3>${T('ai_book')}</h3><div class="toggle" onclick="${_ecoBookOnclick}" style="margin-bottom:10px;${_ecoGrayStyle}"><span>${T('book_moves')}</span><div class="toggle-sw${dlgBookMoves?' on':''}"></div></div>${_ecoGrayNote}<div style="font-size:.72rem;color:var(--muted);margin-bottom:10px">${T('eco_book_desc')}</div></div>`;
+h+=`<div class="dlg-sec"><h3>${T('ai_book')}</h3><div class="toggle" role="switch" tabindex="0" aria-checked="${dlgBookMoves?'true':'false'}" aria-label="${T('book_moves')}" data-a11y-key="toggle:newgame_book" onclick="${_ecoBookOnclick}" style="margin-bottom:10px;${_ecoGrayStyle}"><span>${T('book_moves')}</span><div class="toggle-sw${dlgBookMoves?' on':''}"></div></div>${_ecoGrayNote}<div style="font-size:.72rem;color:var(--muted);margin-bottom:10px">${T('eco_book_desc')}</div></div>`;
 if(dlgChess960&&!dlgBookMoves){
   h=_renderChess960Settings(h);
 }else{
@@ -27393,7 +27667,7 @@ function _renderClassicOpeningsList(h){
   // round-108 (7.4): S4624 — the per-family <option> map is built first, then
   //   spliced into the outer literal. Byte-identical output.
   const _ecoFamilyOpts=Object.keys(ECO_BY_FAMILY).sort((a,b)=>a.localeCompare(b)).map(f=>`<option value="${f}"${(window.ecoFamilyFilter||'')===f?' selected':''}>${f}</option>`).join('');
-  h+=`<div class="dlg-sec"><div class="portrait-stack" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><form onsubmit="event.preventDefault();if(!_ecoComposing){_ecoDoSearch()}" style="flex:1;min-width:160px;display:flex;gap:4px"><input id="ecoSearch" type="text" inputmode="search" aria-label="${T('eco_search_ph')}" placeholder="${T('eco_search_ph')}" style="flex:1;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;touch-action:manipulation" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" oninput="if(!_ecoComposing){setEcoQuery(this.value)}" onfocus="_ecoSearchFocused=true;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}" onblur="_ecoBlurTimer=setTimeout(function(){_ecoSearchFocused=false;_ecoBlurTimer=0},200)" oncompositionstart="_ecoComposing=true" oncompositionend="_ecoComposing=false;setEcoQuery(this.value)" onkeydown="if((event.key==='Enter'||event.keyCode===13)&&!event.isComposing&&!_ecoComposing){event.preventDefault();setEcoQuery(this.value);_ecoDoSearch()}" value="${(window.ecoSearchQuery||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c]))}"></form><select id="ecoFamily" style="padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;cursor:pointer;flex-shrink:0" onchange="window.ecoFamilyFilter=this.value;ecoShowCount=30;_ecoUpdateResults()"><option value="">${T('all_categories')}</option>${_ecoFamilyOpts}</select></div><div class="op-list"><button class="op-btn${!dlgOpeningId?' act':''}" onclick="dlgOpeningId=null;window.ecoSearchQuery='';window.ecoFamilyFilter='';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${T('free_opening_btn')}</div><div class="os">${T('from_start')}</div></button>`;
+  h+=`<div class="dlg-sec"><div class="portrait-stack" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><form onsubmit="event.preventDefault();if(!_ecoComposing){_ecoDoSearch()}" style="flex:1;min-width:160px;display:flex;gap:4px"><input id="ecoSearch" type="text" inputmode="search" aria-label="${T('eco_search_ph')}" placeholder="${T('eco_search_ph')}" style="flex:1;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;touch-action:manipulation" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" oninput="if(!_ecoComposing){setEcoQuery(this.value)}" onfocus="_ecoSearchFocused=true;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}" onblur="_ecoBlurTimer=setTimeout(function(){_ecoSearchFocused=false;_ecoBlurTimer=0},200)" oncompositionstart="_ecoComposing=true" oncompositionend="_ecoComposing=false;setEcoQuery(this.value)" onkeydown="if((event.key==='Enter'||event.keyCode===13)&&!event.isComposing&&!_ecoComposing){event.preventDefault();setEcoQuery(this.value);_ecoDoSearch()}" value="${(window.ecoSearchQuery||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c]))}"></form><select id="ecoFamily" aria-label="${T('eco_family_label')}" style="padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;cursor:pointer;flex-shrink:0" onchange="window.ecoFamilyFilter=this.value;ecoShowCount=30;_ecoUpdateResults()"><option value="">${T('all_categories')}</option>${_ecoFamilyOpts}</select></div><div class="op-list"><button class="op-btn${!dlgOpeningId?' act':''}" onclick="dlgOpeningId=null;window.ecoSearchQuery='';window.ecoFamilyFilter='';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${T('free_opening_btn')}</div><div class="os">${T('from_start')}</div></button>`;
   _ensureEcoParsed();ecoDisplayList=ECO_OPENINGS;
   if(window.ecoSearchQuery){const q=window.ecoSearchQuery.trim().toUpperCase();
     // v1.2.4 round-154 (B23): the family goes INTO the search — filtering after its 20-hit
@@ -27660,7 +27934,7 @@ return h;
  */
 function _renderPromotionDialog(h){
 const co=pendingPromotion.piece.color;const pcls=co==='white'?'w-prom':'bk-prom';
-h+=`<div class="prom-dov" role="dialog" aria-modal="true" aria-label="${T('select_promotion')}" onclick="if(event.target===this){pendingPromotion=null;render()}"><div class="prom-dlg"><h3>${T('select_promotion')}</h3><div class="prom-row">`;
+h+=`<div class="prom-dov" role="dialog" aria-modal="true" aria-label="${T('select_promotion')}" onclick="if(event.target===this){pendingPromotion=null;render()}"><div class="prom-dlg"><h2>${T('select_promotion')}</h2><div class="prom-row">`;
 for(const t of['queen','rook','bishop','knight'])h+=`<button class="prom-btn ${pcls}" onclick="doPromotion('${t}')">${SYM[co][t]}</button>`;
 h+=`</div><button class="btn" style="margin-top:12px;font-size:.8rem" onclick="pendingPromotion=null;render()">${T('cancel')}</button></div></div>`;
 return h;
@@ -27991,7 +28265,7 @@ function _buildRvChartHTML(_trendH, _trendW, _trendSVG){
   if(!_trendSVG) return '';
   let h='';
   h+='<div style="display:flex;justify-content:flex-start;padding:0 4px">';
-  h+='<div class="toggle" style="font-size:.6rem;padding:2px 4px;gap:4px" onclick="_reviewEvalGlobal=!_reviewEvalGlobal;HapticManager.fire(_reviewEvalGlobal?\'TOGGLE_ON\':\'TOGGLE_OFF\');render()"><span>'+T('chart_global')+'</span><div class="toggle-sw sm'+(_reviewEvalGlobal?' on':'')+'"></div></div>';
+  h+='<div class="toggle" role="switch" tabindex="0" aria-checked="'+(_reviewEvalGlobal?'true':'false')+'" aria-label="'+T('chart_global')+'" data-a11y-key="toggle:review_chart" style="font-size:.6rem;padding:2px 4px;gap:4px" onclick="_reviewEvalGlobal=!_reviewEvalGlobal;HapticManager.fire(_reviewEvalGlobal?\'TOGGLE_ON\':\'TOGGLE_OFF\');render()"><span>'+T('chart_global')+'</span><div class="toggle-sw sm'+(_reviewEvalGlobal?' on':'')+'"></div></div>';
   h+='</div>';
   h+='<div class="review-chart" style="width:100%;height:'+_trendH+'px;margin:4px 0;background:var(--input-bg);border:1px solid var(--border);border-radius:4px;padding:0;overflow:hidden">';
   h+=_trendSVG;
@@ -28056,7 +28330,11 @@ render();return{h,done:true}}
 //   board rendering uses rBoard (rs.state.board) but not rs.lastMove (the
 //   last move is displayed via the move list, not the board renderer).
 const rBoard=rs.state.board;
-h+='<div class="review-overlay">';
+// v1.2.4 round-180 (B05): the review overlay is a real modal dialog landmark
+//   (role=dialog, aria-modal, aria-labelledby -> the <h2 id="rvTitle"> heading).
+//   Its host container carries data-a11y-container="1" so the B04 Tab trap can
+//   recognise it without relying on class names.
+h+='<div class="review-overlay" role="dialog" aria-modal="true" aria-labelledby="rvTitle" tabindex="-1" data-a11y-container="1">';
 // v1.2.4 round-162 (A1): "continue from here" — the king glyph follows the PLAYER'S
 // own color (same source as the header "Free Play" button: playerColor), not the side
 // to move on the board; disabled on the live position (last step) and while the AI is
@@ -28066,8 +28344,8 @@ const _contBaseBad=!_reviewContinueBaseReplayable();
 const _contNoClocks=_reviewContinueClockBlocked(safeStep);
 const _contDisabled=(safeStep>=reviewStates.length-1)||(typeof isAIThinking!=='undefined'&&isAIThinking===true)||_contBaseBad||_contNoClocks;
 const _contTitle=_contBaseBad?T('continue_base_unavailable'):(_contNoClocks?T('continue_clocks_unavailable'):T('continue_from_here_hint'));
-const _continueBtn='<button class="btn" onclick="continueFromReview('+safeStep+')" title="'+_contTitle+'"'+( _contDisabled?' disabled style="opacity:.45;cursor:not-allowed"':'')+'>'+_kingGlyphHTML(_contTurn,'1.2')+' '+T('continue_from_here')+'</button>';
-h+=`<div class="review-hdr"><h2>${T('review_analysis')}</h2><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="toggle" style="padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div><button class="btn" onclick="showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" title="${T('ctrl_range')}">${showCtrlMap?'🌈':'🌗'}</button><button class="btn" onclick="copyReviewPGN()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" onclick="openPGNCacheManager()" title="${T('pgn_cache_manager')}" style="font-weight:700">📚</button><button class="btn" onclick="copyReviewFEN()" title="${T('copy_review_fen')}">📝 FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="${T('import_label')}">🗃️</button><button class="btn" onclick="openStatsPage()" title="${T('stats')}">📊</button>${_continueBtn}<button class="btn" onclick="exitReview()">${T('return_game')}</button></div></div>`;
+const _continueBtn='<button class="btn" id="rvContinueBtn" onclick="continueFromReview('+safeStep+')" title="'+_contTitle+'"'+( _contDisabled?' disabled style="opacity:.45;cursor:not-allowed"':'')+'>'+_kingGlyphHTML(_contTurn,'1.2')+' '+T('continue_from_here')+'</button>';
+h+=`<div class="review-hdr"><h2 id="rvTitle">${T('review_analysis')}</h2><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="toggle" role="switch" tabindex="0" aria-checked="${showVariations?'true':'false'}" aria-label="${T('variation_toggle')}" data-a11y-key="toggle:review_variations" style="padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div><button class="btn" onclick="showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" title="${T('ctrl_range')}">${showCtrlMap?'🌈':'🌗'}</button><button class="btn" onclick="copyReviewPGN()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" onclick="openPGNCacheManager()" title="${T('pgn_cache_manager')}" style="font-weight:700">📚</button><button class="btn" onclick="copyReviewFEN()" title="${T('copy_review_fen')}">📝 FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="${T('import_label')}">🗃️</button><button class="btn" onclick="openStatsPage()" title="${T('stats')}">📊</button>${_continueBtn}<button class="btn" id="rvExitBtn" onclick="exitReview()">${T('return_game')}</button></div></div>`;
 // v1.2.3 round-24 (God Function split): board metrics extracted to
 //   _computeRvBoardMetrics() — pure function, no side effects.
 const _rvM=_computeRvBoardMetrics();
@@ -28095,7 +28373,7 @@ h+='<div class="review-left">';
 // v1.2.0 Phase 83: inline padding reserves space for absolute-positioned coordinate labels.
 // Overrides CSS .review-board{padding:12px} (portrait) and .review-left .review-board{padding:0} (landscape).
 h+='<div class="review-board" style="padding-top:'+(_rvLabelH+_rvLabelGap)+'px;padding-left:'+(_rvLabelW+_rvLabelGap)+'px;padding-right:0;padding-bottom:0">';
-h+='<div class="bgrid" style="grid-template-columns:repeat(8,'+_rvCell+'px);grid-template-rows:repeat(8,'+_rvCell+'px)">';
+h+='<div class="bgrid" role="img" aria-label="'+T('board')+'" style="grid-template-columns:repeat(8,'+_rvCell+'px);grid-template-rows:repeat(8,'+_rvCell+'px)">';
 // v1.0.2: When showCtrlMap is enabled (🌈), color the review board squares with
 // the control map — same as the main board. Compute the control map for the
 // review position's board state.
@@ -28476,7 +28754,7 @@ h+=`<div class="flbl" style="margin-left:28px">${_fileLblSpans}</div>`;
 // round-108 (7.4): S4624 — same lift for the rank labels.
 const _rankLblSpans=(flip?'12345678':'87654321').split('').map(r=>`<span style="height:${CELL}px">${r}</span>`).join('');
 h+=`<div style="display:flex"><div class="rlbl">${_rankLblSpans}</div>`;
-h+=`<div class="bwrap"><div class="bgrid" id="board-grid" role="grid" aria-label="${T('board')}" style="grid-template-columns:repeat(8,${CELL}px);grid-template-rows:repeat(8,${CELL}px)">`;
+h+=`<div class="bwrap"><div class="bgrid" id="board-grid" role="grid" aria-label="${T('a11y_board')}" style="grid-template-columns:repeat(8,${CELL}px);grid-template-rows:repeat(8,${CELL}px)">`;
 // Determine check state for king highlighting
 let _checkKingPos=getCheckKingPos(gameState);
 // v1.0.6: Identify castling rook squares for the selected king (if any).
@@ -28499,9 +28777,22 @@ const _castlingRookSet=_computeCastlingRookSetForSelection(selectedSquare,legalM
 // its own markers from rs.state.
 const _visibleCastleMarks=(!reviewMode&&typeof computeVisibleCastleMarks==='function')?computeVisibleCastleMarks(gameState):new Set();
 const _visibleEpMark=(!reviewMode&&typeof computeVisibleEpMark==='function')?computeVisibleEpMark(gameState):null;
-for(let r=0;r<8;r++){for(let c=0;c<8;c++){
+// v1.2.4 round-180 (A01): every visual row is wrapped in a role="row"
+//   container (display:contents keeps it out of the grid layout) so the
+//   role="grid" -> role="row" -> role="gridcell" ownership chain holds.
+//   (A02) each cell carries its spoken aria-label (file+rank, piece,
+//   selected/legal state), aria-selected and the single roving tab stop
+//   from a11yTabFor() -- in review mode the covered main board emits no
+//   tabindex="0" cell at all (B05 degradation path).
+const _a11yRowOpen='<div role="row" style="display:contents">';
+const _a11yInReview=(typeof reviewMode!=='undefined'&&reviewMode);
+const _a11ySelSq=selectedSquare;
+for(let r=0;r<8;r++){h+=_a11yRowOpen;for(let c=0;c<8;c++){
 const rr=flip?7-r:r;const cc=flip?7-c:c;
 const p=gameState.board[rr][cc];const isL=(r+c)%2===0;
+const _a11ySel=!!(_a11ySelSq&&rr===_a11ySelSq.row&&cc===_a11ySelSq.col);
+const _a11yLeg=legalSet.has(rr*8+cc);
+const _a11yTab=_a11yInReview?-1:a11yTabFor(rr,cc);
 let bg=_getSqBg(rr,cc,cm,isL,lastMove);if(selectedSquare&&rr===selectedSquare.row&&cc===selectedSquare.col)bg=SQ_SEL;
 const lastFrom=lastMove&&rr===lastMove.from.row&&cc===lastMove.from.col;
 const lastTo=lastMove?.to.row===rr&&lastMove.to.col===cc;
@@ -28512,14 +28803,14 @@ const isCastlingRook=_castlingRookSet.has(rr*8+cc);
 const hasCastleMark=_visibleCastleMarks.has(String(rr*8+cc));
 const hasEpMark=_visibleEpMark?.row===rr&&_visibleEpMark.col===cc;
 const lbl=String.fromCodePoint(97+cc)+(8-rr);
-h+=`<div class="sq${lastFrom?' last-from':''}${lastTo?' last-to':''}${isCheckSq?' in-check':''}${isCastlingRook?' castle-rook':''}" role="gridcell" style="background:${bg}" data-r="${rr}" data-c="${cc}" onclick="sqClick(${rr},${cc})">`;
-h+=`<span class="lbl" style="color:${isL?LBL_LIGHT:LBL_DARK};-webkit-text-stroke:.6px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK};paint-order:stroke fill;text-shadow:0 0 2px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK}">${lbl}</span>`;
+h+=`<div class="sq${lastFrom?' last-from':''}${lastTo?' last-to':''}${isCheckSq?' in-check':''}${isCastlingRook?' castle-rook':''}" role="gridcell" aria-label="${a11ySqLabel(rr,cc,p,_a11ySel,_a11yLeg)}" aria-selected="${_a11ySel?'true':'false'}" tabindex="${_a11yTab}" style="background:${bg}" data-r="${rr}" data-c="${cc}" onclick="sqClick(${rr},${cc})">`;
+h+=`<span class="lbl" aria-hidden="true" style="color:${isL?LBL_LIGHT:LBL_DARK};-webkit-text-stroke:.6px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK};paint-order:stroke fill;text-shadow:0 0 2px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK}">${lbl}</span>`;
 // v1.0.8 PHASE 22: landing animation removed — the Web Animations API
 //   overlay (created in animateMove) handles the entire piece-move motion.
 //   The destination square's piece is rendered normally here; the overlay
 //   sits on top until animateMove's _finishAnim removes it.
 if(p){
-h+=`<span class="pc ${p.color==='white'?'w':'bk'}">${SYM[p.color][p.type]}</span>`;
+h+=`<span class="pc ${p.color==='white'?'w':'bk'}" aria-hidden="true">${SYM[p.color][p.type]}</span>`;
 }
 if(isLegal&&!p)h+=`<div class="dot"></div>`;
 if(isLegal&&p&&!isCastlingRook)h+=`<div class="ring"></div>`;
@@ -28539,7 +28830,7 @@ if(isCastlingRook)h+=`<div class="castle-ring" role="img" aria-label="${T('castl
 // rook moves, or after the en-passant opportunity passes).
 if(hasCastleMark)h+=`<span class="setup-castle-mark" aria-hidden="true">🔁</span>`;
 if(hasEpMark)h+=`<span class="setup-ep-mark" aria-hidden="true">⚡</span>`;
-h+=`</div>`}}
+h+=`</div>`}h+=`</div>`}
 h+=`</div>`;
 return h;
 } // end _renderBoardGrid
@@ -28596,7 +28887,7 @@ h+=`<div class="setup-row" style="justify-content:center;gap:12px"><button class
 //   when setupErrors is empty (an empty array maps to an empty string), which
 //   matches the original expression's evaluation exactly.
 const _setupErrItems=setupErrors.map(e=>`<li>${_esc(e)}</li>`).join('');
-if(setupErrors.length>0)h+=`<div class="setup-errors"><strong>${T('setup_error_title')}</strong><ul>${_setupErrItems}</ul><button class="btn" onclick="setupErrors=[];render()" style="margin-top:4px">${T('understood')}</button></div>`;
+if(setupErrors.length>0)h+=`<div class="setup-errors" role="alert"><strong>${T('setup_error_title')}</strong><ul>${_setupErrItems}</ul><button class="btn" onclick="setupErrors=[];render()" style="margin-top:4px">${T('understood')}</button></div>`;
 }
 return h;
 } // end _renderSetupPanel
@@ -28638,7 +28929,7 @@ return h;
 //   fallback, and the reason two copies of a template are a liability even when
 //   they start identical.
 function _ctrlInfoCardHTML(infoSq, infoCtrl, oppC){
-  if(!infoSq)return `<div class="card-t"><span class="ico">📍</span>${T('ctrl_info')}</div><div style="color:#64748b;font-size:.85rem">${T('click_sq')}</div>`;
+  if(!infoSq)return `<div class="card-t"><span class="ico">📍</span>${T('ctrl_info')}</div><div style="color:var(--muted);font-size:.85rem">${T('click_sq')}</div>`;
   const al=posAlg(infoSq);const pc=gameState.board[infoSq.row][infoSq.col];
   const wt=infoCtrl?infoCtrl.white.length:0;const bt=infoCtrl?infoCtrl.black.length:0;
   const myCtrl=playerColor==='white'?wt:bt;const opCtrl=playerColor==='white'?bt:wt;const netCtrl=myCtrl-opCtrl;
@@ -28666,8 +28957,12 @@ function _ctrlInfoCardHTML(infoSq, infoCtrl, oppC){
   }
   return h;
 }
+// v1.2.4 round-180 (A07/B03): remembered roving tab stop of the move listbox
+//   (MoveRecord index). Kept across renders so a Tab back into the list lands
+//   on the same move; reset with the game state (0 = first move option).
+let _a11yMoveCur=0;
 function _renderSidePanel(h, infoSq, infoCtrl, oppC){
-h+=`<div class="panel" role="complementary">`;
+h+=`<div class="panel">`;
 // Control info
 if(showCtrlMap){
 // round-108 (7.3): body comes from the shared helper; this path only wraps it in
@@ -28682,7 +28977,7 @@ if(ecoInfo){h+=`<div class="card"><div class="card-t"><span class="ico">📖</sp
 }
 
 // Move history
-h+=`<div class="card"><div class="card-t"><span class="ico">📜</span>${T('move_history')}<button class="btn" style="margin-left:auto;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="copyMoveHistory()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="openStatsPage()" title="${T('stats')}">📊</button><div class="toggle" style="margin-left:6px;padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div></div><div class="mlist">`;
+h+=`<div class="card"><div class="card-t"><span class="ico">📜</span>${T('move_history')}<button class="btn" style="margin-left:auto;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="copyMoveHistory()" title="${T('copy_review_pgn')}">📝 PGN</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="exportPGNToFile()" title="${T('export_pgn')}">💾</button><button class="btn" style="margin-left:4px;padding:3px 10px;font-size:.7rem;min-height:24px" onclick="openStatsPage()" title="${T('stats')}">📊</button><div class="toggle" role="switch" tabindex="0" aria-checked="${showVariations?'true':'false'}" aria-label="${T('variation_toggle')}" data-a11y-key="toggle:side_variations" style="margin-left:6px;padding:2px 6px;font-size:.65rem" onclick="showVariations=!showVariations;HapticManager.fire(showVariations?'TOGGLE_ON':'TOGGLE_OFF');render()"><span>${T('variation_toggle')}</span><div class="toggle-sw sm${showVariations?' on':''}"></div></div></div><div class="mlist" role="${(typeof moveRecords!=='undefined'&&moveRecords.length)?'listbox':'group'}" aria-label="${T('move_history')}">`;
 // v1.0.3: Use _importedStartMoveNum as the move-pair number offset, so PGN
 // imports with [FEN "... w ... 4"] display "4. <move> 5. <move>" instead of
 // "1. <move> 2. <move>". Defaults to 1 (standard initial position).
@@ -28691,14 +28986,22 @@ const _mvStartOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStart
 // compute the correct reviewStep (= i + 1, since reviewStates[0] is the
 // starting position) regardless of the FEN-based move-number offset.
 const pairs=[];for(let i=0;i<moveRecords.length;i+=2){pairs.push({n:Math.floor(i/2)+_mvStartOffset,wi:i,bi:i+1,w:moveRecords[i],b:moveRecords[i+1]})}
-for(const pr of pairs){h+='<div class="mrow"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){const _wStep=(function(){const _sk=(typeof _getSkippedMoveRecordIdx==='function')?_getSkippedMoveRecordIdx():null;const _skipped=(_sk&&_sk.size>0)?_sk.has(pr.wi):!(pr.wi===0&&reviewBaseState&&reviewBaseState.currentTurn==='black');return _skipped?(pr.wi+1):0;})();h+='<span class="mw" style="opacity:.55;font-style:italic;cursor:pointer;border-bottom:1px dotted rgba(100,116,139,.45)" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+_wStep+');event.stopPropagation()}" title="'+T('white_concedes_move')+' · '+T('enter_review_hint')+'">...</span>';}}if(pr.b){h+='<span class="mb" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
-if(!pairs.length)h+=`<div style="color:#64748b;font-size:.85rem;cursor:pointer;padding:4px 0;text-decoration:underline dotted rgba(100,116,139,.4);text-underline-offset:3px" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="${T('enter_review_hint')}">${T('no_moves')}</div>`;
+// v1.2.4 round-180 (A07/B03): the move list is a listbox of roving-tabindex
+//   options. Exactly one .mw/.mb carries tabindex="0"; ArrowUp/Down/Home/End
+//   move the roving stop (B04) and data-a11y-key lets B01 restore focus on
+//   the same move after the review overlay re-renders.
+const _a11yMoveOpts=[];
+for(const pr of pairs){if(pr.w||pr.w===null)_a11yMoveOpts.push(pr.wi);if(pr.b)_a11yMoveOpts.push(pr.bi);}
+const _a11yMoveOn=_a11yMoveOpts.indexOf(_a11yMoveCur)>=0?_a11yMoveCur:(_a11yMoveOpts.length?_a11yMoveOpts[0]:0);
+const _a11yMoveAttr=function(k){return ' role="option" aria-selected="false" tabindex="'+(k===_a11yMoveOn?0:-1)+'" data-a11y-key="move:'+k+'"';};
+for(const pr of pairs){h+='<div class="mrow" role="presentation"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw"'+_a11yMoveAttr(pr.wi)+' onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){const _wStep=(function(){const _sk=(typeof _getSkippedMoveRecordIdx==='function')?_getSkippedMoveRecordIdx():null;const _skipped=(_sk&&_sk.size>0)?_sk.has(pr.wi):!(pr.wi===0&&reviewBaseState&&reviewBaseState.currentTurn==='black');return _skipped?(pr.wi+1):0;})();h+='<span class="mw"'+_a11yMoveAttr(pr.wi)+' style="opacity:.55;font-style:italic;cursor:pointer;border-bottom:1px dotted rgba(100,116,139,.45)" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+_wStep+');event.stopPropagation()}" title="'+T('white_concedes_move')+' · '+T('enter_review_hint')+'">...</span>';}}if(pr.b){h+='<span class="mb"'+_a11yMoveAttr(pr.bi)+' onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
+if(!pairs.length)h+=`<div style="color:var(--muted);font-size:.85rem;cursor:pointer;padding:4px 0;text-decoration:underline dotted rgba(100,116,139,.4);text-underline-offset:3px" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="${T('enter_review_hint')}">${T('no_moves')}</div>`;
 h+=`</div></div>`;
 // Tips
 h+=`<div class="card"><div class="card-t"><span class="ico">💡</span>${T('chess_tips')}</div><div class="tips">`;
 h+=_principlesHTML();
 h+=`</div></div>`;
-h+=`</div></div>`;
+h+=`</div></main>`;
 return h;
 } // end _renderSidePanel
 
@@ -28768,8 +29071,10 @@ function _hdrLevelBadge(l){
 // v1.2.4 round-153 (O01): MODULE scope — _renderHeader(), _renderAIBar() and
 //   _renderPlayerBar() all read them. A header-local const made every render
 //   with the AI/player bars throw ReferenceError (error page instead of board).
-const _KING_W_HTML='<span style="color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55)">♔&#xFE0E;</span>';
-const _KING_B_HTML='<span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55)">♚&#xFE0E;</span>';
+// v1.2.4 round-180 (A08/C06): decorative bar glyphs are aria-hidden and use
+//   the theme tokens (white king readable on silver, black king gold plaque).
+const _KING_W_HTML='<span aria-hidden="true" style="color:var(--king-w-color,#E8E8F0);-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:var(--king-w-shadow,0 0 .8px rgba(30,15,0,.55))">♔&#xFE0E;</span>';
+const _KING_B_HTML='<span aria-hidden="true" style="color:var(--king-b-color,#1A1A2E);background:var(--king-b-bg,transparent);padding:var(--king-b-pad,0);border-radius:var(--king-b-radius,0);-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:var(--king-b-shadow,none)">♚&#xFE0E;</span>';
 
 /**
  * v1.2.0 Phase 82++: Render the header toolbar (app title, eval display, difficulty
@@ -28787,6 +29092,9 @@ const _KING_B_HTML='<span style="color:#1A1A2E;-webkit-text-stroke:.3px rgba(255
  * @returns {string} h — the header toolbar HTML string (caller continues appending)
  */
 function _renderHeader(){
+// v1.2.4 round-180 (A03/B05): real <header> landmark; in review mode it is
+//   inert + aria-hidden so the modal overlay owns keyboard focus.
+const _hdrA11yAttr=reviewMode?' inert aria-hidden="true"':'';
 const _fe=formatEval();const pe=_fe.emoji,pd=_fe.desc,scoreStr=_fe.score;
 // v1.0.4 Rev33: display "D15 SD22" — depth + seldepth (tactical depth).
 // SD only shown when > 0 AND > depth (seldepth == depth is redundant).
@@ -28825,7 +29133,7 @@ if(!setupMode){
 }
 const _hdrKingW=_kingGlyphHTML('white','1.4');
 const _hdrKingB=_kingGlyphHTML('black','1.4');
-let h='<div class="hdr" role="banner"><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></div>';
+let h='<header class="hdr"'+_hdrA11yAttr+'><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></header>';
 return h;
 } // end _renderHeader
 
@@ -28956,7 +29264,7 @@ if(!reviewMode){
   h+=`<button class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showCtrlMap=!showCtrlMap;cachedCtrlKey=&quot;&quot;;render()" aria-label="${T('ctrl_range')}" title="${T('ctrl_range')}">${showCtrlMap?'<span style="font-size:1.4rem">🌈</span> '+T('ctrl_range'):'<span style="font-size:1.4rem">🌗</span> '+T('ctrl_range')}</button>`;
   h+=`</div>`;
 }
-h+=`<div class="pbar" id="player-bar" style="flex-wrap:wrap"><span class="pico">${playerColor==='white'?_KING_W_HTML:_KING_B_HTML}</span><div style="flex:1;min-width:0;display:flex;flex-direction:column"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><div class="pname" style="cursor:pointer;text-decoration:underline dotted rgba(212,160,23,.5);text-underline-offset:3px" onclick="_renameHumanPlayer()" title="${T('rename_player_hint')}">${_plNameEsc}</div>${_plClockHtml}</div>${_plCapHtml}</div>${gameState.currentTurn===playerColor&&!gameOver&&!setupMode?'<span class="tind" style="color:#4ade80">'+T('your_turn')+'</span><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showResignConfirm=true;render()" title="'+T('resign_btn')+'" aria-label="'+T('resign_btn')+'" style="padding:4px 10px;font-size:.75rem;min-height:30px;border-color:rgba(192,57,43,.6);color:#e57373;background:rgba(192,57,43,.12)">'+T('resign_btn')+'</button>':''}</div>`;}
+h+=`<div class="pbar" id="player-bar" style="flex-wrap:wrap"><span class="pico">${playerColor==='white'?_KING_W_HTML:_KING_B_HTML}</span><div style="flex:1;min-width:0;display:flex;flex-direction:column"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><div class="pname" style="cursor:pointer;text-decoration:underline dotted rgba(212,160,23,.5);text-underline-offset:3px" onclick="_renameHumanPlayer()" title="${T('rename_player_hint')}">${_plNameEsc}</div>${_plClockHtml}</div>${_plCapHtml}</div>${gameState.currentTurn===playerColor&&!gameOver&&!setupMode?'<span class="tind" style="color:var(--tind-ok,#4ade80)">'+T('your_turn')+'</span><button type="button" class="btn" onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showResignConfirm=true;render()" title="'+T('resign_btn')+'" aria-label="'+T('resign_btn')+'" style="padding:4px 10px;font-size:.75rem;min-height:30px;border-color:rgba(192,57,43,.6);color:var(--resign-color,#e57373);background:rgba(192,57,43,.12)">'+T('resign_btn')+'</button>':''}</div>`;}
 return h;
 } // end _renderPlayerBar
 
@@ -29160,15 +29468,18 @@ return h;
  */
 function _buildRenderHTML(_rs){
 const {cm, infoSq, infoCtrl, oppC, flip}=_rs;
-let h=_renderHeader();
+// v1.2.4 round-180 (A09/A03/B05): skip link is the first child inside #app;
+//   the page has exactly one <main> landmark, and in review mode the covered
+//   header/main are inert + aria-hidden so the modal overlay owns focus.
+let h=(reviewMode?'':'<a class="skip-link" id="_a11ySkip" href="#board-grid" onclick="return _a11ySkipClick(event)">'+T('a11y_skip')+'</a>')+_renderHeader();
 // v1.2.4 round-162 (D7): persistent notice when the engine file is missing.
 if(typeof _engineUnavailableNow==='function'&&_engineUnavailableNow())h+='<div role="status" style="margin:6px 8px;padding:8px 12px;border-radius:8px;background:rgba(192,57,43,.18);border:1px solid rgba(192,57,43,.5);color:var(--text);font-size:.8rem;line-height:1.5">'+T('engine_unavailable_banner')+'</div>';
-h+=`<div class="main" role="main"><div class="bsec">`;
+h+=`<main class="main"${reviewMode?' inert aria-hidden="true"':''}><div class="bsec">`;
 h=_renderAIBar(h, oppC);
 h=_renderBoardGrid(h, flip, cm);
 // Game-over overlay renders INSIDE .bwrap (anchors to .bwrap via position:absolute)
 if(gameOver&&lastMove&&!gameOverSoundPlayed){gameOverSoundPlayed=true;playSound('gameover');HapticManager.fire('GAME_OVER');}
-if(gameOver&&!setupMode){h+=`<div class="gover" role="alert" aria-live="assertive"><div class="ge" style="${_gameOverIconStyle()};font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;font-weight:400">${_gameOverIconChar()}</div><div class="gt">${gameOver}</div><button type="button" class="btn btn-p" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()">⚔️ ${T('play_again')}</button><button type="button" class="btn btn-g" onclick="enterReview()">📑 ${T('review')}</button></div>`;}
+if(gameOver&&!setupMode){h+=`<div class="gover" role="alert" aria-live="assertive"><div class="ge" aria-hidden="true" style="${_gameOverIconStyle()};font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;font-weight:400">${_gameOverIconChar()}</div><div class="gt">${gameOver}</div><button type="button" class="btn btn-p" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()">⚔️ ${T('play_again')}</button><button type="button" class="btn btn-g" onclick="enterReview()">📑 ${T('review')}</button></div>`;}
 h=_renderSetupPanel(h);
 h+=`</div></div>`; // close .bwrap + .display:flex
 h=_renderInfoBars(h);
@@ -29388,6 +29699,10 @@ if(wasEcoFocused){const el=document.getElementById('ecoSearch');if(el){el.focus(
 //   re-render (same pattern as the ECO search restore above).
 if(_spidEditing){_spidEditing=false;const _spEl=document.getElementById('spidInput');if(_spEl&&document.activeElement!==_spEl){_spEl.focus();try{_spEl.setSelectionRange(_spEl.value.length,_spEl.value.length)}catch(e){console.warn('[UI]',e?.message?e.message:e);}}}
 if(showNewGameDialog&&dlgOpeningId&&!reviewMode){setTimeout(()=>{const list=document.querySelector('.op-list');if(list){const active=list.querySelector('.op-btn.act');if(active)active.scrollIntoView({block:'center',behavior:'smooth'})}},50)}
+// v1.2.4 round-180 (B05): on the transition into review mode, move focus
+//   into the modal overlay (Continue when enabled, else Return).
+if(reviewMode&&!_a11yWasReview)_a11yReviewFocus();
+_a11yWasReview=!!reviewMode;
 // v1.2.3 round-19: fire the one-time board anti-shake hint once the board
 //   is visible (no-op until the loading overlay is gone; see above).
 _maybeShowBoardDebounceHint();
@@ -29402,15 +29717,110 @@ _maybeShowBoardDebounceHint();
 //   renderInternal now just coordinates the 4 phases + the error catch.
 //   Behavior is byte-identical to the pre-refactor version; only the structure
 //   changed. See the long comments in each helper for the original rationale.
+// v1.2.4 round-180 (B01/B03): identity of a focus owner across a full
+//   #app.innerHTML rebuild. id wins; otherwise the stable data-a11y-key that
+//   the round-180 widgets (toggles, squares, move options) carry. Native
+//   controls without either are considered not worth stealing back (the
+//   browser's own activation already ran their handler).
+function _a11yKeyOf(el){
+  try{
+    if(!el||el===document.body)return '';
+    if(el.id)return 'id:'+el.id;
+    if(typeof el.getAttribute==='function'){
+      const k=el.getAttribute('data-a11y-key');
+      if(k)return 'k:'+k;
+      const cls=(typeof el.className==='string')?el.className:'';
+      const dr=el.getAttribute('data-r'),dc=el.getAttribute('data-c');
+      if(/(^|\s)sq(\s|$)/.test(cls)&&dr!==null&&dc!==null)return 'cell:'+dr+','+dc;
+      const al=el.getAttribute('aria-label');
+      if(al)return 'al:'+al;
+    }
+  }catch(e){}
+  return '';
+}
+function _saveFocus(){
+  try{return _a11yKeyOf(document.activeElement);}catch(e){return '';}
+}
+function _a11yResolveKey(key){
+  try{
+    if(!key)return null;
+    if(key.indexOf('id:')===0)return document.getElementById(key.slice(3));
+    if(key.indexOf('k:')===0){
+      const k=key.slice(2);
+      const list=document.querySelectorAll('[data-a11y-key]');
+      for(let i=0;i<list.length;i++){if(list[i].getAttribute('data-a11y-key')===k)return list[i];}
+      return null;
+    }
+    if(key.indexOf('cell:')===0){
+      const p=key.slice(5).split(',');
+      return document.querySelector('#board-grid .sq[data-r="'+p[0]+'"][data-c="'+p[1]+'"]');
+    }
+    if(key.indexOf('al:')===0){
+      const al=key.slice(3);
+      const list=document.querySelectorAll('[aria-label]');
+      for(let i=0;i<list.length;i++){if(list[i].getAttribute('aria-label')===al)return list[i];}
+      return null;
+    }
+  }catch(e){}
+  return null;
+}
+function _restoreFocus(key){
+  try{
+    if(!key)return false;
+    const cur=(typeof document!=='undefined')?document.activeElement:null;
+    if(cur&&cur!==document.body&&typeof document.contains==='function'&&document.contains(cur)&&_a11yKeyOf(cur)===key)return true;
+    let el=null;
+    if(typeof _a11yResolveKey==='function')el=_a11yResolveKey(key);
+    if(!el&&key.indexOf('id:')===0)el=document.getElementById(key.slice(3));
+    else if(!el&&key.indexOf('k:')===0){
+      const k=key.slice(2);
+      const list=document.querySelectorAll('[data-a11y-key]');
+      for(let i=0;i<list.length;i++){if(list[i].getAttribute('data-a11y-key')===k){el=list[i];break;}}
+    }
+    if(!el||typeof el.focus!=='function')return false;
+    try{el.focus({preventScroll:true});}catch(e){try{el.focus();}catch(_e){}}
+    return true;
+  }catch(e){return false;}
+}
+// v1.2.4 round-180 (B05): entering review focuses the first meaningful
+//   control inside the modal overlay (Continue when enabled, else Return).
+let _a11yWasReview=false;
+function _a11yReviewFocus(){
+  try{
+    if(typeof document==='undefined'||!document.querySelector)return;
+    const ov=document.querySelector('.review-overlay');
+    if(!ov)return;
+    if(document.querySelector('.dov'))return; // an explicit dialog owns focus
+    const cont=document.getElementById('rvContinueBtn');
+    let target=(cont&&!cont.disabled)?cont:document.getElementById('rvExitBtn');
+    if(!target||typeof target.focus!=='function')target=ov;
+    try{target.focus({preventScroll:true});}catch(e){try{target.focus();}catch(_e){}}
+  }catch(e){}
+}
 function renderInternal(){try{
 const _rs=_computeRenderState();
 const app=document.getElementById('app');if(!app)return;
 const _htmlResult=_buildRenderHTML(_rs);
 if(_htmlResult.done) return;
+const _a11yFocus=_saveFocus()||(typeof window!=='undefined'&&window._a11yFocusKey)||'';
+const _a11yHadDlgBefore=(typeof _a11yTopDialog==='function'&&!!_a11yTopDialog());
+// v1.2.4 round-180 (B03): remember who opened a rendered dialog so closing it
+//   can restore focus even when the trigger carries only an aria-label.
+if(!_a11yHadDlgBefore&&typeof window!=='undefined')window._a11yReturnKey=_a11yFocus||'';
 const _scrollCtx=_saveScrollState();
 app.innerHTML=_htmlResult.h;
 _restoreScrollState(_scrollCtx);
 _postRenderFinalize(_scrollCtx.wasEcoFocused);
+// v1.2.4 round-180 (B01): put keyboard focus back on the control that owned
+//   it before the rebuild (by id, data-a11y-key, cell or aria-label).
+_restoreFocus(_a11yFocus);
+const _a11yHasDlgNow=(typeof _a11yTopDialog==='function'&&!!_a11yTopDialog());
+// v1.2.4 round-180 (B02): a freshly rendered modal dialog always receives initial focus.
+if(_a11yHasDlgNow&&!_a11yHadDlgBefore&&typeof _a11yArmRenderedDialogs==='function')_a11yArmRenderedDialogs();
+if(_a11yHadDlgBefore&&!_a11yHasDlgNow&&typeof window!=='undefined'&&window._a11yReturnKey){
+  _restoreFocus(window._a11yReturnKey);
+  window._a11yReturnKey='';
+}
 }catch(e){const _app=document.getElementById('app');if(_app){_app.innerHTML='<div style="color:red;padding:20px;font-family:monospace;background:#1a0000;border:2px solid red;border-radius:8px;margin:20px"><h3>'+T('render_error_title')+'</h3><pre style="white-space:pre-wrap;font-size:12px">'+_esc(e.toString())+'\n\n'+_esc(e.stack)+'</pre></div>';}console.error('Render error:',e)}}
 
 
@@ -29497,10 +29907,19 @@ function _updateSingleSq(el,p,rr,cc,cm,isL,lastMove,_checkKingPos){
   const bg=_getSqBg(rr,cc,cm,isL,lastMove);
   el.style.background=isSel?SQ_SEL:bg;
   el.className='sq'+(lastFrom?' last-from':'')+(lastTo?' last-to':'')+(isCheckSq?' in-check':'')+(isCastlingRook?' castle-rook':'');
+  // v1.2.4 round-180 (A02): keep the cell's spoken label, selected state and
+  //   roving tabindex in sync with the lightweight DOM update (guarded for
+  //   the minimal element stubs used by the Node harness).
+  if(typeof el.setAttribute==='function'){
+    const _aLbl=a11ySqLabel(rr,cc,p,!!isSel,isLegal);
+    if(typeof el.getAttribute!=='function'||el.getAttribute('aria-label')!==_aLbl)el.setAttribute('aria-label',_aLbl);
+    el.setAttribute('aria-selected',isSel?'true':'false');
+    el.setAttribute('tabindex',String((typeof reviewMode!=='undefined'&&reviewMode)?-1:a11yTabFor(rr,cc)));
+  }
   const lbl=String.fromCodePoint(97+cc)+(8-rr);
-  let inner=`<span class="lbl" style="color:${isL?LBL_LIGHT:LBL_DARK};-webkit-text-stroke:.6px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK};paint-order:stroke fill;text-shadow:0 0 2px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK}">${lbl}</span>`;
+  let inner=`<span class="lbl" aria-hidden="true" style="color:${isL?LBL_LIGHT:LBL_DARK};-webkit-text-stroke:.6px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK};paint-order:stroke fill;text-shadow:0 0 2px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK}">${lbl}</span>`;
   if(p){
-    inner+=`<span class="pc ${p.color==='white'?'w':'bk'}">${SYM[p.color][p.type]}</span>`;
+    inner+=`<span class="pc ${p.color==='white'?'w':'bk'}" aria-hidden="true">${SYM[p.color][p.type]}</span>`;
   }
   if(isLegal&&!p&&!isCastlingRook)inner+=`<div class="dot"></div>`;
   if(isLegal&&p&&!isCastlingRook)inner+=`<div class="ring"></div>`;
@@ -29569,8 +29988,8 @@ function updateAfterMove(){requestEngineEval();
       const _hasEM=_fbEpMark?.row===rr&&_fbEpMark.col===cc;
       const lbl=String.fromCodePoint(97+cc)+(8-rr);
       bh+=`<div class="sq${lastFrom?' last-from':''}${lastTo?' last-to':''}${isCheckSq?' in-check':''}${isCastlingRook?' castle-rook':''}" style="background:${isSel?SQ_SEL:bg}" data-r="${rr}" data-c="${cc}" onclick="sqClick(${rr},${cc})">`;
-      bh+=`<span class="lbl" style="color:${isL?LBL_LIGHT:LBL_DARK};-webkit-text-stroke:.6px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK};paint-order:stroke fill;text-shadow:0 0 2px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK}">${lbl}</span>`;
-      if(p){bh+=`<span class="pc ${p.color==='white'?'w':'bk'}">${SYM[p.color][p.type]}</span>`;}
+      bh+=`<span class="lbl" aria-hidden="true" style="color:${isL?LBL_LIGHT:LBL_DARK};-webkit-text-stroke:.6px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK};paint-order:stroke fill;text-shadow:0 0 2px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK}">${lbl}</span>`;
+      if(p){bh+=`<span class="pc ${p.color==='white'?'w':'bk'}" aria-hidden="true">${SYM[p.color][p.type]}</span>`;}
       // round-108 (R-04): the !isCastlingRook guards match the other three paths —
       //   a castling rook square must not also get the plain legal-move marker.
       if(isLegal&&!p&&!isCastlingRook)bh+=`<div class="dot"></div>`;
@@ -29849,9 +30268,16 @@ function _updateChangedSquares(oldInfoSq,newInfoSq,oldLegalSet,newLegalSet){
     el._sig=sig;
     el.style.background=bg;
     el.className='sq'+(lastFrom?' last-from':'')+(lastTo?' last-to':'')+(isCheckSq?' in-check':'')+(isCastlingRook?' castle-rook':'');
+    // v1.2.4 round-180 (A02): mirror the full render's gridcell aria state.
+    if(typeof el.setAttribute==='function'){
+      const _aLbl=a11ySqLabel(lr,lc,p,!!isSel,isLegal);
+      if(typeof el.getAttribute!=='function'||el.getAttribute('aria-label')!==_aLbl)el.setAttribute('aria-label',_aLbl);
+      el.setAttribute('aria-selected',isSel?'true':'false');
+      el.setAttribute('tabindex',String((typeof reviewMode!=='undefined'&&reviewMode)?-1:a11yTabFor(lr,lc)));
+    }
     const lbl=String.fromCodePoint(97+lc)+(8-lr);
-    let inner=`<span class="lbl" style="color:${isL?LBL_LIGHT:LBL_DARK};-webkit-text-stroke:.6px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK};paint-order:stroke fill;text-shadow:0 0 2px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK}">${lbl}</span>`;
-    if(p){inner+=`<span class="pc ${p.color==='white'?'w':'bk'}">${SYM[p.color][p.type]}</span>`;}
+    let inner=`<span class="lbl" aria-hidden="true" style="color:${isL?LBL_LIGHT:LBL_DARK};-webkit-text-stroke:.6px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK};paint-order:stroke fill;text-shadow:0 0 2px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK}">${lbl}</span>`;
+    if(p){inner+=`<span class="pc ${p.color==='white'?'w':'bk'}" aria-hidden="true">${SYM[p.color][p.type]}</span>`;}
     if(isLegal&&!p&&!isCastlingRook)inner+=`<div class="dot"></div>`;
     if(isLegal&&p&&!isCastlingRook)inner+=`<div class="ring"></div>`;
     // v1.0.6 FIX: Add castle-ring marker when this square is a castling rook.

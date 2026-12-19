@@ -1,0 +1,1896 @@
+{
+  "round": 180,
+  "suite": "round180-a11y-chromium",
+  "timestamp": "2026-12-20T06:56:33+0800",
+  "axe": {
+    "path": "/tmp/axe/axe.min.js",
+    "sha256": "b511cd9dec01c76f4b2ad1723b66b6db37d4c2eb4ed199076e1829d9ee7b75e3",
+    "version": "4.10.2"
+  },
+  "chess": {
+    "states": {
+      "dark": {
+        "initial": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 97
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "selected": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "check": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 99
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "checkmate": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "flip_black": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 99
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "promotion": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 100
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "setup": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "newgame_dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 97
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "newgame_960": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 106
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "newgame_book": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "engine_config": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "review": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 108
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "review_chart": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 108
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "review_checkmate": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 109
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "about_dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "exit_dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "loading": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        }
+      },
+      "light": {
+        "initial": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 97
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "selected": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "check": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 99
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "checkmate": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "flip_black": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 99
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "promotion": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 100
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "setup": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "newgame_dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 97
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "newgame_960": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 106
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "newgame_book": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "engine_config": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "review": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 108
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "review_chart": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 108
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "review_checkmate": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 109
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "about_dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "exit_dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "loading": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 98
+            }
+          ],
+          "version": "4.10.2"
+        }
+      }
+    }
+  },
+  "layout": {
+    "412x915": {
+      "initial": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "selected": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "check": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "checkmate": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "flip_black": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "promotion": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "setup": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "newgame_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "newgame_960": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "newgame_book": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "engine_config": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "review": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "review_chart": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "review_checkmate": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "about_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "exit_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      },
+      "loading": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 412,
+        "sw": 412
+      }
+    },
+    "915x412": {
+      "initial": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "selected": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "check": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "checkmate": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "flip_black": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "promotion": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "setup": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "newgame_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "newgame_960": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "newgame_book": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "engine_config": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "review": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "review_chart": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "review_checkmate": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "about_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "exit_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      },
+      "loading": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 915,
+        "sw": 915
+      }
+    },
+    "1068x711": {
+      "initial": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "selected": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "check": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "checkmate": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "flip_black": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "promotion": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "setup": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "newgame_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "newgame_960": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "newgame_book": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "engine_config": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "review": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "review_chart": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "review_checkmate": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "about_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "exit_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      },
+      "loading": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 1068,
+        "sw": 1068
+      }
+    },
+    "320x640": {
+      "initial": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "selected": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "check": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "checkmate": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "flip_black": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "promotion": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "setup": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "newgame_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "newgame_960": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "newgame_book": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "engine_config": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "review": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "review_chart": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "review_checkmate": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "about_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "exit_dialog": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      },
+      "loading": {
+        "overflow": false,
+        "cellSquare": true,
+        "boardFits": true,
+        "cols8": true,
+        "panelInWrap": true,
+        "bwrapWidthOk": true,
+        "bsecOk": true,
+        "goverOk": true,
+        "dlgFits": true,
+        "tgtOk": true,
+        "iw": 320,
+        "sw": 320
+      }
+    }
+  },
+  "text_spacing": {
+    "initial": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "selected": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "check": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "checkmate": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "flip_black": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "promotion": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "setup": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "newgame_dialog": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "newgame_960": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "newgame_book": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "engine_config": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "review": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "review_chart": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "review_checkmate": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "about_dialog": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "exit_dialog": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    },
+    "loading": {
+      "overflow": false,
+      "clipped": [],
+      "clippedCount": 0
+    }
+  },
+  "stats": {
+    "states": {
+      "dark": {
+        "no-bridge": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 5
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "pgn": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 86
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "export-dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 88
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "import-dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 86
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "import-back": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 86
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "move-selected": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 86
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "paste-dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 87
+            }
+          ],
+          "version": "4.10.2"
+        }
+      },
+      "light": {
+        "no-bridge": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 5
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "pgn": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 86
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "export-dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 88
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "import-dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 86
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "import-back": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 86
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "move-selected": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 86
+            }
+          ],
+          "version": "4.10.2"
+        },
+        "paste-dialog": {
+          "aa": [],
+          "bp": [],
+          "incomplete": [
+            {
+              "id": "color-contrast",
+              "nodes": 87
+            }
+          ],
+          "version": "4.10.2"
+        }
+      }
+    },
+    "variants": {
+      "dark": {
+        "current-pgn": {
+          "axe": {
+            "aa": [],
+            "bp": [],
+            "incomplete": [
+              {
+                "id": "color-contrast",
+                "nodes": 86
+              }
+            ],
+            "version": "4.10.2"
+          },
+          "dom": {
+            "main": 1,
+            "digits": 10,
+            "lang": "zh-CN",
+            "heat": 64
+          }
+        },
+        "rich-pgn": {
+          "axe": {
+            "aa": [],
+            "bp": [],
+            "incomplete": [
+              {
+                "id": "color-contrast",
+                "nodes": 101
+              }
+            ],
+            "version": "4.10.2"
+          },
+          "dom": {
+            "main": 1,
+            "digits": 9,
+            "lang": "zh-CN",
+            "heat": 64
+          }
+        },
+        "long-pgn": {
+          "axe": {
+            "aa": [],
+            "bp": [],
+            "incomplete": [
+              {
+                "id": "color-contrast",
+                "nodes": 101
+              }
+            ],
+            "version": "4.10.2"
+          },
+          "dom": {
+            "main": 1,
+            "digits": 200,
+            "lang": "zh-CN",
+            "heat": 64
+          }
+        },
+        "no-bridge": {
+          "axe": {
+            "aa": [],
+            "bp": [],
+            "incomplete": [
+              {
+                "id": "color-contrast",
+                "nodes": 5
+              }
+            ],
+            "version": "4.10.2"
+          },
+          "dom": {
+            "main": 1,
+            "digits": 0,
+            "lang": "zh-CN",
+            "heat": 0
+          }
+        }
+      },
+      "light": {
+        "current-pgn": {
+          "axe": {
+            "aa": [],
+            "bp": [],
+            "incomplete": [
+              {
+                "id": "color-contrast",
+                "nodes": 86
+              }
+            ],
+            "version": "4.10.2"
+          },
+          "dom": {
+            "main": 1,
+            "digits": 10,
+            "lang": "zh-CN",
+            "heat": 64
+          }
+        },
+        "rich-pgn": {
+          "axe": {
+            "aa": [],
+            "bp": [],
+            "incomplete": [
+              {
+                "id": "color-contrast",
+                "nodes": 115
+              }
+            ],
+            "version": "4.10.2"
+          },
+          "dom": {
+            "main": 1,
+            "digits": 9,
+            "lang": "zh-CN",
+            "heat": 64
+          }
+        },
+        "long-pgn": {
+          "axe": {
+            "aa": [],
+            "bp": [],
+            "incomplete": [
+              {
+                "id": "color-contrast",
+                "nodes": 101
+              }
+            ],
+            "version": "4.10.2"
+          },
+          "dom": {
+            "main": 1,
+            "digits": 200,
+            "lang": "zh-CN",
+            "heat": 64
+          }
+        },
+        "no-bridge": {
+          "axe": {
+            "aa": [],
+            "bp": [],
+            "incomplete": [
+              {
+                "id": "color-contrast",
+                "nodes": 5
+              }
+            ],
+            "version": "4.10.2"
+          },
+          "dom": {
+            "main": 1,
+            "digits": 0,
+            "lang": "zh-CN",
+            "heat": 0
+          }
+        }
+      }
+    }
+  },
+  "keyboard": {
+    "skip_first_tab": {
+      "tag": "A",
+      "id": "_a11ySkip",
+      "cls": "skip-link",
+      "key": null,
+      "label": null,
+      "r": null,
+      "c": null,
+      "tab": null
+    },
+    "skip_after_enter": {
+      "tag": "DIV",
+      "id": "",
+      "cls": "sq",
+      "key": null,
+      "label": "a8 Rook black",
+      "r": "0",
+      "c": "0",
+      "tab": "0"
+    },
+    "black_d4_arrowup": {
+      "tag": "DIV",
+      "id": "",
+      "cls": "sq",
+      "key": null,
+      "label": "d3 empty",
+      "r": "5",
+      "c": "3",
+      "tab": "0"
+    },
+    "black_d4_arrowright": {
+      "tag": "DIV",
+      "id": "",
+      "cls": "sq",
+      "key": null,
+      "label": "c4 empty",
+      "r": "4",
+      "c": "2",
+      "tab": "0"
+    },
+    "white_d4_arrowup": {
+      "tag": "DIV",
+      "id": "",
+      "cls": "sq",
+      "key": null,
+      "label": "d5 empty",
+      "r": "3",
+      "c": "3",
+      "tab": "0"
+    },
+    "toggle_after_enter": {
+      "key": "toggle:newgame_chess960",
+      "checked": "true"
+    },
+    "color_after_enter": {
+      "key": "newgame:color_black",
+      "pressed": "true"
+    },
+    "dialog_initial_inside": true,
+    "dialog_tab_trap": true,
+    "dialog_escape": {
+      "dlg": false,
+      "isTrigger": true
+    },
+    "review_initial_inside": true,
+    "review_tab_trap": true,
+    "review_exit": {
+      "overlay": false,
+      "hdrInert": false
+    },
+    "stats_skip_first_tab": {
+      "tag": "A",
+      "id": "statsSkipLink",
+      "cls": "skip-link",
+      "key": null,
+      "label": null,
+      "r": null,
+      "c": null,
+      "tab": null
+    },
+    "stats_skip_enter": {
+      "tag": "MAIN",
+      "id": "main",
+      "cls": "",
+      "key": null,
+      "label": null,
+      "r": null,
+      "c": null,
+      "tab": "-1"
+    },
+    "stats_move_enter": {
+      "key": "main:0",
+      "label": "h3 已选中",
+      "sel": "true"
+    },
+    "stats_move_arrow": {
+      "tag": "SPAN",
+      "id": "",
+      "cls": "move",
+      "key": "main:1",
+      "label": "a6",
+      "r": null,
+      "c": null,
+      "tab": "0"
+    },
+    "stats_export_initial_inside": true,
+    "stats_export_tab_trap": true,
+    "stats_export_escape": {
+      "dlg": false,
+      "isTrigger": true
+    },
+    "stats_backspace_closed": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "stats_paste_confirm": {
+      "dlg": false,
+      "opts": 2
+    }
+  },
+  "flicker": {
+    "animationCount": 0,
+    "rapidFlashAnimations": 0,
+    "samples": []
+  },
+  "summary": {
+    "passed": 170,
+    "failed": 0,
+    "elapsed_sec": 171.15,
+    "failures": []
+  },
+  "browser_version": "146.0.7680.31"
+}

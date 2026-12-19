@@ -2540,3 +2540,27 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **bundle / 同步**：`build-chess.py` 两次逐字节一致 **33,420 LF / 2,061,782 B / `d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade`**；10 处 bundle 摘要指针、wiki facts 标记、v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`、v13 `source-gate.py` 的 `source_archive.py` pin 同步；`verifier/README.md` 追加 round-179。
 - **交付前审查修复（round-179）**：恢复 `verifier/README.md` 中 round-177 历史摘要 `ed4a71ad…`；`ChessWebViewClient.isAssetUrl` 收紧为精确等于 `chess.html` 并修正注释；移除 `_statsHandoffPGN` 与过期“剪贴板回退”注释；手册衔接日期改为 2026-12-19；新增 `verifier/v13/round179-fix-contract-test.js`（23 条断言）并接入 `round114-run-all.py`（13 脚本/783 断言）与 `LIVE-MANIFEST.md`；`.github/README.md` 目录树同步；复算 `Manual/README.license` 当前摘要（en 3,512,568 B / `2ea77ac0…`、zh 3,414,426 B / `8e0ce5cc…`）。
 - **未做/未授权**：workflow 改动、build.gradle 改动、版本号、179-C、日志删除、PR #68 整合、APK 产出、真机/16KB 验证。
+
+
+## round-180 (2026-12-20) — WCAG 2.1 AA 无障碍改造（bundle 重建，基线 upload@a355101）
+
+- **180-A/B/C 无障碍基础（`chess.src` 5 个模块 → `chess.html` 重建）**
+  - 语义与键盘：8 个 `role=row` 包裹 64 个 `role=gridcell`（A01），棋子/坐标 `aria-hidden` 与完整可访问名（A02/A03/A08）；摆棋下拉框/颜色按钮/新局/侧栏/复盘用可访问名（A04/A06/A07）；toast/加载 `role=status` 与 `aria-live=polite`（A05）；skip link `#_a11ySkip`（B06）；棋盘 roving tabindex + 方向键/Home/End + `_a11yStep` 朝向翻转（B03/B04）；开关 `role=switch` 与 Enter/Space 保焦点（A06/B03）；render 型 `[role=dialog][aria-modal=true]` 首焦点、Tab 圈闭、Esc 委托 `handleBackPress()`、关闭后按 key 归还焦点，`_a11yTopDialog` 跳过 `_appModalStates` 管理的 overlay（B01/B02/B05）；复盘态 `inert` 主界面不被聚焦（B05）。
+  - 对比度与焦点：四主题 token 调整（C01–C07），白子描边（C08），落点圆点/吃子环/上一步角标非颜色线索（C09），焦点双环 `#ffd966/#1a0a0a` 与 `.sq:focus-visible::after`（B07/C11），44px 触控目标与 `prefers-reduced-motion`；保留 `html[data-a11y-contrast="off"]` 回退块（C11）。
+  - **行为变化（1）**：Esc 在 render 型模态框上从“无动作”变为调用 `handleBackPress()` 关闭顶层框；根层无对话框时保持无动作。
+- **180-D 统计页（`stats.html`）**
+  - `lang="zh-CN"` 随 `_lang` 同步、`<header>`/`<main id="main" tabindex="-1">` 全分支一致、skip link（D01）；`:focus-visible` 双环与显式 `type="button"`（D02）；PGN 走法/变着/死走法 `role=option`、`data-move-idx`、roving tabindex、方向键/Home/End/Enter/Space，重绘恢复焦点并含「已选中」可访问名；FEN 芯片改为 listbox 合法子项 `role=option` + `aria-selected` 并纳入同一 roving 键盘模型（D03）；抽出 `openDialog/closeDialog` 统一导出/导入/导入返回/粘贴 PGN 的首焦点、Tab 圈闭、Esc 与焦点归还（D04）；`prompt()` 替换为页内粘贴 PGN 对话框，源码不再含 `prompt(`（D05）；深/浅 token 调整（D06/D07）、统计卡/FEN 面板/复制 FEN 可读性（D08）、PGN 棋子 token 与亮底深字热力图（D09）；棋盘/三张 SVG `role=img aria-label`，导航按钮 aria-label，toast `role=status`，Backspace 在对话框打开或焦点位于输入/button/a/option/role=button 时不返回（D10）；保留 `html[data-a11y-contrast="off"]` 回退（D06–D09）。
+  - **结构变化（2）**：导出 HTML 克隆含 `<main id="main" tabindex="-1">`；粘贴 PGN 从原生 `prompt()` 变为页内模态对话框；旧 `round114-stats-tactics-contract-test.js` 的 B15 用例改为驱动新对话框，断言不变（76 条仍全绿）。
+  - **视觉变化（3）**：D09 热力图由暗底亮字改为亮底深字（`.heat-cell` + `--heat-fg/--heat-coord`），是本轮视觉变化最大项；不接受时可用 `html[data-a11y-contrast="off"]` 回退并在下次发布单列。
+- **180-E 原生与 Manifest**
+  - `MainActivity.java`：`BACK_FALLBACK_MS=800`、`setAccessibilityPaneTitle("Chess board"/"棋盘")`（API 28+）、`setTextZoom(Math.round(100*fontScale))` 与 `onConfigurationChanged` 同步 fontScale、加载失败降级页新增「重试/Retry」按钮（`recreate()`）；`StatsActivity.java` 同步 800ms 返回常量、paneTitle（"Statistics"/"统计"）、fontScale 同步并在配置变化后尝试 `render()`；`AndroidManifest.xml` 两个 activity `configChanges` 追加 `|fontScale`，StatsActivity 增 `resizeableActivity="true"`。不引入 `androidx.webkit`，forceDark 维持 `FORCE_DARK_OFF` 兼容路径（E08 登记于 `docs/wiki/Accessibility.md`）。
+- **180-F 验证器**
+  - F01 新增 `verifier/v13/round180-a11y-contract-test.js`（125 条断言，A/B/C/D/E/G），已接入 `round114-run-all.py`（14 脚本 / 908 条断言）。
+  - F02 新增 `verifier/v13/round180-a11y-chromium.py`：chess 17 状态×深/浅全量 axe AA+BP、412×915/915×412/1068×711 三视口 + 320×640 重排的 §1.5 布局不变量、1.4.12 文字间距、stats 7 状态×深/浅 + 4 数据变体（含 FEN/NAG/CSL/变着富 PGN）、键盘 E2E、2.3.1 采样；缺 Playwright/Chromium/`REGALIA_AXE_MIN_JS` 时 exit 78；输出 `verifier/runs/round180-a11y-chromium.json`（本地结果 170/170 PASS，171.15s）。已接入 `round114-run-all.py --include-chromium`。
+  - F03 负网 7 条注入（A01/A08/B04/B02/A04/B01/G）全部 FAIL，恢复后 125/125 PASS，记录 `verifier/runs/round180-a11y-negative-net.log`（append-only）。`round114-stats-tactics` 改驱动页内粘贴对话框后仍 76/76。
+  - `verifier/LIVE-MANIFEST.md` 登记两脚本（contract=live、chromium=manual）；`verifier/README.md` 更新首页摘要并追加本条目。
+- **180-G 文档与指纹**
+  - 新增 `docs/wiki/Accessibility.md`（WCAG 2.1 AA 对照、token 登记、B08/E08 结论、已知例外与 H01–H04 真机未验证记录），接入 `_Sidebar.md` / `Manual-Index.md` / `docs/wiki/README.license`（19 页）/.github 目录树；`PATCH-NOTES.md` 本节、`verifier/README.md`、`.github/README.md`、`README.md`、`BUILDING.md`、`LICENSES/README.md` 与全部目录 `README.license` 顶部摘要已同步。
+  - 最终 `chess.html`：**33,846 LF / 2,089,660 B / SHA-256 `ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3`**（`build-chess.py` 两次重建逐字节一致）；v11/v13 `source_archive.py`、`source-gate.py` helper pin、wiki facts、Manual HTML 与手册摘要、verifier/LIVE-MANIFEST、source-gate fact 行均同值。
+- **验证状态**：F01 125/125；F02 170/170；round114-run-all 14 脚本 / 908 PASS（JDK17）；F03 7/7 red（恢复控制绿）；wiki-facts/links/ledger 绿；v13/v11 source-gate 与 integration 见交付说明。`--include-chromium` 本地全量结果见交付回复。
+- **未做/未授权**：真机/TalkBack/蓝牙键盘/旧 WebView（H01–H04 未验证，已如实登记）；R180-E02 应用内四档字号默认不做、R180-E03 原生对话框不做（D05 已替换）；不新增/修改 workflow、build.gradle、版本号（保持 1.2.4 / 10204）、不产 APK；未执行 git commit/push（用户仅要求告知需先直推内容）。

@@ -4,7 +4,7 @@ License classification for this directory (docs/wiki/)
 All files in this directory are original Regalia project work, licensed under
 AGPL v3 (see the root LICENSE file for the full text).
 
-These 18 files are the SOURCE of the project's GitHub wiki. The
+These 19 files are the SOURCE of the project's GitHub wiki. The
 `.github/workflows/publish-wiki.yml` job mirrors them into the separate
 `YDW99/Regalia.wiki.git` repository on every push to `upload` **that touches
 `docs/wiki/**` or the workflow itself** (its `paths:` filter), after the three
@@ -28,6 +28,7 @@ here, never in the wiki web UI.
   - Code-Map.md              file-by-file map
   - Building.md              build from source
   - Verification.md          verifier gates and the CI battery
+  - Accessibility.md         WCAG 2.1 AA conformance, tokens, exceptions and device-verification status
   - Contributing.md          contribution guide
   - Engine-Integration.md    Stockfish 19 integration
   - Security-Posture.md      security posture and audit notes
@@ -54,3 +55,7 @@ v1.2.4 round-114 (2026-12-06): wiki source synchronization.
   their existing AGPL v3 classification. Current Java/bundle counts, the
   30-item workflow battery and Round-114 local-evidence boundaries were
   updated; the other 14 wiki pages and this ledger required no content change.
+
+v1.2.4 round-180 (2026-12-20): added Accessibility.md (WCAG 2.1 AA conformance,
+token register, known exceptions and H-group device-verification status);
+the wiki source page count is now 19; no license classification change.

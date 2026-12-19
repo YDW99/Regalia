@@ -38,6 +38,7 @@ import android.view.WindowManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -200,7 +201,8 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicInteger backAckGeneration =
             new java.util.concurrent.atomic.AtomicInteger(-1);
     private Handler backFallbackHandler;
-    private static final int BACK_FALLBACK_MS = 250; // same as StatsActivity
+    private static final int BACK_FALLBACK_MS = 800; // same as StatsActivity (WCAG 2.2.1, round-180 E06)
+    private float _lastFontScale = 1f;
 
     /**
      * v1.2.3 round-49 (review-4 P3-3): called from
@@ -402,6 +404,12 @@ public class MainActivity extends Activity {
             // while the window is obscured by another overlay. This blocks malicious
             // apps that draw a transparent overlay on top to hijack taps.
             webView.setFilterTouchesWhenObscured(true);
+            // v1.2.4 round-180 (E05, 4.1.2): TalkBack announces the page purpose on entering the WebView.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                webView.setAccessibilityPaneTitle(
+                        StockfishNative.isEnglishModeFor(getSharedPreferences("RegaliaEngine", MODE_PRIVATE))
+                                ? "Chess board" : "\u68cb\u76d8");
+            }
         } catch (Throwable e) {
             Log.e(TAG, "WebView creation failed", e);
             showFallbackUI("WebView\u4e0d\u53ef\u7528: " + e.getMessage());
@@ -456,7 +464,8 @@ public class MainActivity extends Activity {
             webSettings.setSupportZoom(false);
             webSettings.setCacheMode(WebSettings.LOAD_DEFAULT);
             webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-            webSettings.setTextZoom(100);
+            _lastFontScale = getResources().getConfiguration().fontScale;
+            webSettings.setTextZoom(Math.round(100 * _lastFontScale));
             webSettings.setAllowFileAccessFromFileURLs(false);
             webSettings.setAllowUniversalAccessFromFileURLs(false);
             // v1.0.8 PHASE 29 (PDF best practice): Enable Safe Browsing on API 26+
@@ -913,6 +922,13 @@ public class MainActivity extends Activity {
         layout.setBackgroundColor(COLOR_BG); // v1.2.3 round-44 (B6)
         layout.setPadding(32, 32, 32, 32);
 
+        // v1.2.4 round-180 (E06, 2.1.1): the fallback page exposes a keyboard-focusable retry button.
+        Button retryBtn = new Button(this);
+        retryBtn.setText(StockfishNative.isEnglishModeFor(getSharedPreferences("RegaliaEngine", MODE_PRIVATE))
+                ? "Retry" : "\u91cd\u8bd5");
+        retryBtn.setOnClickListener(v -> recreate());
+        retryBtn.setPadding(32, 16, 32, 16);
+
         TextView titleView = new TextView(this);
         titleView.setText("Regalia " + VERSION);
         titleView.setTextColor(COLOR_GOLD); // v1.2.3 round-44 (B6)
@@ -928,6 +944,7 @@ public class MainActivity extends Activity {
 
         layout.addView(titleView);
         layout.addView(msgView);
+        layout.addView(retryBtn);
         return layout;
     }
 
@@ -1108,6 +1125,17 @@ public class MainActivity extends Activity {
                  orientation == Configuration.ORIENTATION_PORTRAIT ? "portrait" : "undefined")); // mobsf-ignore: android_logging
         // Re-apply immersive mode after rotation
         enableImmersiveMode();
+        // v1.2.4 round-180 (E01, 1.4.4): system font scale changes apply to the WebView text.
+        if (newConfig.fontScale != _lastFontScale) {
+            _lastFontScale = newConfig.fontScale;
+            if (webView != null) {
+                try {
+                    webView.getSettings().setTextZoom(Math.round(100 * newConfig.fontScale));
+                } catch (Throwable e) {
+                    Log.w(TAG, "Failed to apply font scale on config change", e);
+                }
+            }
+        }
         // Trigger JS-side re-render to apply landscape/portrait CSS rules
         if (webView != null) {
             try {

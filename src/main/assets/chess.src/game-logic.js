@@ -450,6 +450,16 @@ const _i18n={
 'fen_copy_prefix':{zh:'FEN已复制: ',en:'FEN copied: '},
 'no_valid_review':{zh:'无有效复盘局面',en:'No valid review position'},
 'board':{zh:'棋盘',en:'Board'},
+// v1.2.4 round-180 (A02/A04/A09): accessibility strings shared by the board
+//   grid aria-labels, the skip link and the ECO family selector. The spoken
+//   piece names live in PN_A11Y / PN_A11Y_EN below so the visible PN / PN_EN
+//   abbreviations (used in PGN / move lists) stay untouched.
+'a11y_board':{zh:'棋盘，8乘8',en:'Chess board, 8 by 8'},
+'a11y_empty':{zh:'空格',en:'empty'},
+'a11y_selected':{zh:'已选中',en:'selected'},
+'a11y_legal':{zh:'合法目标',en:'legal move'},
+'a11y_skip':{zh:'跳到棋盘',en:'Skip to board'},
+'eco_family_label':{zh:'开局分类',en:'Opening family'},
 'chart_global':{zh:'↹全局',en:'↹Global'},
 'step_label':{zh:'第',en:'Step'},
 // v1.2.3 round-12 (SonarCloud Bug #1 fix): Descriptive aria-label for the
@@ -886,10 +896,37 @@ const _KING_PIECE_STYLE={
 // Mirrors the board-piece CSS (.sq .pc.w / .sq .pc.bk) attribute-for-attribute:
 // same font stack, weight 400, text emoji presentation, stroke and glow.
 function _kingGlyphHTML(color,fontSizeRem,extraStyle){
-  const ps=_KING_PIECE_STYLE[color==='black'?'black':'white'];
-  return '<span style="font-size:'+fontSizeRem+'rem;font-weight:400;font-variant-emoji:text;-webkit-font-variant-emoji:text;color:'+ps.color+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;'+(extraStyle||'')+'">'+ps.sym+'\uFE0E</span>';
+  // v1.2.4 round-180 (A08/C06): decorative glyph (aria-hidden) whose colours
+  //   follow the theme tokens --king-w-color / --king-b-* so the white king
+  //   stays readable on light surfaces and the black king gets a gold plaque
+  //   in dark mode (see index.html.tpl theme blocks).
+  const isB=color==='black';
+  const ps=_KING_PIECE_STYLE[isB?'black':'white'];
+  const box=isB?'background:var(--king-b-bg,transparent);padding:var(--king-b-pad,0);border-radius:var(--king-b-radius,0);':'';
+  return '<span aria-hidden="true" style="'+box+'font-size:'+fontSizeRem+'rem;font-weight:400;font-variant-emoji:text;-webkit-font-variant-emoji:text;color:'+(isB?'var(--king-b-color,#1A1A2E)':'var(--king-w-color,#E8E8F0)')+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;'+(extraStyle||'')+'">'+ps.sym+'\uFE0E</span>';
 }
 function pieceName(type){return _lang==='en'?(PN_EN[type]||type):(PN[type]||type);}
+// v1.2.4 round-180 (A02): spoken piece names for the board grid's aria-label.
+//   PN / PN_EN are abbreviations used by PGN notation and move lists; screen
+//   readers get the full piece word instead (王/后/车/象/马/兵, King/Queen/...).
+const PN_A11Y={king:'王',queen:'后',rook:'车',bishop:'象',knight:'马',pawn:'兵'};
+const PN_A11Y_EN={king:'King',queen:'Queen',rook:'Rook',bishop:'Bishop',knight:'Knight',pawn:'Pawn'};
+function a11yPieceName(type){return _lang==='en'?(PN_A11Y_EN[type]||type):(PN_A11Y[type]||type);}
+// v1.2.4 round-180 (A02): aria-label for one logical square (rr=0 is rank 8,
+//   cc=0 is file a). Format: "<col><row> <piece>[, selected][, legal move]"
+//   or "<col><row> empty". Columns use the spoken file letter a-h.
+function a11ySqLabel(rr,cc,p,isSel,isLegal){
+  const sq=String.fromCharCode(97+cc)+(8-rr);
+  let t=sq+' '+(p?a11yPieceName(p.type)+' '+(p.color==='white'?'white':'black'):T('a11y_empty'));
+  if(isSel)t+=', '+T('a11y_selected');
+  if(isLegal)t+=', '+T('a11y_legal');
+  return t;
+}
+// v1.2.4 round-180 (A02/B03): the single roving tab stop of the 8x8 board
+//   grid, keyed by logical square rr*8+cc. 0 = a8 (top-left, the first cell
+//   in DOM order) so the initial render has exactly one tabindex="0" cell.
+let _a11yCurKey=0;
+function a11yTabFor(rr,cc){return (rr*8+cc)===_a11yCurKey?0:-1;}
 function _principlesHTML(){
 const zh='<div class="tip-item"><b>中心控制</b>：尽早控制中心格(d4,d5,e4,e5)，这是棋盘各方向的交叉点。马在中心控制8格，在边角仅2-4格。控制中心能最大化子力效能，限制对手发展，迫其在局促边翼行棋</div><div class="tip-item"><b>快速出子</b>：尽快出动轻子（马、象）投入战斗，避免重复走同一子或过早出后。让全军协同作战，而非让个别棋子成为"孤狼"</div><div class="tip-item"><b>王的安全</b>：不要轻率推进王城兵（f,g,h兵），兵墙是王翼的坚固堡垒，推进会破坏兵链暴露致命斜线和开放线。尽早易位将王藏于兵盾之后</div><div class="tip-item"><b>兵链完整</b>：孤兵、叠兵和落后兵机动性受限且极易成为攻击靶子。维持相互保护的兵链是确保阵地稳固的关键，正如卡斯帕罗夫所言："兵的结构决定局面的长期优劣"</div><div class="tip-item"><b>空间优势</b>：用稳健的兵链向前推进挤压对手生存空间，使其子力互相干涉、协调困难，从而为你创造致命的战术漏洞</div><div class="tip-item"><b>通路兵</b>：制造并推进通路兵（尤其是连接通路兵），它是中残局的终极武器。通路兵能牵制对手大量子力防守，逼近底线升变将直接决定胜负</div><div class="tip-item"><b>子力协调</b>：单个棋子无论多强都无法独自赢棋。优秀的协调意味着子力间相互支援、合力攻击同一目标，并避免"孤狼综合征"</div><div class="tip-item"><b>开放线</b>：一旦出现开放线或半开放线，迅速用车（或双车重叠）占领，这是重子入侵敌方底线的最有效途径</div><div class="tip-item"><b>侧翼突破</b>：中心封闭时，沿兵链指向的侧翼发起兵突破打开战线。例如：白方兵链d4-e5指向王翼应在王翼突破；黑方d5-e6指向后翼应在后翼突破</div><div class="tip-item"><b>兑换原则</b>："优势时简化，劣势时复杂"。占优时主动兑换导入胜势残局；劣势时保留复杂以寻找战术反击（如长将、陷阱）的机会</div>';
 const en='<div class="tip-item"><b>Center Control</b>: Seize center squares (d4, d5, e4, e5) early — the crossroads of the board. A Knight in the center controls 8 squares vs. only 2-4 on the edge. Controlling the center maximizes piece efficiency, restricts the opponent, and forces them to play on cramped wings</div><div class="tip-item"><b>Piece Development</b>: Develop minor pieces (Knights, Bishops) quickly into battle; avoid moving the same piece twice or bringing the Queen out too early. Let your army fight as a team, not as lone wolves</div><div class="tip-item"><b>King Safety</b>: Do not push kingside pawns (f, g, h) prematurely — the pawn wall is the King\'s fortress. Pushing them breaks the pawn chain and exposes fatal diagonals and open files. Castle early to tuck the King behind the pawn shield</div><div class="tip-item"><b>Pawn Structure</b>: Isolated, doubled, and backward pawns have limited mobility and become easy targets. Maintain a mutually protective pawn chain to secure your position. As Kasparov noted: "Pawn structure determines the long-term character of the position"</div><div class="tip-item"><b>Space Advantage</b>: Advance your pawn chain to squeeze the opponent\'s space, causing their pieces to interfere with each other and creating fatal tactical vulnerabilities</div><div class="tip-item"><b>Passed Pawns</b>: Create and advance passed pawns (especially connected passed pawns) — the ultimate weapon in the middlegame and endgame. They tie down enemy pieces for defense, and promotion near the back rank decides the game</div><div class="tip-item"><b>Piece Coordination</b>: No single piece, however powerful, can win a game alone. Good coordination means pieces support each other and attack the same target — avoid the "lone wolf syndrome"</div><div class="tip-item"><b>Open Files</b>: Once an open or semi-open file appears, quickly occupy it with Rooks (or doubled Rooks) — the most effective path for heavy pieces to invade the opponent\'s back rank</div><div class="tip-item"><b>Flank Breakthrough</b>: When the center is locked, launch a pawn break on the flank where your pawn chain points. E.g., White pawns d4-e5 point kingside → break kingside; Black pawns d5-e6 point queenside → break queenside</div><div class="tip-item"><b>Exchange Principle</b>: "Simplify when ahead, complicate when behind." Actively trade pieces to reach a winning endgame when you have the advantage; keep the position complex to find tactical counterplay (perpetual check, traps) when behind</div>';
@@ -4678,4 +4715,4 @@ function _prependBlackToMovePlaceholder(){
 //   exported there). Exporting symbols not declared in this module is a
 //   link-time SyntaxError in source-module mode; bundled mode strips this
 //   line so production was unaffected, but the list was misleading.
-export {PV,OPP_COLOR,SQ_LIGHT,SQ_DARK,SQ_SEL,LBL_LIGHT,LBL_DARK,LBL_STROKE_LIGHT,LBL_STROKE_DARK,SYM,PN,PN_EN,_KING_PIECE_STYLE,pieceName,_principlesHTML,KNIGHT_OFFSETS,DIR_ROOK,DIR_BISHOP,DIR_QUEEN,ELO_MATCH,getAI_LEVELS,CELL,REVIEW_CELL,zobrist,initBoard,attacked,initState,validateSetupPosition,cloneB,cloneS,sqAttackedFast,inCheck,pseudoMoves,legalMoves,allLegalMoves,hasLegalMoves,moveAlg,getCtrlMap,makeMv,makeMvInPlace,unmakeMv,gameStatus,isDeadPosition,winnerLacksMatingMaterial,posAlg,algPos,inB,pieceZobristIdx,computeHash,syncHash,_refreshStateAfterSetup,_recalcCellSize,getEffectiveAILevel,posEmoji,T,toggleLang,_lang,_i18n,_prependBlackToMovePlaceholder,_reattachActiveAnimations,_activeAnimEls,computeVisibleCastleMarks,computeVisibleEpMark};
+export {PV,OPP_COLOR,SQ_LIGHT,SQ_DARK,SQ_SEL,LBL_LIGHT,LBL_DARK,LBL_STROKE_LIGHT,LBL_STROKE_DARK,SYM,PN,PN_EN,PN_A11Y,PN_A11Y_EN,_KING_PIECE_STYLE,pieceName,a11yPieceName,a11ySqLabel,a11yTabFor,_a11yCurKey,_principlesHTML,KNIGHT_OFFSETS,DIR_ROOK,DIR_BISHOP,DIR_QUEEN,ELO_MATCH,getAI_LEVELS,CELL,REVIEW_CELL,zobrist,initBoard,attacked,initState,validateSetupPosition,cloneB,cloneS,sqAttackedFast,inCheck,pseudoMoves,legalMoves,allLegalMoves,hasLegalMoves,moveAlg,getCtrlMap,makeMv,makeMvInPlace,unmakeMv,gameStatus,isDeadPosition,winnerLacksMatingMaterial,posAlg,algPos,inB,pieceZobristIdx,computeHash,syncHash,_refreshStateAfterSetup,_recalcCellSize,getEffectiveAILevel,posEmoji,T,toggleLang,_lang,_i18n,_prependBlackToMovePlaceholder,_reattachActiveAnimations,_activeAnimEls,computeVisibleCastleMarks,computeVisibleEpMark};

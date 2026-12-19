@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-179，2026-12-19）**：`chess.html` SHA-256 `d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade`
-> / 2061782 B / 33420 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-180，2026-12-20）**：`chess.html` SHA-256 `ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3`
+> / 2089660 B / 33846 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -5042,3 +5042,5 @@ v1.2.4 round-169 (2026-12-17): ai-bridge.js, tablebase.js, ui-interactions.js
   engine binary; license classification UNCHANGED.
 
 v1.2.4 round-179 (2026-12-19): ai-bridge.js, game-logic.js, pgn-standard.js, tablebase.js, ui-interactions.js, ui.js modified; classifications UNCHANGED; chess.html pin d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade.
+
+v1.2.4 round-180 (2026-12-20): ai-bridge.js, game-logic.js, ui-interactions.js, ui.js and index.html.tpl modified for WCAG 2.1 AA semantics/keyboard/contrast; classifications UNCHANGED; chess.html pin ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3.

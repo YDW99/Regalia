@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
@@ -65,12 +65,12 @@
    This file is licensed under GPL v3 to match the DroidFish-derived PGN parsing. */
 :root{
   color-scheme:dark light;
-  --bg:#1a0a0a;--card:#2a1a0a;--text:#f5e6c8;--muted:#a08050;
+  --bg:#1a0a0a;--card:#2a1a0a;--text:#f5e6c8;--muted:#b99a6e;
   --accent:#d4a017;--accent2:#7eb8da;--border:#4a3520;
   --hdr-bg:#1a0a0a;
   --w-piece:#E8E8F0;--w-stroke:rgba(30,15,0,.85);--w-shadow:rgba(30,15,0,.55);
   --b-piece:#1A1A2E;--b-stroke:rgba(255,230,150,.85);--b-shadow:rgba(255,230,150,.55);
-  --comment:#1a3a8a;--variation:#666;
+  --comment:#8fb3e6;--variation:#a9a9b8;
 }
 /* v1.0.8 PHASE 22 (third supplement): Light theme for stats.html redesigned to
    elegant silver tones — matches the main app's silver palette (see index.html.tpl).
@@ -81,29 +81,29 @@
 @media (prefers-color-scheme: light){
   :root{
     color-scheme:light dark;
-    --bg:#f0f0f3;--card:#e0e0e5;--text:#2c2c34;--muted:#6a6a76;
-    --accent:#4a4a52;--accent2:#2c5f8d;--border:#8a8a94;
+    --bg:#f0f0f3;--card:#e0e0e5;--text:#2c2c34;--muted:#2e2e38;
+    --accent:#3a3a42;--accent2:#143a5c;--border:#8a8a94;
     --hdr-bg:#f0f0f3;
     --w-piece:#E8E8F0;--w-stroke:rgba(30,15,0,.85);--w-shadow:rgba(30,15,0,.55);
     --b-piece:#1A1A2E;--b-stroke:rgba(255,230,150,.85);--b-shadow:rgba(255,230,150,.55);
-    --comment:#2c5f8d;--variation:#6a6a76;
+    --comment:#1c456b;--variation:#3a3a42;
   }
 }
 /* JS-driven light theme (Xiaomi HyperOS 3 compatibility) — same silver palette */
 html[data-theme="light"]{
   color-scheme:light;
-  --bg:#f0f0f3;--card:#e0e0e5;--text:#2c2c34;--muted:#6a6a76;
-  --accent:#4a4a52;--accent2:#2c5f8d;--border:#8a8a94;
+  --bg:#f0f0f3;--card:#e0e0e5;--text:#2c2c34;--muted:#2e2e38;
+  --accent:#3a3a42;--accent2:#143a5c;--border:#8a8a94;
   --hdr-bg:#f0f0f3;
   --w-piece:#E8E8F0;--w-stroke:rgba(30,15,0,.85);--w-shadow:rgba(30,15,0,.55);
   --b-piece:#1A1A2E;--b-stroke:rgba(255,230,150,.85);--b-shadow:rgba(255,230,150,.55);
-  --comment:#2c5f8d;--variation:#6a6a76;
+  --comment:#1c456b;--variation:#3a3a42;
 }
 /* v1.0.8 PHASE 28 (bug fix): html[data-theme="dark"] previously only set
    color-scheme:dark without re-declaring the full dark palette. When the
    system is light but JS forces dark (Xiaomi HyperOS 3), the page rendered
    with light variables. Now restores the full dark palette (mirrors :root). */
-html[data-theme="dark"]{color-scheme:dark;--bg:#1a0a0a;--card:#2a1a0a;--text:#f5e6c8;--muted:#a08050;--accent:#d4a017;--accent2:#7eb8da;--border:#4a3520;--hdr-bg:#1a0a0a;--w-piece:#E8E8F0;--w-stroke:rgba(30,15,0,.85);--w-shadow:rgba(30,15,0,.55);--b-piece:#1A1A2E;--b-stroke:rgba(255,230,150,.85);--b-shadow:rgba(255,230,150,.55);--comment:#1a3a8a;--variation:#666}
+html[data-theme="dark"]{color-scheme:dark;--bg:#1a0a0a;--card:#2a1a0a;--text:#f5e6c8;--muted:#b99a6e;--accent:#d4a017;--accent2:#7eb8da;--border:#4a3520;--hdr-bg:#1a0a0a;--w-piece:#E8E8F0;--w-stroke:rgba(30,15,0,.85);--w-shadow:rgba(30,15,0,.55);--b-piece:#1A1A2E;--b-stroke:rgba(255,230,150,.85);--b-shadow:rgba(255,230,150,.55);--comment:#8fb3e6;--variation:#a9a9b8;--pgn-piece:#8a8aa0;--pgn-piece-selected:#f5e6c8;--fen-bg:rgba(0,0,0,.28);--val-white:#e8e8f0;--val-black:#a0a0c0}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 /* v1.0.7: html + body both get overflow-x:hidden to kill ALL horizontal scroll.
    body gets 3px right padding for finger-grip clearance (same as chess.html). */
@@ -127,6 +127,8 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,
 .content{padding:14px;max-width:900px;margin:0 auto}
 .section{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px}
 .section h2{color:var(--accent);font-size:1rem;margin-bottom:10px;border-bottom:1px solid var(--border);padding-bottom:6px}
+.heat-cell{color:var(--heat-fg)}
+.heat-cell .heat-coord{color:var(--heat-coord)}
 .pgn-display{font-size:1.15rem;line-height:1.8;font-family:'Noto Sans','Segoe UI',sans-serif;word-wrap:break-word}
 .pgn-display .move-num{color:var(--muted);font-weight:600}
 .pgn-display .move{color:var(--text);font-weight:500;cursor:pointer}
@@ -139,14 +141,15 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,
    (specificity 0,1,0), so ALL move text was cream-colored and the piece symbols never
    got their white/black color/stroke/glow. Now the piece symbol span uses these
    higher-specificity rules and matches the main board's piece styling exactly. */
-.pgn-display .move .piece-white,.pgn-display .variation .piece-white{color:#E8E8F0;-webkit-text-stroke:.3px rgba(30,15,0,.85);text-shadow:0 0 .8px rgba(30,15,0,.55);font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;font-weight:400}
-.pgn-display .move .piece-black,.pgn-display .variation .piece-black{color:#1A1A2E;-webkit-text-stroke:.3px rgba(255,230,150,.85);text-shadow:0 0 .8px rgba(255,230,150,.55);font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;font-weight:400}
+.pgn-display .move .piece-white,.pgn-display .variation .piece-white{color:var(--pgn-piece);-webkit-text-stroke:0;text-shadow:none;font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;font-weight:400}
+.pgn-display .move .piece-black,.pgn-display .variation .piece-black{color:var(--pgn-piece);-webkit-text-stroke:0;text-shadow:none;font-family:'DejaVu Sans','Noto Sans','Segoe UI Symbol',sans-serif;font-variant-emoji:text;font-weight:400}
+.pgn-display .move.selected .piece-white,.pgn-display .move.selected .piece-black,.pgn-display .variation .move.selected .piece-white,.pgn-display .variation .move.selected .piece-black{color:var(--pgn-piece-selected)}
 .stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
 .stat-item{background:rgba(0,0,0,.2);border-radius:6px;padding:10px;text-align:center}
 .stat-item .label{font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
 .stat-item .value{font-size:1.3rem;font-weight:700;color:var(--accent)}
-.stat-item .value.white{color:#e8e8f0}
-.stat-item .value.black{color:#a0a0c0}
+.stat-item .value.white{color:var(--val-white)}
+.stat-item .value.black{color:var(--val-black)}
 .eval-chart{width:100%;height:120px;background:rgba(0,0,0,.3);border-radius:6px;margin-top:8px}
 .material-chart{width:100%;height:80px;background:rgba(0,0,0,.3);border-radius:6px;margin-top:8px}
 table{width:100%;border-collapse:collapse;font-size:.85rem}
@@ -185,12 +188,12 @@ table tr:hover{background:rgba(212,160,23,.05)}
    word-break so long FENs wrap on small screens. The copy button is placed
    at the BOTTOM-right via flexbox (not absolute top-right) so it never
    overlaps the FEN text on long FENs. */
-.fen-panel{background:rgba(0,0,0,.28);border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:14px;font-family:'Sarasa Mono SC','Noto Sans Mono','DejaVu Sans Mono',monospace;font-size:.82rem;line-height:1.5;color:var(--accent2);word-break:break-all;user-select:text;-webkit-user-select:text;cursor:text;position:relative;display:flex;flex-direction:column;gap:6px}
+.fen-panel{background:var(--fen-bg);border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:14px;font-family:'Sarasa Mono SC','Noto Sans Mono','DejaVu Sans Mono',monospace;font-size:.82rem;line-height:1.5;color:var(--accent2);word-break:break-all;user-select:text;-webkit-user-select:text;cursor:text;position:relative;display:flex;flex-direction:column;gap:6px}
 .fen-panel .fen-label{display:block;font-size:.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:0;font-family:system-ui,-apple-system,sans-serif}
 .fen-panel .fen-value{display:block;color:var(--accent2);font-family:inherit;white-space:pre-wrap}
 /* v1.0.3: copy button row — aligned to the bottom-right, never overlaps FEN text */
 .fen-panel .fen-copy-row{display:flex;justify-content:flex-end;margin-top:2px}
-.fen-panel .fen-copy{background:rgba(212,160,23,.15);color:var(--accent);border:1px solid rgba(212,160,23,.4);border-radius:4px;padding:3px 10px;font-size:.7rem;cursor:pointer;font-family:system-ui,-apple-system,sans-serif}
+.fen-panel .fen-copy{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:3px 10px;font-size:.7rem;cursor:pointer;font-family:system-ui,-apple-system,sans-serif}
 .fen-panel .fen-copy:active{background:rgba(212,160,23,.35)}
 .fen-panel .fen-hint{color:var(--muted);font-style:italic;font-size:.78rem}
 /* v1.0.3: time-management chart — bar chart of per-move thinking time. */
@@ -217,20 +220,33 @@ table tr:hover{background:rgba(212,160,23,.05)}
   /* SVG charts: already width:100%, but ensure they don't exceed viewport */
   .eval-chart,.material-chart,.time-chart{max-width:100%;overflow:hidden}
 }
+/* v1.2.4 round-180 (D02/D01): focus ring tokens + skip link (WCAG 2.4.7 / 2.4.1) */
+:root{--focus-outer:#ffd966;--focus-inner:#1a0a0a;--heat-fg:#1a0a0a;--heat-coord:rgba(26,10,10,.78);--pgn-piece:#8a8aa0;--pgn-piece-selected:#f5e6c8;--fen-bg:rgba(0,0,0,.28);--val-white:#e8e8f0;--val-black:#a0a0c0}
+:focus-visible{outline:3px solid var(--focus-outer);outline-offset:2px;box-shadow:0 0 0 2px var(--focus-inner)}
+.sq:focus-visible{outline:none}
+.skip-link{position:absolute;left:8px;top:-48px;z-index:100001;background:var(--card);color:var(--text);border:1px solid var(--accent);border-radius:6px;padding:8px 12px;text-decoration:none;font-size:.85rem}
+.skip-link:focus{top:8px}
+html[data-theme="light"]{--heat-fg:#1a0a0a;--heat-coord:rgba(26,10,10,.78);--pgn-piece:#5c5c74;--pgn-piece-selected:#1a1a22;--fen-bg:rgba(255,255,255,.55);--val-white:#2a2a32;--val-black:#1f2f4a}
+@media (prefers-color-scheme: light){:root{--pgn-piece:#5c5c74;--pgn-piece-selected:#1a1a22;--fen-bg:rgba(255,255,255,.55);--val-white:#2a2a32;--val-black:#1f2f4a}}
+@media(forced-colors:active){:focus-visible{outline-color:Highlight}}
+/* v1.2.4 round-180 (C11/D09): opt-out switch restores pre-round-180 contrast tokens. */
+html[data-a11y-contrast="off"]{--muted:#a08050;--comment:#1a3a8a;--variation:#666;--pgn-piece:#E8E8F0;--pgn-piece-selected:#f5e6c8;--heat-fg:#f5e6c8;--heat-coord:rgba(255,230,200,.75);--fen-bg:rgba(0,0,0,.28);--val-white:#e8e8f0;--val-black:#a0a0c0}
+html[data-theme="light"][data-a11y-contrast="off"]{--muted:#6a6a76;--comment:#2c5f8d;--variation:#6a6a76;--pgn-piece:#E8E8F0;--heat-fg:#f5e6c8}
 </style>
 </head>
 <body>
-<div class="hdr">
-  <h1>📊 统计数据</h1>
+<a class="skip-link" id="statsSkipLink" href="#main">跳至主要内容</a>
+<header class="hdr">
+  <h1 id="statsTitle">📊 统计数据</h1>
   <div class="hdr-btns">
-    <button class="btn" onclick="exportHTML()">💾 HTML</button>
-    <button class="btn" onclick="requestImport()" id="btnImport">🗃️ <span id="btnImportText">导入</span></button>
-    <button class="btn" onclick="requestReview()" id="btnReview">🗂️ <span id="btnReviewText">复盘</span></button>
-    <button class="btn" onclick="returnToGame()" id="btnBack">返回</button>
+    <button type="button" class="btn" onclick="exportHTML()">💾 HTML</button>
+    <button type="button" class="btn" onclick="requestImport()" id="btnImport">🗃️ <span id="btnImportText">导入</span></button>
+    <button type="button" class="btn" onclick="requestReview()" id="btnReview">🗂️ <span id="btnReviewText">复盘</span></button>
+    <button type="button" class="btn" onclick="returnToGame()" id="btnBack">返回</button>
   </div>
-</div>
+</header>
 <div class="content" id="content">
-  <div class="loading">加载中...</div>
+  <main id="main" tabindex="-1"><div class="loading">加载中...</div></main>
 </div>
 <script>
 // PGN parsing logic derived from DroidFish GameTree/PgnToken/PgnScanner (GPL v3)
@@ -455,6 +471,7 @@ function _computeHeatmapStatsSync(boards){
 // The payload is injected by the Java side via AndroidBridge.getStatsPayload()
 let _payload=null;
 let _lang='zh';
+let _a11yMoveKey='main:0';
 // v1.1.0 Phase 54 rev22: gameVariant from payload — enables Chess960 castling
 // detection in executeMove/buildSAN. Set from _payload.gameVariant or detected
 // from PGN [Variant] header.
@@ -481,7 +498,7 @@ let _fenSelected=false;
 let _statsImportedPGN=null;
 // v1.2.4 round-89: opaque token of the ONLY PGN file import allowed to
 //   mutate _payload.pgn / _statsImportedPGN. Mirrored from StatsActivity.
-//   A paste clears it BEFORE the synchronous prompt() opens, so a file read
+//   A paste clears it BEFORE the paste dialog opens, so a file read
 //   that finishes during the dialog is rejected even if the Java-side UI
 //   generation check had already let it through.
 let _statsImportToken='';
@@ -705,6 +722,22 @@ const _i18n={
   'time_fast_moves':{zh:'秒走步数 (<1s)',en:'Quick Moves (<1s)'},
   'select_hint':{zh:'已选中第 %d 步',en:'Move %d selected'},
   'select_var_hint':{zh:'已选中变例第 1–%d 步（共 %d 步，已替换主线第 %d 步）',en:'Variation moves 1–%d selected (%d moves, replaced mainline move %d)'},
+  'skip_main':{zh:'跳至主要内容',en:'Skip to main content'},
+  'a11y_selected':{zh:'已选中',en:'selected'},
+  'board_aria':{zh:'棋盘局面',en:'Chess board position'},
+  'white_to_move':{zh:'白方行棋',en:'White to move'},
+  'black_to_move':{zh:'黑方行棋',en:'Black to move'},
+  'chart_eval_aria':{zh:'评估趋势折线图',en:'Evaluation trend chart'},
+  'chart_material_aria':{zh:'子力平衡折线图',en:'Material balance chart'},
+  'chart_time_aria':{zh:'每步用时柱状图',en:'Time per move bar chart'},
+  'nav_first_aria':{zh:'首步',en:'First move'},
+  'nav_prev_aria':{zh:'上一步',en:'Previous move'},
+  'nav_next_aria':{zh:'下一步',en:'Next move'},
+  'nav_last_aria':{zh:'末步',en:'Last move'},
+  'paste_dialog_title':{zh:'粘贴 PGN',en:'Paste PGN'},
+  'paste_dialog_label':{zh:'PGN 文本',en:'PGN text'},
+  'paste_dialog_confirm':{zh:'确定',en:'OK'},
+  'paste_dialog_cancel':{zh:'取消',en:'Cancel'},
 };
 function T(k){return _i18n[k]?(_i18n[k][_lang]||_i18n[k].zh):k;}
 
@@ -4161,19 +4194,20 @@ function renderStats(parsed,evalData){
         const net=wv-bv; // positive = white-leaning
         // Color: HSL with hue 280 (purple) at neutral, blue-ish for white-leaning, red-ish for black-leaning
         let bg;
-        if(total<0.05){bg='#2a1a0a';}
+        if(total<0.05){bg='#f5e6c8';}
         else{
           const intensity=Math.min(1,total/4); // up to 4 attackers avg → full saturation
           // Hue: 200 (blue) for strong white, 0 (red) for strong black, 280 (purple) at neutral
+          // v1.2.4 round-180 (D09): bright tiles with dark text (>=4.5:1 on every cell).
           const hue=net>=0?(200-30*net):(360+30*net);
-          const sat=40+intensity*50;
-          const lit=30+intensity*15;
+          const sat=45+intensity*40;
+          const lit=86-intensity*10;
           bg='hsl('+Math.round(hue)+','+Math.round(sat)+'%,'+Math.round(lit)+'%)';
         }
         // v1.0.4 Rev34: Add coordinate label (e.g. "a8", "e4") at top of each cell, centered.
         const coord=String.fromCharCode(97+c)+(8-r);
-        h+='<div style="background:'+bg+';padding:2px 1px;color:#f5e6c8;font-weight:600;min-height:32px;display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative">'+
-          '<span style="font-size:.45rem;font-weight:700;color:rgba(255,230,200,.75);line-height:1;margin-bottom:1px">'+coord+'</span>'+
+        h+='<div class="heat-cell" style="background:'+bg+';padding:2px 1px;font-weight:600;min-height:32px;display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative">'+
+          '<span class="heat-coord" style="font-size:.45rem;font-weight:700;line-height:1;margin-bottom:1px">'+coord+'</span>'+
           '<span>'+wv.toFixed(1)+'<span style="opacity:.5">/</span>'+bv.toFixed(1)+'</span>'+
           '</div>';
       }
@@ -4568,7 +4602,8 @@ function renderEvalChart(evalData){
   }
   if(segment.length)segments.push(segment);
   const zeroY=h-pad-((0-minEv)/range)*(h-2*pad);
-  let svg='<svg class="eval-chart" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none">';
+  const _evalLbl=T('chart_eval_aria')+(_lang==='zh'?'，共 '+validEvals.length+' 个评估点':' — '+validEvals.length+' evaluations');
+  let svg='<svg class="eval-chart" role="img" aria-label="'+_escFEN(_evalLbl)+'" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none"><title>'+_escFEN(_evalLbl)+'</title>';
   svg+='<rect x="0" y="0" width="'+w+'" height="'+h+'" fill="rgba(0,0,0,.3)"/>';
   if(zeroY>0&&zeroY<h){
     svg+='<line x1="'+pad+'" y1="'+zeroY+'" x2="'+(w-pad)+'" y2="'+zeroY+'" stroke="#444" stroke-width="1" stroke-dasharray="2,2"/>';
@@ -4604,7 +4639,8 @@ function renderMaterialChart(moves){
     points+=x+','+y+' ';
   }
   const zeroY=h-pad-((0-minMat)/range)*(h-2*pad);
-  let svg='<svg class="material-chart" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none">';
+  const _matLbl=T('chart_material_aria')+(_lang==='zh'?'，共 '+materials.length+' 个局面':' — '+materials.length+' positions');
+  let svg='<svg class="material-chart" role="img" aria-label="'+_escFEN(_matLbl)+'" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none"><title>'+_escFEN(_matLbl)+'</title>';
   svg+='<rect x="0" y="0" width="'+w+'" height="'+h+'" fill="rgba(0,0,0,.3)"/>';
   if(zeroY>0&&zeroY<h){
     svg+='<line x1="'+pad+'" y1="'+zeroY+'" x2="'+(w-pad)+'" y2="'+zeroY+'" stroke="#444" stroke-width="1" stroke-dasharray="2,2"/>';
@@ -4633,7 +4669,8 @@ function renderTimeChart(times,parsed,byMove){
   // v1.2.4 round-152 (B15): remove the 2px floor so arbitrarily long games stay
   //   inside the viewBox. The bar width already has a 1px minimum below.
   const barW=(w-2*pad)/n;
-  let svg='<svg class="time-chart" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none">';
+  const _timeLbl=T('chart_time_aria')+(_lang==='zh'?'，共 '+valid.length+' 步':' — '+valid.length+' moves');
+  let svg='<svg class="time-chart" role="img" aria-label="'+_escFEN(_timeLbl)+'" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none"><title>'+_escFEN(_timeLbl)+'</title>';
   svg+='<rect x="0" y="0" width="'+w+'" height="'+h+'" fill="rgba(0,0,0,.3)"/>';
   // Zero line (bottom)
   svg+='<line x1="'+pad+'" y1="'+(h-pad)+'" x2="'+(w-pad)+'" y2="'+(h-pad)+'" stroke="#444" stroke-width="1"/>';
@@ -4688,7 +4725,7 @@ function renderFENPanel(effectiveParsed,selectedIdx){
   h+='<span class="fen-label">'+T('fen_label')+(hint?' <span style="font-weight:400;color:var(--muted);text-transform:none;letter-spacing:0">'+hint+'</span>':'')+'</span>';
   h+='<span class="fen-value" id="fenValue">'+_escFEN(fen)+'</span>';
   // v1.0.3: copy button in its own row at the bottom-right, so it never overlaps the FEN text
-  h+='<div class="fen-copy-row"><button class="fen-copy" onclick="copyFENToClipboard()">'+T('fen_copy')+'</button></div>';
+  h+='<div class="fen-copy-row"><button type="button" class="fen-copy" onclick="copyFENToClipboard()">'+T('fen_copy')+'</button></div>';
   h+='</div>';
   return h;
 }
@@ -4743,6 +4780,7 @@ function copyFENToClipboard(){
   if(!text)return;
   function showMsg(ok){
     const banner=document.createElement('div');
+    banner.setAttribute('role','status');banner.setAttribute('aria-live','polite');
     banner.style.cssText='position:fixed;bottom:60px;left:50%;transform:translateX(-50%);background:'+(ok?'rgba(39,174,96,.95)':'rgba(192,57,43,.95)')+';color:#fff;padding:8px 16px;border-radius:6px;font-size:.8rem;z-index:10001;box-shadow:0 2px 8px rgba(0,0,0,.4)';
     banner.textContent=ok?T('fen_copied'):T('fen_copy_failed');
     document.body.appendChild(banner);
@@ -4781,6 +4819,7 @@ function fallbackCopy(text,cb){
 function _showStatsToast(text){
   try{
     const banner=document.createElement('div');
+    banner.setAttribute('role','status');banner.setAttribute('aria-live','polite');
     banner.style.cssText='position:fixed;bottom:60px;left:50%;transform:translateX(-50%);background:rgba(212,160,23,.95);color:#1a0a0a;padding:8px 16px;border-radius:6px;font-size:.8rem;z-index:10001;box-shadow:0 2px 8px rgba(0,0,0,.4)';
     banner.textContent=text;
     document.body.appendChild(banner);
@@ -4815,7 +4854,7 @@ function _renderStatsBoard(parsed){
   const SQ_LIGHT='linear-gradient(135deg,#e8d5b0,#f0dcc0,#e8d5b0)';
   const SQ_DARK='linear-gradient(135deg,#8b6914,#7a5c12,#8b6914)';
   const LBL_LIGHT='#4a3a0a';
-  const LBL_DARK='#f0dcb0';
+  const LBL_DARK='#fff6e0';
   const LBL_STROKE_LIGHT='rgba(255,230,150,0.85)';
   const LBL_STROKE_DARK='rgba(30,15,0,0.85)';
   // Piece symbols — White and Black, with VS16 for text-presentation
@@ -4836,6 +4875,8 @@ function _renderStatsBoard(parsed){
   //     .sq .lbl style: position:absolute;top:1px;left:2px;font-size:9px with
   //     LBL_LIGHT/LBL_DARK color + LBL_STROKE_LIGHT/LBL_STROKE_DARK stroke +
   //     text-shadow glow + paint-order:stroke fill.
+  const _sideLbl=state.currentTurn==='black'?T('black_to_move'):T('white_to_move');
+  const _boardLbl=T('board_aria')+(_lang==='zh'?'，':' — ')+_sideLbl;
   let bh='<div class="section"><h2>'+(T('position_board')||(_lang==='zh'?'当前局面':'Current Position'))+'</h2>';
   // Outer wrapper: file labels row (top) + flex row (rank labels + board grid)
   // v1.0.7 PHASE 17 (Kimi audit suggestion 2.5 — adopted, scaled down):
@@ -4847,21 +4888,21 @@ function _renderStatsBoard(parsed){
   // the panel on tablets, hiding the surrounding statistics.
   bh+='<div id="statsBoardOuter" style="width:100%;max-width:400px;margin:0 auto 14px auto">';
   // File labels (a-h) on TOP, outside the board — matching main board's .flbl style
-  bh+='<div style="display:flex;margin-left:18px"><div style="display:grid;grid-template-columns:repeat(8,1fr);width:100%;box-sizing:border-box">';
+  bh+='<div aria-hidden="true" style="display:flex;margin-left:18px"><div style="display:grid;grid-template-columns:repeat(8,1fr);width:100%;box-sizing:border-box">';
   for(let c=0;c<8;c++){
-    bh+='<div style="text-align:center;font-size:.7rem;color:var(--muted,#a08050);font-family:system-ui,-apple-system,sans-serif;letter-spacing:1px;line-height:1.4">'+String.fromCharCode(97+c)+'</div>';
+    bh+='<div aria-hidden="true" style="text-align:center;font-size:.7rem;color:var(--muted,#a08050);font-family:system-ui,-apple-system,sans-serif;letter-spacing:1px;line-height:1.4">'+String.fromCharCode(97+c)+'</div>';
   }
   bh+='</div></div>';
   // Flex row: rank labels (left, outside board) + board grid
   bh+='<div style="display:flex">';
   // Rank labels (1-8) on LEFT, outside the board — matching main board's .rlbl style
-  bh+='<div style="display:flex;flex-direction:column;width:18px;flex-shrink:0">';
+  bh+='<div aria-hidden="true" style="display:flex;flex-direction:column;width:18px;flex-shrink:0">';
   for(let r=0;r<8;r++){
-    bh+='<div style="display:flex;align-items:center;justify-content:center;flex:1;font-size:.7rem;color:var(--muted,#a08050);font-family:system-ui,-apple-system,sans-serif">'+String(8-r)+'</div>';
+    bh+='<div aria-hidden="true" style="display:flex;align-items:center;justify-content:center;flex:1;font-size:.7rem;color:var(--muted,#a08050);font-family:system-ui,-apple-system,sans-serif">'+String(8-r)+'</div>';
   }
   bh+='</div>';
   // Board grid
-  bh+='<div id="statsBoardWrap" class="stats-board-wrap" style="flex:1;aspect-ratio:1/1;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border:2px solid var(--border2,#d4a017);border-radius:4px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.4);--piece-size:27px">';
+  bh+='<div id="statsBoardWrap" class="stats-board-wrap" role="img" aria-label="'+_escFEN(_boardLbl)+'" style="flex:1;aspect-ratio:1/1;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border:2px solid var(--border2,#d4a017);border-radius:4px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.4);--piece-size:27px">';
   for(let r=0;r<8;r++){
     for(let c=0;c<8;c++){
       const isLight=((r+c)%2===0);
@@ -4878,13 +4919,14 @@ function _renderStatsBoard(parsed){
       if(piece){
         const sym=piece.color==='white'?SYM_W[piece.type]:SYM_B[piece.type];
         const pieceColor=piece.color==='white'?'#E8E8F0':'#1A1A2E';
-        const strokeColor=piece.color==='white'?'rgba(30,15,0,.85)':'rgba(255,230,150,.85)';
+        const strokeColor=piece.color==='white'?'#3a2a10':'rgba(255,230,150,.85)';
         const glowColor=piece.color==='white'?'rgba(30,15,0,.55)':'rgba(255,230,150,.55)';
-        pieceHtml='<span class="stats-board-piece" style="font-size:var(--piece-size,27px);font-weight:400;color:'+pieceColor+';-webkit-text-stroke:.3px '+strokeColor+';text-shadow:0 0 .8px '+glowColor+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;font-variant-emoji:text;line-height:1">'+sym+'</span>';
+        const strokeW=piece.color==='white'?'1px':'.3px';
+        pieceHtml='<span class="stats-board-piece" aria-hidden="true" style="font-size:var(--piece-size,27px);font-weight:400;color:'+pieceColor+';-webkit-text-stroke:'+strokeW+' '+strokeColor+';paint-order:stroke fill;text-shadow:0 0 .8px '+glowColor+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;font-variant-emoji:text;line-height:1">'+sym+'</span>';
       }
       bh+='<div style="position:relative;background:'+bg+';display:flex;align-items:center;justify-content:center;overflow:hidden">';
       // Per-cell coordinate label — matching main board exactly
-      bh+='<span style="position:absolute;top:1px;left:2px;font-size:9px;opacity:.95;font-family:\'DejaVu Sans\',system-ui,sans-serif;letter-spacing:0;pointer-events:none;z-index:2;color:'+lblColor+';-webkit-text-stroke:.6px '+lblStroke+';paint-order:stroke fill;text-shadow:0 0 2px '+lblStroke+';line-height:1">'+cellCoord+'</span>';
+      bh+='<span aria-hidden="true" style="position:absolute;top:1px;left:2px;font-size:9px;opacity:.95;font-family:\'DejaVu Sans\',system-ui,sans-serif;letter-spacing:0;pointer-events:none;z-index:2;color:'+lblColor+';-webkit-text-stroke:.6px '+lblStroke+';paint-order:stroke fill;text-shadow:0 0 2px '+lblStroke+';line-height:1">'+cellCoord+'</span>';
       bh+=pieceHtml;
       bh+='</div>';
     }
@@ -4931,10 +4973,10 @@ function _renderStatsBoard(parsed){
     bh+='<div data-stats-nav="1" style="margin-top:-4px;margin-bottom:14px">';
     bh+='<div style="text-align:center;font-size:.65rem;color:var(--muted,#a08050);margin-bottom:4px">'+_escFEN(_navLabel)+'</div>';
     bh+='<div style="display:flex;gap:4px;width:100%">';
-    bh+='<button class="btn" style="flex:1 1 0;min-width:0;padding:6px 4px;font-size:.85rem;cursor:pointer;background:var(--card,#2a1a0a);color:var(--text,#f5e6c8);border:1px solid var(--border,#4a3520);border-radius:4px;justify-content:center" onclick="statsNavFirst()" title="'+(_lang==='zh'?'首步':'First')+'">'+T('nav_first')+'</button>';
-    bh+='<button class="btn" style="flex:1 1 0;min-width:0;padding:6px 4px;font-size:.85rem;cursor:pointer;background:var(--card,#2a1a0a);color:var(--text,#f5e6c8);border:1px solid var(--border,#4a3520);border-radius:4px;justify-content:center" onclick="statsNavPrev()" title="'+(_lang==='zh'?'上一步':'Previous')+'">'+T('nav_prev')+'</button>';
-    bh+='<button class="btn" style="flex:1 1 0;min-width:0;padding:6px 4px;font-size:.85rem;cursor:pointer;background:var(--card,#2a1a0a);color:var(--text,#f5e6c8);border:1px solid var(--border,#4a3520);border-radius:4px;justify-content:center" onclick="statsNavNext()" title="'+(_lang==='zh'?'下一步':'Next')+'">'+T('nav_next')+'</button>';
-    bh+='<button class="btn" style="flex:1 1 0;min-width:0;padding:6px 4px;font-size:.85rem;cursor:pointer;background:var(--card,#2a1a0a);color:var(--text,#f5e6c8);border:1px solid var(--border,#4a3520);border-radius:4px;justify-content:center" onclick="statsNavLast()" title="'+(_lang==='zh'?'末步':'Last')+'">'+T('nav_last')+'</button>';
+    bh+='<button type="button" class="btn" aria-label="'+T('nav_first_aria')+'" style="flex:1 1 0;min-width:0;padding:6px 4px;font-size:.85rem;cursor:pointer;background:var(--card,#2a1a0a);color:var(--text,#f5e6c8);border:1px solid var(--border,#4a3520);border-radius:4px;justify-content:center" onclick="statsNavFirst()" title="'+T('nav_first_aria')+'">'+T('nav_first')+'</button>';
+    bh+='<button type="button" class="btn" aria-label="'+T('nav_prev_aria')+'" style="flex:1 1 0;min-width:0;padding:6px 4px;font-size:.85rem;cursor:pointer;background:var(--card,#2a1a0a);color:var(--text,#f5e6c8);border:1px solid var(--border,#4a3520);border-radius:4px;justify-content:center" onclick="statsNavPrev()" title="'+T('nav_prev_aria')+'">'+T('nav_prev')+'</button>';
+    bh+='<button type="button" class="btn" aria-label="'+T('nav_next_aria')+'" style="flex:1 1 0;min-width:0;padding:6px 4px;font-size:.85rem;cursor:pointer;background:var(--card,#2a1a0a);color:var(--text,#f5e6c8);border:1px solid var(--border,#4a3520);border-radius:4px;justify-content:center" onclick="statsNavNext()" title="'+T('nav_next_aria')+'">'+T('nav_next')+'</button>';
+    bh+='<button type="button" class="btn" aria-label="'+T('nav_last_aria')+'" style="flex:1 1 0;min-width:0;padding:6px 4px;font-size:.85rem;cursor:pointer;background:var(--card,#2a1a0a);color:var(--text,#f5e6c8);border:1px solid var(--border,#4a3520);border-radius:4px;justify-content:center" onclick="statsNavLast()" title="'+T('nav_last_aria')+'">'+T('nav_last')+'</button>';
     bh+='</div>';
     bh+='</div>';
   }
@@ -5486,7 +5528,7 @@ function _getMoveTimes(pgn){
 
 function renderPGNText(parsed,evalData,comments){
   if(!parsed)return '<div class="loading">'+T('no_data')+'</div>';
-  let h='<div class="section"><h2>'+T('pgn_text')+'</h2><div class="pgn-display">';
+  let h='<div class="section"><h2>'+T('pgn_text')+'</h2><div class="pgn-display" role="listbox" aria-label="'+_escFEN(T('pgn_text'))+'">';
   // v1.0.2: Display the COMPLETE PGN text from the original payload, preserving
   // ALL comments ({} blocks), variations (()), NAGs ($1), and move numbers.
   // Replace piece letters with symbols (♔♚♕♛♖♜♗♝♘♞) and prepend ♙/♟ for pawn moves.
@@ -5512,7 +5554,7 @@ function renderPGNText(parsed,evalData,comments){
     // When _fenSelected is true, the FEN is highlighted as selected.
     // When a move or variation is selected, _fenSelected is false.
     const isFenSelected=_fenSelected;
-    h+='<span class="fen-inline'+(isFenSelected?' selected':'')+'" onclick="selectInitialPosition()" style="font-size:.75rem;color:'+(isFenSelected?'#fff':'var(--accent2)')+';font-family:\'Sarasa Mono SC\',\'Noto Sans Mono\',monospace;cursor:pointer;padding:2px 6px;border-radius:3px;display:inline-block;margin-bottom:4px;border:1px solid '+(isFenSelected?'var(--accent2)':'rgba(126,184,218,.3)')+';background:'+(isFenSelected?'rgba(126,184,218,.3)':'rgba(126,184,218,.1)')+'">'+_escFEN(fenText)+'</span>';
+    h+='<span class="fen-inline'+(isFenSelected?' selected':'')+'" id="fenChip" role="option" tabindex="'+(_a11yMoveKey==='fen'?'0':'-1')+'" aria-selected="'+(isFenSelected?'true':'false')+'" aria-label="'+_escFEN(T('fen_initial')+': '+fenText)+'" data-move-idx="fen" onclick="selectInitialPosition()" style="font-size:.75rem;color:'+(isFenSelected?'#fff':'var(--accent2)')+';font-family:\'Sarasa Mono SC\',\'Noto Sans Mono\',monospace;cursor:pointer;padding:2px 6px;border-radius:3px;display:inline-block;margin-bottom:4px;border:1px solid '+(isFenSelected?'var(--accent2)':'rgba(126,184,218,.3)')+';background:'+(isFenSelected?'rgba(126,184,218,.3)':'rgba(126,184,218,.1)')+'">'+_escFEN(fenText)+'</span>';
     h+='<div style="height:8px"></div>'; // blank line separator
   }
   // Remove header tags [...] (already shown in metadata section + FEN above)
@@ -5841,7 +5883,11 @@ function renderPGNText(parsed,evalData,comments){
           let moveCls='move';
           if(isVarSelected)moveCls+=' selected';
           else if(isVarIncluded)moveCls+=' var-included';
-          varRendered+='<span class="'+moveCls+'" onclick="selectVariationMove('+varId+','+varMoveIdx+')">'+renderSAN(vMoveMatch[0],varSide)+'</span> ';
+          const _vKey='var:'+varId+':'+varMoveIdx;
+          const _vSel=isVarSelected;
+          const _vTab=(_vKey===_a11yMoveKey)?0:-1;
+          const _vLbl=vMoveMatch[0]+(_vSel?' '+T('a11y_selected'):'');
+          varRendered+='<span class="'+moveCls+'" role="option" aria-selected="'+(_vSel?'true':'false')+'" aria-label="'+_escFEN(_vLbl)+'" tabindex="'+_vTab+'" data-move-idx="'+_vKey+'" onclick="selectVariationMove('+varId+','+varMoveIdx+')">'+renderSAN(vMoveMatch[0],varSide)+'</span> ';
           varSide=varSide==='white'?'black':'white';
           vi+=vMoveMatch[0].length;
           continue;
@@ -5924,9 +5970,12 @@ function renderPGNText(parsed,evalData,comments){
       let renderedSAN=renderSAN(moveMatch[0],_side);
       const _isSelected=_arrIdx>=0&&_arrIdx===_selectedMoveIdx;
       if(_arrIdx>=0){
-        result+='<span class="move'+(_isSelected?' selected':'')+'" onclick="selectMove('+_arrIdx+')">'+renderedSAN+'</span> ';
+        const _mKey='main:'+_arrIdx;
+        const _mTab=(_mKey===_a11yMoveKey)?0:-1;
+        const _mLbl=moveMatch[0]+(_isSelected?' '+T('a11y_selected'):'');
+        result+='<span class="move'+(_isSelected?' selected':'')+'" role="option" aria-selected="'+(_isSelected?'true':'false')+'" aria-label="'+_escFEN(_mLbl)+'" tabindex="'+_mTab+'" data-move-idx="'+_mKey+'" onclick="selectMove('+_arrIdx+')">'+renderedSAN+'</span> ';
       }else{
-        result+='<span class="move">'+renderedSAN+'</span> ';
+        result+='<span class="move" role="option" aria-selected="false" aria-disabled="true">'+renderedSAN+'</span> ';
       }
       let _suffixEnd=_sanEnd;
       while(movetext.charAt(_suffixEnd)==='!'||movetext.charAt(_suffixEnd)==='?')_suffixEnd++;
@@ -5977,13 +6026,15 @@ function renderPGNText(parsed,evalData,comments){
 
 // Main render
 function render(){
+  const _a11yFocusKey=_statsA11yMoveKey(document.activeElement);
+  if(_a11yFocusKey)_a11yMoveKey=_a11yFocusKey;
   if(!_payload){
-    document.getElementById('content').innerHTML='<div class="loading">'+T('no_data')+'</div>';
+    document.getElementById('content').innerHTML='<main id="main" tabindex="-1"><div class="loading">'+T('no_data')+'</div></main>';
     return;
   }
   const parsed=_getParsed(); // v1.2.3 round-48 (PERF-2): cached parse (keyed by _payload.pgn)
   if(!parsed){
-    document.getElementById('content').innerHTML='<div class="loading">'+T('pgn_parse_error')+'</div>';
+    document.getElementById('content').innerHTML='<main id="main" tabindex="-1"><div class="loading">'+T('pgn_parse_error')+'</div></main>';
     return;
   }
   // v1.0.3: Reset the _variations array before each render — it gets repopulated
@@ -6087,7 +6138,8 @@ function render(){
   // new max scroll.
   const _savedScrollY=window.scrollY||window.pageYOffset||0;
   const _savedMaxScroll=Math.max(0,document.documentElement.scrollHeight-window.innerHeight);
-  document.getElementById('content').innerHTML=h;
+  document.getElementById('content').innerHTML='<main id="main" tabindex="-1">'+h+'</main>';
+  _statsAfterRender(_a11yFocusKey);
   // Restore scroll position (clamped to new max)
   const _newMaxScroll=Math.max(0,document.documentElement.scrollHeight-window.innerHeight);
   const _targetScroll=Math.min(_savedScrollY,_newMaxScroll);
@@ -6378,6 +6430,104 @@ function statsNavLast(){
   }
 }
 
+// v1.2.4 round-180 (D04/D05): shared modal dialog focus management + Esc/Tab handling.
+let _statsDialogOpeners=[];
+function _statsFocusables(root){
+  try{
+    const sel='button:not([disabled]),[href],textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    return Array.prototype.slice.call(root.querySelectorAll(sel)).filter(function(el){return el.offsetParent!==null||el===document.activeElement;});
+  }catch(e){return [];}
+}
+function _statsTopDialog(){
+  const list=document.querySelectorAll('.dov[role="dialog"]');
+  return list.length?list[list.length-1]:null;
+}
+function openDialog(overlay,opener){
+  if(!overlay)return;
+  const prev=opener||document.activeElement;
+  if(!_statsDialogOpeners.some(function(e){return e.overlay===overlay;})){
+    _statsDialogOpeners.push({overlay:overlay,opener:(prev&&prev!==document.body)?prev:null});
+  }
+  if(!overlay.parentNode)document.body.appendChild(overlay);
+  const dlg=overlay.querySelector('.dlg')||overlay;
+  if(!dlg.hasAttribute('tabindex'))dlg.setAttribute('tabindex','-1');
+  const items=_statsFocusables(dlg);
+  try{(items[0]||dlg).focus({preventScroll:true});}catch(e){try{(items[0]||dlg).focus();}catch(_){}}
+}
+function closeDialog(overlay,restore){
+  if(!overlay)return;
+  let opener=null;
+  for(let i=_statsDialogOpeners.length-1;i>=0;i--){
+    if(_statsDialogOpeners[i].overlay===overlay){opener=_statsDialogOpeners[i].opener;_statsDialogOpeners.splice(i,1);break;}
+  }
+  if(overlay.parentNode)overlay.remove();
+  if(restore!==false&&opener&&opener.isConnected&&opener.focus){
+    try{opener.focus({preventScroll:true});}catch(e){}
+  }
+}
+document.addEventListener('keydown',function(e){
+  if(e.defaultPrevented)return;
+  const top=_statsTopDialog(); if(!top)return;
+  if(e.key==='Escape'||e.key==='Esc'){
+    e.preventDefault();
+    if(typeof handleStatsBackPress==='function')handleStatsBackPress();
+    return;
+  }
+  if(e.key==='Tab'){
+    const dlg=top.querySelector('.dlg')||top;
+    const items=_statsFocusables(dlg);
+    if(!items.length){e.preventDefault();dlg.focus();return;}
+    const idx=items.indexOf(document.activeElement);
+    if(e.shiftKey){if(idx<=0){e.preventDefault();items[items.length-1].focus();}}
+    else{if(idx===-1||idx>=items.length-1){e.preventDefault();items[0].focus();}}
+  }
+},false);
+function _statsA11yMoveKey(el){
+  if(!el||!el.getAttribute)return null;
+  const k=el.getAttribute('data-move-idx');
+  if(k)return k;
+  if(el.id==='fenChip')return 'fen';
+  return null;
+}
+function _statsAfterRender(focusKey){
+  try{
+    const root=document.getElementById('content');
+    if(!root)return;
+    let opt=null;
+    if(focusKey){
+      if(focusKey==='fen')opt=document.getElementById('fenChip');
+      else opt=root.querySelector('[data-move-idx="'+focusKey+'"]');
+    }
+    if(!opt)opt=root.querySelector('.pgn-display [role="option"][tabindex="0"]');
+    if(!opt)opt=root.querySelector('.pgn-display [role="option"]:not([aria-disabled="true"])');
+    if(opt){
+      if(opt.getAttribute('role')==='option')opt.setAttribute('tabindex','0');
+      if(focusKey&&opt===document.getElementById('fenChip'))opt.setAttribute('tabindex','0');
+      if(focusKey&&opt.focus){try{opt.focus({preventScroll:true});}catch(e){}}
+    }
+  }catch(e){}
+}
+// D03: roving keyboard model for PGN move options and the FEN chip.
+document.addEventListener('keydown',function(e){
+  const t=e.target;
+  if(!t||!t.getAttribute)return;
+  const key=_statsA11yMoveKey(t);
+  if(!key)return;
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();t.click();return;}
+  if(e.key!=='ArrowDown'&&e.key!=='ArrowUp'&&e.key!=='ArrowLeft'&&e.key!=='ArrowRight'&&e.key!=='Home'&&e.key!=='End')return;
+  const list=Array.prototype.slice.call(document.querySelectorAll('.pgn-display [data-move-idx][role="option"]')).filter(function(el){return el.getAttribute('aria-disabled')!=='true';});
+  if(!list.length)return;
+  let idx=list.indexOf(t);
+  if(e.key==='Home')idx=0;
+  else if(e.key==='End')idx=list.length-1;
+  else if(e.key==='ArrowDown'||e.key==='ArrowRight')idx=Math.min(list.length-1,idx+1);
+  else idx=Math.max(0,idx-1);
+  e.preventDefault();
+  const nxt=list[idx]; if(!nxt)return;
+  list.forEach(function(el){el.setAttribute('tabindex',el===nxt?'0':'-1');});
+  try{nxt.focus();}catch(_){}
+},false);
+
 // Button handlers
 // v1.0.2: Haptic feedback helper for stats page buttons
 function _haptic(type){
@@ -6398,15 +6548,16 @@ function _showStatsExportDialog(){
   overlay.className='dov';
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
+  overlay.setAttribute('aria-labelledby','statsExportTitle');
   overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px calc(env(safe-area-inset-right) + 3px) 10px env(safe-area-inset-left);box-sizing:border-box;overflow-x:hidden';
-  overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};
+  overlay.onclick=function(e){if(e.target===overlay)closeDialog(overlay);};
   var dlg=document.createElement('div');
   dlg.className='dlg';
   dlg.style.cssText='max-width:440px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;width:90%;color:var(--text)';
-  var html='<h2 style="color:var(--accent2);margin-bottom:16px;font-size:1.1rem">💾 HTML</h2>';
+  var html='<h2 id="statsExportTitle" style="color:var(--accent2);margin-bottom:16px;font-size:1.1rem">💾 HTML</h2>';
   html+='<div style="display:flex;flex-direction:column;gap:10px">';
-  html+='<button class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="_haptic(\'BUTTON_PRESS\');this.closest(\'.dov\').remove();_exportStaticHTML()">📄 '+(_lang==='zh'?'导出此FEN的统计数据':'Export current position stats')+'</button>';
-  html+='<button class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="_haptic(\'BUTTON_PRESS\');this.closest(\'.dov\').remove();_exportFullHTML()">📊 '+(_lang==='zh'?'导出全PGN的统计数据':'Export full PGN stats')+'</button>';
+  html+='<button type="button" class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="_haptic(\'BUTTON_PRESS\');closeDialog(this.closest(\'.dov\'));_exportStaticHTML()">📄 '+(_lang==='zh'?'导出此FEN的统计数据':'Export current position stats')+'</button>';
+  html+='<button type="button" class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="_haptic(\'BUTTON_PRESS\');closeDialog(this.closest(\'.dov\'));_exportFullHTML()">📊 '+(_lang==='zh'?'导出全PGN的统计数据':'Export full PGN stats')+'</button>';
   html+='</div>';
   // GPL v3 notice
   html+='<div style="margin-top:14px;padding:10px;background:rgba(192,57,43,.08);border:1px solid rgba(192,57,43,.3);border-radius:6px;font-size:.72rem;color:var(--text);line-height:1.5">';
@@ -6416,10 +6567,10 @@ function _showStatsExportDialog(){
   html+='</div>';
   // GPL v3 logo at the bottom
   html+='<div style="text-align:center;margin-top:10px" id="_gplLogoHolder"></div>';
-  html+='<div style="margin-top:12px;text-align:center"><button class="btn" onclick="_haptic(\'BUTTON_PRESS\');this.closest(\'.dov\').remove()">'+(_lang==='zh'?'取消':'Cancel')+'</button></div>';
+  html+='<div style="margin-top:12px;text-align:center"><button type="button" class="btn" onclick="_haptic(\'BUTTON_PRESS\');closeDialog(this.closest(\'.dov\'))">'+(_lang==='zh'?'取消':'Cancel')+'</button></div>';
   dlg.innerHTML=html;
   overlay.appendChild(dlg);
-  document.body.appendChild(overlay);
+  openDialog(overlay);
   // Load GPL v3 logo — display at bottom of dialog
   try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.loadAssetAsBase64){var b64=AndroidBridge.loadAssetAsBase64('GPLv3_Logo.svg');if(b64){var holder=document.getElementById('_gplLogoHolder');if(holder)holder.innerHTML='<img src="data:image/svg+xml;base64,'+b64+'" alt="GPL v3" style="width:140px;height:auto;opacity:.95" />';}}}catch(e){console.warn('[Stats] GPL SVG load failed:',e.message);}
 }
@@ -6576,44 +6727,72 @@ function _showStatsImportDialog(){
   overlay.className='dov';
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
+  overlay.setAttribute('aria-labelledby','statsImportTitle');
   overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px calc(env(safe-area-inset-right) + 3px) 10px env(safe-area-inset-left);box-sizing:border-box;overflow-x:hidden';
-  overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};
+  overlay.onclick=function(e){if(e.target===overlay)closeDialog(overlay);};
   var dlg=document.createElement('div');
   dlg.className='dlg';
   dlg.style.cssText='max-width:420px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;width:90%;color:var(--text)';
-  var html='<h2 style="color:var(--accent2);margin-bottom:16px;font-size:1.1rem">'+(_lang==='zh'?'🗃️ 导入PGN':'🗃️ Import PGN')+'</h2>';
+  var html='<h2 id="statsImportTitle" style="color:var(--accent2);margin-bottom:16px;font-size:1.1rem">'+(_lang==='zh'?'🗃️ 导入PGN':'🗃️ Import PGN')+'</h2>';
   html+='<div style="display:flex;flex-direction:column;gap:10px">';
-  html+='<button class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="_statsPastePGN()"><span style="font-size:1.3rem">📜</span> '+(_lang==='zh'?'粘贴PGN':'Paste PGN')+'</button>';
-  html+='<button class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="_statsSelectPGNFile()"><span style="font-size:1.3rem">📂</span> '+(_lang==='zh'?'选择PGN文件':'Select PGN File')+'</button>';
+  html+='<button type="button" class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="_statsPastePGN()"><span style="font-size:1.3rem" aria-hidden="true">📜</span> '+(_lang==='zh'?'粘贴PGN':'Paste PGN')+'</button>';
+  html+='<button type="button" class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="_statsSelectPGNFile()"><span style="font-size:1.3rem" aria-hidden="true">📂</span> '+(_lang==='zh'?'选择PGN文件':'Select PGN File')+'</button>';
   html+='</div>';
-  html+='<div style="margin-top:12px;text-align:center"><button class="btn" onclick="_haptic(\x27BUTTON_PRESS\x27);this.closest(\x27.dov\x27).remove()">'+(_lang==='zh'?'取消':'Cancel')+'</button></div>';
+  html+='<div style="margin-top:12px;text-align:center"><button type="button" class="btn" onclick="_haptic(\x27BUTTON_PRESS\x27);closeDialog(this.closest(\x27.dov\x27))">'+(_lang==='zh'?'取消':'Cancel')+'</button></div>';
   dlg.innerHTML=html;
   overlay.appendChild(dlg);
-  document.body.appendChild(overlay);
+  openDialog(overlay);
 }
 
+function _showStatsPasteDialog(onConfirm){
+  var overlay=document.createElement('div');
+  overlay.className='dov';
+  overlay.setAttribute('role','dialog');
+  overlay.setAttribute('aria-modal','true');
+  overlay.setAttribute('aria-labelledby','statsPasteTitle');
+  overlay.setAttribute('data-dlg','stats-paste');
+  overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px calc(env(safe-area-inset-right) + 3px) 10px env(safe-area-inset-left);box-sizing:border-box;overflow-x:hidden';
+  var dlg=document.createElement('div');
+  dlg.className='dlg';
+  dlg.style.cssText='max-width:440px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;width:90%;color:var(--text)';
+  dlg.innerHTML='<h2 id="statsPasteTitle" style="color:var(--accent2);margin-bottom:12px;font-size:1.05rem">'+_escFEN(T('paste_dialog_title'))+'</h2>'+
+    '<label for="statsPasteText" style="display:block;font-size:.8rem;color:var(--muted);margin-bottom:6px">'+_escFEN(T('paste_dialog_label'))+'</label>'+
+    '<textarea id="statsPasteText" rows="8" autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px;font-family:monospace;font-size:.8rem"></textarea>'+
+    '<div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end">'+
+      '<button type="button" class="btn" id="statsPasteCancel">'+_escFEN(T('paste_dialog_cancel'))+'</button>'+
+      '<button type="button" class="btn" id="statsPasteOk">'+_escFEN(T('paste_dialog_confirm'))+'</button>'+
+    '</div>';
+  overlay.appendChild(dlg);
+  overlay.addEventListener('click',function(e){if(e.target===overlay)closeDialog(overlay);});
+  document.body.appendChild(overlay);
+  document.getElementById('statsPasteCancel').addEventListener('click',function(){closeDialog(overlay);});
+  document.getElementById('statsPasteOk').addEventListener('click',function(){
+    var ta=document.getElementById('statsPasteText');
+    var text=ta?ta.value:'';
+    closeDialog(overlay);
+    if(text&&typeof onConfirm==='function')onConfirm(text);
+  });
+  openDialog(overlay);
+}
 function _statsPastePGN(){
   _haptic('BUTTON_PRESS');
   var overlay=document.querySelector('.dov[role="dialog"]');
   if(overlay)overlay.remove();
   // v1.2.4 round-90 (CodeRabbit 12:17, Minor): invalidating older imports is
   //   a COMMIT action, not an interaction-start action. round-89 cleared the
-  //   JS token and bumped the Java generation BEFORE prompt(); if the user
+  //   JS token and bumped the Java generation BEFORE the paste dialog; if the user
   //   CANCELLED the paste, an in-flight FILE read A was still dropped on
   //   completion (Java generation is monotonic and cannot be rolled back, so
   //   restoring the JS token alone would NOT have been enough). Both sides
   //   are now invalidated only inside if(text). A read that finishes while
-  //   prompt() blocks the UI thread queues its evalJsForImport runnable; by
+  //   the native paste dialog blocked the UI thread queues its evalJsForImport runnable; by
   //   the time that runnable executes, the generation has already been bumped
   //   and the JS token cleared, so it is dropped there too. The consumer-side
   //   token check in onStatsPGNFileRead() remains the second line of defence.
-  var text=prompt(_lang==='zh'?'粘贴PGN文本:':'Paste PGN text:');
-  // v1.0.2 CLEANUP: Removed the AndroidBridge.statsRequestImport feature check
-  // — it was leftover from an earlier design where paste sent the PGN to the
-  // main WebView. Paste now stays entirely inside stats.html: just update the
-  // payload and re-render. The check had the side effect of silently dropping
-  // the paste if the bridge method was absent (which it now is — see the
-  // statsSelectPGNFile cleanup).
+  // v1.2.4 round-180 (D05): replaced the native prompt with an in-page accessible dialog.
+  _showStatsPasteDialog(function(text){
+  // v1.0.2 CLEANUP: Paste stays entirely inside stats.html: update the
+  // payload and re-render.
   if(text){
     // round-90: only NOW, when the paste is actually applied, do we retire
     //   every older file import. Clearing the JS token makes the consumer
@@ -6658,6 +6837,7 @@ function _statsPastePGN(){
     _statsImportedPGN=text;
     render();
   }
+  });
 }
 
 function _statsSelectPGNFile(){
@@ -6862,6 +7042,7 @@ function _showStatsImportBackPrompt(){
     _statsImportBackDismiss();
     // Stay on stats page — do NOT closeStatsPage
   });
+  openDialog(overlay);
 }
 function _statsImportBackDismiss(){
   _statsImportBackDialogVisible=false;
@@ -6873,7 +7054,7 @@ function _statsImportBackDismiss(){
     //   关闭逻辑会退化为「移除最后一个 .dov」而可能移除错的那个，且没有任何
     //   断言兜底。
     if(overlays[i].getAttribute('data-dlg')==='stats-import-back'){
-      overlays[i].remove();
+      closeDialog(overlays[i]);
       return;
     }
   }
@@ -6918,7 +7099,7 @@ function handleStatsBackPress(){
       // when _statsImportBackDialogVisible is true). Defensive: skip it.
       // v1.2.4 round-108 (7.7): 用 data-dlg 标记判断，不再用 aria-label 文案。
       if(topmost.getAttribute('data-dlg')!=='stats-import-back'){
-        topmost.remove();
+        closeDialog(topmost);
         _ackStatsBack(); // v1.2.3 round-46 (PR53 CR#26): stay-on-page ack
         return true;
       }
@@ -6976,6 +7157,8 @@ function init(){
       }
     }catch(e){console.error('init error:',e);}
   }
+  // v1.2.4 round-180 (D01, 3.1.1): synchronise the document language with the page language.
+  document.documentElement.lang=(_lang==='zh'?'zh-CN':'en');
   // v1.0.4 Rev27: Install global hyperlink interceptor for stats.html.
   // Any <a href="http(s)://..."> click is routed to AndroidBridge.openUrlInBrowser()
   // (registered in StatsActivity.java) which launches the system default browser.
@@ -7018,10 +7201,12 @@ function _updateButtonText(){
   // Update title
   const titleEl=document.querySelector('.hdr h1');
   if(titleEl)titleEl.textContent=_lang==='zh'?'📊 统计数据':'📊 Statistics';
+  const skipEl=document.getElementById('statsSkipLink');
+  if(skipEl)skipEl.textContent=T('skip_main');
   // Update loading text
   const loadingEl=document.getElementById('content');
   if(loadingEl&&loadingEl.querySelector('.loading')){
-    loadingEl.innerHTML='<div class="loading">'+(_lang==='zh'?'加载中...':'Loading...')+'</div>';
+    loadingEl.innerHTML='<main id="main" tabindex="-1"><div class="loading">'+(_lang==='zh'?'加载中...':'Loading...')+'</div></main>';
   }
 }
 
@@ -7036,9 +7221,11 @@ function _updateButtonText(){
 document.addEventListener('keydown',function(e){
   if(e.key==='Backspace'||e.keyCode===8){
     var tgt=e.target;
-    if(tgt&&((tgt.tagName==='INPUT')||(tgt.tagName==='TEXTAREA')||tgt.isContentEditable)){
+    if(tgt&&((tgt.tagName==='INPUT')||(tgt.tagName==='TEXTAREA')||(tgt.tagName==='SELECT')||tgt.isContentEditable)){
       return; // Let the default delete-character action happen
     }
+    if(document.querySelector('.dov[role="dialog"]'))return; // dialog open: Backspace never navigates
+    if(tgt&&tgt.closest&&tgt.closest('button,a,[role="option"],[role="button"]'))return;
     e.preventDefault();
     // v1.0.7 PHASE 19 (bug fix): If the import-back dialog is visible, dismiss
     // it instead of calling returnToGame() (which would re-open the same dialog).

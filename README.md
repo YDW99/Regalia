@@ -1,4 +1,4 @@
-> **交付轮次**：本树处于 **round-179**（2026-12-19，基线 `upload@50235fe`）：安全 P1 + 低风险修复 + 文档同步。写沙箱收紧为 `filesDir/export` 白名单并拒绝 `.so`；缓存引擎哈希校验 fail-closed；`sh -c` chmod 路径转义；统计页失败不再自动写剪贴板（Toast）；易位消歧弹窗占用时提示不自动走子；导入结果白名单与转义；延迟重试服务 IPC 移出锁；资产 URL 精确匹配；`setTags` 按 UTF-8 字节校验；崩溃文件脱敏；持久化 KV 上限。`chess.html` 重建为 **33,420 LF / 2,061,782 B / SHA-256 `d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade`**。版本号保持 1.2.4 / 10204。
+> **交付轮次**：本树处于 **round-180**（2026-12-20，基线 `upload@a355101`）：WCAG 2.1 AA 无障碍改造（chess 棋盘/地标/对话框语义、roving tabindex、方向键、焦点圈闭与 Esc、焦点可见双环与 AA 对比度 tokens、skip link；stats.html 语言/地标/走法 listbox/页内对话框/AA 色彩与亮底深字热力图；原生 fontScale textZoom、paneTitle、降级页重试按钮与 800ms 返回兜底；新增 round180 无障碍契约与 Chromium+axe 本地证据脚本，新增 wiki Accessibility 页）。`chess.html` 重建为 **33,846 LF / 2,089,660 B / SHA-256 `ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3`**。版本号保持 1.2.4 / 10204。
 
 # Regalia ♔
 

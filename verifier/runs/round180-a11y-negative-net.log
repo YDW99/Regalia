@@ -1,0 +1,113 @@
+{
+  "round": 180,
+  "timestamp": "2026-12-19T22:46:39.899190+00:00",
+  "framework": "F03 negative net: seven injected defects (source mutation + deterministic rebuild in scratch copy) + restored control",
+  "bundle_sha256": "ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3",
+  "all_defects_red": true,
+  "results": [
+    {
+      "id": "A01",
+      "defect": "extra closing </div> in _renderBoardGrid wrapper",
+      "mutated_source": "src/main/assets/chess.src/ui.js",
+      "exit_code": 1,
+      "summary": "round180-a11y-contract: passed=119 total=125",
+      "fail_count": 6,
+      "fail_lines": [
+        "FAIL A01 _renderBoardGrid leaves exactly the flex row and .bwrap open :: 1",
+        "FAIL A01 setup panel renders inside .bwrap after the board grid :: {\"d\":1,\"pos\":true}",
+        "FAIL A01 play-mode full render has balanced div tags :: {\"delta\":-1}",
+        "FAIL A01 setup-mode full render has balanced div tags :: {\"delta\":-1}",
+        "FAIL A01 review-mode full render has balanced div tags :: {\"delta\":-1}",
+        "FAIL A01 new-game dialog render has balanced div tags :: [-1,1]"
+      ],
+      "stderr_tail": "AndroidBridge.initEngine not available"
+    },
+    {
+      "id": "A08",
+      "defect": "move aria-hidden into an inline style attribute",
+      "mutated_source": "src/main/assets/chess.src/ui.js",
+      "exit_code": 1,
+      "summary": "round180-a11y-contract: passed=123 total=125",
+      "fail_count": 2,
+      "fail_lines": [
+        "FAIL A08 header king glyphs are aria-hidden",
+        "FAIL A08 no aria-* attribute is accidentally emitted inside an inline style attribute :: [\"style=\\\"color:red; aria-hidden=\"]"
+      ],
+      "stderr_tail": "AndroidBridge.initEngine not available"
+    },
+    {
+      "id": "B04",
+      "defect": "double-flip defect in _a11yStep",
+      "mutated_source": "src/main/assets/chess.src/ui-interactions.js",
+      "exit_code": 1,
+      "summary": "round180-a11y-contract: passed=100 total=125",
+      "fail_count": 25,
+      "fail_lines": [
+        "FAIL B04 _a11yStep white/false ArrowUp :: {\"vr\":5,\"vc\":3}",
+        "FAIL B04 _a11yStep white/false ArrowDown :: {\"vr\":3,\"vc\":3}",
+        "FAIL B04 _a11yStep white/false ArrowLeft :: {\"vr\":4,\"vc\":4}",
+        "FAIL B04 _a11yStep white/false ArrowRight :: {\"vr\":4,\"vc\":2}",
+        "FAIL B04 _a11yStep white/false Home :: {\"vr\":4,\"vc\":7}",
+        "FAIL B04 _a11yStep white/false End :: {\"vr\":4,\"vc\":0}",
+        "FAIL B04 _a11yStep white/true ArrowUp :: {\"vr\":3,\"vc\":3}",
+        "FAIL B04 _a11yStep white/true ArrowDown :: {\"vr\":5,\"vc\":3}"
+      ],
+      "stderr_tail": "AndroidBridge.initEngine not available"
+    },
+    {
+      "id": "B02",
+      "defect": "Shift+Tab target changed from last to first in _a11yTabWrap",
+      "mutated_source": "src/main/assets/chess.src/ui-interactions.js",
+      "exit_code": 1,
+      "summary": "round180-a11y-contract: passed=124 total=125",
+      "fail_count": 1,
+      "fail_lines": [
+        "FAIL B02 _a11yTabWrap six-group Tab/Shift+Tab behavior :: {\"tabOutside\":{\"ok\":true,\"prevented\":1,\"focused\":[\"first\"]},\"tabLast\":{\"ok\":true,\"prevented\":1,\"focused\":[\"first\"]},\"tabMiddle\":{\"ok\":false,\"prevented\":0,\"focused\":[]},\"shiftFirst\":{\"ok\":true,\"prevented\":1,\"focused\":[\"first\"]},\"shiftOutside\":{\"ok\":true,\"prevented\":1,\"focused\":[\"first\"]},\"shiftMiddle\":{\"ok\":false,\"prevented\":0,\"focused\":[]}}"
+      ],
+      "stderr_tail": "AndroidBridge.initEngine not available"
+    },
+    {
+      "id": "A04",
+      "defect": "add aria-label to #setupStartType",
+      "mutated_source": "src/main/assets/chess.src/ui-interactions.js",
+      "exit_code": 1,
+      "summary": "round180-a11y-contract: passed=124 total=125",
+      "fail_count": 1,
+      "fail_lines": [
+        "FAIL A04 #setupStartType is labelled by <label for> and NOT by aria-label :: \"<select id=\\\"setupStartType\\\" aria-label=\\\"defect\\\" style=\\\"width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;margin-bottom:10px\\\" onchange=\\\"window._setupStartCfg.type=this.value;_refreshSetupStartFields()\\\">\""
+      ],
+      "stderr_tail": "AndroidBridge.initEngine not available"
+    },
+    {
+      "id": "B01",
+      "defect": "install Escape listener in capture phase with stopPropagation",
+      "mutated_source": "src/main/assets/chess.src/ui-interactions.js",
+      "exit_code": 1,
+      "summary": "round180-a11y-contract: passed=124 total=125",
+      "fail_count": 1,
+      "fail_lines": [
+        "FAIL B01 global keydown listener is installed"
+      ],
+      "stderr_tail": "AndroidBridge.initEngine not available"
+    },
+    {
+      "id": "G",
+      "defect": "inject _PREVIEW_PGN marker into the bundle",
+      "mutated_source": "src/main/assets/chess.src/ui.js",
+      "exit_code": 1,
+      "summary": "round180-a11y-contract: passed=124 total=125",
+      "fail_count": 1,
+      "fail_lines": [
+        "FAIL G bundle contains no preview-only PGN fixture"
+      ],
+      "stderr_tail": "AndroidBridge.initEngine not available"
+    },
+    {
+      "id": "restored",
+      "exit_code": 0,
+      "summary": "round180-a11y-contract: passed=125 total=125",
+      "fail_count": 0,
+      "fail_lines": []
+    }
+  ]
+}

@@ -217,6 +217,9 @@ public class StatsActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicBoolean backCloseHandled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private android.os.Handler backFallbackHandler;
+    // v1.2.4 round-180 (E06, 2.2.1): shared fallback delay constant; 800ms gives screen readers time to announce.
+    private static final int BACK_FALLBACK_MS = 800;
+    private float _lastFontScale = 1f;
     /** v1.2.4 round-94 (P1-19): one-shot WebView teardown guard. */
     private boolean _webViewTeardownDone = false;
     // v1.2.4 round-91 (P1-4): generation token so a stale BACK fallback
@@ -343,11 +346,11 @@ public class StatsActivity extends Activity {
                             if (backGeneration == backFallbackGeneration.get()
                                     && backAckGeneration.get() != backGeneration
                                     && !backCloseHandled.get() && !isFinishing() && !isDestroyed()) {
-                                Log.w(TAG, "BACK fallback: JS did not close stats page within 250ms — finishing");
+                                Log.w(TAG, "BACK fallback: JS did not close stats page within " + BACK_FALLBACK_MS + "ms — finishing");
                                 finish();
                             }
                         }
-                    }, 250);
+                    }, BACK_FALLBACK_MS);
             }
             return true;
         }
@@ -399,6 +402,12 @@ public class StatsActivity extends Activity {
         webView.setBackgroundColor(android.graphics.Color.parseColor("#1a0a0a"));
         // v1.0.5 Rev55: tapjacking defense (match MainActivity).
         webView.setFilterTouchesWhenObscured(true);
+        // v1.2.4 round-180 (E05, 4.1.2): TalkBack announces the page purpose on entering the WebView.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            webView.setAccessibilityPaneTitle(
+                    StockfishNative.isEnglishModeFor(getSharedPreferences("RegaliaEngine", MODE_PRIVATE))
+                            ? "Statistics" : "\u7edf\u8ba1");
+        }
         setContentView(webView);
         backFallbackHandler = new android.os.Handler(android.os.Looper.getMainLooper()); // v1.2.3 round-44 (E4)
         // v1.2.3 round-48 (BUG-2): API 33+ back events go to the dispatcher,
@@ -430,7 +439,8 @@ public class StatsActivity extends Activity {
         settings.setDisplayZoomControls(false);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
-        settings.setTextZoom(100);
+        _lastFontScale = getResources().getConfiguration().fontScale;
+        settings.setTextZoom(Math.round(100 * _lastFontScale));
 
         // Register a minimal JS bridge for the stats page.
         // v1.2.3 note (Round 17 P1-5 false-positive clarification): The
@@ -1322,6 +1332,29 @@ public class StatsActivity extends Activity {
         super.onResume();
         if (webView != null) {
             try { webView.onResume(); } catch (Throwable ignored) {}
+        }
+    }
+
+    // v1.2.4 round-180 (E01, 1.4.4): configChanges now includes fontScale, so the system
+    // does not recreate the Activity; apply the new text zoom here and let the page reflow.
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (newConfig.fontScale != _lastFontScale) {
+            _lastFontScale = newConfig.fontScale;
+            if (webView != null) {
+                try {
+                    webView.getSettings().setTextZoom(Math.round(100 * newConfig.fontScale));
+                } catch (Throwable e) {
+                    Log.w(TAG, "Failed to apply font scale on config change", e);
+                }
+            }
+        }
+        if (webView != null) {
+            try {
+                webView.evaluateJavascript(
+                        "try{if(typeof render==='function')render();}catch(e){}", null);
+            } catch (Throwable ignored) {}
         }
     }
 

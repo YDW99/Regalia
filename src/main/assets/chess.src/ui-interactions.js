@@ -1102,7 +1102,14 @@ function _restoreFocusBySelector(selector){
     const _ae=document.activeElement;
     if(_ae&&_ae!==document.body&&typeof _ae.closest==='function'&&_ae.closest('.dov'))return false;
     let el=null;
-    try{el=document.querySelector(selector);}catch(e){return false;}
+    // v1.2.4 round-180 (B01): _a11yKeyOf() keys -- "id:<id>" or "k:<data-a11y-key>".
+    try{
+      if(typeof selector==='string'&&selector.indexOf('id:')===0)el=document.getElementById(selector.slice(3));
+      else if(typeof selector==='string'&&selector.indexOf('k:')===0){
+        const _k=selector.slice(2);const _l=document.querySelectorAll('[data-a11y-key]');
+        for(let _i=0;_i<_l.length;_i++){if(_l[_i].getAttribute('data-a11y-key')===_k){el=_l[_i];break;}}
+      }else el=document.querySelector(selector);
+    }catch(e){return false;}
     if(!el||typeof el.focus!=='function')return false;
     try{el.focus({preventScroll:true});}catch(e){try{el.focus();}catch(_){}}
     return true;
@@ -1115,7 +1122,10 @@ function _openModal(overlay,dlg,onEscape){
   //   render() 重建，旧节点断开后只能按 selector 找回新节点（头部「完成」
   //   按钮的 id 由 ui.js 提供）。
   const _prev=document.activeElement;
-  const state={previousFocus:_prev,previousSelector:(_prev&&_prev.id)?('#'+_prev.id):null,onEscape:onEscape,keydown:null};
+  // v1.2.4 round-180 (B01): restore by stable key (id: or k:data-a11y-key) so
+  //   triggers rebuilt by render() are found again after the modal closes.
+  const _prevKey=(typeof _a11yKeyOf==='function')?_a11yKeyOf(_prev):((_prev&&_prev.id)?('id:'+_prev.id):'');
+  const state={previousFocus:_prev,previousSelector:_prevKey||null,onEscape:onEscape,keydown:null};
   if(typeof dlg.hasAttribute!=='function'||!dlg.hasAttribute('tabindex'))dlg.setAttribute('tabindex','-1');
   state.keydown=function(e){
     if(_appModalStates.get(overlay)!==state)return;
@@ -3417,4 +3427,190 @@ function _importPGNFileWithSaveCheck(){
   })===false)return;
 }
 
-export {_openModal,_closeModal,_r94ShowDialog,_r94DialogDismiss,_showStatsPgnHandoffPrompt,_showBridgeUnavailableDialog,_showImportFailureDetail,_showAutoConfigConfirm,_showFlipModeDialog,_applyFlipViewOnly,_applyFlipSwitchSide,sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};
+// ==========================================================================
+// v1.2.4 round-180 (B04/B05): delegated keyboard model.
+//   * main board grid: arrows / Home / End move the roving tab stop (logical
+//     a11yCurKey), Enter / Space play the focused square (sqClick).
+//   * role=switch .toggle and listbox [role=option] items: arrows move the
+//     roving stop, Enter / Space activate (click).
+//   * review overlay: while reviewMode is on and no .dov dialog is open, Tab
+//     is trapped inside .review-overlay.
+//   * focusin records window._a11yFocusKey so a render triggered by a touch
+//     tap (activeElement already moved to body) can still restore focus.
+// ==========================================================================
+// v1.2.4 round-180 (B04): pure visual-direction step for the board grid.
+//   flip=true means the board is seen from Black's side (matches ui.js flip).
+function _a11yStep(r,c,key,flip){
+  let vr=r,vc=c;
+  if(key==='ArrowUp')vr+=flip?1:-1; else if(key==='ArrowDown')vr+=flip?-1:1;
+  else if(key==='ArrowLeft')vc+=flip?1:-1; else if(key==='ArrowRight')vc+=flip?-1:1;
+  else if(key==='Home')vc=flip?7:0; else if(key==='End')vc=flip?0:7;
+  else return null;
+  return (vr<0||vr>7||vc<0||vc>7)?null:{vr:vr,vc:vc};
+}
+function _a11yBoardKey(t,e){
+  const k=e.key;
+  if(!(k==='ArrowUp'||k==='ArrowDown'||k==='ArrowLeft'||k==='ArrowRight'||k==='Home'||k==='End'))return false;
+  const grid=document.getElementById('board-grid');
+  if(!grid)return false;
+  const squares=grid.querySelectorAll('.sq');
+  if(!squares.length)return false;
+  const dr=Number(t.getAttribute('data-r')),dc=Number(t.getAttribute('data-c'));
+  if(!isFinite(dr)||!isFinite(dc))return false;
+  const flip=(typeof playerColor!=='undefined'&&playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
+  let r=flip?7-dr:dr,c=flip?7-dc:dc;
+  if(k==='ArrowUp')r=Math.max(0,r-1);
+  else if(k==='ArrowDown')r=Math.min(7,r+1);
+  else if(k==='ArrowLeft')c=Math.max(0,c-1);
+  else if(k==='ArrowRight')c=Math.min(7,c+1);
+  else if(k==='End')c=7;
+  const rr=flip?7-r:r,cc=flip?7-c:c;
+  _a11yCurKey=rr*8+cc;
+  for(let i=0;i<squares.length;i++){squares[i].setAttribute('tabindex',i===r*8+c?'0':'-1');}
+  try{squares[r*8+c].focus();}catch(_e){}
+  return true;
+}
+function _a11yMoveRoving(t,opts,idx){
+  for(let i=0;i<opts.length;i++)opts[i].setAttribute('tabindex',i===idx?'0':'-1');
+  const key=(typeof opts[idx].getAttribute==='function')?opts[idx].getAttribute('data-a11y-key'):null;
+  if(key&&key.indexOf('move:')===0){const n=parseInt(key.slice(5),10);if(!isNaN(n))_a11yMoveCur=n;}
+  try{opts[idx].focus();}catch(_e){}
+}
+function _a11yKeydown(e){
+  try{
+    if(!e||e.defaultPrevented)return;
+    // v1.2.4 round-180 (B01): Escape dismisses the topmost rendered dialog
+    // through the same handleBackPress() route as the Android BACK button.
+    // App-modal overlays opened via _openModal run their own Escape handler
+    // and stopPropagation, so this branch only sees render-type dialogs and
+    // the review overlay (no dialog open => no side effect).
+    if(e.key==='Escape'||e.key==='Esc'){
+      if(typeof document!=='undefined'&&document.querySelector&&document.querySelector('[role="dialog"][aria-modal="true"]')){
+        e.preventDefault();
+        if(typeof handleBackPress==='function')handleBackPress();
+      }
+      return;
+    }
+    const t=e.target;
+    if(!t||typeof t.closest!=='function')return;
+    if(t.classList&&t.classList.contains('sq')&&t.closest('#board-grid')){
+      if(_a11yBoardKey(t,e)){e.preventDefault();return;}
+      if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){
+        e.preventDefault();
+        const rr=Number(t.getAttribute('data-r')),cc=Number(t.getAttribute('data-c'));
+        if(typeof sqClick==='function'&&isFinite(rr)&&isFinite(cc))sqClick(rr,cc);
+      }
+      return;
+    }
+    if(t.classList&&t.classList.contains('toggle')){
+      if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){
+        e.preventDefault();
+        if(typeof t.click==='function')t.click();
+      }
+      return;
+    }
+    if(typeof t.getAttribute==='function'&&t.getAttribute('role')==='option'){
+      const list=t.closest('[role="listbox"]');
+      if(!list)return;
+      const opts=Array.prototype.slice.call(list.querySelectorAll('[role="option"]'));
+      const idx=opts.indexOf(t);
+      if(idx<0)return;
+      if(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='Home'||e.key==='End'){
+        e.preventDefault();
+        let n=idx;
+        if(e.key==='ArrowDown')n=Math.min(opts.length-1,idx+1);
+        else if(e.key==='ArrowUp')n=Math.max(0,idx-1);
+        else if(e.key==='End')n=opts.length-1;
+        _a11yMoveRoving(t,opts,n);
+      }else if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){
+        e.preventDefault();
+        _a11yMoveRoving(t,opts,idx);
+        if(typeof t.click==='function'&&t.getAttribute('onclick')!==null)t.click();
+      }
+    }
+  }catch(err){}
+}
+// v1.2.4 round-180 (B02/B05): topmost rendered dialog + Tab wrap. Covers both
+//   render-type .dov dialogs (new game / about / confirm ...) and the review
+//   overlay; app-modal .dov dialogs opened via _openModal keep their own trap.
+function _a11yTopDialog(){
+  try{
+    if(typeof document==='undefined'||!document.querySelectorAll)return null;
+    const list=document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+    for(let i=list.length-1;i>=0;i--){
+      const el=list[i];
+      if(!el||!el.getAttribute||el.getAttribute('aria-hidden')==='true')continue;
+      try{if(typeof _appModalStates!=='undefined'&&_appModalStates.has&&_appModalStates.has(el))continue;}catch(_e){}
+      return el;
+    }
+  }catch(_e){}
+  return null;
+}
+// Pure focus-wrap decision: returns true when Tab / Shift+Tab was handled.
+function _a11yTabWrap(e,root){
+  if(!e||e.key!=='Tab'||e.defaultPrevented)return false;
+  const dlg=root||_a11yTopDialog();
+  if(!dlg||typeof dlg.querySelector!=='function')return false;
+  const box=dlg.querySelector('.dlg')||dlg;
+  const items=_appModalFocusables(box);
+  if(!items.length){e.preventDefault();try{box.focus();}catch(_e){}return true;}
+  const first=items[0],last=items[items.length-1],active=document.activeElement;
+  if(e.shiftKey){
+    if(active===first||!box.contains(active)){e.preventDefault();try{last.focus();}catch(_e){}return true;}
+  }else if(active===last||!box.contains(active)){
+    e.preventDefault();try{first.focus();}catch(_e){}return true;
+  }
+  return false;
+}
+// Put initial focus inside a rendered dialog (B02) when focus is not already
+// there (e.g. a fresh open, or the previous owner was destroyed by render()).
+function _a11yArmRenderedDialogs(){
+  try{
+    const dlg=_a11yTopDialog();
+    if(!dlg)return false;
+    const box=dlg.querySelector('.dlg')||dlg;
+    if(typeof box.hasAttribute==='function'&&!box.hasAttribute('tabindex'))box.setAttribute('tabindex','-1');
+    const active=document.activeElement;
+    if(active&&active!==document.body&&typeof dlg.contains==='function'&&dlg.contains(active))return true;
+    const items=_appModalFocusables(box);
+    const target=items[0]||box;
+    try{target.focus({preventScroll:true});}catch(_e){try{target.focus();}catch(__){}}
+    return true;
+  }catch(_e){return false;}
+}
+function _a11ySkipClick(ev){
+  try{if(ev&&typeof ev.preventDefault==='function')ev.preventDefault();}catch(e){}
+  if(ev){try{ev.stopPropagation();}catch(e){}}
+  var b=null;
+  try{b=document.querySelector('#board-grid .sq[tabindex="0"]');}catch(e){}
+  if(!b){try{b=document.querySelector('#board-grid .sq');}catch(e){}}
+  if(b&&typeof b.focus==='function'){try{b.focus();}catch(e){}}
+  return false;
+}
+function _a11yReviewTrap(e){
+  try{
+    if(!e||e.key!=='Tab')return;
+    _a11yTabWrap(e);
+  }catch(err){}
+}
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){
+  document.addEventListener('keydown',_a11yKeydown);
+  document.addEventListener('keydown',_a11yReviewTrap,true);
+  document.addEventListener('focusin',function(e){
+    try{if(typeof window!=='undefined')window._a11yFocusKey=_a11yKeyOf(e.target);}catch(_e){}
+  },true);
+  // v1.2.4 round-180 (B03/S-03): an actual blur must clear the touch fallback;
+  //   otherwise a render right after blur would steal focus back to the old field.
+  document.addEventListener('focusout',function(e){
+    try{
+      const _t=e&&e.target;if(!_t)return;
+      const _k=_a11yKeyOf(_t);
+      if(!_k||typeof window==='undefined'||window._a11yFocusKey!==_k)return;
+      const _ra=e.relatedTarget;
+      if(_ra&&_ra!==document.body&&_a11yKeyOf(_ra))return;
+      window._a11yFocusKey='';
+    }catch(_e){}
+  },true);
+}
+
+export {_a11yStep,_a11yKeydown,_a11yReviewTrap,_a11yTabWrap,_a11yTopDialog,_a11yArmRenderedDialogs,_a11yBoardKey,_a11yMoveRoving,_openModal,_closeModal,_r94ShowDialog,_r94DialogDismiss,_showStatsPgnHandoffPrompt,_showBridgeUnavailableDialog,_showImportFailureDetail,_showAutoConfigConfirm,_showFlipModeDialog,_applyFlipViewOnly,_applyFlipSwitchSide,sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};

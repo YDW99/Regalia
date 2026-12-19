@@ -1321,6 +1321,10 @@ function showToast(msg,duration=3750){
   if(_toastRemoveTimer)clearTimeout(_toastRemoveTimer);
   const t=document.createElement('div');
   t.id='_toast';
+  // v1.2.4 round-180 (A05): toast messages are announced politely by screen
+  //   readers (role=status / aria-live=polite) without stealing focus.
+  t.setAttribute('role','status');
+  t.setAttribute('aria-live','polite');
   t.style.cssText='position:fixed;bottom:60px;left:50%;transform:translateX(-50%);background:var(--overlay-card-bg);color:var(--text);padding:10px 24px;border-radius:6px;font-size:.85rem;z-index:10000;border:1px solid var(--border2);box-shadow:var(--panel-shadow);pointer-events:none;opacity:0;transition:opacity .3s;font-family:system-ui,-apple-system,sans-serif';
   t.textContent=msg;
   document.body.appendChild(t);
@@ -1469,6 +1473,11 @@ function _showLoadingOverlay(){
   if(typeof window!=='undefined'&&window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);window._loadingErrorHideTimer=null;}
   if(document.getElementById('_loadingOverlay'))return;
   const lo=document.createElement('div');lo.id='_loadingOverlay';
+  // v1.2.4 round-180 (A05): the loading overlay is a polite status region
+  //   (named + tabindex=-1 so focus/AT can land on it without entering tab order).
+  lo.setAttribute('role','status');
+  lo.setAttribute('aria-label',T('loading_ui'));
+  lo.setAttribute('tabindex','-1');
   // v1.0.8 PHASE 22: overlay background uses CSS var so it follows light/dark theme
   lo.style.cssText='position:fixed;inset:0;background:var(--overlay-bg);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:99999;font-family:system-ui,-apple-system,sans-serif';
   lo.innerHTML=`${_loadingKingIconHTML()}<div style="font-size:1.3rem;font-weight:900;color:var(--accent2);letter-spacing:2px;margin-bottom:12px">${T('loading_title')}</div><div id="_loadingStatus" style="color:var(--muted);font-size:.85rem;margin-bottom:20px">${T('loading_ui')}</div><div style="width:200px;height:4px;background:var(--input-bg);border-radius:2px;overflow:hidden;position:relative"><div id="_loadingBar" style="width:0%;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:2px;transition:width .4s cubic-bezier(.4,0,.2,1)"></div></div><div id="_loadingPct" style="color:var(--accent2);font-size:.7rem;margin-top:8px;font-weight:700;letter-spacing:1px">0%</div>`;
@@ -3131,7 +3140,7 @@ function _formatVariationGroups(variations, moveNum, isAfterWhiteMove){
   for(let i=0;i<norm.length;i++){
     const line=norm[i];
     const lineNum=i+1;
-    h+='<div class="mvar"><span style="color:#7eb8da;font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(line.san)+'</span></div>';
+    h+='<div class="mvar" role="option" aria-selected="false" tabindex="-1"><span style="color:var(--blue,#7eb8da);font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(line.san)+'</span></div>';
   }
   return h;
 }
@@ -4801,7 +4810,7 @@ function renderEngineConfig(){
     // Settings tab
     const auto=!!settings.autoConfig;
     h+='<div class="dlg-sec"><h3>'+T('auto_config')+'</h3>';
-    h+='<div class="toggle" onclick="toggleAutoConfig()" style="margin-bottom:6px"><span>'+T('auto_config_hardware')+'</span><div class="toggle-sw'+(auto?' on':'')+'"></div></div>';
+    h+='<div class="toggle" role="switch" tabindex="0" aria-checked="'+(auto?'true':'false')+'" aria-label="'+T('auto_config_hardware')+'" data-a11y-key="toggle:engine_auto" onclick="toggleAutoConfig()" style="margin-bottom:6px"><span>'+T('auto_config_hardware')+'</span><div class="toggle-sw'+(auto?' on':'')+'"></div></div>';
     h+='<div style="font-size:.72rem;color:var(--muted);margin-bottom:10px">'+T('auto_config_desc')+'</div>';
     h+='</div>';
     if(!auto){
@@ -4818,9 +4827,9 @@ function renderEngineConfig(){
       h+='</div>';
     }
     // Ponder
-    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('ponder_hint')+'</span><div class="toggle" onclick="togglePonder()"><div class="toggle-sw'+(settings.ponder?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('ponder_desc')+'</div></div>';
+    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('ponder_hint')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.ponder?'true':'false')+'" aria-label="'+T('ponder_hint')+'" data-a11y-key="toggle:engine_ponder" onclick="togglePonder()"><div class="toggle-sw'+(settings.ponder?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('ponder_desc')+'</div></div>';
     // Show WDL
-    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('show_wdl_label')+'</span><div class="toggle" onclick="toggleShowWDL()"><div class="toggle-sw'+(settings.showWDL?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('show_wdl_desc')+'</div></div>';
+    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('show_wdl_label')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.showWDL?'true':'false')+'" aria-label="'+T('show_wdl_label')+'" data-a11y-key="toggle:engine_wdl" onclick="toggleShowWDL()"><div class="toggle-sw'+(settings.showWDL?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('show_wdl_desc')+'</div></div>';
     // Skill Level
     // v1.0.6 GRAY-OUT UNIFICATION: Only the +/- stepper buttons are dimmed and
     // disabled when limitStrength is on — the label "技能等级"/"Skill Level",
@@ -4830,7 +4839,7 @@ function renderEngineConfig(){
     // explanation color (var(--red)) for consistency across both dialogs.
     h+='<div class="dlg-sec"><div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('skill_level_label')+'</span><div style="display:flex;align-items:center;gap:4px;opacity:'+(settings.limitStrength?'0.4':'1')+';pointer-events:'+(settings.limitStrength?'none':'auto')+'"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigSkillLevel('+(settings.skillLevel-1)+')">-</button><span style="min-width:24px;text-align:center;font-weight:700">'+(settings.skillLevel!=null?settings.skillLevel:20)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigSkillLevel('+(settings.skillLevel+1)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('skill_level_desc')+(settings.limitStrength?'<br><span style="color:var(--red)">'+T('skill_elo_note')+'</span>':'')+'</div></div></div>';
     // Limit Elo
-    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:.8rem">'+T('limit_elo_label')+'</span><div class="toggle" onclick="toggleLimitElo()"><div class="toggle-sw'+(settings.limitStrength?' on':'')+'"></div></div></div>';
+    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:.8rem">'+T('limit_elo_label')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.limitStrength?'true':'false')+'" aria-label="'+T('limit_elo_label')+'" data-a11y-key="toggle:engine_limitelo" onclick="toggleLimitElo()"><div class="toggle-sw'+(settings.limitStrength?' on':'')+'"></div></div></div>';
     if(settings.limitStrength){
       // v1.2.4 round-128: the value is now a real number field, so a target can be typed
       //   directly; it is clamped to the engine's declared UCI_Elo range on commit.
