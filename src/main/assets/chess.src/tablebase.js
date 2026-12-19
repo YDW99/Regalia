@@ -1991,7 +1991,7 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['_skippedMoveRecordIdx',null,function(){return (_skippedMoveRecordIdx instanceof Set)?new Set(_skippedMoveRecordIdx):null;},function(v){_skippedMoveRecordIdx=(v instanceof Set)?v:new Set();}],
 // v1.2.4 round-160 (N10/N21): both resets clear the imported [Result]; a failed import must
 //   hand the original game's result back, or a re-export of that game loses it.
-['_importedGameResult',null,function(){return (typeof window!=='undefined')?window._importedGameResult:null;},function(v){if(typeof window!=='undefined')window._importedGameResult=(typeof v==='string'&&v)?v:null;}]
+['_importedGameResult',null,function(){return (typeof window!=='undefined')?window._importedGameResult:null;},function(v){if(typeof window!=='undefined')window._importedGameResult=(typeof _normalizeImportedResult==='function')?_normalizeImportedResult(v):((typeof v==='string'&&v)?v:null);}]
 ];
 
 // v1.2.4 round-112 (O-04): `preText` is an optional, already-computed text

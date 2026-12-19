@@ -2754,29 +2754,26 @@ function openStatsPage(bypassCompletenessCheck){
     payload=JSON.stringify({pgn:pgn,evals:evalData,moveRecords:moveData,playerColor:playerColor,lang:(typeof _lang!=='undefined'?_lang:'zh'),gameVariant:(gameVariant !== undefined?gameVariant:null),visualAnnotationsTruncated:true});
     // v1.2.3 round-54 (PR56 CR#4): a pgn/evals/moveRecords payload can still
     //   exceed the Binder cap after the annotations drop — startActivity would
-    //   throw TransactionTooLargeException in Java, the stats page never opens,
-    //   and the existing clipboard fallback never fires. Bail out here with the
-    //   clipboard fallback instead.
+    //   throw TransactionTooLargeException in Java and the stats page never opens.
+    //   round-179 A-04: there is no automatic clipboard fallback; tell the user
+    //   instead and leave copying as an explicit action.
     _payloadBytes=_parcelStringBytes(payload);
     if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
-      console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — falling back to clipboard');
-      safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
+      console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — not opening stats');
+      // v1.2.4 round-179 (A-04 / M-08): no AUTOMATIC clipboard write. The user
+      //   is told the stats page could not open; copying stays an explicit action.
+      showToast(T('stats_open_failed'),2600);
       return;
     }
   }
-  // v1.2.4 round-85 (PR #64 review): record the PGN selected for THIS
-  //   handoff (including the _cachedOriginalPGN fallback) so the
-  //   onStatsOpenFailed receipt can copy exactly what the user was about to
-  //   see instead of rebuilding from moveRecords (empty records + non-empty
-  //   cached PGN used to degenerate into a no_move_records dead end).
-  _statsHandoffPGN=pgn;
   // v1.2.4 round-91 (P1-8): opening the stats page is a pure file/UI action.
   _bridgeCall(function(bridge){
     if(typeof bridge.openStatsPage==='function'){
       bridge.openStatsPage(payload);
     }else{
-      // Fallback: copy PGN to clipboard if stats page unavailable
-      safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
+      // v1.2.4 round-179 (A-04 / M-08): bridge method missing — tell the user
+      //   instead of silently writing the PGN to the clipboard for them.
+      showToast(T('stats_open_failed'),2600);
     }
   },undefined,false);
 }
@@ -2797,35 +2794,17 @@ function onFilePickerError(reason){
     reason==='no_data'?'file_picker_no_data':'file_picker_unavailable';
   showToast(T(code));
 }
-// v1.2.4 round-84 (R77 FUNC-02/BUG-04, P1): Java-side receipt for a FAILED
-//   stats-page handoff. StockfishNative.openStatsPage's startActivity can
-//   still throw after the JS-side byte budget passes (TransactionTooLarge-
-//   Exception on devices with tighter async-transaction limits, ActivityNot-
-//   FoundException, security-policy changes) — previously the failure only
-//   produced a Java-side Toast, leaving the JS side with no signal to run
-//   its clipboard fallback, so the user lost the stats data entirely.
-//   Java now invokes onStatsOpenFailed() via postJsCallback in that catch
-//   block; this handler runs the same clipboard fallback as the JS-side
-//   over-budget branch.
-// v1.2.4 round-85 (PR #64 review): the fallback now reuses the PGN that was
-//   ALREADY selected for THIS handoff (_statsHandoffPGN, including the
-//   _cachedOriginalPGN fallback openStatsPage used) via safeCopyToClipboard.
-//   copyMoveHistory/copyReviewPGN rebuild from moveRecords — with empty
-//   moveRecords but a non-empty cached PGN they showed no_move_records and
-//   copied NOTHING. The rebuild paths remain only as last-resort branches
-//   for a receipt that somehow arrives without a JS handoff.
-// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): `let` (was `var`) —
-//   single-file binding, assigned and read only inside ai-bridge.js.
-let _statsHandoffPGN=null;
+// v1.2.4 round-84 (R77 FUNC-02/BUG-04): Java-side receipt for a FAILED
+//   stats-page handoff (startActivity threw after the JS-side budget passed,
+//   or the Activity was finishing/destroyed). Java invokes onStatsOpenFailed()
+//   via postJsCallback so the web layer informs the user.
+// v1.2.4 round-179 (A-04 / M-08): the receipt only informs — it must NOT
+//   auto-write the game into the clipboard (privacy + surprise-copy). The
+//   explicit copy controls (copyMoveHistory / copyReviewPGN) remain available.
 function onStatsOpenFailed(){
-  console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side — falling back to clipboard copy');
+  console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side');
   try{
     if(typeof showToast==='function')showToast(T('stats_open_failed'),2600);
-    const _fallbackPGN=(_statsHandoffPGN!=null&&_statsHandoffPGN.length>0)?_statsHandoffPGN:null;
-    if(_fallbackPGN!=null){
-      safeCopyToClipboard(_fallbackPGN,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
-    }else if(typeof copyMoveHistory==='function')copyMoveHistory();
-    else if(typeof copyReviewPGN==='function')copyReviewPGN();
   }catch(e){console.error('onStatsOpenFailed fallback error:',e);}
 }
 // v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05) → round-85 (PR #64 review):
@@ -7035,7 +7014,10 @@ function _buildEvalHTML(e,opts){
   s+=wdlStr;
   // v1.2.4 round-160 (N08/N17): the imported Result tag comes from the review view-model and
   //   must render on BOTH paths — the lightweight refresh rebuilds this same bar.
-  if(e.gameResult)s+='<span style="color:var(--muted)">'+e.gameResult+'</span>';
+  // v1.2.4 round-179 (B-02 / #8): escape the imported Result before it enters
+  //   innerHTML; the whitelist at import leaves only PGN result spellings, this
+  //   is the output-side belt for any other producer.
+  if(e.gameResult)s+='<span style="color:var(--muted)">'+_esc(e.gameResult)+'</span>';
   if(opts.delta)s+=opts.delta;
   return s;
 }

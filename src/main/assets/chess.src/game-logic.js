@@ -292,6 +292,7 @@ const _i18n={
 'castle_ambiguity_msg':{zh:'目标格既是合法的普通王步，也是易位的落点。请选择要走哪一种。',en:'The target square is both a legal ordinary king move and the castling destination. Choose which one to play.'},
 'castle_ambiguity_plain':{zh:'普通王步',en:'Ordinary king move'},
 'castle_ambiguity_castle':{zh:'易位',en:'Castle'},
+'dialog_close_first':{zh:'请先关闭当前弹窗',en:'Please close the current dialog first'},
 'castle_rook_hint':{zh:'可点击这辆车进行易位',en:'Tap this rook to castle'},
 // v1.2.4 round-124 (P14): a setup commit fixes the position only — the game
 //   starts after an explicit time-control choice (untimed by default).

@@ -1599,6 +1599,7 @@ const _i18n={
 'castle_ambiguity_msg':{zh:'目标格既是合法的普通王步，也是易位的落点。请选择要走哪一种。',en:'The target square is both a legal ordinary king move and the castling destination. Choose which one to play.'},
 'castle_ambiguity_plain':{zh:'普通王步',en:'Ordinary king move'},
 'castle_ambiguity_castle':{zh:'易位',en:'Castle'},
+'dialog_close_first':{zh:'请先关闭当前弹窗',en:'Please close the current dialog first'},
 'castle_rook_hint':{zh:'可点击这辆车进行易位',en:'Tap this rook to castle'},
 // v1.2.4 round-124 (P14): a setup commit fixes the position only — the game
 //   starts after an explicit time-control choice (untimed by default).
@@ -6763,10 +6764,21 @@ function normalizeTagValue(v){
   //   backslashes) into one layer before re-encoding it. Import -> export -> import
   //   stays idempotent with the single decode on the import side.
   s=s.replace(/\\/g,'\\\\').replace(/"/g,'\\"');
+  // v1.2.4 round-179 (B-05 / M-20): strip C0 controls (except the whitespace
+  //   ones below) and DEL before collapsing whitespace, so a tag value can
+  //   never carry invisible control bytes into an export or back through import.
+  s=s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,'');
   // v1.1.1 Phase 60 (audit P1-4.16): Also strip tab characters — PGN spec
   //   requires tag values to be single-line, and tab is not allowed.
   s=s.replace(/[\r\n\t]+/g,' '); // single-line, no tabs
   return s;
+}
+
+// v1.2.4 round-179 (B-02 / #8): the imported Result tag is the only string
+//   that reaches the eval bar from an imported file. Only the three PGN result
+//   spellings are legal; anything else collapses to null (rendered as absent).
+function _normalizeImportedResult(v){
+  return (v==='1-0'||v==='0-1'||v==='1/2-1/2')?v:null;
 }
 
 /**
@@ -10689,29 +10701,26 @@ function openStatsPage(bypassCompletenessCheck){
     payload=JSON.stringify({pgn:pgn,evals:evalData,moveRecords:moveData,playerColor:playerColor,lang:(typeof _lang!=='undefined'?_lang:'zh'),gameVariant:(gameVariant !== undefined?gameVariant:null),visualAnnotationsTruncated:true});
     // v1.2.3 round-54 (PR56 CR#4): a pgn/evals/moveRecords payload can still
     //   exceed the Binder cap after the annotations drop — startActivity would
-    //   throw TransactionTooLargeException in Java, the stats page never opens,
-    //   and the existing clipboard fallback never fires. Bail out here with the
-    //   clipboard fallback instead.
+    //   throw TransactionTooLargeException in Java and the stats page never opens.
+    //   round-179 A-04: there is no automatic clipboard fallback; tell the user
+    //   instead and leave copying as an explicit action.
     _payloadBytes=_parcelStringBytes(payload);
     if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
-      console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — falling back to clipboard');
-      safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
+      console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — not opening stats');
+      // v1.2.4 round-179 (A-04 / M-08): no AUTOMATIC clipboard write. The user
+      //   is told the stats page could not open; copying stays an explicit action.
+      showToast(T('stats_open_failed'),2600);
       return;
     }
   }
-  // v1.2.4 round-85 (PR #64 review): record the PGN selected for THIS
-  //   handoff (including the _cachedOriginalPGN fallback) so the
-  //   onStatsOpenFailed receipt can copy exactly what the user was about to
-  //   see instead of rebuilding from moveRecords (empty records + non-empty
-  //   cached PGN used to degenerate into a no_move_records dead end).
-  _statsHandoffPGN=pgn;
   // v1.2.4 round-91 (P1-8): opening the stats page is a pure file/UI action.
   _bridgeCall(function(bridge){
     if(typeof bridge.openStatsPage==='function'){
       bridge.openStatsPage(payload);
     }else{
-      // Fallback: copy PGN to clipboard if stats page unavailable
-      safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
+      // v1.2.4 round-179 (A-04 / M-08): bridge method missing — tell the user
+      //   instead of silently writing the PGN to the clipboard for them.
+      showToast(T('stats_open_failed'),2600);
     }
   },undefined,false);
 }
@@ -10732,35 +10741,17 @@ function onFilePickerError(reason){
     reason==='no_data'?'file_picker_no_data':'file_picker_unavailable';
   showToast(T(code));
 }
-// v1.2.4 round-84 (R77 FUNC-02/BUG-04, P1): Java-side receipt for a FAILED
-//   stats-page handoff. StockfishNative.openStatsPage's startActivity can
-//   still throw after the JS-side byte budget passes (TransactionTooLarge-
-//   Exception on devices with tighter async-transaction limits, ActivityNot-
-//   FoundException, security-policy changes) — previously the failure only
-//   produced a Java-side Toast, leaving the JS side with no signal to run
-//   its clipboard fallback, so the user lost the stats data entirely.
-//   Java now invokes onStatsOpenFailed() via postJsCallback in that catch
-//   block; this handler runs the same clipboard fallback as the JS-side
-//   over-budget branch.
-// v1.2.4 round-85 (PR #64 review): the fallback now reuses the PGN that was
-//   ALREADY selected for THIS handoff (_statsHandoffPGN, including the
-//   _cachedOriginalPGN fallback openStatsPage used) via safeCopyToClipboard.
-//   copyMoveHistory/copyReviewPGN rebuild from moveRecords — with empty
-//   moveRecords but a non-empty cached PGN they showed no_move_records and
-//   copied NOTHING. The rebuild paths remain only as last-resort branches
-//   for a receipt that somehow arrives without a JS handoff.
-// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): `let` (was `var`) —
-//   single-file binding, assigned and read only inside ai-bridge.js.
-let _statsHandoffPGN=null;
+// v1.2.4 round-84 (R77 FUNC-02/BUG-04): Java-side receipt for a FAILED
+//   stats-page handoff (startActivity threw after the JS-side budget passed,
+//   or the Activity was finishing/destroyed). Java invokes onStatsOpenFailed()
+//   via postJsCallback so the web layer informs the user.
+// v1.2.4 round-179 (A-04 / M-08): the receipt only informs — it must NOT
+//   auto-write the game into the clipboard (privacy + surprise-copy). The
+//   explicit copy controls (copyMoveHistory / copyReviewPGN) remain available.
 function onStatsOpenFailed(){
-  console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side — falling back to clipboard copy');
+  console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side');
   try{
     if(typeof showToast==='function')showToast(T('stats_open_failed'),2600);
-    const _fallbackPGN=(_statsHandoffPGN!=null&&_statsHandoffPGN.length>0)?_statsHandoffPGN:null;
-    if(_fallbackPGN!=null){
-      safeCopyToClipboard(_fallbackPGN,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
-    }else if(typeof copyMoveHistory==='function')copyMoveHistory();
-    else if(typeof copyReviewPGN==='function')copyReviewPGN();
   }catch(e){console.error('onStatsOpenFailed fallback error:',e);}
 }
 // v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05) → round-85 (PR #64 review):
@@ -14970,7 +14961,10 @@ function _buildEvalHTML(e,opts){
   s+=wdlStr;
   // v1.2.4 round-160 (N08/N17): the imported Result tag comes from the review view-model and
   //   must render on BOTH paths — the lightweight refresh rebuilds this same bar.
-  if(e.gameResult)s+='<span style="color:var(--muted)">'+e.gameResult+'</span>';
+  // v1.2.4 round-179 (B-02 / #8): escape the imported Result before it enters
+  //   innerHTML; the whitelist at import leaves only PGN result spellings, this
+  //   is the output-side belt for any other producer.
+  if(e.gameResult)s+='<span style="color:var(--muted)">'+_esc(e.gameResult)+'</span>';
   if(opts.delta)s+=opts.delta;
   return s;
 }
@@ -17282,7 +17276,7 @@ const _IMPORT_ROLLBACK_FIELDS=[
 ['_skippedMoveRecordIdx',null,function(){return (_skippedMoveRecordIdx instanceof Set)?new Set(_skippedMoveRecordIdx):null;},function(v){_skippedMoveRecordIdx=(v instanceof Set)?v:new Set();}],
 // v1.2.4 round-160 (N10/N21): both resets clear the imported [Result]; a failed import must
 //   hand the original game's result back, or a re-export of that game loses it.
-['_importedGameResult',null,function(){return (typeof window!=='undefined')?window._importedGameResult:null;},function(v){if(typeof window!=='undefined')window._importedGameResult=(typeof v==='string'&&v)?v:null;}]
+['_importedGameResult',null,function(){return (typeof window!=='undefined')?window._importedGameResult:null;},function(v){if(typeof window!=='undefined')window._importedGameResult=(typeof _normalizeImportedResult==='function')?_normalizeImportedResult(v):((typeof v==='string'&&v)?v:null);}]
 ];
 
 // v1.2.4 round-112 (O-04): `preText` is an optional, already-computed text
@@ -20745,7 +20739,7 @@ function _askCastleDisambiguation(from,to,cands){
     executeMove(from,to,null,cands[0]||null);
     return;
   }
-  window._castleDisambigNode=_r94ShowDialog({
+  const _node=_r94ShowDialog({
     titleKey:'castle_ambiguity_title',
     msgKey:'castle_ambiguity_msg',
     buttons:[
@@ -20754,6 +20748,14 @@ function _askCastleDisambiguation(from,to,cands){
       {key:'btn_cancel',wide:true}
     ]
   });
+  window._castleDisambigNode=_node;
+  // v1.2.4 round-179 (B-01 / #7): _r94ShowDialog returns null when another
+  //   modal is already open (singleton). Silently continuing dropped the
+  //   user's click, and auto-playing either candidate would choose for them.
+  //   Tell the user to close the current dialog and let them retry.
+  if(!_node){
+    try{showToast(T('dialog_close_first'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
 }
 // v1.2.4 round-136: a clock timeout must not leave the modal castling choice covering the result —
 //   _r94ShowDialog is a singleton, so a later dialog (the game-over prompt) could not open either.
@@ -24851,7 +24853,7 @@ function _recoveryApplySnapshot(snap){
       if(typeof setTimeoutWinnerColor==='function')setTimeoutWinnerColor(snap.timeoutWinnerColor||null);
       // v1.2.4 round-159 (N30/N53): _resetGameUIState() clears the imported result; put the snapshot's back
       //   so a restored imported game does not re-export its [Result] as `*`.
-      if(typeof window!=='undefined')window._importedGameResult=(typeof snap.importedGameResult==='string')?snap.importedGameResult:null;
+      if(typeof window!=='undefined')window._importedGameResult=(typeof _normalizeImportedResult==='function')?_normalizeImportedResult(snap.importedGameResult):((typeof snap.importedGameResult==='string')?snap.importedGameResult:null);
       gameVariant=(typeof snap.gameVariant==='string')?snap.gameVariant:(restored.chess960?'chess960':null);
       gameSPID=snap.gameSPID!=null?snap.gameSPID:(restored.spid!=null?restored.spid:null);
       reviewBaseState=_deriveReviewBaseState();
@@ -27962,7 +27964,7 @@ function _renderRvArrowSvg(_rvCalList, flip, _rvCell, _rvBoardPx, _rvLabelW, _rv
 function _buildRvEvalBarHTML(_re, _rDelta, _rDepthStr, _rProgressStr, _rWdlStr){
   const _rvEvalFontSize='.8rem';
   const _rvEvalEmojiSize='1.05rem';
-  return '<div class="ev" id="review-eval-bar" style="margin:2px 0;width:100%;box-sizing:border-box;font-size:'+_rvEvalFontSize+'!important;padding:5px 10px!important;gap:5px;max-height:2.4em;overflow:hidden;white-space:nowrap"><span class="ev-e" style="font-size:'+_rvEvalEmojiSize+'">'+_re.emoji+'</span><span>'+_re.desc+'</span><span style="color:var(--muted)">('+_re.score+')</span>'+_rDepthStr+_rProgressStr+_rWdlStr+(_re.gameResult?'<span style="color:var(--muted)">'+_re.gameResult+'</span>':'')+_rDelta+'</div>';
+  return '<div class="ev" id="review-eval-bar" style="margin:2px 0;width:100%;box-sizing:border-box;font-size:'+_rvEvalFontSize+'!important;padding:5px 10px!important;gap:5px;max-height:2.4em;overflow:hidden;white-space:nowrap"><span class="ev-e" style="font-size:'+_rvEvalEmojiSize+'">'+_re.emoji+'</span><span>'+_re.desc+'</span><span style="color:var(--muted)">('+_re.score+')</span>'+_rDepthStr+_rProgressStr+_rWdlStr+(_re.gameResult?'<span style="color:var(--muted)">'+_escapeHTML(_re.gameResult)+'</span>':'')+_rDelta+'</div>';
 }
 
 // Build the review step-slider HTML. Reads reviewStep and reviewStates (module

@@ -1,6 +1,29 @@
-> **交付轮次**：本文件已同步至 **round-166**（2026-12-17），最近新增的披露条目为下方 round-162；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储中，但 schema v2/v3 会保存下述更多对局状态（v3 另外只保存「当时在复盘第几步」的整数）；新增／补全的 Toast 与对话框只显示本地结果。当前清单见 `PATCH-NOTES.md` 顶部，历史记录保持 append-only。
+> **交付轮次**：本文件已同步至 **round-179**（2026-12-19），最近新增的披露条目为下方 round-179；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储中，但 schema v2/v3 会保存下述更多对局状态（v3 另外只保存「当时在复盘第几步」的整数）；新增／补全的 Toast 与对话框只显示本地结果。当前清单见 `PATCH-NOTES.md` 顶部，历史记录保持 append-only。
 
 # Privacy Policy — Regalia
+
+## v1.2.4 round-179 (2026-12-19)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** All changes stay local to the device.
+
+- **No automatic clipboard writes on stats-page failure.** The stats hand-off
+  (payload over the Binder budget, bridge missing, or a Java-side failure
+  receipt) now only shows a toast; copying the PGN or move history remains an
+  explicit user action. Previously that failure path silently wrote the game to
+  the system clipboard.
+- **Crash diagnostics stay on-device and are now redacted.** The background
+  exception file (`files/crash/last-bg-exception.txt`) records only the
+  exception type and up to three stack frames — no exception message, absolute
+  path, FEN or engine text.
+- **WebView Safe Browsing boundary.** `MainActivity` enables the WebView's Safe
+  Browsing switch (`setSafeBrowsingEnabled(true)`); the app itself collects
+  nothing, but the platform WebView may consult its Safe Browsing service when a
+  page is checked. App content is entirely local (`file:///android_asset/`),
+  and external links open in the user's browser rather than inside the app.
+- **Cached engine integrity.** When root detection itself fails, the cached
+  engine SHA-256 check now runs (fail-closed) instead of being skipped; no data
+  leaves the device.
 
 ## v1.2.4 round-162 (2026-12-16)
 

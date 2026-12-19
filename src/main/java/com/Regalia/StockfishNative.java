@@ -7101,6 +7101,23 @@ public class StockfishNative {
     // responsibility (JS side). The keys are prefixed with "kv_" in SharedPreferences
     // to avoid collision with engine settings keys ("lang", "engineThreads", etc.).
     private static final String KV_PREFIX = "kv_";
+    // v1.2.4 round-179 (B-12 / M-34): bounds for the JS-reachable KV store.
+    //   The eval cache is the largest legitimate value (~800KB JSON at the
+    //   2000-entry LRU cap), so the value cap is 2M chars — comfortably above
+    //   it — while a hostile or buggy caller can no longer grow the
+    //   SharedPreferences XML without limit. Existing keys can still be
+    //   updated when the key count is at the cap; only NEW keys are refused.
+    private static final int MAX_PERSISTENT_KEYS = 200;
+    private static final int MAX_PERSISTENT_KEY_LENGTH = 128;
+    private static final int MAX_PERSISTENT_VALUE_CHARS = 2 * 1024 * 1024;
+
+    private boolean persistentKeyRejected(String key, String value) {
+        if (key.length() > MAX_PERSISTENT_KEY_LENGTH) return true;
+        if (value != null && value.length() > MAX_PERSISTENT_VALUE_CHARS) return true;
+        if (value != null && !prefs.contains(KV_PREFIX + key)
+                && prefs.getAll().size() >= MAX_PERSISTENT_KEYS) return true;
+        return false;
+    }
 
     @JavascriptInterface
     public String persistentGet(String key) {
@@ -7119,6 +7136,11 @@ public class StockfishNative {
     @JavascriptInterface
     public void persistentSet(String key, String value) {
         if (key == null) return;
+        // v1.2.4 round-179 (B-12 / M-34): key-count / key-length / value-size gate.
+        if (persistentKeyRejected(key, value)) {
+            Log.w(TAG, "persistentSet rejected oversized key or value"); // mobsf-ignore: android_logging
+            return;
+        }
         try {
             SharedPreferences.Editor editor = prefs.edit();
             if (value == null) {
@@ -7154,6 +7176,11 @@ public class StockfishNative {
     @JavascriptInterface
     public boolean persistentSetSync(String key, String value) {
         if (key == null) return false;
+        // v1.2.4 round-179 (B-12 / M-34): same bounds as persistentSet.
+        if (persistentKeyRejected(key, value)) {
+            Log.w(TAG, "persistentSetSync rejected oversized key or value"); // mobsf-ignore: android_logging
+            return false;
+        }
         try {
             SharedPreferences.Editor editor = prefs.edit();
             if (value == null) {
@@ -7521,6 +7548,13 @@ public class StockfishNative {
             // Only allow browsers to handle this intent (no implicit app-component
             // hijacking). Note: chooser is intentionally NOT used — we want the
             // system default browser, and a chooser would add an extra tap.
+            // v1.2.4 round-179 (B-08 / M-24): the previous wording implied a
+            //   browser-only package filter that the code never applied. The
+            //   intent now carries CATEGORY_BROWSABLE (the standard browser
+            //   contract) and the comment states what the platform actually
+            //   guarantees: an implicit ACTION_VIEW restricted to browsable
+            //   handlers — not a hard package allow-list.
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
             context.startActivity(intent);
             Log.i(TAG, "Opened external URL in browser: " + trimmed); // mobsf-ignore: android_logging
         } catch (Throwable e) {
@@ -7599,13 +7633,18 @@ public class StockfishNative {
      * result process-wide.
      * Fail-open on detector errors — consistent with the app's documented
      * advisory-only root posture (the fresh-extract path still always verifies).
+     *
+     * v1.2.4 round-179 (A-02 / M-05): fail-CLOSED instead. A detector exception
+     * made the cached engine skip its SHA-256 check entirely; the cost of the
+     * opposite default is one ~100MB hash on a cold start after a detector
+     * failure (rare), which is the safe side of this boundary.
      */
     private boolean shouldVerifyCachedEngine() {
         try {
             return RootDetector.isDeviceRooted(context);
         } catch (Throwable t) {
-            Log.w(TAG, "Root detection failed; skipping cached-engine hash check", t);
-            return false;
+            Log.w(TAG, "Root detection failed; verifying cached engine hash", t);
+            return true;
         }
     }
 
@@ -7995,9 +8034,9 @@ public class StockfishNative {
             if (activity == null) {
                 Log.w(TAG, "openStatsPage: no valid Activity reference");
                 // v1.2.4 round-84 (R77 FUNC-02/BUG-04): route failures through
-                //   the JS receipt so the web layer can run its clipboard
-                //   fallback (bilingual toast + PGN copy) instead of a bare
-                //   English-only Java toast with no data recovery path.
+                //   the JS receipt so the web layer shows its localized failure
+                //   toast (round-179 A-04: no automatic clipboard write; copying
+                //   remains an explicit user action).
                 postJsCallback(STATS_OPEN_FAILED_JS);
                 return;
             }
@@ -8014,6 +8053,17 @@ public class StockfishNative {
                 @Override
                 public void run() {
                     try {
+                        // v1.2.4 round-179 (B-04 / #10): the Activity may have started
+                        //   finishing or been destroyed between the bridge call and this
+                        //   posted runnable (user pressed BACK, rotation, app exit). Starting
+                        //   an Activity from a dead owner throws or silently loses the page;
+                        //   route the failure through the JS receipt instead.
+                        if (uiActivity.isFinishing()
+                                || MainActivity.isActivityDestroyed(uiActivity)) {
+                            Log.w(TAG, "openStatsPage: activity finished before start");
+                            postJsCallback(STATS_OPEN_FAILED_JS);
+                            return;
+                        }
                         uiActivity.startActivity(intent);
                         Log.i(TAG, "Stats page opened");
                     } catch (Throwable t) {
@@ -8061,11 +8111,11 @@ public class StockfishNative {
 
     @JavascriptInterface
     public boolean writeTextFile(String path, String content) {
-        // v1.2.4 round-169 (J63): hand the writer the CANONICAL target the sandbox check
-        //   validated. Passing the raw path let an in-sandbox symlink (current.txt ->
-        //   settings.txt) pass validation and then be atomically REPLACED by Os.rename()
-        //   while its target kept the old bytes — success reported, wrong file updated.
-        String canonicalPath = _jsBridgeGateway.resolvePathInSandbox(path);
+        // v1.2.4 round-179 (A-01 / M-04): the write gate is now the NARROWER
+        //   resolveWritablePathInSandbox() — writes are limited to the export
+        //   directory and can never target a .so file or another filesDir
+        //   subdirectory. The round-169 canonical hand-off is preserved.
+        String canonicalPath = _jsBridgeGateway.resolveWritablePathInSandbox(path);
         if (canonicalPath == null) {
             Log.w(TAG, "writeTextFile: path rejected by sandbox check");
             return false;
@@ -8075,11 +8125,15 @@ public class StockfishNative {
 
     @JavascriptInterface
     public String readTextFile(String path) {
-        if (!_jsBridgeGateway.isPathInSandbox(path)) {
+        // v1.2.4 round-179 (B-07 / M-23): pass the canonical target that passed
+        //   the sandbox check (same rule writeTextFile already followed), so an
+        //   in-sandbox symlink cannot make the read leave the validated path.
+        String canonicalPath = _jsBridgeGateway.resolvePathInSandbox(path);
+        if (canonicalPath == null) {
             Log.w(TAG, "readTextFile: path rejected by sandbox check");
             return null;
         }
-        return _fileIoHelper.readTextFile(path);
+        return _fileIoHelper.readTextFile(canonicalPath);
     }
 
     @JavascriptInterface

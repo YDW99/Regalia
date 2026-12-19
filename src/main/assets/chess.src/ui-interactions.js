@@ -296,7 +296,7 @@ function _askCastleDisambiguation(from,to,cands){
     executeMove(from,to,null,cands[0]||null);
     return;
   }
-  window._castleDisambigNode=_r94ShowDialog({
+  const _node=_r94ShowDialog({
     titleKey:'castle_ambiguity_title',
     msgKey:'castle_ambiguity_msg',
     buttons:[
@@ -305,6 +305,14 @@ function _askCastleDisambiguation(from,to,cands){
       {key:'btn_cancel',wide:true}
     ]
   });
+  window._castleDisambigNode=_node;
+  // v1.2.4 round-179 (B-01 / #7): _r94ShowDialog returns null when another
+  //   modal is already open (singleton). Silently continuing dropped the
+  //   user's click, and auto-playing either candidate would choose for them.
+  //   Tell the user to close the current dialog and let them retry.
+  if(!_node){
+    try{showToast(T('dialog_close_first'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
 }
 // v1.2.4 round-136: a clock timeout must not leave the modal castling choice covering the result —
 //   _r94ShowDialog is a singleton, so a later dialog (the game-over prompt) could not open either.

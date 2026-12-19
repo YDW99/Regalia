@@ -990,7 +990,7 @@ function _recoveryApplySnapshot(snap){
       if(typeof setTimeoutWinnerColor==='function')setTimeoutWinnerColor(snap.timeoutWinnerColor||null);
       // v1.2.4 round-159 (N30/N53): _resetGameUIState() clears the imported result; put the snapshot's back
       //   so a restored imported game does not re-export its [Result] as `*`.
-      if(typeof window!=='undefined')window._importedGameResult=(typeof snap.importedGameResult==='string')?snap.importedGameResult:null;
+      if(typeof window!=='undefined')window._importedGameResult=(typeof _normalizeImportedResult==='function')?_normalizeImportedResult(snap.importedGameResult):((typeof snap.importedGameResult==='string')?snap.importedGameResult:null);
       gameVariant=(typeof snap.gameVariant==='string')?snap.gameVariant:(restored.chess960?'chess960':null);
       gameSPID=snap.gameSPID!=null?snap.gameSPID:(restored.spid!=null?restored.spid:null);
       reviewBaseState=_deriveReviewBaseState();
@@ -4101,7 +4101,7 @@ function _renderRvArrowSvg(_rvCalList, flip, _rvCell, _rvBoardPx, _rvLabelW, _rv
 function _buildRvEvalBarHTML(_re, _rDelta, _rDepthStr, _rProgressStr, _rWdlStr){
   const _rvEvalFontSize='.8rem';
   const _rvEvalEmojiSize='1.05rem';
-  return '<div class="ev" id="review-eval-bar" style="margin:2px 0;width:100%;box-sizing:border-box;font-size:'+_rvEvalFontSize+'!important;padding:5px 10px!important;gap:5px;max-height:2.4em;overflow:hidden;white-space:nowrap"><span class="ev-e" style="font-size:'+_rvEvalEmojiSize+'">'+_re.emoji+'</span><span>'+_re.desc+'</span><span style="color:var(--muted)">('+_re.score+')</span>'+_rDepthStr+_rProgressStr+_rWdlStr+(_re.gameResult?'<span style="color:var(--muted)">'+_re.gameResult+'</span>':'')+_rDelta+'</div>';
+  return '<div class="ev" id="review-eval-bar" style="margin:2px 0;width:100%;box-sizing:border-box;font-size:'+_rvEvalFontSize+'!important;padding:5px 10px!important;gap:5px;max-height:2.4em;overflow:hidden;white-space:nowrap"><span class="ev-e" style="font-size:'+_rvEvalEmojiSize+'">'+_re.emoji+'</span><span>'+_re.desc+'</span><span style="color:var(--muted)">('+_re.score+')</span>'+_rDepthStr+_rProgressStr+_rWdlStr+(_re.gameResult?'<span style="color:var(--muted)">'+_escapeHTML(_re.gameResult)+'</span>':'')+_rDelta+'</div>';
 }
 
 // Build the review step-slider HTML. Reads reviewStep and reviewStates (module

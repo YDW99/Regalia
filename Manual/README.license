@@ -1,9 +1,9 @@
-> **当前 bundle 摘要（round-177，2026-12-19）**：`chess.html` SHA-256 `ed4a71ad6c81800585b4ac8d4633b954dd51fb76b4ddd4b6cdf7be83634eb5c6`
-> / 2061710 B / 33418 LF。下方变更台账**不是单一顺序**，分三段：
-> **当前交付手册摘要（round-167 复算，2026-12-17）**：`Regalia-v1.2.4-manual-en.html` 3552145 B /
-> SHA-256 `25652abc17bb499fb9acfed0b127594dc3950f760d496291f352141f181f7a57`；
-> `Regalia-v1.2.4-manual-zh.html` 3412687 B / SHA-256
-> `a55ad33da70f137b5bf4c465121d2c853060d3e8f3cc31dcf2c213ad4343a947`。
+> **当前 bundle 摘要（round-179，2026-12-19）**：`chess.html` SHA-256 `d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade`
+> / 2061782 B / 33420 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前交付手册摘要（round-179 复算，2026-12-19）**：`Regalia-v1.2.4-manual-en.html` 3512568 B /
+> SHA-256 `2ea77ac05423b5f84f125a13231ab434bf24259bd98b5ed910a68afabc6d8506`；
+> `Regalia-v1.2.4-manual-zh.html` 3414426 B / SHA-256
+> `8e0ce5cc51dff4ea2e604171543dc8b759044209260f044811737ae12c03a071`。
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -1246,3 +1246,5 @@ v1.2.4 round-168 (2026-12-17): no Manual artifacts changed; manual summaries
 
 v1.2.4 round-169 (2026-12-17): no Manual artifacts changed; manual summaries
   unchanged; license classifications UNCHANGED.
+
+v1.2.4 round-179 (2026-12-19): Manual artifacts (zh/en v1.2.4 HTML) updated to match the current source and UI; no license classification change. chess.html pin d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade.

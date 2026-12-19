@@ -650,9 +650,14 @@ public class PgnCacheManager {
                     return clearTagsFile(tagsFile, safe);
                 }
                 String serialized = arr.toString();
-                if (serialized.length() > MAX_TAGS_FILE_BYTES) {
+                // v1.2.4 round-179 (B-09 / M-25): compare the UTF-8 BYTE length the
+                //   writer enforces, not the UTF-16 char count. CJK/emoji tags took
+                //   up to 4 bytes per char, so a "under by chars" payload passed this
+                //   pre-check and then hit the writer's cap (or vice versa).
+                int serializedBytes = serialized.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+                if (serializedBytes > MAX_TAGS_FILE_BYTES) {
                     // 超限：保留旧文件并返回 false（getTags 之后仍能读到旧标签）
-                    Log.w(TAG, "setTags refused: serialized tags exceed per-file cap (" + serialized.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
+                    Log.w(TAG, "setTags refused: serialized tags exceed per-file cap (" + serializedBytes + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
                     return false;
                 } // mobsf-ignore: android_logging
                 AtomicFileStore.writeUtf8(tagsFile, serialized, MAX_TAGS_FILE_BYTES);

@@ -560,11 +560,11 @@ details summary:hover { color: var(--accent2); }
 <div class="section" id="sec1">
   <div class="section-header">
     <div class="section-num">第一章</div>
-    <div class="section-title">应用简介</div>
+    <h2 class="section-title">应用简介</h2>
   </div>
 
 
-  <p>Regalia 是一款<strong>离线优先</strong>的 Android 国际象棋应用：内置 Stockfish 19 引擎（arm64-v8a universal 构建，运行时感知 dotprod），支持人机对弈、完整复盘分析、Chess960、计时赛、ECO 开局库与可选的在线残局库查询，并提供中英双语界面。全部棋局数据保存在本机——唯一例外：使用在线残局库查询（第 11 章）时，应用会把所查询局面的 FEN 发送给 tablebase.lichess.ovh（缓存命中时不联网；AI 等级为 7 时，对不超过 7 子的局面前 AI 走子也可能自动探测）。除该残局库探测外无任何网络出口。下方按版本倒序汇总各轮更新要点，完整细节见附录 A《版本更新日志》。</p>
+  <p>Regalia 是一款<strong>离线优先</strong>的 Android 国际象棋应用：内置 Stockfish 19 引擎（arm64-v8a universal 构建，运行时感知 dotprod），支持人机对弈、完整复盘分析、Chess960、计时赛、ECO 开局库与可选的在线残局库查询，并提供中英双语界面。全部棋局数据保存在本机——唯一例外：使用在线残局库查询（第 11 章）时，应用会把所查询局面的 FEN 发送给 tablebase.lichess.ovh（缓存命中时不联网；AI 等级为 7 时，对不超过 7 子的局面前 AI 走子也可能自动探测）。除该残局库探测外无任何网络出口。完整版本记录与逐轮细节见附录 A《版本更新日志》（由上至下按新→旧排列）。</p>
 
   <div class="card-row">
     <div class="stat-card">
@@ -746,7 +746,7 @@ with open("chess.html","w",encoding="utf-8") as f:
 <div class="section" id="sec2">
   <div class="section-header">
     <div class="section-num">第二章</div>
-    <div class="section-title">法律许可</div>
+    <h2 class="section-title">法律许可</h2>
   </div>
 
   <p>Regalia 是一款<strong>双重许可</strong>（AGPL v3 + GPL v3）的开源组合作品。其开发与分发遵循以下许可协议：</p>
@@ -841,7 +841,7 @@ along with this program. If not, see &lt;https://www.gnu.org/licenses/&gt;.</div
 <div class="section" id="sec3">
   <div class="section-header">
     <div class="section-num">第三章</div>
-    <div class="section-title">安装与启动</div>
+    <h2 class="section-title">安装与启动</h2>
   </div>
 
   <h3>系统要求</h3>
@@ -920,7 +920,7 @@ function onEngineReady(){
 <div class="section" id="sec4">
   <div class="section-header">
     <div class="section-num">第四章</div>
-    <div class="section-title">界面布局</div>
+    <h2 class="section-title">界面布局</h2>
   </div>
 
   <p>应用界面由顶部标题栏、工具栏、棋盘区域、侧面板四大区域组成，整体采用暗色主题配色体系：</p>
@@ -1076,7 +1076,7 @@ function _getSqBg(rr,cc,cm,isL,lastMove){
 <div class="section" id="sec5">
   <div class="section-header">
     <div class="section-num">第五章</div>
-    <div class="section-title">基本操作</div>
+    <h2 class="section-title">基本操作</h2>
   </div>
 
   <h3>新游戏</h3>
@@ -1244,7 +1244,7 @@ function makeMvInPlace(state, move){
 <div class="section" id="sec6">
   <div class="section-header">
     <div class="section-num">第六章</div>
-    <div class="section-title">AI对手系统</div>
+    <h2 class="section-title">AI对手系统</h2>
   </div>
 
   <h3>难度等级</h3>
@@ -1362,7 +1362,7 @@ let searchInfo = 'D' + _sfDepth + ' ' + seldepthLabel + ':' + _sfSeldepth
 <div class="section" id="sec7">
   <div class="section-header">
     <div class="section-num">第七章</div>
-    <div class="section-title">引擎配置</div>
+    <h2 class="section-title">引擎配置</h2>
   </div>
 
   <p>点击 ⚙️ 按钮进入引擎配置界面，采用<strong>双标签页</strong>设计：</p>
@@ -1441,7 +1441,7 @@ function exportEngineSettings(){
 <div class="section" id="sec8">
   <div class="section-header">
     <div class="section-num">第八章</div>
-    <div class="section-title">变例系统</div>
+    <h2 class="section-title">变例系统</h2>
   </div>
 
   <p>变例系统通过 <strong>💬变例</strong> 开关控制，在走法记录和复盘中展示引擎预测续着和备选变化。</p>
@@ -1486,7 +1486,7 @@ h+='&lt;/div&gt;&lt;/div&gt;';</div>
 <div class="section" id="sec9">
   <div class="section-header">
     <div class="section-num">第九章</div>
-    <div class="section-title">复盘分析</div>
+    <h2 class="section-title">复盘分析</h2>
   </div>
 
   <p>复盘模式（v1.1.0 Phase 53 起）采用统一的<strong>上下分栏布局</strong>（横屏与竖屏结构完全相同）：<code>.review-top</code>（横向 flex）包含棋盘（<code>.review-left</code>，约占视口宽度 60%）和走法列表（<code>.review-moves</code>，独立滚动，高度与棋盘一致）；<code>.review-bottom</code>（全宽）包含评估栏、进度条（自定义滑块，与折线图像素级对齐）、评估趋势图、导航按钮（⏮ ◀ ▶ ⏭）、全部分析按钮。导航走法时，走法列表会自动滚动至当前选中的走法位置（居中显示），确保当前步骤始终可见（v1.1.0 Phase 57 修复了竖屏下滚动跳转位置不正确的 Bug）。</p>
@@ -1604,7 +1604,7 @@ function _classifyMove(evalDelta,isMoverWhite){
 <div class="section" id="sec10">
   <div class="section-header">
     <div class="section-num">第十章</div>
-    <div class="section-title">开局库</div>
+    <h2 class="section-title">开局库</h2>
   </div>
 
   <p>内置 ECO 开局库（A00-E99，564 个变例），含搜索、家族筛选、开局识别和推荐功能。<strong>注意：Chess960 模式下不使用 ECO 开局库</strong>（无固定开局理论）。</p>
@@ -1655,7 +1655,7 @@ const ECO_BY_FAMILY={
 <div class="section" id="sec11">
   <div class="section-header">
     <div class="section-num">第十一章</div>
-    <div class="section-title">辅助功能</div>
+    <h2 class="section-title">辅助功能</h2>
   </div>
 
   <h3>Syzygy 在线残局库</h3>
@@ -1871,7 +1871,7 @@ public int deletePGNCaches(String namesJson) {
 <div class="section" id="sec12">
   <div class="section-header">
     <div class="section-num">第十二章</div>
-    <div class="section-title">菲舍尔任意制象棋（Chess960）</div>
+    <h2 class="section-title">菲舍尔任意制象棋（Chess960）</h2>
   </div>
 
   <p><strong>菲舍尔任意制象棋</strong>（Fischer Random Chess，又称 Chess960 / FR Chess）由前世界冠军鲍比·菲舍尔（Bobby Fischer）于 1996 年提出，旨在消除开局理论记忆的优势，让对局从第一步起即考验棋手的实战创造力。其核心创新是：将后排棋子的起始位置在 960 种合法排列中随机选取，但保留双方对称性、保留王车易位后的标准终点（王终至 g1/c1，车终至 f1/d1）。</p>
@@ -2023,7 +2023,7 @@ function isChess960CastlingLegal(state, kingFrom, kingTo) {
 <div class="section" id="sec13">
   <div class="section-header">
     <div class="section-num">第十三章</div>
-    <div class="section-title">计时赛（Time Control）</div>
+    <h2 class="section-title">计时赛（Time Control）</h2>
   </div>
 
   <p><strong>计时赛（Time Control）</strong>是 v1.0.4 新增的核心功能之一。新游戏设置界面新增"计时赛设置"区块，支持下拉选择 5 种计时模式。启用计时赛后，对局界面显示双方时钟（实时倒计时），剩余时间 &lt; 30 秒时变红警告；超时判负——但依 FIDE 6.9，若胜方以任何合法走子序列均无法将杀，则判和棋（v1.2.3 round-40 起严格化）。</p>
@@ -2161,7 +2161,7 @@ function applyMoveTimeControl(color, moveDurationMs) {
 <div class="section" id="sec14">
   <div class="section-header">
     <div class="section-num">第十四章</div>
-    <div class="section-title">PGN 导入与导出</div>
+    <h2 class="section-title">PGN 导入与导出</h2>
   </div>
 
   <p>v1.0.4 新增 <code>pgn-standard.js</code> 模块，实现 1994 PGN 规范的严格编码与容错解码。本章节详细描述 PGN 导入/导出的完整流程、规范遵循度与容错策略。</p>
@@ -2355,7 +2355,7 @@ const text = pgn.replace(/^\[[^\]]*\]/gm, '');</div>
 <div class="section" id="sec15">
   <div class="section-header">
     <div class="section-num">第十五章</div>
-    <div class="section-title">统计数据页面</div>
+    <h2 class="section-title">统计数据页面</h2>
   </div>
 
   <p>统计数据页面（<code>StatsActivity</code> + <code>stats.html</code>）是一个全屏 WebView Activity，通过主界面走法记录卡的 <strong>📊</strong> 按钮或复盘工具栏的 <strong>📊</strong> 按钮进入。它独立于主对局 WebView，自带最小化的 JS 桥接，将繁重的 PGN 解析逻辑与主对局隔离。热力图统计等重型计算任务由 stats.html 的页内联 Web Worker（<code>_statsWorker</code>）在后台线程执行。</p>
@@ -2542,7 +2542,7 @@ function moveRookForCastling(state, kingFrom, kingTo) {
 <div class="section" id="sec16">
   <div class="section-header">
     <div class="section-num">第十六章</div>
-    <div class="section-title">Ponder 预判实现机制</div>
+    <h2 class="section-title">Ponder 预判实现机制</h2>
   </div>
 
   <p>Ponder（预判）功能基于 UCI（Universal Chess Interface）协议的 <code>go ponder</code> 命令实现。本章节详细描述完整数据流、四层防护机制与计时赛合规性。</p>
@@ -2620,7 +2620,7 @@ function moveRookForCastling(state, kingFrom, kingTo) {
 <div class="section" id="appendix-changelog">
   <div class="section-header">
     <div class="section-num">附录 A</div>
-    <div class="section-title">版本更新日志</div>
+    <h2 class="section-title">版本更新日志</h2>
   </div>
   <p>本附录按版本号倒序汇总 Regalia 的全部更新日志详情。</p>
 
@@ -2628,6 +2628,15 @@ function moveRookForCastling(state, kingFrom, kingTo) {
     <strong style="color:#e74c3c">⚠️ 版本号约定：</strong>曾在开发阶段使用版本号：<b>v18.x.x</b>，未来版本号超过<b>v17.x.x</b>以后，<span style="color:red; font-weight:bold;">应当跳过 v18.x.x</span>，从<b>v19.x.x</b>继续。
   </div>
 
+<h3>v1.2.4 round-179（2026-12-19）</h3>
+<ul>
+<li><strong>安全加固</strong>：写文件沙箱收紧到导出目录并拒绝 <code>.so</code>；缓存引擎 SHA-256 校验在根检测异常时默认执行（fail-closed）；chmod 回退路径单引号转义；外部链接 Intent 增加 <code>CATEGORY_BROWSABLE</code>；持久化 KV 增加键数（200）／键长（128）／值字符数（2M）上限。</li>
+<li><strong>稳定性与一致性</strong>：统计页失败不再自动写入剪贴板（改为 Toast，复制仍由用户显式触发）；统计页打开前检查 Activity 生命周期；延迟重试启动服务的 Binder IPC 移出锁；易位消歧遇到已有弹窗时提示「请先关闭当前弹窗」，不自动走子；导入结果标签白名单与输出转义；PGN 标签清除控制字符；资产 URL 精确匹配；setTags 按 UTF-8 字节校验上限；崩溃文件脱敏为类型 + 前 3 个短栈帧；主线程异常无默认处理器时终止进程。</li>
+<li><strong>文档</strong>：BUILDING.md 增加「当前发布身份」表；PRIVACY.md 增加本轮披露（含 WebView Safe Browsing 机制边界）；SECURITY_FIXES.md 更正引擎摘要为 <code>ffd8fc20…</code>。</li>
+<li><strong>本版 bundle</strong>：33,420 行 / 2,061,782 字节 / SHA-256 <code>d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade</code>。</li>
+</ul>
+<h3>v1.2.4 round-163～178（2026-12-17 至 2026-12-19）</h3>
+<p>round-163 至 round-178 的逐轮修复（安全审计日志脱敏、导入/恢复与引擎生命周期修复、验证器与文档同步等）已随对应轮次完成，细节记录在仓库 <code>PATCH-NOTES.md</code> 与 <code>verifier/README.md</code>；本手册自 round-162 衔接到 round-179。</p>
     <h3>v1.2.4 round-162（2026-12-16）</h3>
 <p>交互与文档收口。<strong>弹窗与返回</strong>：摆棋后「开始对局」弹窗新增「取消」、点背景与系统返回键均可取消并留在摆棋模式；王车易位歧义弹窗补「取消」；关于窗口支持点背景关闭；认输/翻转/开始对局等弹窗文案补齐 emoji；多选项弹窗返回键一律执行消极选择。<strong>复盘</strong>：新增「从此处继续」，可从当前复盘步直接截断对局继续行棋（最后一步或 AI 思考中禁用）；只有「…」占位的走法记录也可点击进入复盘。<strong>棋谱库</strong>：「缓存」相关界面统一命名为「棋谱库」，标签筛选支持多选（AND）并与搜索词叠加；移除按总量淘汰，只保留单文件上限。<strong>恢复与引擎</strong>：崩溃恢复快照升级到 schema v3（记录复盘进度）；引擎强度设置启动水合，未知强度不再误退回 4 级；缺引擎时提示「AI 功能不可用」并置灰 AI 入口；棋钟轮询遵守暂停标记；复盘/摆棋等待期间只扣行棋方超出宽限的时间。</p>
     <h3>v1.2.4 round-120（2026-12-08）</h3>

@@ -101,6 +101,43 @@ public class JsBridgeGateway {
     }
 
     /**
+     * v1.2.4 round-179 (A-01 / M-04): write-side sandbox gate.
+     *
+     * resolvePathInSandbox() admits EVERY subdirectory of filesDir and cacheDir —
+     * including the cached engine binary (filesDir/libstockfish.so) and the
+     * app's private storage roots. That is right for READS (the file browser
+     * and the settings importer read those), but a JS-reachable write primitive
+     * must not be able to overwrite executable payloads or arbitrary data
+     * directories. Writes are restricted to the dedicated export directory
+     * (FileIoHelper.getExportPath() = filesDir/export, the only JS write target)
+     * and never to a *.so file — the round-169 canonical-path hand-off is kept
+     * so an in-sandbox symlink cannot redirect the write.
+     *
+     * @param path 待写入的目标路径
+     * @return 规范化的可写路径；不在白名单内或为 .so 时返回 null
+     */
+    public String resolveWritablePathInSandbox(String path) {
+        String canonical = resolvePathInSandbox(path);
+        if (canonical == null) return null;
+        String lower = canonical.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".so")) return null;
+        try {
+            File filesDir = context.getFilesDir().getCanonicalFile();
+            File exportDir = new File(filesDir, "export").getCanonicalFile();
+            String exportPath = exportDir.getPath();
+            if (canonical.equals(exportPath)
+                    || canonical.startsWith(exportPath + File.separator)) {
+                return canonical;
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "Writable-path canonicalization failed", e); // mobsf-ignore: android_logging
+        } catch (SecurityException e) {
+            Log.w(TAG, "Writable-path security check failed", e); // mobsf-ignore: android_logging
+        }
+        return null;
+    }
+
+    /**
      * 验证路径是否在应用沙箱内（filesDir 或 cacheDir）。
      * 使用 getCanonicalFile() 解析符号链接，防止目录穿越攻击。
      *

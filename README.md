@@ -1,4 +1,4 @@
-> **交付轮次**：本树处于 **round-177**（2026-12-19，基于 round-176 补修 PR #82 redo 申领提示棋钟冻结，基线 `upload@2338ce7`，承接 round-175 upload 审查 P1 修复）：本轮是 13 项 JS/Java 修复 + 3 处安全审计日志脱敏（SEC-001/003/004）：`_settleDiscardedEngineEval()` 在 stale batch eval 早退处复位 `_evalLoading`/计时器（B-02）、`_reviewEvalCacheWriteToken()` 先刷同步缓存并仅在成功后持久化（B-03）、长按 `touchend` 抑制与 `touchcancel` 清理（B-04）、`_resignGame()` 失效 AI 请求并清 `_aiSafetyTimerId`（B-05）、`importPGN` 伪造 `from/to` 进 `stateHistory` 与 `_skippedMoveRecordIdx`（B-07）、stats Worker `_rejectAllStatsWorkerPending()` 崩溃/超时统一 reject（B-08）、`selectMove()` 越界早退（B-09）、tablebase 回调按 `_positionKey` 判同局面（B-10）、`_withPGNSaveCheck` 在 `startGame`/`exitSetup`/粘贴/导入路径统一（B-13）、`_pgnExportReceipt()` 无 pending 早退（B-14）、`_renameHumanPlayer` 清洗控制字符与引号（B-15）、`_clearBestMovePonderState()` 在 4 处早退前清 ponder/MultiPV 状态（B-17）、tablebase `#`/`M` 评估 NaN 守卫（B-20）；`StockfishNative`/`ChessWebViewClient`/`FileIoHelper` 日志不再拼路径/URL/引擎行原文（SEC-001/003/004）。bundle 确定性重建为 `ed4a71ad6c81800585b4ac8d4633b954dd51fb76b4ddd4b6cdf7be83634eb5c6`（33,418 LF / 2,061,710 B，Java 21,660 行）；v11/v13 `BUNDLE_SHA256`、9 份台账头、wiki fact 与 v13 `source_archive.py` 钉死值同步更新；新增 `verifier/v13/round176-fix-contract-test.js` 23 条回归；本地验证 `build-chess.py` 两次逐字节一致，`verifier/v13/source-gate.py` 40/40、`verifier/v11/source-gate.py` 27/27、`source-checks.py` 28/28、`round114-run-all.py` 12/737（含新 23）、`round113-eval` 58/58、`round113-workflow` 26/26、`round96` 67/67、`wiki-facts.py`/`wiki-ledger.py`/`wiki-links.py`/`syntax-checks.py` OK（host-Java 套件需 JDK 17，已用 `/tmp/jdk17` 实跑 38 例）；版本保持 1.2.4／10204，本轮不产出 APK；直推 9 个 verifier 文件，业务文件 22 个 `upload.zip` 已生成（本轮未上传）。
+> **交付轮次**：本树处于 **round-179**（2026-12-19，基线 `upload@50235fe`）：安全 P1 + 低风险修复 + 文档同步。写沙箱收紧为 `filesDir/export` 白名单并拒绝 `.so`；缓存引擎哈希校验 fail-closed；`sh -c` chmod 路径转义；统计页失败不再自动写剪贴板（Toast）；易位消歧弹窗占用时提示不自动走子；导入结果白名单与转义；延迟重试服务 IPC 移出锁；资产 URL 精确匹配；`setTags` 按 UTF-8 字节校验；崩溃文件脱敏；持久化 KV 上限。`chess.html` 重建为 **33,420 LF / 2,061,782 B / SHA-256 `d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade`**。版本号保持 1.2.4 / 10204。
 
 # Regalia ♔
 
@@ -241,7 +241,11 @@ Regalia/
 │   ├── v11/                    # Authoritative source gate since round-72: fixed baseline, recursive archive scan, full manifest, negative + integration tests
 │   ├── v13/                    # Round-77+ gate: atomic writes, NDK/engine identity, license pin, APK + source-zip direct verification
 │   │   ├── round113-eval-contract-test.js / round113-workflow-contract-test.js  # 58 evaluation + 26 workflow/documentation contracts
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 11 CI-mode scripts / 712 PASS assertions; optional --include-chromium adds 1 script (12 scripts / 730 PASS)
+│   │   ├── round166-saf-read-generation-test.py # SAF PGN read generation receipts (round-166; run by round112 battery)
+│   │   ├── round176-fix-contract-test.js # Round-176 bundle/stats/Java log-redaction contracts (46 assertions)
+│   │   ├── round179-fix-contract-test.js # Round-179 sandbox/write-gate, import/PGN escaping, stats receipt and concurrency contracts (23 assertions)
+│   │   ├── round176-fix-contract-test.js # Round-176 bundle/stats/Java log-redaction contracts (46 assertions)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 13 scripts / 783 PASS assertions (includes round-176 and round-179 fix contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement

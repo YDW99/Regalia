@@ -127,22 +127,21 @@ public class EngineProcessManager {
                     //   form above is already a shell-free invocation.
                     //   round-97 (ROB-10 / RED-04): the old "no injection
                     //   surface" claim holds ONLY for today's CONSTANT engine
-                    //   path inside the app-private directory. The path is
-                    //   concatenated into a shell string WITHOUT quoting, so a
-                    //   future user-supplied name or a space/$/backtick would
-                    //   be interpreted by `sh -c`. Currently NOT exploitable;
-                    //   quote the path with the same '+'/'\'' scheme as the
-                    //   ProcessBuilder branch, or delete this fallback, before
-                    //   any path becomes dynamic. It DOES have genuine rescue
-                    //   value: on ROMs where /system/bin/chmod is not symlinked
-                    //   (toybox applet only reachable via the shell's PATH or
-                    //   builtin), the absolute-path exec throws while the
-                    //   shell-resolved `chmod` still succeeds.
+                    //   path inside the app-private directory. v1.2.4 round-179
+                    //   (A-03 / M-07): the path is now single-quote escaped
+                    //   (' -> '\''), so a future user-supplied name or a
+                    //   space/$/backtick can no longer be interpreted by `sh -c`.
+                    //   The fallback keeps its rescue value: on ROMs where
+                    //   /system/bin/chmod is not symlinked (toybox applet only
+                    //   reachable via the shell's PATH or builtin), the
+                    //   absolute-path exec throws while the shell-resolved
+                    //   `chmod` still succeeds.
                     Process p2 = null;
                     try {
+                        String quotedPath = "'" + file.getAbsolutePath().replace("'", "'\\''") + "'";
                         p2 = Runtime.getRuntime().exec(
                                 new String[]{"/system/bin/sh", "-c",
-                                        "chmod 700 " + file.getAbsolutePath()});
+                                        "chmod 700 " + quotedPath});
                         // round-54 (PR56 CR#6): same API-26 guard as above.
                         waitForBounded(p2);
                     } catch (InterruptedException e3) {

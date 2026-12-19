@@ -12,7 +12,7 @@
 
 | 轮次 | 修复 | 位置（当前） | 类别 |
 |---|---|---|---|
-| round-56 | 引擎二进制 SHA-256 运行时校验：`EXPECTED_ENGINE_SHA256`（8f7116d3…）在 4 处接入——解压后必验；RootDetector 判定 root 设备时缓存复用也强制复验，防本地篡改 | StockfishNative.java | 供应链/完整性 |
+| round-56 | 引擎二进制 SHA-256 运行时校验：`EXPECTED_ENGINE_SHA256`（ffd8fc20…；round-179 更正，旧记录误写为 8f7116d3…）在 4 处接入——解压后必验；RootDetector 判定 root 设备时缓存复用也强制复验，防本地篡改 | StockfishNative.java | 供应链/完整性 |
 | round-56 | `isSafeFileName` 子串 `contains("..")` 误伤合法名（如 `a..b`）→ 精确段级语义（分隔符已先行拒绝，单段名仅拒 `.`/`..`），穿越防护不降级 | JsBridgeGateway.java | 路径穿越（正确性） |
 | round-56 | `readTextFile` 1 MB 上限 + `{"error":"too_large"}` 哨兵 + 双语 Toast，防超大文件 OOM | FileIoHelper.java / ai-bridge.js / game-logic.js | 健壮性/DoS |
 | round-56 | `loadAssetAsBase64` 段级路径穿越检查对齐（StatsActivity 侧纵深防御强化） | StatsActivity.java | 路径穿越 |

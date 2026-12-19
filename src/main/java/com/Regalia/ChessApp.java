@@ -143,7 +143,19 @@ public class ChessApp extends Application {
                         try (java.io.PrintWriter w = new java.io.PrintWriter(f, "UTF-8")) {
                             w.println("thread=" + threadName);
                             w.println("type=" + excType);
-                            throwable.printStackTrace(w);
+                            // v1.2.4 round-179 (B-11 / M-32): redact the persisted trace —
+                            //   exception messages and deep frames can carry absolute paths,
+                            //   FEN strings or engine fragments. Type + top three short
+                            //   frames keep the diagnostic value without the sensitive tail.
+                            StackTraceElement[] _frames = throwable.getStackTrace();
+                            for (int _i = 0; _i < _frames.length && _i < 3; _i++) {
+                                StackTraceElement _fe = _frames[_i];
+                                String _cn = _fe.getClassName();
+                                int _dot = _cn.lastIndexOf('.');
+                                if (_dot >= 0) _cn = _cn.substring(_dot + 1);
+                                w.println("at " + _cn + "." + _fe.getMethodName()
+                                        + ":" + _fe.getLineNumber());
+                            }
                         }
                     } catch (Throwable ignored) {
                         // round-98 (Sonar #33): persisting the last background
@@ -160,6 +172,13 @@ public class ChessApp extends Application {
                 // which shows the crash dialog and terminates the process gracefully
                 if (defaultHandler != null) {
                     defaultHandler.uncaughtException(thread, throwable);
+                } else {
+                    // v1.2.4 round-179 (B-10 / M-28): no chained handler means the old
+                    //   code returned silently and left the main thread dead in a
+                    //   half-alive process. Match the framework contract: end it.
+                    Log.e(TAG, "Main thread fatal exception (" + excType + ") — terminating process"); // mobsf-ignore: android_logging
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                    System.exit(10);
                 }
             }
         });

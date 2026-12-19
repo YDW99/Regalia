@@ -926,8 +926,17 @@ public class StatsActivity extends Activity {
         if (url == null || url.isEmpty()) {
             return true; // Block empty URLs
         }
-        if (url.startsWith("file:///android_asset/")) {
-            return false; // Allow loading our own bundled assets
+        // v1.2.4 round-179 (B-06 / M-22 / #12): only the stats.html document
+        //   itself (query/fragment stripped) may load inside the stats WebView;
+        //   ".." traversal and other asset names are blocked.
+        int _cut = url.length();
+        int _q = url.indexOf('?');
+        if (_q >= 0 && _q < _cut) _cut = _q;
+        int _h = url.indexOf('#');
+        if (_h >= 0 && _h < _cut) _cut = _h;
+        String _clean = url.substring(0, _cut);
+        if (_clean.equals("file:///android_asset/stats.html")) {
+            return false; // Allow loading our own stats page
         }
         // v1.2.1 round-10 (review-E P2): case-insensitive scheme check.
         //   Previously case-sensitive startsWith rejected "HTTP://..." URLs.

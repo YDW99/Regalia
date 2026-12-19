@@ -61,11 +61,33 @@ public class ChessWebViewClient extends WebViewClient {
         this.activityRef = new WeakReference<>(activity);
     }
 
+    /**
+     * v1.2.4 round-179 (B-06 / M-22 / #12): drop any query/fragment before an
+     * asset URL is compared, so "chess.html?..." still matches while a crafted
+     * sibling asset (chart.html) or "../" traversal does not.
+     */
+    private static String stripQueryFragment(String url) {
+        int cut = url.length();
+        int q = url.indexOf('?');
+        if (q >= 0 && q < cut) cut = q;
+        int h = url.indexOf('#');
+        if (h >= 0 && h < cut) cut = h;
+        return url.substring(0, cut);
+    }
+
+    private static boolean isAssetUrl(String url) {
+        if (url == null) return false;
+        // v1.2.4 round-179 (B-06): exact compare — ONLY our own main document
+        // may load in the main WebView. The licence logos are served as data:
+        // URIs through loadAssetAsBase64(), never navigated to as assets.
+        return stripQueryFragment(url).equals("file:///android_asset/chess.html");
+    }
+
     @Override
     public boolean shouldOverrideUrlLoading(WebView view, String url) {
         if (url == null) return true;
-        // Allow local asset files to load normally
-        if (url.startsWith("file:///android_asset/")) {
+        // Allow only our own chess.html document (query/fragment stripped)
+        if (isAssetUrl(url)) {
             return false;
         }
         // v1.0.4 Rev27: For http(s) URLs, open them in the system default browser
@@ -160,7 +182,7 @@ public class ChessWebViewClient extends WebViewClient {
         // v1.2.4 round-169 (J55): corrected — the platform calls onPageFinished
         //   for the MAIN FRAME only; subframe navigations do NOT fire it (do not
         //   look for subframe loads here).
-        if (url == null || !url.startsWith("file:///android_asset/chess.html")) {
+        if (url == null || !stripQueryFragment(url).equals("file:///android_asset/chess.html")) {
             Log.d(TAG, "onPageFinished: non-app page — skipping engine init"); // mobsf-ignore: android_logging
             return;
         }

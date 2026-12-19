@@ -48,10 +48,21 @@ function normalizeTagValue(v){
   //   backslashes) into one layer before re-encoding it. Import -> export -> import
   //   stays idempotent with the single decode on the import side.
   s=s.replace(/\\/g,'\\\\').replace(/"/g,'\\"');
+  // v1.2.4 round-179 (B-05 / M-20): strip C0 controls (except the whitespace
+  //   ones below) and DEL before collapsing whitespace, so a tag value can
+  //   never carry invisible control bytes into an export or back through import.
+  s=s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,'');
   // v1.1.1 Phase 60 (audit P1-4.16): Also strip tab characters — PGN spec
   //   requires tag values to be single-line, and tab is not allowed.
   s=s.replace(/[\r\n\t]+/g,' '); // single-line, no tabs
   return s;
+}
+
+// v1.2.4 round-179 (B-02 / #8): the imported Result tag is the only string
+//   that reaches the eval bar from an imported file. Only the three PGN result
+//   spellings are legal; anything else collapses to null (rendered as absent).
+function _normalizeImportedResult(v){
+  return (v==='1-0'||v==='0-1'||v==='1/2-1/2')?v:null;
 }
 
 /**

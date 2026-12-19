@@ -2515,3 +2515,28 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **Java（SEC-001/003/004）**：`StockfishNative.java:4112` 只记 `line.length()` 不再拼引擎原文；`ChessWebViewClient.java:120/125/130` 只记 `scheme + "://" + host`，不再拼完整 URL；`FileIoHelper.java:329/332/335` 只记 `new File(path).getName()`，不再拼全路径。
 - **verifier 直推**：`v11/source_archive.py:318` 与 `v13/source_archive.py:318` `BUNDLE_SHA256 = 8e359e7d…ef9fa0`；`v13/source-gate.py:37` helper pin 随 `source_archive.py` 改为 `fbb4fa3f2cd8a440fbb6780a9e43bc838d5b685d337635338120182341277af7`；`v13/round114-run-all.py` 的 `CHECKS` 追加 `round176-fix-contract-test.js`（第 12 个子项）；`v13/round176-fix-contract-test.js` 新增 23 条断言；`verifier/LIVE-MANIFEST.md` 登记；9 份台账头改 `round-176，2026-12-18`；`docs/wiki/Architecture.md`（`fact:bundle-lines 33406`、`fact:bundle-bytes 2060615`、`fact:bundle-sha256`）、`docs/wiki/Known-Issues.md:60` 同步。
 - **bundle / 验证**：`build-chess.py` 两次逐字节一致 **33,406 LF / 2,060,615 B / `8e359e7d9995f6ff8904957ba7e25b2afd44143fcd91d15781dcb80315ef9fa0`**；v13 source-gate **40/40**、v11 source-gate **27/27**、integration **20/20 & 19/19**、source-checks **28/28**、round114-run-all **12 脚本 / 735 条**（JDK 17 下含 init-recovery 38 例）、round113-eval **58/58**、round113-workflow **26/26**、round96 **67/67**、wiki 三项 OK、syntax-checks OK。未做：真机/APK 验证未跑。
+
+## round-179 (2026-12-19) — 安全 P1 + 低风险修复 + 文档同步（bundle 重建，基线 upload@50235fe）
+
+- **179-A 安全 P1**
+  - A-01 `JsBridgeGateway.java` 新增 `resolveWritablePathInSandbox()`：写沙箱由 filesDir∪cacheDir 全前缀收紧为 `filesDir/export` 白名单并拒绝 `*.so`；`StockfishNative.writeTextFile` 改走该入口（保留 round-169 canonical 交接）。
+  - A-02 `shouldVerifyCachedEngine()` 根检测异常时 fail-closed（返回 true，不再跳过缓存引擎 SHA-256 校验）。
+  - A-03 `EngineProcessManager` 的 `sh -c "chmod 700 …"` 回退对路径做单引号转义（`'` → `'\''`）。
+  - A-04 `ai-bridge.js` 移除统计页不可达/超预算/失败回执路径的自动写剪贴板，仅 Toast；显式复制入口保留。
+- **179-B 低风险修复**
+  - B-01 `ui-interactions.js` 易位消歧弹窗被占用（`_r94ShowDialog` 返回 null）时 Toast `dialog_close_first` 并返回，不自动走子；新增 zh/en 文案。
+  - B-02 `pgn-standard.js` 新增 `_normalizeImportedResult()`（仅 `1-0`/`0-1`/`1/2-1/2`），tablebase setter 与 ui 快照恢复接入；`gameResult` 输出经 `_esc`/`_escapeHTML` 转义。
+  - B-03 `EngineService.retryStartIfPending()` 把 startForegroundService/startService 移出 serviceOwnerLock，IPC 后复核 `serviceStopping && serviceOwner == null` 兜底 stop，失败按既有路径登记重试义务。
+  - B-04 `StockfishNative.openStatsPage()` UI Runnable 补 `isFinishing()/isActivityDestroyed()` 检查，失败走 `STATS_OPEN_FAILED_JS`。
+  - B-05 `normalizeTagValue()` 清除 C0 控制字符（保留空白折叠）与 DEL。
+  - B-06 `ChessWebViewClient`/`StatsActivity` 资产 URL 先剥 query/fragment 再精确比对：主 WebView 只放行 `file:///android_asset/chess.html`，统计页只放行 `stats.html`（其余资产/兄弟路径/`..` 一律拒绝）。
+  - B-07 `readTextFile` 使用 `resolvePathInSandbox` 返回的 canonical 路径。
+  - B-08 `openUrlInBrowser` Intent 增加 `CATEGORY_BROWSABLE` 并修正误导注释。
+  - B-09 `PgnCacheManager.setTags` 以 UTF-8 字节长度对比 `MAX_TAGS_FILE_BYTES`。
+  - B-10 `ChessApp` 主线程异常在 `defaultHandler == null` 时 killProcess + exit(10)。
+  - B-11 后台异常文件脱敏为 type + 前 3 个短栈帧。
+  - B-12 `persistentSet/persistentSetSync` 增加 key 数（200）、key 长度（128）、value 字符数（2M，eval cache ~800KB）上限。
+- **179-D 文档一致性**：`SECURITY_FIXES.md` 引擎摘要更正为 `ffd8fc20…`；`BUILDING.md` 顶部新增「当前发布身份」表；`PRIVACY.md` 新增 round-179 披露（含 Safe Browsing 机制边界）。
+- **bundle / 同步**：`build-chess.py` 两次逐字节一致 **33,420 LF / 2,061,782 B / `d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade`**；10 处 bundle 摘要指针、wiki facts 标记、v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`、v13 `source-gate.py` 的 `source_archive.py` pin 同步；`verifier/README.md` 追加 round-179。
+- **交付前审查修复（round-179）**：恢复 `verifier/README.md` 中 round-177 历史摘要 `ed4a71ad…`；`ChessWebViewClient.isAssetUrl` 收紧为精确等于 `chess.html` 并修正注释；移除 `_statsHandoffPGN` 与过期“剪贴板回退”注释；手册衔接日期改为 2026-12-19；新增 `verifier/v13/round179-fix-contract-test.js`（23 条断言）并接入 `round114-run-all.py`（13 脚本/783 断言）与 `LIVE-MANIFEST.md`；`.github/README.md` 目录树同步；复算 `Manual/README.license` 当前摘要（en 3,512,568 B / `2ea77ac0…`、zh 3,414,426 B / `8e0ce5cc…`）。
+- **未做/未授权**：workflow 改动、build.gradle 改动、版本号、179-C、日志删除、PR #68 整合、APK 产出、真机/16KB 验证。
