@@ -51,8 +51,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LEDGER_DIRS = (ROOT / "docs", ROOT / "docs/wiki")
 ENTRY = re.compile(r"^\s*-\s+(\S+)")
-POINTER = re.compile(r"SHA-256\s*`([0-9a-f]{64})`")
-POINTER_SIZE = re.compile(r"/\s*(\d+)\s*B\s*/\s*(\d+)\s*LF")
+CHESS_POINTER = re.compile(r"`chess\.html`\s+SHA-256\s+`([0-9a-f]{64})`")
+CHESS_SIZE = re.compile(r"/\s*(\d+)\s+B\s+/\s*(\d+)\s+LF")
 BUNDLE = ROOT / "src/main/assets/chess.html"
 ROOT_LEDGER = ROOT / "src/main/README.license"
 
@@ -75,6 +75,19 @@ def declared(record: Path) -> set[str]:
     return entries
 
 
+def chess_record(head: str) -> tuple[str, str]:
+    """The chess.html digest and ONLY the record that carries it.
+
+    The size / LF counts sit on the line AFTER the pointer, so the record is the
+    pointer line plus the next one. Searching the whole head instead lets another
+    resource's counts stand in for a missing chess.html one.
+    """
+    pointer = CHESS_POINTER.search(head)
+    if not pointer:
+        return "", ""
+    return pointer.group(1), "\n".join(head[pointer.start():].splitlines()[:2])
+
+
 def main() -> int:
     problems: list[str] = []
     for directory in LEDGER_DIRS:
@@ -89,34 +102,49 @@ def main() -> int:
         for name in sorted(have - want):
             problems.append(f"{rel}/README.license does not list existing {name!r}")
 
-    size = lines = 0
-    if not ROOT_LEDGER.is_file():
-        problems.append("src/main/README.license is missing")
-    else:
-        head = "\n".join(ROOT_LEDGER.read_text(encoding="utf-8").splitlines()[:6])
-        digest = hashlib.sha256(BUNDLE.read_bytes()).hexdigest()
-        size = BUNDLE.stat().st_size
-        with BUNDLE.open(encoding="utf-8") as handle:
-            lines = sum(1 for _ in handle)
-        pointer = POINTER.search(head)
-        if not pointer:
-            problems.append("src/main/README.license: no current-value SHA-256 pointer")
-        elif pointer.group(1) != digest:
+    data = BUNDLE.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    size = len(data)
+    lines = data.count(b"\n")
+
+    # The root ledger carries the bundle's own record: another ledger's correct
+    # pointer must never stand in for a missing one here.
+    root_head = ("\n".join(ROOT_LEDGER.read_text(encoding="utf-8").splitlines()[:6])
+                 if ROOT_LEDGER.is_file() else "")
+    if not chess_record(root_head)[0]:
+        problems.append("src/main/README.license: no chess.html SHA-256 pointer")
+    checked = 0
+    for ledger_path in ROOT.rglob("README.license"):
+        # v1.2.4 round-156 (N50): a stale copy under a generated build/ tree is not a
+        #   source ledger; its old digest would fail even when the source is current.
+        if "build" in ledger_path.relative_to(ROOT).parts:
+            continue
+        head = "\n".join(ledger_path.read_text(encoding="utf-8").splitlines()[:6])
+        if "chess.html" not in head:
+            continue
+        checked += 1
+        rel = ledger_path.relative_to(ROOT).as_posix()
+        pointer_digest, record = chess_record(head)
+        if not pointer_digest:
+            problems.append(f"{rel}: no chess.html SHA-256 pointer")
+        elif pointer_digest != digest:
             problems.append(
-                f"src/main/README.license: pointer {pointer.group(1)} != real {digest}"
+                f"{rel}: pointer {pointer_digest} != real {digest}"
             )
-        size_match = POINTER_SIZE.search(head)
+        size_match = CHESS_SIZE.search(record)
         if not size_match:
-            problems.append("src/main/README.license: no current-value size / LF pointer")
+            problems.append(f"{rel}: no chess.html size / LF pointer")
         else:
             if int(size_match.group(1)) != size:
                 problems.append(
-                    f"src/main/README.license: pointer {size_match.group(1)} B != real {size} B"
+                    f"{rel}: pointer {size_match.group(1)} B != real {size} B"
                 )
             if int(size_match.group(2)) != lines:
                 problems.append(
-                    f"src/main/README.license: pointer {size_match.group(2)} LF != real {lines} LF"
+                    f"{rel}: pointer {size_match.group(2)} LF != real {lines} LF"
                 )
+    if checked == 0:
+        problems.append("no README.license file contains a chess.html pointer")
 
     print(f"ledger_dirs={len(LEDGER_DIRS)} bundle={size}B/{lines}LF")
     if problems:
