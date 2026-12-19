@@ -1,5 +1,5 @@
 # =============================================================================
-# Kimi Code Review — howardpen9/kimi-code-reviewer
+# Kimi Code Review — YDW99/kimi-code-reviewer (Regalia fork of howardpen9/kimi-code-reviewer@460ade8)
 # -----------------------------------------------------------------------------
 # round-97 (option A): withdrew the Kimi Code MEMBERSHIP key and the
 #   User-Agent shim. round-98 completes the compliance work:
@@ -151,7 +151,14 @@ jobs:
         # Upstream v2 tag resolved via git ls-remote + shallow clone.
         # Audit date 2026-12-03: client sends only Authorization + Content-Type,
         # does not spoof UA and does not print the key. Pin by SHA, not tag.
-        uses: howardpen9/kimi-code-reviewer@460ade8bd46be58626af4e6242295742b27c86b9
+        # Regalia fork (2026-12-19): upstream hard-codes a 300 s client timeout
+        #   (src/kimi/client.ts: config.timeout ?? 300_000), which aborted the
+        #   47,996-prompt-token review on PR #84 at 300 s right as Moonshot
+        #   finished ("Kimi review failed: This operation was aborted").
+        #   YDW99/kimi-code-reviewer@75da513 adds an entry wrapper that raises
+        #   the chat/completions timeout to 900 s and keeps it armed until the
+        #   response body is read; everything else is upstream.
+        uses: YDW99/kimi-code-reviewer@75da513e77f7472b274faa4e3d224fb622e6a15a
         # S5: an API outage, quota exhaustion or a false-positive finding must
         # degrade to a warning, never block a merge.
         continue-on-error: true
