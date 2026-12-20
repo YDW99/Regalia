@@ -741,6 +741,8 @@ const _i18n={
   'paste_dialog_cancel':{zh:'取消',en:'Cancel'},
   // v1.2.4 round-182 (F3): visible high-contrast switch.
   'contrast':{zh:'高对比度',en:'High contrast'},
+  'contrast_on':{zh:'高对比度已开启',en:'High contrast on'},
+  'contrast_off':{zh:'高对比度已关闭',en:'High contrast off'},
   'contrast_state_on':{zh:'开',en:'On'},
   'contrast_state_off':{zh:'关',en:'Off'},
 };
@@ -4821,14 +4823,19 @@ function fallbackCopy(text,cb){
 // v1.2.3 round-49 (F9): transient bottom banner for one-shot user notices —
 //   same visual mechanism as the FEN-copy toast in copyFENToClipboard, but
 //   amber (neutral notice, not success/failure).
+let _statsToastTimer=0;
 function _showStatsToast(text){
   try{
+    const old=document.getElementById('_statsToast');
+    if(old)old.remove();
+    if(_statsToastTimer)clearTimeout(_statsToastTimer);
     const banner=document.createElement('div');
+    banner.id='_statsToast';
     banner.setAttribute('role','status');banner.setAttribute('aria-live','polite');
     banner.style.cssText='position:fixed;bottom:60px;left:50%;transform:translateX(-50%);background:rgba(212,160,23,.95);color:#1a0a0a;padding:8px 16px;border-radius:6px;font-size:.8rem;z-index:10001;box-shadow:0 2px 8px rgba(0,0,0,.4)';
     banner.textContent=text;
     document.body.appendChild(banner);
-    setTimeout(()=>{banner.remove();},2500);
+    _statsToastTimer=setTimeout(()=>{const n=document.getElementById('_statsToast');if(n)n.remove();_statsToastTimer=0;},2500);
   }catch(e){/* best-effort notice */}
 }
 
@@ -7198,6 +7205,8 @@ function toggleA11yContrast(){
   _applyA11yContrast(on);
   _persistA11yContrastPreference(on);
   try{if(typeof _haptic==='function')_haptic('BUTTON_PRESS');}catch(e){console.warn('[Stats]',e.message);}
+  // v1.2.4 round-185: visible confirmation matching chess.html's bilingual contrast toast.
+  try{if(typeof _showStatsToast==='function')_showStatsToast(T(on?'contrast_on':'contrast_off'));}catch(e){console.warn('[Stats]',e.message);}
 }
 
 // Initialize — get payload from Java bridge

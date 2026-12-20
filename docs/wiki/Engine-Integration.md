@@ -112,6 +112,11 @@ option name Ponder type check default false
 - 100,695,968 字节
 - **不在仓库内**，需自行下载，见 [从源码构建](Building)
 
+**round-185 配置/持久化衔接**：
+
+- `AtomicFileStore` 的复用 `CharsetEncoder` 分块写入覆盖 `PreparedWrite.prepareUtf8()` 与旧 `writeUtf8()` 路径，默认参数、8192 字符分块、孤立代理替换为 `?`、累计字节上限错误文本与 `fsync` 语义不变；不改变引擎二进制或 JNI 契约。
+- `PgnCacheManager` 所有缓存子路径经 canonical containment 检查；`FileIoHelper` 规范化用户选择的绝对路径；`MainActivity` 将统计页回传 PGN 以 Base64 交给本地页面解码。桥接 API 规模保持 103（唯一名 97；`StockfishNative` 88 + `StatsActivity` 15）。
+
 ## 相关页面
 
 - [架构](Architecture) · [代码地图](Code-Map) · [从源码构建](Building)

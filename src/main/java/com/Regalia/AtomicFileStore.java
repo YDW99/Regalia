@@ -29,6 +29,11 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 
 /** Small API-23-compatible atomic writer for app-private text payloads. */
@@ -155,7 +160,10 @@ final class AtomicFileStore {
         if (target == null || value == null) {
             throw new NullPointerException("target and value must be non-null");
         }
-        File parent = target.getParentFile();
+        // v1.2.4 round-185 (CodeQL js/path-injection): canonicalize once at the
+        // boundary; every temp/target/fsync path derived below comes from this value.
+        File canonicalTarget = target.getCanonicalFile();
+        File parent = canonicalTarget.getParentFile();
         if (parent == null || !parent.isDirectory()) {
             throw new IOException("Target directory is unavailable");
         }
@@ -173,7 +181,7 @@ final class AtomicFileStore {
         try {
             writeTempPayload(temp, value, maxBytes);
             prepared = true;
-            return new PreparedWrite(temp, target, parent);
+            return new PreparedWrite(temp, canonicalTarget, parent);
         } finally {
             if (!prepared) {
                 cleanupTemp(temp);
@@ -195,6 +203,16 @@ final class AtomicFileStore {
             long written = 0L;
             final int length = value.length();
             int offset = 0;
+            // v1.2.4 round-185 (F-09): reuse one encoder, one read-only CharBuffer view
+            // and one output buffer instead of allocating a substring + byte[] per chunk.
+            // UTF-8 emits at most 3 bytes per UTF-16 code unit, so CHUNK_CHARS + 1
+            // units (after a boundary surrogate pair extension) always fit.
+            final CharsetEncoder encoder = StandardCharsets.UTF_8.newEncoder()
+                    .onMalformedInput(CodingErrorAction.REPLACE)
+                    .onUnmappableCharacter(CodingErrorAction.REPLACE)
+                    .replaceWith(new byte[]{(byte) '?'});
+            final CharBuffer input = CharBuffer.wrap(value);
+            final ByteBuffer output = ByteBuffer.allocate((CHUNK_CHARS + 1) * 3);
             while (offset < length) {
                 int end = Math.min(length, offset + CHUNK_CHARS);
                 // Never split a surrogate pair across chunks — but only extend
@@ -207,14 +225,32 @@ final class AtomicFileStore {
                         && Character.isLowSurrogate(value.charAt(end))) {
                     end++;
                 }
-                java.nio.ByteBuffer encoded =
-                        StandardCharsets.UTF_8.encode(value.substring(offset, end));
-                written += encoded.remaining();
+                input.limit(end);
+                input.position(offset);
+                output.clear();
+                encoder.reset();
+                CoderResult result = encoder.encode(input, output, true);
+                if (result.isOverflow()) {
+                    throw new IOException("UTF-8 chunk exceeded encoder buffer");
+                }
+                if (result.isError()) {
+                    result.throwException();
+                }
+                result = encoder.flush(output);
+                if (result.isOverflow()) {
+                    throw new IOException("UTF-8 flush exceeded encoder buffer");
+                }
+                if (result.isError()) {
+                    result.throwException();
+                }
+                output.flip();
+                int chunkBytes = output.remaining();
+                written += chunkBytes;
                 if (written > maxBytes) {
                     throw new IOException("Payload exceeds the write cap ("
                             + written + " > " + maxBytes + " bytes)");
                 }
-                stream.write(encoded.array(), encoded.arrayOffset(), encoded.remaining());
+                stream.write(output.array(), output.arrayOffset() + output.position(), chunkBytes);
                 offset = end;
             }
             stream.flush();
@@ -270,7 +306,9 @@ final class AtomicFileStore {
             // does not export O_DIRECTORY (0200000), so the type check relies
             // on writeUtf8's isDirectory() precondition instead — this helper
             // only ever receives the parent File of a target being replaced.
-            fd = Os.open(dir.getAbsolutePath(), android.system.OsConstants.O_RDONLY, 0);
+            File canonicalDir = dir.getCanonicalFile();
+            if (!canonicalDir.isDirectory()) return;
+            fd = Os.open(canonicalDir.getAbsolutePath(), android.system.OsConstants.O_RDONLY, 0);
             opened = true;
             Os.fsync(fd);
         } catch (Throwable t) {

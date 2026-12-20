@@ -1,4 +1,4 @@
-> **交付轮次**：本树处于 **round-184**（2026-12-20，基线 `upload@1acde79`）：稳定性/并发/日志脱敏批（184-A–184-G）——`EngineConfigHelper` 持久化拒绝早退（autoConfig 开关与三分支难度）、难度去重状态（`_engineOptionSendLock` 内三分支，配置变更入口失效）；4 处线程 `start()` 捕获 `RuntimeException | OutOfMemoryError` 走失败回执/复位；`EngineSettingsHelper` 剥离单个 UTF-8 BOM；`FileIoHelper.redactUrlForLog` 统一 SAF/残局库/统计页 URL 日志脱敏；`FileIoHelper`/`JsBridgeGateway`/`StockfishNative` 增加存储根 null 防护；`StockfishNative` 移除 6 个零引用桥接方法（`@JavascriptInterface` 声明 109→103，`StockfishNative` 94→88，`StatsActivity` 15）；`MainActivity` 强制 flush 不消费去重 token；`EngineService` 统一 `serviceOwnerLock` 顺序并用通知序号拒绝过期投递；`StatsActivity` 镜像 `FORCE_DARK_OFF`；`HapticManager` 缓存 Vibrator 可用性。新增 `round184-fix-contract-test.js`（42 条）并接入 `round114-run-all.py`（18 脚本 / 1113 条）。`chess.html` 未重建，保持 **34,254 LF / 2,105,333 B / SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`**。版本号保持 1.2.4 / 10204；无 Android Gradle/真机/APK 变更。
+> **交付轮次**：本树处于 **round-185**（2026-12-20，基线 `upload@1891c196`）：棋规/持久化/安全与文档交付批（185-A–185-D）——185-A 统一 Chess960 易位合法性入口；185-B `AtomicFileStore` 单 `CharsetEncoder` 分块写入与 canonical 路径加固；185-C verifier 移除易回溯正则、`PgnCacheManager`/`FileIoHelper` canonical 约束、统计回传 PGN 改 Base64 传输；UI 统计页高对比度双语 Toast；中英文手册示意图与更新日志、全部 README/LICENSE/NOTICE 台账同步，构建/签名 release APK（v1/v2/v3）。bundle：34,254 LF / 2,104,905 B / SHA-256 `1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25`。
 
 # Regalia ♔
 
@@ -154,22 +154,22 @@ Regalia/
 │   │   │   ├── ui.js           # Core rendering, review mode, ChessAudioEngine, eval bar (round-24 God Function split: 10 helpers extracted; round-30 _updateCtrlInfoPanel optimized + dead lastRenderRequest removed; round-36 posDesc→evalBucket dedup, ~7,100 lines)
 │   │   │   ├── index.html.tpl  # CSS template (theme variables, responsive layout, animation keyframes)
 │   │   │   └── README.license  # Per-file license classification for this directory
-│   │   ├── chess.html          # Built output (combined JS+CSS+HTML)
-│   │   ├── stats.html          # Statistics page (📊统计) — fullscreen WebView (round-86: nested RAV flattened to parallel per PGN §8.2.5)
+│   │   ├── chess.html          # Built output (combined JS+CSS+HTML); round-185: 34,254 LF / 2,104,905 B / SHA-256 1663b4e6…
+│   │   ├── stats.html          # Statistics page (📊统计) — fullscreen WebView (round-86: nested RAV flattened to parallel per PGN §8.2.5; round-185: bilingual contrast Toast)
 │   │   ├── AGPLv3_Logo.svg     # AGPL logo for About page
 │   │   ├── GPLv3_Logo.svg      # GPL logo for 💾HTML export dialog
 │   │   └── README.license      # Per-file license classification for this directory
 │   ├── java/
 │   │   ├── .mobsf              # MobSF scan exemption config — comment-only, carries NO active directives
 │   │   └── com/Regalia/
-│   │       ├── MainActivity.java   # WebView host, immersive mode, lifecycle, SAF file pickers
+│   │       ├── MainActivity.java   # WebView host, immersive mode, lifecycle, SAF file pickers; round-185 Base64/TextDecoder statistics PGN transport
 │   │       ├── StockfishNative.java # Engine Facade: @JavascriptInterface methods, delegates to managers (v1.2.0 refactored)
 │   │       ├── EngineProcessManager.java # makeExecutable chmod helper (v1.2.0 Phase 73 NEW; v1.2.1 round-4 slimmed to 111 lines; round-9 ChmodProvider interface slimmed to 1 method, 118 lines; round-44 hardening, 171 lines)
 │   │       ├── JsBridgeGateway.java      # Sandbox path validation & UCI whitelist (v1.2.0 Phase 73 NEW)
-│   │       ├── PgnCacheManager.java      # PGN cache CRUD (v1.2.0 Phase 73 NEW)
-│   │       ├── AtomicFileStore.java      # Shared atomic UTF-8 file writer: unique tmp → write → fsync → Os.rename (v1.2.3 round-77 NEW)
+│   │       ├── PgnCacheManager.java      # PGN cache CRUD (v1.2.0 Phase 73 NEW); round-183 two-phase publish, round-185 canonical `cacheFile` containment
+│   │       ├── AtomicFileStore.java      # Shared atomic UTF-8 file writer: unique tmp → write → fsync → Os.rename (v1.2.3 round-77 NEW); round-183 PreparedWrite, round-185 reused encoder/buffer + canonical targets
 │   │       ├── EngineHealthMonitor.java  # Engine response-time + recovery-count state holder (v1.2.0 Phase 73 NEW; v1.2.1 slimmed to 85 lines; round-32 SystemClock.elapsedRealtime for monotonic timestamps, 97 lines; round-44 recovery-count moved into task execution (A8), 126 lines)
-│   │       ├── FileIoHelper.java         # File I/O operations (v1.2.0 Phase 73+ NEW)
+│   │       ├── FileIoHelper.java         # File I/O operations (v1.2.0 Phase 73+ NEW); round-184 log redaction, round-185 canonicalTarget path resolution
 │   │       ├── PermissionHelper.java     # Runtime permission checks (v1.2.0 Phase 73+ NEW)
 │   │       ├── SafPickerHelper.java      # SAF file picker: export/import settings & PGN (v1.2.0 Phase 73+ NEW)
 │   │       ├── EngineSettingsHelper.java # Engine settings query/export/import (v1.2.0 Phase 73+ NEW)
@@ -240,6 +240,14 @@ Regalia/
 │   ├── v4/ … v10/              # Historical acceptance verifiers (append-only; v9 verify-apk superseded by v13)
 │   ├── v11/                    # Authoritative source gate since round-72: fixed baseline, recursive archive scan, full manifest, negative + integration tests
 │   ├── v13/                    # Round-77+ gate: atomic writes, NDK/engine identity, license pin, APK + source-zip direct verification
+│   │   ├── acceptance.md / archive_scan.py / archive-scan-lzma-test.py / atomic-file-store-test.py / build-concurrency.py  # Acceptance notes, archive scanning and atomic-write/concurrency harnesses
+│   │   ├── bundle-harness.js / deep-clone-warning-test.js / draw-claim-scope-test.js / ep-repetition-test.js / eval-persistence-test.js  # Bundle and rule/persistence regressions
+│   │   ├── forbidden-suffix-test.py / integration-tests.py / ndk-check.py / perft-test.js / pgn-clock-nag-test.js  # Source/NDK/integration and chess/PGN regressions
+│   │   ├── multipv-display-test.js / o04-pgn-worker-test.js / o07-recovery-prompt-test.js / rav-dedup-test.js / rav-flatten-diff.js  # Engine display, worker, recovery and RAV regressions
+│   │   ├── source-checks.py / source-gate.py / source_archive.py / stage-engine.py / syntax-checks.py / verify-apk.py  # Source gates, archive pins, engine staging, syntax and APK verification
+│   │   ├── wiki-facts.py / wiki-ledger.py / wiki-links.py  # Wiki fact recomputation, ledger pin and link checks
+│   │   ├── round112-run-all.py / round112-caps-test.py / round112-engine-error-test.py / round112-export-cleanup-test.py / round112-o03-ab-diff-test.py  # Round-112 aggregate, caps, engine error, export cleanup, fixed-baseline A/B
+│   │   ├── round112-o03-batch-test.py / round112_o03_harness.py / round112-pgn-rename-test.py / round112-progress-benchmark.py / round112-progress-snapshot-test.py / round112-saf-i18n-test.py  # Round-112 batch/PGN/SAF/performance harnesses
 │   │   ├── round113-eval-contract-test.js / round113-workflow-contract-test.js  # 58 evaluation + 26 workflow/documentation contracts
 │   │   ├── round166-saf-read-generation-test.py # SAF PGN read generation receipts (round-166; run by round112 battery)
 │   │   ├── round176-fix-contract-test.js # Round-176 bundle/stats/Java log-redaction contracts (46 assertions)
@@ -250,7 +258,9 @@ Regalia/
 │   │   ├── round182-a11y-contrast-test.js # Round-182 visible high-contrast switch contracts (44 assertions)
 │   │   ├── round183-pgn-two-phase-test.py # Round-183 two-phase PGN publish contracts + host-Java harness
 │   │   ├── round184-fix-contract-test.js # Round-184 stability/concurrency/redaction contracts (42 assertions)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 18 scripts / 1113 PASS assertions (includes round-176/179/180/181/182/183/184 contracts)
+│   │   ├── round185-fix-contract-test.js # Round-185 chess rules, atomic writer, canonical paths, Base64 transport, contrast Toast and docs contracts (38 assertions)
+│   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 19 scripts / 1151 PASS assertions (includes round-176/179/180/181/182/183/184/185 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
@@ -280,10 +290,10 @@ Regalia/
 │   ├── kimi-code-reviewer-app-manifest.json # Android app manifest for the Kimi reviewer app
 │   ├── kimi-code-reviewer-app.env.example   # Env template for the Kimi reviewer app
 │   ├── round96-ROB-01-design-review.md / round96-W5-r67-bench.md / round98-sonarcloud-triage.md
-│   ├── wiki/                     # 18 pages + README.license; published by publish-wiki.yml
+│   ├── wiki/                     # 19 pages + README.license; published by publish-wiki.yml
 │   │   ├── Home.md / Installation.md / Building.md / Manual-Index.md / Releases.md
 │   │   ├── Architecture.md / Code-Map.md / Engine-Integration.md / Verification.md
-│   │   ├── Security-Posture.md / Known-Issues.md / Troubleshooting.md / License.md
+│   │   ├── Security-Posture.md / Known-Issues.md / Accessibility.md / Troubleshooting.md / License.md
 │   │   ├── Glossary.md / Contributing.md
 │   │   ├── _Sidebar.md / _Footer.md / _Page-Template.md
 │   │   └── README.license

@@ -119,6 +119,22 @@ public class FileIoHelper {
         this.activityRef = activityRef;
     }
 
+    /**
+     * v1.2.4 round-185 (CodeQL js/path-injection): single canonical entry point for
+     * user-supplied absolute paths. Relative/empty paths are refused; canonicalization
+     * resolves `.`/`..` and symlinks before callers perform any file operation.
+     */
+    private static File canonicalTarget(String path) throws IOException {
+        if (path == null || path.trim().isEmpty()) {
+            throw new IOException("Empty file path");
+        }
+        File candidate = new File(path);
+        if (!candidate.isAbsolute()) {
+            throw new IOException("Relative file path refused");
+        }
+        return candidate.getCanonicalFile();
+    }
+
     /** 获取应用私有导出目录路径（确保目录存在） */
     public String getExportPath() {
         // v1.2.4 round-184 (F-12): getFilesDir() is documented as nullable. Returning an
@@ -324,7 +340,7 @@ public class FileIoHelper {
      */
     private boolean writeToFileInternal(String path, String content, String tag) throws IOException {
         try {
-            File file = new File(path);
+            File file = canonicalTarget(path);
             File parentDir = file.getParentFile();
             if (parentDir != null) {
                 // round-159 (N65/N66): check, create and parent fsync share getExportPath's lock,
@@ -411,7 +427,7 @@ public class FileIoHelper {
      */
     public String readTextFile(String path) {
         try {
-            File file = new File(path);
+            File file = canonicalTarget(path);
             if (!file.exists() || !file.canRead()) return null;
             if (file.length() > MAX_READ_TEXT_BYTES) {
                 Log.w(TAG, "readTextFile: file too large (" + file.length() + " bytes): " + path);
@@ -569,7 +585,7 @@ public class FileIoHelper {
     public String listFiles(String dirPath) {
         try {
             JSONArray result = new JSONArray();
-            File dir = new File(dirPath);
+            File dir = canonicalTarget(dirPath);
             if (!dir.exists() || !dir.isDirectory()) return result.toString();
 
             // TreeMap 按路径去重 File API + MediaStore 结果
@@ -741,7 +757,7 @@ public class FileIoHelper {
     public String getParentPath(String path) {
         try {
             if (path == null || path.isEmpty()) return "";
-            File dir = new File(path);
+            File dir = canonicalTarget(path);
             File parent = dir.getParentFile();
             return parent != null ? parent.getAbsolutePath() : "";
         } catch (Exception e) {

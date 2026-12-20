@@ -1326,29 +1326,37 @@ public class MainActivity extends Activity {
         } else if (pendingStatsPgn != null) {
             final String importedPGN = pendingStatsPgn;
             if (webView != null && importedPGN.length() > 0) {
-                final long myDispatchSeq = _beginStatsImportHandoff(handoffNow, pendingStatsPgnReq);
-                String jsonPGN;
+                // v1.2.4 round-185 (CodeQL js/xss): never interpolate PGN text into a
+                // JavaScript source string. Base64 is a fixed ASCII alphabet, and the
+                // page decodes the UTF-8 bytes with atob + TextDecoder before handing
+                // the string to the existing import/retry dialogs.
+                final String payloadB64;
                 try {
-                    // v1.2.4 round-126: the request number travels with the PGN so the page can
-                    //   skip a duplicate takeover when this script runs again.
-                    jsonPGN = new org.json.JSONObject().put("pgn", importedPGN)
-                            .put("req", pendingStatsPgnReq).toString();
+                    payloadB64 = android.util.Base64.encodeToString(
+                            importedPGN.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                            android.util.Base64.NO_WRAP);
                 } catch (Throwable je) {
-                    Log.e(TAG, "JSON encoding failed for stats import-back PGN", je);
-                    jsonPGN = "{\"pgn\":\"\"}";
+                    Log.e(TAG, "Base64 encoding failed for stats import-back PGN", je);
+                    return;
                 }
+                final long myDispatchSeq = _beginStatsImportHandoff(handoffNow, pendingStatsPgnReq);
                 webView.evaluateJavascript(
                     "(function(){try{" +
+                    "var _b='" + payloadB64 + "';var _s;" +
+                    "try{var _bin=atob(_b);var _u=new Uint8Array(_bin.length);" +
+                    "for(var _i=0;_i<_bin.length;_i++)_u[_i]=_bin.charCodeAt(_i);" +
+                    "_s=new TextDecoder('utf-8').decode(_u);}catch(_de){return 'decode-error';}" +
                     // v1.2.4 round-163 (C1-8): ok/deferred is returned ONLY when JS
                     // actually took the request (boolean true); busy/invalid/refused
                     // returns not-taken so the Java callback retains the pending PGN.
-                    "if(typeof _showStatsImportBackPrompt==='function'){var _d=" + jsonPGN +
-                    ";var _t=_showStatsImportBackPrompt(_d.pgn,_d.req);return _t===true?'ok':'not-taken';}" +
+                    "if(typeof _showStatsImportBackPrompt==='function'){" +
+                    "var _t=_showStatsImportBackPrompt(_s," + pendingStatsPgnReq + ");" +
+                    "return _t===true?'ok':'not-taken';}" +
                     // Page not ready: hand the PGN to the JS-side retry/discard
                     // dialog so it is owned by JS rather than a static field.
                     "if(typeof _showStatsPgnHandoffPrompt==='function'){" +
-                    "var _h=_showStatsPgnHandoffPrompt(" + org.json.JSONObject.quote(importedPGN) + "," + pendingStatsPgnReq +
-                    ");return _h===true?'deferred':'not-taken';}" +
+                    "var _h=_showStatsPgnHandoffPrompt(_s," + pendingStatsPgnReq + ");" +
+                    "return _h===true?'deferred':'not-taken';}" +
                     "return 'unavailable';}catch(e){return 'error';}})()",
                     new android.webkit.ValueCallback<String>() {
                         @Override public void onReceiveValue(String v) {

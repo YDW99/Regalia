@@ -2334,15 +2334,15 @@ const hr=co==='white'?7:0;
 // would only generate castling if `gameVariant === 'chess960'`, which is not
 // set when the user enters Setup mode from a standard-chess game. Now the
 // Chess960 rule is used universally, so castling works regardless of variant.
-if(typeof isChess960CastlingLegal==='function'){
-  if(r===hr){
-    if(s.castlingRights[co+'Kingside']&&isChess960CastlingLegal(s,co,'kingside'))mv.push({row:hr,col:6,castle:'kingside'});
-    if(s.castlingRights[co+'Queenside']&&isChess960CastlingLegal(s,co,'queenside'))mv.push({row:hr,col:2,castle:'queenside'});
-  }
-}else{
-  // Fallback (only used if chess960.js failed to load): original standard-chess logic
-  if(r===hr&&c===4){const cr=s.castlingRights;if(cr[co+'Kingside']&&!b[hr][5]&&!b[hr][6]&&b[hr][7]&&b[hr][7].type==='rook'&&b[hr][7].color===co&&!sqAttackedFast(b,{row:hr,col:4},opp)&&!sqAttackedFast(b,{row:hr,col:5},opp)&&!sqAttackedFast(b,{row:hr,col:6},opp)){mv.push({row:hr,col:6,castle:'kingside'});}if(cr[co+'Queenside']&&!b[hr][3]&&!b[hr][2]&&!b[hr][1]&&b[hr][0]&&b[hr][0].type==='rook'&&b[hr][0].color===co&&!sqAttackedFast(b,{row:hr,col:4},opp)&&!sqAttackedFast(b,{row:hr,col:3},opp)&&!sqAttackedFast(b,{row:hr,col:2},opp))mv.push({row:hr,col:2,castle:'queenside'})}
-}}
+// v1.2.4 round-185: chess960.js is always concatenated into the same inline
+// script and loaded before any move is generated, so the former
+// `typeof isChess960CastlingLegal === 'function'` guard and its duplicated
+// standard-chess fallback were unreachable. Keep the single Chess960-aware rule.
+if(r===hr){
+  if(s.castlingRights[co+'Kingside']&&isChess960CastlingLegal(s,co,'kingside'))mv.push({row:hr,col:6,castle:'kingside'});
+  if(s.castlingRights[co+'Queenside']&&isChess960CastlingLegal(s,co,'queenside'))mv.push({row:hr,col:2,castle:'queenside'});
+}
+}
 else{const dirs=p.type==='rook'?DIR_ROOK:p.type==='bishop'?DIR_BISHOP:DIR_QUEEN;for(const[dr,dc]of dirs){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){if(!b[nr][nc])mv.push({row:nr,col:nc});else{if(b[nr][nc].color!==co){mv.push({row:nr,col:nc});}break}nr+=dr;nc+=dc}}}
 return mv}
 // Optimized: uses makeMvInPlace/unmakeMv instead of cloneB per candidate move

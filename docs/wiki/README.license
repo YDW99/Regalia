@@ -59,3 +59,6 @@ v1.2.4 round-114 (2026-12-06): wiki source synchronization.
 v1.2.4 round-180 (2026-12-20): added Accessibility.md (WCAG 2.1 AA conformance,
 token register, known exceptions and H-group device-verification status);
 the wiki source page count is now 19; no license classification change.
+v1.2.4 round-184 (2026-12-20): Architecture.md, Code-Map.md, Known-Issues.md, Security-Posture.md, Verification.md and Engine-Integration.md updated for Java scale and round-184 facts; no license classification change.
+
+v1.2.4 round-185 (2026-12-20): wiki facts and round-185 notes synchronised (Architecture, Code-Map, Known-Issues, Security-Posture, Accessibility, Engine-Integration, Verification); 19 wiki pages + this ledger remain AGPL v3; no license classification change.

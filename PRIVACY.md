@@ -1,6 +1,38 @@
-> **交付轮次**：本文件已同步至 **round-179**（2026-12-19），最近新增的披露条目为下方 round-179；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储中，但 schema v2/v3 会保存下述更多对局状态（v3 另外只保存「当时在复盘第几步」的整数）；新增／补全的 Toast 与对话框只显示本地结果。当前清单见 `PATCH-NOTES.md` 顶部，历史记录保持 append-only。
+> **交付轮次**：本文件已同步至 **round-185**（2026-12-20），最近新增的披露条目为下方 round-180～185 汇总及 round-179；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
 
 # Privacy Policy — Regalia
+
+## v1.2.4 round-180–185 (2026-12-20)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** All changes remain local to the device; the only network path is still
+the optional Lichess tablebase lookup described in earlier entries.
+
+- **Round-180 accessibility preferences and font scale.** The app follows the
+  Android system font scale (`setTextZoom`) and exposes accessibility labels for
+  the board, dialogs and Statistics page. No new device data is read beyond the
+  existing WebView settings; all accessibility state stays in memory.
+- **Round-182/185 high-contrast preference.** The new `◐ 高对比度 / High contrast`
+  switch stores only `on` or `off` under the local key
+  `Regalia_a11y_contrast` (SharedPreferences KV `kv_Regalia_a11y_contrast` and
+  `localStorage`). It is not transmitted. Toggling on the Statistics page now
+  also shows a local bilingual Toast; no clipboard or network write occurs.
+- **Round-183/185 local file writes.** `AtomicFileStore` two-phase publish and
+  the round-185 reused UTF-8 encoder/canonical-path checks operate only on local
+  app files; canonical containment checks for PGN cache children and file I/O
+  paths prevent path aliases from escaping the cache/files roots. No new
+  external storage location is accessed.
+- **Round-184/185 diagnostics and bridge hardening.** URL logs are redacted to
+  `scheme://host` before logging; SAF and statistics logs keep the existing
+  redaction markers; six unreferenced JavaScript bridge methods were removed.
+  The Statistics PGN hand-off now travels in-process as Base64 through the
+  existing Binder/locally hosted page boundary and is decoded with
+  `TextDecoder('utf-8')`; no PGN or move history is sent off-device.
+- **Round-185 chess rules.** Chess960 castling legality is routed through the
+  single local `isChess960CastlingLegal` check; no data-flow or privacy change.
+- **Round-185 bundle pin.** `chess.html` SHA-256 `1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25` / 2,104,905 bytes /
+  34,254 LF; documentation and manual figures were synchronised in the same
+  local delivery.
 
 ## v1.2.4 round-179 (2026-12-19)
 

@@ -104,6 +104,13 @@ round-183（R2/P1/S2）为 `AtomicFileStore` 增加 `PreparedWrite` 两段式发
 - **锁域与通知票据（184-C）**：`EngineService` 的 owner 发布与 WakeLock 获取合并到同一 `serviceOwnerLock` 临界段，锁顺序固定 `serviceOwnerLock → EngineService.class`；通知序列号使旧线程的迟到投递无法覆盖新通知或回退 `lastStatusInfo`。`MainActivity` 强制 flush 与去重 token 解耦，降低内存紧张/销毁时漏写风险；`stats.html` 宿主的 `StatsActivity` 镜像主页面 `FORCE_DARK_OFF` 反射保护，避免深色强制策略影响统计页可读性。
 - **桥接面收敛（184-E）**：移除 6 个零引用桥接方法，当前声明 103 个（`StockfishNative` 88 + `StatsActivity` 15）；`HapticManager` 缓存 `Vibrator` 可用性（184-F），避免每次触觉反馈重复系统服务查询。
 
+## round-185 加固补充
+
+- **UTF-8 写入器复用（185-B）**：`AtomicFileStore.writeTempPayload()` 复用单一 `CharsetEncoder`（`REPLACE` + `?`、每块 `reset()`）、只读 `CharBuffer` 视图与固定 `ByteBuffer`；不拆分代理对，保留累计字节上限与 `fsync`；`prepareUtf8()`/`fsyncDirectoryBestEffort()` canonical 化目标/目录，`PreparedWrite` 记录 `canonicalTarget`。
+- **canonical 路径 containment（185-C）**：`PgnCacheManager.cacheFile()` 拒绝空名、`.`、`..`、`/`、`\` 与 NUL，并以 `cacheDir.getCanonicalFile()` 与 `candidate.getParentFile()` 等值校验绑定所有缓存子文件；`FileIoHelper.canonicalTarget()` 拒绝空/相对路径，统一 `writeTextFile`/`readTextFile`/`listFiles`/`getParentPath` 的目标规范化。
+- **统计回传去脚本拼接（185-C）**：`MainActivity` 回传统计 PGN 不再使用 `JSONObject.quote` 拼接 JS，而是以 `Base64.NO_WRAP` 传递固定算法字符串并由页面 `atob`+`Uint8Array`+`TextDecoder('utf-8')` 解码；编码失败记录日志并保留待重试，不丢数据。
+- **验证器 ReDoS/CodeQL 闭环**：7 个 verifier 文件以线性 `_extractFirstInlineScript` 字符扫描替代回溯正则并删除旧 `codeql[...]` 抑制注释；对应行为契约由 `round185-fix-contract-test.js` 覆盖。`AtomicFileStore.java:159` 经人工分诊为 CodeQL 注释归属误报，未添加抑制注释。
+
 ## 隐私
 
 不收集任何个人数据，无账号、无埋点、无广告 SDK。完整法定口径见仓库的 [PRIVACY.md](https://github.com/YDW99/Regalia/blob/upload/PRIVACY.md)。

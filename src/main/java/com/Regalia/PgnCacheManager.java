@@ -36,6 +36,7 @@ import org.json.JSONArray;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
@@ -146,6 +147,31 @@ public class PgnCacheManager {
     /** 获取 PGN 缓存目录（构造时已创建；v1.2.3 round-44 (E10) 返回缓存字段） */
     public File getCacheDir() {
         return cacheDir;
+    }
+
+    /**
+     * v1.2.4 round-185 (CodeQL js/path-injection): single canonical boundary for every
+     * PGN-cache child path. All callers pass a sanitized name and a fixed suffix; the
+     * candidate must still canonicalize directly under cacheDir (no traversal/symlink escape).
+     * Returns null when the cache directory/name/canonical parent check fails.
+     */
+    private File cacheFile(String safeName, String suffix) {
+        if (cacheDir == null || safeName == null || safeName.isEmpty()
+                || ".".equals(safeName) || "..".equals(safeName)
+                || safeName.indexOf('/') >= 0 || safeName.indexOf('\\') >= 0
+                || safeName.indexOf('\0') >= 0) return null;
+        try {
+            File canonicalDir = cacheDir.getCanonicalFile();
+            File candidate = new File(canonicalDir, safeName + suffix).getCanonicalFile();
+            if (!canonicalDir.equals(candidate.getParentFile())) {
+                Log.w(TAG, "cacheFile rejected a path outside pgn_cache"); // mobsf-ignore: android_logging
+                return null;
+            }
+            return candidate;
+        } catch (IOException | SecurityException e) {
+            Log.w(TAG, "cacheFile canonicalization failed"); // mobsf-ignore: android_logging
+            return null;
+        }
     }
 
     /**
@@ -279,7 +305,8 @@ public class PgnCacheManager {
                 Log.w(TAG, "save refused: content exceeds per-file write cap (" + pgn.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
                 return false;
             } // mobsf-ignore: android_logging
-            File file = new File(getCacheDir(), safe + ".pgn");
+            File file = cacheFile(safe, ".pgn");
+            if (file == null) return false;
             if (!AtomicFileStore.isTwoPhasePublishEnabled()) {
                 return saveLegacy(file, safe, pgn);
             }
@@ -345,8 +372,8 @@ public class PgnCacheManager {
         // round-159 (N69): no cache directory — never fall back to a CWD-relative path.
         if (cacheDir == null) return null;
         try {
-            File file = new File(getCacheDir(), safe + ".pgn");
-            if (!file.exists() || !file.isFile()) return null;
+            File file = cacheFile(safe, ".pgn");
+            if (file == null || !file.exists() || !file.isFile()) return null;
             try (FileInputStream fis = new FileInputStream(file);
                  InputStreamReader reader = new InputStreamReader(fis, "UTF-8");
                  StringWriter sw = new StringWriter()) {
@@ -376,7 +403,9 @@ public class PgnCacheManager {
     private boolean deleteLocked(String safe) {
         if (safe == null) return false;
         if (cacheDir == null) return false; // round-154 (N85): never delete on a relative path
-        File file = new File(getCacheDir(), safe + ".pgn");
+        File file = cacheFile(safe, ".pgn");
+        File tagsFile = cacheFile(safe, ".tags.json");
+        if (file == null || tagsFile == null) return false;
         // v1.2.3 round-13 (P2): track any deletion so orphan tags cleanup
         //   is reported as success. Previously the method returned only
         //   pgnDeleted, so a successful tags-only cleanup (e.g. after a
@@ -392,7 +421,6 @@ public class PgnCacheManager {
             anyDeleted = anyDeleted || pgnDeleted;
         }
         // 同时删除关联的标签文件
-        File tagsFile = new File(getCacheDir(), safe + ".tags.json");
         if (tagsFile.exists()) {
             boolean tagsDeleted = tagsFile.delete();
             if (!tagsDeleted) {
@@ -494,8 +522,9 @@ public class PgnCacheManager {
         // v1.2.4 round-112 (F-03): declared OUTSIDE the try block so the
         //   catch block below can tell whether the rename already happened
         //   (the file is on disk under the NEW name) or not.
-        File oldFile = new File(getCacheDir(), oldSafe + ".pgn");
-        File newFile = new File(getCacheDir(), newSafe + ".pgn");
+        File oldFile = cacheFile(oldSafe, ".pgn");
+        File newFile = cacheFile(newSafe, ".pgn");
+        if (oldFile == null || newFile == null) return STATUS_FAILED;
         try {
             synchronized (CACHE_LOCK) {
                 if (!oldFile.exists()) return STATUS_FAILED;
@@ -530,11 +559,17 @@ public class PgnCacheManager {
                 AtomicFileStore.fsyncDirectoryBestEffort(getCacheDir());
                 // 同时重命名标签文件（v1.2.4 round-85/SonarCloud S3776: 迁移逻辑
                 //   抽取到 migrateTagsOnRename，返回标签是否丢失）
-                File oldTags = new File(getCacheDir(), oldSafe + ".tags.json");
+                File oldTags = cacheFile(oldSafe, ".tags.json");
                 boolean tagsLost = false;
-                if (oldTags.exists()) {
-                    File newTags = new File(getCacheDir(), newSafe + ".tags.json");
-                    tagsLost = migrateTagsOnRename(oldTags, newTags, oldSafe);
+                if (oldTags == null) {
+                    tagsLost = true;
+                } else if (oldTags.exists()) {
+                    File newTags = cacheFile(newSafe, ".tags.json");
+                    if (newTags == null) {
+                        tagsLost = true;
+                    } else {
+                        tagsLost = migrateTagsOnRename(oldTags, newTags, oldSafe);
+                    }
                 }
                 if (tagsLost) {
                     Log.w(TAG, "PGN renamed but tags lost/failed: " + oldSafe + " -> " + newSafe); // mobsf-ignore: android_logging
@@ -608,9 +643,10 @@ public class PgnCacheManager {
      *         be removed and the caller must refuse the operation.
      */
     private boolean clearOrphanTagsIfPresent(String safeName) {
-        File tagsFile = new File(getCacheDir(), safeName + ".tags.json");
+        File tagsFile = cacheFile(safeName, ".tags.json");
+        File pgnFile = cacheFile(safeName, ".pgn");
+        if (tagsFile == null || pgnFile == null) return false;
         if (!tagsFile.exists()) return true;              // 没有标签文件 —— 无孤儿
-        File pgnFile = new File(getCacheDir(), safeName + ".pgn");
         if (pgnFile.exists()) return true;                // 标签属于一个活着的条目 —— 不是孤儿
         return tagsFile.delete();
     }
@@ -686,7 +722,8 @@ public class PgnCacheManager {
         if (safe == null) return false;
         if (cacheDir == null) return false; // round-154 (N85): no directory, no sidecar path
         try {
-            File tagsFile = new File(getCacheDir(), safe + ".tags.json");
+            File tagsFile = cacheFile(safe, ".tags.json");
+            if (tagsFile == null) return false;
             JSONArray arr;
             if (tagsJson == null || tagsJson.trim().isEmpty()) {
                 arr = new JSONArray();
@@ -813,8 +850,8 @@ public class PgnCacheManager {
         // round-159 (N69): no cache directory — never fall back to a CWD-relative path.
         if (cacheDir == null) return "[]";
         try {
-            File tagsFile = new File(getCacheDir(), safe + ".tags.json");
-            if (!tagsFile.exists() || !tagsFile.isFile()) return "[]";
+            File tagsFile = cacheFile(safe, ".tags.json");
+            if (tagsFile == null || !tagsFile.exists() || !tagsFile.isFile()) return "[]";
             if (tagsFile.length() > MAX_TAGS_FILE_BYTES) {
                 Log.w(TAG, "getTags refused: file exceeds per-file read cap (" + tagsFile.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
                 return "[]";

@@ -2,7 +2,7 @@
 
 > **适用范围**：v1.2.4 (versionCode 10204) · 固定审查基线 `a04b7c0` + round-113 工作树
 > **事实来源**：`src/main/java/com/Regalia/`、`src/main/assets/chess.src/`
-> **最后核对**：2026-12-06 · 核对方式：`wiki-facts.py`；逐文件只列职责，不钉易漂移行数
+> **最后核对**：2026-12-20 · 核对方式：`wiki-facts.py`；逐文件只列职责，不钉易漂移行数
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
@@ -13,23 +13,22 @@
 
 ## Java 层（`src/main/java/com/Regalia/`）
 
-**<!-- fact:java-lines -->22412<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。逐文件行数会随修复变化，下表只列稳定职责；需要行数时运行 `wc -l src/main/java/com/Regalia/*.java`。
+**<!-- fact:java-lines -->22511<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。逐文件行数会随修复变化，下表只列稳定职责；需要行数时运行 `wc -l src/main/java/com/Regalia/*.java`。
 
 | 文件 | 职责 |
 |---|---|
 | `StockfishNative.java` | **引擎门面**：`@JavascriptInterface` 桥接、引擎生命周期、UCI 解析、偏好持久化 |
-| `MainActivity.java` | WebView 宿主、沉浸式模式、生命周期、SAF 文件选择 |
-| `MainActivity.java` | WebView 宿主、沉浸式模式、生命周期、SAF 文件选择；round-184 起强制 flush 不消费去重 token |
+| `MainActivity.java` | WebView 宿主、沉浸式模式、生命周期、SAF 文件选择；round-184 起强制 flush 不消费去重 token；round-185 统计回传 PGN 改 Base64 + TextDecoder |
 | `StatsActivity.java` | 统计页的全屏 WebView；round-184 起镜像主页面 `FORCE_DARK_OFF` 并统一 URL 日志脱敏 |
-| `PgnCacheManager.java` | PGN 缓存 CRUD、重命名、LRU 淘汰；round-183 起 `save()`/`setTags()` 两段式发布（锁外 prepare / 锁内 commit，带回退开关） |
+| `PgnCacheManager.java` | PGN 缓存 CRUD、重命名、LRU 淘汰；round-183 起 `save()`/`setTags()` 两段式发布（锁外 prepare / 锁内 commit，带回退开关）；round-185 `cacheFile()` canonical 子路径 containment |
 | `EngineConfigHelper.java` | 引擎配置：autoConfig、硬件探测、难度设置、选项应用与还原；round-184 起持久化失败早退，难度去重三分支共享 `_engineOptionSendLock` 并在配置变更入口失效 |
 | `EngineService.java` | 前台服务，保证引擎在后台存活；round-184 起 `publishServiceRunning`/`onCreate` 统一 `serviceOwnerLock` 顺序，通知序号拒绝过期投递 |
 | `EngineSettingsHelper.java` | 引擎设置查询 / 导出 / 导入 |
 | `EngineHealthMonitor.java` | 引擎响应时间与恢复计数状态 |
 | `EngineProcessManager.java` | 引擎二进制 `chmod` 可执行 |
-| `FileIoHelper.java` | 文本读写、MediaStore；round-184 起含 URL 日志脱敏 `redactUrlForLog` 与 `getExportPath` 空目录防护 |
+| `FileIoHelper.java` | 文本读写、MediaStore；round-184 起含 URL 日志脱敏 `redactUrlForLog` 与 `getExportPath` 空目录防护；round-185 `canonicalTarget()` 拒绝空/相对路径 |
 | `SafPickerHelper.java` | SAF 文件选择器（导出 / 导入）；round-184 起线程启动异常走失败回执，导出日志脱敏 |
-| `AtomicFileStore.java` | **共享原子 UTF-8 写**：临时文件 → fsync → `Os.rename`；round-183 增加 `PreparedWrite` + `prepareUtf8()`/`commit()`/`abort()` 两段式发布。持久化应优先使用它 |
+| `AtomicFileStore.java` | **共享原子 UTF-8 写**：临时文件 → fsync → `Os.rename`；round-183 增加 `PreparedWrite` + `prepareUtf8()`/`commit()`/`abort()` 两段式发布；round-185 复用单个 `CharsetEncoder`/只读缓冲并 canonical 化目标与目录。持久化应优先使用它 |
 | `PermissionHelper.java` | 运行时权限检查与请求 |
 | `JsBridgeGateway.java` | 沙箱路径校验、UCI 白名单 |
 | `HapticManager.java` | 触觉反馈 |

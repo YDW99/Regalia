@@ -1,8 +1,8 @@
 # 无障碍（WCAG 2.1 AA）
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 round-182（2026-12-20，基线 `upload@a4b2714`）
+> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 round-185（2026-12-20，基线 `upload@1891c196`）
 > **事实来源**：`src/main/assets/chess.src/`、`src/main/assets/stats.html`、`src/main/java/com/Regalia/`、`verifier/v13/round182-a11y-contrast-test.js`、`verifier/v13/round180-a11y-contract-test.js`、`verifier/runs/round180-a11y-chromium.json`
-> **最后核对**：2026-12-20 · 核对方式：round-182 本地实跑 44/44 + 源码逐条核对
+> **最后核对**：2026-12-20 · 核对方式：round-182 本地实跑 44/44、round-185 契约 38/38 + 源码逐条核对
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
@@ -124,6 +124,9 @@ round-180 把 chess 主页面、统计页面与 Android WebView 外壳按 WCAG 2
   统计页 B01–B15、Java 桥接 C01–C05），覆盖默认 ON、切换 off/on、`aria-checked`、
   `dataset.a11yContrast`、`localStorage`/SharedPreferences 双写、原生优先于陈旧
   `localStorage`、跨页同步入口及 `StatsActivity` 的 `@JavascriptInterface` 方法。
+
+#### round-185（统计页 Toast 对齐）
+- 统计页切换高对比度时调用 `_showStatsToast(T(on?'contrast_on':'contrast_off'))`，新增双语 key `contrast_on` / `contrast_off`；Toast 使用固定 `_statsToast` id，连续切换会移除旧 banner/timer 而不是叠加。该通知为 `role="status"` 的自动消失提示，不注册模态层、不拦截返回键；主页面原有的对比度 Toast 与无障碍语义保持不变。
 
 - **FEN 芯片语义**：`#fenChip` 位于 `.pgn-display[role=listbox]` 内，必须是 listbox 允许的子角色，因此实现为 `role="option"` + `aria-selected` + `data-move-idx="fen"`，与主线/变着共享 roving tabindex 与方向键模型（`aria-label` 同时包含可见 FEN 文本，满足 2.5.3 标签包含名称）。这样 `aria-required-children` 为 0，且 FEN 起始局面是走法列表的第一个键盘可达项。
 - **axe incomplete 登记**：`color-contrast` incomplete 全部来自棋盘格/棋子的 CSS 渐变背景（64 个坐标 + 当前局面 17 个棋子 + h1 + 4 个顶栏按钮 = 86）；深色 86 ≤ 审计基线 87，浅色 86 ≤ 基线 105；其余状态与数据变体的 incomplete 计数保存在 `verifier/runs/round180-a11y-chromium.json`，未将其误报为 violations=0 的通过项，而是逐项登记为“无法自动判定，需人工/真机复核”的残留。

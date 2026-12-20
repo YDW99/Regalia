@@ -1,9 +1,9 @@
-> **当前 bundle 摘要（round-182，2026-12-20）**：`chess.html` SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`
-> / 2105333 B / 34254 LF。下方变更台账**不是单一顺序**，分三段：
-> **当前交付手册摘要（round-182 复算，2026-12-20）**：`Regalia-v1.2.4-manual-en.html` 3512568 B /
-> SHA-256 `d9808105f68e2ddb12c5f9300643657ea7460e3158b03abf6681aae5218ed2ea`；
-> `Regalia-v1.2.4-manual-zh.html` 3414426 B / SHA-256
-> `f45c53271ce3ee7c504c044be1606c3c3a21e760ca259a3ea30f78e0221d8155`。
+> **当前 bundle 摘要（round-185，2026-12-20）**：`chess.html` SHA-256 `1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25`
+> / 2104905 B / 34254 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前交付手册摘要（round-185 复算，2026-12-20）**：`Regalia-v1.2.4-manual-en.html` 3488585 B /
+> SHA-256 `cdca099cc2e079b96c6445e7c0fa53a4c1e3c66c61b604b3d8664552dcb02805`；
+> `Regalia-v1.2.4-manual-zh.html` 3387652 B / SHA-256
+> `8032482eaf8c9171055adc583c8cc336bc8ac2239ceee3e866caef464905332d`。
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -1252,3 +1252,7 @@ v1.2.4 round-179 (2026-12-19): Manual artifacts (zh/en v1.2.4 HTML) updated to m
 v1.2.4 round-180 (2026-12-20): Manual zh/en v1.2.4 HTML bundle digest line updated; no license classification change; chess.html pin b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331.
 v1.2.4 round-181 (2026-12-20): Manual zh/en v1.2.4 HTML bundle digest line updated to round-181 bundle; no license classification change; chess.html pin b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331.
 v1.2.4 round-182 (2026-12-20): Manual zh/en v1.2.4 HTML bundle digest line updated to round-182 bundle and manual digests re-signed; no license classification change; chess.html pin 25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b.
+
+v1.2.4 round-184 (2026-12-20): Manual artifacts unchanged; no license classification change; chess.html pin unchanged 25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b.
+
+v1.2.4 round-185 (2026-12-20): Manual zh/en v1.2.4 HTML updated — current-DOM figures for title bar, main toolbar and Statistics, contrast/accessibility section, round-180 to round-185 changelog with newest-to-oldest ordering and corrected Phase 72 placement; no license classification change; chess.html pin 1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25. Current manual digests: en 3488585 B / cdca099cc2e079b96c6445e7c0fa53a4c1e3c66c61b604b3d8664552dcb02805; zh 3387652 B / 8032482eaf8c9171055adc583c8cc336bc8ac2239ceee3e866caef464905332d.

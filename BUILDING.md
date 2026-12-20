@@ -3,6 +3,26 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-185 当前发布身份（2026-12-20）— Current release identity
+
+| 项目 | 当前值 |
+|---|---|
+| versionName / versionCode | `1.2.4` / `10204` |
+| ABI | `arm64-v8a` only（minSdk 23 / target & compileSdk 35 / NDK 27.2.12479018 / CMake 3.31.6） |
+| `src/main/assets/chess.html` | **34,254 LF / 2,104,905 B** / SHA-256 `1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25`（`build-chess.py` 两次重建逐字节一致） |
+| Stockfish engine | official `sf_19` `stockfish-android-arm64-universal`（`libstockfish.so`）— 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| 签名 | release keystore（alias `regalia`），v1 + v2 + v3 三签；签名材料不入库 |
+| 16KB page size | 引擎二进制保持官方 `sf_19` 原字节、不重链接（4KB 对齐），16KB 设备不在支持范围（见 PRIVACY.md / Known-Issues） |
+| APK 内 native 库 | 恰好三个：`libstockfish.so`、`libengine_bridge.so`（本仓 `engine_jni.cpp` 构建）、`libc++_shared.so` |
+| 桥接 API 规模 | `@JavascriptInterface` 声明 **103** 个（唯一方法名 97）；`StockfishNative` **88** + `StatsActivity` **15** = 103（round-185 未改桥接签名） |
+| 本地构建工具链 | JDK 17（`/tmp/jdk17/jdk-17.0.21.1+2`）、Gradle wrapper 8.11.1、Android SDK platform 35 / build-tools 35.0.0、NDK 27.2.12479018、CMake 3.31.6、Node 24 |
+| 本地交付 APK | `Regalia-v1.2.4-round185-release.apk`（release、arm64-v8a、使用上传的 `apk key.zip` 中 `regalia` 密钥签名；SHA-256 与 v1/v2/v3 校验见下方 round-185 验证记录） |
+
+> round-185（185-A–185-D）改动了 `src/main/assets/chess.src/game-logic.js`（Chess960 易位合法性调用收口）、`stats.html`（高对比度双语 Toast），并重建 `chess.html`；Java 侧改动 `AtomicFileStore.java`（单 `CharsetEncoder` 复用缓冲 + canonical 目标）、`PgnCacheManager.java`（canonical 缓存子路径校验）、`FileIoHelper.java`（`canonicalTarget`）、`MainActivity.java`（统计数据回传 PGN 改 Base64 + TextDecoder）；同步中英文手册、README 目录树、PRIVACY、许可台账、wiki facts 与 verifier 文档。版本号保持 `1.2.4` / `10204`，不修改 workflow、`build.gradle` 或版本属性。
+>
+> 验证记录（2026-12-20 实跑）：`round114-run-all.py` **19 scripts / 1151 PASS**（含新增 `round185-fix-contract-test.js` 38 条）；`round115-run-all.py` **5 scripts / 194 PASS**；`round112-run-all.py` OK（8 checks）；`round116-run-all.py` **3 scripts / 37 PASS**；v13/v11 `source-gate.py` **40/40、27/27**；v13/v11 `integration-tests.py` **20/20、19/19**；`source-checks.py` **28/28**；`atomic-file-store-test.py` **20/20（96 concurrent writes）**；`syntax-checks.py` OK（10 JS modules / 1 inline script / 42 Python files）；`wiki-facts.py` OK、`wiki-links.py` **19 pages / 140 links**、`wiki-ledger.py` OK（2104905 B / 34254 LF）；其余 workflow 门禁（eval/draw/RAV/PERFT/EP/MultiPV/NAG/deep-clone/o04/o07/round96/round113-workflow/round112-o03/batch/concurrency/negative/forbidden-suffix）全部 EXIT 0。
+> release APK：`Regalia-v1.2.4-round185-release.apk` — **82,065,335 B** / SHA-256 `2253ba5acd6f6bc7a238a32e68c9f049ed3c66c330cc966ea32ab3035f3cfcf2`；`apksigner verify --verbose --print-certs` 报告 v1=true、v2=true、v3=true、v3.1=false、v4=false，1 个 signer（CN=Regalia，RSA 4096），证书 SHA-256 `45:BC:6D:36:C9:FC:FF:8E:F9:E5:5F:51:0B:43:BC:E4:4C:B8:54:EA:4B:2F:23:5A:0F:49:55:DA:05:A8:D8:BC` 与上传 keystore 一致；`zipalign -c -P 16 -v 4` 成功；APK 内 `libstockfish.so` SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` 与官方 `sf_19` 输入逐字节一致；`aapt2 dump badging` 为 `com.Regalia` / versionName `1.2.4` / versionCode `10204` / minSdk 23 / targetSdk 35。
+
 ## v1.2.4 round-184 当前发布身份（2026-12-20）— Current release identity
 
 | 项目 | 当前值 |

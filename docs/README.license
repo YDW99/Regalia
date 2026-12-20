@@ -10,7 +10,7 @@ AGPL v3 (see the root LICENSE file for the full text):
   - round96-ROB-01-design-review.md      round-96 design review record
   - round96-W5-r67-bench.md              round-96 benchmark record
   - round98-sonarcloud-triage.md         round-98 SonarCloud triage ledger
-  - wiki/                                 18 wiki source pages; see wiki/README.license
+  - wiki/                                 19 wiki source pages; see wiki/README.license
 
 No third-party source, no generated artefact and no binary is stored here.
 The Kimi Code Reviewer action itself is consumed from upstream at a pinned
@@ -29,3 +29,5 @@ registration only, the 27 / 38 check counts are unchanged.)
 Registering it required a v11/v13 allowed_exact RANGE REGISTRATION entry,
 which is a scope registration only: the 27 / 38 check counts are unchanged
 and no security assertion was relaxed.)
+
+(v1.2.4 round-185 (2026-12-20): wiki source page count corrected to 19 (Accessibility.md was added in round-180 and the directory ledger already records it). docs/wiki/ facts and round-185 notes synchronised; bundle pin 1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25 (2,104,905 B / 34,254 LF); no classification change.)
