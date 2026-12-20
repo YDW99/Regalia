@@ -1,0 +1,294 @@
+# latest runs
+50570188028	Semgrep	push	in_progress		f0a6b101b727579eb66c3aed8e28a5f23e80791d	2026-12-20T02:24:39Z	2026-12-20T02:24:47Z
+50570187892	PMD Java Code Analysis	push	in_progress		f0a6b101b727579eb66c3aed8e28a5f23e80791d	2026-12-20T02:24:39Z	2026-12-20T02:24:48Z
+50570187880	Android CI	push	in_progress		f0a6b101b727579eb66c3aed8e28a5f23e80791d	2026-12-20T02:24:39Z	2026-12-20T02:24:46Z
+50570187870	round-181 retry status probe	push	in_progress		f0a6b101b727579eb66c3aed8e28a5f23e80791d	2026-12-20T02:24:39Z	2026-12-20T02:24:46Z
+50570187848	CodeQL Advanced	push	queued		f0a6b101b727579eb66c3aed8e28a5f23e80791d	2026-12-20T02:24:39Z	2026-12-20T02:24:39Z
+50570186932	Automatic Dependency Submission (Gradle)	dynamic	in_progress		f0a6b101b727579eb66c3aed8e28a5f23e80791d	2026-12-20T02:24:39Z	2026-12-20T02:24:48Z
+50569821385	Automatic Dependency Submission (Gradle)	dynamic	completed	success	11a741e93d200f9a14fbbb5563fc7dab5707101a	2026-12-20T02:20:42Z	2026-12-20T02:21:46Z
+50569821052	Auto Unzip Folder to Root	workflow_dispatch	completed	failure	11a741e93d200f9a14fbbb5563fc7dab5707101a	2026-12-20T02:20:42Z	2026-12-20T02:23:16Z
+50569797691	round-181 SAF harness direct sync	push	completed	success	0c0d9539958419035657e7ff6e6120b371c477b9	2026-12-20T02:20:27Z	2026-12-20T02:20:44Z
+50569797621	PMD Java Code Analysis	push	completed	success	0c0d9539958419035657e7ff6e6120b371c477b9	2026-12-20T02:20:27Z	2026-12-20T02:21:05Z
+50569797615	Android CI	push	completed	success	0c0d9539958419035657e7ff6e6120b371c477b9	2026-12-20T02:20:27Z	2026-12-20T02:21:50Z
+50569797609	CodeQL Advanced	push	completed	success	0c0d9539958419035657e7ff6e6120b371c477b9	2026-12-20T02:20:27Z	2026-12-20T02:22:35Z
+50569797604	Semgrep	push	completed	success	0c0d9539958419035657e7ff6e6120b371c477b9	2026-12-20T02:20:27Z	2026-12-20T02:20:59Z
+50569796653	Automatic Dependency Submission (Gradle)	dynamic	completed	success	0c0d9539958419035657e7ff6e6120b371c477b9	2026-12-20T02:20:26Z	2026-12-20T02:21:26Z
+50569643845	Automatic Dependency Submission (Gradle)	dynamic	completed	success	521b7d0e13965f8ec9c191bc718f6bba78da30e0	2026-12-20T02:18:50Z	2026-12-20T02:19:48Z
+50569626287	round-181 gate log tail probe	push	completed	success	585ba5e847727f87e56a868768280a586ae97129	2026-12-20T02:18:37Z	2026-12-20T02:18:51Z
+50569626209	Semgrep	push	completed	success	585ba5e847727f87e56a868768280a586ae97129	2026-12-20T02:18:37Z	2026-12-20T02:19:11Z
+50569626173	PMD Java Code Analysis	push	completed	success	585ba5e847727f87e56a868768280a586ae97129	2026-12-20T02:18:37Z	2026-12-20T02:19:27Z
+50569626159	CodeQL Advanced	push	completed	success	585ba5e847727f87e56a868768280a586ae97129	2026-12-20T02:18:37Z	2026-12-20T02:20:35Z
+50569626120	Android CI	push	completed	success	585ba5e847727f87e56a868768280a586ae97129	2026-12-20T02:18:37Z	2026-12-20T02:20:25Z
+# latest Auto Unzip run=50569821052
+completed	failure	11a741e93d200f9a14fbbb5563fc7dab5707101a	2026-12-20T02:20:42Z	2026-12-20T02:23:16Z	1
+JOB	156038903506	verifier_gate	completed	failure
+  STEP	1	Set up job	completed	success
+  STEP	2	Checkout	completed	success
+  STEP	3	Set up JDK 17 (round-112 Java guardrails)	completed	success
+  STEP	4	Record gate provenance	completed	success
+  STEP	5	Fetch fixed baseline object	completed	success
+  STEP	6	Check if upload.zip exists	completed	success
+  STEP	7	Initialize candidate tree and channel manifests	completed	success
+  STEP	8	Validate ZIP file (structural preflight)	completed	success
+  STEP	9	Overlay approved ZIP members onto the candidate tree	completed	success
+  STEP	10	Package the gated candidate tree	completed	success
+  STEP	11	Freeze artifacts and build isolated gate tree	completed	success
+  STEP	12	Run verifier battery	completed	failure
+  STEP	13	Upload the gated candidate tree	completed	skipped
+  STEP	25	Post Set up JDK 17 (round-112 Java guardrails)	completed	success
+  STEP	26	Post Checkout	completed	success
+  STEP	27	Complete job	completed	success
+JOB	156039675947	unzip_and_commit	completed	skipped
+# verifier job=156038903506
+# markers
+686:2026-12-20T02:21:18.8678142Z [36;1m                print(f"::error::refusing to write through symlink: {probe}")[0m
+697:2026-12-20T02:21:18.8681671Z [36;1m                    print(f"::error::member {original!r} exceeds its declared size")[0m
+701:2026-12-20T02:21:18.8683075Z [36;1m            print(f"::error::member {original!r} decompressed to {written}, header says {declared}")[0m
+708:2026-12-20T02:21:18.8685591Z [36;1m#   pipefail). Same 50 lines, no timing-dependent 141.[0m
+767:2026-12-20T02:21:18.9319759Z ##[group]Run set -euo pipefail
+768:2026-12-20T02:21:18.9320114Z [36;1mset -euo pipefail[0m
+791:2026-12-20T02:21:18.9328569Z [36;1m    raise SystemExit("::error::add-pathspecs.txt has an unexpected pathspec format")[0m
+803:2026-12-20T02:21:18.9332159Z [36;1m    raise SystemExit("::error::candidate tree is missing staged members: " + ", ".join(missing))[0m
+822:2026-12-20T02:21:19.0255578Z ##[group]Run set -euo pipefail
+823:2026-12-20T02:21:19.0256338Z [36;1mset -euo pipefail[0m
+866:2026-12-20T02:21:19.0273716Z [36;1m#   otherwise be committed unverified. Fail closed, with a readable[0m
+895:2026-12-20T02:21:19.0283133Z [36;1m        sys.exit("::error::gated.tar has no channel/add-pathspecs.txt")[0m
+908:2026-12-20T02:21:19.0287497Z [36;1m    sys.exit("::error::add-pathspecs.txt has an unexpected pathspec format")[0m
+915:2026-12-20T02:21:19.0289658Z [36;1m        sys.exit("::error::staged members exist but stage-sha256.tsv "[0m
+927:2026-12-20T02:21:19.0293632Z [36;1m        sys.exit("::error::gate tree does not cover staged members: "[0m
+976:2026-12-20T02:21:19.0311226Z [36;1m                    sys.exit("::error::FIX-42: unexpected pathspec in staging manifest")[0m
+980:2026-12-20T02:21:19.0312500Z [36;1m# Fail closed, with a readable diagnostic, if a committed/staged[0m
+984:2026-12-20T02:21:19.0314058Z [36;1m    sys.exit("::error::FIX-42: tracked/staged paths missing from gate tree: "[0m
+1011:2026-12-20T02:21:19.0323279Z [36;1m    sys.exit("::error::FIX-42 gate index is missing tracked paths: "[0m
+1033:2026-12-20T02:21:19.0331867Z [36;1m  echo "::error::gate tree gradlew mode mismatch (index=$GATE_MODE worktree=$GATE_FS)"[0m
+1053:2026-12-20T02:21:19.0338752Z [36;1m  echo "fetch attempt $i failed (transient?); retrying"[0m
+1057:2026-12-20T02:21:19.0339918Z [36;1m  echo "::error::fixed baseline objects unavailable from upstream"[0m
+1065:2026-12-20T02:21:19.0342798Z [36;1m    echo "::error::fixed baseline object $OBJECT is not reachable in the gate tree"[0m
+1083:2026-12-20T02:21:24.1635511Z ##[group]Run set -eEuo pipefail
+1084:2026-12-20T02:21:24.1636511Z [36;1mset -eEuo pipefail[0m
+1087:2026-12-20T02:21:24.1638076Z [36;1m#   "exit code 1" annotation hides WHICH command failed. Emit ONE[0m
+1088:2026-12-20T02:21:24.1638523Z [36;1m#   structured annotation with the failing command, close any open[0m
+1094:2026-12-20T02:21:24.1641910Z [36;1mtrap 'rc=$?; if [ "$in_group" -eq 1 ]; then echo "::endgroup::"; fi; echo "::error::Run verifier battery FAILED (rc=$rc) at: ${current_guard:-$BASH_COMMAND}"; if [ -s /tmp/guardrail-last.log ]; then echo "::error::guardrail tail: $(tail -n 2 /tmp/guardrail-last.log | tr "\n" " ")"; fi; echo "::error::A guardrail reporting passed!=total usually means a HALF-UPGRADED delivery: the FIX-19 trusted verifier snapshot comes from checkout and still holds OLD rule programs, while upload.zip delivered the NEW business file. Push verifier/v11, verifier/v13 and .github/ DIRECTLY first -- upload.zip must NOT carry them."; exit "$rc"' ERR[0m
+1107:2026-12-20T02:21:24.1648476Z [36;1m#   GATE_COVERAGE assertion: even a future --exclude drift cannot blind it.[0m
+1152:2026-12-20T02:21:24.1665539Z [36;1m#   that fails must red it (set -e propagates through the function).[0m
+1163:2026-12-20T02:21:24.1670515Z [36;1m#   battery. Fail-closed is unchanged: a queued guardrail that fails still reds[0m
+1188:2026-12-20T02:21:24.1768849Z [36;1m  # v1.2.4 round-139m: bound each guardrail (600s, SIGKILL 10s later) so a hang fails[0m
+1190:2026-12-20T02:21:24.1769836Z [36;1m  #   no diagnostic. No pass/fail semantics change: the ERR trap still fires on any[0m
+1200:2026-12-20T02:21:24.1773052Z [36;1m#   result, so ::group:: blocks never interleave and a failing guardrail is still[0m
+1233:2026-12-20T02:21:24.1785036Z [36;1m      echo "::error::guardrail $f produced no result (worker died)"[0m
+1237:2026-12-20T02:21:24.1786231Z [36;1m      echo "::error::guardrail $f FAILED (rc=$rc)"[0m
+1263:2026-12-20T02:21:24.1793340Z [36;1m#   must NOT red the gate, but a PRESENT one that fails must"), and 5 of[0m
+1269:2026-12-20T02:21:24.1795094Z [36;1m#     overwrite / Unicode / injected rename-failure tests, 8 assertions[0m
+1277:2026-12-20T02:21:24.1797895Z [36;1m#     inline scripts via node --check). A JS syntax error could otherwise[0m
+1315:2026-12-20T02:21:24.1809709Z [36;1m#   bundle, which fails unless committed HTML, full in-memory assembly[0m
+1326:2026-12-20T02:21:24.1813459Z [36;1m#   timing assertions, plus round114's own internal thread pool.[0m
+1332:2026-12-20T02:21:24.1815076Z [36;1m# v1.2.4 round-114: fail-closed recovery/dialog/BACK/PGN-Worker battery.[0m
+1334:2026-12-20T02:21:24.1815855Z [36;1m# real PASS assertion. Chromium remains opt-in locally because this CI[0m
+1346:2026-12-20T02:21:24.1819957Z [36;1m#   negative fixtures live in round112-engine-error-test.py, which[0m
+1349:2026-12-20T02:21:24.1821237Z [36;1m#   fail-closed contract: every script must exist, exit zero and emit a[0m
+1350:2026-12-20T02:21:24.1821577Z [36;1m#   real PASS assertion. Host Java uses JDK 17.[0m
+1354:2026-12-20T02:21:24.1822803Z [36;1m# and the verifier live/manual/archived manifest. Same fail-closed contract.[0m
+1369:2026-12-20T02:21:24.1827560Z [36;1m#   below is explicit and fail-closed.[0m
+1379:2026-12-20T02:21:24.1830688Z [36;1m#   chess.html. A failure here fails the step exactly like a serial one.[0m
+1419:2026-12-20T02:21:24.4906504Z PASS 28: round-79 partial rename reports failure
+1476:2026-12-20T02:21:44.7769742Z PASS V13-I14: preexisting output lock fails closed without touching output or owner lock
+1478:2026-12-20T02:21:44.7771954Z PASS V13-I16: uncommitted and committed out-of-scope Java edits both fail
+1480:2026-12-20T02:21:44.7774234Z PASS V13-I18: active build configuration and keystore-diagnostic edits fail against fixed base
+1498:2026-12-20T02:22:04.5031493Z PASS V11-I14: preexisting output lock fails closed without touching output or owner lock
+1500:2026-12-20T02:22:04.5032702Z PASS V11-I16: uncommitted and committed out-of-scope Java edits both fail
+1502:2026-12-20T02:22:04.5033720Z PASS V11-I18: active build configuration and keystore-diagnostic edits fail against fixed base
+1525:2026-12-20T02:22:08.9331872Z PASS PY round112-engine-error-test.py
+1540:2026-12-20T02:22:08.9335800Z PASS PY round115-failed-engine-reset-test.py
+1574:2026-12-20T02:22:09.1151441Z PASS forced clear failure retains dirty
+1600:2026-12-20T02:22:13.4242467Z PASS injected rename failure surfaces
+1601:2026-12-20T02:22:13.4243230Z PASS failed replacement preserves old bytes
+1602:2026-12-20T02:22:13.4243615Z PASS failed replacement cleans owned temporary file
+1721:2026-12-20T02:22:20.5372082Z concurrent_pairs=40 processes=80 failures=0
+1731:2026-12-20T02:22:35.0062621Z PASS V11-N02: child exit code is preserved in output and process status
+1741:2026-12-20T02:22:35.0067781Z PASS V11-N12: nested UTF-16LE/BE secret forms fail closed
+1749:2026-12-20T02:22:35.0070534Z PASS V11-N20: archive depth overflow fails closed
+1750:2026-12-20T02:22:35.0070782Z PASS V11-N21: member-size limit fails closed
+1751:2026-12-20T02:22:35.0071054Z PASS V11-N22: cumulative decompressed-size limit fails closed
+1752:2026-12-20T02:22:35.0071342Z PASS V11-N23: archive member-count limit fails closed
+1753:2026-12-20T02:22:35.0071627Z PASS V11-N24: corrupt archive-shaped nested member fails closed
+1761:2026-12-20T02:22:35.0074550Z PASS V11-N32: directory traversal errors invoke onerror and abort payload enumeration
+1806:2026-12-20T02:22:35.0716874Z PASS V11-F04-39: staged path outside the gate index fails closed
+1809:2026-12-20T02:22:35.0717826Z PASS V11-F04-42: staged .p12 outside the gate index fails closed
+1817:2026-12-20T02:22:35.0720368Z forbidden-suffix-test v11 passed=49 failed=0
+1822:2026-12-20T02:22:50.1292566Z PASS WORK-CQ-01  engine error surface           (round112-engine-error-test.py, 68 checks, 0.5s)
+1842:2026-12-20T02:22:54.1535053Z PASS O-03: a failed option is named, not swallowed
+1860:2026-12-20T02:22:54.1542127Z PASS O-03 runtime: a healthy batch reports no failed option
+1861:2026-12-20T02:22:54.1542459Z PASS O-03 runtime: exactly one option failure is reported
+1862:2026-12-20T02:22:54.1542771Z PASS O-03 runtime: the failure names the option (Move Overhead) and its position
+1863:2026-12-20T02:22:54.1543145Z PASS O-03 runtime: the batch result still identifies the failing option
+1864:2026-12-20T02:22:54.1543544Z PASS O-03 runtime: the options after the failed one are not sent
+1868:2026-12-20T02:22:54.1545031Z PASS O-03 runtime: the unconfirmed batch is reported with the per-option ledger and the failure boundary
+1871:2026-12-20T02:22:54.1546266Z PASS O-03 runtime: the readyok lock is never taken without the send lock (write-failure)
+1872:2026-12-20T02:22:54.1546660Z PASS O-03 runtime: isEngineReady() is never called under the send lock (write-failure)
+1899:2026-12-20T02:22:54.1558406Z PASS R-02 runtime: failed option write leaves no phantom isready owner
+1901:2026-12-20T02:22:54.1559258Z PASS R173 runtime: a manual applySettings whose Hash write fails records Threads only
+1904:2026-12-20T02:22:54.1560554Z PASS R173 runtime: an autoConfig detection whose Hash write fails records a partial dispatch (count 1)
+1912:2026-12-20T02:23:00.8205048Z PASS A/B: the setoption sequence is identical item by item (write-failure)
+1918:2026-12-20T02:23:00.8207777Z PASS A/B: the baseline names the option whose handshake failed
+1921:2026-12-20T02:23:00.8208673Z PASS A/B: both versions stop at the same option when the write fails
+1931:2026-12-20T02:23:08.8166760Z PASS failed-engine runtime state reset               ( 44 checks,   0.8s) round115-failed-engine-reset-test: OK
+1935:2026-12-20T02:23:08.8168807Z round115-run-all: OK (5 scripts, 181 PASS assertions)
+1939:2026-12-20T02:23:09.7493385Z PASS performance contracts (P2-27/28/33/34/36)       ( 15 checks,   0.0s) round116-perf-contract: passed=15 failed=0
+1942:2026-12-20T02:23:09.7498004Z round116-run-all: OK (3 scripts, 37 PASS assertions)
+2011:2026-12-20T02:23:11.3448719Z     throw new Error('isolated ' + stage + ' worker failed: ' + detail);
+2014:2026-12-20T02:23:11.3449535Z Error: isolated setters worker failed: _applyIntSetting is not defined
+2028:2026-12-20T02:23:11.3479547Z ##[error]Run verifier battery FAILED (rc=1) at: guardrail verifier/runs/round96-behavior-checks.js
+2029:2026-12-20T02:23:11.3503100Z ##[error]guardrail tail:  Node.js v24.24.0 
+2030:2026-12-20T02:23:11.3505918Z ##[error]A guardrail reporting passed!=total usually means a HALF-UPGRADED delivery: the FIX-19 trusted verifier snapshot comes from checkout and still holds OLD rule programs, while upload.zip delivered the NEW business file. Push verifier/v11, verifier/v13 and .github/ DIRECTLY first -- upload.zip must NOT carry them.
+2031:2026-12-20T02:23:11.3509728Z ##[error]Process completed with exit code 1.
+# tail150
+2026-12-20T02:22:54.1604068Z ##[endgroup]
+2026-12-20T02:22:54.1605085Z ##[notice]guardrail verifier/v13/round112-o03-batch-test.py took 4s
+2026-12-20T02:22:54.1606587Z ##[group]guardrail verifier/v13/round112-o03-ab-diff-test.py
+2026-12-20T02:23:00.8203800Z PASS A/B: the baseline really is the pre-batch implementation
+2026-12-20T02:23:00.8204193Z PASS A/B: the candidate really is the batched implementation
+2026-12-20T02:23:00.8204605Z PASS A/B: the setoption sequence is identical item by item (healthy)
+2026-12-20T02:23:00.8205048Z PASS A/B: the setoption sequence is identical item by item (write-failure)
+2026-12-20T02:23:00.8205535Z PASS A/B: the setoption sequence is identical item by item (busy-engine)
+2026-12-20T02:23:00.8205969Z PASS A/B: the baseline confirms every single option with its own isready
+2026-12-20T02:23:00.8206412Z PASS A/B: the candidate confirms the whole batch with ONE isready
+2026-12-20T02:23:00.8206880Z PASS A/B: the candidate command stream is the option list plus one trailing isready - nothing else changed
+2026-12-20T02:23:00.8207446Z PASS A/B: the confirming isready comes after the last setoption
+2026-12-20T02:23:00.8207777Z PASS A/B: the baseline names the option whose handshake failed
+2026-12-20T02:23:00.8208064Z PASS A/B: the candidate names the same option
+2026-12-20T02:23:00.8208347Z PASS A/B: the candidate names the option AND its position in the batch
+2026-12-20T02:23:00.8208673Z PASS A/B: both versions stop at the same option when the write fails
+2026-12-20T02:23:00.8208987Z PASS A/B: the baseline really blocks on the missing readyok (1804ms)
+2026-12-20T02:23:00.8209438Z PASS A/B: the candidate does not block on the missing readyok (0ms)
+2026-12-20T02:23:00.8209819Z PASS A/B: the candidate is at least 4x faster than the baseline while the engine is busy (0ms vs 1804ms)
+2026-12-20T02:23:00.8210196Z PASS A/B: the busy engine still receives exactly the same options
+2026-12-20T02:23:00.8210461Z round112-o03-ab-diff-test: OK
+2026-12-20T02:23:00.8271484Z ##[endgroup]
+2026-12-20T02:23:00.8275466Z ##[notice]guardrail verifier/v13/round112-o03-ab-diff-test.py took 6s
+2026-12-20T02:23:00.8276805Z ##[group]guardrail verifier/v13/round115-run-all.py
+2026-12-20T02:23:08.8166186Z PASS FileIoHelper unusable-path contract             ( 19 checks,   0.8s) round115-fileio-null-test: OK
+2026-12-20T02:23:08.8166760Z PASS failed-engine runtime state reset               ( 44 checks,   0.8s) round115-failed-engine-reset-test: OK
+2026-12-20T02:23:08.8167239Z PASS analyze-all batch ownership                     ( 17 checks,   0.7s) round115-batch-lifecycle-test: OK
+2026-12-20T02:23:08.8167957Z PASS engine teardown and restart lock                ( 83 checks,   4.4s) round115-engine-teardown-test: OK
+2026-12-20T02:23:08.8168423Z PASS persistence flush, fsync and residue sweep      ( 18 checks,   1.1s) round115-persistence-test: OK
+2026-12-20T02:23:08.8168807Z round115-run-all: OK (5 scripts, 181 PASS assertions)
+2026-12-20T02:23:08.8225747Z ##[endgroup]
+2026-12-20T02:23:08.8227950Z ##[notice]guardrail verifier/v13/round115-run-all.py took 8s
+2026-12-20T02:23:08.8229255Z ##[group]guardrail verifier/v13/round116-run-all.py
+2026-12-20T02:23:09.7493385Z PASS performance contracts (P2-27/28/33/34/36)       ( 15 checks,   0.0s) round116-perf-contract: passed=15 failed=0
+2026-12-20T02:23:09.7495031Z PASS eval-cache streaming write (P2-32)              (  9 checks,   0.7s) round116-java-stream-test: OK
+2026-12-20T02:23:09.7496541Z PASS verifier live/manual/archived manifest          ( 13 checks,   0.2s) round116-verifier-manifest-test: OK
+2026-12-20T02:23:09.7498004Z round116-run-all: OK (3 scripts, 37 PASS assertions)
+2026-12-20T02:23:09.7558160Z ##[endgroup]
+2026-12-20T02:23:09.7559072Z ##[notice]guardrail verifier/v13/round116-run-all.py took 1s
+2026-12-20T02:23:09.7560351Z ##[group]guardrail verifier/runs/r67-bench.js
+2026-12-20T02:23:09.9962989Z ok: twin _pgnFirstGameSplit bodies byte-identical (13122 chars)
+2026-12-20T02:23:09.9970165Z ok: twin splitter helper sets identical (_pgmLeadingTagsEnd,_pgmResultSplit,_pgmStripTrailingComments)
+2026-12-20T02:23:09.9970714Z ok: monotonic-cache scanner block extracted verbatim from stats.html
+2026-12-20T02:23:10.2602720Z ok: bench split: 100k space-blank pairs, no [: 113.4ms (bound 1000ms)
+2026-12-20T02:23:10.3893555Z ok: bench split: 1M newlines: 97.6ms (bound 1000ms)
+2026-12-20T02:23:10.5052006Z ok: bench split: 10MB single line: 79.8ms (bound 1000ms)
+2026-12-20T02:23:10.5728585Z ok: bench split: 50k real games: 37.0ms (bound 1000ms)
+2026-12-20T02:23:10.6038604Z ok: bench scan: [Event x x200000 (no ]): 0.3ms (bound 1000ms)
+2026-12-20T02:23:10.6997997Z ok: bench scan: [Event x\n x200000 + ]: 63.3ms (bound 1000ms)
+2026-12-20T02:23:10.7485638Z ok: bench scan: [A x200000 + \n + 1M spaces + ]: 19.0ms (bound 1000ms)
+2026-12-20T02:23:10.7782809Z ok: bench scan: quote-heavy x200000: 0.1ms (bound 1000ms)
+2026-12-20T02:23:10.9703251Z ok: bench scan: [FEN + 10MB spaces (no ]): 159.1ms (bound 1000ms)
+2026-12-20T02:23:11.1467038Z ok: bench scan: 10MB single-line mixed tags: 141.3ms (bound 1000ms)
+2026-12-20T02:23:11.1467806Z R67-BENCH OK
+2026-12-20T02:23:11.1504596Z ##[endgroup]
+2026-12-20T02:23:11.1505418Z ##[notice]guardrail verifier/runs/r67-bench.js took 2s
+2026-12-20T02:23:11.1506602Z ##[group]guardrail verifier/runs/round96-behavior-checks.js
+2026-12-20T02:23:11.1778619Z PASS BUG-01 twin helper sets and bodies agree
+2026-12-20T02:23:11.2124440Z PASS BUG-01 normal two games: twins agree
+2026-12-20T02:23:11.2124908Z PASS BUG-01 normal two games: block count 2
+2026-12-20T02:23:11.2125335Z PASS BUG-01 normal two games: first block non-empty
+2026-12-20T02:23:11.2125765Z PASS BUG-01 leading LF: twins agree
+2026-12-20T02:23:11.2126691Z PASS BUG-01 leading LF: block count 2
+2026-12-20T02:23:11.2127043Z PASS BUG-01 leading LF: first block non-empty
+2026-12-20T02:23:11.2127609Z PASS BUG-01 leading CRLF: twins agree
+2026-12-20T02:23:11.2127844Z PASS BUG-01 leading CRLF: block count 2
+2026-12-20T02:23:11.2128103Z PASS BUG-01 leading CRLF: first block non-empty
+2026-12-20T02:23:11.2128337Z PASS BUG-01 leading spaces: twins agree
+2026-12-20T02:23:11.2128553Z PASS BUG-01 leading spaces: block count 2
+2026-12-20T02:23:11.2128789Z PASS BUG-01 leading spaces: first block non-empty
+2026-12-20T02:23:11.2129030Z PASS BUG-01 single game: twins agree
+2026-12-20T02:23:11.2129279Z PASS BUG-01 single game: block count 1
+2026-12-20T02:23:11.2129579Z PASS BUG-01 single game: first block non-empty
+2026-12-20T02:23:11.2129868Z PASS BUG-01 no headers: twins agree
+2026-12-20T02:23:11.2130194Z PASS BUG-01 no headers: block count 1
+2026-12-20T02:23:11.2130457Z PASS BUG-01 no headers: first block non-empty
+2026-12-20T02:23:11.2135426Z PASS round-167 splitter contract: % line inside a comment keeps the comment open (blocks=1)
+2026-12-20T02:23:11.2136009Z PASS round-167 splitter contract: % line inside a comment still allows the real close to split (blocks=2)
+2026-12-20T02:23:11.2136629Z PASS round-167 splitter contract: tag and movetext on one line: result ends the game (blocks=2)
+2026-12-20T02:23:11.2137499Z PASS round-167 splitter contract: tag and movetext on one line: standalone * ends the game (blocks=2)
+2026-12-20T02:23:11.2138024Z PASS round-167 splitter contract: tag-only line does not end the game (blocks=1)
+2026-12-20T02:23:11.2138435Z PASS round-167 splitter contract: variation terminator does not end the game (blocks=1)
+2026-12-20T02:23:11.2138831Z PASS round-167 splitter contract: spaced result token ends the game (blocks=2)
+2026-12-20T02:23:11.2139234Z PASS round-167 splitter contract: zero-whitespace quoted tag ends its tag section (blocks=2)
+2026-12-20T02:23:11.2139753Z PASS round-167 splitter contract: single line holds two games: * then the next move number splits (blocks=2)
+2026-12-20T02:23:11.2140275Z PASS round-167 splitter contract: consecutive lines without a blank line: result then move number splits (blocks=2)
+2026-12-20T02:23:11.2140782Z PASS round-167 splitter contract: variation terminator does not split without blank lines (blocks=1)
+2026-12-20T02:23:11.2141253Z PASS round-167 splitter contract: comment terminator does not split without blank lines (blocks=1)
+2026-12-20T02:23:11.2141710Z PASS round-167 splitter contract: half-point result then the next move number splits (blocks=2)
+2026-12-20T02:23:11.2142352Z PASS round-167 splitter contract: result followed directly by the next game tag line (no blank line) splits (blocks=2)
+2026-12-20T02:23:11.2142908Z PASS round-167 splitter contract: unquoted tag line with movetext ends the tag section so the next game splits (blocks=2)
+2026-12-20T02:23:11.2143561Z PASS round-167 splitter contract: whitespace after [ recognizes a quoted tag line so the next game splits (blocks=2)
+2026-12-20T02:23:11.2144101Z PASS round-167 splitter contract: ] inside a quoted tag value stays part of the same tag section (blocks=1)
+2026-12-20T02:23:11.2144633Z PASS round-167 splitter contract: trailing ; comment after a tag line is stripped before the tag scan (blocks=2)
+2026-12-20T02:23:11.2145157Z PASS round-167 splitter contract: trailing brace comment after a tag line is stripped before the tag scan (blocks=2)
+2026-12-20T02:23:11.2145638Z PASS round-171 twin consistency: tablebase.js and stats.html agree on every new edge input
+2026-12-20T02:23:11.2842050Z PASS A03 group1 tags survive % escape lines
+2026-12-20T02:23:11.2842492Z PASS A03 group1 tags survive a real blank line between tags
+2026-12-20T02:23:11.2842851Z PASS A03 group2 multi-game blocks/headers
+2026-12-20T02:23:11.2843577Z PASS A03 group2 single-line multi-game keeps only game 1 and flags multiGame
+2026-12-20T02:23:11.2844013Z PASS A03 group3 comments do not pollute headers
+2026-12-20T02:23:11.3124565Z PASS BUG-02 unclosed brace: only e4 survives
+2026-12-20T02:23:11.3125087Z PASS BUG-02 closed adjacent comment: all 4 moves survive
+2026-12-20T02:23:11.3125388Z PASS BUG-02 truncated file with unclosed brace: no phantom SAN
+2026-12-20T02:23:11.3448151Z /tmp/gate/verifier/runs/round96-behavior-checks.js:127
+2026-12-20T02:23:11.3448719Z     throw new Error('isolated ' + stage + ' worker failed: ' + detail);
+2026-12-20T02:23:11.3449120Z     ^
+2026-12-20T02:23:11.3449311Z 
+2026-12-20T02:23:11.3449535Z Error: isolated setters worker failed: _applyIntSetting is not defined
+2026-12-20T02:23:11.3450021Z     at decodeWorkerLine (/tmp/gate/verifier/runs/round96-behavior-checks.js:127:11)
+2026-12-20T02:23:11.3450437Z     at runIsolated (/tmp/gate/verifier/runs/round96-behavior-checks.js:95:10)
+2026-12-20T02:23:11.3450819Z     at parentMain (/tmp/gate/verifier/runs/round96-behavior-checks.js:835:47)
+2026-12-20T02:23:11.3451194Z     at Object.<anonymous> (/tmp/gate/verifier/runs/round96-behavior-checks.js:979:3)
+2026-12-20T02:23:11.3451562Z     at Module._compile (node:internal/modules/cjs/loader:1941:14)
+2026-12-20T02:23:11.3451861Z     at Object..js (node:internal/modules/cjs/loader:2072:10)
+2026-12-20T02:23:11.3452183Z     at Module.load (node:internal/modules/cjs/loader:1663:32)
+2026-12-20T02:23:11.3452472Z     at Module._load (node:internal/modules/cjs/loader:1453:12)
+2026-12-20T02:23:11.3452767Z     at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+2026-12-20T02:23:11.3453124Z     at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+2026-12-20T02:23:11.3453372Z 
+2026-12-20T02:23:11.3453445Z Node.js v24.24.0
+2026-12-20T02:23:11.3475562Z ##[endgroup]
+2026-12-20T02:23:11.3479547Z ##[error]Run verifier battery FAILED (rc=1) at: guardrail verifier/runs/round96-behavior-checks.js
+2026-12-20T02:23:11.3503100Z ##[error]guardrail tail:  Node.js v24.24.0 
+2026-12-20T02:23:11.3505918Z ##[error]A guardrail reporting passed!=total usually means a HALF-UPGRADED delivery: the FIX-19 trusted verifier snapshot comes from checkout and still holds OLD rule programs, while upload.zip delivered the NEW business file. Push verifier/v11, verifier/v13 and .github/ DIRECTLY first -- upload.zip must NOT carry them.
+2026-12-20T02:23:11.3509728Z ##[error]Process completed with exit code 1.
+2026-12-20T02:23:11.3608771Z Post job cleanup.
+2026-12-20T02:23:11.4623921Z (node:4540) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-20T02:23:11.4624467Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-20T02:23:11.4746519Z Post job cleanup.
+2026-12-20T02:23:11.5415725Z [command]/usr/bin/git version
+2026-12-20T02:23:11.5440016Z git version 2.56.1
+2026-12-20T02:23:11.5464605Z Temporarily overriding HOME='/home/runner/work/_temp/14fb88d0-b64a-4dd7-922e-66bc33a2d993' before making global git config changes
+2026-12-20T02:23:11.5465707Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-20T02:23:11.5468409Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Regalia/Regalia
+2026-12-20T02:23:11.5514097Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-20T02:23:11.5559277Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-20T02:23:11.5788883Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-20T02:23:11.5814208Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-20T02:23:11.6047055Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-20T02:23:11.6070277Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-20T02:23:11.6363225Z Evaluate and set job outputs
+2026-12-20T02:23:11.6369296Z Set output 'zip_exists'
+2026-12-20T02:23:11.6370678Z Set output 'valid'
+2026-12-20T02:23:11.6371125Z Set output 'head_sha'
+2026-12-20T02:23:11.6371437Z Set output 'bundle_sha'
+2026-12-20T02:23:11.6371850Z Cleaning up orphan processes
+2026-12-20T02:23:11.6588079Z Terminate orphan process: pid (4024) (sleep)
+2026-12-20T02:23:11.6603781Z Terminate orphan process: pid (4047) (sleep)
+2026-12-20T02:23:11.6651106Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@11d5960a326750d5838078e36cf38b85af677262, actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
