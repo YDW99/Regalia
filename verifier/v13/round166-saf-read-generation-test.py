@@ -199,6 +199,10 @@ public final class SafReadGenerationHarness {
     return "{\"content\":\"" + content + "\",\"requestId\":\"" + requestId + "\"}";
   }
 
+  // round-181 R4: handlePGNImportResult calls the deferred stale-grant sweep at
+  // worker entry; this isolated host harness owns no SAF grants, so no-op stub.
+  private void maybeReleaseStaleWriteGrants() {}
+
 @@HANDLE@@
 
 @@CANCEL@@
