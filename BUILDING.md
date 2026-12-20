@@ -3,6 +3,12 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-186b（2026-12-21）— M-1 stats 引号畸形标签线性化（bundle 不变）
+
+> 针对 round-186 完成度检查发现的唯一 P2 残留缺口：`stats.html:_slicePGNAtMove` 在首个带引号且扫描到 EOF 仍未闭合的畸形标签失败时，惰性构建 `Uint8Array` 引号前缀奇偶 + `Int32Array` `]` 位置索引；后续标签按起点前缀奇偶以均摊 O(1) 找首个未引用 `]`，保留旧扫描器逐起点引号语义。`'e4 ' + '[A " '.repeat(k)` 与 `'[A "\\ '` 变体从 96 KB 约 2.39s / 1.89s 降至约 12ms，4 MB 约 0.5s；未加引号失败仍保留 `noTagClose` 快速路径。
+>
+> 验证记录（2026-12-21 实跑）：`round186-pgn-linear-test.js` **26/26 PASS**（新增 P19–P25：引号状态语料、1200 例 malformed fuzz 差分、两种带尾随空格引号变形 12→96KB 线性/阈值与旧/新差分）；`round114-run-all.py` **21 scripts / 1220 PASS**；其余既有门禁同步复跑。`chess.html` 未重建，保持 **34,286 LF / 2,106,596 B / SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`**；版本号/Java/UI/Android/Manual 未改；未构建 APK、未运行 Android 真机；v11/v13 source-gate 与 integration 仍因缺固定基线 `f783179` 外部目录未独立复跑。交付为 round-186b 直推补丁包 + `upload.zip`。
+
 ## v1.2.4 round-186 实施（2026-12-21）— 权限/难度回执、PGN 线性化、共享 WebView 加固与文档同步
 
 > 完整实施 round-186 规划（基线 `upload@aef310b`）：F-01/F-02 `EngineConfigHelper` 在 `forceFullStrength()` 两条 UCI 下发后于 `_engineOptionSendLock` 内失效难度镜像，三处去重早退补齐 `onGameDifficultyChanged` 回执且持久化失败不发回执；M-1 `_pgnGameResult`/`_slicePGNAtMove` 未闭合标签与引号扫描改为单调线性缓存并保留旧输出语义；UI-1 高对比度按钮改为 `◒` 并移入 `hdr-top-actions`（语言按钮左侧、共用 `hdr-btn-lg` 尺寸），统计页同步 `◒`；UI-2 摆棋易位/过路兵提示逐字明确 `🔁`/`⚡`；P3-1 新增 `WebViewHardening.java` 共享加固并让 `MainActivity`/`StatsActivity` 各调用一次；P3-2 `FileIoHelper.redactPathForLog()` 收敛日志路径；P3-3 `PgnCacheManager` 构造期缓存 `canonicalCacheDir` 并保留逃逸校验；P3-4 `FileIoHelper.listFiles()` 以规范绝对路径查询 MediaStore。

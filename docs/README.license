@@ -33,3 +33,5 @@ and no security assertion was relaxed.)
 (v1.2.4 round-185 (2026-12-20): wiki source page count corrected to 19 (Accessibility.md was added in round-180 and the directory ledger already records it). docs/wiki/ facts and round-185 notes synchronised; bundle pin 1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25 (2,104,905 B / 34,254 LF); no classification change.)
 
 (v1.2.4 round-186 (2026-12-21): docs/wiki/ facts synchronised to 21 Java files / 22,558 Java lines / bundle 34,286 LF / 2,106,596 B / SHA-256 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7; Verification counts and Code-Map updated; no classification change.)
+
+(v1.2.4 round-186b (2026-12-21): docs/wiki/Verification.md counts synchronised to round186-pgn-linear-test.js 26 assertions / round114-run-all.py 1220 assertions; bundle pin unchanged; no classification change.)

@@ -4280,7 +4280,38 @@ function renderStats(parsed,evalData){
     // v1.2.4 round-186 (M-1): once a '[' tag scan proves there is no closing ']'
     //   in the remainder, later '[' characters take the token path directly. This
     //   keeps malformed '[A ' input linear instead of re-scanning to EOF each time.
+    // v1.2.4 round-186b (M-1): a tag scan that DOES see a quote and still reaches
+    //   EOF must preserve the old per-start quote parity, so it cannot set
+    //   noTagClose. Build a lazy prefix-parity + ']' position index on the first
+    //   such failure; each later tag then resolves its first unquoted ']' in
+    //   amortized O(1) as starts advance, keeping '[A " ' and '[A "\\ ' linear
+    //   while matching the old scanner byte-for-byte on every quote-state case.
     let noTagClose=false;
+    let _tagIdx=null,_tagPtr0=0,_tagPtr1=0;
+    const _buildTagIdx=()=>{
+      const q=new Uint8Array(len+1);
+      let par=0,n0=0,n1=0;
+      for(let p=0;p<len;p++){
+        q[p]=par;
+        const c=pgnText.charCodeAt(p);
+        if(c===34)par^=1;
+        else if(c===93){if(par)n1++;else n0++;}
+      }
+      q[len]=par;
+      const c0=new Int32Array(n0),c1=new Int32Array(n1);
+      let k0=0,k1=0;
+      for(let p=0;p<len;p++){
+        if(pgnText.charCodeAt(p)===93){if(q[p])c1[k1++]=p;else c0[k0++]=p;}
+      }
+      _tagIdx={q,c0,c1};
+    };
+    const _findTagClose=(from)=>{
+      const q=_tagIdx.q[from],arr=q?_tagIdx.c1:_tagIdx.c0;
+      let ptr=q?_tagPtr1:_tagPtr0;
+      while(ptr<arr.length&&arr[ptr]<from)ptr++;
+      if(q)_tagPtr1=ptr;else _tagPtr0=ptr;
+      return ptr<arr.length?arr[ptr]:-1;
+    };
     // v1.2.3 round-48 (PERF-1): sticky ('y') regexes anchored via lastIndex
     //   replace pgnText.slice(i).match(/^.../) — identical matches without an
     //   O(n) slice per token. _nagSticky is shared by both NAG sites (lastIndex
@@ -4302,13 +4333,22 @@ function renderStats(parsed,evalData){
           //   the tag. Previously indexOf(']',i) closed early and the residue
           //   (b"]) fell into the token branch below, where its letters were
           //   mis-counted as a mainline move (annotation cut-off one ply early).
-          let j=i+1,inQ=false,sawQuote=false;
-          while(j<len){const cj=pgnText[j];if(cj==='"'){inQ=!inQ;sawQuote=true;}else if(cj===']'&&!inQ){break;}j++;}
+          let j=len;
+          if(_tagIdx){
+            const close=_findTagClose(i+1);
+            if(close>=0)j=close;
+          }else{
+            let k=i+1,inQ=false,sawQuote=false;
+            while(k<len){const cj=pgnText[k];if(cj==='"'){inQ=!inQ;sawQuote=true;}else if(cj===']'&&!inQ){break;}k++;}
+            j=k;
+            if(j>=len){
+              // Only a tag scan that saw no quote at all and reached EOF proves no later
+              // '[' can find a closing ']' under a fresh quote state; quoted failures
+              // stay on the indexed path to preserve old per-start semantics.
+              if(sawQuote)_buildTagIdx();else noTagClose=true;
+            }
+          }
           if(j<len){i=j+1;continue;}
-          // Only a tag scan that saw no quote at all and reached EOF proves no later
-          // '[' can find a closing ']' under a fresh quote state; keep old semantics
-          // for malformed quoted spans.
-          if(!sawQuote)noTagClose=true;
         }else{
           // v1.2.3 round-49 (F5): malformed '[' that is not a "[Tag<space>"
           //   pair (bare [%csl ...]/[%eval ...] outside a comment, "[Tag]"

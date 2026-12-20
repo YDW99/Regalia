@@ -115,7 +115,7 @@ _(none)_
 | `verifier/v13/round184-fix-contract-test.js` | live | round-184: A–F 组 42 条契约断言（autoConfig/难度持久化拒绝、start() 异常边界与 BOM、URL 日志脱敏与 getFilesDir null 防护、flush token 与服务锁域/通知序号、桥接面 6 方法移除与统计页加固、触觉缓存）；已接入 round114-run-all.py |
 | `verifier/v13/round185-fix-contract-test.js` | live | round-185: A–D 组 38 条契约断言（Chess960 易位单一入口、AtomicFileStore 编码器/缓冲与 canonical 路径、7 个 verifier 线性脚本扫描、PgnCache/FileIo canonical 边界、统计回传 Base64、stats 高对比度 Toast、文档/手册/台账/目录树同步）；已接入 round114-run-all.py |
 | `verifier/v13/round186-fix-contract-test.js` | live | round-186: F-01/F-02/M-1/UI-1/UI-2/P3-1..4 契约 34 条断言（A–G 组，含真实 javac/JVM RedactProbe 与 HardeningProbe、Node pending/effective/dispatch 运行时）；已接入 round114-run-all.py |
-| `verifier/v13/round186-pgn-linear-test.js` | live | round-186: PGN 线性扫描缩放/差分 19 条断言（_pgnGameResult 4MB 边界与 _slicePGNAtMove 12→96KB 线性、旧/新差分）；已接入 round114-run-all.py |
+| `verifier/v13/round186-pgn-linear-test.js` | live | round-186/186b: PGN 线性扫描缩放/差分 26 条断言（_pgnGameResult 4MB 边界与 _slicePGNAtMove 12→96KB 线性、旧/新差分；round-186b 补 `[A " ` / `[A "\\ ` 带引号畸形标签线性与引号状态语料）；已接入 round114-run-all.py |
 | `verifier/v13/round180-a11y-chromium.py` | manual | round-180 本地 Chromium + axe 矩阵、布局不变量与键盘 E2E；需要 Playwright/Chromium 与 REGALIA_AXE_MIN_JS，CI 不运行 |
 | `verifier/v13/run-and-log.sh` | archived | not referenced by any workflow, so it takes no part in the current gate execution; still a required file of the source archive |
 | `verifier/v13/source-checks.py` | live | invoked by a workflow, a live runner, or imported by one |

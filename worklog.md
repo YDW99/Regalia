@@ -1968,3 +1968,11 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 真实 Chromium（Playwright + Chromium 1169）布局证据：360×800、800×360、465×1035 三视口 × 中文/英文：`#btnContrast` 与语言按钮同属 `.hdr-top-actions`、同排且水平相邻、44px 触控高、顶栏/文档无横向溢出、统计页按钮文本为 `◒ 高对比度 (开)` / `◒ High contrast (On)`；手册示意图（标题栏、主工具栏、摆棋面板、统计页）按当前 bundle 重新生成并嵌入中英文 Manual，可访问性说明与「新→旧」更新日志同步。
 - 文档/台账：README 与 `.github/README.md` 目录树增加 `WebViewHardening.java` 与两个新 verifier 并更新计数；BUILDING/PRIVACY/LICENSES/PATCH-NOTES/verifier README/LIVE-MANIFEST/README.license/wiki facts 全部同步；历史轮次 pin 保留不改写。
 - 未做/边界：本轮**未构建 release APK、未运行 Android Gradle/模拟器/真机**，Android 编译由 CI 兜底；未运行 round180-a11y-chromium 的 axe 全矩阵（缺 `REGALIA_AXE_MIN_JS`）；未执行 git push（交付 round-186 直推 ZIP 与 `upload.zip`）。
+
+
+## round-186b M-1 stats 引号畸形标签平方级补漏（2026-12-21）：bundle 不变
+
+- 基线：远端 `upload@0d85f66`；针对 round-186 完成度检查唯一 P2 残留：`stats.html:_slicePGNAtMove` 对带引号且未闭合的畸形标签未关闭重扫。`'e4 ' + '[A " '.repeat(k)` 96KB 实测 2.39s、扫描 19,660 次，12→96KB 平方增长。
+- 修复：首次带引号 EOF 失败时惰性构建 `Uint8Array` 引号前缀奇偶 + 按奇偶分组 `Int32Array` `]` 位置索引，后续标签按起点奇偶均摊 O(1) 查询，保留旧逐起点引号语义；未引号失败继续用 `noTagClose`。96KB 约 12ms、4MB 约 0.5s，12→192KB 近线性。
+- 测试：`round186-pgn-linear-test.js` 19→26 断言（源码标记、引号状态语料、1200 例 malformed fuzz 差分、两种带尾随空格引号变形 12→96KB 线性/阈值/旧新差分）；`round114-run-all.py` 21 scripts / 1220 PASS。其余既有门禁复跑。
+- Bundle / 文档：未改 `chess.src/`，`chess.html` 保持 34,286 LF / 2,106,596 B / SHA-256 `24e290f7…`；verifier README/LIVE-MANIFEST/README.license、README/.github README、BUILDING/PATCH-NOTES/worklog、wiki Verification 与许可台账同步；未构建 APK/未跑 Android 真机，未执行 git push（交付直推补丁包 + `upload.zip`）。

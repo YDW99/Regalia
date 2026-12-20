@@ -2183,3 +2183,5 @@ v1.2.4 round-184 (2026-12-20): assets unchanged (bundle not rebuilt); license cl
 v1.2.4 round-185 (2026-12-20): chess.html rebuilt from updated chess.src modules; stats.html updated with bilingual contrast Toast; classifications UNCHANGED; chess.html pin 1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25 / 2,104,905 B / 34,254 LF.
 
 v1.2.4 round-186 (2026-12-21): chess.html rebuilt from updated chess.src modules (UI-1 contrast switch, UI-2 setup tips, M-1 PGN linear scan); stats.html contrast icon synced to ◒; license classifications UNCHANGED; chess.html pin 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7 / 2,106,596 B / 34,286 LF.
+
+v1.2.4 round-186b (2026-12-21): stats.html `_slicePGNAtMove` quoted-malformed tag linearization; no new asset or third-party component; chess.html unchanged; license classifications UNCHANGED; chess.html pin 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7 / 2,106,596 B / 34,286 LF.

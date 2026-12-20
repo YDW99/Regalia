@@ -910,3 +910,11 @@ Round-179 security P1 + low-risk fixes; bundle rebuilt twice byte-identical
 - **Java/JS changes**：`EngineConfigHelper`（F-01 强制全力后锁内失效难度镜像；F-02 三处去重早退补齐 `onGameDifficultyChanged` 回执，失败分支不发）；`tablebase.js`/`stats.html`（M-1 单调线性 PGN 扫描，旧/新差分 0 差异）；`ui*.js`/`index.html.tpl`/`stats.html`（UI-1 `◒` 与 `hdr-top-actions` 同排布局；Chromium 360×800、800×360、465×1035 中英文几何检查无溢出/44px 目标通过）；`game-logic.js`（UI-2 易位/过路兵提示文案）；新增 `WebViewHardening.java` 与 Java 侧路径脱敏、canonicalCacheDir、MediaStore 规范路径（P3-1..4）。
 - **Manual / docs**：中英文手册重新生成标题栏、主工具栏、摆棋面板与统计页示意图（◒ 开关、🔁/⚡ 提示），更新可访问性说明与最新在上（新→旧）的 round-186 更新日志；README/.github README 目录树列出 `WebViewHardening.java` 与两个新 verifier，Java 21 文件 / 22,558 行。
 - **Not done / unverified**：未执行 Android Gradle 编译、模拟器或真机，也未生成 release APK；Android 编译由 CI 兜底。Chromium 几何检查在本机（Playwright + Chromium 1169）通过，未运行 round180-a11y-chromium 的 axe 全矩阵（需要 `REGALIA_AXE_MIN_JS`）。未执行 git push（交付为 round-186 直推 ZIP + `upload.zip`）。
+
+## round-186b (2026-12-21) — M-1 stats 引号畸形标签补漏（bundle 不变）
+
+- **根因 / 修复**：round-186 的 `stats.html:_slicePGNAtMove` 只对 `!sawQuote` 的 EOF 失败标签设置 `noTagClose`，带引号且未闭合的畸形标签会在后续每个 `[` 重扫到 EOF（`'e4 ' + '[A " '.repeat(k)` 96KB 实测约 2.39s，旧/新差分不覆盖性能）。round-186b 在首个带引号 EOF 失败时惰性构建 `Uint8Array` 引号前缀奇偶 + `Int32Array` `]` 位置索引，后续标签按起点前缀奇偶以均摊 O(1) 取首个未引用 `]`，保留旧扫描器逐起点引号语义；未引号失败仍走 `noTagClose`。96KB 复测约 12ms，4MB 约 0.5s。
+- **契约 / 电池**：`round186-pgn-linear-test.js` 19→**26** 断言：新增 `round-186b` 源码标记（P19）、引号状态语料（P20）、1200 例 malformed fuzz 差分（P21），以及 `"[A \" "` / `"[A \"\\ "` 的 12→96KB 线性与 96KB 阈值及旧/新差分（P22–P25）；既有 P08 `_parsePGNText` 缩放门禁改为 5 样本最小值以过滤宿主机抖动（3.5x 阈值不变）；`round114-run-all.py` 仍 21 scripts / **1220** PASS assertions。
+- **Bundle / pin**：未改 `chess.src/`，`chess.html` 未重建，保持 **34,286 LF / 2,106,596 B / SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`**；v11/v13 `source_archive.py`、`source-gate.py`、许可台账头与 Manual/LICENSES 均不变。
+- **Docs**：本文件、`verifier/LIVE-MANIFEST.md`、`verifier/README.license`、README/.github README 目录树、BUILDING、PATCH-NOTES、worklog、docs/wiki/Verification.md 与 docs/src 许可台账同步。
+- **未做 / unverified**：未改 Java/UI/Android，未运行 Android Gradle/真机；v11/v13 `source-gate.py` 与 integration 仍缺固定基线 `f783179` 外部目录，本轮未独立复跑；未执行 git push（交付为直推 ZIP + `upload.zip`）。
