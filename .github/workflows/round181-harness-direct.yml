@@ -1,0 +1,43 @@
+name: round-181 SAF harness direct sync
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/round181-harness-direct.yml'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/upload'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: upload
+          fetch-depth: 1
+      - name: Apply SAF harness fix, clean diagnostics, dispatch unzip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 120 -o /tmp/harness-fix.zip "https://aka.doubaocdn.com/s/YS7WrJUaEr" || fail "download failed"
+          echo "3bc23e3ded2aa579ddc5775ba1fe081ff6f0462730e5e0346979e612cb709ad1  /tmp/harness-fix.zip" | sha256sum -c - || fail "sha mismatch"
+          unzip -oq /tmp/harness-fix.zip -d . || fail "unzip failed"
+          git rm -qf .github/workflows/round181-harness-direct.yml || fail "git rm workflow failed"
+          if [ -f round181-gate-tail.txt ]; then git rm -qf round181-gate-tail.txt; fi
+          git add verifier/v13/round166-saf-read-generation-test.py || fail "git add failed"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'fix(round-181): keep SAF read harness aligned with deferred grant sweep' || fail "commit failed"
+          git push origin HEAD:upload || fail "push failed"
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" https://api.github.com/repos/YDW99/Regalia/actions/workflows/unzip-folder-optimized.yml/dispatches -d '{"ref":"upload","inputs":{"confirm_overwrite":"true"}}' || fail "dispatch failed"
+          echo "::notice::SAF harness fix pushed $(git rev-parse HEAD); unzip workflow dispatched"
