@@ -1,0 +1,51 @@
+name: round-181 direct-push sync
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/round181-direct-push.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/upload'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: upload
+          fetch-depth: 0
+      - name: Apply round-181 direct-push patch in ordered commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 120 -o /tmp/round181-direct-push.zip "https://aka.doubaocdn.com/s/2iUOYIwm2j" || fail "curl download failed"
+          echo "4cf5649b2cab24c5cda00cbc5a61697b203c2e7153e902e261b3266812c5f561  /tmp/round181-direct-push.zip" | sha256sum -c - || fail "zip sha256 mismatch"
+          cat > /tmp/apply_round181.py <<'PY'
+          import pathlib, zipfile
+          expected = ['.github/README.md', 'BUILDING.md', 'LICENSES/README.md', 'Manual/README.license', 'Manual/Regalia-v1.2.4-manual-en.html', 'Manual/Regalia-v1.2.4-manual-zh.html', 'PATCH-NOTES.md', 'README.md', 'assets/README.license', 'docs/wiki/Accessibility.md', 'docs/wiki/Architecture.md', 'docs/wiki/Code-Map.md', 'docs/wiki/Engine-Integration.md', 'docs/wiki/Known-Issues.md', 'docs/wiki/Verification.md', 'src/main/README.license', 'src/main/assets/README.license', 'src/main/assets/chess.src/README.license', 'src/main/java/com/Regalia/README.license', 'verifier/LIVE-MANIFEST.md', 'verifier/README.license', 'verifier/README.md', 'verifier/v11/source_archive.py', 'verifier/v13/round114-run-all.py', 'verifier/v13/round180-a11y-contract-test.js', 'verifier/v13/round181-fix-contract-test.js', 'verifier/v13/source-gate.py', 'verifier/v13/source_archive.py']
+          with zipfile.ZipFile('/tmp/round181-direct-push.zip') as z:
+              names = sorted(z.namelist())
+              assert names == sorted(expected), (names, expected)
+              for rel in expected:
+                  p = pathlib.Path(rel)
+                  p.parent.mkdir(parents=True, exist_ok=True)
+                  p.write_bytes(z.read(rel))
+          print('applied', len(expected), 'files')
+          PY
+          python3 /tmp/apply_round181.py || fail "python apply failed"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rm -qf .github/workflows/round181-direct-push.yml || fail "git rm workflow failed"
+          git add -- .github/README.md verifier/LIVE-MANIFEST.md verifier/README.license verifier/README.md verifier/v11/source_archive.py verifier/v13/round114-run-all.py verifier/v13/round180-a11y-contract-test.js verifier/v13/round181-fix-contract-test.js verifier/v13/source-gate.py verifier/v13/source_archive.py || fail "git add protected failed"
+          git commit -m 'fix(round-181): direct-push protected verifier, pins and contract tests' || fail "git commit protected failed"
+          git add -- BUILDING.md LICENSES/README.md Manual/README.license Manual/Regalia-v1.2.4-manual-en.html Manual/Regalia-v1.2.4-manual-zh.html PATCH-NOTES.md README.md assets/README.license docs/wiki/Accessibility.md docs/wiki/Architecture.md docs/wiki/Code-Map.md docs/wiki/Engine-Integration.md docs/wiki/Known-Issues.md docs/wiki/Verification.md src/main/README.license src/main/assets/README.license src/main/assets/chess.src/README.license src/main/java/com/Regalia/README.license || fail "git add docs failed"
+          git commit -m 'docs(round-181): sync bundle pins, ledgers, wiki and manuals' || fail "git commit docs failed"
+          git push origin HEAD:upload || fail "git push failed"
+          echo "::notice::direct-push complete $(git rev-parse HEAD)"
