@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-183**（2026-12-20，基线 `upload@13d7a65`）：PGN 缓存两段式原子发布批（R2/P1/S2）——`AtomicFileStore` 新增 `PreparedWrite`/`prepareUtf8`/`commit`/`abort`，把 UTF-8 编码、字节上限检查与临时文件 `fsync` 移到全局 `CACHE_LOCK` 外；`PgnCacheManager.save()` 与 `setTags()` 锁内只做孤儿标签清理和 `Os.rename` 发布，`setTags()` 改用共享 `utf8ByteLength(serialized)` 单次编码；保留 `sTwoPhasePublishEnabled` 回退开关与 legacy 锁内写路径；新增 `round183-pgn-two-phase-test.py` 与 `EVIDENCE_REQUIRED` 性能基线文档。`chess.html` 未重建，保持 **34,254 LF / 2,105,333 B / SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`**。版本号保持 1.2.4 / 10204。
+> **交付轮次**：本树处于 **round-184**（2026-12-20，基线 `upload@1acde79`）：稳定性/并发/日志脱敏批（184-A–184-G）——`EngineConfigHelper` 持久化拒绝早退（autoConfig 开关与三分支难度）、难度去重状态（`_engineOptionSendLock` 内三分支，配置变更入口失效）；4 处线程 `start()` 捕获 `RuntimeException | OutOfMemoryError` 走失败回执/复位；`EngineSettingsHelper` 剥离单个 UTF-8 BOM；`FileIoHelper.redactUrlForLog` 统一 SAF/残局库/统计页 URL 日志脱敏；`FileIoHelper`/`JsBridgeGateway`/`StockfishNative` 增加存储根 null 防护；`StockfishNative` 移除 6 个零引用桥接方法（`@JavascriptInterface` 声明 109→103，`StockfishNative` 94→88，`StatsActivity` 15）；`MainActivity` 强制 flush 不消费去重 token；`EngineService` 统一 `serviceOwnerLock` 顺序并用通知序号拒绝过期投递；`StatsActivity` 镜像 `FORCE_DARK_OFF`；`HapticManager` 缓存 Vibrator 可用性。新增 `round184-fix-contract-test.js`（42 条）并接入 `round114-run-all.py`（18 脚本 / 1113 条）。`chess.html` 未重建，保持 **34,254 LF / 2,105,333 B / SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`**。版本号保持 1.2.4 / 10204；无 Android Gradle/真机/APK 变更。
 
 # Regalia ♔
 
@@ -254,7 +254,10 @@ Regalia/
 │   │   ├── round181-fix-contract-test.js # Round-181 quality contracts (64 assertions: a11y/stats/engine/AI/Java)
 │   │   ├── round180-a11y-contract-test.js # Round-180 WCAG 2.1 AA static/behavior contracts (125 assertions)
 │   │   ├── round180-a11y-chromium.py # Round-180 local Playwright/Chromium + axe matrix, layout and keyboard E2E (manual; axe not vendored)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 15 scripts / 972 PASS assertions (includes round-176, round-179, round-180 and round-181 contracts)
+│   │   ├── round182-a11y-contrast-test.js # Round-182 visible high-contrast switch contracts (44 assertions)
+│   │   ├── round183-pgn-two-phase-test.py # Round-183 two-phase PGN publish contracts + host-Java harness
+│   │   ├── round184-fix-contract-test.js # Round-184 stability/concurrency/redaction contracts (42 assertions)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 18 scripts / 1113 PASS assertions (includes round-176/179/180/181/182/183/184 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
@@ -267,7 +270,7 @@ Regalia/
 │   │   ├── round114-recovery-v2-contract-test.js # Recovery schema v2, legacy fallback and clock rebase
 │   │   ├── round114-stats-tactics-contract-test.js # Statistics tactics and local export feedback contracts
 │   │   ├── round114-ui-feedback-contract-test.js # Bilingual picker/export/copy/engine feedback contracts
-│   │   ├── round115-run-all.py # Fail-closed aggregate: 5 host-Java scripts / 181 PASS assertions
+│   │   ├── round115-run-all.py # Fail-closed aggregate: 5 host-Java scripts / 194 PASS assertions
 │   │   ├── round115-fileio-null-test.py # writeTextFile unusable-path contract (P2-22)
 │   │   ├── round115-failed-engine-reset-test.py # Failed-handshake runtime reset (P2-13)
 │   │   ├── round115-batch-lifecycle-test.py # Batch ownership, option epoch and teardown (P1-9/P2-11/P2-7)
