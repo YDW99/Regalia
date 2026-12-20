@@ -487,6 +487,60 @@ public final class PgnRenameHarness {
       "R170 save refuses a multi-byte PGN over the byte cap");
     check(mgr.get("reuse-x").contains("d4")&&tags("keep").equals(mgr.getTags("reuse-x")),
       "R170 a byte-cap refusal preserves the existing PGN and tags");
+
+    // ---- v1.2.4 round-185 (CodeQL js/path-injection): canonical cacheFile boundary ----
+    // (a) A symlinked entry inside pgn_cache must never make get/save/delete/
+    //     rename follow the link outside the cache directory.
+    File outsidePgn=new File(root,"outside-secret.txt");
+    write(outsidePgn,"OUTSIDE-SECRET");
+    File linkPgn=new File(cache,"escape.pgn");
+    boolean linkPgnOk=false;
+    try{
+      java.nio.file.Files.deleteIfExists(linkPgn.toPath());
+      java.nio.file.Files.createSymbolicLink(linkPgn.toPath(),outsidePgn.toPath());
+      linkPgnOk=java.nio.file.Files.isSymbolicLink(linkPgn.toPath());
+    }catch(Exception e){ linkPgnOk=false; }
+    check(linkPgnOk,"R185 symlinked escape.pgn fixture is live");
+    check(mgr.get("escape")==null,"R185 get refuses a symlinked pgn escaping pgn_cache");
+    check(!mgr.save("escape","1. e4"),"R185 save refuses a symlinked pgn target");
+    check("OUTSIDE-SECRET".equals(read(outsidePgn)),"R185 refused save leaves the outside file intact");
+    check(!mgr.delete("escape")&&outsidePgn.isFile(),"R185 delete refuses a symlinked pgn and keeps the outside file");
+    check("FAILED".equals(mgr.renameWithStatus("escape","escape-moved"))
+          &&outsidePgn.isFile()&&!new File(cache,"escape-moved.pgn").exists(),
+      "R185 rename refuses a symlinked source");
+    File outsideTags=new File(root,"outside-tags.json");
+    write(outsideTags,tags("secret"));
+    File linkTags=new File(cache,"escape.tags.json");
+    boolean linkTagsOk=false;
+    try{
+      java.nio.file.Files.deleteIfExists(linkTags.toPath());
+      java.nio.file.Files.createSymbolicLink(linkTags.toPath(),outsideTags.toPath());
+      linkTagsOk=java.nio.file.Files.isSymbolicLink(linkTags.toPath());
+    }catch(Exception e){ linkTagsOk=false; }
+    check(linkTagsOk,"R185 symlinked escape.tags.json fixture is live");
+    check("[]".equals(mgr.getTags("escape")),"R185 getTags refuses a symlinked sidecar escaping pgn_cache");
+    check(!mgr.setTags("escape",tags("replaced")),"R185 setTags refuses a symlinked sidecar target");
+    check(tags("secret").equals(read(outsideTags)),"R185 refused setTags keeps the outside tags file intact");
+    try{ java.nio.file.Files.deleteIfExists(linkTags.toPath()); }
+    catch(Exception ignored){}
+    try{ java.nio.file.Files.deleteIfExists(linkPgn.toPath()); }
+    catch(Exception ignored){}
+    // (b) The single boundary helper rejects null/empty/dot/separator/NUL names
+    //     even when called directly, and accepts a plain name under the canonical dir.
+    java.lang.reflect.Method cacheFileMethod=PgnCacheManager.class.getDeclaredMethod("cacheFile",String.class,String.class);
+    cacheFileMethod.setAccessible(true);
+    String slash="a/b";
+    String backslash="a"+String.valueOf((char)92)+"b";
+    String nul="a"+String.valueOf((char)0)+"b";
+    String[] badNames={null,"",".","..",slash,backslash,nul};
+    boolean guardsOk=true;
+    for(String bad:badNames){
+      if(cacheFileMethod.invoke(mgr,bad,".pgn")!=null) guardsOk=false;
+    }
+    check(guardsOk,"R185 cacheFile rejects null/empty/dot/separator/NUL names at the boundary");
+    Object okFile=cacheFileMethod.invoke(mgr,"valid-entry",".pgn");
+    check(okFile instanceof File&&((File)okFile).getParentFile().equals(cache.getCanonicalFile()),
+      "R185 cacheFile accepts a plain sanitized name under the canonical cache directory");
     System.out.println("pgn-rename-checks passed="+passed+" total="+total);
   }
 }

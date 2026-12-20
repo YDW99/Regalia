@@ -3,6 +3,12 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-186（2026-12-20）— 自动化测试缺口分析（仅补测试，bundle/APK 未变）
+
+> 仅新增/加强验证器行为与负例断言，不改生产代码、bundle、APK、版本号或 workflow：
+> `round112-pgn-rename-test.py` 56→68（`PgnCacheManager.cacheFile` 符号链接逃逸 + 名称边界，host-Java）、`round115-fileio-null-test.py` 候选夹具 14→16（`canonicalTarget` 相对路径拒写与 `..` 规范化，host-Java）、`atomic-file-store-test.py` 20→22（canonical 目标缺失段与符号链接语义，host-Java）、`round182-a11y-contrast-test.js` 44→47（真实 `toggleA11yContrast`+`_showStatsToast` 单例替换/双语/`role=status`，Node）。每处均先做守卫移除红灯验证再恢复绿灯。
+> 计数（2026-12-20 实跑）：`round114-run-all.py` **19 scripts / 1154 PASS**；`round115-run-all.py` **5 / 196**（本环境缺固定基线 `5d2fdce4…` 的子项 SKIP/exit 78，fileio 候选夹具单独复跑 16 PASS）；`round112-pgn-rename-test.py` **68/68**；`atomic-file-store-test.py` **22/22（96 concurrent writes）**；`round185-fix-contract-test.js` **38/38**；bundle 未变（34,254 LF / 2,104,905 B / SHA-256 `1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25`），9 处台账头与 wiki 门禁行数 fact 保持当前值；Chromium/真机/固定基线 A/B 子项未本地验证。
+
 ## v1.2.4 round-185 当前发布身份（2026-12-20）— Current release identity
 
 | 项目 | 当前值 |

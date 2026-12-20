@@ -262,12 +262,12 @@ Regalia/
 │   │   ├── round181-fix-contract-test.js # Round-181 quality contracts (64 assertions: a11y/stats/engine/AI/Java)
 │   │   ├── round180-a11y-contract-test.js # Round-180 WCAG 2.1 AA static/behavior contracts (125 assertions)
 │   │   ├── round180-a11y-chromium.py # Round-180 local Playwright/Chromium + axe matrix, layout and keyboard E2E (manual; axe not vendored)
-│   │   ├── round182-a11y-contrast-test.js # Round-182 visible high-contrast switch contracts (44 assertions)
+│   │   ├── round182-a11y-contrast-test.js # Round-182 visible high-contrast switch contracts (47 assertions incl. round-186 Toast behavior)
 │   │   ├── round183-pgn-two-phase-test.py # Round-183 two-phase PGN publish contracts + host-Java harness
 │   │   ├── round184-fix-contract-test.js # Round-184 stability/concurrency/redaction contracts (42 assertions)
 │   │   ├── round185-fix-contract-test.js # Round-185 chess rules, atomic writer, canonical paths, Base64 transport, contrast Toast and docs contracts (38 assertions)
 │   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 19 scripts / 1151 PASS assertions (includes round-176/179/180/181/182/183/184/185 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 19 scripts / 1154 PASS assertions (includes round-176/179/180/181/182/183/184/185 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
