@@ -2,7 +2,7 @@
 
 > **适用范围**：v1.2.4 (versionCode 10204) · 固定审查基线 `a04b7c0` + round-113 工作树
 > **事实来源**：当前源码、workflow 与可复现验证；远端和设备状态不由此页推定
-> **最后核对**：2026-12-06 · 核对方式：见各条「复算」与验证边界
+> **最后核对**：2026-12-21 · 核对方式：见各条「复算」与验证边界
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
@@ -43,7 +43,7 @@ PY
 
 **位置**：`verifier/v11/`、`verifier/v13/`
 
-历史断言中仍有“检查精确文本形状”的形态，不能一概等同于行为验证。许可计数是一个已经修正的例子：round-71/round-77 的 15/16 只作为历史条目保留；当前值由两套 source-gate 按真实 `src/main/java/com/Regalia/*.java` 文件集动态计算，`source-checks.py` 独立核对顶部指针。当前为 <!-- fact:java-files -->20<!-- /fact --> 个顶层 Java 文件，不再把当前值钉成 16。
+历史断言中仍有“检查精确文本形状”的形态，不能一概等同于行为验证。许可计数是一个已经修正的例子：round-71/round-77 的 15/16 只作为历史条目保留；当前值由两套 source-gate 按真实 `src/main/java/com/Regalia/*.java` 文件集动态计算，`source-checks.py` 独立核对顶部指针。当前为 <!-- fact:java-files -->21<!-- /fact --> 个顶层 Java 文件，不再把当前值钉成 16。
 
 **实践建议**：新增门禁优先验证文件集、状态机、故障注入和真实脚本行为。`atomic-file-store-test.py`、round-112 固定基线 A/B、round-113 评估契约与 workflow fixture 属于行为证据；仅匹配字符串存在的检查仍需说明其覆盖边界。
 
@@ -57,7 +57,7 @@ PY
 
 根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-<!-- fact:bundle-sha256 -->1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25<!-- /fact -->
+<!-- fact:bundle-sha256 -->24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html

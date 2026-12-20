@@ -151,7 +151,7 @@ public class FileIoHelper {
         synchronized (context) {
             if (!dir.exists()) {
                 if (!dir.mkdirs()) {
-                    Log.w(TAG, "getExportPath: mkdirs failed for " + dir.getAbsolutePath()); // mobsf-ignore: android_logging
+                    Log.w(TAG, "getExportPath: mkdirs failed for " + redactPathForLog(dir.getAbsolutePath())); // mobsf-ignore: android_logging
                 } else {
                     // v1.2.4 round-139i: same parent-entry fsync as writeToFileInternal — this is
                     //   the directory the exported settings file lands in.
@@ -188,6 +188,34 @@ public class FileIoHelper {
             // malformed URL — fall through to the length-only label
         }
         return "(redacted;len=" + trimmed.length() + ")";
+    }
+
+    /**
+     * v1.2.4 round-186 (P3-2): privacy-preserving log label for a filesystem path.
+     * Returns only the last path segment plus "(len=N)" for the raw length; CR/LF
+     * and other control characters in the basename are replaced with '_' to block
+     * log injection. null -> "null"; empty/blank -> "(empty)"; never throws.
+     */
+    public static String redactPathForLog(String raw) {
+        if (raw == null) return "null";
+        final int len = raw.length();
+        if (raw.trim().isEmpty()) return "(empty)";
+        try {
+            int end = raw.length();
+            while (end > 0 && (raw.charAt(end - 1) == '/' || raw.charAt(end - 1) == '\\')) end--;
+            int start = end;
+            while (start > 0 && raw.charAt(start - 1) != '/' && raw.charAt(start - 1) != '\\') start--;
+            if (end <= start) return "(redacted;len=" + len + ")";
+            StringBuilder base = new StringBuilder(end - start);
+            for (int i = start; i < end; i++) {
+                char c = raw.charAt(i);
+                if (c <= 0x1F || c == 0x7F || c == '\u2028' || c == '\u2029') base.append('_');
+                else base.append(c);
+            }
+            return base + "(len=" + len + ")";
+        } catch (Throwable ignored) {
+            return "(redacted;len=" + len + ")";
+        }
     }
 
     /**
@@ -363,7 +391,7 @@ public class FileIoHelper {
                             }
                         }
                         if (!parentDir.exists()) {
-                            Log.w(TAG, "writeToFileInternal: mkdirs failed for " + parentDir.getAbsolutePath()); // mobsf-ignore: android_logging
+                            Log.w(TAG, "writeToFileInternal: mkdirs failed for " + redactPathForLog(parentDir.getAbsolutePath())); // mobsf-ignore: android_logging
                         }
                     }
                 } // mobsf-ignore: android_logging
@@ -430,7 +458,7 @@ public class FileIoHelper {
             File file = canonicalTarget(path);
             if (!file.exists() || !file.canRead()) return null;
             if (file.length() > MAX_READ_TEXT_BYTES) {
-                Log.w(TAG, "readTextFile: file too large (" + file.length() + " bytes): " + path);
+                Log.w(TAG, "readTextFile: file too large (" + file.length() + " bytes): " + redactPathForLog(path)); // mobsf-ignore: android_logging
                 return "{\"error\":\"too_large\"}";
             } // mobsf-ignore: android_logging
             try (FileInputStream fis = new FileInputStream(file);
@@ -455,7 +483,7 @@ public class FileIoHelper {
                     // 防御性二次上限：length() 可能被竞态改写（读期间文件增长）。
                     // v1.2.3 round-79 (ROB-02): 字符口径常量对比字符计数（口径统一）。
                     if (totalChars > MAX_READ_TEXT_CHARS) {
-                        Log.w(TAG, "readTextFile: content grew past cap while reading: " + path); // mobsf-ignore: android_logging
+                        Log.w(TAG, "readTextFile: content grew past cap while reading: " + redactPathForLog(path)); // mobsf-ignore: android_logging
                         return "{\"error\":\"too_large\"}";
                     }
                     sb.append(buf, 0, n);
@@ -463,7 +491,7 @@ public class FileIoHelper {
                 return sb.toString();
             }
         } catch (Exception e) {
-            Log.e(TAG, "readTextFile failed: " + path, e); // mobsf-ignore: android_logging
+            Log.e(TAG, "readTextFile failed: " + redactPathForLog(path), e); // mobsf-ignore: android_logging
             return null;
         }
     }
@@ -596,13 +624,15 @@ public class FileIoHelper {
 
             // 来源 2: MediaStore 查询 — Android 11+ 发现被隐藏的文件
             if (Build.VERSION.SDK_INT >= 30) {
-                addMediaStoreResults(dirPath, fileMap);
+                // v1.2.4 round-186 (P3-4): dir is already canonicalTarget-verified; use the same
+                //   canonical absolute path as the File API so aliases return the same rows.
+                addMediaStoreResults(dir.getAbsolutePath(), fileMap);
             }
 
             // 转换为排序后的 JSONArray：目录在前，文件在后
             return buildSortedListingResult(fileMap);
         } catch (Throwable e) {
-            Log.e(TAG, "listFiles failed: " + dirPath, e); // mobsf-ignore: android_logging
+            Log.e(TAG, "listFiles failed: " + redactPathForLog(dirPath), e); // mobsf-ignore: android_logging
             return "[]";
         }
     }
@@ -680,13 +710,13 @@ public class FileIoHelper {
             //   (round-87's conclusion).
             //   Logged at INFO with the reason spelled out so the next reader does
             //   not mistake it for a transient failure.
-            Log.i(TAG, "MediaStore supplement got no rows for " + dirPath
+            Log.i(TAG, "MediaStore supplement got no rows for " + redactPathForLog(dirPath)
                     + " — no READ_EXTERNAL_STORAGE grant by design (manifest maxSdkVersion=32, "
                     + "runtime request removed in round-87 T-29); app-owned rows and File API "
                     + "results only, other apps' files are reached through SAF."); // mobsf-ignore: android_logging
         } catch (Throwable e) {
             // Anything else is genuinely unexpected — keep the warning + stack.
-            Log.w(TAG, "MediaStore query failed for: " + dirPath, e); // mobsf-ignore: android_logging
+            Log.w(TAG, "MediaStore query failed for: " + redactPathForLog(dirPath), e); // mobsf-ignore: android_logging
         }
     }
 
@@ -761,7 +791,7 @@ public class FileIoHelper {
             File parent = dir.getParentFile();
             return parent != null ? parent.getAbsolutePath() : "";
         } catch (Exception e) {
-            Log.w(TAG, "getParentPath failed: " + path, e); // mobsf-ignore: android_logging
+            Log.w(TAG, "getParentPath failed: " + redactPathForLog(path), e); // mobsf-ignore: android_logging
             return "";
         }
     }

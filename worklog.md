@@ -1956,3 +1956,15 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - Java：position 写失败回滚校验会话/setup 归属；ponder 建议归属后发布；readyok 出队与确认分离并在失效时取消；autoConfig 导入文案不再承诺下次应用手动 Threads/Hash。
 - 文档/验证器：BUILDING 恢复 round-162 APK 摘要并单列 round-163 bundle；Home 补全 pin 过期条件；round116 symlink 异常范围收窄；round112 harness 补失效交错场景；round114 复盘契约按新行为更新。
 - 门禁全绿（见 PATCH-NOTES）；bundle 32,521 LF / 2,009,534 B / `9a09a3c4…`，台账/wiki/v11/v13 pin 同步。
+
+
+## round-186 安全/健壮性、PGN 线性化与 UI/手册完善（2026-12-21）：bundle 重建
+
+- 基线：`upload@aef310b`（`feat: Regalia 自动化测试缺口分析与补全 (#86)`）；按《Regalia-round186-规划报告-2026-12-21.md》实施 F-01/F-02、M-1、UI-1/UI-2、P3-1..4；未创建 git commit、未推送远端。
+- Java：`EngineConfigHelper.forceFullStrength()` 在 `_engineOptionSendLock` 内失效难度镜像；`setGameDifficulty()` 三处去重早退补 `onGameDifficultyChanged` 回执（持久化失败仍不发）；新增 `WebViewHardening.java`（GPL v3 + AI-GEN，package-private 无状态）统一两页 WebView 加固；`FileIoHelper.redactPathForLog()` 路径脱敏并替换 9 处日志、`listFiles()` 用规范绝对路径查 MediaStore；`PgnCacheManager` 构造时缓存 `canonicalCacheDir` 并保留逃逸校验。Java 文件 20→21（7 AGPL / 14 GPL），总行数 22,558。
+- JS/UI：`tablebase.js` `_pgnGameResult` 与 `stats.html` `_slicePGNAtMove` 增加单调线性扫描缓存/标记，旧/新差分 0 差异；`ui-interactions.js`/`ui.js`/`index.html.tpl` 将高对比度按钮改为 `◒` 并移至语言按钮左侧 `hdr-top-actions`（共用 `hdr-btn-lg`），`stats.html` 图标同步；`game-logic.js` 摆棋易位/过路兵提示逐字加入 `🔁`/`⚡`。
+- Bundle：`python3 build-chess.py` 两次重建逐字节一致：**34,286 LF / 2,106,596 B / SHA-256 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7**；v11/v13 `source_archive.py` pin 同步，v13 `source-gate.py` helper pin 更新并登记新 Java 文件。
+- 验证器：新增 `round186-fix-contract-test.js` **34/34 PASS**（真实 javac17/JVM RedactProbe、HardeningProbe、Node 运行时耗时/回执模拟）与 `round186-pgn-linear-test.js` **19/19 PASS**（4MB PGN、12→96KB 线性、20 固定+800 fuzz 差分）；`round182-a11y-contrast-test.js` 53/53、`round184` 42/42、`round185` 38/38；`round115-run-all.py` 5 scripts/199 PASS；`round112-run-all.py` OK (8 checks)；`round116-run-all.py` 3 scripts/37 PASS；`round113-eval-contract-test.js` OK；`round114-run-all.py` **21 scripts / 1213 PASS assertions**；v13/v11 `source-gate.py` 40/40 与 27/27；v13/v11 `integration-tests.py` 20/20 与 19/19；`source-checks.py` OK；`syntax-checks.py` OK；`wiki-facts.py`/`wiki-ledger.py`/`wiki-links.py` OK；`git diff --check` 干净。运行环境：JDK 17（`/tmp/jdk17/jdk-17.0.21.1+2`）+ Node v22.23.4，固定基线目录 `/tmp/regalia-r77-archive`。
+- 真实 Chromium（Playwright + Chromium 1169）布局证据：360×800、800×360、465×1035 三视口 × 中文/英文：`#btnContrast` 与语言按钮同属 `.hdr-top-actions`、同排且水平相邻、44px 触控高、顶栏/文档无横向溢出、统计页按钮文本为 `◒ 高对比度 (开)` / `◒ High contrast (On)`；手册示意图（标题栏、主工具栏、摆棋面板、统计页）按当前 bundle 重新生成并嵌入中英文 Manual，可访问性说明与「新→旧」更新日志同步。
+- 文档/台账：README 与 `.github/README.md` 目录树增加 `WebViewHardening.java` 与两个新 verifier 并更新计数；BUILDING/PRIVACY/LICENSES/PATCH-NOTES/verifier README/LIVE-MANIFEST/README.license/wiki facts 全部同步；历史轮次 pin 保留不改写。
+- 未做/边界：本轮**未构建 release APK、未运行 Android Gradle/模拟器/真机**，Android 编译由 CI 兜底；未运行 round180-a11y-chromium 的 axe 全矩阵（缺 `REGALIA_AXE_MIN_JS`）；未执行 git push（交付 round-186 直推 ZIP 与 `upload.zip`）。

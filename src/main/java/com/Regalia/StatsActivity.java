@@ -420,67 +420,11 @@ public class StatsActivity extends Activity {
         // attack surface on the stats activity. Without these flags, a
         // compromised WebView (or a future code change that loads remote content)
         // could access file:// or content:// URIs.
+        // v1.2.4 round-186 (P3-1): delegate to the same hardened baseline as MainActivity
+        //   (gains LOAD_DEFAULT and Safe Browsing parity while keeping one implementation).
         WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        // SECURITY: Disable all file/content access (same as MainActivity).
-        // The stats page loads only from file:///android_asset/stats.html and
-        // never needs file:// or content:// access — all PGN file I/O goes
-        // through the JS bridge via SAF (Storage Access Framework).
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setAllowFileAccessFromFileURLs(false);
-        settings.setAllowUniversalAccessFromFileURLs(false);
-        // SECURITY: Block mixed content (no http subresource loads over https).
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setSupportZoom(false);
-        settings.setBuiltInZoomControls(false);
-        settings.setDisplayZoomControls(false);
-        settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);
         _lastFontScale = getResources().getConfiguration().fontScale;
-        settings.setTextZoom(Math.round(100 * _lastFontScale));
-
-        // v1.2.4 round-184 (F-06): mirror MainActivity's WebView force-dark off block.
-        //   Both activities use a dark platform Theme; OEM dark-mode force-dark would
-        //   invert the page's already-dark colours into unreadable black-on-black.
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            try {
-                settings.setForceDark(WebSettings.FORCE_DARK_OFF);
-            } catch (Throwable e) {
-                // setForceDark is deprecated in API 33+ but still functional; some OEM
-                // WebViews throw — keep parity with MainActivity and catch silently.
-                Log.w(TAG, "setForceDark failed (may be deprecated)", e);
-            }
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                boolean strategySet = false;
-                // Try release API name first: setForceDarkStrategy
-                try {
-                    java.lang.reflect.Method method = WebSettings.class.getMethod("setForceDarkStrategy", int.class);
-                    method.invoke(settings, 0); // FORCE_DARK_ONLY_ON_WEB_THEME_SUPPORT = 0
-                    strategySet = true;
-                    Log.d(TAG, "setForceDarkStrategy(0) applied");
-                } catch (NoSuchMethodException e) {
-                    Log.d(TAG, "setForceDarkStrategy not found, trying setForceDarkBehavior");
-                } catch (Throwable e) {
-                    Log.w(TAG, "setForceDarkStrategy failed", e);
-                }
-                // Fallback: try beta API name: setForceDarkBehavior
-                if (!strategySet) {
-                    try {
-                        java.lang.reflect.Method method = WebSettings.class.getMethod("setForceDarkBehavior", int.class);
-                        method.invoke(settings, 0);
-                        strategySet = true;
-                        Log.d(TAG, "setForceDarkBehavior(0) applied");
-                    } catch (NoSuchMethodException e) {
-                        Log.d(TAG, "Neither setForceDarkStrategy nor setForceDarkBehavior found — device may not support it");
-                    } catch (Throwable e) {
-                        Log.w(TAG, "setForceDarkBehavior failed", e);
-                    }
-                }
-            }
-        }
+        WebViewHardening.apply(settings, _lastFontScale, TAG);
 
         // Register a minimal JS bridge for the stats page.
         // v1.2.3 note (Round 17 P1-5 false-positive clarification): The

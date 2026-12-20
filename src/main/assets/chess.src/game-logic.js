@@ -765,9 +765,9 @@ const _i18n={
 'quick_toolbar':{zh:'快捷工具栏',en:'Quick Toolbar'},
 // v1.0.7 — Setup-mode castle-rights marker (🔁) and en-passant marker (⚡)
 'setup_castle_marker':{zh:'易位权',en:'Castle'},
-'setup_castle_marker_tip':{zh:'点击后，再点击格子添加/取消易位标记（仅对在初始行上的同色车生效）',en:'Tap, then tap a square to toggle the castle marker (only valid on same-color rooks on the initial rank)'},
+'setup_castle_marker_tip':{zh:'点击🔁后，再点击格子添加/取消易位标记（仅对在初始行上的同色车生效）',en:'Tap🔁, then tap a square to toggle the castle marker (only valid on same-color rooks on the initial rank)'},
 'setup_ep_marker':{zh:'可被吃过路兵',en:'En Passant'},
-'setup_ep_marker_tip':{zh:'点击后，再点击格子添加/取消过路兵标记（棋盘上最多 1 个，必须与走棋方不同色的兵同格，该兵位于第 4/5 行，且其左或右侧有相邻的异色兵可吃过路兵）',en:'Tap, then tap a square to toggle the en-passant marker (max 1 on board; must share the square with an opposite-color pawn on rank 4/5, with an adjacent enemy pawn that can capture it)'},
+'setup_ep_marker_tip':{zh:'点击⚡后，再点击格子添加/取消过路兵标记（棋盘上最多 1 个，必须与走棋方不同色的兵同格，该兵位于第 4/5 行，且其左或右侧有相邻的异色兵可吃过路兵）',en:'Tap⚡, then tap a square to toggle the en-passant marker (max 1 on board; must share the square with an opposite-color pawn on rank 4/5, with an adjacent enemy pawn that can capture it)'},
 'setup_castle_err_not_rook':{zh:'易位标记必须与同色车在同一格',en:'Castle marker must share the square with a same-color rook'},
 'setup_castle_err_wrong_rank':{zh:'易位标记所在的同色车必须在初始行（白方 a1–h1；黑方 a8–h8）',en:'Rook with castle marker must be on the initial rank (white: a1–h1; black: a8–h8)'},
 'setup_castle_err_wrong_side':{zh:'易位标记所在的车与同色王的相对位置不合法',en:'Rook with castle marker is on the wrong side of the same-color king'},

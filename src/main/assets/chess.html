@@ -117,6 +117,7 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
 .hdr{background:var(--hdr-bg);border-bottom:2px solid var(--border2);padding:10px 16px;position:relative;overflow:hidden}
 .hdr-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
 .hdr-l{display:flex;align-items:center;gap:10px}
+.hdr-top-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .hdr h1{font-family:system-ui,-apple-system,sans-serif;font-size:1.3rem;font-weight:900;color:var(--accent2);text-shadow:none;letter-spacing:2px}
 .ver{font-size:.6rem;color:var(--accent);background:var(--ev-bg);padding:2px 8px;border-radius:4px;margin-left:6px;border:1px solid var(--border);font-family:system-ui,-apple-system,sans-serif;letter-spacing:1px}
 /* v1.0.8 PHASE 22 (third supplement): Theme-aware utility classes for inline-styled
@@ -2103,9 +2104,9 @@ const _i18n={
 'quick_toolbar':{zh:'快捷工具栏',en:'Quick Toolbar'},
 // v1.0.7 — Setup-mode castle-rights marker (🔁) and en-passant marker (⚡)
 'setup_castle_marker':{zh:'易位权',en:'Castle'},
-'setup_castle_marker_tip':{zh:'点击后，再点击格子添加/取消易位标记（仅对在初始行上的同色车生效）',en:'Tap, then tap a square to toggle the castle marker (only valid on same-color rooks on the initial rank)'},
+'setup_castle_marker_tip':{zh:'点击🔁后，再点击格子添加/取消易位标记（仅对在初始行上的同色车生效）',en:'Tap🔁, then tap a square to toggle the castle marker (only valid on same-color rooks on the initial rank)'},
 'setup_ep_marker':{zh:'可被吃过路兵',en:'En Passant'},
-'setup_ep_marker_tip':{zh:'点击后，再点击格子添加/取消过路兵标记（棋盘上最多 1 个，必须与走棋方不同色的兵同格，该兵位于第 4/5 行，且其左或右侧有相邻的异色兵可吃过路兵）',en:'Tap, then tap a square to toggle the en-passant marker (max 1 on board; must share the square with an opposite-color pawn on rank 4/5, with an adjacent enemy pawn that can capture it)'},
+'setup_ep_marker_tip':{zh:'点击⚡后，再点击格子添加/取消过路兵标记（棋盘上最多 1 个，必须与走棋方不同色的兵同格，该兵位于第 4/5 行，且其左或右侧有相邻的异色兵可吃过路兵）',en:'Tap⚡, then tap a square to toggle the en-passant marker (max 1 on board; must share the square with an opposite-color pawn on rank 4/5, with an adjacent enemy pawn that can capture it)'},
 'setup_castle_err_not_rook':{zh:'易位标记必须与同色车在同一格',en:'Castle marker must share the square with a same-color rook'},
 'setup_castle_err_wrong_rank':{zh:'易位标记所在的同色车必须在初始行（白方 a1–h1；黑方 a8–h8）',en:'Rook with castle marker must be on the initial rank (white: a1–h1; black: a8–h8)'},
 'setup_castle_err_wrong_side':{zh:'易位标记所在的车与同色王的相对位置不合法',en:'Rook with castle marker is on the wrong side of the same-color king'},
@@ -16355,6 +16356,29 @@ function _pgnGameResult(text){
   const _hdrRes=_pgnHeaderTags(text).result;
   const _hdrM=typeof _hdrRes==='string'?/^(1-0|0-1|1\/2-1\/2)$/.exec(_hdrRes):null;
   let _out='',_i=0,_d=0,_tagResult=_hdrM?_hdrM[1]:null;
+  // v1.2.4 round-186 (M-1): monotonic scan caches. Once a ']' or '\n' search from
+  //   some index reaches EOF it can never succeed from a later index, and a quote
+  //   scan that reaches EOF without a closed quote cannot close from a later tag
+  //   either. Without these sentinels malformed input like 'e4 ' + '[A '.repeat(k)
+  //   re-scanned the rest of the text at every '[' (quadratic; 4 MB ~31 s).
+  //   Fixtures for this path MUST keep the space after '[A' — '[A' without it never
+  //   enters this branch and is only the control case. Outputs stay byte-identical
+  //   to the old scanner (round-186 differential corpus tests this).
+  let _closePos=-1,_nlPos=-1,_quoteExhausted=false; // -1 unknown, -2 exhausted
+  const _findClose=(from)=>{
+    if(_closePos===-2)return -1;
+    if(_closePos>=from)return _closePos;
+    const p=text.indexOf(']',from);
+    if(p<0){_closePos=-2;return -1;}
+    _closePos=p;return p;
+  };
+  const _findNl=(from)=>{
+    if(_nlPos===-2)return -1;
+    if(_nlPos>=from)return _nlPos;
+    const p=text.indexOf('\n',from);
+    if(p<0){_nlPos=-2;return -1;}
+    _nlPos=p;return p;
+  };
   while(_i<text.length){
     const _c=text.charAt(_i);
     if(_c==='{'){const _e=text.indexOf('}',_i+1);_i=_e<0?text.length:_e+1;_out+=' ';}
@@ -16372,20 +16396,24 @@ function _pgnGameResult(text){
       if(_j>_ns&&_j<text.length&&(/\s/.test(text.charAt(_j))||text.charAt(_j)==='"')){
         while(_j<text.length&&/\s/.test(text.charAt(_j)))_j++;
         if(text.charAt(_j)==='"'){
-          let _k=_j+1,_closed=false;
-          while(_k<text.length){
-            const _q=text.charAt(_k);
-            if(_q==='\\'&&_k+1<text.length){_k+=2;continue;}
-            if(_q==='"'){_closed=true;_k++;break;}
-            _k++;
-          }
-          if(_closed){
-            while(_k<text.length&&/\s/.test(text.charAt(_k)))_k++;
-            if(text.charAt(_k)===']'){_j=_k+1;_tagOk=true;}
+          if(!_quoteExhausted){
+            let _k=_j+1,_closed=false;
+            while(_k<text.length){
+              const _q=text.charAt(_k);
+              if(_q==='\\'&&_k+1<text.length){_k+=2;continue;}
+              if(_q==='"'){_closed=true;_k++;break;}
+              _k++;
+            }
+            if(_closed){
+              while(_k<text.length&&/\s/.test(text.charAt(_k)))_k++;
+              if(text.charAt(_k)===']'){_j=_k+1;_tagOk=true;}
+            }else{
+              _quoteExhausted=true;
+            }
           }
         }else{
-          const _e=text.indexOf(']',_j);
-          const _n=text.indexOf('\n',_j);
+          const _e=_findClose(_j);
+          const _n=_findNl(_j);
           if(_e>=0&&(_n<0||_e<_n)){_j=_e+1;_tagOk=true;}
         }
         if(_tagOk){_i=_j;_out+=' ';continue;}
@@ -22273,7 +22301,7 @@ function quickFreeOpening(){
 // state for assistive technology.
 function _a11yContrastBtnInner(){
   const stateTxt=T(a11yContrastOn?'contrast_state_on':'contrast_state_off');
-  return '<span style="font-size:1.1rem" aria-hidden="true">◐</span> '+T('contrast')+' <span aria-hidden="true">('+stateTxt+')</span>';
+  return '<span aria-hidden="true">◒</span> '+T('contrast')+' <span aria-hidden="true">('+stateTxt+')</span>';
 }
 function _refreshA11yContrastButton(){
   const btn=document.getElementById('btnContrast');
@@ -29538,10 +29566,14 @@ if(!setupMode){
 }
 // v1.2.4 round-182 (F3): high-contrast setting stays reachable in every mode
 //   (including setup mode) and exposes an ARIA switch state.
-const _hdrContrastBtnHtml='<button type="button" class="btn" id="btnContrast" role="switch" aria-checked="'+(a11yContrastOn?'true':'false')+'" aria-label="'+T('contrast')+'" onclick="toggleA11yContrast()">'+_a11yContrastBtnInner()+'</button>';
+// v1.2.4 round-186 (UI-1): the switch sits immediately left of the language button in
+//   .hdr-top-actions and shares its hdr-btn-lg sizing (height/font/padding/radius/44px
+//   target); width stays content-sized so neither bilingual label is truncated.
+const _hdrContrastBtnHtml='<button type="button" class="hdr-btn-lg" style="white-space:nowrap" id="btnContrast" role="switch" aria-checked="'+(a11yContrastOn?'true':'false')+'" aria-label="'+T('contrast')+'" onclick="toggleA11yContrast()">'+_a11yContrastBtnInner()+'</button>';
+const _hdrTopActionsHtml='<div class="hdr-top-actions">'+_hdrContrastBtnHtml+'<button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer;white-space:nowrap">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button></div>';
 const _hdrKingW=_kingGlyphHTML('white','1.4');
 const _hdrKingB=_kingGlyphHTML('black','1.4');
-let h='<header class="hdr"'+_hdrA11yAttr+'><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrContrastBtnHtml+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></header>';
+let h='<header class="hdr"'+_hdrA11yAttr+'><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div>'+_hdrTopActionsHtml+'<div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></header>';
 return h;
 } // end _renderHeader
 

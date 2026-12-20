@@ -75,6 +75,11 @@ GPL v3 (DroidFish-derived or Stockfish):
   - src/main/java/com/Regalia/EngineConfigHelper.java
       Engine configuration (auto-config, hardware detection, UCI option
       setters). Derived from DroidFish EngineOptionsDialog.java patterns.
+  - src/main/java/com/Regalia/WebViewHardening.java
+      Shared package-private WebView hardening helper (Safe Browsing,
+      textZoom, force-dark reflection fallback). Project-original code,
+      classified GPL v3 in v1.2.4 round-186 to match the GPL v3
+      StatsActivity host and keep both WebView pages on one hardened path.
   - src/main/java/com/Regalia/StatsActivity.java
       Classified GPL v3 to match the stats.html asset it exclusively
       hosts (the two form an inseparable @JavascriptInterface unit).
@@ -281,3 +286,11 @@ Round-100 note (2026-12-03) — documentation accuracy, append-only
   a `chess.src/*` module changes. The round-99 pin
   `e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0`
   (1586950 B / 25803 LF) is retained as history in those ledgers.
+
+Round-186 note (2026-12-21): `src/main/java/com/Regalia/WebViewHardening.java`
+was added and listed in §1 above (project-original, GPL v3). The Java file
+classification is now AGPL v3 = 7 files, GPL v3 = 14 files (21 total); no
+other Java file changed classification, and no third-party component was
+added, removed or upgraded. `LICENSE&NOTICE.zip` is deliberately untouched
+(the maintainer-updated archive remains authoritative); root `NOTICE` is the
+current classification list.

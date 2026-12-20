@@ -1476,7 +1476,7 @@ function quickFreeOpening(){
 // state for assistive technology.
 function _a11yContrastBtnInner(){
   const stateTxt=T(a11yContrastOn?'contrast_state_on':'contrast_state_off');
-  return '<span style="font-size:1.1rem" aria-hidden="true">◐</span> '+T('contrast')+' <span aria-hidden="true">('+stateTxt+')</span>';
+  return '<span aria-hidden="true">◒</span> '+T('contrast')+' <span aria-hidden="true">('+stateTxt+')</span>';
 }
 function _refreshA11yContrastButton(){
   const btn=document.getElementById('btnContrast');

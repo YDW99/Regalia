@@ -119,6 +119,11 @@ public class PgnCacheManager {
     //   缓存字段（该方法在 save/get/delete/rename/setTags/getTags 每次调用
     //   都会走一到两遍）。
     private final File cacheDir;
+    // v1.2.4 round-186 (P3-3): cacheDir is private final and never changes, so its
+    //   canonical form is computed once in the constructor. cacheFile() still
+    //   canonicalizes each candidate and requires its parent to equal this field
+    //   (symlink escape defence preserved). null = cache disabled (fail-closed).
+    private final File canonicalCacheDir;
 
     // round-160 (N32): an Activity recreate (or a deferred cleanup from an old WebView) keeps two
     //   managers alive on the SAME cache directory. With per-instance monitors one manager's
@@ -132,12 +137,21 @@ public class PgnCacheManager {
         if (base == null) {
             Log.e(TAG, "getFilesDir() returned null — PGN cache disabled"); // mobsf-ignore: android_logging
             this.cacheDir = null;
+            this.canonicalCacheDir = null;
         } else {
             this.cacheDir = new File(base, PGN_CACHE_DIR);
+            File canonical = null;
+            try {
+                canonical = this.cacheDir.getCanonicalFile();
+            } catch (IOException | SecurityException e) {
+                Log.w(TAG, "PgnCacheManager: canonical cache dir unavailable"); // mobsf-ignore: android_logging
+            }
+            this.canonicalCacheDir = canonical;
         }
         // v1.2.3 round-45 (PR53 R4, java:S1066): collapsed nested if.
         if (cacheDir != null && !cacheDir.exists() && !cacheDir.mkdirs()) {
-            Log.w(TAG, "PgnCacheManager: mkdirs failed for " + cacheDir.getAbsolutePath()); // mobsf-ignore: android_logging
+            Log.w(TAG, "PgnCacheManager: mkdirs failed for "
+                    + FileIoHelper.redactPathForLog(cacheDir.getAbsolutePath())); // mobsf-ignore: android_logging
         }
         // v1.2.4 round-138: the crash-residue sweep is PROCESS-level and owned by the engine
         //   constructor (AtomicFileStore.sweepStartupResidue). A per-instance sweep here could
@@ -156,14 +170,13 @@ public class PgnCacheManager {
      * Returns null when the cache directory/name/canonical parent check fails.
      */
     private File cacheFile(String safeName, String suffix) {
-        if (cacheDir == null || safeName == null || safeName.isEmpty()
+        if (canonicalCacheDir == null || safeName == null || safeName.isEmpty()
                 || ".".equals(safeName) || "..".equals(safeName)
                 || safeName.indexOf('/') >= 0 || safeName.indexOf('\\') >= 0
                 || safeName.indexOf('\0') >= 0) return null;
         try {
-            File canonicalDir = cacheDir.getCanonicalFile();
-            File candidate = new File(canonicalDir, safeName + suffix).getCanonicalFile();
-            if (!canonicalDir.equals(candidate.getParentFile())) {
+            File candidate = new File(canonicalCacheDir, safeName + suffix).getCanonicalFile();
+            if (!canonicalCacheDir.equals(candidate.getParentFile())) {
                 Log.w(TAG, "cacheFile rejected a path outside pgn_cache"); // mobsf-ignore: android_logging
                 return null;
             }

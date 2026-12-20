@@ -242,7 +242,7 @@ html[data-theme="light"][data-a11y-contrast="off"]{--muted:#6a6a76;--comment:#2c
     <button type="button" class="btn" onclick="exportHTML()">💾 HTML</button>
     <button type="button" class="btn" onclick="requestImport()" id="btnImport">🗃️ <span id="btnImportText">导入</span></button>
     <button type="button" class="btn" onclick="requestReview()" id="btnReview">🗂️ <span id="btnReviewText">复盘</span></button>
-    <button type="button" class="btn" id="btnContrast" role="switch" aria-checked="true" aria-label="高对比度" onclick="toggleA11yContrast()"><span aria-hidden="true">◐</span> 高对比度 <span aria-hidden="true">(开)</span></button>
+    <button type="button" class="btn" id="btnContrast" role="switch" aria-checked="true" aria-label="高对比度" onclick="toggleA11yContrast()"><span aria-hidden="true">◒</span> 高对比度 <span aria-hidden="true">(开)</span></button>
     <button type="button" class="btn" onclick="returnToGame()" id="btnBack">返回</button>
   </div>
 </header>
@@ -4277,6 +4277,10 @@ function renderStats(parsed,evalData){
     let varDepth=0;
     let braceDepth=0;
     let lastMoveEnd=-1;
+    // v1.2.4 round-186 (M-1): once a '[' tag scan proves there is no closing ']'
+    //   in the remainder, later '[' characters take the token path directly. This
+    //   keeps malformed '[A ' input linear instead of re-scanning to EOF each time.
+    let noTagClose=false;
     // v1.2.3 round-48 (PERF-1): sticky ('y') regexes anchored via lastIndex
     //   replace pgnText.slice(i).match(/^.../) — identical matches without an
     //   O(n) slice per token. _nagSticky is shared by both NAG sites (lastIndex
@@ -4289,7 +4293,7 @@ function renderStats(parsed,evalData){
     while(i<len){
       const ch=pgnText[i];
       // Skip tag pairs [TagName "value"] when not inside a comment or variation
-      if(ch==='['&&braceDepth===0&&varDepth===0){
+      if(ch==='['&&braceDepth===0&&varDepth===0&&!noTagClose){
         _tagSticky.lastIndex=i;
         const tagM=_tagSticky.exec(pgnText);
         if(tagM){
@@ -4298,9 +4302,13 @@ function renderStats(parsed,evalData){
           //   the tag. Previously indexOf(']',i) closed early and the residue
           //   (b"]) fell into the token branch below, where its letters were
           //   mis-counted as a mainline move (annotation cut-off one ply early).
-          let j=i+1,inQ=false;
-          while(j<len){const cj=pgnText[j];if(cj==='"'){inQ=!inQ;}else if(cj===']'&&!inQ){break;}j++;}
+          let j=i+1,inQ=false,sawQuote=false;
+          while(j<len){const cj=pgnText[j];if(cj==='"'){inQ=!inQ;sawQuote=true;}else if(cj===']'&&!inQ){break;}j++;}
           if(j<len){i=j+1;continue;}
+          // Only a tag scan that saw no quote at all and reached EOF proves no later
+          // '[' can find a closing ']' under a fresh quote state; keep old semantics
+          // for malformed quoted spans.
+          if(!sawQuote)noTagClose=true;
         }else{
           // v1.2.3 round-49 (F5): malformed '[' that is not a "[Tag<space>"
           //   pair (bare [%csl ...]/[%eval ...] outside a comment, "[Tag]"
@@ -4308,6 +4316,7 @@ function renderStats(parsed,evalData){
           //   construct fall into the token branch (same off-by-one miscount).
           const close=pgnText.indexOf(']',i);
           if(close>=0){i=close+1;continue;}
+          noTagClose=true;
         }
       }
       // round-100 (T-33): PGN escape line (PGN standard 8.2.5) — a '%' in the
@@ -7150,7 +7159,7 @@ let _a11yContrastOn=true;
 function _normalizeA11yContrastValue(v){return (v==='on'||v==='off')?v:null;}
 function _a11yContrastBtnInner(){
   const stateTxt=T(_a11yContrastOn?'contrast_state_on':'contrast_state_off');
-  return '<span aria-hidden="true">◐</span> '+T('contrast')+' <span aria-hidden="true">('+stateTxt+')</span>';
+  return '<span aria-hidden="true">◒</span> '+T('contrast')+' <span aria-hidden="true">('+stateTxt+')</span>';
 }
 function _refreshA11yContrastButton(){
   const btn=document.getElementById('btnContrast');

@@ -450,76 +450,11 @@ public class MainActivity extends Activity {
         // SAF (Storage Access Framework), so JS does not need file:// or content://
         // access. Disabling these three flags closes the WebView file-access attack
         // surface flagged by MobSF (MainActivity.java:154).
+        // v1.2.4 round-186 (P3-1): one shared hardening implementation for both Activities.
         try {
             WebSettings webSettings = webView.getSettings();
-            webSettings.setJavaScriptEnabled(true);
-            webSettings.setDomStorageEnabled(true);
-            webSettings.setAllowFileAccess(false);
-            webSettings.setAllowContentAccess(false);
-            webSettings.setMediaPlaybackRequiresUserGesture(false);
-            webSettings.setBuiltInZoomControls(false);
-            webSettings.setDisplayZoomControls(false);
-            webSettings.setUseWideViewPort(true);
-            webSettings.setLoadWithOverviewMode(true);
-            webSettings.setSupportZoom(false);
-            webSettings.setCacheMode(WebSettings.LOAD_DEFAULT);
-            webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
             _lastFontScale = getResources().getConfiguration().fontScale;
-            webSettings.setTextZoom(Math.round(100 * _lastFontScale));
-            webSettings.setAllowFileAccessFromFileURLs(false);
-            webSettings.setAllowUniversalAccessFromFileURLs(false);
-            // v1.0.8 PHASE 29 (PDF best practice): Enable Safe Browsing on API 26+
-            //   to protect against malicious web content (defense-in-depth, even
-            //   though we only load local assets). Safe Browsing checks URLs
-            //   against Google's malware/phishing allowlist before navigation.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                try {
-                    webSettings.setSafeBrowsingEnabled(true);
-                } catch (Throwable e) {
-                    Log.w(TAG, "setSafeBrowsingEnabled failed", e);
-                }
-            }
-            // Disable WebView force-dark (Android 10+) to prevent OEM dark mode
-            // from inverting our dark theme colors (causes black-on-black text)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                try {
-                    webSettings.setForceDark(WebSettings.FORCE_DARK_OFF);
-                } catch (Throwable e) {
-                    // v18.4.6: setForceDark is deprecated in API 33+ but still functional.
-                    // On some OEM WebViews it may throw — catch silently.
-                    Log.w(TAG, "setForceDark failed (may be deprecated)", e);
-                }
-                // v18.4.6 FIX: Try BOTH setForceDarkBehavior AND setForceDarkStrategy.
-                // The API name changed between Android 13 betas and release.
-                // Some OEM ROMs (Xiaomi HyperOS) use the beta name, others use release name.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    boolean strategySet = false;
-                    // Try release API name first: setForceDarkStrategy
-                    try {
-                        java.lang.reflect.Method method = WebSettings.class.getMethod("setForceDarkStrategy", int.class);
-                        method.invoke(webSettings, 0); // FORCE_DARK_ONLY_ON_WEB_THEME_SUPPORT = 0
-                        strategySet = true;
-                        Log.d(TAG, "setForceDarkStrategy(0) applied");
-                    } catch (NoSuchMethodException e) {
-                        Log.d(TAG, "setForceDarkStrategy not found, trying setForceDarkBehavior");
-                    } catch (Throwable e) {
-                        Log.w(TAG, "setForceDarkStrategy failed", e);
-                    }
-                    // Fallback: try beta API name: setForceDarkBehavior
-                    if (!strategySet) {
-                        try {
-                            java.lang.reflect.Method method = WebSettings.class.getMethod("setForceDarkBehavior", int.class);
-                            method.invoke(webSettings, 0);
-                            strategySet = true;
-                            Log.d(TAG, "setForceDarkBehavior(0) applied");
-                        } catch (NoSuchMethodException e) {
-                            Log.d(TAG, "Neither setForceDarkStrategy nor setForceDarkBehavior found — device may not support it");
-                        } catch (Throwable e) {
-                            Log.w(TAG, "setForceDarkBehavior failed", e);
-                        }
-                    }
-                }
-            }
+            WebViewHardening.apply(webSettings, _lastFontScale, TAG);
         } catch (Throwable e) {
             Log.w(TAG, "WebSettings configuration error", e);
         }

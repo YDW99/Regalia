@@ -747,6 +747,29 @@ function _pgnGameResult(text){
   const _hdrRes=_pgnHeaderTags(text).result;
   const _hdrM=typeof _hdrRes==='string'?/^(1-0|0-1|1\/2-1\/2)$/.exec(_hdrRes):null;
   let _out='',_i=0,_d=0,_tagResult=_hdrM?_hdrM[1]:null;
+  // v1.2.4 round-186 (M-1): monotonic scan caches. Once a ']' or '\n' search from
+  //   some index reaches EOF it can never succeed from a later index, and a quote
+  //   scan that reaches EOF without a closed quote cannot close from a later tag
+  //   either. Without these sentinels malformed input like 'e4 ' + '[A '.repeat(k)
+  //   re-scanned the rest of the text at every '[' (quadratic; 4 MB ~31 s).
+  //   Fixtures for this path MUST keep the space after '[A' — '[A' without it never
+  //   enters this branch and is only the control case. Outputs stay byte-identical
+  //   to the old scanner (round-186 differential corpus tests this).
+  let _closePos=-1,_nlPos=-1,_quoteExhausted=false; // -1 unknown, -2 exhausted
+  const _findClose=(from)=>{
+    if(_closePos===-2)return -1;
+    if(_closePos>=from)return _closePos;
+    const p=text.indexOf(']',from);
+    if(p<0){_closePos=-2;return -1;}
+    _closePos=p;return p;
+  };
+  const _findNl=(from)=>{
+    if(_nlPos===-2)return -1;
+    if(_nlPos>=from)return _nlPos;
+    const p=text.indexOf('\n',from);
+    if(p<0){_nlPos=-2;return -1;}
+    _nlPos=p;return p;
+  };
   while(_i<text.length){
     const _c=text.charAt(_i);
     if(_c==='{'){const _e=text.indexOf('}',_i+1);_i=_e<0?text.length:_e+1;_out+=' ';}
@@ -764,20 +787,24 @@ function _pgnGameResult(text){
       if(_j>_ns&&_j<text.length&&(/\s/.test(text.charAt(_j))||text.charAt(_j)==='"')){
         while(_j<text.length&&/\s/.test(text.charAt(_j)))_j++;
         if(text.charAt(_j)==='"'){
-          let _k=_j+1,_closed=false;
-          while(_k<text.length){
-            const _q=text.charAt(_k);
-            if(_q==='\\'&&_k+1<text.length){_k+=2;continue;}
-            if(_q==='"'){_closed=true;_k++;break;}
-            _k++;
-          }
-          if(_closed){
-            while(_k<text.length&&/\s/.test(text.charAt(_k)))_k++;
-            if(text.charAt(_k)===']'){_j=_k+1;_tagOk=true;}
+          if(!_quoteExhausted){
+            let _k=_j+1,_closed=false;
+            while(_k<text.length){
+              const _q=text.charAt(_k);
+              if(_q==='\\'&&_k+1<text.length){_k+=2;continue;}
+              if(_q==='"'){_closed=true;_k++;break;}
+              _k++;
+            }
+            if(_closed){
+              while(_k<text.length&&/\s/.test(text.charAt(_k)))_k++;
+              if(text.charAt(_k)===']'){_j=_k+1;_tagOk=true;}
+            }else{
+              _quoteExhausted=true;
+            }
           }
         }else{
-          const _e=text.indexOf(']',_j);
-          const _n=text.indexOf('\n',_j);
+          const _e=_findClose(_j);
+          const _n=_findNl(_j);
           if(_e>=0&&(_n<0||_e<_n)){_j=_e+1;_tagOk=true;}
         }
         if(_tagOk){_i=_j;_out+=' ';continue;}

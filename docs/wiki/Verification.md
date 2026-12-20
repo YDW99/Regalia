@@ -1,9 +1,9 @@
 # 验证与门禁
 
-> **适用范围**：v1.2.4 (versionCode 10204) · 下表门禁清单核对自当前源码树（含 round-114／115／116 运行器与 round-185 契约）
+> **适用范围**：v1.2.4 (versionCode 10204) · 下表门禁清单核对自当前源码树（含 round-114／115／116 运行器与 round-186 契约）
 > **历史审查基线**：`a04b7c0` + round-113 工作树（2026-12-06 核对，仅作历史对照，不覆盖下表 round-114 及之后的条目）
 > **事实来源**：`verifier/`、`.github/workflows/`、本地可复现验证
-> **最后核对**：2026-12-20 · 核对方式：解析全部 workflow、复跑双门禁与 wiki 门禁；round-180 本地 F01/F02/F03 证据见 `verifier/runs/round180-a11y-*.json|log`；round-185 本地契约 38/38 与 release APK 签名验证见交付说明
+> **最后核对**：2026-12-21 · 核对方式：解析全部 workflow、复跑双门禁与 wiki 门禁；round-180 本地 F01/F02/F03 证据见 `verifier/runs/round180-a11y-*.json|log`；round-186 本地契约 34/34、PGN 线性 19/19、Chromium 几何与最终交付报告见 round-186 交付说明
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
@@ -16,7 +16,7 @@
 
 | 目录 | 内容 |
 |---|---|
-| `verifier/v1` … `v13` | 12 个版本的验证脚本（**没有 v12**）。当前主用 **v11 + v13 双门禁**：v11 `source-gate.py` **<!-- fact:v11-gate-lines -->978<!-- /fact --> 行**、v13 **<!-- fact:v13-gate-lines -->1184<!-- /fact --> 行**，另有 round-109 抽出的共享模块 `verifier/v11/_gate_common.py` **<!-- fact:gate-common-lines -->630<!-- /fact --> 行**（20 个逐字节相同的名字，**不含 `check(`**） |
+| `verifier/v1` … `v13` | 12 个版本的验证脚本（**没有 v12**）。当前主用 **v11 + v13 双门禁**：v11 `source-gate.py` **<!-- fact:v11-gate-lines -->978<!-- /fact --> 行**、v13 **<!-- fact:v13-gate-lines -->1188<!-- /fact --> 行**，另有 round-109 抽出的共享模块 `verifier/v11/_gate_common.py` **<!-- fact:gate-common-lines -->630<!-- /fact --> 行**（20 个逐字节相同的名字，**不含 `check(`**） |
 | `verifier/runs/` | 历史运行日志，append-only；数量会增长，不把某个历史计数当作当前事实 |
 | `verifier/README.md` | 逐版本追加的索引（append-only，本身就是一份"变更日志"） |
 
@@ -80,7 +80,7 @@
 
 ## 许可台账：历史条目不是当前值
 
-`src/main/README.license` 是**只追加的历史台账**：round-71/round-77 条目中的 15/16 是当时的文件数，不是当前声明；v13 仅在对应的历史断言里保留这些字符串。顶部“当前值”指针及两套 source-gate 都按真实文件集复算，当前为 <!-- fact:java-files -->20<!-- /fact --> 个顶层 Java 文件。
+`src/main/README.license` 是**只追加的历史台账**：round-71/round-77 条目中的 15/16 是当时的文件数，不是当前声明；v13 仅在对应的历史断言里保留这些字符串。顶部“当前值”指针及两套 source-gate 都按真实文件集复算，当前为 <!-- fact:java-files -->21<!-- /fact --> 个顶层 Java 文件。
 
 真正要保证的是**每个现存文件都有许可归属记录**。`wiki-ledger.py` 还检查台账顶部 bundle 指针（SHA-256 / 字节 / LF）与真实 `chess.html` 一致，以及 `docs/`、`docs/wiki/` 两份台账与实际文件一一对应。
 
@@ -94,7 +94,7 @@
 | `wiki-links.py` | 页面链接指向不存在的 wiki 页或仓库路径，或页头版本号不是当前 versionName / versionCode |
 | `wiki-ledger.py` | `docs/` 或 `docs/wiki/` 的许可台账与实际文件不一致，或 bundle 指针与真实 `chess.html` 不符 |
 
-标记语法：`<!-- fact:java-files -->20<!-- /fact -->`（HTML 注释，渲染不可见）。被钉住的易变数字包括 Java 文件数与行数、JS 模块数、workflow 数、bundle 指纹、桥接方法声明数、版本号、**两个门禁脚本与共享模块的行数**、许可台账份数。
+标记语法：`<!-- fact:java-files -->21<!-- /fact -->`（HTML 注释，渲染不可见）。被钉住的易变数字包括 Java 文件数与行数、JS 模块数、workflow 数、bundle 指纹、桥接方法声明数、版本号、**两个门禁脚本与共享模块的行数**、许可台账份数。
 
 > ⚠️ 因为钉住了门禁行数，**每次改 `verifier/v11/source-gate.py`、`verifier/v13/source-gate.py` 或 `_gate_common.py` 都要同步更新本页的三个行数**，否则 `wiki-facts.py` 会红。
 
@@ -118,8 +118,8 @@
 | 23 | round113-eval-contract-test | 58 项 White-POV / mate / 黑先映射与 ELO 双端夹取回归（round-168 C07：ELO 源码断言改行为断言），并强制 committed HTML、完整内存 assembly、真实 build 输出三方逐字节一致 |
 | 24 | round113-workflow-contract-test | 26 项实际 workflow 脚本 fixture：公开输出净化（含非 `://` URI scheme）、fork 回退、全部 job timeout、publish-wiki 守卫/并发预检、release-helper 分页/截断降级标记、可信快照覆盖候选树门禁 |
 | 25-27 | round112-run-all · round112-o03-batch-test · round112-o03-ab-diff-test | host-Java 套件（round-170 增补 PGN 写入上限/同名复用与 readCappedText 10M 字符/200k 行边界；round-173 o03-batch 增补 applySettings 派发记录 5 条）、引擎选项批处理及独立固定基线 A/B |
-| 28 | round114-run-all | 19 个 Node/host-Java 子脚本、**1154 条断言**（17 Node + 2 host-Java；round-186 计数：round176-fix-contract-test.js 46 条、round179-fix-contract-test.js 23 条、round180-a11y-contract-test.js 125 条、round181-fix-contract-test.js 64 条、round182-a11y-contrast-test.js 47 条（round-186 增补对比度 Toast 单例替换/双语/role=status 行为）、round183-pgn-two-phase-test.py 55 条（19 外层 + 36 host-Java）、round184-fix-contract-test.js 42 条、round185-fix-contract-test.js 38 条；stats-tactics 76、game-runtime 243、init-recovery 38 行为用例）；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地显式加入（新增 SP-ID 26 checks 与 round-180 Chromium+axe 170 checks，总计 20 脚本 / 1312 条，未本地运行） |
-| 29 | round115-run-all | 5 个 host-Java 子脚本、196 条断言（round-186 增补 fileio canonicalTarget 相对路径拒写与 `..` 规范化 2 条；含 E1 StopWaitLedgerHarness 9 条、C07 host-Java ELO 夹取矩阵 48 条（含 round-184 难度去重失效）、preset 拒绝 6 条、round-173 importSettings 延后链 8 条及 round-184 autoConfig 持久化拒绝/start() 异常边界/BOM 反射断言）（P1-9 / P1-14 / P2-7 / P2-9 / P2-10 / P2-11 / P2-13 / P2-14 / P2-22 / P2-38 / P2-39 契约 + round-117 的原子 epoch／发布临界区／未提交 ponder 三项 + 固定基线 A/B 对照；V-06 负例在 round112-engine-error-test 内）；同样 fail closed |
+| 28 | round114-run-all | 21 个 Node/host-Java 子脚本、**1213 条断言**（19 Node + 2 host-Java；round-186 计数：round176-fix-contract-test.js 46 条、round179-fix-contract-test.js 23 条、round180-a11y-contract-test.js 125 条、round181-fix-contract-test.js 64 条、round182-a11y-contrast-test.js 53 条（round-186 增补 ◒/顶栏同排/双语/统计页同步与 Toast 单例替换行为）、round183-pgn-two-phase-test.py 55 条（19 外层 + 36 host-Java）、round184-fix-contract-test.js 42 条、round185-fix-contract-test.js 38 条、round186-fix-contract-test.js 34 条、round186-pgn-linear-test.js 19 条；stats-tactics 76、game-runtime 243、init-recovery 38 行为用例）；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地通过 `--include-chromium` 显式加入（SP-ID 与 round-180 Chromium+axe 矩阵单独运行，不计入这 21 条；本轮本地另做 3 视口中英文几何检查通过，未跑 axe 全矩阵） |
+| 29 | round115-run-all | 5 个 host-Java 子脚本、199 条断言（round-186 增补 fileio canonicalTarget 相对路径拒写与 `..` 规范化 2 条、FileIoHelper.redactPathForLog stub 与 EngineConfigHelper 难度镜像/回执断言；含 E1 StopWaitLedgerHarness 9 条、C07 host-Java ELO 夹取矩阵 48 条（含 round-184 难度去重失效）、preset 拒绝 6 条、round-173 importSettings 延后链 8 条及 round-184 autoConfig 持久化拒绝/start() 异常边界/BOM 反射断言）（P1-9 / P1-14 / P2-7 / P2-9 / P2-10 / P2-11 / P2-13 / P2-14 / P2-22 / P2-38 / P2-39 契约 + round-117 的原子 epoch／发布临界区／未提交 ponder 三项 + 固定基线 A/B 对照；V-06 负例在 round112-engine-error-test 内）；同样 fail closed |
 | 30 | round116-run-all | 3 个子脚本、37 条断言（P2-27/28/32/33/34/36 性能契约 + 验证器 live/manual/archived 清单 + round-117 的未缓存预览可观测性）；同样 fail closed |
 | 31-35 | wiki-facts · wiki-links · wiki-ledger · r67-bench · round96-behavior-checks | 当前事实、链接、许可台账与 round-165 新增 twin/行为语料门禁（round-173 round96 67 条断言；round-178 仅补测试，bundle 未变；round-180 wiki 页面 19 个，含 Accessibility） |
 

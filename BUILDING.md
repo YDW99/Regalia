@@ -3,7 +3,17 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
-## v1.2.4 round-186（2026-12-20）— 自动化测试缺口分析（仅补测试，bundle/APK 未变）
+## v1.2.4 round-186 实施（2026-12-21）— 权限/难度回执、PGN 线性化、共享 WebView 加固与文档同步
+
+> 完整实施 round-186 规划（基线 `upload@aef310b`）：F-01/F-02 `EngineConfigHelper` 在 `forceFullStrength()` 两条 UCI 下发后于 `_engineOptionSendLock` 内失效难度镜像，三处去重早退补齐 `onGameDifficultyChanged` 回执且持久化失败不发回执；M-1 `_pgnGameResult`/`_slicePGNAtMove` 未闭合标签与引号扫描改为单调线性缓存并保留旧输出语义；UI-1 高对比度按钮改为 `◒` 并移入 `hdr-top-actions`（语言按钮左侧、共用 `hdr-btn-lg` 尺寸），统计页同步 `◒`；UI-2 摆棋易位/过路兵提示逐字明确 `🔁`/`⚡`；P3-1 新增 `WebViewHardening.java` 共享加固并让 `MainActivity`/`StatsActivity` 各调用一次；P3-2 `FileIoHelper.redactPathForLog()` 收敛日志路径；P3-3 `PgnCacheManager` 构造期缓存 `canonicalCacheDir` 并保留逃逸校验；P3-4 `FileIoHelper.listFiles()` 以规范绝对路径查询 MediaStore。
+>
+> 文档与台账：中英文手册更新标题栏/主工具栏/摆棋面板/统计页示意图、可访问性说明与「新→旧」更新日志；README/.github README 目录树、BUILDING、PRIVACY、LICENSES、PATCH-NOTES、worklog、许可台账与 wiki facts/ledger 同步。Java 文件数 20→21（新增 GPL v3 `WebViewHardening.java`，分类 7 AGPL / 14 GPL），Java 总行数 **22,558**。
+>
+> 当前 `src/main/assets/chess.html`：**34,286 LF / 2,106,596 B** / SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`（`python3 build-chess.py` 两次重建逐字节一致）。
+>
+> 验证记录（2026-12-21 实跑）：`round186-fix-contract-test.js` **34/34 PASS**（含真实 javac/JVM 探针）、`round186-pgn-linear-test.js` **19/19 PASS**；Chromium 三视口（360×800、800×360、465×1035）中英文 `◒`/语言按钮同排、不溢出、44px 触控目标、顶栏不横向滚动全部通过；`round182-a11y-contrast-test.js` **53/53 PASS**、`round184-fix-contract-test.js` **42/42 PASS**、`round185-fix-contract-test.js` **38/38 PASS**、`round115-run-all.py` **5 scripts / 199 PASS**、`round112-run-all.py` OK（8 checks）、`round116-run-all.py` **3 scripts / 37 PASS**、`round113-eval-contract-test.js` OK、`round114-run-all.py` **21 scripts / 1213 PASS assertions**、v13/v11 `source-gate.py` **40/40、27/27**、`source-checks.py` OK、`syntax-checks.py` OK、`wiki-facts.py`/`wiki-ledger.py` OK、`git diff --check` 干净。环境为 JDK 17 + Node 22 的 host-Java/静态/Chromium-DOM 验证；**未在本轮构建 release APK、未运行 Android 模拟器或真机**，Android 编译由 CI 兜底。
+
+## v1.2.4 round-186 前置测试批（2026-12-20）— 自动化测试缺口分析（仅补测试，bundle/APK 未变）
 
 > 仅新增/加强验证器行为与负例断言，不改生产代码、bundle、APK、版本号或 workflow：
 > `round112-pgn-rename-test.py` 56→68（`PgnCacheManager.cacheFile` 符号链接逃逸 + 名称边界，host-Java）、`round115-fileio-null-test.py` 候选夹具 14→16（`canonicalTarget` 相对路径拒写与 `..` 规范化，host-Java）、`atomic-file-store-test.py` 20→22（canonical 目标缺失段与符号链接语义，host-Java）、`round182-a11y-contrast-test.js` 44→47（真实 `toggleA11yContrast`+`_showStatsToast` 单例替换/双语/`role=status`，Node）。每处均先做守卫移除红灯验证再恢复绿灯。

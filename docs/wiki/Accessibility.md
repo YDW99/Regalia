@@ -75,7 +75,7 @@ round-180 把 chess 主页面、统计页面与 Android WebView 外壳按 WCAG 2
 统一口径：只改明度，不改色相与用途；所有 chess token 都可通过
 `html[data-a11y-contrast="off"]` 回退到 round-179 取值。round-182（F3 闭环）在
 主页面顶栏和 `stats.html` 顶栏加入可见的「高对比度」开关（`id="btnContrast"`，
-`role="switch"` + `aria-checked`，默认开启）；开关读写共享偏好键
+`role="switch"` + `aria-checked`，默认开启；round-186 起图标为 `◒`，主页面按钮位于语言按钮左侧的 `hdr-top-actions` 并共用 `hdr-btn-lg` 尺寸）；开关读写共享偏好键
 `Regalia_a11y_contrast`（`on`/`off`），并同步 `documentElement.dataset.a11yContrast`。
 目标比值为 WCAG 相对亮度公式自算，落地后由本地 F02 axe 矩阵复测。
 
@@ -93,7 +93,7 @@ round-180 把 chess 主页面、统计页面与 Android WebView 外壳按 WCAG 2
 | C08 | 棋盘白子描边 | 白子 on 浅格 1.14 | `-webkit-text-stroke:1px #3a2a10` + `paint-order:stroke fill` | 描边对浅格 9.92 |
 | C09 | 落点圆点 / 吃子环 / 上一步高亮 | 圆点 2.91 / 1.22；高亮 1.01 / 1.51 | 圆点不透明度 0.9 + `1.5px #1a0a0a` 描边；吃子环同步强化；高亮加 `::after` 小三角角标 | 非颜色线索 + 对比度强化 |
 | B07 | 焦点双环 | 无 `:focus-visible` | `--focus-outer:#ffd966` / `--focus-inner:#1a0a0a`；`.sq:focus-visible::after` 内嵌双环 | 外环/内环至少一环 ≥3:1 |
-| C11 | 回退块 + 可见开关（round-182） | — | `html[data-a11y-contrast="off"]` 恢复上述原值；顶栏「高对比度」`role="switch"` 在运行时切换 `on`/`off`，可见文本同步显示 `(开)/(关)` | 默认 `on`；`aria-checked` 与 `dataset.a11yContrast` 同步，偏好持久化并跨页同步 |
+| C11 | 回退块 + 可见开关（round-182） | — | `html[data-a11y-contrast="off"]` 恢复上述原值；顶栏「◒ 高对比度」`role="switch"` 在运行时切换 `on`/`off`，可见文本同步显示 `(开)/(关)` | 默认 `on`；`aria-checked` 与 `dataset.a11yContrast` 同步，偏好持久化并跨页同步 |
 
 ### stats（`stats.html`）
 
@@ -110,7 +110,7 @@ round-180 把 chess 主页面、统计页面与 Android WebView 外壳按 WCAG 2
 
 - **入口**：主页面顶栏（`ui.js` `_renderHeader`）与 `stats.html` 顶栏均渲染
   `#btnContrast`，`type="button"`、`role="switch"`、`aria-checked="true|false"`、
-  `aria-label` 本地化为「高对比度 / High contrast」，按钮可见文本含状态 `(开)/(关)`。
+  `aria-label` 本地化为「高对比度 / High contrast」，按钮可见文本含 `◒` 与状态 `(开)/(关)`（round-186 起；主页面位于语言按钮左侧）。
 - **运行时契约**：初始化与切换都会写 `document.documentElement.dataset.a11yContrast`
   为 `"on"` 或 `"off"`；关闭时命中 round-180 的 `html[data-a11y-contrast="off"]` 回退块。
   两种主题（`data-theme="dark"|"light"`）下回退块均保留。
@@ -120,10 +120,13 @@ round-180 把 chess 主页面、统计页面与 Android WebView 外壳按 WCAG 2
   `AndroidBridge.setA11yContrastPref`；两页读取时优先原生 SharedPreferences，其次
   `localStorage`，并回填 `localStorage`。`MainActivity.onResume` 调用页面
   `_syncA11yContrastFromStore()`；两页同时监听 `visibilitychange`、`storage`、`focus`。
-- **回归断言**：`verifier/v13/round182-a11y-contrast-test.js`（44 条：主页面 A01–A24、
-  统计页 B01–B15、Java 桥接 C01–C05），覆盖默认 ON、切换 off/on、`aria-checked`、
+- **回归断言**：`verifier/v13/round182-a11y-contrast-test.js`（round-186 后 53 条：主页面 A01–A24、
+  统计页 B01–B15、Java 桥接 C01–C05，round-186 增补 `◒`/`hdr-top-actions` 同排几何、双语与统计页同步断言），覆盖默认 ON、切换 off/on、`aria-checked`、
   `dataset.a11yContrast`、`localStorage`/SharedPreferences 双写、原生优先于陈旧
   `localStorage`、跨页同步入口及 `StatsActivity` 的 `@JavascriptInterface` 方法。
+
+#### round-186（高对比度图标与顶栏布局）
+- 主页面 `#btnContrast` 的可见图标由 `◐` 改为 `◒`，移入 `.hdr-top-actions` 中语言按钮左侧，与语言按钮统一 `hdr-btn-lg`（同高、同字号/内边距/圆角、44px 最小触控目标、`white-space:nowrap`）；`.hdr-top-actions` 使用 `display:flex;align-items:center;gap:6px;flex-shrink:0`。`stats.html` 顶部按钮同步 `◒`，位置与统计工具栏不变。Chromium 在 360×800、800×360、465×1035 中英文模式验证同排、不溢出且无横向滚动。
 
 #### round-185（统计页 Toast 对齐）
 - 统计页切换高对比度时调用 `_showStatsToast(T(on?'contrast_on':'contrast_off'))`，新增双语 key `contrast_on` / `contrast_off`；Toast 使用固定 `_statsToast` id，连续切换会移除旧 banner/timer 而不是叠加。该通知为 `role="status"` 的自动消失提示，不注册模态层、不拦截返回键；主页面原有的对比度 Toast 与无障碍语义保持不变。

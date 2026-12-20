@@ -18,7 +18,7 @@
 ### 需要变化的数字加标记
 
 ```markdown
-Java 源文件数：<!-- fact:java-files -->20<!-- /fact -->
+Java 源文件数：<!-- fact:java-files -->21<!-- /fact -->
 ```
 
 `wiki-facts.py` 会复算这些标记并与仓库真值比对，任一不符即退出非 0。

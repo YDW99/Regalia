@@ -1,6 +1,37 @@
-> **交付轮次**：本文件已同步至 **round-185**（2026-12-20），最近新增的披露条目为下方 round-180～185 汇总及 round-179；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
+> **交付轮次**：本文件已同步至 **round-186**（2026-12-21），最近新增的披露条目为下方 round-186 与 round-180～185 汇总；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
 
 # Privacy Policy — Regalia
+
+## v1.2.4 round-186 (2026-12-21)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** All processing remains local to the device; the only network path is
+still the optional Lichess tablebase lookup.
+
+- **High-contrast switch layout.** The existing `◒ 高对比度 / High contrast`
+  control (previously `◐`) moves next to the language button on the main page
+  and keeps storing only the local preference `Regalia_a11y_contrast`; the
+  Statistics page keeps its toolbar switch with the synchronised glyph. Nothing
+  is transmitted and no new preference is collected.
+- **Shared WebView hardening.** `WebViewHardening.apply()` centralises the
+  existing WebSettings hardening already used by both pages (Safe Browsing,
+  file/content access restrictions, text zoom, force-dark off and reflection
+  fallback on newer Android versions). It reads no new user data; logs carry
+  only the existing `mobsf-ignore: android_logging` markers.
+- **Reduced diagnostic path detail.** File and cache diagnostics now pass
+  through `FileIoHelper.redactPathForLog()`, which logs only a basename plus
+  `(len=N)` (and neutralises control/line-separator characters) instead of a
+  full local path. Crash diagnostics remain on-device as before.
+- **Local cache and MediaStore lookups.** `PgnCacheManager` caches the
+  canonical private cache directory at construction and keeps candidate-parent
+  containment checks; `FileIoHelper.listFiles()` queries MediaStore with the
+  canonical absolute path of the existing app-visible directory. No external
+  storage location, permission or remote service is added.
+- **Round-186 bundle pin.** `chess.html` SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7` /
+  2,106,596 bytes / 34,286 LF; documentation and manual figures were
+  synchronised in the same local delivery. Verification used host-Java,
+  Node/Chromium DOM checks and static gates; no Android device or release APK
+  was produced locally in this round.
 
 ## v1.2.4 round-180–185 (2026-12-20)
 

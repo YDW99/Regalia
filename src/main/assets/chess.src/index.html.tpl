@@ -116,6 +116,7 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
 .hdr{background:var(--hdr-bg);border-bottom:2px solid var(--border2);padding:10px 16px;position:relative;overflow:hidden}
 .hdr-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
 .hdr-l{display:flex;align-items:center;gap:10px}
+.hdr-top-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .hdr h1{font-family:system-ui,-apple-system,sans-serif;font-size:1.3rem;font-weight:900;color:var(--accent2);text-shadow:none;letter-spacing:2px}
 .ver{font-size:.6rem;color:var(--accent);background:var(--ev-bg);padding:2px 8px;border-radius:4px;margin-left:6px;border:1px solid var(--border);font-family:system-ui,-apple-system,sans-serif;letter-spacing:1px}
 /* v1.0.8 PHASE 22 (third supplement): Theme-aware utility classes for inline-styled

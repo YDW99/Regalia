@@ -41,10 +41,10 @@ Regalia 是**四个执行域共享同一份状态**的架构：WebView(JS) ⇄ J
 
 | 层 | 规模 |
 |---|---|
-| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->22511<!-- /fact --> 行** |
+| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->21<!-- /fact --> 个文件 / **<!-- fact:java-lines -->22558<!-- /fact --> 行** |
 | 其中 `StockfishNative.java` | 引擎门面；逐文件行数易变，不在本页另钉一个未复算数字 |
 | JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | <!-- fact:js-module-count -->10<!-- /fact --> 模块 + 模板；模块清单以 `build-chess.py` 为准 |
-| 生成物 `chess.html` | **<!-- fact:bundle-lines -->34254<!-- /fact --> 行 / <!-- fact:bundle-bytes -->2104905<!-- /fact --> 字节** |
+| 生成物 `chess.html` | **<!-- fact:bundle-lines -->34286<!-- /fact --> 行 / <!-- fact:bundle-bytes -->2106596<!-- /fact --> 字节** |
 
 ## 桥接面是安全面
 
@@ -57,6 +57,8 @@ WebView 侧的加固是正确的：禁 `file://` 访问、禁 universal access�
 **round-184 桥接面收敛（184-E）**：全仓复核 JS/HTML/verifier/assets 均无引用后，`StockfishNative` 移除了 6 个 `@JavascriptInterface` 方法（`requestMultiPV`、`getMultiPVResult`、`isAutoConfig`、`deletePGNCache`、`getPGNCacheTags`、`setHapticEnabled`）及其只写缓存 `_lastMultiPVJson`；保留仍在用的 `deletePGNCaches`、`setShowWDL`、`setLimitStrength`、`setElo` 等。声明数 109→103、唯一方法名 103→97、`StockfishNative` 94→88，统计页 `StatsActivity` 15 个不变；`isAutoConfigEnabled` 回调不属于桥接方法。`round184-fix-contract-test.js` 对移除与保留边界做静态断言。
 
 **round-185 边界加固**：`AtomicFileStore.prepareUtf8()`/`fsyncDirectoryBestEffort()` 对目标与目录做 canonical 化，`PgnCacheManager.cacheFile()` 拒绝空段/`.`/`..`/分隔符/NUL 并验证 canonical 父目录，`FileIoHelper.canonicalTarget()` 拒绝空或相对路径；主页面统计回传 PGN 改用 Base64 + `TextDecoder('utf-8')`，不再在 JS 上下文拼接原始棋谱。`chess.html` 当前指纹见下。
+
+**round-186 加固与健壮性**：新增无状态 `WebViewHardening.apply()` 统一 `MainActivity` 与 `StatsActivity` 的 WebSettings 加固（Safe Browsing、force-dark 反射回退、日志 mobsf-ignore）；`FileIoHelper.redactPathForLog()` 将日志路径收敛为 basename + 长度；`PgnCacheManager` 构造时缓存 `canonicalCacheDir` 并保留候选父目录校验；`FileIoHelper.listFiles()` 以规范绝对路径查询 MediaStore。
 
 具体加固措施见 [安全姿态](Security-Posture)。
 
@@ -82,7 +84,7 @@ game-logic → chess960 → pgn-standard → state-store → ai-bridge
 python3 build-chess.py     # 两次运行必须逐字节一致
 ```
 
-当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → <!-- fact:bundle-sha256 -->1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25<!-- /fact -->。
+当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → <!-- fact:bundle-sha256 -->24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7<!-- /fact -->。
 
 > 历史文档里写过多个互相矛盾的"当前" bundle 指纹。round-110 已把 `BUILDING.md` 的措辞改为「round-N bundle」并注明**不代表下一轮已验证**。唯一可信的仍是 `verifier/v13/source_archive.py` 里钉住的值，因为它由构建流程校验。**永远以复算结果为准**。
 

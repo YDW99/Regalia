@@ -1779,7 +1779,14 @@ public class EngineConfigHelper {
                 // v1.2.4 round-184 (F-08): dedup check + persistence share the send lock so
                 //   a repeat difficulty call cannot race a concurrent explicit setter.
                 final int skillForLevel = callbacks.getEngineSkillLevel();
-                if (difficultyMatchesLocked(true, elo, skillForLevel)) return;
+                if (difficultyMatchesLocked(true, elo, skillForLevel)) {
+                    // v1.2.4 round-186 (F-02): a deduplicated preset still acknowledges JS.
+                    //   Without this receipt _pendingDifficultyLevel stayed pinned forever,
+                    //   and a later custom Elo save was overridden by the stale preset on the
+                    //   next move. No UCI is sent here; the receipt stays inside the send lock.
+                    callbacks.postJsCallback("onGameDifficultyChanged", true, elo);
+                    return;
+                }
                 boolean pairSaved = false;
                 synchronized (_limitEloPairLock) {
                     // v1.2.4 round-171 (#43): same pair rollback as setEngineLimitElo — a refused Elo
@@ -1832,7 +1839,11 @@ public class EngineConfigHelper {
                     storedElo = callbacks.getEngineElo();
                 }
                 final int skillForLevel = callbacks.getEngineSkillLevel();
-                if (difficultyMatchesLocked(storedLimit, storedElo, skillForLevel)) return;
+                if (difficultyMatchesLocked(storedLimit, storedElo, skillForLevel)) {
+                    // v1.2.4 round-186 (F-02): deduplicated manual profile still sends ACK.
+                    callbacks.postJsCallback("onGameDifficultyChanged", storedLimit, storedElo);
+                    return;
+                }
                 if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                     callbacks.sendUciCommand("setoption name UCI_LimitStrength value " + storedLimit);
                 }
@@ -1864,7 +1875,11 @@ public class EngineConfigHelper {
                     storedLimitBefore = callbacks.getEngineLimitElo();
                     retainedEloBefore = callbacks.getEngineElo();
                 }
-                if (difficultyMatchesLocked(false, retainedEloBefore, skillForLevel)) return;
+                if (difficultyMatchesLocked(false, retainedEloBefore, skillForLevel)) {
+                    // v1.2.4 round-186 (F-02): deduplicated off-state still sends ACK.
+                    callbacks.postJsCallback("onGameDifficultyChanged", false, retainedEloBefore);
+                    return;
+                }
                 synchronized (_limitEloPairLock) {
                     // v1.2.4 round-184 (F-01): a refused limitElo-off save aborts the branch —
                     //   no UCI_LimitStrength false / Skill Level send and no JS receipt.
@@ -1923,6 +1938,11 @@ public class EngineConfigHelper {
             if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                 callbacks.sendUciCommand("setoption name UCI_LimitStrength value false");
             }
+            // v1.2.4 round-186 (F-01): forcing full strength overwrites Skill Level and
+            //   UCI_LimitStrength, so the cached difficulty triple is no longer true.
+            //   Invalidate it inside the send lock; the next setGameDifficulty() must
+            //   re-send two UCI options + receipt even for the same level.
+            invalidateDifficultyLocked();
         }
     }
 
