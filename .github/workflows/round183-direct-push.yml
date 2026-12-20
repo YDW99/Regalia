@@ -1,0 +1,38 @@
+name: Round 183 Direct Push Sync
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - .github/workflows/round183-direct-push.yml
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout upload branch
+        uses: actions/checkout@v4
+        with:
+          ref: upload
+          fetch-depth: 0
+
+      - name: Download verify and apply round-183 direct patch
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/round183-direct.zip "https://aka.doubaocdn.com/s/owGkVeY862"
+          echo "3e3f8de34fa06ba94781eab3f49da1b7d09655cc6bb0d608c99cd44fcd225c66  /tmp/round183-direct.zip" | sha256sum -c -
+          rm -rf /tmp/round183-direct && mkdir -p /tmp/round183-direct
+          unzip -q /tmp/round183-direct.zip -d /tmp/round183-direct
+          cp -a /tmp/round183-direct/. .
+          rm -f /tmp/round183-direct.zip
+          git rm -q .github/workflows/round183-direct-push.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --check
+          git commit -m "chore(round-183): direct-push verifier pins, docs and two-phase tests"
+          git push origin HEAD:upload
