@@ -19,3 +19,5 @@ record.)
 (v1.2.4 round-186 (2026-12-21): .github/README.md re-synchronised from root README.md with ../ path adaptation; records the round-186 bundle pin 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7 / 2,106,596 B / 34,286 LF. No license classification change.)
 
 (v1.2.4 round-186b (2026-12-21): .github/README.md re-synchronised from root README.md with ../ path adaptation; records round-186b stats M-1 residual fix, 26 linear-test assertions and 1220 aggregate assertions; bundle pin unchanged. No license classification change.)
+
+(v1.2.4 round-187 (2026-12-21): .github/README.md re-synchronised from root README.md with ../ path adaptation; records the adapted round-187 X-FEN fix on baseline f128785, retained round-186/186b fixes, 22 scripts / 1236 assertions and bundle pin f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c / 2,108,123 B / 34,311 LF. No license classification change.)

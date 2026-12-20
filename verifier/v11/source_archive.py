@@ -319,9 +319,12 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3 / 2089660 B / 33846 LF is retained here as history.
 # v1.2.4 round-182: rebuilt after the F3 visible high-contrast switch; the round-181 pin
 #   b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331 / 2099554 B / 34150 LF is retained here as history.
-# v1.2.4 round-186: BUNDLE_SHA256 follows the round-186 rebuilt chess.html
+# v1.2.4 round-186: BUNDLE_SHA256 followed the round-186 rebuilt chess.html
 #   (UI-1 contrast button / UI-2 setup tips / M-1 PGN linear scan).
-BUNDLE_SHA256 = "24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7"
+# v1.2.4 round-187: BUNDLE_SHA256 follows the adapted round-187 rebuild on
+#   baseline f128785 (X-FEN outermost-rook fix, round-186/186b retained);
+#   history: round-186 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7 / 2106596 B / 34286 LF.
+BUNDLE_SHA256 = "f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
