@@ -1,4 +1,4 @@
-> **交付轮次**：本树处于 **round-181**（2026-12-20，基线 `upload@a355101`）：质量修复批（棋盘/走法列表无障碍标签与 roving、listbox 跳过禁用项与 Home/End；stats 对话框关闭与粘贴说明、Java Locale/代理对/线程健壮性；引擎 Threads/Hash/MultiPV/Skill/Elo 数值钳制与失败回滚；新对局计时/SPID/设置导入反馈；AI 走子与残局库兜底；SAF/Stats 读线程 daemon 化与 deleteBatch 批量锁）。`chess.html` 重建为 **34,145 LF / 2,099,449 B / SHA-256 `55496ff72fde01aa42146f478c66bdf4d39ebe8bcf1fca10b1cb317b90f8884e`**。版本号保持 1.2.4 / 10204。
+> **交付轮次**：本树处于 **round-181**（2026-12-20，基线 `upload@a355101`）：质量修复批（棋盘/走法列表无障碍标签与 roving、listbox 跳过禁用项与 Home/End；stats 对话框关闭与粘贴说明、Java Locale/代理对/线程健壮性；引擎 Threads/Hash/MultiPV/Skill/Elo 数值钳制与失败回滚；新对局计时/SPID/设置导入反馈；AI 走子与残局库兜底；SAF/Stats 读线程 daemon 化与 deleteBatch 批量锁）。`chess.html` 重建为 **34,150 LF / 2,099,554 B / SHA-256 `b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331`**。版本号保持 1.2.4 / 10204。
 
 # Regalia ♔
 

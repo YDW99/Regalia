@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-181，2026-12-20）**：`chess.html` SHA-256 `55496ff72fde01aa42146f478c66bdf4d39ebe8bcf1fca10b1cb317b90f8884e`
-> / 2099449 B / 34145 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-181，2026-12-20）**：`chess.html` SHA-256 `b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331`
+> / 2099554 B / 34150 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -1725,4 +1725,4 @@ v1.2.4 round-169 (2026-12-17): chess.html rebuilt
 v1.2.4 round-179 (2026-12-19): Java/JS security and low-risk fixes (20 Java files unchanged in count); no new file; license classifications UNCHANGED; chess.html pin d055f1514e8f76c0589c2a3a620c6774660864bb0de843a79a8cec4ae5f6cade.
 
 v1.2.4 round-180 (2026-12-20): WCAG 2.1 AA accessibility batch for chess.src, stats.html and Java (MainActivity/StatsActivity/AndroidManifest); 20 Java files unchanged in count; no new file; license classifications UNCHANGED; chess.html pin ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3.
-v1.2.4 round-181 (2026-12-20): quality-fix batch for chess.src, stats.html and Java (EngineConfigHelper/EngineSettingsHelper/JsBridgeGateway/MainActivity/PgnCacheManager/SafPickerHelper/StatsActivity/StockfishNative); 20 Java files unchanged in count; no new file; license classifications UNCHANGED; chess.html pin 55496ff72fde01aa42146f478c66bdf4d39ebe8bcf1fca10b1cb317b90f8884e.
+v1.2.4 round-181 (2026-12-20): quality-fix batch for chess.src, stats.html and Java (EngineConfigHelper/EngineSettingsHelper/JsBridgeGateway/MainActivity/PgnCacheManager/SafPickerHelper/StatsActivity/StockfishNative); 20 Java files unchanged in count; no new file; license classifications UNCHANGED; chess.html pin b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331.

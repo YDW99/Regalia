@@ -317,7 +317,7 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   was cca161d913d6548aa1ae4c5eb0e4a74c75d2bef9e536695be81079c905c44fec / 2046666 B / 33156 LF.
 # v1.2.4 round-181: rebuilt after the round-181 quality batch; the round-180 pin
 #   ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3 / 2089660 B / 33846 LF is retained here as history.
-BUNDLE_SHA256 = "55496ff72fde01aa42146f478c66bdf4d39ebe8bcf1fca10b1cb317b90f8884e"
+BUNDLE_SHA256 = "b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
