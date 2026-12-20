@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-186**（2026-12-21，基线 `upload@aef310b`）：安全/健壮性、PGN 线性化与 UI/手册完善批（F-01/F-02、M-1、UI-1/UI-2、P3-1～P3-4）——`EngineConfigHelper` 强制全力后失效难度镜像并补齐去重回执；`_pgnGameResult` 与 `_slicePGNAtMove` 改为单调线性扫描；主页面高对比度开关改为 `◒` 并移至语言按钮左侧，统计页同步图标，摆棋易位/过路兵提示标明 `🔁`/`⚡`；新增共享 `WebViewHardening.apply()`、`redactPathForLog()`、`PgnCacheManager` 构造期 `canonicalCacheDir` 与 `listFiles()` 规范路径 MediaStore 查询；中英文手册示意图与更新日志、文档/许可台账/wiki facts 同步。bundle：34,286 LF / 2,106,596 B / SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`。
+> **交付轮次**：本树处于 **round-186b**（round-186 缺口修复；2026-12-21，基线 `upload@0d85f66`）：round-186 的安全/健壮性、PGN 线性化与 UI/手册完善批（F-01/F-02、M-1、UI-1/UI-2、P3-1～P3-4）——`EngineConfigHelper` 强制全力后失效难度镜像并补齐去重回执；`_pgnGameResult` 与 `_slicePGNAtMove` 改为单调线性扫描；主页面高对比度开关改为 `◒` 并移至语言按钮左侧，统计页同步图标，摆棋易位/过路兵提示标明 `🔁`/`⚡`；新增共享 `WebViewHardening.apply()`、`redactPathForLog()`、`PgnCacheManager` 构造期 `canonicalCacheDir` 与 `listFiles()` 规范路径 MediaStore 查询；中英文手册示意图与更新日志、文档/许可台账/wiki facts 同步。bundle：34,286 LF / 2,106,596 B / SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`。**round-186b（2026-12-21，bundle 未变）**：补上 `stats.html:_slicePGNAtMove` 带引号未闭合畸形标签的线性化（首错惰性建立引号前缀奇偶 + `]` 位置索引，保留旧逐起点引号语义），`round186-pgn-linear-test.js` 19→26 断言、`round114-run-all` 21 scripts / 1220 PASS。
 
 # Regalia ♔
 
@@ -268,9 +268,9 @@ Regalia/
 │   │   ├── round184-fix-contract-test.js # Round-184 stability/concurrency/redaction contracts (42 assertions)
 │   │   ├── round185-fix-contract-test.js # Round-185 chess rules, atomic writer, canonical paths, Base64 transport, contrast Toast and docs contracts (38 assertions)
 │   │   ├── round186-fix-contract-test.js # Round-186 F-01/F-02/M-1/UI-1/UI-2/P3-1..4 contracts (34 assertions; includes real javac/JVM probes)
-│   │   ├── round186-pgn-linear-test.js # Round-186 PGN linear scaling/differential checks for _pgnGameResult and _slicePGNAtMove (19 assertions)
+│   │   ├── round186-pgn-linear-test.js # Round-186/186b PGN linear scaling/differential checks for _pgnGameResult and _slicePGNAtMove (26 assertions)
 │   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 21 scripts / 1213 PASS assertions (includes round-176/179/180/181/182/183/184/185/186 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 21 scripts / 1220 PASS assertions (includes round-176/179/180/181/182/183/184/185/186 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement

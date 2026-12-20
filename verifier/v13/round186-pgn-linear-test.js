@@ -17,10 +17,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-/* v1.2.4 round-186 M-1 PGN linear-scan regression.
+/* v1.2.4 round-186 / round-186b M-1 PGN linear-scan regression.
  * Locks the quadratic-scan fix in tablebase.js:_pgnGameResult and stats.html:_slicePGNAtMove.
  * Trigger fixtures MUST use the space-bearing "[A " form; "[A" without the space is the
- * no-branch control. The pre-fix implementations are embedded below as differential oracles. */
+ * no-branch control. Round-186b adds the quoted-malformed stats fixtures with a trailing
+ * space ("[A \" " and "[A \"\\ ") because "[A \"" alone never re-enters the tag branch.
+ * The pre-fix implementations are embedded below as differential oracles. */
 'use strict';
 const fs=require('fs'),path=require('path'),vm=require('vm'),crypto=require('crypto');
 const H=require('./bundle-harness.js');
@@ -41,6 +43,10 @@ check(tb.includes('v1.2.4 round-186 (M-1)')&&tb.includes('_findClose')&&tb.inclu
 check(statsSrc.includes('v1.2.4 round-186 (M-1)')&&statsSrc.includes('let noTagClose=false;')
   &&statsSrc.includes('&&!noTagClose')&&(statsSrc.match(/noTagClose=true/g)||[]).length>=2,
   'P02 stats _slicePGNAtMove carries the noTagClose exhaustion flag');
+check(statsSrc.includes('v1.2.4 round-186b (M-1)')&&statsSrc.includes('let _tagIdx=null')
+  &&statsSrc.includes('_buildTagIdx')&&statsSrc.includes('_findTagClose')
+  &&statsSrc.includes('new Uint8Array(len+1)')&&statsSrc.includes('new Int32Array(n0)'),
+  'P19 stats _slicePGNAtMove carries the round-186b lazy quote-parity tag index');
 
 const sb=H.makeSandbox();H.loadProductionBundle(sb);
 const run=c=>H.run(sb,c);
@@ -121,9 +127,10 @@ function looksParseable(s){return run('_pgnLooksParseable('+JSON.stringify(s)+')
   const pmed=[];
   for(const n of [96,192,384,768,1536]){
     const s=trigger(n*1024).s;
-    const samples=[];for(let i=0;i<3;i++)samples.push(timeMs(()=>run('_parsePGNText('+JSON.stringify(s)+')')));
-    const m=median(samples);pmed.push(m);
-    console.log('M1 parsePGNText '+n+'KB median='+m.toFixed(2)+'ms samples='+samples.map(x=>x.toFixed(1)).join(','));
+    timeMs(()=>run('_parsePGNText('+JSON.stringify(s)+')')); // warm-up; best-of-5 filters scheduler/GC jitter, 3.5x threshold unchanged
+    const samples=[];for(let i=0;i<5;i++)samples.push(timeMs(()=>run('_parsePGNText('+JSON.stringify(s)+')')));
+    const m=Math.min(...samples);pmed.push(m);
+    console.log('M1 parsePGNText '+n+'KB best='+m.toFixed(2)+'ms samples='+samples.map(x=>x.toFixed(1)).join(','));
   }
   const pratios=[];for(let i=1;i<pmed.length;i++)pratios.push(pmed[i]/pmed[i-1]);
   check(pratios.every(r=>r<=3.5),'P08 _parsePGNText 96KB..1536KB adjacent doubling ratios stay <=3.5x',pratios.map(r=>Number(r.toFixed(2))));
@@ -199,6 +206,53 @@ function loadSlice(code){const ctx={};vm.createContext(ctx);vm.runInContext(code
   const q=trigger(96*1024,'[A "').s;
   const qOld=oldSlice(q,1e9),qNew=newSlice(q,1e9);
   check(qOld===qNew,'P18 stats quote variant output equals old') ;
+
+  // round-186b: quoted malformed tags that actually re-enter the tag branch.
+  // A later tag can legitimately close a ']' that the first tag saw while inQ=true
+  // (old per-start quote parity), so output equivalence is checked before timing.
+  const quoteSemantics=[
+    '[A " [B ! ] 1. e4',
+    '[A " [B ! ] [C "] [D ! ] 1. e4',
+    '[A "x] [B "] [C ] e5',
+    '[A "x" [B ] 1. e4 e5',
+    '[A " [B " [C " [D ] 1-0',
+    'e4 [A " [A " [A " 1-0',
+    '[A "x\\ [B ] 1. e4',
+  ];
+  let quoteDiff=0;
+  for(const s of quoteSemantics)for(const n of [0,1,2,3,4,1e9])if(oldSlice(s,n)!==newSlice(s,n))quoteDiff++;
+  check(quoteDiff===0,'P20 _slicePGNAtMove quote-state corpus matches old scanner across moveCounts',quoteDiff);
+  // Deterministic malformed fuzz (1200 cases); each sample uses a varying moveCount.
+  let sliceSeed=0x186b186b;const sliceRnd=()=>{sliceSeed=(Math.imul(sliceSeed,1664525)+1013904223)>>>0;return sliceSeed/4294967296;};
+  const sliceAlpha=['[',']','"','\\','A','B',' ','!','1','-','0','/','{','}','(',')',';','e4','%','\n'];
+  let sliceFuzzBad=0;
+  for(let t=0;t<1200;t++){
+    const slen=1+Math.floor(sliceRnd()*90);let s='';
+    for(let k=0;k<slen;k++)s+=sliceAlpha[Math.floor(sliceRnd()*sliceAlpha.length)];
+    const n=[1e9,1,2,3,4][t%5];
+    if(oldSlice(s,n)!==newSlice(s,n)){sliceFuzzBad++;break;}
+  }
+  check(sliceFuzzBad===0,'P21 1200-case deterministic malformed-PGN fuzz matches old _slicePGNAtMove');
+  for(const [idx,pat] of ['[A " ','[A "\\ '].entries()){
+    // output equality on a small seed avoids paying the old implementation's quadratic time at 96KB
+    const seed=trigger(12*1024,pat).s;
+    const eq=oldSlice(seed,1e9)===newSlice(seed,1e9);
+    const med=[];
+    for(const kb of [12,24,48,96]){
+      const s=trigger(kb*1024,pat).s;
+      for(let w=0;w<2;w++)newSlice(s,1e9);
+      const samples=[];for(let i=0;i<5;i++)samples.push(timeMs(()=>newSlice(s,1e9)));
+      med.push(median(samples));
+      console.log('M1 stats quoted '+JSON.stringify(pat)+' '+kb+'KB median='+med[med.length-1].toFixed(3)+'ms');
+    }
+    const ratios=[];for(let i=1;i<med.length;i++)ratios.push(med[i]/med[i-1]);
+    const tag='P'+(22+idx*2);
+    check(eq&&ratios.every(r=>r<=3.5),tag+' stats quoted '+JSON.stringify(pat)+' 12KB..96KB linear (<=3.5x) and output equals old',
+      {eq,med:med.map(x=>Number(x.toFixed(2))),ratios:ratios.map(r=>Number(r.toFixed(2)))});
+    const s96=trigger(96*1024,pat).s;
+    const m96=median([0,1,2].map(()=>timeMs(()=>newSlice(s96,1e9))));
+    check(m96<500,tag.replace(/^P(\d+)$/,(_,n)=>'P'+(Number(n)+1))+' stats quoted '+JSON.stringify(pat)+' 96KB median < 500ms',m96);
+  }
 }
 console.log('round186-pgn-linear: passed='+passed+' total='+(passed+failed));
 if(failed)process.exitCode=1;
