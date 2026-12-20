@@ -272,38 +272,38 @@ public class PgnCacheManager {
         //   CWD-relative path — no such file can be created, so fail before touching one.
         if (cacheDir == null) return false;
         try {
-            // v1.2.3 round-79 (ROB-03): 单文件写上限 —— 写前检查 UTF-8 字节数，
-            //   超限拒绝写入（旧文件保持原样），避免超大输入直接绕过单条上限语义。
-            // v1.2.4 round-158 (N82/N83): the cap is enforced in BYTES by the streaming
-            //   writer, so the char count alone is not enough — a multi-byte PGN passed
-            //   this check, the orphan tags were removed first and only then the write
-            //   failed, losing the sidecar for a save that never happened.
-            if (pgn.length() > MAX_PGN_WRITE_BYTES || utf8ByteLength(pgn) > MAX_PGN_WRITE_BYTES) {
+            // v1.2.3 round-79 (ROB-03): cheap char-count guard. The UTF-8 byte cap is
+            //   enforced by the single streaming encoding pass (prepareUtf8 on the new
+            //   path; the legacy helper below keeps its original byte pre-check).
+            if (pgn.length() > MAX_PGN_WRITE_BYTES) {
                 Log.w(TAG, "save refused: content exceeds per-file write cap (" + pgn.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
                 return false;
             } // mobsf-ignore: android_logging
             File file = new File(getCacheDir(), safe + ".pgn");
-            // v1.2.4 round-87 (T-18): reusing a name whose PGN is gone but
-            //   whose .tags.json survived (an orphan — the PGN was deleted
-            //   out of band, or a rename left it behind) would silently
-            //   attach the ORPHANED tags to the newly saved game. The tags
-            //   are removed first; if they cannot be removed the reuse is
-            //   REFUSED, because a wrong tag set on a game is worse than a
-            //   refused save. An OVERWRITE of an existing game keeps its
-            //   tags — they belong to that game.
-            // v1.2.4 round-112 (F-03): the orphan-sidecar rule now lives in
-            //   ONE place — clearOrphanTagsIfPresent() — which
-            //   renameWithStatus() uses as well, so the two paths can never
-            //   drift apart again. Semantics unchanged: a name whose .pgn is
-            //   absent but whose .tags.json survived gets the orphan tags
-            //   removed FIRST, and the save is REFUSED when they cannot be
-            //   removed (wrong tags on a game are worse than a refused save).
-            synchronized (CACHE_LOCK) {
-                if (!clearOrphanTagsIfPresent(safe)) {
-                    Log.w(TAG, "save refused: orphan tags for a reused name could not be removed: " + safe); // mobsf-ignore: android_logging
-                    return false;
-                } // mobsf-ignore: android_logging
-                AtomicFileStore.writeUtf8(file, pgn, MAX_PGN_WRITE_BYTES);
+            if (!AtomicFileStore.isTwoPhasePublishEnabled()) {
+                return saveLegacy(file, safe, pgn);
+            }
+            // v1.2.4 round-183 (R2/P1): two-phase atomic publish (review report 9.1).
+            //   prepareUtf8() encodes once, writes the temp file and fsyncs it OUTSIDE
+            //   CACHE_LOCK; the lock protects only the orphan-tag decision and the
+            //   atomic rename. A crash before commit leaves a temp for the startup
+            //   sweep, while the target keeps its previous content throughout prepare.
+            AtomicFileStore.PreparedWrite prepared = null;
+            try {
+                prepared = AtomicFileStore.prepareUtf8(file, pgn, MAX_PGN_WRITE_BYTES);
+                // v1.2.4 round-87 (T-18) / round-112 (F-03): the shared orphan-sidecar
+                //   rule is checked under the SAME lock as the commit rename, so a
+                //   reused name whose .tags.json is an unremovable orphan is refused
+                //   before the new .pgn becomes visible.
+                synchronized (CACHE_LOCK) {
+                    if (!clearOrphanTagsIfPresent(safe)) {
+                        Log.w(TAG, "save refused: orphan tags for a reused name could not be removed: " + safe); // mobsf-ignore: android_logging
+                        return false;
+                    } // mobsf-ignore: android_logging
+                    prepared.commit();
+                }
+            } finally {
+                if (prepared != null) prepared.abort();
             }
             Log.i(TAG, "PGN cache saved: " + safe + " (" + pgn.length() + " chars)"); // mobsf-ignore: android_logging
             return true;
@@ -311,6 +311,30 @@ public class PgnCacheManager {
             Log.w(TAG, "save failed for name=" + safe, e); // mobsf-ignore: android_logging
             return false;
         } // mobsf-ignore: android_logging
+    }
+
+    /**
+     * v1.2.4 round-183: legacy single-shot save path retained behind the
+     * AtomicFileStore.setTwoPhasePublishEnabled(false) rollback switch. It keeps
+     * the pre-round-183 in-lock write (including the byte pre-check) byte-for-byte
+     * in behavior so a regression can revert without a code change.
+     */
+    private boolean saveLegacy(File file, String safe, String pgn) throws Exception {
+        // v1.2.4 round-158 (N82/N83): pre-check in BYTES so an over-cap payload is
+        //   refused before an orphan sidecar can be removed for a save that never happens.
+        if (utf8ByteLength(pgn) > MAX_PGN_WRITE_BYTES) {
+            Log.w(TAG, "save refused: content exceeds per-file write cap (" + pgn.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
+            return false;
+        } // mobsf-ignore: android_logging
+        synchronized (CACHE_LOCK) {
+            if (!clearOrphanTagsIfPresent(safe)) {
+                Log.w(TAG, "save refused: orphan tags for a reused name could not be removed: " + safe); // mobsf-ignore: android_logging
+                return false;
+            } // mobsf-ignore: android_logging
+            AtomicFileStore.writeUtf8(file, pgn, MAX_PGN_WRITE_BYTES);
+        }
+        Log.i(TAG, "PGN cache saved: " + safe + " (" + pgn.length() + " chars)"); // mobsf-ignore: android_logging
+        return true;
     }
 
     /** 读取 PGN 缓存内容。返回 null 表示不存在或读取失败 */
@@ -669,25 +693,42 @@ public class PgnCacheManager {
             } else {
                 arr = new JSONArray(tagsJson);
             }
-            synchronized (CACHE_LOCK) {
-                if (arr.length() == 0) {
-                    // 无标签 - 删除文件（失败回退空数组写，见 clearTagsFile）
+            if (arr.length() == 0) {
+                // 无标签 - 删除文件（失败回退空数组写，见 clearTagsFile）；删除/回退
+                //   仍与 rename/delete 在同一把锁下串行化。
+                synchronized (CACHE_LOCK) {
                     return clearTagsFile(tagsFile, safe);
                 }
-                String serialized = arr.toString();
-                // v1.2.4 round-179 (B-09 / M-25): compare the UTF-8 BYTE length the
-                //   writer enforces, not the UTF-16 char count. CJK/emoji tags took
-                //   up to 4 bytes per char, so a "under by chars" payload passed this
-                //   pre-check and then hit the writer's cap (or vice versa).
-                int serializedBytes = serialized.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-                if (serializedBytes > MAX_TAGS_FILE_BYTES) {
-                    // 超限：保留旧文件并返回 false（getTags 之后仍能读到旧标签）
-                    Log.w(TAG, "setTags refused: serialized tags exceed per-file cap (" + serializedBytes + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
-                    return false;
-                } // mobsf-ignore: android_logging
-                AtomicFileStore.writeUtf8(tagsFile, serialized, MAX_TAGS_FILE_BYTES);
+            }
+            String serialized = arr.toString();
+            // v1.2.4 round-179 (B-09 / M-25) + round-183 (S2): compare the UTF-8 BYTE
+            //   length the writer enforces via the shared utf8ByteLength() counter.
+            //   This avoids allocating a second full byte[] for up to 1 MiB of tags;
+            //   the streaming writer later performs the one real UTF-8 encode.
+            long serializedBytes = utf8ByteLength(serialized);
+            if (serializedBytes > MAX_TAGS_FILE_BYTES) {
+                // 超限：保留旧文件并返回 false（getTags 之后仍能读到旧标签）
+                Log.w(TAG, "setTags refused: serialized tags exceed per-file cap (" + serializedBytes + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
+                return false;
+            } // mobsf-ignore: android_logging
+            if (!AtomicFileStore.isTwoPhasePublishEnabled()) {
+                synchronized (CACHE_LOCK) {
+                    AtomicFileStore.writeUtf8(tagsFile, serialized, MAX_TAGS_FILE_BYTES);
+                }
                 return true;
             }
+            // v1.2.4 round-183 (R2): encode/write/fsync the tag temp file outside
+            //   CACHE_LOCK; only the atomic publish rename happens under the lock.
+            AtomicFileStore.PreparedWrite prepared = null;
+            try {
+                prepared = AtomicFileStore.prepareUtf8(tagsFile, serialized, MAX_TAGS_FILE_BYTES);
+                synchronized (CACHE_LOCK) {
+                    prepared.commit();
+                }
+            } finally {
+                if (prepared != null) prepared.abort();
+            }
+            return true;
         } catch (Throwable e) {
             Log.w(TAG, "setTags failed for name=" + safe, e); // mobsf-ignore: android_logging
             return false;

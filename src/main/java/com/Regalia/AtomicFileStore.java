@@ -38,6 +38,22 @@ final class AtomicFileStore {
     private AtomicFileStore() {
     }
 
+    // v1.2.4 round-183 (R2/P1): rollback switch for the two-phase publish path.
+    //   true (default): PgnCacheManager prepares/writes/fsyncs the temp outside the
+    //   static CACHE_LOCK and only renames under the lock. false: PgnCacheManager
+    //   falls back to its pre-round-183 single-shot writeUtf8 inside the lock.
+    //   Kept package-private so host-Java verifiers can exercise both paths without
+    //   shipping a user-facing preference.
+    private static volatile boolean sTwoPhasePublishEnabled = true;
+
+    static boolean isTwoPhasePublishEnabled() {
+        return sTwoPhasePublishEnabled;
+    }
+
+    static void setTwoPhasePublishEnabled(boolean enabled) {
+        sTwoPhasePublishEnabled = enabled;
+    }
+
     static void writeUtf8(File target, String value) throws IOException {
         writeUtf8(target, value, Long.MAX_VALUE);
     }
@@ -53,10 +69,89 @@ final class AtomicFileStore {
      * directory fsync are unchanged. A surrogate pair is never split across
      * chunks.
      *
+     * v1.2.4 round-183 (R2/P1): writeUtf8 remains the single-shot compatibility
+     * path and is now implemented with prepareUtf8(...).commit(); callers that
+     * need the expensive part outside a lock use prepareUtf8 directly.
+     *
      * @throws IOException when the payload exceeds {@code maxBytes}; the temp
      *         file is removed and the target keeps its previous content.
      */
     static void writeUtf8(File target, String value, long maxBytes) throws IOException {
+        PreparedWrite prepared = prepareUtf8(target, value, maxBytes);
+        try {
+            prepared.commit();
+        } finally {
+            prepared.abort();
+        }
+    }
+
+    /**
+     * v1.2.4 round-183 (R2): one prepared atomic replacement.
+     *
+     * prepareUtf8() validates the target/cap, streams + encodes the payload once,
+     * fsyncs the temporary file and returns this handle. The caller may then do
+     * lock-protected bookkeeping and call commit() (atomic rename + directory
+     * fsync) while holding the cache lock, or abort()/finally to delete the temp
+     * on every non-commit path. A crash before commit leaves only a
+     * `.regalia-*.tmp` file for the startup sweep; the target keeps its old bytes.
+     */
+    static final class PreparedWrite {
+        private final File tempFile;
+        private final File targetFile;
+        private final File parentDir;
+        private boolean committed;
+        private boolean aborted;
+
+        PreparedWrite(File tempFile, File targetFile, File parentDir) {
+            this.tempFile = tempFile;
+            this.targetFile = targetFile;
+            this.parentDir = parentDir;
+        }
+
+        /** Package-private accessor for host-Java contract tests. */
+        File getTempFile() {
+            return tempFile;
+        }
+
+        /** Publish the prepared bytes. Idempotent after a successful commit. */
+        void commit() throws IOException {
+            if (committed) return;
+            if (aborted) {
+                throw new IOException("Prepared write has already been aborted");
+            }
+            try {
+                Os.rename(tempFile.getAbsolutePath(), targetFile.getAbsolutePath());
+            } catch (ErrnoException e) {
+                throw new IOException("Atomic file replacement failed", e);
+            }
+            committed = true;
+            // v1.2.4 round-84 (R77 ROB-03/RED-01⑦): fsync the PARENT DIRECTORY
+            //   after the rename so the rename itself is durable. The file's
+            //   data was fsynced before the rename, but without a directory
+            //   fsync a crash right after commit could still lose the directory
+            //   entry — the temp name reappears and the target vanishes.
+            fsyncDirectoryBestEffort(parentDir);
+        }
+
+        /** Remove an uncommitted temp file. Idempotent and safe after commit. */
+        void abort() {
+            if (committed || aborted) return;
+            aborted = true;
+            cleanupTemp(tempFile);
+        }
+    }
+
+    /**
+     * v1.2.4 round-183 (R2/P1): first phase of the two-phase atomic publish.
+     * All validation, single-pass UTF-8 chunk encoding, temp-file write and
+     * file-descriptor fsync happen here — outside PgnCacheManager.CACHE_LOCK.
+     * The returned handle owns the temp file until commit() or abort().
+     */
+    static PreparedWrite prepareUtf8(File target, String value) throws IOException {
+        return prepareUtf8(target, value, Long.MAX_VALUE);
+    }
+
+    static PreparedWrite prepareUtf8(File target, String value, long maxBytes) throws IOException {
         if (target == null || value == null) {
             throw new NullPointerException("target and value must be non-null");
         }
@@ -71,85 +166,75 @@ final class AtomicFileStore {
             throw new IOException("Negative write cap: " + maxBytes);
         }
 
-        // v1.2.4 round-108 (R-12): java.io.File.createTempFile 要求 prefix 至少
-        //   3 个字符，否则抛 IllegalArgumentException（不是 IOException）。原实现
-        //   用 target.getName() + "." 作 prefix，1 字符文件名（如 "a"）只有 2 字符
-        //   → 必然抛异常 → 主路径 3 次重试全部失败（writeToFileInternal 的
-        //   catch(Throwable) 吞掉它，日志只留一条 writeTextFile ... failed）
-        //   → 静默落到 getFilesDir()/export/ 后备路径，而 JS 仍收到 true 并向
-        //   用户播报一个错误的路径。IllegalArgumentException 还绕过了
-        //   writeToFileInternal 声明的 throws IOException 契约，使「可重试
-        //   IOException / 不可重试 FileNotFoundException」的分类逻辑失效。
-        //   改用与目标名无关的固定 prefix；目标名放进日志而非文件名（与
-        //   fsyncDirectoryBestEffort 的「只打印目录名不打印路径」日志卫生约定一致）。
-        //   PgnCacheManager 不受影响（目标名恒为 safe + ".pgn" / ".tags.json"，
-        //   prefix ≥ 6 字符）；listCaches() 只列 .pgn，临时文件名改变不影响缓存逻辑。
+        // v1.2.4 round-108 (R-12): java.io.File.createTempFile requires a prefix of at
+        //   least 3 chars; the fixed ".regalia-" prefix keeps 1-char target names safe.
         File temp = File.createTempFile(".regalia-", ".tmp", parent);
-        boolean replaced = false;
+        boolean prepared = false;
         try {
-            try (FileOutputStream stream = new FileOutputStream(temp)) {
-                final int CHUNK_CHARS = 8192;
-                long written = 0L;
-                final int length = value.length();
-                int offset = 0;
-                while (offset < length) {
-                    int end = Math.min(length, offset + CHUNK_CHARS);
-                    // Never split a surrogate pair across chunks — but only extend
-                    //   when the pair really spans the boundary. A LONE high
-                    //   surrogate at the boundary used to pull the NEXT pair's high
-                    //   surrogate into this chunk, replacing a valid emoji and
-                    //   mis-counting the byte cap (round-119 R119-17).
-                    if (end < length
-                            && Character.isHighSurrogate(value.charAt(end - 1))
-                            && Character.isLowSurrogate(value.charAt(end))) {
-                        end++;
-                    }
-                    java.nio.ByteBuffer encoded =
-                            StandardCharsets.UTF_8.encode(value.substring(offset, end));
-                    written += encoded.remaining();
-                    if (written > maxBytes) {
-                        throw new IOException("Payload exceeds the write cap ("
-                                + written + " > " + maxBytes + " bytes)");
-                    }
-                    stream.write(encoded.array(), encoded.arrayOffset(), encoded.remaining());
-                    offset = end;
-                }
-                stream.flush();
-                stream.getFD().sync();
-            }
-            try {
-                Os.rename(temp.getAbsolutePath(), target.getAbsolutePath());
-            } catch (ErrnoException e) {
-                throw new IOException("Atomic file replacement failed", e);
-            }
-            // v1.2.4 round-84 (R77 ROB-03/RED-01⑦): fsync the PARENT DIRECTORY
-            //   after the rename so the rename itself is durable. The file's
-            //   data was fsynced before the rename, but without a directory
-            //   fsync a crash right after writeUtf8() returns could still lose
-            //   the directory entry — the temp name reappears and the target
-            //   vanishes ("write reported success, file missing after crash").
-            //   This also makes the durability contract comment at
-            //   StockfishNative.saveEvalCacheSync ("complete write, fsync and
-            //   rename succeed") literally true again.
-            fsyncDirectoryBestEffort(parent);
-            replaced = true;
+            writeTempPayload(temp, value, maxBytes);
+            prepared = true;
+            return new PreparedWrite(temp, target, parent);
         } finally {
-            if (!replaced) {
-                try {
-                    if (temp.exists()) {
-                        // v1.2.3 round-79 (SonarCloud S899): best-effort 清理的删除结果
-                        //   被记录而非静默丢弃 —— 清理失败（fd 占用等）时残留的临时
-                        //   文件可被人工排查；原始写入/替换失败仍然优先上抛，
-                        //   这里的日志不影响异常传播。
-                        boolean deleted = temp.delete();
-                        if (!deleted) {
-                            Log.w(TAG, "Failed to clean up temporary file: " + temp.getName()); // mobsf-ignore: android_logging
-                        } // mobsf-ignore: android_logging
-                    }
-                } catch (SecurityException ignored) {
-                    // Preserve the original write/rename failure.
-                }
+            if (!prepared) {
+                cleanupTemp(temp);
             }
+        }
+    }
+
+    /**
+     * v1.2.4 round-116 (P2-32) / round-183: the single UTF-8 encoding pass.
+     *
+     * Chunk size is 8,192 UTF-16 chars; a surrogate pair spanning the boundary
+     * is kept together. Accumulated byte count enforces maxBytes before the
+     * chunk is written. flush + fd sync happen before the temp file is handed
+     * back to PreparedWrite.
+     */
+    private static void writeTempPayload(File temp, String value, long maxBytes) throws IOException {
+        try (FileOutputStream stream = new FileOutputStream(temp)) {
+            final int CHUNK_CHARS = 8192;
+            long written = 0L;
+            final int length = value.length();
+            int offset = 0;
+            while (offset < length) {
+                int end = Math.min(length, offset + CHUNK_CHARS);
+                // Never split a surrogate pair across chunks — but only extend
+                //   when the pair really spans the boundary. A LONE high
+                //   surrogate at the boundary used to pull the NEXT pair's high
+                //   surrogate into this chunk, replacing a valid emoji and
+                //   mis-counting the byte cap (round-119 R119-17).
+                if (end < length
+                        && Character.isHighSurrogate(value.charAt(end - 1))
+                        && Character.isLowSurrogate(value.charAt(end))) {
+                    end++;
+                }
+                java.nio.ByteBuffer encoded =
+                        StandardCharsets.UTF_8.encode(value.substring(offset, end));
+                written += encoded.remaining();
+                if (written > maxBytes) {
+                    throw new IOException("Payload exceeds the write cap ("
+                            + written + " > " + maxBytes + " bytes)");
+                }
+                stream.write(encoded.array(), encoded.arrayOffset(), encoded.remaining());
+                offset = end;
+            }
+            stream.flush();
+            stream.getFD().sync();
+        }
+    }
+
+    private static void cleanupTemp(File temp) {
+        if (temp == null) return;
+        try {
+            if (temp.exists()) {
+                // v1.2.3 round-79 (SonarCloud S899): record a failed cleanup without
+                //   masking the original write/rename failure.
+                boolean deleted = temp.delete();
+                if (!deleted) {
+                    Log.w(TAG, "Failed to clean up temporary file: " + temp.getName()); // mobsf-ignore: android_logging
+                } // mobsf-ignore: android_logging
+            }
+        } catch (SecurityException ignored) {
+            // Preserve the original write/rename failure.
         }
     }
 

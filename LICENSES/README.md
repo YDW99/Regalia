@@ -217,3 +217,5 @@ v1.2.4 round-114 (2026-12-06): complete filename/license inventory.
 > round-181 (2026-12-20): no new third-party component or license classification change; the round-181 quality-fix batch is recorded in the per-directory ledgers (chess.html pin b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331 / 2,099,554 B / 34,150 LF).
 
 > round-182 (2026-12-20): no new third-party component or license classification change; the round-182 high-contrast switch batch is recorded in the per-directory ledgers (chess.html pin 25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b / 2,105,333 B / 34,254 LF).
+
+> round-183 (2026-12-20): no new third-party component or license classification change; the round-183 R2/P1/S2 PGN two-phase atomic publish batch is recorded in the per-directory ledgers (chess.html pin unchanged 25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b / 2,105,333 B / 34,254 LF).

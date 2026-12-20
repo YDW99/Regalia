@@ -213,9 +213,10 @@ const run=code=>H.run(chess,code);
 {
   const pgn=loadJava('PgnCacheManager.java');
   check(pgn.includes('MAX_TAGS_FILE_BYTES = 1024L * 1024')
-    && pgn.includes('serialized.getBytes(java.nio.charset.StandardCharsets.UTF_8).length')
+    && pgn.includes('long serializedBytes = utf8ByteLength(serialized);')
+    && !pgn.includes('serialized.getBytes(')
     && pgn.includes('serializedBytes > MAX_TAGS_FILE_BYTES'),
-    'B-09 PgnCacheManager.setTags caps UTF-8 byte length');
+    'B-09 PgnCacheManager.setTags caps UTF-8 byte length via shared counter');
 }
 {
   const app=loadJava('ChessApp.java');

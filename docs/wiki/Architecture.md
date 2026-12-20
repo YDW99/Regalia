@@ -41,7 +41,7 @@ Regalia 是**四个执行域共享同一份状态**的架构：WebView(JS) ⇄ J
 
 | 层 | 规模 |
 |---|---|
-| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->22014<!-- /fact --> 行** |
+| Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->20<!-- /fact --> 个文件 / **<!-- fact:java-lines -->22140<!-- /fact --> 行** |
 | 其中 `StockfishNative.java` | 引擎门面；逐文件行数易变，不在本页另钉一个未复算数字 |
 | JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | <!-- fact:js-module-count -->10<!-- /fact --> 模块 + 模板；模块清单以 `build-chess.py` 为准 |
 | 生成物 `chess.html` | **<!-- fact:bundle-lines -->34254<!-- /fact --> 行 / <!-- fact:bundle-bytes -->2105333<!-- /fact --> 字节** |

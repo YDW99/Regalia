@@ -3,7 +3,7 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
-## v1.2.4 round-182 当前发布身份（2026-12-20）— Current release identity
+## v1.2.4 round-183 当前发布身份（2026-12-20）— Current release identity
 
 | 项目 | 当前值 |
 |---|---|
@@ -14,6 +14,8 @@
 | 签名 | release keystore（alias `regalia`），v1 + v2 + v3 三签；签名材料不入库 |
 | 16KB page size | 引擎二进制保持官方 `sf_19` 原字节、不重链接（4KB 对齐），16KB 设备不在支持范围（见 PRIVACY.md / Known-Issues） |
 | APK 内 native 库 | 恰好三个：`libstockfish.so`、`libengine_bridge.so`（本仓 `engine_jni.cpp` 构建）、`libc++_shared.so` |
+
+> round-183（R2/P1/S2）只改动 `AtomicFileStore.java`、`PgnCacheManager.java` 与验证器/文档；`chess.html` 与签名/引擎身份均未改变，bundle 指纹沿用 round-182 值。`PgnCacheManager.save()`/`setTags()` 默认走两段式发布（锁外 prepare、锁内 commit），可用 `AtomicFileStore.setTwoPhasePublishEnabled(false)` 回退到锁内单次写路径。
 
 
 ## v1.2.4 round-166 acceptance closeout (2026-12-17)

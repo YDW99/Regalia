@@ -92,6 +92,8 @@ WebView 只加载本地 asset，并禁用：
 
 `verifier/v13/atomic-file-store-test.py` 用故障注入验证了"重命名失败时旧字节完整保留且不残留临时文件"——它**不覆盖**掉电持久性。
 
+round-183（R2/P1/S2）为 `AtomicFileStore` 增加 `PreparedWrite` 两段式发布：`prepareUtf8()` 在调用线程（`PgnCacheManager` 中即 `CACHE_LOCK` 外）完成参数校验、单次分块 UTF-8 编码、字节上限检查、临时文件写入与 `fsync`；`commit()` 在锁内做孤儿标签清理后以 `Os.rename` 发布并尽力 `fsync` 目录；`abort()` 幂等清理未提交临时文件。目标文件在 `commit()` 前保持旧内容，因此编码/写盘失败不会污染旧 PGN 或 tags，也不会长时间阻塞并发 `listCaches()`。`AtomicFileStore.setTwoPhasePublishEnabled(false)` 可回退到原有的锁内单次 `writeUtf8` 路径。性能门槛与测量计划见 `verifier/v13/round183-performance-baseline.md`（状态 `EVIDENCE_REQUIRED`，尚无设备实测数据）。
+
 > ✅ 复算（`grep -rn 'FileOutputStream\|FileWriter\|Files.write' src/main/java/com/Regalia/*.java`）在 `AtomicFileStore` **之外**已找不到原地写入 —— round-96 记录的「绕过原子写」缺陷已闭合。
 
 ## 隐私

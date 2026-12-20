@@ -13,14 +13,14 @@
 
 ## Java 层（`src/main/java/com/Regalia/`）
 
-**<!-- fact:java-lines -->22014<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。逐文件行数会随修复变化，下表只列稳定职责；需要行数时运行 `wc -l src/main/java/com/Regalia/*.java`。
+**<!-- fact:java-lines -->22140<!-- /fact --> 行**，<!-- fact:java-files -->20<!-- /fact --> 个文件。逐文件行数会随修复变化，下表只列稳定职责；需要行数时运行 `wc -l src/main/java/com/Regalia/*.java`。
 
 | 文件 | 职责 |
 |---|---|
 | `StockfishNative.java` | **引擎门面**：`@JavascriptInterface` 桥接、引擎生命周期、UCI 解析、偏好持久化 |
 | `MainActivity.java` | WebView 宿主、沉浸式模式、生命周期、SAF 文件选择 |
 | `StatsActivity.java` | 统计页的全屏 WebView |
-| `PgnCacheManager.java` | PGN 缓存 CRUD、重命名、LRU 淘汰 |
+| `PgnCacheManager.java` | PGN 缓存 CRUD、重命名、LRU 淘汰；round-183 起 `save()`/`setTags()` 两段式发布（锁外 prepare / 锁内 commit，带回退开关） |
 | `EngineConfigHelper.java` | 引擎配置：autoConfig、硬件探测、难度设置、选项应用与还原 |
 | `EngineService.java` | 前台服务，保证引擎在后台存活 |
 | `EngineSettingsHelper.java` | 引擎设置查询 / 导出 / 导入 |
@@ -28,7 +28,7 @@
 | `EngineProcessManager.java` | 引擎二进制 `chmod` 可执行 |
 | `FileIoHelper.java` | 文本读写、MediaStore |
 | `SafPickerHelper.java` | SAF 文件选择器（导出 / 导入） |
-| `AtomicFileStore.java` | **共享原子 UTF-8 写**：临时文件 → fsync → `Os.rename`。持久化应优先使用它 |
+| `AtomicFileStore.java` | **共享原子 UTF-8 写**：临时文件 → fsync → `Os.rename`；round-183 增加 `PreparedWrite` + `prepareUtf8()`/`commit()`/`abort()` 两段式发布。持久化应优先使用它 |
 | `PermissionHelper.java` | 运行时权限检查与请求 |
 | `JsBridgeGateway.java` | 沙箱路径校验、UCI 白名单 |
 | `HapticManager.java` | 触觉反馈 |

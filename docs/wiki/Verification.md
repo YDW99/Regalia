@@ -103,7 +103,7 @@
 
 ## 门禁电池（CI 中实际执行的 35 个顶层检查项）
 
-`unzip-folder-optimized.yml` 的 `verifier_gate` 作业在 `/tmp/gate`（候选树）上按固定顺序**调用 35 项**。这里把 v13 source-gate 的 if/else 两种 manifest 调用方式计为同一项；`round112-run-all.py` 内部的 8 个子检查和 `round114-run-all.py` 内部的 16 个子检查不重复计入顶层数。
+`unzip-folder-optimized.yml` 的 `verifier_gate` 作业在 `/tmp/gate`（候选树）上按固定顺序**调用 35 项**。这里把 v13 source-gate 的 if/else 两种 manifest 调用方式计为同一项；`round112-run-all.py` 内部的 8 个子检查和 `round114-run-all.py` 内部的 17 个子检查不重复计入顶层数。
 
 ⚠️ **本节标题沿用「实际执行的 35 个顶层检查项」，但它是调用清单，不是「每次都跑全」的保证**（v1.2.4 round-122 更正）：CI 中 `verifier/v11`、`verifier/v13` 的**执行程序**会被目标分支的可信快照覆盖（PR 时即目标分支的旧门禁），候选树新增的验证器不会在这次 CI 里执行；`run_guard()` 在脚本缺失时只输出 `::notice::` 且返回 0、不算失败。因此「上跑 **35 项**」指调用清单的规模，不等于每次 CI 都跑全这 35 项。子 runner 一旦启动仍然 fail closed：它自己的子脚本缺失会被判 FAIL。
 
@@ -118,7 +118,7 @@
 | 23 | round113-eval-contract-test | 58 项 White-POV / mate / 黑先映射与 ELO 双端夹取回归（round-168 C07：ELO 源码断言改行为断言），并强制 committed HTML、完整内存 assembly、真实 build 输出三方逐字节一致 |
 | 24 | round113-workflow-contract-test | 26 项实际 workflow 脚本 fixture：公开输出净化（含非 `://` URI scheme）、fork 回退、全部 job timeout、publish-wiki 守卫/并发预检、release-helper 分页/截断降级标记、可信快照覆盖候选树门禁 |
 | 25-27 | round112-run-all · round112-o03-batch-test · round112-o03-ab-diff-test | host-Java 套件（round-170 增补 PGN 写入上限/同名复用与 readCappedText 10M 字符/200k 行边界；round-173 o03-batch 增补 applySettings 派发记录 5 条）、引擎选项批处理及独立固定基线 A/B |
-| 28 | round114-run-all | 16 个 Node/host-Java 子脚本、**1016 条断言**（15 Node + 1 host-Java；round-182 计数：round176-fix-contract-test.js 46 条、round179-fix-contract-test.js 23 条、round180-a11y-contract-test.js 125 条、round181-fix-contract-test.js 64 条、round182-a11y-contrast-test.js 44 条；stats-tactics 76、game-runtime 243、init-recovery 38 行为用例）；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地显式加入（新增 SP-ID 26 checks 与 round-180 Chromium+axe 170 checks，总计 18 脚本 / 1212 条） |
+| 28 | round114-run-all | 17 个 Node/host-Java 子脚本、**1071 条断言**（15 Node + 2 host-Java；round-183 计数：round176-fix-contract-test.js 46 条、round179-fix-contract-test.js 23 条、round180-a11y-contract-test.js 125 条、round181-fix-contract-test.js 64 条、round182-a11y-contrast-test.js 44 条、round183-pgn-two-phase-test.py 55 条（19 外层 + 36 host-Java）；stats-tactics 76、game-runtime 243、init-recovery 38 行为用例）；任一缺失、skip、零断言、非零退出或超时都失败；Chromium 仅在本地显式加入（新增 SP-ID 26 checks 与 round-180 Chromium+axe 170 checks，总计 19 脚本 / 1267 条） |
 | 29 | round115-run-all | 5 个 host-Java 子脚本、181 条断言（round-173 计数：含 E1 StopWaitLedgerHarness 9 条、C07 host-Java ELO 夹取矩阵 35 条、preset 拒绝 6 条与 round-173 importSettings 延后链 8 条）（P1-9 / P1-14 / P2-7 / P2-9 / P2-10 / P2-11 / P2-13 / P2-14 / P2-22 / P2-38 / P2-39 契约 + round-117 的原子 epoch／发布临界区／未提交 ponder 三项 + 固定基线 A/B 对照；V-06 负例在 round112-engine-error-test 内）；同样 fail closed |
 | 30 | round116-run-all | 3 个子脚本、37 条断言（P2-27/28/32/33/34/36 性能契约 + 验证器 live/manual/archived 清单 + round-117 的未缓存预览可观测性）；同样 fail closed |
 | 31-35 | wiki-facts · wiki-links · wiki-ledger · r67-bench · round96-behavior-checks | 当前事实、链接、许可台账与 round-165 新增 twin/行为语料门禁（round-173 round96 67 条断言；round-178 仅补测试，bundle 未变；round-180 wiki 页面 19 个，含 Accessibility） |
