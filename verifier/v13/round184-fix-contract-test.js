@@ -59,6 +59,7 @@ const stock=read('src/main/java/com/Regalia/StockfishNative.java');
 const mainAct=read('src/main/java/com/Regalia/MainActivity.java');
 const engineSvc=read('src/main/java/com/Regalia/EngineService.java');
 const statsAct=read('src/main/java/com/Regalia/StatsActivity.java');
+const webHardening=read('src/main/java/com/Regalia/WebViewHardening.java');
 const haptic=read('src/main/java/com/Regalia/HapticManager.java');
 
 // ---------------------------------------------------------------- 184-A
@@ -80,7 +81,12 @@ const haptic=read('src/main/java/com/Regalia/HapticManager.java');
   const iOff=mOff?mOff.index:-1;
   const iUci=elsePart.indexOf('UCI_LimitStrength value false');
   const iReceipt=elsePart.indexOf('callbacks.postJsCallback("onGameDifficultyChanged"');
-  check(iOff>=0&&iOff<iUci&&iOff<iReceipt,
+  // v1.2.4 round-186 (F-02): the dedup early-return now posts a receipt before the
+  // refusal block, so check the refusal block itself contains no UCI/receipt send.
+  const refusedBlock=mOff?mOff[0]:'';
+  const afterRefusal=iOff>=0?elsePart.slice(iOff+refusedBlock.length):'';
+  check(iOff>=0&&!refusedBlock.includes('UCI_LimitStrength')&&!refusedBlock.includes('postJsCallback')
+    &&afterRefusal.includes('UCI_LimitStrength value false')&&afterRefusal.includes('callbacks.postJsCallback("onGameDifficultyChanged"'),
     'A02 setGameDifficulty else branch returns on a refused limitElo-off save before UCI/receipt',
     {iOff,iUci,iReceipt});
   check((diff.match(/synchronized \(_engineOptionSendLock\)/g)||[]).length===3&&!diff.includes('_autoConfigLock'),
@@ -218,11 +224,18 @@ const haptic=read('src/main/java/com/Regalia/HapticManager.java');
 
 // ---------------------------------------------------------------- 184-D
 {
-  const statsConfig=statsAct.slice(statsAct.indexOf('WebSettings settings = webView.getSettings();'));
-  check(statsConfig.includes('WebSettings.FORCE_DARK_OFF')&&statsConfig.includes('"setForceDarkStrategy"')
-    &&statsConfig.includes('"setForceDarkBehavior"')&&statsConfig.includes('android.os.Build.VERSION_CODES.Q')
-    &&statsConfig.includes('android.os.Build.VERSION_CODES.TIRAMISU'),
-    'D01 StatsActivity mirrors the MainActivity force-dark off block with both reflection fallbacks');
+  // v1.2.4 round-186 (P3-1): both Activities delegate to the single shared helper.
+  const mainApply=(mainAct.match(/WebViewHardening\.apply\(/g)||[]).length;
+  const statsApply=(statsAct.match(/WebViewHardening\.apply\(/g)||[]).length;
+  check(webHardening.includes('static void apply(WebSettings settings, float fontScale, String tag)')
+    &&webHardening.includes('WebSettings.FORCE_DARK_OFF')&&webHardening.includes('"setForceDarkStrategy"')
+    &&webHardening.includes('"setForceDarkBehavior"')&&webHardening.includes('Build.VERSION_CODES.Q')
+    &&webHardening.includes('Build.VERSION_CODES.TIRAMISU')
+    &&webHardening.includes('setSafeBrowsingEnabled(true)')&&webHardening.includes('LOAD_DEFAULT')
+    &&mainApply===1&&statsApply===1
+    &&!mainAct.includes('"setForceDarkStrategy"')&&!statsAct.includes('"setForceDarkStrategy"'),
+    'D01 WebViewHardening.apply is the single force-dark + Safe Browsing implementation and both Activities delegate once',
+    {mainApply,statsApply});
   const statsBridge=method(statsAct,'public void openUrlInBrowser(String url)');
   const statsLogLines=statsBridge.split('\n').filter(l=>/Log\.(w|e|i)\(/.test(l));
   check(statsLogLines.length>=4&&statsLogLines.every(l=>l.includes('redactUrlForLog(trimmed)'))

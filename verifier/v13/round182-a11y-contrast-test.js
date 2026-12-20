@@ -92,10 +92,31 @@ check(template.includes('html[data-a11y-contrast="off"]')&&template.includes('ht
   const m=/<button[^>]*id="btnContrast"[^>]*>/.exec(h);
   const tag=m?m[0]:'';
   check(!!m&&/role="switch"/.test(tag)&&/aria-checked="true"/.test(tag)&&/aria-label="高对比度"/.test(tag)&&/onclick="toggleA11yContrast\(\)"/.test(tag),
-    'A04 header toolbar exposes a visible role=switch button #btnContrast',tag);
+    'A04 header top actions expose a visible role=switch button #btnContrast',tag);
   const btnHtml=m?h.slice(m.index,h.indexOf('</button>',m.index)):'';
   check(btnHtml.includes('高对比度')&&btnHtml.includes('(开)'),
     'A05 contrast switch has a visible localized text label and state text');
+  // v1.2.4 round-186 (UI-1): ◒ icon, moved left of the language button inside
+  // .hdr-top-actions, same hdr-btn-lg sizing class, absent from .hdr-tools.
+  const inner=run(sb,"_a11yContrastBtnInner()");
+  check(inner.includes('◒')&&!inner.includes('◐')&&!inner.includes('font-size'),
+    'A25 main contrast button inner uses ◒ at button font size (no ◐ / no oversized inline span)',inner);
+  const topWrap=/<div class="hdr-top-actions">([\s\S]*?)<\/div>/.exec(h);
+  const wrapHtml=topWrap?topWrap[1]:'';
+  const iC=wrapHtml.indexOf('id="btnContrast"'),iL=wrapHtml.indexOf('onclick="toggleLang()"');
+  const toolsStart=h.indexOf('<div class="hdr-tools"');
+  const toolsHtml=toolsStart>=0?h.slice(toolsStart,h.indexOf('</header>')):'';
+  check(!!topWrap&&iC>=0&&iL>iC&&!/id="btnContrast"/.test(toolsHtml),
+    'A26 #btnContrast is inside .hdr-top-actions immediately left of toggleLang() and not in .hdr-tools',{iC,iL});
+  check(/class="hdr-btn-lg"/.test(tag)&&!/class="btn"/.test(tag)&&/white-space:nowrap/.test(tag),
+    'A27 #btnContrast shares the language button hdr-btn-lg class and stays nowrap',tag);
+  check(bundleHtml.includes('◒')&&!bundleHtml.includes('◐')&&statsHtml.includes('◒')&&!statsHtml.includes('◐'),
+    'A28 main bundle and stats.html both use ◒ with no remaining ◐ glyph');
+  const en=run(sb,"(function(){const pv=_lang;_lang='en';const out=_buildRenderHTML(_computeRenderState()).h;_lang=pv;return out;})()");
+  const enBlock=/<div class="hdr-top-actions">([\s\S]*?)<\/div>/.exec(en);
+  check(!!enBlock&&enBlock[1].includes('◒')&&enBlock[1].includes('High contrast')&&/\((On|Off)\)/.test(enBlock[1])
+    &&enBlock[1].indexOf('id="btnContrast"')<enBlock[1].indexOf('onclick="toggleLang()"'),
+    'A29 English render keeps ◒ High contrast (On/Off) left of the language button',enBlock?enBlock[1]:'');
 }
 {
   const syncCalls=[];
@@ -163,6 +184,8 @@ check(/function\s+toggleA11yContrast\s*\(/.test(uiInter)&&/id="btnContrast"/.tes
 // ================= B: stats.html =================
 check(statsHtml.includes('html[data-a11y-contrast="off"]')&&statsHtml.includes('html[data-theme="light"][data-a11y-contrast="off"]'),
   'B01 stats.html keeps the round-180 contrast-off CSS fallback blocks');
+check(/function\s+_a11yContrastBtnInner\(\)\{[\s\S]*?◒[\s\S]*?\}/.test(statsHtml)&&!statsHtml.includes('◐'),
+  'B01b stats.html contrast helper renders ◒ and the old ◐ glyph is gone');
 {
   const hdr=statsHtml.slice(statsHtml.indexOf('<header class="hdr">'),statsHtml.indexOf('</header>'));
   const m=/<button[^>]*id="btnContrast"[^>]*>/.exec(hdr);

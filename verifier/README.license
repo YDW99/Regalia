@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-185，2026-12-20）**：`chess.html` SHA-256 `1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25`
-> / 2104905 B / 34254 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-186，2026-12-21）**：`chess.html` SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`
+> / 2106596 B / 34286 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -687,3 +687,5 @@ v1.2.4 round-183 (2026-12-20): verifier updates (new round183-pgn-two-phase-test
 v1.2.4 round-184 (2026-12-20): verifier updates (round184-fix-contract-test.js, LIVE-MANIFEST, round114/115/166 test extensions); no new directory or classification change; chess.html pin unchanged 25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b.
 
 v1.2.4 round-185 (2026-12-20): verifier updates (round185-fix-contract-test.js with LIVE-MANIFEST registration, 7 files migrated to linear inline-script extraction, round114-run-all.py now 19 scripts, v13 source_archive/source-gate pins, wiki facts/docs); no new directory or classification change; chess.html pin 1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25 / 2,104,905 B / 34,254 LF.
+
+v1.2.4 round-186 (2026-12-21): verifier updates — new round186-fix-contract-test.js (34 PASS) and round186-pgn-linear-test.js (19 PASS) registered in LIVE-MANIFEST; round114-run-all.py now 21 scripts / 1213 PASS assertions; round115-run-all.py 5 scripts / 199 PASS; round112-run-all.py OK (8 checks); round116-run-all.py manifest coverage updated; v11/v13 source_archive.py bundle pins, v13 source-gate.py helper pin/allowed set and wiki facts/ledgers synchronised; no new directory or classification change; chess.html pin 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7 / 2,106,596 B / 34,286 LF.

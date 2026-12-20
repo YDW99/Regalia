@@ -471,6 +471,8 @@ def main() -> int:
             ("org/json/JSONObject.java", D2_JSONOBJECT_STUB),
             ("com/Regalia/AtomicFileStore.java", atomic_source),
             ("com/Regalia/PgnCacheManager.java", pgn_source),
+            # v1.2.4 round-186 (P3-2): production PgnCacheManager logs via FileIoHelper.redactPathForLog.
+            ("com/Regalia/FileIoHelper.java", "package com.Regalia; public final class FileIoHelper { public static String redactPathForLog(String raw) { return raw == null ? \"null\" : \"(stub;len=\" + raw.length() + \")\"; } }"),
             ("com/Regalia/D2Harness.java", D2_HARNESS),
         ):
             dst = root / "src" / rel

@@ -650,6 +650,10 @@ def run_java_harness() -> None:
         (src / "org/json/JSONObject.java").write_text(STUB_JSONOBJECT, encoding="utf-8")
         (src / "org/json/JSONException.java").write_text(STUB_JSONEX, encoding="utf-8")
         (src / "com/Regalia/PgnTwoPhaseHarness.java").write_text(HARNESS, encoding="utf-8")
+        # v1.2.4 round-186 (P3-2): production PgnCacheManager logs via FileIoHelper.redactPathForLog.
+        (src / "com/Regalia/FileIoHelper.java").write_text(
+            'package com.Regalia; public final class FileIoHelper { public static String redactPathForLog(String raw) { return raw == null ? "null" : "(stub;len=" + raw.length() + ")"; } }',
+            encoding="utf-8")
         sources = [
             str(PRODUCTION), str(ATOMIC),
             str(src / "android/content/Context.java"),
@@ -661,6 +665,7 @@ def run_java_harness() -> None:
             str(src / "org/json/JSONObject.java"),
             str(src / "org/json/JSONException.java"),
             str(src / "com/Regalia/PgnTwoPhaseHarness.java"),
+            str(src / "com/Regalia/FileIoHelper.java"),
         ]
         compiled = subprocess.run(
             [javac, "-encoding", "UTF-8", "-nowarn", "-d", str(classes), *sources],

@@ -237,6 +237,7 @@ public final class @@CLASS@@ {
   @@CLASS@@(Context context) { this.context = context; }
 
 @@CANONICAL_TARGET@@
+@@REDACT_PATH@@
 
 @@WRITE_TEXT_FILE@@
 
@@ -412,6 +413,9 @@ def build_harness(class_name: str, helper_source: str, expect_throw: bool) -> st
         HARNESS_HEAD.replace("@@CLASS@@", class_name)
         .replace("@@EXPECT_THROW@@", "true" if expect_throw else "false")
         .replace("@@CANONICAL_TARGET@@", canonical)
+        .replace("@@REDACT_PATH@@",
+                 method(helper_source, "public static String redactPathForLog(String raw)")
+                 if "public static String redactPathForLog(String raw)" in helper_source else "")
         .replace("@@WRITE_TEXT_FILE@@",
                  method(helper_source, "public boolean writeTextFile(String path, String content)"))
         .replace("@@WRITE_TO_FILE_INTERNAL@@",

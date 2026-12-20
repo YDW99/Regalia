@@ -630,7 +630,7 @@ def main() -> None:
         #   CI run 47259145773 at check("Java changes are an allowed subset").
         #   check( count is unchanged (27 / 38) — only the SET grows.
         "src/main/java/com/Regalia/EngineHealthMonitor.java",
-        "src/main/java/com/Regalia/HapticManager.java",
+        "src/main/java/com/Regalia/HapticManager.java", "src/main/java/com/Regalia/WebViewHardening.java",  # round-186 (P3-1)
 
     }
     check("Java changes are an allowed subset, not an exact working-tree set", (java_diff | java_untracked) <= allowed_java)
@@ -827,7 +827,7 @@ def main() -> None:
         #   R-05 cross-module WRITE accessors (setEcoCacheKey / setEcoCacheResult
         #   / setEcoHashMaps) shipped in upload.zip.
         "src/main/java/com/Regalia/EngineHealthMonitor.java",
-        "src/main/java/com/Regalia/HapticManager.java",
+        "src/main/java/com/Regalia/HapticManager.java", "src/main/java/com/Regalia/WebViewHardening.java",
         "src/main/assets/chess.src/eco-data.js",
         # v1.2.4 round-112 (O-11 / O-12 / O-05 / O-09 RANGE REGISTRATION):
         #   the supply-chain hardening batch touches these paths, so they

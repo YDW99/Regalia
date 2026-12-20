@@ -531,24 +531,29 @@ public final class EloClampHarness {
     check(dedup.limitEnabled&&dedup.lastElo==2068&&uciAfterFirst==2&&jsAfterFirst==1,
           "first setGameDifficulty(3) persists, sends LimitStrength+Elo and posts one receipt");
     dedupH.setGameDifficulty(3);
-    check(dedup.uci.size()==uciAfterFirst&&dedup.js.size()==jsAfterFirst,
-          "repeat setGameDifficulty(3) is deduplicated: no second UCI and no second receipt");
+    // v1.2.4 round-186 (F-02): dedup sends no UCI but still posts exactly one ACK receipt.
+    check(dedup.uci.size()==uciAfterFirst&&dedup.js.size()==jsAfterFirst+1
+          &&dedup.js.get(jsAfterFirst).equals("onGameDifficultyChanged:true:2068"),
+          "repeat setGameDifficulty(3) is deduplicated: no new UCI and exactly one true:2068 receipt");
     dedupH.clearLastApplied();
     dedupH.setGameDifficulty(3);
-    check(dedup.uci.size()==uciAfterFirst+2&&dedup.js.size()==jsAfterFirst+1,
+    check(dedup.uci.size()==uciAfterFirst+2&&dedup.js.size()==jsAfterFirst+2,
           "clearLastApplied invalidates the difficulty record so the next call re-dispatches");
+    int uciBeforeSeven=dedup.uci.size(), jsBeforeSeven=dedup.js.size();
     dedupH.setGameDifficulty(7);
     int uciAfterSeven=dedup.uci.size(), jsAfterSeven=dedup.js.size();
     check(dedup.uci.get(uciAfterSeven-2).equals("setoption name UCI_LimitStrength value false")
           &&dedup.uci.get(uciAfterSeven-1).startsWith("setoption name Skill Level value ")
-          &&dedup.js.size()==jsAfterSeven,
+          &&jsAfterSeven==jsBeforeSeven+1
+          &&dedup.js.get(jsAfterSeven-1).equals("onGameDifficultyChanged:false:2068"),
           "setGameDifficulty(7) persists OFF, sends LimitStrength false + Skill Level and posts one receipt");
     dedupH.setGameDifficulty(7);
-    check(dedup.uci.size()==uciAfterSeven&&dedup.js.size()==jsAfterSeven,
-          "repeat setGameDifficulty(7) is deduplicated");
+    check(dedup.uci.size()==uciAfterSeven&&dedup.js.size()==jsAfterSeven+1
+          &&dedup.js.get(jsAfterSeven).equals("onGameDifficultyChanged:false:2068"),
+          "repeat setGameDifficulty(7) is deduplicated: no new UCI and exactly one false:2068 receipt");
     dedupH.setEngineSkillLevel(10);
     dedupH.setGameDifficulty(8);
-    check(dedup.uci.size()>uciAfterSeven&&dedup.js.size()>jsAfterSeven,
+    check(dedup.uci.size()>uciAfterSeven&&dedup.js.size()>jsAfterSeven+1,
           "explicit setEngineSkillLevel invalidates the record so setGameDifficulty(8) re-dispatches");
     CfgCb manual8=new CfgCb(); manual8.ready=true; manual8.limitEnabled=true; manual8.lastElo=1500;
     EngineConfigHelper manualH=new EngineConfigHelper(ctx,manual8);
@@ -557,9 +562,39 @@ public final class EloClampHarness {
           &&manual8.uci.contains("setoption name UCI_Elo value 1500")
           &&CfgCb.anyStartsWith(manual8.js,"onGameDifficultyChanged:true:1500"),
           "setGameDifficulty(8) asserts the stored manual pair and posts its receipt");
-    int manualUci=manual8.uci.size();
+    int manualUci=manual8.uci.size(), manualJs=manual8.js.size();
     manualH.setGameDifficulty(8);
-    check(manual8.uci.size()==manualUci,"repeat setGameDifficulty(8) is deduplicated");
+    check(manual8.uci.size()==manualUci&&manual8.js.size()==manualJs+1
+          &&manual8.js.get(manualJs).equals("onGameDifficultyChanged:true:1500"),
+          "repeat setGameDifficulty(8) is deduplicated: no new UCI and exactly one true:1500 receipt");
+    // v1.2.4 round-186 (F-01): forceFullStrength overwrites Skill/LimitStrength, so the
+    //   cached difficulty triple must be invalidated; 3/7/8 re-dispatch 2 UCI + 1 receipt.
+    for(int lv : new int[]{3,7,8}){
+      CfgCb fcb=new CfgCb(); fcb.ready=true;
+      if(lv==7){fcb.lastElo=2068;}
+      if(lv==8){fcb.limitEnabled=true; fcb.lastElo=1500;}
+      EngineConfigHelper fh=new EngineConfigHelper(ctx,fcb);
+      fh.setGameDifficulty(lv);
+      int beforeForceUci=fcb.uci.size(), beforeForceJs=fcb.js.size();
+      fh.forceFullStrength();
+      boolean forceSent=fcb.uci.size()==beforeForceUci+2
+          &&fcb.uci.get(beforeForceUci).equals("setoption name Skill Level value 20")
+          &&fcb.uci.get(beforeForceUci+1).equals("setoption name UCI_LimitStrength value false");
+      int afterForceUci=fcb.uci.size(), afterForceJs=fcb.js.size();
+      fh.setGameDifficulty(lv);
+      boolean reDispatched=fcb.uci.size()==afterForceUci+2
+          &&fcb.js.size()==afterForceJs+1;
+      boolean receiptOk=false;
+      if(reDispatched){
+        String r=fcb.js.get(afterForceJs);
+        if(lv==3) receiptOk=r.equals("onGameDifficultyChanged:true:2068");
+        else if(lv==7) receiptOk=r.equals("onGameDifficultyChanged:false:2068");
+        else receiptOk=r.equals("onGameDifficultyChanged:true:1500");
+      }
+      check(forceSent&&reDispatched&&receiptOk,
+            "F-01 forceFullStrength then setGameDifficulty("+lv+") re-dispatches 2 UCI + 1 receipt");
+    }
+    // Control for F-01: without forceFullStrength repeats stay deduplicated (3 级 covered above).
     manualH.setEngineLimitElo(true,1800);
     manualH.setGameDifficulty(8);
     check(manual8.uci.size()>manualUci&&manual8.uci.contains("setoption name UCI_Elo value 1800"),

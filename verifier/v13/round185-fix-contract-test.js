@@ -149,7 +149,15 @@ function extractBodyAt(src,marker){
   check(scannerOk,'C04 scanner skips external scripts, accepts attributes/uppercase and whitespace in </script >',scanErr);
   const pgn=read('src/main/java/com/Regalia/PgnCacheManager.java');
   const helper=extractBodyAt(pgn,'private File cacheFile(String safeName, String suffix)');
-  check(helper.includes('cacheDir.getCanonicalFile()')&&helper.includes('candidate.getParentFile()')&&helper.includes('canonicalDir.equals(candidate.getParentFile())'),'C05 PgnCacheManager cacheFile enforces canonical child containment');
+  const pgnCtor=extractBodyAt(pgn,'public PgnCacheManager(Context context)');
+  // v1.2.4 round-186 (P3-3): canonical cache dir is computed once in the constructor and
+  // reused; each candidate is still canonicalized and checked against that parent.
+  check(pgn.includes('private final File canonicalCacheDir;')
+    &&pgnCtor.includes('.getCanonicalFile()')&&pgnCtor.includes('canonicalCacheDir =')
+    &&!helper.includes('cacheDir.getCanonicalFile()')
+    &&helper.includes('new File(canonicalCacheDir, safeName + suffix).getCanonicalFile()')
+    &&helper.includes('canonicalCacheDir.equals(candidate.getParentFile())'),
+    'C05 PgnCacheManager caches canonicalCacheDir and still enforces canonical child containment');
   check(helper.includes('".".equals(safeName)')&&helper.includes('"..".equals(safeName)')&&helper.includes('safeName.indexOf(\'/\')')&&helper.includes('safeName.indexOf(\'\\\\\')')&&helper.includes("safeName.indexOf('\\0')"),'C06 cacheFile rejects dot segments, separators and NUL bytes');
   check(!pgn.includes('new File(getCacheDir()')&&!pgn.includes('new File(cacheDir,'),'C07 every PGN-cache child path routes through cacheFile');
   check((pgn.match(/cacheFile\((?:safe|safeName|oldSafe|newSafe), "(?:\.pgn|\.tags\.json)"\)/g)||[]).length>=12,'C08 public save/get/delete/rename/tags/clear sites call cacheFile');
@@ -182,7 +190,7 @@ function extractBodyAt(src,marker){
   check(workflows.length===13,'D07 workflow count remains 13 with no temporary workflow');
   check(!fs.existsSync(path.join(ROOT,'upload.zip')),'D08 repository root has no stale upload.zip');
   const javaFiles=fs.readdirSync(path.join(ROOT,'src/main/java/com/Regalia')).filter(x=>x.endsWith('.java'));
-  check(javaFiles.length===20,'D09 Java production file count remains 20');
+  check(javaFiles.length===21,'D09 Java production file count is 21 (round-186 adds WebViewHardening)');
 }
 
 console.log('round185-fix-contract: passed='+passed+' failed='+failed+' total='+(passed+failed));

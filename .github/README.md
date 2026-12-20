@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-185**（2026-12-20，基线 `upload@1891c196`）：棋规/持久化/安全与文档交付批（185-A–185-D）——185-A 统一 Chess960 易位合法性入口；185-B `AtomicFileStore` 单 `CharsetEncoder` 分块写入与 canonical 路径加固；185-C verifier 移除易回溯正则、`PgnCacheManager`/`FileIoHelper` canonical 约束、统计回传 PGN 改 Base64 传输；UI 统计页高对比度双语 Toast；中英文手册示意图与更新日志、全部 README/LICENSE/NOTICE 台账同步，构建/签名 release APK（v1/v2/v3）。bundle：34,254 LF / 2,104,905 B / SHA-256 `1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25`。
+> **交付轮次**：本树处于 **round-186**（2026-12-21，基线 `upload@aef310b`）：安全/健壮性、PGN 线性化与 UI/手册完善批（F-01/F-02、M-1、UI-1/UI-2、P3-1～P3-4）——`EngineConfigHelper` 强制全力后失效难度镜像并补齐去重回执；`_pgnGameResult` 与 `_slicePGNAtMove` 改为单调线性扫描；主页面高对比度开关改为 `◒` 并移至语言按钮左侧，统计页同步图标，摆棋易位/过路兵提示标明 `🔁`/`⚡`；新增共享 `WebViewHardening.apply()`、`redactPathForLog()`、`PgnCacheManager` 构造期 `canonicalCacheDir` 与 `listFiles()` 规范路径 MediaStore 查询；中英文手册示意图与更新日志、文档/许可台账/wiki facts 同步。bundle：34,286 LF / 2,106,596 B / SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`。
 
 # Regalia ♔
 
@@ -161,27 +161,27 @@ Regalia/
 │   │   │   ├── ui.js           # Core rendering, review mode, ChessAudioEngine, eval bar (round-24 God Function split: 10 helpers extracted; round-30 _updateCtrlInfoPanel optimized + dead lastRenderRequest removed; round-36 posDesc→evalBucket dedup, ~7,100 lines)
 │   │   │   ├── index.html.tpl  # CSS template (theme variables, responsive layout, animation keyframes)
 │   │   │   └── README.license  # Per-file license classification for this directory
-│   │   ├── chess.html          # Built output (combined JS+CSS+HTML); round-185: 34,254 LF / 2,104,905 B / SHA-256 1663b4e6…
-│   │   ├── stats.html          # Statistics page (📊统计) — fullscreen WebView (round-86: nested RAV flattened to parallel per PGN §8.2.5; round-185: bilingual contrast Toast)
+│   │   ├── chess.html          # Built output (combined JS+CSS+HTML); round-186: 34,286 LF / 2,106,596 B / SHA-256 24e290f7…
+│   │   ├── stats.html          # Statistics page (📊统计) — fullscreen WebView (round-86: nested RAV flattened to parallel per PGN §8.2.5; round-186: ◒ contrast icon + linear PGN slicing)
 │   │   ├── AGPLv3_Logo.svg     # AGPL logo for About page
 │   │   ├── GPLv3_Logo.svg      # GPL logo for 💾HTML export dialog
 │   │   └── README.license      # Per-file license classification for this directory
 │   ├── java/
 │   │   ├── .mobsf              # MobSF scan exemption config — comment-only, carries NO active directives
 │   │   └── com/Regalia/
-│   │       ├── MainActivity.java   # WebView host, immersive mode, lifecycle, SAF file pickers; round-185 Base64/TextDecoder statistics PGN transport
+│   │       ├── MainActivity.java   # WebView host, immersive mode, lifecycle, SAF file pickers; round-185 Base64/TextDecoder statistics PGN transport; round-186 WebViewHardening.apply()
 │   │       ├── StockfishNative.java # Engine Facade: @JavascriptInterface methods, delegates to managers (v1.2.0 refactored)
 │   │       ├── EngineProcessManager.java # makeExecutable chmod helper (v1.2.0 Phase 73 NEW; v1.2.1 round-4 slimmed to 111 lines; round-9 ChmodProvider interface slimmed to 1 method, 118 lines; round-44 hardening, 171 lines)
 │   │       ├── JsBridgeGateway.java      # Sandbox path validation & UCI whitelist (v1.2.0 Phase 73 NEW)
-│   │       ├── PgnCacheManager.java      # PGN cache CRUD (v1.2.0 Phase 73 NEW); round-183 two-phase publish, round-185 canonical `cacheFile` containment
+│   │       ├── PgnCacheManager.java      # PGN cache CRUD (v1.2.0 Phase 73 NEW); round-183 two-phase publish, round-185 canonical `cacheFile` containment; round-186 cached `canonicalCacheDir`
 │   │       ├── AtomicFileStore.java      # Shared atomic UTF-8 file writer: unique tmp → write → fsync → Os.rename (v1.2.3 round-77 NEW); round-183 PreparedWrite, round-185 reused encoder/buffer + canonical targets
 │   │       ├── EngineHealthMonitor.java  # Engine response-time + recovery-count state holder (v1.2.0 Phase 73 NEW; v1.2.1 slimmed to 85 lines; round-32 SystemClock.elapsedRealtime for monotonic timestamps, 97 lines; round-44 recovery-count moved into task execution (A8), 126 lines)
-│   │       ├── FileIoHelper.java         # File I/O operations (v1.2.0 Phase 73+ NEW); round-184 log redaction, round-185 canonicalTarget path resolution
+│   │       ├── FileIoHelper.java         # File I/O operations (v1.2.0 Phase 73+ NEW); round-184 log redaction, round-185 canonicalTarget path resolution, round-186 redactPathForLog + canonical MediaStore listFiles
 │   │       ├── PermissionHelper.java     # Runtime permission checks (v1.2.0 Phase 73+ NEW)
 │   │       ├── SafPickerHelper.java      # SAF file picker: export/import settings & PGN (v1.2.0 Phase 73+ NEW)
 │   │       ├── EngineSettingsHelper.java # Engine settings query/export/import (v1.2.0 Phase 73+ NEW)
-│   │       ├── EngineConfigHelper.java   # Engine config: setAutoConfig/detectHardware/configure/setGameDifficulty (v1.2.0 Phase 81 NEW)
-│   │       ├── StatsActivity.java  # Fullscreen WebView for 📊统计 statistics page
+│   │       ├── EngineConfigHelper.java   # Engine config: setAutoConfig/detectHardware/configure/setGameDifficulty (v1.2.0 Phase 81 NEW); round-186 forceFullStrength mirror invalidation + difficulty acknowledgements
+│   │       ├── StatsActivity.java  # Fullscreen WebView for 📊统计 statistics page; round-186 delegates WebView hardening to WebViewHardening.apply()
 │   │       ├── ChessWebViewClient.java # Page load handler, render-process crash recovery
 │   │       ├── EngineService.java  # Foreground service for engine stability
 │   │       ├── ChessApp.java       # Application class, crash protection
@@ -189,6 +189,7 @@ Regalia/
 │   │       ├── StabilizationHelper.java # Sensor-fusion board anti-shake (v1.0.5 NEW; round-31 SystemClock.elapsedRealtime for 16ms JS-callback throttle, 386 lines; round-44 Math.exp(-dt/tau) decay (D4) + 33ms throttle/bwrap cache (D12), 430 lines)
 │   │       ├── TlsSecurityHelper.java # TLS 1.2+ enforcement for tablebase API
 │   │       ├── RootDetector.java   # Informational root detection (About dialog)
+│   │       ├── WebViewHardening.java # Round-186 shared pkg-private WebView hardening (Safe Browsing, textZoom, force-dark reflection fallback, logs)
 │   │       └── README.license      # Per-file license classification for this directory
 │   ├── cpp/
 │   │   ├── engine_jni.cpp      # JNI native chmod (from DroidFish); nativeRenice was removed in round-48 — this file now exports exactly ONE symbol, nativeChmod
@@ -262,12 +263,14 @@ Regalia/
 │   │   ├── round181-fix-contract-test.js # Round-181 quality contracts (64 assertions: a11y/stats/engine/AI/Java)
 │   │   ├── round180-a11y-contract-test.js # Round-180 WCAG 2.1 AA static/behavior contracts (125 assertions)
 │   │   ├── round180-a11y-chromium.py # Round-180 local Playwright/Chromium + axe matrix, layout and keyboard E2E (manual; axe not vendored)
-│   │   ├── round182-a11y-contrast-test.js # Round-182 visible high-contrast switch contracts (47 assertions incl. round-186 Toast behavior)
+│   │   ├── round182-a11y-contrast-test.js # Round-182 visible high-contrast switch contracts (53 assertions incl. round-186 Toast + ◒/header geometry contracts)
 │   │   ├── round183-pgn-two-phase-test.py # Round-183 two-phase PGN publish contracts + host-Java harness
 │   │   ├── round184-fix-contract-test.js # Round-184 stability/concurrency/redaction contracts (42 assertions)
 │   │   ├── round185-fix-contract-test.js # Round-185 chess rules, atomic writer, canonical paths, Base64 transport, contrast Toast and docs contracts (38 assertions)
+│   │   ├── round186-fix-contract-test.js # Round-186 F-01/F-02/M-1/UI-1/UI-2/P3-1..4 contracts (34 assertions; includes real javac/JVM probes)
+│   │   ├── round186-pgn-linear-test.js # Round-186 PGN linear scaling/differential checks for _pgnGameResult and _slicePGNAtMove (19 assertions)
 │   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 19 scripts / 1154 PASS assertions (includes round-176/179/180/181/182/183/184/185 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 21 scripts / 1213 PASS assertions (includes round-176/179/180/181/182/183/184/185/186 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
@@ -280,7 +283,7 @@ Regalia/
 │   │   ├── round114-recovery-v2-contract-test.js # Recovery schema v2, legacy fallback and clock rebase
 │   │   ├── round114-stats-tactics-contract-test.js # Statistics tactics and local export feedback contracts
 │   │   ├── round114-ui-feedback-contract-test.js # Bilingual picker/export/copy/engine feedback contracts
-│   │   ├── round115-run-all.py # Fail-closed aggregate: 5 host-Java scripts / 194 PASS assertions
+│   │   ├── round115-run-all.py # Fail-closed aggregate: 5 host-Java scripts / 199 PASS assertions
 │   │   ├── round115-fileio-null-test.py # writeTextFile unusable-path contract (P2-22)
 │   │   ├── round115-failed-engine-reset-test.py # Failed-handshake runtime reset (P2-13)
 │   │   ├── round115-batch-lifecycle-test.py # Batch ownership, option epoch and teardown (P1-9/P2-11/P2-7)

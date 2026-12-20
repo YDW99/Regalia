@@ -109,11 +109,13 @@ _(none)_
 | `verifier/v13/round179-fix-contract-test.js` | live | round-179 修复回归：23 条 JS/Java 断言（A-01/A-02/A-03/A-04/B-01/B-02/B-03/B-04/B-05/B-06/B-07/B-08/B-09/B-10/B-11/B-12），加载真实 bundle 并校验 Java 源码契约 |
 | `verifier/v13/round180-a11y-contract-test.js` | live | round-180 无障碍静态/行为契约：125 条断言（A/B/C/D/E/G），加载真实 bundle 与 stats.html，校验 Java/Manifest 文本 |
 | `verifier/v13/round181-fix-contract-test.js` | live | round-181: 质量修复批 A–E 组 64 条契约断言（无障碍、stats/Java 小修、设置数值、计时/SPID/导入、AI 走子/残局库、Java 健壮性） |
-| `verifier/v13/round182-a11y-contrast-test.js` | live | round-182: F3 可见高对比度开关 47 条契约断言（主页面与 stats.html 开关、dataset.a11yContrast、localStorage/SharedPreferences 双写、跨页同步、StatsActivity 桥接；round-186 增补对比度 Toast 单例替换/双语/role=status 行为） |
+| `verifier/v13/round182-a11y-contrast-test.js` | live | round-182: F3 可见高对比度开关 53 条契约断言（含 round-186 ◒/顶栏同排几何与统计页同步断言）（主页面与 stats.html 开关、dataset.a11yContrast、localStorage/SharedPreferences 双写、跨页同步、StatsActivity 桥接；round-186 增补对比度 Toast 单例替换/双语/role=status 行为） |
 | `verifier/v13/round183-pgn-two-phase-test.py` | live | round-183: R2/P1/S2 PGN 两段式发布契约（源码结构断言 + host-Java 并发/oracle：prepare 锁外、commit 锁内、utf8ByteLength、孤儿标签/字节上限/并发覆盖/旧路径开关） |
 | `verifier/v13/round183-performance-baseline.md` | manual | round-183 R2/P1 性能证据合同：EVIDENCE_REQUIRED 基线、维护者设备 1/8/24 MB A/B 测量计划与预登记门槛（无设备样本，不写收益数字） |
 | `verifier/v13/round184-fix-contract-test.js` | live | round-184: A–F 组 42 条契约断言（autoConfig/难度持久化拒绝、start() 异常边界与 BOM、URL 日志脱敏与 getFilesDir null 防护、flush token 与服务锁域/通知序号、桥接面 6 方法移除与统计页加固、触觉缓存）；已接入 round114-run-all.py |
 | `verifier/v13/round185-fix-contract-test.js` | live | round-185: A–D 组 38 条契约断言（Chess960 易位单一入口、AtomicFileStore 编码器/缓冲与 canonical 路径、7 个 verifier 线性脚本扫描、PgnCache/FileIo canonical 边界、统计回传 Base64、stats 高对比度 Toast、文档/手册/台账/目录树同步）；已接入 round114-run-all.py |
+| `verifier/v13/round186-fix-contract-test.js` | live | round-186: F-01/F-02/M-1/UI-1/UI-2/P3-1..4 契约 34 条断言（A–G 组，含真实 javac/JVM RedactProbe 与 HardeningProbe、Node pending/effective/dispatch 运行时）；已接入 round114-run-all.py |
+| `verifier/v13/round186-pgn-linear-test.js` | live | round-186: PGN 线性扫描缩放/差分 19 条断言（_pgnGameResult 4MB 边界与 _slicePGNAtMove 12→96KB 线性、旧/新差分）；已接入 round114-run-all.py |
 | `verifier/v13/round180-a11y-chromium.py` | manual | round-180 本地 Chromium + axe 矩阵、布局不变量与键盘 E2E；需要 Playwright/Chromium 与 REGALIA_AXE_MIN_JS，CI 不运行 |
 | `verifier/v13/run-and-log.sh` | archived | not referenced by any workflow, so it takes no part in the current gate execution; still a required file of the source archive |
 | `verifier/v13/source-checks.py` | live | invoked by a workflow, a live runner, or imported by one |

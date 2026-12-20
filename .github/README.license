@@ -15,3 +15,5 @@ compliance.
 record.)
 
 (v1.2.4 round-185 (2026-12-20): .github/README.md re-synchronised from the root README.md with ../ path adaptation; .github/assets/README.license records the round-185 bundle pin 1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25. No license classification change.)
+
+(v1.2.4 round-186 (2026-12-21): .github/README.md re-synchronised from root README.md with ../ path adaptation; records the round-186 bundle pin 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7 / 2,106,596 B / 34,286 LF. No license classification change.)

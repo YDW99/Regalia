@@ -565,6 +565,13 @@ with tempfile.TemporaryDirectory(prefix='regalia-r112-pgn-') as tmp:
     (src / 'org/json/JSONObject.java').write_text(STUB_JSONOBJECT, encoding='utf-8')
     (src / 'org/json/JSONException.java').write_text(STUB_JSONEX, encoding='utf-8')
     (src / 'com/Regalia/PgnRenameHarness.java').write_text(HARNESS, encoding='utf-8')
+    # v1.2.4 round-186 (P3-2/P3-3): production PgnCacheManager now calls FileIoHelper.redactPathForLog.
+    (src / 'com/Regalia/FileIoHelper.java').write_text('''package com.Regalia;
+public final class FileIoHelper {
+  private FileIoHelper() {}
+  public static String redactPathForLog(String raw) { return raw == null ? "null" : "(stub;len=" + raw.length() + ")"; }
+}
+''', encoding='utf-8')
     sources = [
         str(PRODUCTION), str(ATOMIC),
         str(src / 'android/content/Context.java'),
@@ -577,6 +584,7 @@ with tempfile.TemporaryDirectory(prefix='regalia-r112-pgn-') as tmp:
         str(src / 'org/json/JSONObject.java'),
         str(src / 'org/json/JSONException.java'),
         str(src / 'com/Regalia/PgnRenameHarness.java'),
+        str(src / 'com/Regalia/FileIoHelper.java'),
     ]
     javac = os.path.join(os.environ.get('JAVA_HOME', ''), 'bin', 'javac')
     java = os.path.join(os.environ.get('JAVA_HOME', ''), 'bin', 'java')

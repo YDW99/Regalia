@@ -34,7 +34,7 @@ import xml.etree.ElementTree as ET
 #   be able to neuter the gate while source-gate.py itself stayed untouched.
 for _pin_rel, _pin_sha in {
     "verifier/v11/_gate_common.py": "6024d31732a77ec90a905e96167b1276664c9e05fcd32b217f902183a682965d",
-    "verifier/v13/source_archive.py": "485e303adde5bbd5bf24080bb7e805e3e0d8cd887b9984d84190a1238b915262",
+    "verifier/v13/source_archive.py": "ff9692e8f62e70a1295a5c9522c0f4ae0594ba25aba7ebec69fa5a89b915cf49",
 }.items():
     _pin_path = Path(__file__).resolve().parents[2] / _pin_rel
     if not _pin_path.is_file():
@@ -784,6 +784,8 @@ def main() -> None:
         #   check( count is unchanged (27 / 38) — only the SET grows.
         "src/main/java/com/Regalia/EngineHealthMonitor.java",
         "src/main/java/com/Regalia/HapticManager.java",
+        # v1.2.4 round-186 (P3-1): WebViewHardening extracted shared WebView hardening.
+        "src/main/java/com/Regalia/WebViewHardening.java",
 
     }
     check("Java changes are an allowed subset", java_changed <= allowed_java)
@@ -906,6 +908,8 @@ def main() -> None:
         #   round-84 Java files are listed in allowed_java above and here so
         #   the out-of-scope boundary keeps covering them.
         "src/main/assets/chess.src/ui-interactions.js", "src/main/assets/chess.src/tablebase.js",
+        # v1.2.4 round-186 (P3-1): new shared WebView hardening helper.
+        "src/main/java/com/Regalia/WebViewHardening.java",
     # v1.2.4 round-124 (B7/N03): the Chess960 initial state seeds its repetition
     #   count with the canonical position key — RANGE REGISTRATION only, the 38
     #   check() count is unchanged (same shape as the round-97 R97-X2 entry).
