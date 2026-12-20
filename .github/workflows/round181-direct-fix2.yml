@@ -1,0 +1,38 @@
+name: round-181 second direct-push sync
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/round181-direct-fix2.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/upload'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: upload
+          fetch-depth: 1
+      - name: Apply second direct-push files
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 180 -o /tmp/direct-fix2.zip "https://aka.doubaocdn.com/s/5M7hDzASXY" || fail "download failed"
+          echo "d65b15aac2381af2f6c051a3985c052365a5eeb586c356486f004a9c234919f5  /tmp/direct-fix2.zip" | sha256sum -c - || fail "sha mismatch"
+          unzip -oq /tmp/direct-fix2.zip -d . || fail "unzip failed"
+          git rm -qf .github/workflows/round181-direct-fix2.yml || fail "git rm workflow failed"
+          if [ -f round181-status3.txt ]; then git rm -qf round181-status3.txt; fi
+          git add -A || fail "git add failed"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'fix(round-181): tighten settings cold-start, ELO commit and final pins' || fail "commit failed"
+          git push origin HEAD:upload || fail "push failed"
+          echo "::notice::second direct-push committed $(git rev-parse HEAD)"
