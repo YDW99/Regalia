@@ -19,19 +19,41 @@
 
 /* Round 114 R-24: real SAN-to-statistics rendering for checks and checkmates. */
 'use strict';
+
+// v1.2.4 round-185 (round-185): scan for the first
+// inline <script> block without a backtracking HTML-parsing regexp.
+function _extractFirstInlineScript(html){
+  const source=String(html||'');
+  const lower=source.toLowerCase();
+  let cursor=0;
+  while(cursor<lower.length){
+    const open=lower.indexOf('<script',cursor);
+    if(open<0)return null;
+    const boundary=lower.charAt(open+7);
+    if(boundary && !' \t\r\n\f>/'.includes(boundary)){cursor=open+7;continue;}
+    const tagEnd=lower.indexOf('>',open+7);
+    if(tagEnd<0)return null;
+    const attrs=lower.slice(open+7,tagEnd).replace(/\s+/g,'');
+    if(attrs.includes('src=')){cursor=tagEnd+1;continue;}
+    const close=lower.indexOf('</script',tagEnd+1);
+    if(close<0)return null;
+    const closeEnd=lower.indexOf('>',close+8);
+    if(closeEnd<0)return null;
+    return source.slice(tagEnd+1,close);
+  }
+  return null;
+}
 const fs=require('fs'),path=require('path'),vm=require('vm'),{execFileSync,spawnSync}=require('child_process');
 const H=require('./bundle-harness.js');
 const root=H.root,relative='src/main/assets/stats.html';
 const index=process.argv.indexOf('--git-rev'),revision=index>=0?process.argv[index+1]:null;
 const html=revision?execFileSync('git',['show',`${revision}:${relative}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,relative),'utf8');
-// codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
-//   script from stats.html into a Node vm context; there is no HTML sink to XSS.
-// v1.2.4 round-172: match the tag case-insensitively (CodeQL js/bad-html-filtering-regexp).
-const match=html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);if(!match)throw new Error('stats script missing');
+// Extract the project's own inline stats script for the Node vm context.
+const scriptSource=_extractFirstInlineScript(html);if(scriptSource===null)throw new Error('stats script missing');
 let passed=0,failed=0;function check(ok,label){if(ok){passed++;console.log('PASS '+label);}else{failed++;console.log('FAIL '+label);}}
 const sandbox=H.makeSandbox();sandbox.addEventListener=()=>{};sandbox.window.addEventListener=()=>{};
 const content=H.makeSandbox().document.createElement();sandbox.document.getElementById=id=>id==='content'?content:null;
-vm.runInContext(match[1],sandbox,{filename:'stats.html'});
+vm.runInContext(scriptSource,sandbox,{filename:'stats.html'});
 const run=code=>vm.runInContext(code,sandbox,{filename:'stats-tactics-contract.js'});
 run('_computeHeatmapStatsAsync=function(){return new Promise(function(){});};');
 function render(pgn,lang){

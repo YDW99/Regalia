@@ -22,6 +22,30 @@
  * Each block pins one round-176 repair (B-02/B-03/B-04/B-05/B-07/B-08/B-09/B-10/
  * B-13/B-14/B-15/B-17/B-20 and SEC-001/003/004) against the shipped bytes. */
 'use strict';
+
+// v1.2.4 round-185 (round-185): scan for the first
+// inline <script> block without a backtracking HTML-parsing regexp.
+function _extractFirstInlineScript(html){
+  const source=String(html||'');
+  const lower=source.toLowerCase();
+  let cursor=0;
+  while(cursor<lower.length){
+    const open=lower.indexOf('<script',cursor);
+    if(open<0)return null;
+    const boundary=lower.charAt(open+7);
+    if(boundary && !' \t\r\n\f>/'.includes(boundary)){cursor=open+7;continue;}
+    const tagEnd=lower.indexOf('>',open+7);
+    if(tagEnd<0)return null;
+    const attrs=lower.slice(open+7,tagEnd).replace(/\s+/g,'');
+    if(attrs.includes('src=')){cursor=tagEnd+1;continue;}
+    const close=lower.indexOf('</script',tagEnd+1);
+    if(close<0)return null;
+    const closeEnd=lower.indexOf('>',close+8);
+    if(closeEnd<0)return null;
+    return source.slice(tagEnd+1,close);
+  }
+  return null;
+}
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const H=require('./bundle-harness.js');
 const ROOT=H.root;
@@ -35,8 +59,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 function statsSandbox(options){
   const html=fs.readFileSync(path.join(ROOT,'src/main/assets/stats.html'),'utf8');
-  const m=html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
-  if(!m)throw new Error('stats inline script not found');
+  const scriptText=_extractFirstInlineScript(html)||'';
+  if(!scriptText)throw new Error('stats inline script not found');
   const sb=H.makeSandbox();
   const contentEl=H.makeSandbox().document.createElement();
   sb.document.getElementById=id=>id==='content'?contentEl:null;
@@ -56,7 +80,7 @@ function statsSandbox(options){
   sb.Blob=class{constructor(parts){this.parts=parts;}};
   const revoked=[];
   sb.URL={createObjectURL(){return 'blob:r176/1';},revokeObjectURL(u){revoked.push(u);}};
-  vm.runInContext(m[1],sb,{filename:'stats.html'});
+  vm.runInContext(scriptText,sb,{filename:'stats.html'});
   return {sb,revoked,timers,run:code=>vm.runInContext(code,sb,{filename:'round176-stats.js'})};
 }
 

@@ -18,6 +18,30 @@
  *   so a candidate can no longer obtain host process or rewrite the token line.
  */
 'use strict';
+
+// v1.2.4 round-185 (round-185): scan for the first
+// inline <script> block without a backtracking HTML-parsing regexp.
+function _extractFirstInlineScript(html){
+  const source=String(html||'');
+  const lower=source.toLowerCase();
+  let cursor=0;
+  while(cursor<lower.length){
+    const open=lower.indexOf('<script',cursor);
+    if(open<0)return null;
+    const boundary=lower.charAt(open+7);
+    if(boundary && !' \t\r\n\f>/'.includes(boundary)){cursor=open+7;continue;}
+    const tagEnd=lower.indexOf('>',open+7);
+    if(tagEnd<0)return null;
+    const attrs=lower.slice(open+7,tagEnd).replace(/\s+/g,'');
+    if(attrs.includes('src=')){cursor=tagEnd+1;continue;}
+    const close=lower.indexOf('</script',tagEnd+1);
+    if(close<0)return null;
+    const closeEnd=lower.indexOf('>',close+8);
+    if(closeEnd<0)return null;
+    return source.slice(tagEnd+1,close);
+  }
+  return null;
+}
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -702,10 +726,9 @@ function parentMain() {
   //   lines and '%' escape lines, consecutive games, and tag-like text inside
   //   comments must not overwrite real headers.
   const H = require('../v13/bundle-harness.js');
-  // v1.2.4 round-171: match the tag case-insensitively (CodeQL js/bad-html-filtering-regexp).
-  const statsScriptMatch = st.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
+    const statsScriptMatch = _extractFirstInlineScript(st);
   if (!statsScriptMatch) throw new Error('stats.html script block not found');
-  const statsScript = statsScriptMatch[1];
+  const statsScript = statsScriptMatch;
   const a03ParseInputs = [
     { id: 'g1pct', pgn: '[Event "T"]\n% note\n[Site "x"]\n\n1. e4 *' },
     { id: 'g1blank', pgn: '[Event "T"]\n\n[Site "x"]\n\n1. e4 *' },

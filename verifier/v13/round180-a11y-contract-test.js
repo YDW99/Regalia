@@ -22,6 +22,30 @@
  * Java sources and AndroidManifest.xml. Chromium/axe evidence is produced
  * separately by round180-a11y-chromium.py. */
 'use strict';
+
+// v1.2.4 round-185 (round-185): scan for the first
+// inline <script> block without a backtracking HTML-parsing regexp.
+function _extractFirstInlineScript(html){
+  const source=String(html||'');
+  const lower=source.toLowerCase();
+  let cursor=0;
+  while(cursor<lower.length){
+    const open=lower.indexOf('<script',cursor);
+    if(open<0)return null;
+    const boundary=lower.charAt(open+7);
+    if(boundary && !' \t\r\n\f>/'.includes(boundary)){cursor=open+7;continue;}
+    const tagEnd=lower.indexOf('>',open+7);
+    if(tagEnd<0)return null;
+    const attrs=lower.slice(open+7,tagEnd).replace(/\s+/g,'');
+    if(attrs.includes('src=')){cursor=tagEnd+1;continue;}
+    const close=lower.indexOf('</script',tagEnd+1);
+    if(close<0)return null;
+    const closeEnd=lower.indexOf('>',close+8);
+    if(closeEnd<0)return null;
+    return source.slice(tagEnd+1,close);
+  }
+  return null;
+}
 const fs=require('fs'),path=require('path');
 const H=require('./bundle-harness.js');
 const ROOT=H.root;
@@ -313,7 +337,7 @@ check(run("_a11yStep(7,0,'ArrowDown',false)")===null&&run("_a11yStep(0,0,'ArrowU
 // ================= D: stats.html =================
 {
   check(/<html lang="zh-CN">/.test(statsHtml),'D01 stats html starts with lang="zh-CN"');
-  const sc=statsHtml.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i)[1];
+  const sc=_extractFirstInlineScript(statsHtml);
   check(sc.includes("document.documentElement.lang=(_lang==='zh'?'zh-CN':'en')"),'D01 stats script synchronises document.documentElement.lang');
   check(/<header class="hdr">/.test(statsHtml)&&/<\/header>\s*<div class="content"/.test(statsHtml),'D01 stats header is a real <header> landmark');
   check((statsHtml.match(/<button\b/g)||[]).length===(statsHtml.match(/<button type="button"/g)||[]).length,'D02 all static stats buttons are type="button"',{buttons:(statsHtml.match(/<button\b/g)||[]).length,typed:(statsHtml.match(/<button type="button"/g)||[]).length});

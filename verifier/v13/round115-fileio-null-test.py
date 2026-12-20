@@ -236,6 +236,8 @@ public final class @@CLASS@@ {
 
   @@CLASS@@(Context context) { this.context = context; }
 
+@@CANONICAL_TARGET@@
+
 @@WRITE_TEXT_FILE@@
 
 @@WRITE_TO_FILE_INTERNAL@@
@@ -381,9 +383,12 @@ public final class @@CLASS@@ {
 
 
 def build_harness(class_name: str, helper_source: str, expect_throw: bool) -> str:
+    canonical = ("" if expect_throw else method(
+        helper_source, "private static File canonicalTarget(String path) throws IOException"))
     return (
         HARNESS_HEAD.replace("@@CLASS@@", class_name)
         .replace("@@EXPECT_THROW@@", "true" if expect_throw else "false")
+        .replace("@@CANONICAL_TARGET@@", canonical)
         .replace("@@WRITE_TEXT_FILE@@",
                  method(helper_source, "public boolean writeTextFile(String path, String content)"))
         .replace("@@WRITE_TO_FILE_INTERNAL@@",

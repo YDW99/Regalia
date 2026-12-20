@@ -389,3 +389,6 @@ v1.2.4 round-96 (2026-12-02):
   v11/v13 BUNDLE_SHA256 updated in the same atomic batch as the bundle.
   License classification UNCHANGED. No engine binary, signing material,
   gradlew mode, abortOnError, version.properties or APK re-signing change.
+v1.2.4 round-184/185 location note: this copy forwards to the authoritative
+../../assets/README.license; for current round-185 bundle pin and ledger
+entries see that file. No separate license classification applies here.

@@ -19,6 +19,30 @@
 
 /* Round 114 R-16/R-17: execute the shipping picker and stats-export callbacks. */
 'use strict';
+
+// v1.2.4 round-185 (round-185): scan for the first
+// inline <script> block without a backtracking HTML-parsing regexp.
+function _extractFirstInlineScript(html){
+  const source=String(html||'');
+  const lower=source.toLowerCase();
+  let cursor=0;
+  while(cursor<lower.length){
+    const open=lower.indexOf('<script',cursor);
+    if(open<0)return null;
+    const boundary=lower.charAt(open+7);
+    if(boundary && !' \t\r\n\f>/'.includes(boundary)){cursor=open+7;continue;}
+    const tagEnd=lower.indexOf('>',open+7);
+    if(tagEnd<0)return null;
+    const attrs=lower.slice(open+7,tagEnd).replace(/\s+/g,'');
+    if(attrs.includes('src=')){cursor=tagEnd+1;continue;}
+    const close=lower.indexOf('</script',tagEnd+1);
+    if(close<0)return null;
+    const closeEnd=lower.indexOf('>',close+8);
+    if(closeEnd<0)return null;
+    return source.slice(tagEnd+1,close);
+  }
+  return null;
+}
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const H=require('./bundle-harness.js');
 const root=H.root;
@@ -62,16 +86,14 @@ check(run("T('file_picker_no_data').zh")===undefined,'translation lookup returns
 check(run("_i18n.file_picker_no_data.zh.length>0&&_i18n.file_picker_no_data.en.length>0&&_i18n.file_picker_unavailable.zh.length>0&&_i18n.file_picker_unavailable.en.length>0&&_i18n.engine_unavailable_bridge.zh.length>0&&_i18n.engine_unavailable_bridge.en.length>0"),'all three picker messages have Chinese and English entries');
 
 const statsHtml=fs.readFileSync(path.join(root,'src/main/assets/stats.html'),'utf8');
-// codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
-//   script from stats.html into a Node vm context; there is no HTML sink to XSS.
-// v1.2.4 round-172: match the tag case-insensitively (CodeQL js/bad-html-filtering-regexp).
-const match=statsHtml.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
-if(!match)throw new Error('stats inline script not found');
+// Extract the project's own inline stats script for the Node vm context.
+const scriptSource=_extractFirstInlineScript(statsHtml);
+if(scriptSource===null)throw new Error('stats inline script not found');
 const stats=H.makeSandbox();
 stats.addEventListener=()=>{};stats.window.addEventListener=()=>{};
 const contentEl={innerHTML:'',style:{},classList:{add(){},remove(){},toggle(){}}};
 stats.document.getElementById=id=>id==='content'?contentEl:null;
-vm.runInContext(match[1],stats,{filename:'stats.html'});
+vm.runInContext(scriptSource,stats,{filename:'stats.html'});
 const sr=code=>vm.runInContext(code,stats,{filename:'round114-stats-export-ui.js'});
 sr("globalThis._r114StatsToasts=[];_showStatsToast=function(message){_r114StatsToasts.push(String(message));};");
 function statsReceipt(success,fileName,reason,lang){
