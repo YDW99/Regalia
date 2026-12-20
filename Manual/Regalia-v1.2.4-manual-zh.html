@@ -2633,7 +2633,7 @@ function moveRookForCastling(state, kingFrom, kingTo) {
 <li><strong>安全加固</strong>：写文件沙箱收紧到导出目录并拒绝 <code>.so</code>；缓存引擎 SHA-256 校验在根检测异常时默认执行（fail-closed）；chmod 回退路径单引号转义；外部链接 Intent 增加 <code>CATEGORY_BROWSABLE</code>；持久化 KV 增加键数（200）／键长（128）／值字符数（2M）上限。</li>
 <li><strong>稳定性与一致性</strong>：统计页失败不再自动写入剪贴板（改为 Toast，复制仍由用户显式触发）；统计页打开前检查 Activity 生命周期；延迟重试启动服务的 Binder IPC 移出锁；易位消歧遇到已有弹窗时提示「请先关闭当前弹窗」，不自动走子；导入结果标签白名单与输出转义；PGN 标签清除控制字符；资产 URL 精确匹配；setTags 按 UTF-8 字节校验上限；崩溃文件脱敏为类型 + 前 3 个短栈帧；主线程异常无默认处理器时终止进程。</li>
 <li><strong>文档</strong>：BUILDING.md 增加「当前发布身份」表；PRIVACY.md 增加本轮披露（含 WebView Safe Browsing 机制边界）；SECURITY_FIXES.md 更正引擎摘要为 <code>ffd8fc20…</code>。</li>
-<li><strong>本版 bundle</strong>：34,145 行 / 2,099,383 字节 / SHA-256 <code>3b656d3091e58e3388b5837dc11f6ab08105920b612171820fd7341670439ada</code>。</li>
+<li><strong>本版 bundle</strong>：34,145 行 / 2,099,449 字节 / SHA-256 <code>55496ff72fde01aa42146f478c66bdf4d39ebe8bcf1fca10b1cb317b90f8884e</code>。</li>
 </ul>
 <h3>v1.2.4 round-163～178（2026-12-17 至 2026-12-19）</h3>
 <p>round-163 至 round-178 的逐轮修复（安全审计日志脱敏、导入/恢复与引擎生命周期修复、验证器与文档同步等）已随对应轮次完成，细节记录在仓库 <code>PATCH-NOTES.md</code> 与 <code>verifier/README.md</code>；本手册自 round-162 衔接到 round-179。</p>

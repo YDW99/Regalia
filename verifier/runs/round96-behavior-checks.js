@@ -507,8 +507,10 @@ function runSettersStage(job) {
     const ctx = vm.createContext(Object.create(null));
     vm.runInContext(CLEAN_SANDBOX_PREAMBLE, ctx, { filename: 'sandbox-stub.js' });
     vm.runInContext(
-      'globalThis.engineSettingsData = { moveOverhead: 0, skillLevel: 0 };' +
+      'globalThis.engineSettingsData = { moveOverhead: 77, skillLevel: 7 };' +
       'globalThis.bridgeArg = undefined;' +
+      'globalThis.T = function(k){ return k; };' +
+      'globalThis.showToast = function(){};' +
       'globalThis.renderEngineConfigAndUpdate = function(){};' +
       'globalThis._bridgeCall = function(f){ f({ ' + RAW_JSON_STRINGIFY(c.bridgeMethod) +
       ': function(v){ globalThis.bridgeArg = v; } }); };',
@@ -807,13 +809,18 @@ function parentMain() {
   // ------------------------------------------------------- BUG-03 / BUG-04 ---
   const ab = read('src/main/assets/chess.src/ai-bridge.js');
   function setterSrc(name) {
-    const m = ab.match(new RegExp('function ' + name + '\\(v\\)\\{[\\s\\S]*?\\n\\}'));
+    const m = ab.match(new RegExp('function ' + name + '\\([^)]*\\)\\{[\\s\\S]*?\\n\\}'));
     if (!m) throw new Error(name + ' not found');
     return m[0];
   }
+  const setterPrelude = [
+    setterSrc('_formatSettingClamped'),
+    setterSrc('_clampIntSetting'),
+    setterSrc('_applyIntSetting'),
+  ].join('\n');
   const setterSources = {
-    setConfigMoveOverhead: setterSrc('setConfigMoveOverhead'),
-    setConfigSkillLevel: setterSrc('setConfigSkillLevel'),
+    setConfigMoveOverhead: setterPrelude + '\n' + setterSrc('setConfigMoveOverhead'),
+    setConfigSkillLevel: setterPrelude + '\n' + setterSrc('setConfigSkillLevel'),
   };
   const setterCases = [];
   for (const v of [0, '0']) {
@@ -855,11 +862,14 @@ function parentMain() {
        valIs(r.bridgeArg, want), 'got ' + fmtEnc(r.bridgeArg));
   }
   // Display layer: 0 must render "0 ms", not the 60 fallback.
-  const displayLine = ab.split('\n').find(l => l.includes('move_overhead_label'));
+  const abLines = ab.split('\n');
+  const displayLine = abLines.find(l => l.includes('move_overhead_label'));
+  const overheadValueLine = abLines.find(l => l.includes('const _sMo='));
   ok('BUG-04 display uses explicit null check',
-     !!displayLine && displayLine.includes('settings.moveOverhead!=null')
-     && !displayLine.includes('settings.moveOverhead||60'),
-     (displayLine || '').slice(0, 160));
+     !!displayLine && !!overheadValueLine && displayLine.includes('value:_sMo')
+     && overheadValueLine.includes('settings.moveOverhead!=null')
+     && !overheadValueLine.includes('settings.moveOverhead||60'),
+     (overheadValueLine || '').slice(0, 200));
 
   // ------------------------------------------------------------- R96-X1 ---
   const sn = read('src/main/java/com/Regalia/StockfishNative.java');
