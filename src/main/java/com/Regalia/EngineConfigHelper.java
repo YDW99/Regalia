@@ -1331,6 +1331,17 @@ public class EngineConfigHelper {
 
     // ===================== UCI OPTION SETTERS =====================
 
+    /** v1.2.4 round-181 (C11): shared Threads cap used by setters and import validation. */
+    public static int getThreadsCap() {
+        return Math.max(1, Runtime.getRuntime().availableProcessors() * 2);
+    }
+
+    /** v1.2.4 round-181 (C11): shared Hash cap (50% of JVM heap, min 16MB). */
+    public static int getHashCapMB() {
+        long maxMemoryMB = Runtime.getRuntime().maxMemory() / (1024 * 1024);
+        return (int) Math.max(16, maxMemoryMB / 2);
+    }
+
     /**
      * v1.2.4 round-158 (N59/N60): write one setoption through the non-blocking batch path.
      * Callers hold _engineOptionSendLock only for the write; the batch's readyok is observed
@@ -1354,17 +1365,16 @@ public class EngineConfigHelper {
      * TRANSIENT detected values; it must never silently drop an explicit
      * write or overwrite the persisted manual preference.
      */
-    public void setEngineThreads(int threads) {
+    public int setEngineThreads(int threads) {
         if (threads < 1) threads = 1;
-        int cpuCores = Runtime.getRuntime().availableProcessors();
-        int threadsCap = Math.max(1, cpuCores * 2);
+        int threadsCap = getThreadsCap();
         if (threads > threadsCap) {
             Log.w(TAG, "setEngineThreads: " + threads + " exceeds 2x CPU cores (" + threadsCap + "), capping"); // mobsf-ignore: android_logging
             threads = threadsCap;
         } // mobsf-ignore: android_logging
         // v1.2.4 round-169 (J56/J57): a refused save ends this setter — the engine must not
         //   be given a value the preference editor rejected (it could not survive a restart).
-        if (!persistField(callbacks.setThreadsField(threads), "threads")) return;
+        if (!persistField(callbacks.setThreadsField(threads), "threads")) return -1;
         // v1.2.4 round-94 (P1-11/12): an EXPLICIT setter (config dialog /
         //   settings import) must always reach the live engine, even while
         //   autoConfig is on. autoConfig's detect pass is re-run on the next
@@ -1387,6 +1397,7 @@ public class EngineConfigHelper {
                 }
             }
         }
+        return threads;
     }
 
     /**
@@ -1397,16 +1408,15 @@ public class EngineConfigHelper {
      * the JVM heap is the relevant limit (not total device RAM). The old cap
      * of 33554432 MB (32TB) was a spec ceiling with no practical use.
      */
-    public void setEngineHash(int hashMB) {
+    public int setEngineHash(int hashMB) {
         if (hashMB < 1) hashMB = 1;
-        long maxMemoryMB = Runtime.getRuntime().maxMemory() / (1024 * 1024);
-        long hashCap = Math.max(16, maxMemoryMB / 2); // 50% of heap, min 16MB
+        int hashCap = getHashCapMB(); // 50% of heap, min 16MB
         if (hashMB > hashCap) {
             Log.w(TAG, "setEngineHash: " + hashMB + "MB exceeds 50% of heap (" + hashCap + "MB), capping"); // mobsf-ignore: android_logging
-            hashMB = (int) hashCap;
+            hashMB = hashCap;
         } // mobsf-ignore: android_logging
         // v1.2.4 round-169 (J56/J57): see setEngineThreads — skip the send when the save is refused.
-        if (!persistField(callbacks.setHashField(hashMB), "hash")) return;
+        if (!persistField(callbacks.setHashField(hashMB), "hash")) return -1;
         // v1.2.4 round-94 (P1-11/12): see setEngineThreads above.
         if (callbacks.isEngineReady()) {
             // v1.2.4 round-158 (N59/N60): see setEngineThreads — same non-blocking batch
@@ -1423,6 +1433,7 @@ public class EngineConfigHelper {
                 }
             }
         }
+        return hashMB;
     }
 
     /**
@@ -1432,10 +1443,10 @@ public class EngineConfigHelper {
      * Values above 1000ms waste thinking time with no benefit. The old cap
      * of 5000ms was excessive.
      */
-    public void setEngineMoveOverhead(int ms) {
+    public int setEngineMoveOverhead(int ms) {
         if (ms < 0) ms = 0;
         if (ms > 1000) ms = 1000;
-        if (!persistField(callbacks.setMoveOverheadField(ms), "moveOverhead")) return; // round-169 (J56/J57)
+        if (!persistField(callbacks.setMoveOverheadField(ms), "moveOverhead")) return -1; // round-169 (J56/J57)
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): the send is serialised against applySettings()'s
             //   read-then-send of the same option. persistField stays OUTSIDE the
@@ -1444,6 +1455,7 @@ public class EngineConfigHelper {
                 sendSingleOptionNoWait("Move Overhead", String.valueOf(ms));
             }
         }
+        return ms;
     }
 
     /**
@@ -1453,10 +1465,10 @@ public class EngineConfigHelper {
      * reduce search depth with diminishing returns. The old cap of 500 was
      * a spec ceiling, not a practical limit.
      */
-    public void setEngineMultiPV(int multiPV) {
+    public int setEngineMultiPV(int multiPV) {
         if (multiPV < 1) multiPV = 1;
         if (multiPV > 8) multiPV = 8;
-        if (!persistField(callbacks.setMultiPVField(multiPV), "multiPV")) return; // round-169 (J56/J57)
+        if (!persistField(callbacks.setMultiPVField(multiPV), "multiPV")) return -1; // round-169 (J56/J57)
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): the send is serialised against applySettings()'s
             //   read-then-send of the same option. persistField stays OUTSIDE the
@@ -1465,6 +1477,7 @@ public class EngineConfigHelper {
                 sendSingleOptionNoWait("MultiPV", String.valueOf(multiPV));
             }
         }
+        return multiPV;
     }
 
     /** Set engine Ponder flag (thinking on opponent's time). */
@@ -1505,14 +1518,14 @@ public class EngineConfigHelper {
      * Set engine Skill Level (0-20). Lower values weaken the engine by
      * intentionally playing suboptimal moves.
      */
-    public void setEngineSkillLevel(int level) {
+    public int setEngineSkillLevel(int level) {
         // v1.2.1: Inline Skill Level range (0-20). Previously referenced
         //   EngineConfigManager.MIN/MAX_SKILL_LEVEL, but that class was deleted
         //   in round-4 (its only external callers were these two constants).
         //   Stockfish's UCI "Skill Level" option accepts 0..20.
         if (level < 0) level = 0;
         if (level > 20) level = 20;
-        if (!persistField(callbacks.setSkillLevelField(level), "skillLevel")) return; // round-169 (J56/J57)
+        if (!persistField(callbacks.setSkillLevelField(level), "skillLevel")) return -1; // round-169 (J56/J57)
         if (callbacks.isEngineReady()) {
             // round-108 (B-03): the send is serialised against applySettings()'s
             //   read-then-send of the same option. persistField stays OUTSIDE the
@@ -1521,6 +1534,7 @@ public class EngineConfigHelper {
                 sendSingleOptionNoWait("Skill Level", String.valueOf(level));
             }
         }
+        return level;
     }
 
     /**
@@ -1548,7 +1562,7 @@ public class EngineConfigHelper {
     //   repeated three times; a single constant removes the duplication.
     private static final String PREF_LIMIT_ELO = "limitElo";
 
-    public void setEngineLimitElo(boolean enabled, int elo) {
+    public int setEngineLimitElo(boolean enabled, int elo) {
         if (elo < ELO_MIN) elo = ELO_MIN;
         if (elo > ELO_MAX) elo = ELO_MAX;
         // v1.2.4 round-138: the PAIR is written under one boundary — a level-8 read must never
@@ -1559,12 +1573,12 @@ public class EngineConfigHelper {
             //   without its Elo — snapshot the old switch value under the lock and roll the first
             //   write back (best-effort) before returning.
             final boolean prevLimit = callbacks.getEngineLimitElo();
-            if (!persistField(callbacks.setLimitEloField(enabled), PREF_LIMIT_ELO)) return;
+            if (!persistField(callbacks.setLimitEloField(enabled), PREF_LIMIT_ELO)) return -1;
             if (!persistField(callbacks.setEloField(elo), "elo")) {
                 if (prevLimit != enabled && !callbacks.setLimitEloField(prevLimit)) {
                     Log.w(TAG, "failed to roll back limitElo switch after elo save refusal");
                 }
-                return;
+                return -1;
             }
         }
         if (callbacks.isEngineReady()) {
@@ -1588,6 +1602,9 @@ public class EngineConfigHelper {
                 }
             }
         }
+        // v1.2.4 round-181 (D01): report the value that actually survived persistence
+        //   (another concurrent setter may have won before the send lock was acquired).
+        return callbacks.getEngineElo();
     }
 
     /**

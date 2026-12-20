@@ -926,7 +926,9 @@ public class MainActivity extends Activity {
         Button retryBtn = new Button(this);
         retryBtn.setText(StockfishNative.isEnglishModeFor(getSharedPreferences("RegaliaEngine", MODE_PRIVATE))
                 ? "Retry" : "\u91cd\u8bd5");
-        retryBtn.setOnClickListener(v -> recreate());
+        retryBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { recreate(); }
+        });
         retryBtn.setPadding(32, 16, 32, 16);
 
         TextView titleView = new TextView(this);

@@ -41,6 +41,7 @@ import org.json.JSONObject;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * SafPickerHelper — SAF 文件选择器辅助类 (v1.2.0 Phase 73+)
@@ -110,6 +111,10 @@ public class SafPickerHelper {
     private final Callbacks callbacks;
     // v1.2.4 round-155 (N49): URIs whose persistable write grant belongs to a writer still
     //   running in this process — the startup sweep must leave those alone.
+    // v1.2.4 round-181 (R4): stale-grant sweep is deferred out of the constructor to
+    //   the first background worker entry, guarded once by an AtomicBoolean.
+    private final AtomicBoolean _staleGrantSweepStarted = new AtomicBoolean(false);
+    private volatile boolean _staleGrantSweepPending = false;
     private static final java.util.Set<Uri> _activeExportGrants =
             java.util.Collections.newSetFromMap(
                     new java.util.concurrent.ConcurrentHashMap<Uri, Boolean>());
@@ -193,9 +198,9 @@ public class SafPickerHelper {
         this.context = context.getApplicationContext();
         this.activityRef = activityRef;
         this.callbacks = callbacks;
-        // v1.2.4 round-155 (N49): at startup no export writer is running, so any persistable
-        //   WRITE grant still held is a residue of an interrupted export (e.g. process kill).
-        releaseStalePersistedWriteGrants();
+        // v1.2.4 round-181 (R4): constructor only marks the sweep pending; no
+        //   ContentResolver IPC may run on the main thread during cold start.
+        _staleGrantSweepPending = true;
     }
 
     // ===================== 导出选择器 =====================
@@ -637,6 +642,7 @@ public class SafPickerHelper {
         try {
         final Thread writer = new Thread(new Runnable() {
             @Override public void run() {
+                maybeReleaseStaleWriteGrants();
                 try {
                     // v1.2.4 round-154 (N88): 授权只在写入期间持有 —— 写入结束（成功或失败）
                     //   即释放，因此不会像 v1.2.1 拒绝的那样长期占用 SAF 512 上限。
@@ -692,6 +698,14 @@ public class SafPickerHelper {
             }
             notifyExportFailure(exportTypeToNotify, requestIdToNotify);
         }
+    }
+
+    // v1.2.4 round-181 (R4): run the stale-grant sweep once on the first worker entry.
+    private void maybeReleaseStaleWriteGrants() {
+        if (!_staleGrantSweepPending) return;
+        if (!_staleGrantSweepStarted.compareAndSet(false, true)) return;
+        _staleGrantSweepPending = false;
+        releaseStalePersistedWriteGrants();
     }
 
     /** v1.2.4 round-155 (N49): release persistable WRITE grants left behind by a killed export. */
@@ -1021,8 +1035,9 @@ public class SafPickerHelper {
         //   SAF provider can take seconds — doing it inline caused ANRs.
         //   postJsCallback() marshals back to the main handler, so dispatching
         //   from a worker is safe.
-        new Thread(new Runnable() {
+        Thread settingsReadThread = new Thread(new Runnable() {
             @Override public void run() {
+                maybeReleaseStaleWriteGrants();
                 try {
                     Uri uri = data.getData();
                     String content = readTextFromUri(uri);
@@ -1034,6 +1049,10 @@ public class SafPickerHelper {
                             return;
                         }
                         // 导入设置 — JS 端 onSettingsImported 回调会显示 toast
+                        if (callbacks == null) {
+                            Log.w(TAG, "settings import succeeded with null callbacks"); // mobsf-ignore: android_logging
+                            return;
+                        }
                         callbacks.importSettings(content);
                     }
                 } catch (Throwable e) {
@@ -1041,6 +1060,12 @@ public class SafPickerHelper {
                     // v1.2.4 round-133: a superseded read must not overwrite the CURRENT import's
                     //   feedback — only a failure of the current generation is announced.
                     if (gen != _settingsImportGen.get()) return;
+                    // v1.2.4 round-181 (B02): callbacks may be null when the helper outlives its
+                    //   Activity; fail quietly instead of throwing inside the worker thread.
+                    if (callbacks == null) {
+                        Log.w(TAG, "settings import failed with null callbacks"); // mobsf-ignore: android_logging
+                        return;
+                    }
                     // v1.2.4 round-155 (N50/N51): the receipt carries the import identity and the
                     //   page re-checks it before showing the toast — the check above can be
                     //   stale by the time the posted callback runs.
@@ -1055,7 +1080,9 @@ public class SafPickerHelper {
                             + "else if(typeof showToast==='function'){showToast(" + failedMsgJs + ");}");
                 }
             }
-        }, "regalia-saf-settings-read").start();
+        }, "regalia-saf-settings-read");
+        settingsReadThread.setDaemon(true);
+        settingsReadThread.start();
     }
 
     /** 处理 SAF PGN 导入结果 */
@@ -1113,6 +1140,7 @@ public class SafPickerHelper {
         //   StatsActivity already solved this with a worker thread; mirror it.
         Thread readWorker = new Thread(new Runnable() {
             @Override public void run() {
+                maybeReleaseStaleWriteGrants();
                 try {
                     Uri uri = data.getData();
                     String content = readPgnFromUri(uri, requestId);
@@ -1152,6 +1180,7 @@ public class SafPickerHelper {
         synchronized (_pgnRequestLock) {
             _pgnReadThread = readWorker;
         }
+        readWorker.setDaemon(true);
         readWorker.start();
     }
 

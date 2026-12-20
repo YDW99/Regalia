@@ -201,17 +201,17 @@ public class StatsActivity extends Activity {
     // v1.2.3 round-44 (E4): BACK 键兜底状态。onKeyDown 把返回决策交给 JS
     //   （handleStatsBackPress/returnToGame），若 JS 异常或未定义则 Activity
     //   永远不会 finish，用户以为 BACK 失灵。JS 正常关闭路径会经桥接方法
-    //   closeStatsPage()（关闭）置位 backCloseHandled，250ms 超时
+    //   closeStatsPage()（关闭）置位 backCloseHandled，BACK_FALLBACK_MS（800ms） 超时
     //   兜底检测到已置位即放弃 finish()。
     // v1.2.4 round-100 (T-53): 「留在本页」这条回执改为带代次配对
     //   （ackStatsBackHandledForGeneration），由 backAckGeneration 记录
     //   本次按键的代号；无代次的旧回执 ackStatsBackHandled()（stats.html
     //   仍在调用）不再置位本标志 —— 上一代按键的回执可能晚到，会误取消
-    //   本次按键的 250ms 兜底，把用户困在统计页。
+    //   本次按键的 BACK_FALLBACK_MS（800ms） 兜底，把用户困在统计页。
     /** v1.2.4 round-103 (T-18): serialises "re-arm this press" against "accept
      *  this press's ack". Without it an OLD ack could pass the generation check,
      *  then a NEW press reset backCloseHandled and bumped the generation, and the
-     *  old ack still set backCloseHandled=true - so the new press's 250ms safety
+     *  old ack still set backCloseHandled=true - so the new press's BACK_FALLBACK_MS（800ms） safety
      *  net saw "already handled" and never called finish(), trapping the user. */
     private final Object backAckLock = new Object();
     private final java.util.concurrent.atomic.AtomicBoolean backCloseHandled =
@@ -232,7 +232,7 @@ public class StatsActivity extends Activity {
     /** v1.2.4 round-100 (T-53): the generation whose ack actually arrived.
      *  Mirrors MainActivity's round-94 (P1-22) pairing: a JS ack crosses the
      *  Java↔JS boundary asynchronously and can arrive AFTER a newer BACK
-     *  press already re-armed its 250ms safety net. Only the CURRENT
+     *  press already re-armed its BACK_FALLBACK_MS（800ms） safety net. Only the CURRENT
      *  generation's ack may cancel that safety net — otherwise a stale ack
      *  left the user stuck on the stats page. -1 = no ack yet. */
     private final java.util.concurrent.atomic.AtomicInteger backAckGeneration =
@@ -242,7 +242,7 @@ public class StatsActivity extends Activity {
     //   KeyEvent.KEYCODE_BACK dispatch on API 33+ — without a registered
     //   callback the system would just finish() and bypass
     //   handleStatsBackPress()/returnToGame() (import interceptor, dialog
-    //   closing, 250ms fallback). Platform API, no androidx dependency.
+    //   closing, BACK_FALLBACK_MS（800ms） fallback). Platform API, no androidx dependency.
     private android.window.OnBackInvokedCallback _backInvokedCallback = null;
 
     /**
@@ -290,14 +290,14 @@ public class StatsActivity extends Activity {
         // (previously these were orphaned by the back button — only the
         // import-back Yes/No/Cancel was handled).
         if (webView != null) {
-            // v1.2.3 round-44 (E4): 先复位标志，再发 JS；250ms 后若 JS 未
+            // v1.2.3 round-44 (E4): 先复位标志，再发 JS；BACK_FALLBACK_MS（800ms） 后若 JS 未
             //   经 closeStatsPage()/ackStatsBackHandled() 置位（JS 异常/函数未定义），兜底
             //   finish()。正常关闭路径会置位 backCloseHandled，兜底
             //   Runnable 检测到后放弃 —— 超时兜底可被正常 closeStatsPage
             //   取消。
             // v1.2.4 round-100 (T-53): 回执改为「代次配对」——JS 通过
             //   ackStatsBackHandledForGeneration(gen) 回传本次按键的代号，
-            //   只有当前代次的回执才能取消本次按键的 250ms 兜底；无代次的
+            //   只有当前代次的回执才能取消本次按键的 BACK_FALLBACK_MS（800ms） 兜底；无代次的
             //   旧回执 ackStatsBackHandled() 不再置位该标志，避免上一代回执
             //   误取消本次按键的兜底（用户会被困在统计页）。
             final int backGeneration;
@@ -308,14 +308,14 @@ public class StatsActivity extends Activity {
             // v1.2.4 round-100 (T-53): arm the ack generation BEFORE the
             //   dispatch. The JS side echoes this token back through
             //   ackStatsBackHandledForGeneration(), so only the CURRENT
-            //   press's ack can cancel this press's 250ms safety net
+            //   press's ack can cancel this press's BACK_FALLBACK_MS（800ms） safety net
             //   (MainActivity's round-94 P1-22 mechanism).
             backAckGeneration.set(-1);
             try {
                 webView.evaluateJavascript(
                     // v1.2.4 round-103 (T-17): the ack moved OUT of finally. With finally the ack
                     //   was sent even when handleStatsBackPress() THREW, which cancelled this
-                    //   press's 250ms safety net - the user stayed trapped on the stats page
+                    //   press's BACK_FALLBACK_MS（800ms） safety net - the user stayed trapped on the stats page
                     //   and every repeat press hit the same exception and the same ack. On the
                     //   normal-return path the ack still fires; on an exception the safety net
                     //   stays armed.
@@ -358,11 +358,11 @@ public class StatsActivity extends Activity {
     }
 
     // JavaScript is required by the bundled statistics application. This local
-    //   exemption is limited to this host: the page LOADED at startup is the
-    //   packaged stats.html asset, but the navigation ALLOW-LIST is the whole
-    //   file:///android_asset/ prefix — handleUrlOverride() below returns
-    //   false for it, so every asset packaged NEXT TO stats.html stays
-    //   reachable (that prefix is the real scope, not "stats.html only").
+    //   exemption is limited to this host: the navigation allow-list below
+    //   **仅精确匹配** `file:///android_asset/stats.html` — handleUrlOverride()
+    //   returns false for every other asset path, so files packaged NEXT TO
+    //   stats.html are not reachable through it (the exact page is the scope,
+    //   not the whole assets directory).
     //   External links are handed to the browser, file/content/universal-file
     //   access is disabled below, and the bridge exposes only explicit
     //   @JavascriptInterface methods. Do not broaden it to remote or
@@ -482,7 +482,7 @@ public class StatsActivity extends Activity {
 
             @JavascriptInterface
             public void closeStatsPage() {
-                // v1.2.3 round-44 (E4): 置位标志以取消 BACK 键的 250ms 超时兜底。
+                // v1.2.3 round-44 (E4): 置位标志以取消 BACK 键的 BACK_FALLBACK_MS（800ms） 超时兜底。
                 backCloseHandled.set(true);
                 runOnUiThread(new Runnable() {
                     @Override
@@ -495,13 +495,13 @@ public class StatsActivity extends Activity {
             // v1.2.3 round-46 (PR53 CR#26): BACK 键的「已处理但留在本页」回执。
             //   handleStatsBackPress() 有多条合法分支只关对话框/取消导入而
             //   不关闭页面（不调用 closeStatsPage）——原设计里这些分支不会
-            //   置位 backCloseHandled，250ms 兜底会误判 JS 无响应并 finish()，
+            //   置位 backCloseHandled，BACK_FALLBACK_MS（800ms） 兜底会误判 JS 无响应并 finish()，
             //   把按「取消」的用户踢出统计页。
             // v1.2.4 round-100 (T-53): this LEGACY ack carries NO generation,
             //   so it cannot be matched to a BACK press: stats.html's
             //   _ackStatsBack() may fire it while an OLDER press is still
             //   unwinding, and that stale ack cancelled the NEWER press's
-            //   250ms safety net — the user then could not leave the page.
+            //   BACK_FALLBACK_MS（800ms） safety net — the user then could not leave the page.
             //   The generation-tagged ack below supersedes it: the dispatch
             //   wrapper calls it from a JS `finally`, so every branch that
             //   used to rely on this legacy ack is covered. The legacy method
@@ -523,7 +523,7 @@ public class StatsActivity extends Activity {
              * v1.2.4 round-100 (T-53): generation-tagged BACK ack — the same
              *   pairing MainActivity uses since round-94 (P1-22). Only the
              *   CURRENT generation's ack is accepted; a stale one is dropped
-             *   so that it cannot cancel a newer press's 250ms safety net.
+             *   so that it cannot cancel a newer press's BACK_FALLBACK_MS（800ms） safety net.
              */
             @JavascriptInterface
             public void ackStatsBackHandledForGeneration(int gen) {
@@ -809,13 +809,15 @@ public class StatsActivity extends Activity {
                     //   cannot catch ActivityNotFoundException. Keep the
                     //   exception handling INSIDE the Runnable; the outer
                     //   catch still covers Intent construction / enqueueing.
-                    runOnUiThread(() -> {
-                        try {
-                            startActivity(intent);
-                            Log.i(TAG, "Opened external URL in browser: " + trimmed); // mobsf-ignore: android_logging
-                        } catch (Throwable e) {
-                            Log.e(TAG, "openUrlInBrowser failed for: " + trimmed, e); // mobsf-ignore: android_logging
-                        } // mobsf-ignore: android_logging
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            try {
+                                startActivity(intent);
+                                Log.i(TAG, "Opened external URL in browser: " + trimmed); // mobsf-ignore: android_logging
+                            } catch (Throwable e) {
+                                Log.e(TAG, "openUrlInBrowser failed for: " + trimmed, e); // mobsf-ignore: android_logging
+                            } // mobsf-ignore: android_logging
+                        }
                     });
                 } catch (Throwable e) {
                     Log.e(TAG, "openUrlInBrowser failed for: " + trimmed, e); // mobsf-ignore: android_logging
@@ -1243,6 +1245,7 @@ public class StatsActivity extends Activity {
                 }
             }, "regalia-stats-pgn-read");
             _pgnReadThread = readThread;
+            readThread.setDaemon(true);
             readThread.start();
         }
     }

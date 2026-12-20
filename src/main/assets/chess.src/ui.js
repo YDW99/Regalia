@@ -2931,7 +2931,86 @@ let _animRetryCount=0; // v1.1.0 Phase 54: guard against stuck animationInProgre
 //   focus afterwards (mirrors the _ecoSearchFocused mechanism). Previously
 //   every keystroke destroyed the input → focus/soft-keyboard lost →
 //   multi-digit SP-IDs were effectively un-typeable.
+function _tcFieldSpec(kind){
+  if(kind==='base')return {key:'baseSec',mult:60,min:1,max:600,rangeKey:'time_control_base_range',zeroInvalid:true};
+  if(kind==='inc')return {key:'incrementSec',mult:1,min:0,max:60,rangeKey:'time_control_inc_range',zeroInvalid:false};
+  return {key:'delaySec',mult:1,min:0,max:60,rangeKey:'time_control_delay_range',zeroInvalid:false};
+}
+function _tcFieldRead(el){
+  const raw=(el&&el.value!=null)?String(el.value).trim():'';
+  if(raw==='')return {raw:raw,n:NaN};
+  let n=Number.NaN;
+  if(el&&typeof el.valueAsNumber==='number'&&Number.isFinite(el.valueAsNumber))n=el.valueAsNumber;
+  else n=Number(raw);
+  return {raw:raw,n:n};
+}
+function _tcFieldSetInvalid(el,bad){
+  if(!el)return;
+  el._tcInvalid=!!bad;
+  if(typeof el.setAttribute==='function'){
+    try{
+      if(bad)el.setAttribute('aria-invalid','true');
+      else if(typeof el.removeAttribute==='function')el.removeAttribute('aria-invalid');
+      else el.setAttribute('aria-invalid','false');
+    }catch(e){}
+  }
+}
+// v1.2.4 round-181 (D5): one validation path for the three new-game time fields.
+function _tcFieldHandle(el,kind,commit){
+  const spec=_tcFieldSpec(kind);
+  if(!spec||!el||typeof dlgTimeControl==='undefined'||!dlgTimeControl)return;
+  const fallback=kind==='base'?300:0;
+  const curSec=(Number.isFinite(Number(dlgTimeControl[spec.key])))?Number(dlgTimeControl[spec.key]):fallback;
+  const curDisplay=kind==='base'?Math.round(curSec/60):Math.trunc(curSec);
+  const rd=_tcFieldRead(el);
+  const invalid=(rd.raw===''||!Number.isFinite(rd.n)||!Number.isInteger(rd.n)||(spec.zeroInvalid&&rd.n<spec.min));
+  if(invalid){
+    _tcFieldSetInvalid(el,true);
+    if(commit){
+      showToast(T('time_control_invalid'));
+      el.value=String(curDisplay);
+      _tcFieldSetInvalid(el,false);
+    }
+    return;
+  }
+  _tcFieldSetInvalid(el,false);
+  if(rd.n<spec.min||rd.n>spec.max){
+    const clamped=Math.max(spec.min,Math.min(spec.max,rd.n));
+    el.value=String(clamped);
+    dlgTimeControl[spec.key]=clamped*spec.mult;
+    showToast(T(spec.rangeKey));
+    return;
+  }
+  dlgTimeControl[spec.key]=rd.n*spec.mult;
+}
+function _validateNewGameTimeFields(){
+  if(typeof dlgTimeControl==='undefined'||!dlgTimeControl||dlgTimeControl.type==='off')return true;
+  const fields=[['tcBaseInput','base'],['tcIncInput','inc'],['tcDelayInput','delay']];
+  for(const f of fields){
+    const el=document.getElementById(f[0]);
+    if(!el)continue;
+    const spec=_tcFieldSpec(f[1]);
+    const raw=(el.value!=null)?String(el.value).trim():'';
+    let n=Number.NaN;
+    if(typeof el.valueAsNumber==='number'&&Number.isFinite(el.valueAsNumber))n=el.valueAsNumber;
+    else if(raw!=='')n=Number(raw);
+    if(raw===''||!Number.isFinite(n)||!Number.isInteger(n)){
+      showToast(T('time_control_invalid'));
+      try{el.focus();}catch(e){}
+      return false;
+    }
+    if(n<spec.min||n>spec.max){
+      showToast(T(spec.rangeKey));
+      try{el.focus();}catch(e){}
+      return false;
+    }
+    dlgTimeControl[spec.key]=n*spec.mult;
+  }
+  return true;
+}
 let _spidEditing=false;
+let _spidInvalidToastShown=false;
+function _spidResetInvalidToast(){_spidInvalidToastShown=false;}
 let _heartbeatIntervalId=null; // Interval ID for engine heartbeat monitor
 let _heartbeatRunning=false; // Flag for engine heartbeat monitor state
 // Dialog state
@@ -3430,12 +3509,12 @@ for(const [v,key] of _tcTypes){
 }
 h+=`</select>`;
 if(dlgTimeControl.type!=='off'){
-  h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_base_min')}</label><input type="number" inputmode="numeric" autocomplete="off" aria-label="${T('time_control_base_min')}" min="1" max="600" value="${Math.round((dlgTimeControl.baseSec||300)/60)}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<1){return;}if(v>600){this.value=600;dlgTimeControl.baseSec=600*60;return;}dlgTimeControl.baseSec=v*60;"></div>`;
+  h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="tcBaseInput" style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_base_min')}</label><input type="number" id="tcBaseInput" inputmode="numeric" autocomplete="off" aria-label="${T('time_control_base_min')}" min="1" max="600" value="${Math.round((dlgTimeControl.baseSec||300)/60)}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="_tcFieldHandle(this,'base',false)" onchange="_tcFieldHandle(this,'base',true)" onblur="_tcFieldHandle(this,'base',true)"></div>`;
   if(dlgTimeControl.type==='fischer'){
-    h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_inc_sec')}</label><input type="number" inputmode="numeric" autocomplete="off" aria-label="${T('time_control_inc_sec')}" min="0" max="60" value="${dlgTimeControl.incrementSec||0}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0){return;}if(v>60){this.value=60;dlgTimeControl.incrementSec=60;return;}dlgTimeControl.incrementSec=v;"></div>`;
+    h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="tcIncInput" style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_inc_sec')}</label><input type="number" id="tcIncInput" inputmode="numeric" autocomplete="off" aria-label="${T('time_control_inc_sec')}" min="0" max="60" value="${dlgTimeControl.incrementSec||0}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="_tcFieldHandle(this,'inc',false)" onchange="_tcFieldHandle(this,'inc',true)" onblur="_tcFieldHandle(this,'inc',true)"></div>`;
   }
   if(dlgTimeControl.type==='bronstein'||dlgTimeControl.type==='usdelay'){
-    h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_delay_sec')}</label><input type="number" inputmode="numeric" autocomplete="off" aria-label="${T('time_control_delay_sec')}" min="0" max="60" value="${dlgTimeControl.delaySec||0}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=Number.parseInt(this.value,10);if(Number.isNaN(v)||v<0){return;}if(v>60){this.value=60;dlgTimeControl.delaySec=60;return;}dlgTimeControl.delaySec=v;"></div>`;
+    h+=`<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="tcDelayInput" style="font-size:.78rem;color:var(--muted);flex:1">${T('time_control_delay_sec')}</label><input type="number" id="tcDelayInput" inputmode="numeric" autocomplete="off" aria-label="${T('time_control_delay_sec')}" min="0" max="60" value="${dlgTimeControl.delaySec||0}" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="_tcFieldHandle(this,'delay',false)" onchange="_tcFieldHandle(this,'delay',true)" onblur="_tcFieldHandle(this,'delay',true)"></div>`;
   }
 }
 h+=`<div style="font-size:.7rem;color:var(--muted);margin-top:4px">${T('time_control_note')}</div>`;
@@ -3487,14 +3566,28 @@ function _spidHandleInput(el){
   const raw=String(el.value==null?'':el.value).trim();
   let next=-1;
   if(raw!==''){
-    // Do not re-render here: replacing the input after each key reverses the
-    // caret/focus behaviour of type=number (518 became 815). Invalid or
-    // out-of-range input is cleared locally and the preview returns to random.
-    if(/^[0-9]{1,3}$/.test(raw)){
-      const value=Number(raw);
-      if(Number.isSafeInteger(value)&&value>=0&&value<=959)next=value;
+    // v1.2.4 round-181 (D06): numeric out-of-range clamps with a toast; non-integer
+    // text clears the field with a debounced toast. No re-render here.
+    if(!/^-?\d+$/.test(raw)){
+      el.value='';
+      if(!_spidInvalidToastShown){
+        showToast(T('spid_invalid'));
+        _spidInvalidToastShown=true;
+      }
+    }else{
+      const n=Number(raw);
+      if(Number.isSafeInteger(n)&&n>=0&&n<=959){
+        next=n;
+        _spidInvalidToastShown=false;
+      }else{
+        next=Math.max(0,Math.min(959,Number.isFinite(n)?Math.trunc(n):518));
+        el.value=String(next);
+        showToast(T('spid_out_of_range').replace('{value}',String(next)));
+        _spidInvalidToastShown=false;
+      }
     }
-    if(next<0)el.value='';
+  }else{
+    _spidInvalidToastShown=false;
   }
   dlgChess960SPID=next;
   _spidUpdatePreview();
@@ -3513,7 +3606,7 @@ function _renderChess960Settings(h){
   h+=`<label for="spidInput" style="font-size:.78rem;color:var(--muted)">${T('chess960_spid')}: </label>`;
   h+=`<button id="spidRandomBtn" class="btn" style="padding:4px 10px;font-size:.78rem;${curSPID===-1?'background:var(--accent);color:var(--bg);font-weight:700':''}" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=-1;render()">${T('chess960_random')}</button>`;
   h+=`<div style="display:flex;gap:6px;align-items:center;flex:1;min-width:120px">`;
-  h+=`<input id="spidInput" type="number" min="0" max="959" step="1" inputmode="numeric" value="${curSPID>=0?curSPID:''}" placeholder="0-959" style="flex:1;width:80px;min-width:0;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="_spidHandleInput(this)" onblur="_spidEditing=false">`;
+  h+=`<input id="spidInput" type="number" min="0" max="959" step="1" inputmode="numeric" value="${curSPID>=0?curSPID:''}" placeholder="0-959" style="flex:1;width:80px;min-width:0;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="_spidHandleInput(this)" onblur="_spidEditing=false;_spidResetInvalidToast()">`;
   h+=`<button class="btn" aria-label="🎲" style="padding:4px 10px;font-size:.78rem;flex-shrink:0" onclick="HapticManager.fire('BUTTON_PRESS');dlgChess960SPID=secureRandomInt(960);render();">🎲</button>`;
   h+=`</div>`;
   h+=`</div>`;
@@ -4667,7 +4760,7 @@ const isCastlingRook=_castlingRookSet.has(rr*8+cc);
 const hasCastleMark=_visibleCastleMarks.has(String(rr*8+cc));
 const hasEpMark=_visibleEpMark?.row===rr&&_visibleEpMark.col===cc;
 const lbl=String.fromCodePoint(97+cc)+(8-rr);
-h+=`<div class="sq${lastFrom?' last-from':''}${lastTo?' last-to':''}${isCheckSq?' in-check':''}${isCastlingRook?' castle-rook':''}" role="gridcell" aria-label="${a11ySqLabel(rr,cc,p,_a11ySel,_a11yLeg)}" aria-selected="${_a11ySel?'true':'false'}" tabindex="${_a11yTab}" style="background:${bg}" data-r="${rr}" data-c="${cc}" onclick="sqClick(${rr},${cc})">`;
+h+=`<div class="sq${lastFrom?' last-from':''}${lastTo?' last-to':''}${isCheckSq?' in-check':''}${isCastlingRook?' castle-rook':''}" role="gridcell" aria-label="${a11ySqLabel(rr,cc,p,_a11ySel,_a11yLeg,isCastlingRook)}" aria-selected="${_a11ySel?'true':'false'}" tabindex="${_a11yTab}" style="background:${bg}" data-r="${rr}" data-c="${cc}" onclick="sqClick(${rr},${cc})">`;
 h+=`<span class="lbl" aria-hidden="true" style="color:${isL?LBL_LIGHT:LBL_DARK};-webkit-text-stroke:.6px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK};paint-order:stroke fill;text-shadow:0 0 2px ${isL?LBL_STROKE_LIGHT:LBL_STROKE_DARK}">${lbl}</span>`;
 // v1.0.8 PHASE 22: landing animation removed — the Web Animations API
 //   overlay (created in animateMove) handles the entire piece-move motion.
@@ -4681,7 +4774,7 @@ if(isLegal&&p&&!isCastlingRook)h+=`<div class="ring"></div>`;
 // v1.0.6: Castling rook marker — a golden dashed ring (distinct from the
 // solid green capture ring) that signals "click me to castle". Style
 // matches the existing ring/dot design language (CSS in index.html.tpl).
-if(isCastlingRook)h+=`<div class="castle-ring" role="img" aria-label="${T('castle_rook_hint')}"></div>`;
+if(isCastlingRook)h+=`<div class="castle-ring" aria-hidden="true"></div>`;
 // v1.0.8 PHASE 3: 🔁 castle-rights marker and ⚡ en-passant marker.
 // Both render as a small badge anchored to the bottom-right corner of the
 // square, so they don't obstruct the piece glyph (centered) or the legal-
@@ -4857,7 +4950,7 @@ const pairs=[];for(let i=0;i<moveRecords.length;i+=2){pairs.push({n:Math.floor(i
 const _a11yMoveOpts=[];
 for(const pr of pairs){if(pr.w||pr.w===null)_a11yMoveOpts.push(pr.wi);if(pr.b)_a11yMoveOpts.push(pr.bi);}
 const _a11yMoveOn=_a11yMoveOpts.indexOf(_a11yMoveCur)>=0?_a11yMoveCur:(_a11yMoveOpts.length?_a11yMoveOpts[0]:0);
-const _a11yMoveAttr=function(k){return ' role="option" aria-selected="false" tabindex="'+(k===_a11yMoveOn?0:-1)+'" data-a11y-key="move:'+k+'"';};
+const _a11yMoveAttr=function(k){return ' role="option" aria-selected="'+(k===_a11yMoveOn?'true':'false')+'" tabindex="'+(k===_a11yMoveOn?0:-1)+'" data-a11y-key="move:'+k+'"';};
 for(const pr of pairs){h+='<div class="mrow" role="presentation"><span class="mnum">'+pr.n+'.</span>';if(pr.w){h+='<span class="mw"'+_a11yMoveAttr(pr.wi)+' onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.wi+1)+');event.stopPropagation()}">'+_esc(pr.w.notation)+(pr.w.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.w.time+'s</span>':'')+'</span>';if(showVariations&&pr.w&&pr.w.variations&&pr.w.variations.length>0){h+=_formatVariationGroups(pr.w.variations,pr.n,true);}}else{if(pr.w===null){const _wStep=(function(){const _sk=(typeof _getSkippedMoveRecordIdx==='function')?_getSkippedMoveRecordIdx():null;const _skipped=(_sk&&_sk.size>0)?_sk.has(pr.wi):!(pr.wi===0&&reviewBaseState&&reviewBaseState.currentTurn==='black');return _skipped?(pr.wi+1):0;})();h+='<span class="mw"'+_a11yMoveAttr(pr.wi)+' style="opacity:.55;font-style:italic;cursor:pointer;border-bottom:1px dotted rgba(100,116,139,.45)" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+_wStep+');event.stopPropagation()}" title="'+T('white_concedes_move')+' · '+T('enter_review_hint')+'">...</span>';}}if(pr.b){h+='<span class="mb"'+_a11yMoveAttr(pr.bi)+' onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();reviewGoTo('+(pr.bi+1)+');event.stopPropagation()}">'+_esc(pr.b.notation)+(pr.b.time?'<span style="font-size:.6rem;color:var(--muted);margin-left:2px">'+pr.b.time+'s</span>':'')+'</span>';if(showVariations&&pr.b&&pr.b.variations&&pr.b.variations.length>0){h+=_formatVariationGroups(pr.b.variations,pr.n,false);}}h+='</div>'}
 if(!pairs.length)h+=`<div style="color:var(--muted);font-size:.85rem;cursor:pointer;padding:4px 0;text-decoration:underline dotted rgba(100,116,139,.4);text-underline-offset:3px" onclick="if(!isAIThinking&&!setupMode&&!reviewMode){showNewGameDialog=false;enterReview();event.stopPropagation()}" title="${T('enter_review_hint')}">${T('no_moves')}</div>`;
 h+=`</div></div>`;
@@ -5775,7 +5868,7 @@ function _updateSingleSq(el,p,rr,cc,cm,isL,lastMove,_checkKingPos){
   //   roving tabindex in sync with the lightweight DOM update (guarded for
   //   the minimal element stubs used by the Node harness).
   if(typeof el.setAttribute==='function'){
-    const _aLbl=a11ySqLabel(rr,cc,p,!!isSel,isLegal);
+    const _aLbl=a11ySqLabel(rr,cc,p,!!isSel,isLegal,isCastlingRook);
     if(typeof el.getAttribute!=='function'||el.getAttribute('aria-label')!==_aLbl)el.setAttribute('aria-label',_aLbl);
     el.setAttribute('aria-selected',isSel?'true':'false');
     el.setAttribute('tabindex',String((typeof reviewMode!=='undefined'&&reviewMode)?-1:a11yTabFor(rr,cc)));
@@ -6134,7 +6227,7 @@ function _updateChangedSquares(oldInfoSq,newInfoSq,oldLegalSet,newLegalSet){
     el.className='sq'+(lastFrom?' last-from':'')+(lastTo?' last-to':'')+(isCheckSq?' in-check':'')+(isCastlingRook?' castle-rook':'');
     // v1.2.4 round-180 (A02): mirror the full render's gridcell aria state.
     if(typeof el.setAttribute==='function'){
-      const _aLbl=a11ySqLabel(lr,lc,p,!!isSel,isLegal);
+      const _aLbl=a11ySqLabel(lr,lc,p,!!isSel,isLegal,isCastlingRook);
       if(typeof el.getAttribute!=='function'||el.getAttribute('aria-label')!==_aLbl)el.setAttribute('aria-label',_aLbl);
       el.setAttribute('aria-selected',isSel?'true':'false');
       el.setAttribute('tabindex',String((typeof reviewMode!=='undefined'&&reviewMode)?-1:a11yTabFor(lr,lc)));

@@ -33,6 +33,7 @@ import android.content.Context;
 import android.util.Log;
 
 import java.io.File;
+import java.util.Locale;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.Set;
@@ -119,7 +120,7 @@ public class JsBridgeGateway {
     public String resolveWritablePathInSandbox(String path) {
         String canonical = resolvePathInSandbox(path);
         if (canonical == null) return null;
-        String lower = canonical.toLowerCase(java.util.Locale.ROOT);
+        String lower = canonical.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".so")) return null;
         try {
             File filesDir = context.getFilesDir().getCanonicalFile();
@@ -269,7 +270,7 @@ public class JsBridgeGateway {
         // 提取第一个 token（命令名）
         int spaceIdx = trimmed.indexOf(' ');
         String cmdName = spaceIdx > 0 ? trimmed.substring(0, spaceIdx) : trimmed;
-        cmdName = cmdName.toLowerCase();
+        cmdName = cmdName.toLowerCase(Locale.ROOT);
         boolean allowed = UCI_COMMAND_WHITELIST.contains(cmdName);
         if (!allowed) {
             Log.w(TAG, "Blocked non-whitelisted UCI command: " + cmdName); // mobsf-ignore: android_logging

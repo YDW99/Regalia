@@ -185,6 +185,10 @@ public class EngineSettingsHelper {
             settings.put("skillLevel", callbacks.getEngineSkillLevel());
             settings.put("limitStrength", callbacks.getEngineLimitElo());
             settings.put("elo", callbacks.getEngineElo());
+            // v1.2.4 round-181 (C11): expose the same caps the setters enforce so the
+            // UI does not offer values Java will silently clamp.
+            settings.put("threadsMax", EngineConfigHelper.getThreadsCap());
+            settings.put("hashMaxMB", EngineConfigHelper.getHashCapMB());
             settings.put("autoConfig", callbacks.isAutoConfigEnabled());
             return settings.toString();
         } catch (Throwable e) {
@@ -503,6 +507,12 @@ public class EngineSettingsHelper {
             entry.put(JSON_KEY, setting.key);
             entry.put(JSON_APPLIED, applied);
             entry.put("clamped", setting.clamped);
+            if (setting.intSetting) {
+                entry.put("raw", setting.rawIntValue);
+                // Existing API keeps "applied" boolean (deferred/save-success contract);
+                // the post-clamp numeric value is exposed separately.
+                entry.put("appliedValue", setting.intValue);
+            }
             perKey.put(entry);
         } catch (Throwable ignored) {
             // Per-key detail is best-effort; the summary message and
@@ -605,9 +615,9 @@ public class EngineSettingsHelper {
     private PendingSetting validateSetting(String key, String value, int lineNumber) {
         switch (key) {
             case KEY_THREADS: {
-                int t = parseInteger(key, value, lineNumber);
-                int cpuCores = Runtime.getRuntime().availableProcessors();
-                int threadsCap = Math.max(1, cpuCores * 2);
+                int rawThreads = parseInteger(key, value, lineNumber);
+                int t = rawThreads;
+                int threadsCap = EngineConfigHelper.getThreadsCap();
                 boolean clamped = false;
                 // v1.2.3 round-80 (CodeRabbit PR#60 re-review): the round-79 refactor
                 //   dropped the lower bound — an imported engine.threads=0 or negative
@@ -625,12 +635,12 @@ public class EngineSettingsHelper {
                     t = threadsCap;
                     clamped = true;
                 } // mobsf-ignore: android_logging
-                return new PendingSetting(KEY_THREADS, t, clamped);
+                return new PendingSetting(KEY_THREADS, rawThreads, t, clamped);
             }
             case KEY_HASH: {
-                int h = parseInteger(key, value, lineNumber);
-                long maxMemoryMB = Runtime.getRuntime().maxMemory() / (1024 * 1024);
-                long hashCap = Math.max(16, maxMemoryMB / 2);
+                int rawHash = parseInteger(key, value, lineNumber);
+                int h = rawHash;
+                int hashCap = EngineConfigHelper.getHashCapMB();
                 boolean clamped = false;
                 // v1.2.4 round-91 (P0-6): validateSetting only checked the
                 //   UPPER bound and applySetting writes through the raw field
@@ -645,10 +655,11 @@ public class EngineSettingsHelper {
                     h = (int) hashCap;
                     clamped = true;
                 } // mobsf-ignore: android_logging
-                return new PendingSetting(KEY_HASH, h, clamped);
+                return new PendingSetting(KEY_HASH, rawHash, h, clamped);
             }
             case KEY_MOVE_OVERHEAD: {
-                int ms = parseInteger(key, value, lineNumber);
+                int rawMs = parseInteger(key, value, lineNumber);
+                int ms = rawMs;
                 boolean clamped = false;
                 // v1.2.4 round-91 (P0-6): mirror setEngineMoveOverhead's
                 //   "if (ms < 0) ms = 0" lower clamp on the import path.
@@ -661,7 +672,7 @@ public class EngineSettingsHelper {
                     ms = 1000;
                     clamped = true;
                 } // mobsf-ignore: android_logging
-                return new PendingSetting(KEY_MOVE_OVERHEAD, ms, clamped);
+                return new PendingSetting(KEY_MOVE_OVERHEAD, rawMs, ms, clamped);
             }
             case KEY_MULTI_PV: {
                 // v1.2.4 round-85 (PR #64 review): report the clamp — the old form
@@ -673,7 +684,7 @@ public class EngineSettingsHelper {
                 if (clamped) {
                     Log.w(TAG, IMPORT_LOG_PREFIX + KEY_MULTI_PV + "=" + v + " outside 1-8, clamping to " + clampedValue); // mobsf-ignore: android_logging
                 } // mobsf-ignore: android_logging
-                return new PendingSetting(KEY_MULTI_PV, clampedValue, clamped);
+                return new PendingSetting(KEY_MULTI_PV, v, clampedValue, clamped);
             }
             case KEY_SKILL_LEVEL: {
                 // v1.2.4 round-85 (PR #64 review): same clamp reporting as
@@ -685,7 +696,7 @@ public class EngineSettingsHelper {
                 if (clamped) {
                     Log.w(TAG, IMPORT_LOG_PREFIX + KEY_SKILL_LEVEL + "=" + v + " outside 0-20, clamping to " + clampedValue); // mobsf-ignore: android_logging
                 } // mobsf-ignore: android_logging
-                return new PendingSetting(KEY_SKILL_LEVEL, clampedValue, clamped);
+                return new PendingSetting(KEY_SKILL_LEVEL, v, clampedValue, clamped);
             }
             case KEY_ELO: {
                 // v1.2.4 round-165 (B03): align with EngineConfigHelper's 1320-3190 range
@@ -701,7 +712,7 @@ public class EngineSettingsHelper {
                 if (clamped) {
                     Log.w(TAG, IMPORT_LOG_PREFIX + KEY_ELO + "=" + v + " outside 1320-3190, clamping to " + clampedValue); // mobsf-ignore: android_logging
                 } // mobsf-ignore: android_logging
-                return new PendingSetting(KEY_ELO, clampedValue, clamped);
+                return new PendingSetting(KEY_ELO, v, clampedValue, clamped);
             }
             case KEY_PONDER:
                 return new PendingSetting(KEY_PONDER, parseBoolean(key, value, lineNumber), false);
@@ -925,22 +936,28 @@ public class EngineSettingsHelper {
     /** 校验阶段的待应用设置（值已解析与钳制）。 */
     private static final class PendingSetting {
         final String key;
+        final int rawIntValue;
         final int intValue;
         final boolean boolValue;
         final boolean clamped;
+        final boolean intSetting;
 
-        PendingSetting(String key, int intValue, boolean clamped) {
+        PendingSetting(String key, int rawIntValue, int intValue, boolean clamped) {
             this.key = key;
+            this.rawIntValue = rawIntValue;
             this.intValue = intValue;
             this.boolValue = false;
             this.clamped = clamped;
+            this.intSetting = true;
         }
 
         PendingSetting(String key, boolean boolValue, boolean clamped) {
             this.key = key;
+            this.rawIntValue = boolValue ? 1 : 0;
             this.intValue = 0;
             this.boolValue = boolValue;
             this.clamped = clamped;
+            this.intSetting = false;
         }
     }
 

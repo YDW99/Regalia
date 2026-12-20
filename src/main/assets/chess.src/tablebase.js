@@ -4171,13 +4171,41 @@ return data;
 finally{if(tmr)clearTimeout(tmr);}
 }
 
-// Get best move from tablebase
-// Tablebase API returns moves[] already sorted best-first (verified via API docs + testing).
-// moves[0] is always the optimal move for the side to move.
-// No custom sorting needed — trusting the API ordering eliminates sorting bugs.
+// v1.2.4 round-181 (A1/A2): pick tablebase move by WDL/DTZ contract instead of
+// trusting moves[0]; malformed payloads fall back to the first move.
+function _pickBestTablebaseMove(data){
+if(!data||!Array.isArray(data.moves)||data.moves.length===0)return null;
+const moves=data.moves.filter(function(m){return m&&typeof m==='object';});
+if(!moves.length)return null;
+const cat=function(m){return (typeof m.category==='string')?m.category.toLowerCase().replace(/[\s_-]+/g,''):'';};
+const dtz=function(m){const n=Number(m.dtz);return (m.dtz!==undefined&&m.dtz!==null&&Number.isFinite(n))?n:null;};
+const wins=[],draws=[],losses=[];
+for(const m of moves){
+const c=cat(m),d=dtz(m);
+if(c==='win'&&d!==null)wins.push({m:m,d:Math.abs(d)});
+else if(c==='draw')draws.push(m);
+else if((c==='loss'||c==='blessedloss')&&d!==null)losses.push({m:m,d:d});
+}
+if(wins.length){wins.sort(function(a,b){return a.d-b.d;});return wins[0].m;}
+if(draws.length)return draws[0];
+if(losses.length){losses.sort(function(a,b){return b.d-a.d;});return losses[0].m;}
+return moves[0];
+}
+// Get best move from tablebase, validated against the current position.
 function bestMoveFromTablebase(data){
-if(!data||!data.moves||!data.moves.length)return null;
-return data.moves[0];
+const best=_pickBestTablebaseMove(data);
+if(!best||typeof best.uci!=='string')return null;
+const uci=best.uci;
+if(!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci))return null;
+try{
+if(typeof gameState==='undefined'||!gameState||typeof legalMoves!=='function'||typeof uciToCoords!=='function')return null;
+const coords=uciToCoords(uci);
+if(!coords||!coords.from||!coords.to)return null;
+const legal=legalMoves(gameState,coords.from)||[];
+const hit=legal.some(function(m){return m&&m.row===coords.to.row&&m.col===coords.to.col&&((m.promotion||null)===(coords.promotion||null));});
+if(!hit)return null;
+}catch(e){console.warn('bestMoveFromTablebase validation failed:',e);return null;}
+return best;
 }
 // Manual trigger: user clicks to query tablebase for current position
 function _triggerTbQuery(){
@@ -4249,4 +4277,4 @@ _updateBoardLightweight();
 //     cause a ReferenceError; in bundled mode build-chess.py strips the
 //     `export {}` line so there was no production impact, but the list
 //     was incomplete/misleading.
-export {isTbOffline,countPieces,pieceCountLE7,probeTablebase,bestMoveFromTablebase,_triggerTbQuery,autoSelectTablebaseMove,importFEN,importPGN,importPGNAsync,cancelPGNImport,importPGNFile,onPGNFileRead,onPGNFileReadFailed,onPGNFileReadTruncated,onPGNFilePickerStartFailed,_applyImportedFEN,copyFEN,copyReviewFEN,fenToState};
+export {isTbOffline,countPieces,pieceCountLE7,probeTablebase,bestMoveFromTablebase,_pickBestTablebaseMove,_triggerTbQuery,autoSelectTablebaseMove,importFEN,importPGN,importPGNAsync,cancelPGNImport,importPGNFile,onPGNFileRead,onPGNFileReadFailed,onPGNFileReadTruncated,onPGNFilePickerStartFailed,_applyImportedFEN,copyFEN,copyReviewFEN,fenToState};

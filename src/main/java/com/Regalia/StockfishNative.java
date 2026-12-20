@@ -6585,23 +6585,23 @@ public class StockfishNative {
     }
 
     @JavascriptInterface
-    public void setEngineThreads(int threads) {
-        _engineConfigHelper.setEngineThreads(threads);
+    public int setEngineThreads(int threads) {
+        return _engineConfigHelper == null ? -1 : _engineConfigHelper.setEngineThreads(threads);
     }
 
     @JavascriptInterface
-    public void setEngineHash(int hashMB) {
-        _engineConfigHelper.setEngineHash(hashMB);
+    public int setEngineHash(int hashMB) {
+        return _engineConfigHelper == null ? -1 : _engineConfigHelper.setEngineHash(hashMB);
     }
 
     @JavascriptInterface
-    public void setEngineMoveOverhead(int ms) {
-        _engineConfigHelper.setEngineMoveOverhead(ms);
+    public int setEngineMoveOverhead(int ms) {
+        return _engineConfigHelper == null ? -1 : _engineConfigHelper.setEngineMoveOverhead(ms);
     }
 
     @JavascriptInterface
-    public void setEngineMultiPV(int multiPV) {
-        _engineConfigHelper.setEngineMultiPV(multiPV);
+    public int setEngineMultiPV(int multiPV) {
+        return _engineConfigHelper == null ? -1 : _engineConfigHelper.setEngineMultiPV(multiPV);
     }
 
     @JavascriptInterface
@@ -7407,8 +7407,8 @@ public class StockfishNative {
     }
 
     @JavascriptInterface
-    public void setEngineSkillLevel(int level) {
-        _engineConfigHelper.setEngineSkillLevel(level);
+    public int setEngineSkillLevel(int level) {
+        return _engineConfigHelper == null ? -1 : _engineConfigHelper.setEngineSkillLevel(level);
     }
 
     // v1.0.6 NEW: JS-side getter for the current Skill Level value.
@@ -7420,8 +7420,8 @@ public class StockfishNative {
     }
 
     @JavascriptInterface
-    public void setEngineLimitElo(boolean enabled, int elo) {
-        _engineConfigHelper.setEngineLimitElo(enabled, elo);
+    public int setEngineLimitElo(boolean enabled, int elo) {
+        return _engineConfigHelper == null ? -1 : _engineConfigHelper.setEngineLimitElo(enabled, elo);
     }
 
     /**

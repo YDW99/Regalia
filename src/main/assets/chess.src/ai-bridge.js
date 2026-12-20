@@ -3140,7 +3140,7 @@ function _formatVariationGroups(variations, moveNum, isAfterWhiteMove){
   for(let i=0;i<norm.length;i++){
     const line=norm[i];
     const lineNum=i+1;
-    h+='<div class="mvar" role="option" aria-selected="false" tabindex="-1"><span style="color:var(--blue,#7eb8da);font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(line.san)+'</span></div>';
+    h+='<div class="mvar" role="option" aria-disabled="true" aria-selected="false" tabindex="-1"><span style="color:var(--blue,#7eb8da);font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(line.san)+'</span></div>';
   }
   return h;
 }
@@ -3874,7 +3874,7 @@ function onBestMove(uciMove,requestId){
   if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   // v1.0.8 PHASE 22 supplement: AI-think-end sound (轻微答声) — engine found a move
   try{if(typeof playSound==='function')playSound('aiThinkEnd');}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
-  isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
+  isAIThinking=false;_aiBarInfo='';
 
   // CRITICAL FIX: Always clear ponder display state at the start of onBestMove.
   // Increment _ponderGen to invalidate any in-flight onPonderProgress() callbacks
@@ -3974,7 +3974,22 @@ function onBestMove(uciMove,requestId){
     render();
     return;
   }
-  executeMove(from,to,coords.promotion);
+  const _aiMoveApplied=executeMove(from,to,coords.promotion);
+  // v1.2.4 round-181 (A1/A2): executeMove now returns boolean. A rejected move must
+  //   not start ponder or report success; clean up this bestmove and retry through the
+  //   existing retry budget (doAIMove -> _aiRetryCount cap 3 -> ai_timeout).
+  if(_aiMoveApplied===false){
+    isAIThinking=false;_aiBarInfo='';
+    _pendingBestMoveInfo=null;
+    if(_pbmiTimerId){clearTimeout(_pbmiTimerId);_pbmiTimerId=null;}
+    if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+    _lastPonderMoveFromEngine=null;
+    _clearBestMovePonderState();
+    render();
+    setTimeout(()=>{if(!gameOver&&!reviewMode&&!setupMode&&gameState.currentTurn!==playerColor)doAIMove();},0);
+    return;
+  }
+  _aiRetryCount=0;
 
   // After AI moves, start Ponder if enabled and we have a ponder move
   // This allows the engine to continue analyzing while the player thinks
@@ -4773,6 +4788,18 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
 }
 
 // Callback: Engine error
+function _cfgStepperRow(opts){
+  const disMin=!!opts.disabled||opts.value<=opts.min;
+  const disMax=!!opts.disabled||opts.value>=opts.max;
+  const btn=function(id,delta,label,dis){
+    return '<button id="'+id+'" class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="'+opts.fn+'('+delta+')"'+(dis?' disabled aria-disabled="true"':'')+'>'+label+'</button>';
+  };
+  return '<div style="margin-bottom:'+(opts.mb||10)+'px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T(opts.labelKey)+'</span><div style="display:flex;align-items:center;gap:4px">'
+    +btn(opts.idBase+'Minus',opts.value-opts.step,'-',disMin)
+    +'<span style="min-width:'+(opts.valWidth||24)+'px;text-align:center;font-weight:700">'+opts.value+(opts.unit||'')+'</span>'
+    +btn(opts.idBase+'Plus',opts.value+opts.step,'+',disMax)
+    +'</div></div><div style="font-size:.7rem;color:var(--muted)">'+opts.descHtml+'</div></div>';
+}
 function renderEngineConfig(){
   if(!showEngineConfig)return '';
   const info=engineConfigData||{};
@@ -4816,14 +4843,19 @@ function renderEngineConfig(){
     if(!auto){
       // Manual settings
       h+='<div class="dlg-sec"><h3>'+T('manual_settings')+'</h3>';
-      // Threads
-      h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('thinking_threads')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigThreads('+(settings.threads-1)+')">-</button><span style="min-width:24px;text-align:center;font-weight:700">'+(settings.threads||1)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigThreads('+(settings.threads+1)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('threads_rec')+'</div></div>';
-      // Hash
-      h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('hash_mb')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigHash('+(settings.hash-16)+')">-</button><span style="min-width:32px;text-align:center;font-weight:700">'+(settings.hash||128)+' MB</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigHash('+(settings.hash+16)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('hash_rec')+'</div></div>';
-      // MultiPV
-      h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('multipv_label')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMultiPV('+(settings.multiPV-1)+')">-</button><span style="min-width:24px;text-align:center;font-weight:700">'+(settings.multiPV||1)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMultiPV('+(settings.multiPV+1)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('multipv_desc')+'</div></div>';
-      // Move Overhead
-      h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('move_overhead_label')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMoveOverhead('+(settings.moveOverhead-10)+')">-</button><span style="min-width:36px;text-align:center;font-weight:700">'+(settings.moveOverhead!=null?settings.moveOverhead:60)+' ms</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMoveOverhead('+(settings.moveOverhead+10)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('move_overhead_desc')+'</div></div>';
+      const _num=function(v,fb){const n=Number(v);return Number.isFinite(n)?Math.trunc(n):fb;};
+      const _sThreads=_num(settings.threads,1);
+      const _threadsMax=Math.max(1,_num(settings.threadsMax,64));
+      const _sHash=_num(settings.hash,128);
+      const _hashMax=Math.max(1,_num(settings.hashMaxMB,4096));
+      const _sMpv=_num(settings.multiPV,1);
+      const _sMo=(settings.moveOverhead!=null&&Number.isFinite(Number(settings.moveOverhead)))?Math.trunc(Number(settings.moveOverhead)):60;
+      const _sSkill=_num(settings.skillLevel,20);
+      const _skillLocked=!!settings.limitStrength;
+      h+=_cfgStepperRow({idBase:'cfgThreads',labelKey:'thinking_threads',value:_sThreads,min:1,max:_threadsMax,step:1,fn:'setConfigThreads',descHtml:T('threads_rec')});
+      h+=_cfgStepperRow({idBase:'cfgHash',labelKey:'hash_mb',value:_sHash,min:1,max:_hashMax,step:16,fn:'setConfigHash',valWidth:32,unit:' MB',descHtml:T('hash_rec')});
+      h+=_cfgStepperRow({idBase:'cfgMultiPV',labelKey:'multipv_label',value:_sMpv,min:1,max:8,step:1,fn:'setConfigMultiPV',descHtml:T('multipv_desc')});
+      h+=_cfgStepperRow({idBase:'cfgMoveOverhead',labelKey:'move_overhead_label',value:_sMo,min:0,max:1000,step:10,fn:'setConfigMoveOverhead',valWidth:36,unit:' ms',descHtml:T('move_overhead_desc')});
       h+='</div>';
     }
     // Ponder
@@ -4831,19 +4863,28 @@ function renderEngineConfig(){
     // Show WDL
     h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('show_wdl_label')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.showWDL?'true':'false')+'" aria-label="'+T('show_wdl_label')+'" data-a11y-key="toggle:engine_wdl" onclick="toggleShowWDL()"><div class="toggle-sw'+(settings.showWDL?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('show_wdl_desc')+'</div></div>';
     // Skill Level
-    // v1.0.6 GRAY-OUT UNIFICATION: Only the +/- stepper buttons are dimmed and
-    // disabled when limitStrength is on — the label "技能等级"/"Skill Level",
-    // the description "降低引擎技术水平…"/"Lower engine skill level…", and the
-    // red warning "限制Elo开启时，Skill Level由UCI_Elo自动决定" remain at full
-    // opacity. The red warning color matches the new-game dialog's gray-out
-    // explanation color (var(--red)) for consistency across both dialogs.
-    h+='<div class="dlg-sec"><div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('skill_level_label')+'</span><div style="display:flex;align-items:center;gap:4px;opacity:'+(settings.limitStrength?'0.4':'1')+';pointer-events:'+(settings.limitStrength?'none':'auto')+'"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigSkillLevel('+(settings.skillLevel-1)+')">-</button><span style="min-width:24px;text-align:center;font-weight:700">'+(settings.skillLevel!=null?settings.skillLevel:20)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigSkillLevel('+(settings.skillLevel+1)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('skill_level_desc')+(settings.limitStrength?'<br><span style="color:var(--red)">'+T('skill_elo_note')+'</span>':'')+'</div></div></div>';
+    // v1.0.6 GRAY-OUT UNIFICATION / v1.2.4 round-181 (C05): when limitStrength
+    // is on the +/- controls carry the real disabled + aria-disabled attributes
+    // (and the global CSS dims them), instead of a pointer-events shell that
+    // left them keyboard-activatable.
+    {
+      const _sk=(Number.isFinite(Number(settings.skillLevel)))?Math.trunc(Number(settings.skillLevel)):20;
+      const _skLocked=!!settings.limitStrength;
+      const _skDesc=T('skill_level_desc')+(_skLocked?'<br><span style="color:var(--red)">'+T('skill_elo_note')+'</span>':'');
+      h+=_cfgStepperRow({idBase:'cfgSkill',labelKey:'skill_level_label',value:_sk,min:0,max:20,step:1,fn:'setConfigSkillLevel',disabled:_skLocked,descHtml:_skDesc});
+    }
     // Limit Elo
     h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:.8rem">'+T('limit_elo_label')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.limitStrength?'true':'false')+'" aria-label="'+T('limit_elo_label')+'" data-a11y-key="toggle:engine_limitelo" onclick="toggleLimitElo()"><div class="toggle-sw'+(settings.limitStrength?' on':'')+'"></div></div></div>';
     if(settings.limitStrength){
       // v1.2.4 round-128: the value is now a real number field, so a target can be typed
       //   directly; it is clamped to the engine's declared UCI_Elo range on commit.
-      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:.8rem">'+T('elo_target')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="_stepConfigElo(-50)">-</button><input id="cfgEloInput" type="number" min="'+_ELO_MIN+'" max="'+_ELO_MAX+'" step="10" value="'+(settings.elo||2800)+'" aria-label="'+T('elo_target')+'" style="width:72px;min-height:28px;text-align:center;font-weight:700;font-size:.85rem;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text)" onchange="_commitEloInput(this)"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="_stepConfigElo(50)">+</button></div></div>'
+      const _eloVal=Number.isFinite(Number(settings.elo))?Math.trunc(Number(settings.elo)):2800;
+      const _elBtn=function(id,delta,label,dis){return '<button id="'+id+'" class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="_stepConfigElo('+delta+')"'+(dis?' disabled aria-disabled="true"':'')+'>'+label+'</button>';};
+      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:.8rem">'+T('elo_target')+'</span><div style="display:flex;align-items:center;gap:4px">'
+        +_elBtn('cfgEloMinus',-50,'-',_eloVal<=_ELO_MIN)
+        +'<input id="cfgEloInput" type="number" min="'+_ELO_MIN+'" max="'+_ELO_MAX+'" step="10" value="'+_eloVal+'" aria-label="'+T('elo_target')+'" style="width:72px;min-height:28px;text-align:center;font-weight:700;font-size:.85rem;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text)" onchange="_commitEloInput(this)">'
+        +_elBtn('cfgEloPlus',50,'+',_eloVal>=_ELO_MAX)
+        +'</div></div>'
         +'<div style="font-size:.7rem;color:var(--muted);margin-top:4px">'+T('elo_range_note')+'</div>';
     }
     h+='</div>';
@@ -4861,6 +4902,7 @@ function renderEngineConfig(){
   return h;
 }
 function renderEngineConfigAndUpdate(){
+  const activeId=(typeof document!=='undefined'&&document.activeElement&&typeof document.activeElement.id==='string')?document.activeElement.id:'';
   const overlay=document.querySelector('.dov[role="dialog"]');
   if(overlay){
     const dlg=overlay.querySelector('.dlg');
@@ -4870,6 +4912,13 @@ function renderEngineConfigAndUpdate(){
       const temp=document.createElement('div');temp.innerHTML=h;
       const innerDlg=temp.querySelector('.dlg');
       if(innerDlg)dlg.innerHTML=innerDlg.innerHTML;
+      // v1.2.4 round-181 (C06): keep keyboard focus on the same control after a stepper re-render.
+      if(activeId&&typeof dlg.querySelector==='function'){
+        const same=dlg.querySelector('#'+activeId);
+        if(same&&!same.disabled&&typeof same.focus==='function'){
+          try{same.focus({preventScroll:true});}catch(e){try{same.focus();}catch(_e){}}
+        }
+      }
     }
   }
 }
@@ -5162,8 +5211,87 @@ function restartCurrentEngine(){
 //   while the engine was starting/restarting; the panel showed the new value
 //   while prefs kept the old one, so it reverted on the next launch.
 //   requireEngine=false restores the Java contract.
-function setConfigThreads(v){v=Math.max(1,Math.min(64,Number.parseInt(v)||1));if(engineSettingsData){engineSettingsData.threads=v;}_bridgeCall(function(bridge){bridge.setEngineThreads(v);},null,false);renderEngineConfigAndUpdate();}
-function setConfigHash(v){v=Math.max(1,Math.min(4096,Number.parseInt(v)||64));if(engineSettingsData){engineSettingsData.hash=v;}_bridgeCall(function(bridge){bridge.setEngineHash(v);},null,false);renderEngineConfigAndUpdate();}
+function _formatSettingClamped(labelKey,toastKey,value,min,max){
+  const key=toastKey&&T(toastKey)!==toastKey?toastKey:'setting_clamped';
+  let msg=T(key);
+  if(labelKey)msg=msg.replace('{label}',T(labelKey));
+  return msg.replace('{min}',String(min)).replace('{max}',String(max)).replace('{value}',String(value));
+}
+function _clampIntSetting(raw,fallback,min,max){
+  let n;
+  if(typeof raw==='number')n=raw;
+  else if(typeof raw==='string'&&raw.trim()!=='')n=Number(raw);
+  else n=NaN;
+  if(!Number.isFinite(n))n=fallback;
+  n=Math.trunc(n);
+  const clamped=n<min||n>max;
+  n=Math.max(min,Math.min(max,n));
+  return {value:n,clamped:clamped};
+}
+function _reloadEngineSettingsFromNative(){
+  let fresh=null;
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge&&typeof AndroidBridge.getEngineSettings==='function'){
+      const raw=AndroidBridge.getEngineSettings();
+      const parsed=raw?JSON.parse(raw):null;
+      if(_isValidEngineSettings(parsed))fresh=parsed;
+    }
+  }catch(e){console.warn('[Engine]',e&&e.message?e.message:e);}
+  if(fresh){
+    engineSettingsData=fresh;
+    if(typeof _rememberVerifiedStrength==='function')_rememberVerifiedStrength(fresh.limitStrength,fresh.elo);
+  }
+  renderEngineConfigAndUpdate();
+}
+function _applyIntSetting(opts){
+  if(!engineSettingsData)engineSettingsData={};
+  const _oldRaw=Number(engineSettingsData[opts.key]);
+  const oldVal=Number.isFinite(_oldRaw)?_oldRaw:undefined;
+  const parsed=_clampIntSetting(opts.raw,opts.fallback,opts.min,opts.max);
+  const v=parsed.value;
+  let applied=null;
+  try{
+    applied=_bridgeCall(function(bridge){
+      if(typeof opts.call==='function')return opts.call(bridge,v);
+      return bridge[opts.bridge](v);
+    },null,false);
+  }catch(e){applied=null;}
+  if(typeof applied==='number'){
+    if(applied<0){
+      showToast(T('setting_save_failed'));
+      if(oldVal!==undefined)engineSettingsData[opts.key]=oldVal;
+      _reloadEngineSettingsFromNative();
+      return false;
+    }
+    const finalVal=applied;
+    const changed=(oldVal===undefined)||finalVal!==oldVal;
+    engineSettingsData[opts.key]=finalVal;
+    if(typeof opts.after==='function')opts.after(finalVal,oldVal);
+    if(changed&&(parsed.clamped||applied!==v)){
+      showToast(_formatSettingClamped(opts.labelKey,opts.toastKey,finalVal,opts.min,opts.max));
+    }
+    if(changed&&opts.render!==false)renderEngineConfigAndUpdate();
+    return changed;
+  }
+  // Preview or a legacy bridge returning void: keep the locally clamped value.
+  const finalVal=v;
+  const changed=(oldVal===undefined)||finalVal!==oldVal;
+  engineSettingsData[opts.key]=finalVal;
+  if(typeof opts.after==='function')opts.after(finalVal,oldVal);
+  if(changed&&parsed.clamped){
+    showToast(_formatSettingClamped(opts.labelKey,opts.toastKey,finalVal,opts.min,opts.max));
+  }
+  if(changed&&opts.render!==false)renderEngineConfigAndUpdate();
+  return changed;
+}
+function setConfigThreads(v){
+  const max=Number.isFinite(Number(engineSettingsData&&engineSettingsData.threadsMax))?Math.max(1,Math.trunc(Number(engineSettingsData.threadsMax))):64;
+  _applyIntSetting({key:'threads',labelKey:'thinking_threads',raw:v,fallback:1,min:1,max:max,bridge:'setEngineThreads'});
+}
+function setConfigHash(v){
+  const max=Number.isFinite(Number(engineSettingsData&&engineSettingsData.hashMaxMB))?Math.max(1,Math.trunc(Number(engineSettingsData.hashMaxMB))):4096;
+  _applyIntSetting({key:'hash',labelKey:'hash_mb',raw:v,fallback:64,min:1,max:max,bridge:'setEngineHash'});
+}
 // v1.2.4 round-112 (F-05b): drop the MultiPV lines that are above the
 // current MultiPV setting. Applied to BOTH the in-progress lines
 // (_multiPVLines) and the final result (_multiPVResult), so a downgrade
@@ -5174,52 +5302,31 @@ function _pruneMultiPVLines(lines,maxIndex){
   return lines.filter(function(pv){return !(pv&&typeof pv.index==='number'&&pv.index>maxIndex);});
 }
 function setConfigMultiPV(v){
-  v=Math.max(1,Math.min(8,Number.parseInt(v)||1));
   const _oldMultiPV=_cachedMultiPV;
-  if(engineSettingsData)engineSettingsData.multiPV=v;
-  _cachedMultiPV=v;
-  _multiPVCapSynced=true;
-  // v1.0.5 Rev56 BUG FIX: When MultiPV is toggled OFF (set to 1) mid-search,
-  // the stale secondary PV lines (index 2..N) from the previous MultiPV
-  // search would persist in _multiPVLines and continue to be displayed via
-  // _updateMultiPVDisplay. They were only cleared on the NEXT onBestMove,
-  // which could be seconds away. Now we clear immediately when MultiPV is
-  // disabled, so the display reverts to single-line mode instantly.
-  //
-  // v1.2.4 round-112 (F-05b): the same must happen for EVERY downgrade, not
-  // only for "MultiPV off". With 8 -> 4 the lines 5..8 kept being displayed
-  // as phantom lines: the per-line display cache still held their
-  // signatures, so _updateMultiPVDisplay() reported "nothing changed" and
-  // never rewrote the bar. Any downgrade now prunes the lines above the new
-  // limit (both the in-progress list and the final result) and forces a
-  // dirty refresh. An UPGRADE clears nothing at all.
-  if(v<_oldMultiPV){
-    if(v<=1){
-      // MultiPV switched off: drop every in-progress line (legacy behaviour).
-      _multiPVLines=[];
-    }else{
-      _multiPVLines=_pruneMultiPVLines(_multiPVLines,v);
+  _applyIntSetting({
+    key:'multiPV',labelKey:'multipv_label',raw:v,fallback:1,min:1,max:8,bridge:'setEngineMultiPV',
+    after:function(finalVal){
+      _cachedMultiPV=finalVal;
+      _multiPVCapSynced=true;
+      // v1.0.5 Rev56 / round-112 (F-05b): prune stale secondary lines on every downgrade.
+      if(finalVal<_oldMultiPV){
+        if(finalVal<=1){
+          _multiPVLines=[];
+        }else{
+          _multiPVLines=_pruneMultiPVLines(_multiPVLines,finalVal);
+        }
+        _multiPVResult=_pruneMultiPVLines(_multiPVResult,finalVal);
+        _clearMultiPVDisplayCache();
+        _hintBarInfo='';
+        if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();
+      }
     }
-    _multiPVResult=_pruneMultiPVLines(_multiPVResult,v);
-    _clearMultiPVDisplayCache();
-    // Trigger a display refresh so the stale secondary lines disappear now
-    // rather than on the next progress tick (which won't come if MultiPV
-    // is off — onEngineProgress only calls _updateMultiPVDisplay when
-    // _cachedMultiPV>1).
-    _hintBarInfo='';
-    if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();
-  }
-  _bridgeCall(function(bridge){bridge.setEngineMultiPV(v);},null,false);
-  renderEngineConfigAndUpdate();
+  });
 }
 function setConfigMoveOverhead(v){
-  // v1.2.4 round-96 (BUG-04): the legal domain is 0-1000 (see
-  //   EngineConfigHelper.setEngineMoveOverhead). `parseInt(v)||30` silently
-  //   turned a legitimate 0 into 30. Parse first, fall back ONLY on NaN,
-  //   then clamp. Do NOT use `Number(v)||0` — that maps every invalid
-  //   string to 0, which is a DIFFERENT bug.
-  const _p=Number.parseInt(v,10);
-  v=Math.max(0,Math.min(1000,Number.isNaN(_p)?30:_p));if(engineSettingsData){engineSettingsData.moveOverhead=v;}_bridgeCall(function(bridge){bridge.setEngineMoveOverhead(v);},null,false);renderEngineConfigAndUpdate();}
+  // v1.2.4 round-96 (BUG-04) / round-181 (D02): 0 is legal; invalid falls back to 30.
+  _applyIntSetting({key:'moveOverhead',labelKey:'move_overhead_label',raw:v,fallback:30,min:0,max:1000,bridge:'setEngineMoveOverhead'});
+}
 function togglePonder(){
   const newVal=!engineSettingsData||!engineSettingsData.ponder;
   if(engineSettingsData)engineSettingsData.ponder=newVal;
@@ -5233,17 +5340,23 @@ function toggleShowWDL(){
   _bridgeCall(function(bridge){bridge.setEngineShowWDL(newVal);},null,false);renderEngineConfigAndUpdate();
 }
 function setConfigSkillLevel(v){
-  // v1.2.4 round-96 (BUG-03): Skill Level 0 is the WEAKEST setting and is
-  //   explicitly legal (EngineConfigHelper.setEngineSkillLevel). `||20`
-  //   turned it into the STRONGEST — the exact opposite of user intent.
-  const _p=Number.parseInt(v,10);
-  v=Math.max(0,Math.min(20,Number.isNaN(_p)?20:_p));if(engineSettingsData){engineSettingsData.skillLevel=v;}_bridgeCall(function(bridge){bridge.setEngineSkillLevel(v);},null,false);renderEngineConfigAndUpdate();}
+  // v1.2.4 round-96 (BUG-03) / round-181 (D02): 0 is the weakest legal level.
+  _applyIntSetting({key:'skillLevel',labelKey:'skill_level_label',raw:v,fallback:20,min:0,max:20,bridge:'setEngineSkillLevel'});
+}
 function toggleLimitElo(){
   if(!engineSettingsData)return;
-  const newVal=!engineSettingsData.limitStrength;
+  const oldVal=!!engineSettingsData.limitStrength;
+  const newVal=!oldVal;
   engineSettingsData.limitStrength=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);},null,false);renderEngineConfigAndUpdate();
+  const applied=_bridgeCall(function(bridge){return bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);},null,false);
+  if(typeof applied==='number'&&applied<0){
+    engineSettingsData.limitStrength=oldVal;
+    showToast(T('setting_save_failed'));
+    _reloadEngineSettingsFromNative();
+    return;
+  }
+  renderEngineConfigAndUpdate();
 }
 // v1.2.4 round-128: Stockfish declares
 //   `option name UCI_Elo type spin default 1320 min 1320 max 3190` — below 1320 every
@@ -5252,20 +5365,42 @@ function toggleLimitElo(){
 const _ELO_MIN=1320,_ELO_MAX=3190;
 function _commitEloInput(el){
   if(!engineSettingsData)return;
-  // v1.2.4 round-131: read the field's NUMERIC value — parseInt('2e3',10) is 2 while
-  //   valueAsNumber is 2000 — then require an integer inside the declared range. An empty
-  //   field is NaN and takes the explicit fallback to the current value.
+  const cur=(Number.isFinite(Number(engineSettingsData.elo)))?Math.trunc(Number(engineSettingsData.elo)):2800;
+  const raw=(el&&el.value!=null)?String(el.value).trim():'';
+  if(raw===''){
+    showToast(T('elo_invalid'));
+    if(el){el.value=String(cur);try{el.focus();}catch(e){}}
+    _applyConfigElo(cur,true);
+    return;
+  }
   const _n=(el&&typeof el.valueAsNumber==='number')?el.valueAsNumber:Number.NaN;
-  const v=Number.isFinite(_n)
-    ?Math.max(_ELO_MIN,Math.min(_ELO_MAX,Math.trunc(_n)))
-    :((engineSettingsData&&engineSettingsData.elo)||2800);
-  if(el)el.value=v;
+  if(!Number.isFinite(_n)||!Number.isInteger(_n)){
+    showToast(T('elo_invalid'));
+    if(el){el.value=String(cur);try{el.focus();}catch(e){}}
+    return;
+  }
+  const inputVal=Math.trunc(_n);
+  if(inputVal<_ELO_MIN||inputVal>_ELO_MAX){
+    const clamped=Math.max(_ELO_MIN,Math.min(_ELO_MAX,inputVal));
+    showToast(_formatSettingClamped(null,'elo_clamped',clamped,_ELO_MIN,_ELO_MAX));
+    if(el)el.value=String(clamped);
+    _applyConfigElo(clamped,true);
+    return;
+  }
+  if(el)el.value=String(inputVal);
   // v1.2.4 round-136: NO re-render here — a blur caused by the close button's mousedown must not
   //   replace the button under the pointer (the click would be lost and the panel would not close).
-  _applyConfigElo(v);
+  _applyConfigElo(inputVal,true);
 }
-function _applyConfigElo(v){if(!engineSettingsData)return;const _p=Number.parseInt(v,10);v=Math.max(_ELO_MIN,Math.min(_ELO_MAX,Number.isNaN(_p)?2800:_p));engineSettingsData.elo=v;_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData.limitStrength,v);},null,false);}
-function setConfigElo(v){_applyConfigElo(v);renderEngineConfigAndUpdate();}
+function _applyConfigElo(v,skipRender){
+  if(!engineSettingsData)return false;
+  return _applyIntSetting({
+    key:'elo',labelKey:'elo_target',toastKey:'elo_clamped',raw:v,fallback:2800,min:_ELO_MIN,max:_ELO_MAX,
+    render:!skipRender,
+    call:function(bridge,val){return bridge.setEngineLimitElo(!!engineSettingsData.limitStrength,val);}
+  });
+}
+function setConfigElo(v){_applyConfigElo(v,false);}
 // v1.2.4 round-137b: the +/- buttons must read the value that was JUST committed — the input no
 //   longer re-renders the panel on blur (round-136), so a render-time literal wrote the stale value.
 function _stepConfigElo(delta){
@@ -5495,7 +5630,12 @@ function onSettingsImported(result){
       //   bare count never reveals. Guarded: the rejection/exception paths
       //   keep the legacy {success,message} shape without the array.
       if(Array.isArray(r.keys)){
-        const _clampedKeys=r.keys.filter(function(k){return k?.clamped&&k?.key;}).map(function(k){return k.key;});
+        const _clampedKeys=r.keys.filter(function(k){return k?.clamped&&k?.key;}).map(function(k){
+          const _raw=(typeof k.raw==='number'||typeof k.raw==='string')?k.raw:null;
+          const _av=(typeof k.applied==='number'&&Number.isFinite(k.applied))?k.applied
+            :((typeof k.appliedValue==='number'&&Number.isFinite(k.appliedValue))?k.appliedValue:null);
+          return (_raw!==null&&_av!==null)?(k.key+' '+_raw+' → '+_av):k.key;
+        });
         if(_clampedKeys.length){
           suffix+=' [clamped: '+_clampedKeys.slice(0,6).join(', ')+(_clampedKeys.length>6?'…':'')+']';
         }

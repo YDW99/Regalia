@@ -172,9 +172,16 @@ public class PgnCacheManager {
         s = ILLEGAL_CHARS.matcher(s).replaceAll("");
         // 移除控制字符
         s = CONTROL_CHARS.matcher(s).replaceAll("");
-        // 限制长度，避免文件系统问题
-        if (s.length() > 100) s = s.substring(0, 100);
+        // 限制长度，避免文件系统问题（round-181 B04: 不得切断代理对）
+        s = truncateDisplayName(s);
         return s.isEmpty() ? null : s;
+    }
+
+    /** 截断到 100 个 UTF-16 码元；若第 100 个码元是代理对前半则回退一位。 */
+    private static String truncateDisplayName(String value) {
+        if (value == null || value.length() <= 100) return value;
+        if (Character.isHighSurrogate(value.charAt(99))) return value.substring(0, 99);
+        return value.substring(0, 100);
     }
 
     /** 列出所有 PGN 缓存条目（按修改时间倒序）；成功返回 JSON 数组字符串，目录或读取失败返回 null */
@@ -341,6 +348,37 @@ public class PgnCacheManager {
     }
 
 
+    /** v1.2.4 round-181 (P2): caller must hold CACHE_LOCK. */
+    private boolean deleteLocked(String safe) {
+        if (safe == null) return false;
+        if (cacheDir == null) return false; // round-154 (N85): never delete on a relative path
+        File file = new File(getCacheDir(), safe + ".pgn");
+        // v1.2.3 round-13 (P2): track any deletion so orphan tags cleanup
+        //   is reported as success. Previously the method returned only
+        //   pgnDeleted, so a successful tags-only cleanup (e.g. after a
+        //   previous save() for the PGN failed mid-write, or the PGN was
+        //   deleted out-of-band) returned false, misleading deleteBatch's
+        //   count and hiding partial-success states.
+        boolean anyDeleted = false;
+        if (file.exists()) {
+            boolean pgnDeleted = file.delete();
+            if (!pgnDeleted) {
+                Log.w(TAG, "delete: failed to delete PGN file " + safe); // mobsf-ignore: android_logging
+            }
+            anyDeleted = anyDeleted || pgnDeleted;
+        }
+        // 同时删除关联的标签文件
+        File tagsFile = new File(getCacheDir(), safe + ".tags.json");
+        if (tagsFile.exists()) {
+            boolean tagsDeleted = tagsFile.delete();
+            if (!tagsDeleted) {
+                Log.w(TAG, "delete: failed to delete tags file " + safe); // mobsf-ignore: android_logging
+            }
+            anyDeleted = anyDeleted || tagsDeleted;
+        }
+        return anyDeleted;
+    }
+
     /** 删除单个 PGN 缓存条目（同时删除关联的标签文件）。返回 true 表示至少一项删除成功 */
     public boolean delete(String name) {
         if (name == null) return false;
@@ -348,33 +386,9 @@ public class PgnCacheManager {
         if (safe == null) return false;
         if (cacheDir == null) return false; // round-154 (N85): never delete on a relative path
         try {
-            File file = new File(getCacheDir(), safe + ".pgn");
-            // v1.2.3 round-13 (P2): track any deletion so orphan tags cleanup
-            //   is reported as success. Previously the method returned only
-            //   pgnDeleted, so a successful tags-only cleanup (e.g. after a
-            //   previous save() for the PGN failed mid-write, or the PGN was
-            //   deleted out-of-band) returned false, misleading deleteBatch's
-            //   count and hiding partial-success states.
-            boolean anyDeleted = false;
             synchronized (CACHE_LOCK) {
-                if (file.exists()) {
-                    boolean pgnDeleted = file.delete();
-                    if (!pgnDeleted) {
-                        Log.w(TAG, "delete: failed to delete PGN file " + safe); // mobsf-ignore: android_logging
-                    }
-                    anyDeleted = anyDeleted || pgnDeleted;
-                }
-                // 同时删除关联的标签文件
-                File tagsFile = new File(getCacheDir(), safe + ".tags.json");
-                if (tagsFile.exists()) {
-                    boolean tagsDeleted = tagsFile.delete();
-                    if (!tagsDeleted) {
-                        Log.w(TAG, "delete: failed to delete tags file " + safe); // mobsf-ignore: android_logging
-                    }
-                    anyDeleted = anyDeleted || tagsDeleted;
-                }
+                return deleteLocked(safe);
             }
-            return anyDeleted;
         } catch (Throwable e) {
             Log.w(TAG, "delete failed for name=" + safe, e); // mobsf-ignore: android_logging
             return false;
@@ -385,11 +399,22 @@ public class PgnCacheManager {
     public int deleteBatch(String namesJson) {
         if (namesJson == null) return 0;
         int deleted = 0;
+        int total = 0;
         try {
             JSONArray arr = new JSONArray(namesJson);
-            for (int i = 0; i < arr.length(); i++) {
-                String name = arr.optString(i, "");
-                if (delete(name)) deleted++;
+            total = arr.length();
+            // v1.2.4 round-181 (P2): take the cache monitor once for the whole batch.
+            synchronized (CACHE_LOCK) {
+                for (int i = 0; i < arr.length(); i++) {
+                    String name = arr.optString(i, "");
+                    if (name == null) continue;
+                    String safe = sanitizeName(name);
+                    if (safe == null) continue;
+                    if (deleteLocked(safe)) deleted++;
+                }
+            }
+            if (total > 0) {
+                Log.i(TAG, "deleteBatch deleted " + deleted + "/" + total); // mobsf-ignore: android_logging
             }
         } catch (Throwable e) {
             Log.w(TAG, "deleteBatch failed", e);

@@ -107,7 +107,7 @@ body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:v
    We also keep `min-width:0` so flex children can shrink below their
    intrinsic min-content width (the universal flexbox "allow shrink" signal). */
 #app{min-height:100vh;display:flex;flex-direction:column;position:relative;z-index:1;overflow-x:hidden;max-width:100%;width:100%;min-width:0;padding-right:calc(env(safe-area-inset-right) + 3px);padding-left:env(safe-area-inset-left);box-sizing:border-box}
-#app *{box-sizing:border-box}
+#app *{box-sizing:border-box}button:disabled{opacity:.4;cursor:default}
 /* v1.0.7: Defensive — clamp all direct children of #app to viewport width.
    This is a SAFETY NET; the per-component CSS below already constrains
    widths, but if any single child overshoots, this rule stops it from

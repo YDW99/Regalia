@@ -6777,19 +6777,16 @@ function _showStatsPasteDialog(onConfirm){
 function _statsPastePGN(){
   _haptic('BUTTON_PRESS');
   var overlay=document.querySelector('.dov[role="dialog"]');
-  if(overlay)overlay.remove();
-  // v1.2.4 round-90 (CodeRabbit 12:17, Minor): invalidating older imports is
-  //   a COMMIT action, not an interaction-start action. round-89 cleared the
-  //   JS token and bumped the Java generation BEFORE the paste dialog; if the user
-  //   CANCELLED the paste, an in-flight FILE read A was still dropped on
-  //   completion (Java generation is monotonic and cannot be rolled back, so
-  //   restoring the JS token alone would NOT have been enough). Both sides
-  //   are now invalidated only inside if(text). A read that finishes while
-  //   the native paste dialog blocked the UI thread queues its evalJsForImport runnable; by
-  //   the time that runnable executes, the generation has already been bumped
-  //   and the JS token cleared, so it is dropped there too. The consumer-side
-  //   token check in onStatsPGNFileRead() remains the second line of defence.
-  // v1.2.4 round-180 (D05): replaced the native prompt with an in-page accessible dialog.
+  closeDialog(overlay);
+  // v1.2.4 round-90/181 (C2): invalidating older imports is a COMMIT action,
+  //   not an interaction-start action. Both the JS token and Java generation
+  //   are retired only inside if(text), so cancelling the dialog keeps an
+  //   in-flight file read alive.
+  // v1.2.4 round-180 (D05): input uses the in-page accessible dialog
+  //   _showStatsPasteDialog; a read finishing while the dialog is open queues
+  //   its evalJsForImport runnable, and the cleared token drops it later.
+  //   The consumer-side token check in onStatsPGNFileRead() stays as the
+  //   second line of defence.
   _showStatsPasteDialog(function(text){
   // v1.0.2 CLEANUP: Paste stays entirely inside stats.html: update the
   // payload and re-render.
@@ -6843,7 +6840,7 @@ function _statsPastePGN(){
 function _statsSelectPGNFile(){
   _haptic('BUTTON_PRESS');
   var overlay=document.querySelector('.dov[role="dialog"]');
-  if(overlay)overlay.remove();
+  closeDialog(overlay);
   // v1.0.2 FIX: Open SAF file picker directly from StatsActivity — no longer
   // bounces back to the main activity. The Java side reads the file and calls
   // onStatsPGNFileRead(content) which updates _payload.pgn and re-renders.

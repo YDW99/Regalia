@@ -522,20 +522,20 @@ try{
 // Terminal state is the FIRST gate at the single move funnel. A late engine
 // bestmove must not create a promotion overlay (or touch ponder state) after
 // the game has already ended.
-if(gameOver){console.warn('[executeMove] rejected: the game is already over');return;}
+if(gameOver){console.warn('[executeMove] rejected: the game is already over');return false;}
 // v1.2.4 round-164: while exitReview(true) waits for an import to settle, the old game
 //   is paused and must not accept a move (which would otherwise mutate the board and
 //   race the import rollback). The AI dispatch path already has the same guard.
 if(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState){
   console.warn('[executeMove] rejected: review exit import is still settling');
-  return;
+  return false;
 }
 // v1.2.4 round-120 (R120-09): FIDE 9.3.1 — the side to move may claim the
 //   fifty-move draw before playing the move that completes the 50 moves. The
 //   gate runs before any side effect of this call (ponder handling, promotion
 //   overlay, state mutation), so a raised prompt leaves the game exactly as it
 //   was; declining consumes the click and the player may play again.
-if(typeof _offerPreMoveDrawClaim==='function'&&_offerPreMoveDrawClaim(from,to,promotion))return;
+if(typeof _offerPreMoveDrawClaim==='function'&&_offerPreMoveDrawClaim(from,to,promotion))return false;
 // Handle Ponder mode — if engine is pondering, check if the move matches the ponder move
 if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()&&typeof AndroidBridge.isPondering==='function'){
   if(AndroidBridge.isPondering()){
@@ -573,9 +573,9 @@ if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();
 const piece=gameState.board[from.row][from.col];
 if(piece?.type==='pawn'&&!promotion){
 const pr=piece.color==='white'?0:7;
-if(to.row===pr){pendingPromotion={from,to,piece};render();return}
+if(to.row===pr){pendingPromotion={from,to,piece};render();return false}
 }
-if(!piece)return;
+if(!piece)return false;
 // v1.2.4 round-108 (B-01): game-over guard at the single move funnel.
 //   The two checks below (turn ownership, legal-move membership) do NOT catch
 //   this: a finished game does not change gameState.currentTurn and does not
@@ -612,7 +612,7 @@ if(promotion&&piece.type!=='pawn')promotion=null;
 //   cleared after every move (see below), so it can never be relied on here.
 if(piece.color!==gameState.currentTurn){
   console.warn('[executeMove] rejected: piece color does not match the side to move');
-  return;
+  return false;
 }
 const _vLegal=legalMoves(gameState,{row:from.row,col:from.col});
 let _vHit=null;
@@ -630,7 +630,7 @@ for(const _vlm of _vLegal){
 }
 if(!_vHit){
   console.warn('[executeMove] rejected: move not in the legal move list for the current position');
-  return;
+  return false;
 }
 // Promotion consistency: adopt the legal entry's own promotion field. A
 //   legal non-promotion target never carries .promotion, so a spurious
@@ -815,7 +815,8 @@ try{if(typeof _checkPVDivergenceSANs==='function')_checkPVDivergenceSANs();}catc
 }
 }catch(e){console.error('executeMove deferred callback error:',e)}
 },_deferMs);
-}catch(e){console.error('executeMove error:',e)}}
+return true;
+}catch(e){console.error('executeMove error:',e);return false;}}
 
 // P3: Common animation cleanup for undo/redo/flip operations
 function _clearAnimationState(){
@@ -3449,8 +3450,7 @@ function _a11yStep(r,c,key,flip){
   return (vr<0||vr>7||vc<0||vc>7)?null:{vr:vr,vc:vc};
 }
 function _a11yBoardKey(t,e){
-  const k=e.key;
-  if(!(k==='ArrowUp'||k==='ArrowDown'||k==='ArrowLeft'||k==='ArrowRight'||k==='Home'||k==='End'))return false;
+  const k=e&&e.key;
   const grid=document.getElementById('board-grid');
   if(!grid)return false;
   const squares=grid.querySelectorAll('.sq');
@@ -3458,20 +3458,28 @@ function _a11yBoardKey(t,e){
   const dr=Number(t.getAttribute('data-r')),dc=Number(t.getAttribute('data-c'));
   if(!isFinite(dr)||!isFinite(dc))return false;
   const flip=(typeof playerColor!=='undefined'&&playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
-  let r=flip?7-dr:dr,c=flip?7-dc:dc;
-  if(k==='ArrowUp')r=Math.max(0,r-1);
-  else if(k==='ArrowDown')r=Math.min(7,r+1);
-  else if(k==='ArrowLeft')c=Math.max(0,c-1);
-  else if(k==='ArrowRight')c=Math.min(7,c+1);
-  else if(k==='End')c=7;
-  const rr=flip?7-r:r,cc=flip?7-c:c;
+  const step=_a11yStep(dr,dc,k,flip);
+  if(!step)return false;
+  const rr=step.vr,cc=step.vc;
   _a11yCurKey=rr*8+cc;
-  for(let i=0;i<squares.length;i++){squares[i].setAttribute('tabindex',i===r*8+c?'0':'-1');}
-  try{squares[r*8+c].focus();}catch(_e){}
+  const vr=flip?7-rr:rr,vc=flip?7-cc:cc,di=vr*8+vc;
+  for(let i=0;i<squares.length;i++){squares[i].setAttribute('tabindex',i===di?'0':'-1');}
+  try{squares[di].focus();}catch(_e){}
   return true;
 }
+function _a11yOptionActivatable(el){
+  if(!el||typeof el.getAttribute!=='function')return false;
+  if(el.classList&&el.classList.contains('mvar'))return false;
+  const cls=String(el.getAttribute('class')||'');
+  if(/(^|\s)mvar(\s|$)/.test(cls))return false;
+  if(el.getAttribute('aria-disabled')==='true'||el.getAttribute('disabled')!==null)return false;
+  return el.getAttribute('onclick')!==null;
+}
 function _a11yMoveRoving(t,opts,idx){
-  for(let i=0;i<opts.length;i++)opts[i].setAttribute('tabindex',i===idx?'0':'-1');
+  for(let i=0;i<opts.length;i++){
+    opts[i].setAttribute('tabindex',i===idx?'0':'-1');
+    opts[i].setAttribute('aria-selected',i===idx?'true':'false');
+  }
   const key=(typeof opts[idx].getAttribute==='function')?opts[idx].getAttribute('data-a11y-key'):null;
   if(key&&key.indexOf('move:')===0){const n=parseInt(key.slice(5),10);if(!isNaN(n))_a11yMoveCur=n;}
   try{opts[idx].focus();}catch(_e){}
@@ -3512,7 +3520,8 @@ function _a11yKeydown(e){
     if(typeof t.getAttribute==='function'&&t.getAttribute('role')==='option'){
       const list=t.closest('[role="listbox"]');
       if(!list)return;
-      const opts=Array.prototype.slice.call(list.querySelectorAll('[role="option"]'));
+      if(!_a11yOptionActivatable(t))return;
+      const opts=Array.prototype.slice.call(list.querySelectorAll('[role="option"]')).filter(_a11yOptionActivatable);
       const idx=opts.indexOf(t);
       if(idx<0)return;
       if(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='Home'||e.key==='End'){

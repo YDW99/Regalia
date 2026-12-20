@@ -219,6 +219,8 @@ const _i18n={
   'time_control_base_range':{zh:'基础时间须为 1–600 分钟（整数）',en:'Base time must be a whole number from 1 to 600 minutes'},
   'time_control_inc_range':{zh:'每步加秒须为 0–60 秒（整数）',en:'Increment must be a whole number from 0 to 60 seconds'},
   'time_control_delay_range':{zh:'每步延迟须为 0–60 秒（整数）',en:'Delay must be a whole number from 0 to 60 seconds'},
+'spid_out_of_range':{zh:'Chess960 编号范围为 0–959，已调整为 {value}',en:'Chess960 ID must be 0–959; adjusted to {value}'},
+'spid_invalid':{zh:'Chess960 编号必须是 0–959 的整数',en:'Chess960 ID must be a whole number from 0 to 959'},
 'time_control_off':{zh:'不计时（日常对局）',en:'Untimed (casual)'},
 'time_control_sudden':{zh:'突然死亡制',en:'Sudden Death'},
 'time_control_fischer':{zh:'菲舍尔加秒制',en:'Fischer Increment'},
@@ -458,6 +460,8 @@ const _i18n={
 'a11y_empty':{zh:'空格',en:'empty'},
 'a11y_selected':{zh:'已选中',en:'selected'},
 'a11y_legal':{zh:'合法目标',en:'legal move'},
+'a11y_white':{zh:'白',en:'white'},
+'a11y_black':{zh:'黑',en:'black'},
 'a11y_skip':{zh:'跳到棋盘',en:'Skip to board'},
 'eco_family_label':{zh:'开局分类',en:'Opening family'},
 'chart_global':{zh:'↹全局',en:'↹Global'},
@@ -611,6 +615,10 @@ const _i18n={
 // v1.2.4 round-128: the range follows Stockfish's own declaration
 //   `option name UCI_Elo type spin default 1320 min 1320 max 3190`.
 'elo_range_note':{zh:'取值范围 1320–3190（Stockfish 官方 UCI_Elo 范围，默认 1320；低于 1320 引擎无法更弱，高于 3190 会被引擎封顶）',en:'Range 1320–3190 (Stockfish official UCI_Elo range, default 1320; below 1320 the engine cannot play weaker, above 3190 it caps itself)'},
+'setting_clamped':{zh:'{label} 范围为 {min}–{max}，已调整为 {value}',en:'{label} range is {min}–{max}; adjusted to {value}'},
+'setting_save_failed':{zh:'保存失败，已恢复原值',en:'Save failed; restored the previous value'},
+'elo_invalid':{zh:'Elo 必须是 1320–3190 之间的整数',en:'Elo must be a whole number from 1320 to 3190'},
+'elo_clamped':{zh:'Elo 范围为 1320–3190，已调整为 {value}',en:'Elo range is 1320–3190; adjusted to {value}'},
 'export_settings_btn':{zh:'📤 导出设置',en:'📤 Export'},
 'import_settings_btn':{zh:'📥 导入设置',en:'📥 Import'},
 'loading_title':{zh:'Regalia v1.2.4',en:'Regalia v1.2.4'},
@@ -912,14 +920,23 @@ function pieceName(type){return _lang==='en'?(PN_EN[type]||type):(PN[type]||type
 const PN_A11Y={king:'王',queen:'后',rook:'车',bishop:'象',knight:'马',pawn:'兵'};
 const PN_A11Y_EN={king:'King',queen:'Queen',rook:'Rook',bishop:'Bishop',knight:'Knight',pawn:'Pawn'};
 function a11yPieceName(type){return _lang==='en'?(PN_A11Y_EN[type]||type):(PN_A11Y[type]||type);}
-// v1.2.4 round-180 (A02): aria-label for one logical square (rr=0 is rank 8,
-//   cc=0 is file a). Format: "<col><row> <piece>[, selected][, legal move]"
-//   or "<col><row> empty". Columns use the spoken file letter a-h.
-function a11ySqLabel(rr,cc,p,isSel,isLegal){
+// v1.2.4 round-180 (A02) / round-181 (A03/A06): aria-label for one logical
+//   square (rr=0 is rank 8, cc=0 is file a). Format:
+//   "<col><row> <piece>[, selected][, legal move][, castling-rook hint]"
+//   or "<col><row> empty". Piece color words are localized too.
+function a11ySqLabel(rr,cc,p,isSel,isLegal,isCastleRook){
   const sq=String.fromCharCode(97+cc)+(8-rr);
-  let t=sq+' '+(p?a11yPieceName(p.type)+' '+(p.color==='white'?'white':'black'):T('a11y_empty'));
+  let t;
+  if(p){
+    const colorWord=T(p.color==='white'?'a11y_white':'a11y_black');
+    const pieceWord=a11yPieceName(p.type);
+    t=sq+' '+(_lang==='en'?pieceWord+' '+colorWord:colorWord+pieceWord);
+  }else{
+    t=sq+' '+T('a11y_empty');
+  }
   if(isSel)t+=', '+T('a11y_selected');
   if(isLegal)t+=', '+T('a11y_legal');
+  if(isCastleRook)t+=', '+T('castle_rook_hint');
   return t;
 }
 // v1.2.4 round-180 (A02/B03): the single roving tab stop of the 8x8 board
@@ -3775,10 +3792,14 @@ if(bookMove&&_bookMoveIsLegal(gameState,bookMove)){
   // Fix: reset _aiRetryCount=0 on a successful book move (the "request" was
   // satisfied, just by the book instead of the engine). Also clear the safety
   // timer (already done) so it doesn't fire a spurious retry.
-  isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
-  if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
-  executeMove(bookMove.from,bookMove.to,bookMove.promotion);
-  return;
+  // v1.2.4 round-181 (A2): only settle when executeMove actually accepted the
+  //   book move; a rejected move falls through to the engine search.
+  if(executeMove(bookMove.from,bookMove.to,bookMove.promotion)!==false){
+    isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
+    if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+    return;
+  }
+  console.warn('ECO book move rejected by executeMove; falling back to engine');
 }
 }catch(e){console.error('ECO book move lookup error:',e);}
 }
@@ -4271,10 +4292,20 @@ const coords=uciToCoords(tbMove.uci);
 //   game. On mismatch fall through to the Stockfish path, which recomputes
 //   from the fresh state.
 if(coords&&gameState.board===_tbSavedBoard&&_tbSavedBoard[coords.from.row]&&_tbSavedBoard[coords.from.row][coords.from.col]){
+// v1.2.4 round-181 (A2): only settle when executeMove accepts the move.
+//   A rejection must clear loading/busy state and fall back to Stockfish.
+let _tbApplied=false;
+try{_tbApplied=executeMove(coords.from,coords.to,coords.promotion);}catch(tbExecErr){console.warn('Tablebase executeMove failed:',tbExecErr);_tbApplied=false;}
+if(_tbApplied!==false){
 // v1.0.4 Rev32 FIX: same as ECO book move — reset _aiRetryCount so the
 // safety-counter doesn't accumulate across tablebase-served moves.
 isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
-executeMove(coords.from,coords.to,coords.promotion);
+return;
+}
+console.warn('Tablebase move rejected by executeMove; falling back to engine');
+if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}else{setTbLoading(false);}
+_aiBarInfo='';
+_requestStockfishMove();
 return;
 }
 }

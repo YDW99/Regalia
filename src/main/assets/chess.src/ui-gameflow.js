@@ -36,6 +36,9 @@
 
 // Regalia Chess — Game flow & clocks (ui-gameflow.js)
 function startGame(){
+  // v1.2.4 round-181 (D05): reject invalid time fields before the PGN save prompt
+  // or any game start side effects run.
+  if(typeof _validateNewGameTimeFields==='function'&&_validateNewGameTimeFields()===false)return;
   if(_withPGNSaveCheck(_startGameImpl)===false)return; // round-176 (B-13)
 }
 
