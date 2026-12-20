@@ -169,6 +169,9 @@ public final class SafReadGenerationHarness {
   static final Set<String> interruptedObserved = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
   static final ConcurrentHashMap<String, String> contentByReq = new ConcurrentHashMap<String, String>();
   static final List<String> started = Collections.synchronizedList(new ArrayList<String>());
+  // v1.2.4 round-184 (F-02): when true the injected start seam throws OutOfMemoryError
+  //   before the real readWorker.start(), exercising the production catch boundary.
+  static volatile boolean simulateStartOOM = false;
   final List<String> posted = Collections.synchronizedList(new ArrayList<String>());
 
   SafReadGenerationHarness() {
@@ -421,12 +424,33 @@ public final class SafReadGenerationHarness {
     report("R122 the request-id claim tags a second result of the claimed slot as stale",
            sawQ && sawStale && started.contains("Q#stale"),
            "posted=" + q.posted + " started=" + started);
+
+    // 11) v1.2.4 round-184 (F-02): OutOfMemoryError from Thread.start() must be caught:
+    //     the worker registration is cleared and onPGNFileReadFailed(id, generation) is posted.
+    final SafReadGenerationHarness oom = new SafReadGenerationHarness();
+    oom._pendingPgnRequestId = "OOM"; oom._pendingPgnRequestClaimed = false;
+    final long genOom = oom._pgnReadGeneration.get();
+    simulateStartOOM = true;
+    boolean oomThrew = false;
+    try { oom.handlePGNImportResult(new Intent()); }
+    catch (Throwable t) { oomThrew = true; }
+    finally { simulateStartOOM = false; }
+    boolean oomReceipt = oom.posted.size() == 1
+        && oom.posted.get(0).contains("onPGNFileReadFailed(\"OOM\"," + genOom + ")");
+    report("round-184 thread start OutOfMemoryError is caught, clears _pgnReadThread and posts the failure receipt",
+           !oomThrew && oom._pgnReadThread == null && oomReceipt,
+           "threw=" + oomThrew + " thread=" + oom._pgnReadThread + " posted=" + oom.posted);
     System.out.println("SafReadGenerationHarness: passed=" + passed + " failed=" + failed);
     if (failed != 0) throw new AssertionError("round166 SAF read generation contract failed");
   }
 }'''
 
-harness = (HARNESS.replace('@@HANDLE@@', handle)
+# v1.2.4 round-184 (F-02): seam at the single readWorker.start() line so the harness can
+# simulate an OutOfMemoryError thrown by Thread.start() inside the production try/catch.
+assert 'readWorker.start();' in handle
+handle_with_seam = handle.replace('readWorker.start();',
+    'if (simulateStartOOM) throw new OutOfMemoryError("simulated thread start failure"); readWorker.start();', 1)
+harness = (HARNESS.replace('@@HANDLE@@', handle_with_seam)
                   .replace('@@CANCEL@@', cancel)
                   .replace('@@TAKE@@', take)
                   .replace('@@NOTIFY@@', notify)

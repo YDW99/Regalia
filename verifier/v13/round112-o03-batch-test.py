@@ -444,6 +444,10 @@ check(_d_auto_partial == {'mode': '2', 'dispatched': 'true', 'threads': 'true', 
                           'autoThreads': 'true', 'autoHash': 'true', 'autoCount': '1'},
       'R173 runtime: an autoConfig detection whose Hash write fails records a partial dispatch (count 1)')
 
+# v1.2.4 round-184 (A): setAutoConfig refusal keeps the switch unchanged and posts only
+#   the existing save-failed toast (persistField), with no UCI command sent.
+check('AUTOCONFIG_REFUSED switch=false calls=1 toastOnly=true js=1 cmds=0' in raw,
+      'round-184 runtime: refused setAutoConfig(true) persists nothing, keeps the switch OFF and posts only the save-failed toast')
 if failures:
     raise SystemExit('round112-o03-batch-test: FAILED ' + ', '.join(failures))
 print('round112-o03-batch-test: OK')

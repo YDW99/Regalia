@@ -58,6 +58,7 @@ CHECKS = [
     ("round-181 quality contracts (bundle + stats + Java)", "round181-fix-contract-test.js", "node"),
     ("round-182 high-contrast switch contracts (bundle + stats + Java)", "round182-a11y-contrast-test.js", "node"),
     ("round-183 PGN two-phase publish contracts (lock scope + UTF-8 counter)", "round183-pgn-two-phase-test.py", "python"),
+    ("round-184 fix contracts (persistence refusal, start boundaries, lock/sequence, logs, bridge, dedup)", "round184-fix-contract-test.js", "node"),
 ]
 CHROMIUM = ("Chromium Chess960 SP-ID input matrix", "round114-chromium-spid-test.py", "python")
 CHROMIUM_EXTRA = ("round-180 a11y Chromium + axe matrix", "round180-a11y-chromium.py", "python")

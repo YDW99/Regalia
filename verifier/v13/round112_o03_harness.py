@@ -412,6 +412,10 @@ __BATCH_RESULT_FIELD__
     // ---- fake engine configuration ---------------------------------------
     // v1.2.4 round-173: mutable so the dispatch-record scenarios can exercise AUTO too.
     private static boolean autoConfigEnabled = false;
+    // v1.2.4 round-184 (A): refusal injection + JS callback capture for setAutoConfig().
+    private static boolean autoConfigPersistFail = false;
+    private static int autoConfigPersistCalls = 0;
+    private static final java.util.List<String> jsCallbacks = new java.util.ArrayList<String>();
     private static final int THREADS = 4;
     private static final int HASH = 64;
     private static final int MOVE_OVERHEAD = 100;
@@ -472,14 +476,23 @@ __BATCH_RESULT_FIELD__
     @Override public boolean setSkillLevelField(int v) { return recordPersist(); }
     @Override public boolean setLimitEloField(boolean v) { return recordPersist(); }
     @Override public boolean setEloField(int v) { return recordPersist(); }
-    @Override public boolean setAutoConfigField(boolean v) { return recordPersist(); }
+    @Override public boolean setAutoConfigField(boolean v) {
+        autoConfigPersistCalls++;
+        if (autoConfigPersistFail) return false;
+        autoConfigEnabled = v;
+        return recordPersist();
+    }
     @Override public boolean engineSupportsOption(String name) { return true; }
 __SEND_SET_OPTION_AND_WAIT__
 __BATCH_CALLBACK__
     @Override public void sendUciCommand(String command) { transport.sendUciCommand(command); }
     @Override public void notifyEngineInfo() {}
-    @Override public void postJsCallback(String jsExpression) {}
-    @Override public void postJsCallback(String eventName, Object... args) {}
+    @Override public void postJsCallback(String jsExpression) { jsCallbacks.add(jsExpression); }
+    @Override public void postJsCallback(String eventName, Object... args) {
+        StringBuilder sb = new StringBuilder(String.valueOf(eventName));
+        for (Object a : args) sb.append(':').append(a);
+        jsCallbacks.add(sb.toString());
+    }
 
     // ---- scenarios --------------------------------------------------------
     private static void reset(int failAt, boolean answersReadyOk) {
@@ -491,6 +504,9 @@ __BATCH_CALLBACK__
         transport.engineAlive = true;
         transport.engineReady = true;
         autoConfigEnabled = false;
+        autoConfigPersistFail = false;
+        autoConfigPersistCalls = 0;
+        jsCallbacks.clear();
         transport.engineWriter = new java.io.OutputStreamWriter(
                 new java.io.ByteArrayOutputStream(), java.nio.charset.StandardCharsets.UTF_8);
         transport.initConfigInProgress = false;
@@ -548,6 +564,16 @@ __EXTRA_HELPERS__
         for (String m : Log.MESSAGES) {
             System.out.println("WATCHDOG_LOG " + m);
         }
+
+        // v1.2.4 round-184 (A): a refused autoConfig switch persist must keep the
+        // in-memory switch unchanged, post only the save-failed toast, and send no UCI.
+        reset(-1, true);
+        autoConfigPersistFail = true;
+        helper.setAutoConfig(true);
+        boolean toastOnly = jsCallbacks.size() == 1 && jsCallbacks.get(0).contains("engine_config_save_failed");
+        System.out.println("AUTOCONFIG_REFUSED switch=" + autoConfigEnabled
+                + " calls=" + autoConfigPersistCalls + " toastOnly=" + toastOnly
+                + " js=" + jsCallbacks.size() + " cmds=" + transport.commands.size());
 __EXTRA_SCENARIOS__
         System.out.println("DONE");
     }

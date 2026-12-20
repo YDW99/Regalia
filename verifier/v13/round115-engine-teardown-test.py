@@ -275,8 +275,11 @@ public final class EloClampHarness {
     static boolean anyStartsWith(java.util.List<String> xs,String p){
       for(String x:xs){if(x!=null&&x.startsWith(p))return true;}return false;
     }
+    boolean autoConfig=false;
+    boolean failAutoConfig=false;
+    int autoConfigCalls=0;
     public boolean isEngineReady(){return ready;}
-    public boolean isAutoConfigEnabled(){return false;}
+    public boolean isAutoConfigEnabled(){return autoConfig;}
     public int getEngineThreads(){return 4;}
     public int getEngineHash(){return 64;}
     public int getEngineMoveOverhead(){return 30;}
@@ -295,7 +298,7 @@ public final class EloClampHarness {
     public boolean setSkillLevelField(int v){return true;}
     public boolean setLimitEloField(boolean v){limitCalls++;if(failLimit)return false;if(failLimitRollback&&!v)return false;limitEnabled=v;return true;}
     public boolean setEloField(int v){if(failElo)return false;lastElo=v;return true;}
-    public boolean setAutoConfigField(boolean v){return true;}
+    public boolean setAutoConfigField(boolean v){autoConfigCalls++;if(failAutoConfig)return false;autoConfig=v;return true;}
     public boolean engineSupportsOption(String name){return true;}
     public boolean sendSetOptionAndWait(String name,String value){return true;}
     public EngineConfigHelper.OptionBatchResult sendSetOptionBatch(java.util.List<EngineConfigHelper.OptionRequest> options){return null;}
@@ -493,6 +496,81 @@ public final class EloClampHarness {
           &&jsNotReady.contains("engine not ready — threads/hash saved; autoConfig will choose live values on next start")
           &&hasDeferredKeys(jsNotReady)&&cbNotReady.reasserts.isEmpty(),
           "java import while not ready defers Threads/Hash to autoConfig with no applySettings call");
+    // v1.2.4 round-184 (A): a refused setAutoConfig() persist aborts the switch change:
+    //   the in-memory flag stays at its previous value, only the persist-failure toast
+    //   is posted, and no detection/restore work is started.
+    CfgCb acRefuseOn=new CfgCb(); acRefuseOn.ready=true; acRefuseOn.autoConfig=false; acRefuseOn.failAutoConfig=true;
+    new EngineConfigHelper(ctx,acRefuseOn).setAutoConfig(true);
+    check(acRefuseOn.autoConfigCalls==1&&!acRefuseOn.autoConfig
+          &&acRefuseOn.js.size()==1&&acRefuseOn.js.get(0).contains("engine_config_save_failed")
+          &&acRefuseOn.uci.isEmpty(),
+          "setAutoConfig(true) refusal keeps the switch OFF, posts only the save-failed toast and sends no UCI");
+    CfgCb acRefuseOff=new CfgCb(); acRefuseOff.ready=true; acRefuseOff.autoConfig=true; acRefuseOff.failAutoConfig=true;
+    new EngineConfigHelper(ctx,acRefuseOff).setAutoConfig(false);
+    try{ Thread.sleep(120L); }catch(InterruptedException ignored){}
+    check(acRefuseOff.autoConfigCalls==1&&acRefuseOff.autoConfig
+          &&acRefuseOff.js.size()==1&&acRefuseOff.js.get(0).contains("engine_config_save_failed")
+          &&acRefuseOff.uci.isEmpty(),
+          "setAutoConfig(false) refusal keeps the switch ON, skips the manual-restore thread and sends no UCI");
+    // v1.2.4 round-184 (A): the 7-bucket else branch must abort when the limitElo-off
+    //   persist is refused — no UCI_LimitStrength false / Skill Level, no receipt.
+    CfgCb offRefuse=new CfgCb(); offRefuse.ready=true; offRefuse.limitEnabled=true; offRefuse.lastElo=1700;
+    offRefuse.failLimitRollback=true;
+    new EngineConfigHelper(ctx,offRefuse).setGameDifficulty(7);
+    check(offRefuse.limitEnabled==true&&offRefuse.lastElo==1700
+          &&!offRefuse.uci.contains("setoption name UCI_LimitStrength value false")
+          &&!CfgCb.anyStartsWith(offRefuse.uci,"setoption name Skill Level")
+          &&!CfgCb.anyStartsWith(offRefuse.js,"onGameDifficultyChanged"),
+          "setGameDifficulty(7) refusal aborts before UCI_LimitStrength false / Skill Level / receipt");
+    // v1.2.4 round-184 (F-08): identical consecutive difficulty calls are deduplicated;
+    //   clearLastApplied() / explicit strength setters invalidate the record and re-dispatch.
+    CfgCb dedup=new CfgCb(); dedup.ready=true;
+    EngineConfigHelper dedupH=new EngineConfigHelper(ctx,dedup);
+    dedupH.setGameDifficulty(3);
+    int uciAfterFirst=dedup.uci.size(), jsAfterFirst=dedup.js.size();
+    check(dedup.limitEnabled&&dedup.lastElo==2068&&uciAfterFirst==2&&jsAfterFirst==1,
+          "first setGameDifficulty(3) persists, sends LimitStrength+Elo and posts one receipt");
+    dedupH.setGameDifficulty(3);
+    check(dedup.uci.size()==uciAfterFirst&&dedup.js.size()==jsAfterFirst,
+          "repeat setGameDifficulty(3) is deduplicated: no second UCI and no second receipt");
+    dedupH.clearLastApplied();
+    dedupH.setGameDifficulty(3);
+    check(dedup.uci.size()==uciAfterFirst+2&&dedup.js.size()==jsAfterFirst+1,
+          "clearLastApplied invalidates the difficulty record so the next call re-dispatches");
+    dedupH.setGameDifficulty(7);
+    int uciAfterSeven=dedup.uci.size(), jsAfterSeven=dedup.js.size();
+    check(dedup.uci.get(uciAfterSeven-2).equals("setoption name UCI_LimitStrength value false")
+          &&dedup.uci.get(uciAfterSeven-1).startsWith("setoption name Skill Level value ")
+          &&dedup.js.size()==jsAfterSeven,
+          "setGameDifficulty(7) persists OFF, sends LimitStrength false + Skill Level and posts one receipt");
+    dedupH.setGameDifficulty(7);
+    check(dedup.uci.size()==uciAfterSeven&&dedup.js.size()==jsAfterSeven,
+          "repeat setGameDifficulty(7) is deduplicated");
+    dedupH.setEngineSkillLevel(10);
+    dedupH.setGameDifficulty(8);
+    check(dedup.uci.size()>uciAfterSeven&&dedup.js.size()>jsAfterSeven,
+          "explicit setEngineSkillLevel invalidates the record so setGameDifficulty(8) re-dispatches");
+    CfgCb manual8=new CfgCb(); manual8.ready=true; manual8.limitEnabled=true; manual8.lastElo=1500;
+    EngineConfigHelper manualH=new EngineConfigHelper(ctx,manual8);
+    manualH.setGameDifficulty(8);
+    check(manual8.uci.contains("setoption name UCI_LimitStrength value true")
+          &&manual8.uci.contains("setoption name UCI_Elo value 1500")
+          &&CfgCb.anyStartsWith(manual8.js,"onGameDifficultyChanged:true:1500"),
+          "setGameDifficulty(8) asserts the stored manual pair and posts its receipt");
+    int manualUci=manual8.uci.size();
+    manualH.setGameDifficulty(8);
+    check(manual8.uci.size()==manualUci,"repeat setGameDifficulty(8) is deduplicated");
+    manualH.setEngineLimitElo(true,1800);
+    manualH.setGameDifficulty(8);
+    check(manual8.uci.size()>manualUci&&manual8.uci.contains("setoption name UCI_Elo value 1800"),
+          "explicit setEngineLimitElo invalidates the record so setGameDifficulty(8) re-dispatches the new Elo");
+    // v1.2.4 round-184 (B2): validateSettings strips a leading UTF-8 BOM before splitting.
+    java.lang.reflect.Method vs=EngineSettingsHelper.class.getDeclaredMethod("validateSettings",String.class);
+    vs.setAccessible(true);
+    java.util.List<?> bomPending=(java.util.List<?>)vs.invoke(sh,"\uFEFFengine.threads=8\nengine.hash=128");
+    java.util.List<?> plainPending=(java.util.List<?>)vs.invoke(sh,"engine.threads=8\nengine.hash=128");
+    check(bomPending.size()==2&&plainPending.size()==2,
+          "validateSettings strips one leading UTF-8 BOM and keeps both keys");
     System.out.println("EloClampHarness passed="+passed+" failed="+failed);
     if(failed!=0) throw new AssertionError("ELO clamp matrix failed");
   }

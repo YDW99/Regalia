@@ -112,6 +112,7 @@ _(none)_
 | `verifier/v13/round182-a11y-contrast-test.js` | live | round-182: F3 可见高对比度开关 44 条契约断言（主页面与 stats.html 开关、dataset.a11yContrast、localStorage/SharedPreferences 双写、跨页同步、StatsActivity 桥接） |
 | `verifier/v13/round183-pgn-two-phase-test.py` | live | round-183: R2/P1/S2 PGN 两段式发布契约（源码结构断言 + host-Java 并发/oracle：prepare 锁外、commit 锁内、utf8ByteLength、孤儿标签/字节上限/并发覆盖/旧路径开关） |
 | `verifier/v13/round183-performance-baseline.md` | manual | round-183 R2/P1 性能证据合同：EVIDENCE_REQUIRED 基线、维护者设备 1/8/24 MB A/B 测量计划与预登记门槛（无设备样本，不写收益数字） |
+| `verifier/v13/round184-fix-contract-test.js` | live | round-184: A–F 组 42 条契约断言（autoConfig/难度持久化拒绝、start() 异常边界与 BOM、URL 日志脱敏与 getFilesDir null 防护、flush token 与服务锁域/通知序号、桥接面 6 方法移除与统计页加固、触觉缓存）；已接入 round114-run-all.py |
 | `verifier/v13/round180-a11y-chromium.py` | manual | round-180 本地 Chromium + axe 矩阵、布局不变量与键盘 E2E；需要 Playwright/Chromium 与 REGALIA_AXE_MIN_JS，CI 不运行 |
 | `verifier/v13/run-and-log.sh` | archived | not referenced by any workflow, so it takes no part in the current gate execution; still a required file of the source archive |
 | `verifier/v13/source-checks.py` | live | invoked by a workflow, a live runner, or imported by one |
