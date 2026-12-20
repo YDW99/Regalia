@@ -1,0 +1,36 @@
+name: round186b-upload-zip-apply
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/round186b-upload-zip-apply.yml'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout upload
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: upload
+          fetch-depth: 1
+      - name: Install verified upload.zip and dispatch Auto Unzip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/upload.zip 'https://aka.doubaocdn.com/s/2Py2hBlJRJ'
+          echo 'b2e77925cde8562d6e84e39fc1d21f77da8048932b6e200784e1b01d3a0ab954  /tmp/upload.zip' | sha256sum -c -
+          cp /tmp/upload.zip ./upload.zip
+          git rm -- .github/workflows/round186b-upload-zip-apply.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f upload.zip
+          git commit -m 'chore: upload round-186b upload.zip via delivery channel'
+          git push origin HEAD:upload
+          gh workflow run unzip-folder-optimized.yml --repo "$GITHUB_REPOSITORY" --ref upload -f confirm_overwrite=true
