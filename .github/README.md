@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-180**（2026-12-20，基线 `upload@a355101`）：WCAG 2.1 AA 无障碍改造（chess 棋盘/地标/对话框语义、roving tabindex、方向键、焦点圈闭与 Esc、焦点可见双环与 AA 对比度 tokens、skip link；stats.html 语言/地标/走法 listbox/页内对话框/AA 色彩与亮底深字热力图；原生 fontScale textZoom、paneTitle、降级页重试按钮与 800ms 返回兜底；新增 round180 无障碍契约与 Chromium+axe 本地证据脚本，新增 wiki Accessibility 页）。`chess.html` 重建为 **33,846 LF / 2,089,660 B / SHA-256 `ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3`**。版本号保持 1.2.4 / 10204。
+> **交付轮次**：本树处于 **round-181**（2026-12-20，基线 `upload@a355101`）：质量修复批（棋盘/走法列表无障碍标签与 roving、listbox 跳过禁用项与 Home/End；stats 对话框关闭与粘贴说明、Java Locale/代理对/线程健壮性；引擎 Threads/Hash/MultiPV/Skill/Elo 数值钳制与失败回滚；新对局计时/SPID/设置导入反馈；AI 走子与残局库兜底；SAF/Stats 读线程 daemon 化与 deleteBatch 批量锁）。`chess.html` 重建为 **34,145 LF / 2,099,383 B / SHA-256 `3b656d3091e58e3388b5837dc11f6ab08105920b612171820fd7341670439ada`**。版本号保持 1.2.4 / 10204。
 
 # Regalia ♔
 
@@ -251,9 +251,10 @@ Regalia/
 │   │   ├── round166-saf-read-generation-test.py # SAF PGN read generation receipts (round-166; run by round112 battery)
 │   │   ├── round176-fix-contract-test.js # Round-176 bundle/stats/Java log-redaction contracts (46 assertions)
 │   │   ├── round179-fix-contract-test.js # Round-179 sandbox/write-gate, import/PGN escaping, stats receipt and concurrency contracts (23 assertions)
+│   │   ├── round181-fix-contract-test.js # Round-181 quality contracts (64 assertions: a11y/stats/engine/AI/Java)
 │   │   ├── round180-a11y-contract-test.js # Round-180 WCAG 2.1 AA static/behavior contracts (125 assertions)
 │   │   ├── round180-a11y-chromium.py # Round-180 local Playwright/Chromium + axe matrix, layout and keyboard E2E (manual; axe not vendored)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 14 scripts / 908 PASS assertions (includes round-176, round-179 and round-180 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 15 scripts / 972 PASS assertions (includes round-176, round-179, round-180 and round-181 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement

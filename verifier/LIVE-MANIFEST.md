@@ -108,6 +108,7 @@ _(none)_
 | `verifier/v13/round176-fix-contract-test.js` | live | round-176 修复回归：23 条 JS/Java 断言（B-02/B-03/B-04/B-05/B-07/B-08/B-09/B-10/B-13/B-14/B-15/B-17/B-20 与 SEC-001/003/004），加载真实 bundle 与 stats.html |
 | `verifier/v13/round179-fix-contract-test.js` | live | round-179 修复回归：23 条 JS/Java 断言（A-01/A-02/A-03/A-04/B-01/B-02/B-03/B-04/B-05/B-06/B-07/B-08/B-09/B-10/B-11/B-12），加载真实 bundle 并校验 Java 源码契约 |
 | `verifier/v13/round180-a11y-contract-test.js` | live | round-180 无障碍静态/行为契约：125 条断言（A/B/C/D/E/G），加载真实 bundle 与 stats.html，校验 Java/Manifest 文本 |
+| `verifier/v13/round181-fix-contract-test.js` | live | round-181: 质量修复批 A–E 组 64 条契约断言（无障碍、stats/Java 小修、设置数值、计时/SPID/导入、AI 走子/残局库、Java 健壮性） |
 | `verifier/v13/round180-a11y-chromium.py` | manual | round-180 本地 Chromium + axe 矩阵、布局不变量与键盘 E2E；需要 Playwright/Chromium 与 REGALIA_AXE_MIN_JS，CI 不运行 |
 | `verifier/v13/run-and-log.sh` | archived | not referenced by any workflow, so it takes no part in the current gate execution; still a required file of the source archive |
 | `verifier/v13/source-checks.py` | live | invoked by a workflow, a live runner, or imported by one |

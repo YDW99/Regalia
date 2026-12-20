@@ -137,7 +137,7 @@ const manifest=read('src/main/AndroidManifest.xml');
 {
   const empty=run("(function(){moveRecords=[];return _renderSidePanel('',null,null,null);})()");
   check(/class="mlist" role="group"/.test(empty)&&!/class="mlist"[^>]*tabindex="0"/.test(empty),'A07 empty move history is role=group with no tab stop');
-  const r=JSON.parse(run(`(function(){moveRecords=[{notation:'e4'},{notation:'e5'},{notation:'Nf3'}];const h=_renderSidePanel('',null,null,null);const m=h.match(/class="mlist"[^>]*>/);const opts=h.match(/class="m[wb]"[^>]*>/g)||[];return JSON.stringify({listbox:m?/role="listbox"/.test(m[0]):false,opts:opts.length,tab0:opts.filter(o=>/tabindex="0"/.test(o)).length,named:opts.every(o=>/role="option"/.test(o)&&/aria-selected="false"/.test(o)&&/data-a11y-key="move:/.test(o))});})()`));
+  const r=JSON.parse(run(`(function(){moveRecords=[{notation:'e4'},{notation:'e5'},{notation:'Nf3'}];const h=_renderSidePanel('',null,null,null);const m=h.match(/class="mlist"[^>]*>/);const opts=h.match(/class="m[wb]"[^>]*>/g)||[];return JSON.stringify({listbox:m?/role="listbox"/.test(m[0]):false,opts:opts.length,tab0:opts.filter(o=>/tabindex="0"/.test(o)).length,named:opts.every(o=>/role="option"/.test(o)&&/aria-selected="(true|false)"/.test(o)&&/data-a11y-key="move:/.test(o))&&opts.filter(o=>/aria-selected="true"/.test(o)).length===1});})()`));
   check(r.listbox&&r.opts===3&&r.tab0===1&&r.named,'A07 move history is a listbox of roving role=option moves',r);
   check(/class="mvar"[^>]*role="option"|role="option"[^>]*class="mvar"/.test(bundleHtml),'A07 variation moves carry role=option');
 }

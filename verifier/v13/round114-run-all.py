@@ -55,6 +55,7 @@ CHECKS = [
     ("round-176 fix contracts (bundle + stats + Java log redaction)", "round176-fix-contract-test.js", "node"),
     ("round-179 fix contracts (bundle + Java sandbox/escaping/receipts)", "round179-fix-contract-test.js", "node"),
     ("round-180 a11y contracts (bundle + stats + Java)", "round180-a11y-contract-test.js", "node"),
+    ("round-181 quality contracts (bundle + stats + Java)", "round181-fix-contract-test.js", "node"),
 ]
 CHROMIUM = ("Chromium Chess960 SP-ID input matrix", "round114-chromium-spid-test.py", "python")
 CHROMIUM_EXTRA = ("round-180 a11y Chromium + axe matrix", "round180-a11y-chromium.py", "python")
