@@ -114,6 +114,13 @@ public class EngineService extends Service {
     //   update from a previous service incarnation cannot land on a restarted service's
     //   notification (after a restart the generation no longer matches and it returns false).
     private static volatile long serviceGeneration = 0L;
+    // v1.2.4 round-184 (F-05): monotonic delivery sequence. updateNotification() reserves a
+    //   ticket under serviceOwnerLock; deliverNotification() refuses stale tickets and only
+    //   writes lastStatusInfo for the newest committed one. lastDeliveredSeq is guarded by
+    //   serviceOwnerLock (notificationSequence is an AtomicLong so an increment never races).
+    private static final java.util.concurrent.atomic.AtomicLong notificationSequence =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private static long lastDeliveredSeq = 0L;
 
     /**
      * v1.0.1: Build the PendingIntent that opens MainActivity when the user taps
@@ -226,10 +233,11 @@ public class EngineService extends Service {
                 }
                 return;
             }
-        }
-        publishServiceRunning(true);
-
-        // Acquire partial wake lock to prevent CPU suspension during analysis.
+            // v1.2.4 round-184 (F-05): publish "running" and acquire the wake lock inside
+            //   the SAME serviceOwnerLock section as the owner re-check, so stop() cannot
+            //   interleave between them (lock order: serviceOwnerLock -> EngineService.class).
+            publishServiceRunning(true);
+            // Acquire partial wake lock to prevent CPU suspension during analysis.
         // v1.1.0 Phase 57+: Use a bounded timeout (30 min) as a safety net — if the
         // Service is silently killed by the OEM and onDestroy never runs, the wake
         // lock will still be released automatically.
@@ -252,7 +260,9 @@ public class EngineService extends Service {
         //   (onCreate/onDestroy) no longer write the static wakeLock field,
         //   and all three accessors (acquire/refresh/release) now serialize
         //   on the class monitor, closing the refresh-vs-release race.
-        acquireEngineWakeLock(this);
+        // v1.2.4 round-184 (F-05): the call site moved into the serviceOwnerLock section above.
+            acquireEngineWakeLock(this);
+        }
     }
 
     @Override
@@ -490,11 +500,19 @@ public class EngineService extends Service {
     /** round-99 / Sonar S2696: instance lifecycle methods must not write
      *  process-level static state directly. Keep the fields static (cross-
      *  component readers rely on them) but funnel every write through this
-     *  synchronized helper, matching acquireEngineWakeLock()'s style. */
-    private static synchronized void publishServiceRunning(boolean running) {
-        serviceGeneration++;
-        isRunning = running;
-        if (!running) lastStatusInfo = "";
+     *  helper, matching acquireEngineWakeLock()'s style.
+     *  v1.2.4 round-184 (F-05): now guarded by serviceOwnerLock (the same monitor as
+     *  updateNotification/deliverNotification) instead of the class monitor. Lock order:
+     *  serviceOwnerLock -> EngineService.class (onCreate holds serviceOwnerLock and calls
+     *  the static synchronized acquireEngineWakeLock); no path takes the class monitor first. */
+    private static void publishServiceRunning(boolean running) {
+        synchronized (serviceOwnerLock) {
+            serviceGeneration++;
+            isRunning = running;
+            if (!running) lastStatusInfo = "";
+            // A new generation starts with no delivered ticket of its own.
+            lastDeliveredSeq = 0L;
+        }
     }
 
     /**
@@ -706,12 +724,15 @@ public class EngineService extends Service {
         // v1.2.4 round-122 (R122-08): 返回是否真的投递成功（服务未运行 / 通知管理器缺失 / 抛异常均为 false）
         if (info == null) return false;
         final long genAtCall;
+        final long mySeq;
         // v1.2.4 round-156 (N37/N38): snapshot isRunning and the service generation together
         //   BEFORE preparing the notification — reading the generation after the prep could
         //   capture a service B that started while service A's call was still building.
+        // v1.2.4 round-184 (F-05): reserve a monotonic delivery ticket in the same section.
         synchronized (serviceOwnerLock) {
             if (!isRunning) return false;
             genAtCall = serviceGeneration;
+            mySeq = notificationSequence.incrementAndGet();
         }
         try {
             // v1.2.3 round-13 (P3): corrected misleading comment — NotificationManager.notify
@@ -760,7 +781,7 @@ public class EngineService extends Service {
             //   cancel, so its true/false result is the real delivery outcome; the Binder IPC
             //   still stays outside serviceOwnerLock (round-152 R44), and a Throwable from it is
             //   converted to false by the outer catch below (round-156 N39/N40).
-            return deliverNotification(nm, notification, info, genAtCall);
+            return deliverNotification(nm, notification, info, genAtCall, mySeq);
         } catch (Throwable e) {
             Log.w(TAG, "Failed to update notification", e);
             return false;
@@ -771,17 +792,23 @@ public class EngineService extends Service {
      *  directly from updateNotification() on the caller's thread (no main-looper hop), so the
      *  post-notify re-check and late cancel below cover a teardown/restart racing the IPC. */
     private static boolean deliverNotification(android.app.NotificationManager nm,
-                                               Notification notification, String info, long genAtCall) {
+                                               Notification notification, String info, long genAtCall, long mySeq) {
         // v1.2.4 round-126: the commit shares stop()/onDestroy()'s monitor — a service that
         //   stopped meanwhile must neither be notified nor report success.
+        // v1.2.4 round-184 (F-05): a ticket older than the last committed one is dropped
+        //   before the IPC (pre-check), and the post-notify re-check only commits when this
+        //   ticket is still the newest so lastStatusInfo never goes backwards.
         synchronized (serviceOwnerLock) {
             if (!isRunning || serviceStopping || genAtCall != serviceGeneration) return false;
+            if (mySeq < lastDeliveredSeq) return false;
         }
         // v1.2.4 round-152 (R44): the Binder IPC stays OUT of serviceOwnerLock so it cannot block
         //   the Service main thread; the generation matches below supply the atomicity.
         nm.notify(NOTIFICATION_ID, notification);
         synchronized (serviceOwnerLock) {
-            if (isRunning && !serviceStopping && genAtCall == serviceGeneration) {
+            if (isRunning && !serviceStopping && genAtCall == serviceGeneration
+                    && mySeq >= lastDeliveredSeq) {
+                lastDeliveredSeq = mySeq;
                 lastStatusInfo = info;
                 return true;
             }
@@ -790,7 +817,10 @@ public class EngineService extends Service {
         //   revoke it, otherwise the late update leaves a phantom "analysis running" notification.
         //   Only our own stale post may be cancelled: a restarted service's onCreate() cannot have
         //   run on this looper yet, and if it had, the generation would no longer match.
+        // v1.2.4 round-184 (F-05): a ticket superseded by a newer committed delivery must not
+        //   cancel that newer notification either.
         if (genAtCall == serviceGeneration) {
+            if (mySeq < lastDeliveredSeq) return false;
             // v1.2.4 round-157: Exception, not Throwable (PMD) — an Error here means the process is failing anyway.
             try { nm.cancel(NOTIFICATION_ID); } catch (Exception ignored) {}
         }

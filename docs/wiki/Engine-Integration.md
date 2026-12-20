@@ -17,7 +17,7 @@
 |---|---|
 | Java → 引擎 | `ProcessBuilder("libstockfish.so")`，命令写入 stdin；**go 型命令**（`go` / `go ponder`）经单线程执行器（SF-Exec）**排队串行发出**，而 `stop` / `ponderhit` **绕过**执行器、在调用线程直写管道 |
 | 引擎 → Java | stdout 由独立读取线程逐行读取，解析 `info` / `bestmove` / `option` / `id` |
-| JS → Java | `AndroidBridge.<方法>()`，当前 **<!-- fact:bridge-methods -->109<!-- /fact --> 个** `@JavascriptInterface` 方法声明（按 WebView 拆分：`StockfishNative` <!-- fact:bridge-methods-stockfish -->94<!-- /fact --> + `StatsActivity` <!-- fact:bridge-methods-stats -->15<!-- /fact --> = <!-- fact:bridge-methods -->109<!-- /fact -->；复算：`python3 verifier/v13/wiki-facts.py`） |
+| JS → Java | `AndroidBridge.<方法>()`，当前 **<!-- fact:bridge-methods -->103<!-- /fact --> 个** `@JavascriptInterface` 方法声明（按 WebView 拆分：`StockfishNative` <!-- fact:bridge-methods-stockfish -->88<!-- /fact --> + `StatsActivity` <!-- fact:bridge-methods-stats -->15<!-- /fact --> = <!-- fact:bridge-methods -->103<!-- /fact -->；复算：`python3 verifier/v13/wiki-facts.py`） |
 | Java → JS | `postJsCallback("<jsFn>(<payload>)")` |
 
 **串行化是刻意的**：UCI 命令若交叉，引擎会收到非法序列。但「串行」发生在**三个层次**（第三层由两把各管一件事的锁构成），保证强度各不相同：
@@ -79,6 +79,13 @@ option name Ponder type check default false
 
 **round-181 数值契约**：Threads/Hash 共享上限由 `EngineConfigHelper.getThreadsCap()` / `getHashCapMB()` 提供，`getEngineSettings()` 同时返回 `threadsMax` / `hashMaxMB`；MoveOverhead、MultiPV、Skill、LimitElo 等 setter 返回持久化后的 int 值，失败返回 `-1` 由 JS 回滚并提示，越界值钳制后 Toast 显示实际值。
 
+**round-184 配置/难度与失败边界**：
+
+- **持久化拒绝即早退（184-A）**：`setAutoConfig` 调用 `persistField(callbacks.setAutoConfigField(enabled), "autoConfig")` 失败时直接 `return`，不切换开关、不启停硬件探测、不启动还原线程；`setGameDifficulty` 的三分支（Elo 限制、Skill 级别、关闭限制）持久化失败同样早退，不记入去重状态。
+- **难度去重（184-F）**：`EngineConfigHelper` 以 `_difficultyApplied/_lastDifficultyLimitElo/_lastDifficultyElo/_lastDifficultySkill` 记录上次成功应用的难度；`difficultyMatchesLocked`/`recordDifficultyLocked`/`invalidateDifficultyLocked` 只在 `_engineOptionSendLock` 内读写。`clearLastApplied`、`applySettings`、`setEngineSkillLevel`、`setEngineLimitElo`、`setElo` 均调用失效，确保外部入口改动后下一次 `setGameDifficulty` 不会误跳过发送。`setGameDifficulty` 内 `synchronized (_engineOptionSendLock)` 仍恰好 3 处，且不引入 `_autoConfigLock`。
+- **线程启动失败边界（184-B）**：4 处 `Thread.start()` 包裹 `RuntimeException | OutOfMemoryError`：硬件探测失败时 `_detectInFlight.set(false)` 并记 `hardware detection thread failed to start`（开关保持 ON，下次 `applySettings` 可重试）；autoConfig OFF 的还原线程启动失败仅记日志并保留手动值；SAF 设置导入线程失败发送 `onSettingsImportReadFailed`；PGN 读取线程失败清理 `_pgnReadThread` 并发送 `notifyPgnReadFailed(requestId, readGeneration)`。
+- **设置输入规范化（184-B）**：`EngineSettingsHelper.validateSettings` 在解析前剥离单个 UTF-8 BOM（`\uFEFF`），仅剥离开头一个，不改变后续字段语义。
+
 
 ## 生命周期
 
@@ -91,6 +98,12 @@ option name Ponder type check default false
 | `_lifecycleGeneration` | 代际令牌，用于识别过期操作 |
 
 **代际令牌是这套机制的关键**：并发关闭与启动时，仅靠一个 boolean 无法区分"本次尝试失败"和"用户要求退出"。已知缺陷正是因为两者被压在同一开关上——见 [已知问题](Known-Issues)。
+
+**round-184 前台服务与通知并发（184-C/184-D）**：
+
+- `EngineService.publishServiceRunning` 不再使用 `static synchronized`，改为内部 `synchronized (serviceOwnerLock)`，每次发布前重置 `lastDeliveredSeq = 0L`；`onCreate` 将 owner re-check、`publishServiceRunning(true)` 与 `acquireEngineWakeLock(this)` 合并进同一个 `serviceOwnerLock` 临界段（全类锁顺序固定为 `serviceOwnerLock → EngineService.class`，无反向获取）。
+- `updateNotification` 在锁内取 `notificationSequence.incrementAndGet()` 作为本次票据 `mySeq`；`deliverNotification(..., mySeq)` 先检查 `mySeq < lastDeliveredSeq` 则拒绝（过期投递直接丢弃），更新后再确认 `mySeq >= lastDeliveredSeq` 才写入 `lastStatusInfo`。generation 过期取消逻辑保留，且不会取消已投递的更新通知。
+- `MainActivity.flushAllState` 拆分：后台入口保留 `flushedSinceResume` 去重；`flushAllStateForced` 用于 `onTrimMemory`/`onSaveInstanceState`/`onDestroy`，强制落盘但不消费 token，`flushedSinceResume` 仅在 `onResume` 清零、仅由去重入口置位；`onPause`/`onStop`/`onUserLeaveHint` 保持去重语义。
 
 ## 引擎二进制
 

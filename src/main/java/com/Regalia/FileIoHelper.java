@@ -121,7 +121,15 @@ public class FileIoHelper {
 
     /** 获取应用私有导出目录路径（确保目录存在） */
     public String getExportPath() {
-        File dir = new File(context.getFilesDir(), "export");
+        // v1.2.4 round-184 (F-12): getFilesDir() is documented as nullable. Returning an
+        //   empty path lets the JS caller take its existing falsy fallback instead of an
+        //   NPE escaping into the bridge thread. The normal path is unchanged.
+        File filesDir = context.getFilesDir();
+        if (filesDir == null) {
+            Log.w(TAG, "getExportPath: getFilesDir() returned null"); // mobsf-ignore: android_logging
+            return "";
+        }
+        File dir = new File(filesDir, "export");
         // round-159 (N65/N66): same monitor as writeToFileInternal — a writer that sees the
         //   directory already present must not return before its parent entry is fsynced.
         synchronized (context) {
@@ -137,6 +145,33 @@ public class FileIoHelper {
             } // mobsf-ignore: android_logging
         }
         return dir.getAbsolutePath();
+    }
+
+    /**
+     * v1.2.4 round-184 (F-10): privacy-preserving log label for a URL/URI.
+     * Returns "scheme://host" for a well-formed hierarchical URL (path, query,
+     * credentials and fragment are dropped; content:// URIs yield
+     * "content://<authority>"), "scheme://(redacted;len=N)" when only a scheme
+     * is parseable, and "(redacted;len=N)" otherwise. Never throws.
+     */
+    public static String redactUrlForLog(String raw) {
+        if (raw == null) return "null";
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return "(empty)";
+        try {
+            java.net.URI uri = new java.net.URI(trimmed);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme != null && host != null && !host.isEmpty()) {
+                return scheme + "://" + host;
+            }
+            if (scheme != null && !scheme.isEmpty()) {
+                return scheme + "://(redacted;len=" + trimmed.length() + ")";
+            }
+        } catch (Throwable ignored) {
+            // malformed URL — fall through to the length-only label
+        }
+        return "(redacted;len=" + trimmed.length() + ")";
     }
 
     /**

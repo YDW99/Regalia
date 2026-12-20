@@ -78,7 +78,7 @@ WebView 只加载本地 asset，并禁用：
 - `setAllowUniversalAccessFromFileURLs(false)`
 - `setMixedContentMode(MIXED_CONTENT_NEVER_ALLOW)`
 
-**这构成一条重要的安全前提**：桥接面（当前 **<!-- fact:bridge-methods -->109<!-- /fact --> 个** `@JavascriptInterface` 方法声明；按 WebView 拆分为 `StockfishNative` 94 + `StatsActivity` 13 = 107，来源：CodeRabbit PR #68 实测，与逐个复算吻合，复算：`python3 verifier/v13/wiki-facts.py`；v1.2.4 round-122 更正：此前此处写作 92 与 13 合计 105）之所以可信，依赖三个条件：页面只能加载本地 asset 且导航受限、桥接权限保持最小、外部数据（含导入的 PGN）按输出上下文转义；这是安全前提而非"已确认不存在 XSS"（round-154 更正：此前写作"页面内永不出现 XSS"，属过强保证）。因此"桥接面最小化"与"回调契约对齐"是安全属性，见 [架构](Architecture) 的「跨域契约」。
+**这构成一条重要的安全前提**：桥接面（当前 **<!-- fact:bridge-methods -->103<!-- /fact --> 个** `@JavascriptInterface` 方法声明；按 WebView 拆分为 `StockfishNative` 88 + `StatsActivity` 15 = 103，来源：CodeRabbit PR #68 实测，与逐个复算吻合，复算：`python3 verifier/v13/wiki-facts.py`；v1.2.4 round-122 更正：此前此处写作 92 与 13 合计 105）之所以可信，依赖三个条件：页面只能加载本地 asset 且导航受限、桥接权限保持最小、外部数据（含导入的 PGN）按输出上下文转义；这是安全前提而非"已确认不存在 XSS"（round-154 更正：此前写作"页面内永不出现 XSS"，属过强保证）。因此"桥接面最小化"与"回调契约对齐"是安全属性，见 [架构](Architecture) 的「跨域契约」。
 
 ## 文件写入
 
@@ -95,6 +95,14 @@ WebView 只加载本地 asset，并禁用：
 round-183（R2/P1/S2）为 `AtomicFileStore` 增加 `PreparedWrite` 两段式发布：`prepareUtf8()` 在调用线程（`PgnCacheManager` 中即 `CACHE_LOCK` 外）完成参数校验、单次分块 UTF-8 编码、字节上限检查、临时文件写入与 `fsync`；`commit()` 在锁内做孤儿标签清理后以 `Os.rename` 发布并尽力 `fsync` 目录；`abort()` 幂等清理未提交临时文件。目标文件在 `commit()` 前保持旧内容，因此编码/写盘失败不会污染旧 PGN 或 tags，也不会长时间阻塞并发 `listCaches()`。`AtomicFileStore.setTwoPhasePublishEnabled(false)` 可回退到原有的锁内单次 `writeUtf8` 路径。性能门槛与测量计划见 `verifier/v13/round183-performance-baseline.md`（状态 `EVIDENCE_REQUIRED`，尚无设备实测数据）。
 
 > ✅ 复算（`grep -rn 'FileOutputStream\|FileWriter\|Files.write' src/main/java/com/Regalia/*.java`）在 `AtomicFileStore` **之外**已找不到原地写入 —— round-96 记录的「绕过原子写」缺陷已闭合。
+
+## round-184 加固补充
+
+- **日志 URL 脱敏（184-D）**：`FileIoHelper.redactUrlForLog(String)` 只保留 `scheme://host`（解析失败返回 `(redacted;len=N)`）。`StockfishNative` 4 处残局库/请求 URL 日志、`SafPickerHelper` SAF 导出 URI 日志、`StatsActivity.openUrlInBrowser` 与统计页 WebView 错误日志统一改走该 helper；原有 `mobsf-ignore` 标注保持不变。外部 URL 的完整 path/query 不再进入 logcat。
+- **存储根 null 防护（184-D/184-E）**：`FileIoHelper.getExportPath`、`JsBridgeGateway.resolveWritablePathInSandbox`/`resolvePathInSandbox`、`StockfishNative.loadEvalCacheSync` 在 `getFilesDir()`/`getCacheDir()` 返回 null 时提前返回空路径/空串或跳过缓存读取并记日志，`getSandboxRoot`/`getCacheRoot` 提供兜底；保留 `new File(filesDir, "export")` 字面形式以满足 round-179 夹具。避免存储不可用时抛 NPE 穿透桥接线程。
+- **启动失败与未捕获错误边界（184-B）**：设置导入、PGN 导入、硬件探测、autoConfig 还原四处线程启动捕获 `RuntimeException | OutOfMemoryError`，失败走明确回执（`onSettingsImportReadFailed` / `notifyPgnReadFailed`）或复位探测标志；设置导入 `validateSettings` 剥离单个 UTF-8 BOM，避免带 BOM 文件被当作无效设置。
+- **锁域与通知票据（184-C）**：`EngineService` 的 owner 发布与 WakeLock 获取合并到同一 `serviceOwnerLock` 临界段，锁顺序固定 `serviceOwnerLock → EngineService.class`；通知序列号使旧线程的迟到投递无法覆盖新通知或回退 `lastStatusInfo`。`MainActivity` 强制 flush 与去重 token 解耦，降低内存紧张/销毁时漏写风险；`stats.html` 宿主的 `StatsActivity` 镜像主页面 `FORCE_DARK_OFF` 反射保护，避免深色强制策略影响统计页可读性。
+- **桥接面收敛（184-E）**：移除 6 个零引用桥接方法，当前声明 103 个（`StockfishNative` 88 + `StatsActivity` 15）；`HapticManager` 缓存 `Vibrator` 可用性（184-F），避免每次触觉反馈重复系统服务查询。
 
 ## 隐私
 

@@ -123,7 +123,11 @@ public class JsBridgeGateway {
         String lower = canonical.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".so")) return null;
         try {
-            File filesDir = context.getFilesDir().getCanonicalFile();
+            // v1.2.4 round-184 (F-12): getFilesDir() may be null — reject the write
+            //   instead of throwing an NPE into the bridge thread.
+            File baseFilesDir = context.getFilesDir();
+            if (baseFilesDir == null) return null;
+            File filesDir = baseFilesDir.getCanonicalFile();
             File exportDir = new File(filesDir, "export").getCanonicalFile();
             String exportPath = exportDir.getPath();
             if (canonical.equals(exportPath)
@@ -165,20 +169,23 @@ public class JsBridgeGateway {
     public String resolvePathInSandbox(String path) {
         if (path == null || path.isEmpty()) return null;
         try {
+            // v1.2.4 round-184 (F-12): both roots are nullable; a null root simply
+            //   cannot contain the target, and when both are null the path is rejected.
+            File rawFilesDir = context.getFilesDir();
+            File rawCacheDir = context.getCacheDir();
+            if (rawFilesDir == null && rawCacheDir == null) return null;
             File target = new File(path).getCanonicalFile();
-            File filesDir = context.getFilesDir().getCanonicalFile();
-            File cacheDir = context.getCacheDir().getCanonicalFile();
             String targetPath = target.getPath();
-            String filesPath = filesDir.getPath();
-            String cachePath = cacheDir.getPath();
+            String filesPath = rawFilesDir != null ? rawFilesDir.getCanonicalFile().getPath() : null;
+            String cachePath = rawCacheDir != null ? rawCacheDir.getCanonicalFile().getPath() : null;
             // v1.2.1: 必须追加 File.separator 才允许 startsWith —— 否则
             //   /data/data/com.Regalia/files_evil/x 会通过 filesDir 检查
             //   （"files_evil".startsWith("files") == true），构成沙箱穿越。
             //   允许 equals(targetPath) 是因为 filesDir / cacheDir 自身合法。
-            boolean underFiles = targetPath.equals(filesPath)
-                    || targetPath.startsWith(filesPath + File.separator);
-            boolean underCache = targetPath.equals(cachePath)
-                    || targetPath.startsWith(cachePath + File.separator);
+            boolean underFiles = filesPath != null && (targetPath.equals(filesPath)
+                    || targetPath.startsWith(filesPath + File.separator));
+            boolean underCache = cachePath != null && (targetPath.equals(cachePath)
+                    || targetPath.startsWith(cachePath + File.separator));
             return (underFiles || underCache) ? targetPath : null;
         } catch (IOException e) {
             Log.w(TAG, "Path canonicalization failed: " + path, e); // mobsf-ignore: android_logging
@@ -286,13 +293,15 @@ public class JsBridgeGateway {
     //   the point of use. Dead validators that suggest non-existent
     //   protection are worse than no validators at all.
 
-    /** 获取沙箱根目录（filesDir） */
+    /** 获取沙箱根目录（filesDir）；v1.2.4 round-184（F-12）：null 时回退 cacheDir */
     public File getSandboxRoot() {
-        return context.getFilesDir();
+        File files = context.getFilesDir();
+        return files != null ? files : context.getCacheDir();
     }
 
-    /** 获取缓存目录 */
+    /** 获取缓存目录；v1.2.4 round-184（F-12）：null 时回退 filesDir */
     public File getCacheRoot() {
-        return context.getCacheDir();
+        File cache = context.getCacheDir();
+        return cache != null ? cache : context.getFilesDir();
     }
 }

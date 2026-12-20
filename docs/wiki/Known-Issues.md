@@ -49,9 +49,9 @@ PY
 
 ## 四、桥接面审计是持续任务
 
-当前共有 **<!-- fact:bridge-methods -->109<!-- /fact --> 个** `@JavascriptInterface` 方法声明，按唯一方法名计 **<!-- fact:bridge-method-names -->103<!-- /fact --> 个**。主对页 `StockfishNative` 为 **<!-- fact:bridge-methods-stockfish -->94<!-- /fact -->** 个，统计页 `StatsActivity` 为 **<!-- fact:bridge-methods-stats -->15<!-- /fact -->** 个；复算：`python3 verifier/v13/wiki-facts.py`。
+当前共有 **<!-- fact:bridge-methods -->103<!-- /fact --> 个** `@JavascriptInterface` 方法声明，按唯一方法名计 **<!-- fact:bridge-method-names -->97<!-- /fact --> 个**。主对页 `StockfishNative` 为 **<!-- fact:bridge-methods-stockfish -->88<!-- /fact -->** 个，统计页 `StatsActivity` 为 **<!-- fact:bridge-methods-stats -->15<!-- /fact -->** 个；复算：`python3 verifier/v13/wiki-facts.py`。
 
-**口径**：直接 `grep -o` 会把注释里的注解名也计入，不能当作方法声明数。JS 没有调用点也只是审计线索——方法可能由 Java 内部调用或供未来页面使用，不据此直接删除。任何新增桥接方法都应复核输入校验、线程、持久化与页面暴露范围，见 [架构](Architecture) 的「跨域契约」。
+**口径**：直接 `grep -o` 会把注释里的注解名也计入，不能当作方法声明数。JS 没有调用点也只是审计线索——方法可能由 Java 内部调用或供未来页面使用，不据此直接删除。任何新增桥接方法都应复核输入校验、线程、持久化与页面暴露范围，见 [架构](Architecture) 的「跨域契约」。**round-184 更新**：本轮对全仓 JS/HTML/verifier/assets 复核确认零引用后，删除了 `StockfishNative` 中 6 个桥接方法（`requestMultiPV`/`getMultiPVResult`/`isAutoConfig`/`deletePGNCache`/`getPGNCacheTags`/`setHapticEnabled`）与只写字段 `_lastMultiPVJson`，声明数由 109 收敛到 103（`StockfishNative` 94→88，`StatsActivity` 15 不变）；`isAutoConfigEnabled` 回调与仍在用的 `deletePGNCaches` 等保留。
 
 ## 五、构建指纹必须复算，历史文档值不是当前指针
 

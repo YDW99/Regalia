@@ -3,6 +3,23 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-184 当前发布身份（2026-12-20）— Current release identity
+
+| 项目 | 当前值 |
+|---|---|
+| versionName / versionCode | `1.2.4` / `10204` |
+| ABI | `arm64-v8a` only（minSdk 23 / target & compileSdk 35 / NDK 27.2.12479018 / CMake 3.31.6） |
+| `src/main/assets/chess.html` | **34,254 LF / 2,105,333 B** / SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`（round-184 未重建，沿用 round-182 值） |
+| Stockfish engine | official `sf_19` `stockfish-android-arm64-universal`（`libstockfish.so`）— 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| 签名 | release keystore（alias `regalia`），v1 + v2 + v3 三签；签名材料不入库 |
+| 16KB page size | 引擎二进制保持官方 `sf_19` 原字节、不重链接（4KB 对齐），16KB 设备不在支持范围（见 PRIVACY.md / Known-Issues） |
+| APK 内 native 库 | 恰好三个：`libstockfish.so`、`libengine_bridge.so`（本仓 `engine_jni.cpp` 构建）、`libc++_shared.so` |
+| 桥接 API 规模 | `@JavascriptInterface` 声明 **103** 个（唯一方法名 97）；`StockfishNative` **88** + `StatsActivity` **15** = 103（round-184 移除 6 个零引用方法后由 109→103） |
+
+> round-184（184-A–184-F）只改动 Java 业务源与验证器/文档，未改 `chess.src/`、`build.gradle`、workflow 或版本号，`chess.html` 与签名/引擎身份均未改变。桥接 API 收敛：`StockfishNative` 移除全仓零引用的 `requestMultiPV`、`getMultiPVResult`、`isAutoConfig`、`deletePGNCache`、`getPGNCacheTags`、`setHapticEnabled`（以及只写缓存 `_lastMultiPVJson`），保留 `deletePGNCaches`、`setShowWDL`、`setLimitStrength`、`setElo` 等在用方法；`isAutoConfigEnabled` 是 JS 回调，不属于桥接方法。稳定性变更包括：持久化拒绝早退、难度去重、线程 `start()` 异常边界、设置导入 BOM 剥离、URL 日志脱敏、存储根 null 防护、强制 flush 不消费 token、`EngineService` 统一锁顺序与通知序号、`StatsActivity` `FORCE_DARK_OFF` 镜像、`HapticManager` Vibrator 缓存。
+>
+> 验证：`round114-run-all.py` 18 scripts / 1113 assertions（含新增 `round184-fix-contract-test.js` 42 条），`round115-run-all.py` 5 scripts / 194 PASS，`round112-run-all.py` 8 checks / 222 子检查，`round116-run-all.py` 3 scripts / 37 assertions，`source-checks.py` 28/28，`atomic-file-store-test.py` 20/20，`syntax-checks.py` OK，v13/v11 source-gate 40/40 与 27/27，integration 20/20 与 19/19，wiki-facts/wiki-links/wiki-ledger OK。环境为 JDK 17 + Node 24 的 host-Java/静态契约验证；本轮未运行 Android Gradle 编译、真机或 APK 构建（无 Android SDK/设备），故 Java 变更由源码契约断言与 CI 继续验证。
+
 ## v1.2.4 round-183 当前发布身份（2026-12-20）— Current release identity
 
 | 项目 | 当前值 |

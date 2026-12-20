@@ -442,6 +442,46 @@ public class StatsActivity extends Activity {
         _lastFontScale = getResources().getConfiguration().fontScale;
         settings.setTextZoom(Math.round(100 * _lastFontScale));
 
+        // v1.2.4 round-184 (F-06): mirror MainActivity's WebView force-dark off block.
+        //   Both activities use a dark platform Theme; OEM dark-mode force-dark would
+        //   invert the page's already-dark colours into unreadable black-on-black.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            try {
+                settings.setForceDark(WebSettings.FORCE_DARK_OFF);
+            } catch (Throwable e) {
+                // setForceDark is deprecated in API 33+ but still functional; some OEM
+                // WebViews throw — keep parity with MainActivity and catch silently.
+                Log.w(TAG, "setForceDark failed (may be deprecated)", e);
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                boolean strategySet = false;
+                // Try release API name first: setForceDarkStrategy
+                try {
+                    java.lang.reflect.Method method = WebSettings.class.getMethod("setForceDarkStrategy", int.class);
+                    method.invoke(settings, 0); // FORCE_DARK_ONLY_ON_WEB_THEME_SUPPORT = 0
+                    strategySet = true;
+                    Log.d(TAG, "setForceDarkStrategy(0) applied");
+                } catch (NoSuchMethodException e) {
+                    Log.d(TAG, "setForceDarkStrategy not found, trying setForceDarkBehavior");
+                } catch (Throwable e) {
+                    Log.w(TAG, "setForceDarkStrategy failed", e);
+                }
+                // Fallback: try beta API name: setForceDarkBehavior
+                if (!strategySet) {
+                    try {
+                        java.lang.reflect.Method method = WebSettings.class.getMethod("setForceDarkBehavior", int.class);
+                        method.invoke(settings, 0);
+                        strategySet = true;
+                        Log.d(TAG, "setForceDarkBehavior(0) applied");
+                    } catch (NoSuchMethodException e) {
+                        Log.d(TAG, "Neither setForceDarkStrategy nor setForceDarkBehavior found — device may not support it");
+                    } catch (Throwable e) {
+                        Log.w(TAG, "setForceDarkBehavior failed", e);
+                    }
+                }
+            }
+        }
+
         // Register a minimal JS bridge for the stats page.
         // v1.2.3 note (Round 17 P1-5 false-positive clarification): The
         //   anonymous Object captures the outer StatsActivity, creating a
@@ -822,7 +862,8 @@ public class StatsActivity extends Activity {
                 Uri parsed = Uri.parse(trimmed);
                 String scheme = parsed.getScheme();
                 if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
-                    Log.w(TAG, "openUrlInBrowser rejected non-http(s) URL: " + trimmed); // mobsf-ignore: android_logging
+                    // v1.2.4 round-184 (F-10): log only scheme://host, never the full URL/query.
+                    Log.w(TAG, "openUrlInBrowser rejected non-http(s) URL: " + FileIoHelper.redactUrlForLog(trimmed)); // mobsf-ignore: android_logging
                     return;
                 } // mobsf-ignore: android_logging
                 try {
@@ -841,14 +882,14 @@ public class StatsActivity extends Activity {
                         @Override public void run() {
                             try {
                                 startActivity(intent);
-                                Log.i(TAG, "Opened external URL in browser: " + trimmed); // mobsf-ignore: android_logging
+                                Log.i(TAG, "Opened external URL in browser: " + FileIoHelper.redactUrlForLog(trimmed)); // mobsf-ignore: android_logging
                             } catch (Throwable e) {
-                                Log.e(TAG, "openUrlInBrowser failed for: " + trimmed, e); // mobsf-ignore: android_logging
+                                Log.e(TAG, "openUrlInBrowser failed for: " + FileIoHelper.redactUrlForLog(trimmed), e); // mobsf-ignore: android_logging
                             } // mobsf-ignore: android_logging
                         }
                     });
                 } catch (Throwable e) {
-                    Log.e(TAG, "openUrlInBrowser failed for: " + trimmed, e); // mobsf-ignore: android_logging
+                    Log.e(TAG, "openUrlInBrowser failed for: " + FileIoHelper.redactUrlForLog(trimmed), e); // mobsf-ignore: android_logging
                 } // mobsf-ignore: android_logging
             }
         }, "AndroidBridge");
@@ -988,7 +1029,7 @@ public class StatsActivity extends Activity {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(intent);
             } catch (Throwable e) {
-                Log.w(TAG, "Failed to open external URL from stats WebView: " + url, e); // mobsf-ignore: android_logging
+                Log.w(TAG, "Failed to open external URL from stats WebView: " + FileIoHelper.redactUrlForLog(url), e); // mobsf-ignore: android_logging
             }
             return true;
         }

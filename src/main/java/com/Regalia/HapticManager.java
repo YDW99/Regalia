@@ -142,7 +142,24 @@ public class HapticManager {
     private final java.util.concurrent.atomic.AtomicReference<Cache> _systemHapticCache =
             new java.util.concurrent.atomic.AtomicReference<>(null);
 
-    public void performHaptic(String type) {
+    // v1.2.4 round-184 (F-09): cache the resolved Vibrator instance AND the
+    //   hasVibrator() capability result. performHaptic() used to call
+    //   getSystemService() + getDefaultVibrator() + hasVibrator() on every tap;
+    //   the service handle is a process-wide Binder proxy and hasVibrator() is
+    //   a synchronous IPC, so the capability is resolved once and reused.
+    //   volatile: performHaptic arrives on the main thread, JS bridge threads
+    //   may probe concurrently; resolution is idempotent so a benign race can
+    //   at worst resolve twice.
+    private volatile android.os.Vibrator _cachedVibrator = null;
+    private volatile boolean _vibratorChecked = false;
+    private volatile boolean _vibratorAvailable = false;
+
+    /** v1.2.4 round-184 (F-09): lazily resolve and cache the Vibrator + capability. */
+    private android.os.Vibrator resolveVibrator() {
+        if (_vibratorChecked) {
+            return _vibratorAvailable ? _cachedVibrator : null;
+        }
+        if (context == null) return null;
         try {
             // v1.2.3 round-44 (D8): API 31+ 弃用了 VIBRATOR_SERVICE 直接返回的
             //   Vibrator，改走 VibratorManager.getDefaultVibrator()；旧分支
@@ -155,7 +172,24 @@ public class HapticManager {
             } else {
                 vibrator = (android.os.Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
             }
-            if (vibrator == null || !vibrator.hasVibrator()) return;
+            boolean available = vibrator != null && vibrator.hasVibrator();
+            _cachedVibrator = available ? vibrator : null;
+            _vibratorAvailable = available;
+            _vibratorChecked = true;
+            return _cachedVibrator;
+        } catch (Exception e) {
+            // v1.2.3 (S1181): getSystemService / hasVibrator throw RuntimeException
+            //   subtypes at most — log and retry on the next call.
+            Log.w(TAG, "resolveVibrator failed: " + e.getMessage()); // mobsf-ignore: android_logging
+            return null;
+        }
+    }
+
+    public void performHaptic(String type) {
+        try {
+            // v1.2.4 round-184 (F-09): one cached lookup instead of per-tap IPC.
+            android.os.Vibrator vibrator = resolveVibrator();
+            if (vibrator == null) return;
 
             if (!isHapticEnabled()) return;
 

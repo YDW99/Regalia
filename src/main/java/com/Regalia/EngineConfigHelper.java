@@ -98,6 +98,42 @@ public class EngineConfigHelper {
      */
     private volatile int _cachedBigCoreCount = -1;
 
+    // v1.2.4 round-184 (F-08): the (limitElo, elo, skillLevel) triple most recently
+    //   persisted AND dispatched by setGameDifficulty(). Guarded by _engineOptionSendLock.
+    //   _difficultyApplied=false means unknown/stale so the next call always re-sends.
+    //   Invalidated by clearLastApplied(), applySettings() and every explicit strength
+    //   setter (skills / limitElo / elo / import) so a new engine process or a changed
+    //   option always receives a fresh setoption pair before the next AI move.
+    private boolean _difficultyApplied = false;
+    private boolean _lastDifficultyLimitElo = false;
+    private int _lastDifficultyElo = -1;
+    private int _lastDifficultySkill = -1;
+
+    /** round-184 (F-08): caller holds _engineOptionSendLock. Checks the stored pair under
+     *  _limitEloPairLock (same lock order as the send path) and the last dispatched triple. */
+    private boolean difficultyMatchesLocked(boolean targetLimit, int targetElo, int targetSkill) {
+        if (!_difficultyApplied) return false;
+        if (_lastDifficultyLimitElo != targetLimit || _lastDifficultyElo != targetElo
+                || _lastDifficultySkill != targetSkill) return false;
+        synchronized (_limitEloPairLock) {
+            return callbacks.getEngineLimitElo() == targetLimit && callbacks.getEngineElo() == targetElo;
+        }
+    }
+
+    /** round-184 (F-08): caller holds _engineOptionSendLock. Records a dispatched triple. */
+    private void recordDifficultyLocked(boolean limitElo, int elo, int skillLevel) {
+        _difficultyApplied = true;
+        _lastDifficultyLimitElo = limitElo;
+        _lastDifficultyElo = elo;
+        _lastDifficultySkill = skillLevel;
+    }
+
+    /** round-184 (F-08): caller holds _engineOptionSendLock. Any explicit write or failed
+     *  send invalidates the record so the next setGameDifficulty() re-dispatches. */
+    private void invalidateDifficultyLocked() {
+        _difficultyApplied = false;
+    }
+
     /**
      * v1.2.3 round-44 (C8): hardware-detection in-flight dedup guard.
      * After detectHardwareAndConfigure was made asynchronous, rapid repeated
@@ -592,7 +628,10 @@ public class EngineConfigHelper {
         //   switch went OFF); only the UCI restore moves to a background thread.
         final boolean _restoreManual;
         synchronized (_autoConfigLock) {
-            persistField(callbacks.setAutoConfigField(enabled), "autoConfig");
+            // v1.2.4 round-184 (F-01): a refused persist aborts the whole switch change —
+            //   no "Auto config enabled/disabled" success log, no detection launch, no
+            //   manual-restore thread for a state that was never saved.
+            if (!persistField(callbacks.setAutoConfigField(enabled), "autoConfig")) return;
             Log.i(TAG, "Auto config " + (enabled ? "enabled" : "disabled"));
             _restoreManual = !enabled && callbacks.isEngineReady();
             if (enabled && callbacks.isEngineReady()) {
@@ -670,7 +709,14 @@ public class EngineConfigHelper {
                 }
             }, "Regalia-AutoConfigRestore");
             t.setDaemon(true);
-            t.start();
+            try {
+                t.start();
+            } catch (RuntimeException | OutOfMemoryError startError) {
+                // v1.2.4 round-184 (F-02): a failed launch must not escape into the JS
+                //   bridge thread; the switch stays OFF and the manual values remain
+                //   persisted for the next applySettings() / engine start.
+                Log.w(TAG, "autoConfig OFF manual restore thread failed to start", startError);
+            }
         }
     }
 
@@ -706,7 +752,15 @@ public class EngineConfigHelper {
             }
         }, "Regalia-HwDetect");
         t.setDaemon(true);
-        t.start();
+        try {
+            t.start();
+        } catch (RuntimeException | OutOfMemoryError startError) {
+            // v1.2.4 round-184 (F-02): reset the in-flight guard so a later request can
+            //   retry; the switch stays ON and the next applySettings() / engine start
+            //   re-runs detection. Static log only (no path/URI/content).
+            _detectInFlight.set(false);
+            Log.w(TAG, "hardware detection thread failed to start", startError);
+        }
     }
 
     /**
@@ -1078,6 +1132,8 @@ public class EngineConfigHelper {
             replaceLastBatch(null);
             _lastBatchThreadsIdx = -1;
             _lastBatchHashIdx = -1;
+            // v1.2.4 round-184 (F-08): a new engine process has applied no difficulty yet.
+            invalidateDifficultyLocked();
         }
     }
 
@@ -1269,6 +1325,10 @@ public class EngineConfigHelper {
                 }
             }
             result = callbacks.sendSetOptionBatch(batch);
+            // v1.2.4 round-184 (F-08): the batch re-asserts Skill Level / LimitStrength / Elo,
+            //   so any previous setGameDifficulty() record is no longer a faithful mirror of
+            //   what the live engine holds.
+            invalidateDifficultyLocked();
             // v1.2.4 round-124 (B3): only an option that actually reached the
             //   engine may update the record. The old "failed name" test recorded
             //   a Hash that was never sent (the batch aborted on Threads) and
@@ -1532,6 +1592,9 @@ public class EngineConfigHelper {
             //   lock, per the round-105 T-03 protocol (persist outside, send inside).
             synchronized (_engineOptionSendLock) {
                 sendSingleOptionNoWait("Skill Level", String.valueOf(level));
+                // v1.2.4 round-184 (F-08): the difficulty dedup record must not claim the
+                //   old skill is still live after an explicit Skill Level write.
+                invalidateDifficultyLocked();
             }
         }
         return level;
@@ -1600,6 +1663,8 @@ public class EngineConfigHelper {
                 if (currentLimit) {
                     callbacks.sendUciCommand(UCI_SETOPTION_ELO_PREFIX + currentElo);
                 }
+                // v1.2.4 round-184 (F-08): explicit pair write invalidates the difficulty dedup.
+                invalidateDifficultyLocked();
             }
         }
         // v1.2.4 round-181 (D01): report the value that actually survived persistence
@@ -1641,6 +1706,8 @@ public class EngineConfigHelper {
                 if (limitElo) {
                     sendSingleOptionNoWait("UCI_Elo", String.valueOf(currentElo));
                 }
+                // v1.2.4 round-184 (F-08): explicit Elo write invalidates the difficulty dedup.
+                invalidateDifficultyLocked();
             }
         }
     }
@@ -1688,6 +1755,12 @@ public class EngineConfigHelper {
         //   callback side is fixed here and the debt is annotated.
         final boolean limitEloForJs;
         final int eloForJs;
+        // v1.2.4 round-184 (F-08): each branch compares the stored (limitElo, elo) pair AND
+        //   the last dispatched (limitElo, elo, skillLevel) triple under _engineOptionSendLock
+        //   before writing preferences / sending UCI / posting the receipt. A per-move AI
+        //   difficulty call that changes nothing now returns immediately; clearLastApplied(),
+        //   applySettings() and every explicit strength setter invalidate the record so a
+        //   new engine process or a changed option always re-dispatches.
         if (level >= 1 && level <= 6) {
             // v1.2.3 round-13 (P3): removed dead `: 1500` ternary fallback.
             //   The outer guard restricts level to [1, 6] and ELO_MAP has
@@ -1702,20 +1775,27 @@ public class EngineConfigHelper {
             //   rollback restored the stored switch but still sent UCI_LimitStrength true /
             //   UCI_Elo and the JS receipt, leaving the runtime at true while disk said false.
             //   Same return semantics as setEngineLimitElo().
-            boolean pairSaved = false;
-            synchronized (_limitEloPairLock) {
-                // v1.2.4 round-171 (#43): same pair rollback as setEngineLimitElo — a refused Elo
-                //   write must not leave the switch turned on with the old Elo.
-                final boolean prevLimit = callbacks.getEngineLimitElo();
-                if (persistField(callbacks.setLimitEloField(true), PREF_LIMIT_ELO)) {
-                    pairSaved = persistField(callbacks.setEloField(elo), "elo");
-                    if (!pairSaved && !prevLimit && !callbacks.setLimitEloField(prevLimit)) {
-                        Log.w(TAG, "failed to roll back limitElo switch after preset elo save refusal");
+            synchronized (_engineOptionSendLock) {
+                // v1.2.4 round-184 (F-08): dedup check + persistence share the send lock so
+                //   a repeat difficulty call cannot race a concurrent explicit setter.
+                final int skillForLevel = callbacks.getEngineSkillLevel();
+                if (difficultyMatchesLocked(true, elo, skillForLevel)) return;
+                boolean pairSaved = false;
+                synchronized (_limitEloPairLock) {
+                    // v1.2.4 round-171 (#43): same pair rollback as setEngineLimitElo — a refused Elo
+                    //   write must not leave the switch turned on with the old Elo.
+                    final boolean prevLimit = callbacks.getEngineLimitElo();
+                    if (persistField(callbacks.setLimitEloField(true), PREF_LIMIT_ELO)) {
+                        pairSaved = persistField(callbacks.setEloField(elo), "elo");
+                        if (!pairSaved && !prevLimit && !callbacks.setLimitEloField(prevLimit)) {
+                            Log.w(TAG, "failed to roll back limitElo switch after preset elo save refusal");
+                        }
                     }
                 }
-            }
-            if (!pairSaved) return;
-            synchronized (_engineOptionSendLock) {
+                if (!pairSaved) {
+                    invalidateDifficultyLocked();
+                    return;
+                }
                 // v1.2.4 round-175 (P1-03): send the pair that is CURRENTLY stored
                 //   under the send lock; a concurrent setElo/setEngineLimitElo that
                 //   persisted while this call waited must win consistently with the
@@ -1734,6 +1814,7 @@ public class EngineConfigHelper {
                 }
                 limitEloForJs = storedLimit;
                 eloForJs = storedElo;
+                recordDifficultyLocked(storedLimit, storedElo, skillForLevel);
                 // v1.2.4 round-169 (J58): receipt enqueued under the same lock as the commands.
                 callbacks.postJsCallback("onGameDifficultyChanged", limitEloForJs, eloForJs);
             }
@@ -1743,13 +1824,15 @@ public class EngineConfigHelper {
             //   overwrote a manually set Elo, and the else branch turned "Limit Elo" off.
             // v1.2.4 round-131: the stored pair is read INSIDE the send lock, so the values
             //   this branch sends are the ones it also reports to JS.
-            final boolean storedLimit;
-            final int storedElo;
             synchronized (_engineOptionSendLock) {
+                final boolean storedLimit;
+                final int storedElo;
                 synchronized (_limitEloPairLock) {
                     storedLimit = callbacks.getEngineLimitElo();
                     storedElo = callbacks.getEngineElo();
                 }
+                final int skillForLevel = callbacks.getEngineSkillLevel();
+                if (difficultyMatchesLocked(storedLimit, storedElo, skillForLevel)) return;
                 if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                     callbacks.sendUciCommand("setoption name UCI_LimitStrength value " + storedLimit);
                 }
@@ -1758,12 +1841,13 @@ public class EngineConfigHelper {
                         callbacks.sendUciCommand(UCI_SETOPTION_ELO_PREFIX + storedElo);
                     }
                 } else if (callbacks.engineSupportsOption("Skill Level")) {
-                    callbacks.sendUciCommand("setoption name Skill Level value " + callbacks.getEngineSkillLevel());
+                    callbacks.sendUciCommand("setoption name Skill Level value " + skillForLevel);
                 }
                 // v1.2.4 round-169 (J58): the reported pair is the one this section sent, and the
                 //   receipt is enqueued here, under the same lock.
                 limitEloForJs = storedLimit;
                 eloForJs = storedElo;
+                recordDifficultyLocked(storedLimit, storedElo, skillForLevel);
                 callbacks.postJsCallback("onGameDifficultyChanged", limitEloForJs, eloForJs);
             }
         } else {
@@ -1773,16 +1857,30 @@ public class EngineConfigHelper {
             //   above — a pre-lock snapshot could report an Elo a concurrent
             //   setEngineLimitElo() had already replaced, so the panel showed the old value.
             synchronized (_engineOptionSendLock) {
+                final int skillForLevel = callbacks.getEngineSkillLevel();
+                final boolean storedLimitBefore;
+                final int retainedEloBefore;
                 synchronized (_limitEloPairLock) {
-                    persistField(callbacks.setLimitEloField(false), PREF_LIMIT_ELO);
+                    storedLimitBefore = callbacks.getEngineLimitElo();
+                    retainedEloBefore = callbacks.getEngineElo();
+                }
+                if (difficultyMatchesLocked(false, retainedEloBefore, skillForLevel)) return;
+                synchronized (_limitEloPairLock) {
+                    // v1.2.4 round-184 (F-01): a refused limitElo-off save aborts the branch —
+                    //   no UCI_LimitStrength false / Skill Level send and no JS receipt.
+                    if (!persistField(callbacks.setLimitEloField(false), PREF_LIMIT_ELO)) {
+                        invalidateDifficultyLocked();
+                        return;
+                    }
                     eloForJs = callbacks.getEngineElo(); // field preserved for UI display
                 }
                 if (callbacks.engineSupportsOption("UCI_LimitStrength")) {
                     callbacks.sendUciCommand("setoption name UCI_LimitStrength value false");
                 }
                 if (callbacks.engineSupportsOption("Skill Level")) {
-                    callbacks.sendUciCommand("setoption name Skill Level value " + callbacks.getEngineSkillLevel());
+                    callbacks.sendUciCommand("setoption name Skill Level value " + skillForLevel);
                 }
+                recordDifficultyLocked(false, eloForJs, skillForLevel);
                 // v1.2.4 round-169 (J58): the off-branch's receipt (limit=false + the retained
                 //   Elo read above) is enqueued under the same send lock as its commands.
                 callbacks.postJsCallback("onGameDifficultyChanged", limitEloForJs, eloForJs);

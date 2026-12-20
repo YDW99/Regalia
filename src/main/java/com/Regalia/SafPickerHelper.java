@@ -747,7 +747,8 @@ public class SafPickerHelper {
              OutputStreamWriter writer = new OutputStreamWriter(autoClose, "UTF-8")) {
             writer.write(content);
             writer.flush();
-            Log.i(TAG, "Exported via SAF to: " + uri.toString()); // mobsf-ignore: android_logging
+            // v1.2.4 round-184 (F-10): log only scheme://authority, never the document path.
+            Log.i(TAG, "Exported via SAF to: " + FileIoHelper.redactUrlForLog(uri.toString())); // mobsf-ignore: android_logging
         }
     }
 
@@ -1082,7 +1083,27 @@ public class SafPickerHelper {
             }
         }, "regalia-saf-settings-read");
         settingsReadThread.setDaemon(true);
-        settingsReadThread.start();
+        try {
+            settingsReadThread.start();
+        } catch (RuntimeException | OutOfMemoryError startError) {
+            // v1.2.4 round-184 (F-02): a failed thread launch must not leave the page
+            //   loading forever — reuse the worker's onSettingsImportReadFailed receipt.
+            Log.e(TAG, "handleImportResult failed to start", startError);
+            if (gen != _settingsImportGen.get()) return;
+            if (callbacks == null) {
+                Log.w(TAG, "settings import failed to start with null callbacks"); // mobsf-ignore: android_logging
+                return;
+            }
+            final String failedMsg = isEnglishMode()
+                    ? "Failed to read settings file"
+                    : "\u8bbe\u7f6e\u6587\u4ef6\u8bfb\u53d6\u5931\u8d25";
+            final String failedMsgJs = callbacks.escapeJsString(failedMsg);
+            callbacks.postJsCallback(
+                    "if(typeof onSettingsImportReadFailed==='function'){"
+                    + "try{onSettingsImportReadFailed(" + gen + "," + failedMsgJs + ");}"
+                    + "catch(e){}}"
+                    + "else if(typeof showToast==='function'){showToast(" + failedMsgJs + ");}");
+        }
     }
 
     /** 处理 SAF PGN 导入结果 */
@@ -1181,7 +1202,17 @@ public class SafPickerHelper {
             _pgnReadThread = readWorker;
         }
         readWorker.setDaemon(true);
-        readWorker.start();
+        try {
+            readWorker.start();
+        } catch (RuntimeException | OutOfMemoryError startError) {
+            // v1.2.4 round-184 (F-02): OutOfMemoryError used to escape onActivityResult's
+            //   catch(Exception); clear the registration and deliver the usual failure receipt.
+            Log.e(TAG, "handlePGNImportResult thread failed to start", startError);
+            synchronized (_pgnRequestLock) {
+                if (_pgnReadThread == readWorker) _pgnReadThread = null;
+            }
+            if (callbacks != null) notifyPgnReadFailed(requestId, readGeneration);
+        }
     }
 
     /**

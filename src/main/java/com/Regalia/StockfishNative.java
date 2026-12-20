@@ -852,7 +852,6 @@ public class StockfishNative {
     );
 
     // v18.4.1: MultiPV analysis results
-    private volatile String _lastMultiPVJson = "[]";
     private volatile String _lastPonderMove = null;
     private volatile boolean _isPondering = false;
     // FIX: Flag to indicate that a ponder stop is in progress and the resulting
@@ -2549,14 +2548,6 @@ public class StockfishNative {
     @JavascriptInterface
     public void requestEngineEval(final String fen) {
         engineEval(fen);
-    }
-
-    /**
-     * v18.5.0: Alias for getMultiPVResult — matches the JS API contract.
-     */
-    @JavascriptInterface
-    public String requestMultiPV() {
-        return getMultiPVResult();
     }
 
     /**
@@ -4717,7 +4708,8 @@ public class StockfishNative {
             evalFen = _lastEvalFen;
             evalSessionId = _engineSessionId;
             multiPVJson = buildMultiPVJson(uciMove);
-            _lastMultiPVJson = multiPVJson;
+            // v1.2.4 round-184 (F-07): the write-only MultiPV JSON cache was removed with
+            //   its only reader getMultiPVResult(); results reach JS via the MultiPV callbacks.
             // v1.2.4 round-131: this search is over — clear ITS throttled MultiPV payloads on BOTH
             //   the stashed and the direct-delivery path, so a later buildMultiPVJson() cannot carry
             //   an index from this search into the next result.
@@ -6535,11 +6527,6 @@ public class StockfishNative {
         _engineConfigHelper.setAutoConfig(enabled);
     }
 
-    @JavascriptInterface
-    public boolean isAutoConfig() {
-        return autoConfigEnabled;
-    }
-
     /**
      * P1 FIX: Check if the current engine supports a given UCI option name.
      * Uses the cached supportedOptionNames Set for O(1) lookup instead of
@@ -7245,7 +7232,13 @@ public class StockfishNative {
     @JavascriptInterface
     public String loadEvalCacheSync() {
         try {
-            File file = new File(context.getFilesDir(), EVAL_CACHE_FILE);
+            // v1.2.4 round-184 (F-12): getFilesDir() may be null — treat as "no cache".
+            File filesDir = context.getFilesDir();
+            if (filesDir == null) {
+                Log.w(TAG, "loadEvalCacheSync skipped: getFilesDir() returned null"); // mobsf-ignore: android_logging
+                return null;
+            }
+            File file = new File(filesDir, EVAL_CACHE_FILE);
             if (!file.exists() || !file.isFile()) return null;
             if (file.length() > MAX_EVAL_CACHE_WRITE_BYTES) {
                 Log.w(TAG, "loadEvalCacheSync refused: file exceeds per-file cap (" + file.length() + " bytes)"); // mobsf-ignore: android_logging
@@ -7356,11 +7349,6 @@ public class StockfishNative {
     }
 
     @JavascriptInterface
-    public boolean deletePGNCache(String name) {
-        return _pgnCacheManager.delete(name);
-    }
-
-    @JavascriptInterface
     public int deletePGNCaches(String namesJson) {
         return _pgnCacheManager.deleteBatch(namesJson);
     }
@@ -7381,17 +7369,7 @@ public class StockfishNative {
         return _pgnCacheManager.setTags(name, tagsJson);
     }
 
-    @JavascriptInterface
-    public String getPGNCacheTags(String name) {
-        return _pgnCacheManager.getTags(name);
-    }
-
     // ===================== MULTIPV / WDL / SKILL =====================
-
-    @JavascriptInterface
-    public String getMultiPVResult() {
-        return _lastMultiPVJson;
-    }
 
     @JavascriptInterface
     public void setEngineShowWDL(boolean enabled) {
@@ -7495,14 +7473,6 @@ public class StockfishNative {
     }
 
 
-    @JavascriptInterface
-    public void setHapticEnabled(boolean enabled) {
-        saveBoolSetting("hapticFeedbackEnabled", enabled);
-        Log.i(TAG, "Haptic feedback preference set to: " + enabled); // mobsf-ignore: android_logging
-    }
-
-
-
     // ===================== ASSET LOADING =====================
     // v1.2.0 Phase 73+: Delegated to FileIoHelper
 
@@ -7538,7 +7508,8 @@ public class StockfishNative {
         //   which are valid per RFC 3986 §3.1 (scheme is case-insensitive).
         //   The previous case-sensitive startsWith() rejected these URLs.
         if (!isHttpUrl(trimmed)) {
-            Log.w(TAG, "openUrlInBrowser rejected non-http(s) URL: " + trimmed); // mobsf-ignore: android_logging
+            // v1.2.4 round-184 (F-10): never log the full rejected URL (query/credentials).
+            Log.w(TAG, "openUrlInBrowser rejected non-http(s) URL: " + FileIoHelper.redactUrlForLog(trimmed)); // mobsf-ignore: android_logging
             return;
         } // mobsf-ignore: android_logging
         try {
@@ -7556,9 +7527,10 @@ public class StockfishNative {
             //   handlers — not a hard package allow-list.
             intent.addCategory(Intent.CATEGORY_BROWSABLE);
             context.startActivity(intent);
-            Log.i(TAG, "Opened external URL in browser: " + trimmed); // mobsf-ignore: android_logging
+            // v1.2.4 round-184 (F-10): log only scheme://host, never the full URL.
+            Log.i(TAG, "Opened external URL in browser: " + FileIoHelper.redactUrlForLog(trimmed)); // mobsf-ignore: android_logging
         } catch (Throwable e) {
-            Log.e(TAG, "openUrlInBrowser failed for: " + trimmed, e); // mobsf-ignore: android_logging
+            Log.e(TAG, "openUrlInBrowser failed for: " + FileIoHelper.redactUrlForLog(trimmed), e); // mobsf-ignore: android_logging
         } // mobsf-ignore: android_logging
     }
 

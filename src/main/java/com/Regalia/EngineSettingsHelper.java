@@ -571,6 +571,13 @@ public class EngineSettingsHelper {
      */
     private List<PendingSetting> validateSettings(String txtContent) {
         List<PendingSetting> pending = new ArrayList<>();
+        // v1.2.4 round-184 (F-03): a UTF-8 BOM makes the first key unparseable
+        //   ("\uFEFFengine.threads" != "engine.threads") and rejected the whole import.
+        //   Strip ONE leading BOM before splitting so line numbers and every non-BOM
+        //   file stay byte-for-byte identical (mirrors tablebase.js's 0xFEFF handling).
+        if (!txtContent.isEmpty() && txtContent.charAt(0) == '\uFEFF') {
+            txtContent = txtContent.substring(1);
+        }
         // v1.2.3 round-80 (CodeRabbit PR#60 re-review): the parser accepts bare
         //   CR, LF and CRLF. Round-79's chunked readTextFile returns \r faithfully
         //   and the old split("\\r?\\n") did not split a bare-CR file —

@@ -1528,10 +1528,11 @@ public class MainActivity extends Activity {
                 && nowElapsedMs - dispatchedAtElapsedMs < STATS_IMPORT_HANDOFF_TIMEOUT_MS;
     }
 
-    // v1.2.3 round-44 (B1/B7): dedup flag — at most one flush per
-    //   backgrounding episode (pause->stop->destroy chains would otherwise
-    //   flush 3x). Reset in onResume. onDestroy bypasses the dedup via
-    //   force=true so the FINAL flush is never skipped.
+    // v1.2.3 round-44 (B1/B7): dedup token — at most one flush per backgrounding
+    //   episode (pause->stop chains would otherwise flush 3x). Reset in onResume.
+    //   v1.2.4 round-184 (F-04): ONLY the backgrounding entry (onPause / onStop /
+    //   onUserLeaveHint) sets this token; onTrimMemory / onSaveInstanceState use
+    //   flushAllStateForced() and never consume it; onDestroy flushes unconditionally.
     private volatile boolean flushedSinceResume = false;
 
     // v1.2.3 round-51 (BG-1): true between onResume and onPause. Read by
@@ -1591,17 +1592,22 @@ public class MainActivity extends Activity {
      *   for the paths where the callback never fires (WebView being torn
      *   down, renderer gone) — an extra empty commit() is idempotent.
      *
-     * @param reason caller tag for logging
-     * @param force  when true (onDestroy only), flush even if already flushed
-     *               since resume — the destroy flush is the last chance before
-     *               process death and must not be deduped away.
+     * @param reason      caller tag for logging
+     * @param force       when true skip the dedup check (foreground-triggered idempotent
+     *                    refreshes and the final destroy flush always run)
+     * @param markFlushed when true (backgrounding entry only: onPause/onStop/
+     *                    onUserLeaveHint) consume the per-episode dedup token; a forced
+     *                    refresh never changes the token so a later backgrounding still
+     *                    performs its own flush.
      */
-    private void flushAllState(final String reason, boolean force) {
+    private void flushAllState(final String reason, boolean force, boolean markFlushed) {
         if (!force && flushedSinceResume) {
             Log.d(TAG, "flushAllState(" + reason + ") skipped — already flushed since resume"); // mobsf-ignore: android_logging
             return;
         }
-        flushedSinceResume = true;
+        if (markFlushed) {
+            flushedSinceResume = true;
+        }
         // v1.2.4 round-108 (B-10): one flush, in the documented order.
         //   The unconditional direct flushSharedPreferencesQueue(reason) that
         //   used to sit after this block is REMOVED. It ran synchronously before
@@ -1685,8 +1691,17 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Backgrounding entry (onPause / onStop / onUserLeaveHint): deduplicated per
+     *  foreground episode by flushedSinceResume (v1.2.4 round-184 F-04). */
     private void flushAllState(String reason) {
-        flushAllState(reason, false);
+        flushAllState(reason, false, true);
+    }
+
+    /** v1.2.4 round-184 (F-04): idempotent forced refresh for foreground triggers
+     *  (onTrimMemory / onSaveInstanceState) and the final onDestroy flush. Never
+     *  consumes the backgrounding dedup token. */
+    private void flushAllStateForced(String reason) {
+        flushAllState(reason, true, false);
     }
 
     /**
@@ -1875,7 +1890,7 @@ public class MainActivity extends Activity {
         //   any eval data that arrived since the onStop flush must hit disk
         //   (Rev22 rationale: JS eval-cache first, then SharedPreferences —
         //   that order now lives in flushAllState).
-        flushAllState("destroy", true);
+        flushAllStateForced("destroy");
         // Notify JS to clean up event listeners and timers before destroying
         // the WebView. v1.2.3 round-44 (B2): the teardown is CHAINED to this
         //   evaluateJavascript's value callback so the JS cleanup (and the
@@ -2007,7 +2022,7 @@ public class MainActivity extends Activity {
     public void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         try {
-            flushAllState("saveInstanceState");
+            flushAllStateForced("saveInstanceState");
         } catch (Throwable e) {
             Log.w(TAG, "onSaveInstanceState failed", e);
         }
@@ -2024,7 +2039,7 @@ public class MainActivity extends Activity {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_MODERATE) {
             try {
-                flushAllState("trimMemory");
+                flushAllStateForced("trimMemory");
             } catch (Exception e) {
                 Log.w(TAG, "onTrimMemory flush failed", e);
             }
