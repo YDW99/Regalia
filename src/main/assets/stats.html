@@ -242,6 +242,7 @@ html[data-theme="light"][data-a11y-contrast="off"]{--muted:#6a6a76;--comment:#2c
     <button type="button" class="btn" onclick="exportHTML()">💾 HTML</button>
     <button type="button" class="btn" onclick="requestImport()" id="btnImport">🗃️ <span id="btnImportText">导入</span></button>
     <button type="button" class="btn" onclick="requestReview()" id="btnReview">🗂️ <span id="btnReviewText">复盘</span></button>
+    <button type="button" class="btn" id="btnContrast" role="switch" aria-checked="true" aria-label="高对比度" onclick="toggleA11yContrast()"><span aria-hidden="true">◐</span> 高对比度 <span aria-hidden="true">(开)</span></button>
     <button type="button" class="btn" onclick="returnToGame()" id="btnBack">返回</button>
   </div>
 </header>
@@ -738,6 +739,10 @@ const _i18n={
   'paste_dialog_label':{zh:'PGN 文本',en:'PGN text'},
   'paste_dialog_confirm':{zh:'确定',en:'OK'},
   'paste_dialog_cancel':{zh:'取消',en:'Cancel'},
+  // v1.2.4 round-182 (F3): visible high-contrast switch.
+  'contrast':{zh:'高对比度',en:'High contrast'},
+  'contrast_state_on':{zh:'开',en:'On'},
+  'contrast_state_off':{zh:'关',en:'Off'},
 };
 function T(k){return _i18n[k]?(_i18n[k][_lang]||_i18n[k].zh):k;}
 
@@ -7129,8 +7134,77 @@ function handleStatsBackPress(){
 }
 window.handleStatsBackPress=handleStatsBackPress;
 
+// v1.2.4 round-182 (F3): visible high-contrast preference helpers.
+// Shared key/value contract with chess.html: Regalia_a11y_contrast = on|off.
+// Read native SharedPreferences first (cross-Activity source of truth), then
+// localStorage (desktop/export fallback); both writes keep the stores aligned.
+const A11Y_CONTRAST_STORAGE_KEY='Regalia_a11y_contrast';
+let _a11yContrastOn=true;
+function _normalizeA11yContrastValue(v){return (v==='on'||v==='off')?v:null;}
+function _a11yContrastBtnInner(){
+  const stateTxt=T(_a11yContrastOn?'contrast_state_on':'contrast_state_off');
+  return '<span aria-hidden="true">◐</span> '+T('contrast')+' <span aria-hidden="true">('+stateTxt+')</span>';
+}
+function _refreshA11yContrastButton(){
+  const btn=document.getElementById('btnContrast');
+  if(!btn)return;
+  if(typeof btn.setAttribute==='function'){
+    btn.setAttribute('aria-checked',_a11yContrastOn?'true':'false');
+    btn.setAttribute('aria-label',T('contrast'));
+  }
+  btn.innerHTML=_a11yContrastBtnInner();
+}
+function _applyA11yContrast(on){
+  _a11yContrastOn=(on!==false);
+  try{
+    const de=document.documentElement;
+    if(de&&de.dataset)de.dataset.a11yContrast=_a11yContrastOn?'on':'off';
+    else if(de&&typeof de.setAttribute==='function')de.setAttribute('data-a11y-contrast',_a11yContrastOn?'on':'off');
+  }catch(e){console.warn('[Stats] contrast apply failed:',e.message);}
+  _refreshA11yContrastButton();
+  return _a11yContrastOn;
+}
+function _readA11yContrastPreference(){
+  let v=null;
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge&&typeof AndroidBridge.getA11yContrastPref==='function'){
+      v=_normalizeA11yContrastValue(AndroidBridge.getA11yContrastPref());
+    }
+  }catch(e){console.warn('[Stats] contrast native read failed:',e.message);}
+  if(v){
+    try{localStorage.setItem(A11Y_CONTRAST_STORAGE_KEY,v);}catch(e){console.warn('[Stats]',e.message);}
+    return v==='on';
+  }
+  try{v=_normalizeA11yContrastValue(localStorage.getItem(A11Y_CONTRAST_STORAGE_KEY));}catch(e){console.warn('[Stats]',e.message);}
+  if(v)return v==='on';
+  return true;
+}
+function _persistA11yContrastPreference(on){
+  const v=on?'on':'off';
+  try{localStorage.setItem(A11Y_CONTRAST_STORAGE_KEY,v);}catch(e){console.warn('[Stats]',e.message);}
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge&&typeof AndroidBridge.setA11yContrastPref==='function'){
+      AndroidBridge.setA11yContrastPref(v);
+    }
+  }catch(e){console.warn('[Stats] contrast native write failed:',e.message);}
+}
+function _syncA11yContrastFromStore(){
+  const on=_readA11yContrastPreference();
+  _applyA11yContrast(on);
+  return _a11yContrastOn;
+}
+function toggleA11yContrast(){
+  const on=!_a11yContrastOn;
+  _applyA11yContrast(on);
+  _persistA11yContrastPreference(on);
+  try{if(typeof _haptic==='function')_haptic('BUTTON_PRESS');}catch(e){console.warn('[Stats]',e.message);}
+}
+
 // Initialize — get payload from Java bridge
 function init(){
+  // v1.2.4 round-182 (F3): apply the persisted high-contrast preference before
+  // painting the themed UI, then keep it aligned across pages.
+  _syncA11yContrastFromStore();
   // v1.0.8 PHASE 22 (bug fix): Apply system dark/light theme via data-theme attribute.
   // Uses AndroidBridge.isSystemDarkMode() (Xiaomi HyperOS 3 compatibility).
   try{
@@ -7195,6 +7269,11 @@ function _updateButtonText(){
   if(reviewText)reviewText.textContent=_lang==='zh'?'复盘':'Review';
   const backBtn=document.getElementById('btnBack');
   if(backBtn)backBtn.textContent=_lang==='zh'?'返回':'Back';
+  const contrastBtn=document.getElementById('btnContrast');
+  if(contrastBtn){
+    contrastBtn.setAttribute('aria-label',T('contrast'));
+    contrastBtn.innerHTML=_a11yContrastBtnInner();
+  }
   // Update title
   const titleEl=document.querySelector('.hdr h1');
   if(titleEl)titleEl.textContent=_lang==='zh'?'📊 统计数据':'📊 Statistics';
@@ -7235,6 +7314,14 @@ document.addEventListener('keydown',function(e){
     returnToGame();
   }
 });
+
+// v1.2.4 round-182 (F3): keep the contrast switch synchronized when the page
+// becomes visible again or another page updates the shared preference.
+try{
+  window.addEventListener('storage',function(e){if(!e||e.key===A11Y_CONTRAST_STORAGE_KEY)_syncA11yContrastFromStore();});
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)_syncA11yContrastFromStore();});
+  window.addEventListener('focus',function(){_syncA11yContrastFromStore();});
+}catch(e){console.warn('[Stats] contrast sync listeners failed:',e.message);}
 
 window.addEventListener('load',init);
 // v1.0.4 Rev31: Re-compute stats board piece size on resize/orientationchange.

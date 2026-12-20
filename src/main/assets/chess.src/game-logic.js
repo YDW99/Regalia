@@ -46,6 +46,12 @@ let _lang='zh';
 //   tapping 🔃 silently switched sides and made the engine play for the
 //   human. Orientation = (playerColor==='black') XOR boardFlipped.
 let boardFlipped=false;
+// v1.2.4 round-182 (F3): runtime accessibility preference backing the visible
+//   high-contrast switch. True means the round-180 contrast tokens are active
+//   (data-a11y-contrast="on"); false opts into the pre-round-180 palette
+//   (data-a11y-contrast="off"). Shared across chess.html and stats.html via the
+//   Regalia_a11y_contrast preference key.
+let a11yContrastOn=true;
 // v1.2.4 round-98 (Sonar PR#68 failure #14, Reliability BLOCKER): see the
 //   round-93 note below. All chess.src modules share ONE <script>; route this
 //   cross-module write through a setter so per-file analysis sees only a call.
@@ -394,6 +400,11 @@ const _i18n={
 'new_game_free':{zh:'新游戏: 自由开局',en:'New game: Free Play'},
 'sound_on':{zh:'音效已开启',en:'Sound on'},
 'sound_off':{zh:'音效已关闭',en:'Sound off'},
+'contrast':{zh:'高对比度',en:'High contrast'},
+'contrast_on':{zh:'高对比度已开启',en:'High contrast on'},
+'contrast_off':{zh:'高对比度已关闭',en:'High contrast off'},
+'contrast_state_on':{zh:'开',en:'On'},
+'contrast_state_off':{zh:'关',en:'Off'},
 'engine_not_ready':{zh:'引擎尚未就绪，请稍后再试',en:'Engine not ready, please try again later'},
 'analysis_timeout':{zh:'分析超时，已停止',en:'Analysis timeout, stopped'},
 'analyzing_all':{zh:'正在分析所有步骤...',en:'Analyzing all steps...'},
@@ -836,6 +847,65 @@ const _i18n={
 'recovery_btn_discard':{zh:'放弃并清除存档',en:'Discard and delete snapshot'},
 'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
+// v1.2.4 round-182 (F3): visible high-contrast preference helpers.
+//   The preference is dual-written to localStorage and the SharedPreferences
+//   KV bridge so it survives a WebView storage wipe, and read bridge-first so
+//   a change made on stats.html is visible when the main page resumes.
+const A11Y_CONTRAST_STORAGE_KEY='Regalia_a11y_contrast';
+function _normalizeA11yContrastValue(v){return (v==='on'||v==='off')?v:null;}
+function _readA11yContrastPreference(){
+  let v=null;
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge&&typeof AndroidBridge.persistentGet==='function'){
+      v=_normalizeA11yContrastValue(AndroidBridge.persistentGet(A11Y_CONTRAST_STORAGE_KEY));
+    }
+  }catch(e){console.warn('[GameLogic] contrast persistentGet failed:',e?.message?e.message:e);}
+  if(v){
+    try{localStorage.setItem(A11Y_CONTRAST_STORAGE_KEY,v);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
+    return v==='on';
+  }
+  try{v=_normalizeA11yContrastValue(localStorage.getItem(A11Y_CONTRAST_STORAGE_KEY));}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
+  if(v)return v==='on';
+  return true;
+}
+function _applyA11yContrast(on){
+  a11yContrastOn=(on!==false);
+  try{
+    const de=document.documentElement;
+    if(de&&de.dataset)de.dataset.a11yContrast=a11yContrastOn?'on':'off';
+    else if(de&&typeof de.setAttribute==='function')de.setAttribute('data-a11y-contrast',a11yContrastOn?'on':'off');
+  }catch(e){console.warn('[GameLogic] contrast apply failed:',e?.message?e.message:e);}
+  return a11yContrastOn;
+}
+function _persistA11yContrastPreference(on){
+  const v=on?'on':'off';
+  try{localStorage.setItem(A11Y_CONTRAST_STORAGE_KEY,v);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge){
+      if(typeof AndroidBridge.persistentSetSync==='function'){
+        const ok=AndroidBridge.persistentSetSync(A11Y_CONTRAST_STORAGE_KEY,v);
+        if(ok===false&&typeof AndroidBridge.persistentSet==='function')AndroidBridge.persistentSet(A11Y_CONTRAST_STORAGE_KEY,v);
+      }else if(typeof AndroidBridge.persistentSet==='function'){
+        AndroidBridge.persistentSet(A11Y_CONTRAST_STORAGE_KEY,v);
+      }
+    }
+  }catch(e){console.warn('[GameLogic] contrast persist failed:',e?.message?e.message:e);}
+}
+function _syncA11yContrastFromStore(){
+  const on=_readA11yContrastPreference();
+  if(on===a11yContrastOn)return a11yContrastOn;
+  _applyA11yContrast(on);
+  try{if(typeof _refreshA11yContrastButton==='function')_refreshA11yContrastButton();}catch(e){console.warn('[GameLogic] contrast button refresh failed:',e?.message?e.message:e);}
+  return a11yContrastOn;
+}
+(function(){
+  _applyA11yContrast(_readA11yContrastPreference());
+  try{
+    window.addEventListener('storage',function(e){if(!e||e.key===A11Y_CONTRAST_STORAGE_KEY)_syncA11yContrastFromStore();});
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)_syncA11yContrastFromStore();});
+    window.addEventListener('focus',function(){_syncA11yContrastFromStore();});
+  }catch(e){console.warn('[GameLogic] contrast sync listeners failed:',e?.message?e.message:e);}
+})();
 // Auto-detect language on startup
 (function(){
   try{const saved=localStorage.getItem('Regalia_lang');if(saved==='zh'||saved==='en'){_lang=saved;return;}}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}

@@ -3,13 +3,13 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
-## v1.2.4 round-181 当前发布身份（2026-12-20）— Current release identity
+## v1.2.4 round-182 当前发布身份（2026-12-20）— Current release identity
 
 | 项目 | 当前值 |
 |---|---|
 | versionName / versionCode | `1.2.4` / `10204` |
 | ABI | `arm64-v8a` only（minSdk 23 / target & compileSdk 35 / NDK 27.2.12479018 / CMake 3.31.6） |
-| `src/main/assets/chess.html` | **34,150 LF / 2,099,554 B** / SHA-256 `b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331`（`build-chess.py` 两次重建逐字节一致） |
+| `src/main/assets/chess.html` | **34,254 LF / 2,105,333 B** / SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`（`build-chess.py` 两次重建逐字节一致） |
 | Stockfish engine | official `sf_19` `stockfish-android-arm64-universal`（`libstockfish.so`）— 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
 | 签名 | release keystore（alias `regalia`），v1 + v2 + v3 三签；签名材料不入库 |
 | 16KB page size | 引擎二进制保持官方 `sf_19` 原字节、不重链接（4KB 对齐），16KB 设备不在支持范围（见 PRIVACY.md / Known-Issues） |

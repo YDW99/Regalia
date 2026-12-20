@@ -1470,6 +1470,32 @@ function quickFreeOpening(){
   showToast(T('new_game_free'));
 }
 
+// === v1.2.4 round-182 (F3): visible high-contrast switch ===
+// Shared by the header toolbar button and language re-renders. The visible
+// state text is aria-hidden; the role=switch + aria-checked state carries the
+// state for assistive technology.
+function _a11yContrastBtnInner(){
+  const stateTxt=T(a11yContrastOn?'contrast_state_on':'contrast_state_off');
+  return '<span style="font-size:1.1rem" aria-hidden="true">◐</span> '+T('contrast')+' <span aria-hidden="true">('+stateTxt+')</span>';
+}
+function _refreshA11yContrastButton(){
+  const btn=document.getElementById('btnContrast');
+  if(!btn)return;
+  if(typeof btn.setAttribute==='function'){
+    btn.setAttribute('aria-checked',a11yContrastOn?'true':'false');
+    btn.setAttribute('aria-label',T('contrast'));
+  }
+  btn.innerHTML=_a11yContrastBtnInner();
+}
+function toggleA11yContrast(){
+  const on=!a11yContrastOn;
+  _applyA11yContrast(on);
+  _persistA11yContrastPreference(on);
+  try{if(typeof Store!=='undefined'&&Store&&typeof Store.dispatch==='function')Store.dispatch('SET_A11Y_CONTRAST',on);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  _refreshA11yContrastButton();
+  try{if(typeof showToast==='function')showToast(on?T('contrast_on'):T('contrast_off'),1800);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+}
+
 // === Toggle sound on/off (toolbar button) ===
 function toggleSound(){
   soundOn=!soundOn;
@@ -3622,4 +3648,4 @@ if(typeof document!=='undefined'&&typeof document.addEventListener==='function')
   },true);
 }
 
-export {_a11yStep,_a11yKeydown,_a11yReviewTrap,_a11yTabWrap,_a11yTopDialog,_a11yArmRenderedDialogs,_a11yBoardKey,_a11yMoveRoving,_openModal,_closeModal,_r94ShowDialog,_r94DialogDismiss,_showStatsPgnHandoffPrompt,_showBridgeUnavailableDialog,_showImportFailureDetail,_showAutoConfigConfirm,_showFlipModeDialog,_applyFlipViewOnly,_applyFlipSwitchSide,sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};
+export {_a11yStep,_a11yKeydown,_a11yReviewTrap,_a11yTabWrap,_a11yTopDialog,_a11yArmRenderedDialogs,_a11yBoardKey,_a11yMoveRoving,_openModal,_closeModal,_r94ShowDialog,_r94DialogDismiss,_showStatsPgnHandoffPrompt,_showBridgeUnavailableDialog,_showImportFailureDetail,_showAutoConfigConfirm,_showFlipModeDialog,_applyFlipViewOnly,_applyFlipSwitchSide,sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,toggleA11yContrast,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};

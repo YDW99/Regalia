@@ -1384,6 +1384,12 @@ let _lang='zh';
 //   tapping 🔃 silently switched sides and made the engine play for the
 //   human. Orientation = (playerColor==='black') XOR boardFlipped.
 let boardFlipped=false;
+// v1.2.4 round-182 (F3): runtime accessibility preference backing the visible
+//   high-contrast switch. True means the round-180 contrast tokens are active
+//   (data-a11y-contrast="on"); false opts into the pre-round-180 palette
+//   (data-a11y-contrast="off"). Shared across chess.html and stats.html via the
+//   Regalia_a11y_contrast preference key.
+let a11yContrastOn=true;
 // v1.2.4 round-98 (Sonar PR#68 failure #14, Reliability BLOCKER): see the
 //   round-93 note below. All chess.src modules share ONE <script>; route this
 //   cross-module write through a setter so per-file analysis sees only a call.
@@ -1732,6 +1738,11 @@ const _i18n={
 'new_game_free':{zh:'新游戏: 自由开局',en:'New game: Free Play'},
 'sound_on':{zh:'音效已开启',en:'Sound on'},
 'sound_off':{zh:'音效已关闭',en:'Sound off'},
+'contrast':{zh:'高对比度',en:'High contrast'},
+'contrast_on':{zh:'高对比度已开启',en:'High contrast on'},
+'contrast_off':{zh:'高对比度已关闭',en:'High contrast off'},
+'contrast_state_on':{zh:'开',en:'On'},
+'contrast_state_off':{zh:'关',en:'Off'},
 'engine_not_ready':{zh:'引擎尚未就绪，请稍后再试',en:'Engine not ready, please try again later'},
 'analysis_timeout':{zh:'分析超时，已停止',en:'Analysis timeout, stopped'},
 'analyzing_all':{zh:'正在分析所有步骤...',en:'Analyzing all steps...'},
@@ -2174,6 +2185,65 @@ const _i18n={
 'recovery_btn_discard':{zh:'放弃并清除存档',en:'Discard and delete snapshot'},
 'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
+// v1.2.4 round-182 (F3): visible high-contrast preference helpers.
+//   The preference is dual-written to localStorage and the SharedPreferences
+//   KV bridge so it survives a WebView storage wipe, and read bridge-first so
+//   a change made on stats.html is visible when the main page resumes.
+const A11Y_CONTRAST_STORAGE_KEY='Regalia_a11y_contrast';
+function _normalizeA11yContrastValue(v){return (v==='on'||v==='off')?v:null;}
+function _readA11yContrastPreference(){
+  let v=null;
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge&&typeof AndroidBridge.persistentGet==='function'){
+      v=_normalizeA11yContrastValue(AndroidBridge.persistentGet(A11Y_CONTRAST_STORAGE_KEY));
+    }
+  }catch(e){console.warn('[GameLogic] contrast persistentGet failed:',e?.message?e.message:e);}
+  if(v){
+    try{localStorage.setItem(A11Y_CONTRAST_STORAGE_KEY,v);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
+    return v==='on';
+  }
+  try{v=_normalizeA11yContrastValue(localStorage.getItem(A11Y_CONTRAST_STORAGE_KEY));}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
+  if(v)return v==='on';
+  return true;
+}
+function _applyA11yContrast(on){
+  a11yContrastOn=(on!==false);
+  try{
+    const de=document.documentElement;
+    if(de&&de.dataset)de.dataset.a11yContrast=a11yContrastOn?'on':'off';
+    else if(de&&typeof de.setAttribute==='function')de.setAttribute('data-a11y-contrast',a11yContrastOn?'on':'off');
+  }catch(e){console.warn('[GameLogic] contrast apply failed:',e?.message?e.message:e);}
+  return a11yContrastOn;
+}
+function _persistA11yContrastPreference(on){
+  const v=on?'on':'off';
+  try{localStorage.setItem(A11Y_CONTRAST_STORAGE_KEY,v);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge){
+      if(typeof AndroidBridge.persistentSetSync==='function'){
+        const ok=AndroidBridge.persistentSetSync(A11Y_CONTRAST_STORAGE_KEY,v);
+        if(ok===false&&typeof AndroidBridge.persistentSet==='function')AndroidBridge.persistentSet(A11Y_CONTRAST_STORAGE_KEY,v);
+      }else if(typeof AndroidBridge.persistentSet==='function'){
+        AndroidBridge.persistentSet(A11Y_CONTRAST_STORAGE_KEY,v);
+      }
+    }
+  }catch(e){console.warn('[GameLogic] contrast persist failed:',e?.message?e.message:e);}
+}
+function _syncA11yContrastFromStore(){
+  const on=_readA11yContrastPreference();
+  if(on===a11yContrastOn)return a11yContrastOn;
+  _applyA11yContrast(on);
+  try{if(typeof _refreshA11yContrastButton==='function')_refreshA11yContrastButton();}catch(e){console.warn('[GameLogic] contrast button refresh failed:',e?.message?e.message:e);}
+  return a11yContrastOn;
+}
+(function(){
+  _applyA11yContrast(_readA11yContrastPreference());
+  try{
+    window.addEventListener('storage',function(e){if(!e||e.key===A11Y_CONTRAST_STORAGE_KEY)_syncA11yContrastFromStore();});
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)_syncA11yContrastFromStore();});
+    window.addEventListener('focus',function(){_syncA11yContrastFromStore();});
+  }catch(e){console.warn('[GameLogic] contrast sync listeners failed:',e?.message?e.message:e);}
+})();
 // Auto-detect language on startup
 (function(){
   try{const saved=localStorage.getItem('Regalia_lang');if(saved==='zh'||saved==='en'){_lang=saved;return;}}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
@@ -7608,6 +7678,7 @@ const Store = (function() {
         theme: 'dark',             // 主题: 'dark' | 'light'
         lang: 'zh',                // 语言: 'zh' | 'en'
         soundOn: true,             // 音效开关
+        a11yContrastOn: true,      // v1.2.4 round-182 (F3): 高对比度开关
         boardFlipped: false,       // 棋盘是否翻转
         chess960Mode: false,       // Chess960 模式
         chess960SPID: -1,          // Chess960 SP-ID (-1 表示未设置)
@@ -7959,6 +8030,10 @@ const Store = (function() {
     }));
     registerReducer('TOGGLE_SOUND', (state, payload) => ({
         soundOn: payload
+    }));
+    // v1.2.4 round-182 (F3): visible high-contrast preference.
+    registerReducer('SET_A11Y_CONTRAST', (state, payload) => ({
+        a11yContrastOn: !!payload
     }));
     registerReducer('FLIP_BOARD', (state, payload) => ({
         boardFlipped: payload
@@ -22192,6 +22267,32 @@ function quickFreeOpening(){
   showToast(T('new_game_free'));
 }
 
+// === v1.2.4 round-182 (F3): visible high-contrast switch ===
+// Shared by the header toolbar button and language re-renders. The visible
+// state text is aria-hidden; the role=switch + aria-checked state carries the
+// state for assistive technology.
+function _a11yContrastBtnInner(){
+  const stateTxt=T(a11yContrastOn?'contrast_state_on':'contrast_state_off');
+  return '<span style="font-size:1.1rem" aria-hidden="true">◐</span> '+T('contrast')+' <span aria-hidden="true">('+stateTxt+')</span>';
+}
+function _refreshA11yContrastButton(){
+  const btn=document.getElementById('btnContrast');
+  if(!btn)return;
+  if(typeof btn.setAttribute==='function'){
+    btn.setAttribute('aria-checked',a11yContrastOn?'true':'false');
+    btn.setAttribute('aria-label',T('contrast'));
+  }
+  btn.innerHTML=_a11yContrastBtnInner();
+}
+function toggleA11yContrast(){
+  const on=!a11yContrastOn;
+  _applyA11yContrast(on);
+  _persistA11yContrastPreference(on);
+  try{if(typeof Store!=='undefined'&&Store&&typeof Store.dispatch==='function')Store.dispatch('SET_A11Y_CONTRAST',on);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  _refreshA11yContrastButton();
+  try{if(typeof showToast==='function')showToast(on?T('contrast_on'):T('contrast_off'),1800);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+}
+
 // === Toggle sound on/off (toolbar button) ===
 function toggleSound(){
   soundOn=!soundOn;
@@ -29435,9 +29536,12 @@ let _hdrSoundBtnHtml='';
 if(!setupMode){
   _hdrSoundBtnHtml='<button class="btn" onclick="toggleSound()" id="btnSound" aria-label="'+T('sound')+'">'+(soundOn?'<span style="font-size:1.4rem">🔊</span> '+T('sound'):'<span style="font-size:1.4rem">🔇</span> '+T('sound'))+'</button>';
 }
+// v1.2.4 round-182 (F3): high-contrast setting stays reachable in every mode
+//   (including setup mode) and exposes an ARIA switch state.
+const _hdrContrastBtnHtml='<button type="button" class="btn" id="btnContrast" role="switch" aria-checked="'+(a11yContrastOn?'true':'false')+'" aria-label="'+T('contrast')+'" onclick="toggleA11yContrast()">'+_a11yContrastBtnInner()+'</button>';
 const _hdrKingW=_kingGlyphHTML('white','1.4');
 const _hdrKingB=_kingGlyphHTML('black','1.4');
-let h='<header class="hdr"'+_hdrA11yAttr+'><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></header>';
+let h='<header class="hdr"'+_hdrA11yAttr+'><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div><button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button><div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrContrastBtnHtml+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></header>';
 return h;
 } // end _renderHeader
 

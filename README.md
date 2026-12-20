@@ -1,4 +1,4 @@
-> **交付轮次**：本树处于 **round-181**（2026-12-20，基线 `upload@a355101`）：质量修复批（棋盘/走法列表无障碍标签与 roving、listbox 跳过禁用项与 Home/End；stats 对话框关闭与粘贴说明、Java Locale/代理对/线程健壮性；引擎 Threads/Hash/MultiPV/Skill/Elo 数值钳制与失败回滚；新对局计时/SPID/设置导入反馈；AI 走子与残局库兜底；SAF/Stats 读线程 daemon 化与 deleteBatch 批量锁）。`chess.html` 重建为 **34,150 LF / 2,099,554 B / SHA-256 `b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331`**。版本号保持 1.2.4 / 10204。
+> **交付轮次**：本树处于 **round-182**（2026-12-20，基线 `upload@a4b2714`）：无障碍对比度设置批（F3 可见设置开关）——主页面顶栏与 `stats.html` 顶栏新增 `role="switch"` 高对比度开关，运行时同步 `documentElement.dataset.a11yContrast`（`on`/`off`），以 `Regalia_a11y_contrast` 为键在 localStorage 与 SharedPreferences（`RegaliaEngine` / `kv_` 前缀）双写持久化；`stats.html` 通过 `StatsActivity` 的 `getA11yContrastPref`/`setA11yContrastPref` 桥接及 `MainActivity.onResume` 的 `_syncA11yContrastFromStore` 与主页面跨页同步，并安装 `visibilitychange`/`storage`/`focus` 监听。`chess.html` 重建为 **34,254 LF / 2,105,333 B / SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`**。版本号保持 1.2.4 / 10204。
 
 # Regalia ♔
 

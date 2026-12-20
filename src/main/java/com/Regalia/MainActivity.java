@@ -1168,6 +1168,15 @@ public class MainActivity extends Activity {
             } catch (Throwable e) {
                 Log.w(TAG, "webView.onResume failed", e);
             }
+            // v1.2.4 round-182 (F3): stats.html shares the high-contrast
+            //   preference through SharedPreferences; refresh the main page
+            //   when returning from the statistics Activity.
+            try {
+                webView.evaluateJavascript(
+                        "try{if(typeof _syncA11yContrastFromStore==='function')_syncA11yContrastFromStore();}catch(e){}",
+                        null
+                );
+            } catch (Throwable ignored) {}
         }
         enableImmersiveMode();
 

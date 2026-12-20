@@ -2575,3 +2575,13 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **Java robustness**: SAF/Stats read workers are daemon threads; stale persisted-grant sweep is deferred out of the constructor to the first worker entry behind `AtomicBoolean.compareAndSet(false, true)`; `PgnCacheManager.deleteBatch` holds `CACHE_LOCK` once, delegates to `deleteLocked`, and emits at most one summary log.
 - **Bundle / docs**: `chess.html` **34,150 LF / 2,099,554 B / SHA-256 `b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331`** (two builds byte-identical); v11/v13 `source_archive.py`, v13 `source-gate.py` helper pin, ledger headers, wiki facts, Manual digest and verifier docs synchronized.
 - **Verification**: `round181-fix-contract-test.js` 64/64; `round180-a11y-contract-test.js` 125/125; `syntax-checks.py` OK; full `round114-run-all.py` unchanged pass (see delivery log). No version bump, no workflow change, no APK, no push.
+
+
+## v1.2.4 round-182（2026-12-20）— 可见高对比度开关（F3 闭环）
+
+- **背景**：round-181 暂缓项 F3 指出 `html[data-a11y-contrast="off"]` 没有运行时入口；本轮按产品决策落地可见设置开关，不纳入 `PgnCacheManager` 的 R2/P1/S2 改造。
+- **主页面（`chess.src`）**：`game-logic.js` 新增 `Regalia_a11y_contrast` 偏好读取/双写、`data-a11y-contrast` 应用与 `visibilitychange`/`storage`/`focus` 同步；`ui.js` 顶栏新增 `#btnContrast`（`role="switch"`、`aria-checked`、双语可见文本与 `aria-label`）；`ui-interactions.js` 新增 `toggleA11yContrast` 并同步 `Store` 的 `a11yContrastOn` 与 toast；`state-store.js` 增加 `SET_A11Y_CONTRAST`。默认 `on`，关闭写入 `off` 并命中 round-180 回退 CSS。
+- **统计页（`stats.html`）**：顶栏新增同样的 `#btnContrast` 开关；初始化优先读取原生 SharedPreferences、其次 `localStorage`，切换双写 `localStorage` 与 `AndroidBridge.setA11yContrastPref`；接入语言切换与 `visibilitychange`/`storage`/`focus` 同步。
+- **Java 桥接**：`StatsActivity` 新增 `@JavascriptInterface getA11yContrastPref()` / `setA11yContrastPref(String)`，读写 `RegaliaEngine` 下 `kv_Regalia_a11y_contrast`（仅接受 `on`/`off`，同步 `commit()`）；`MainActivity.onResume` 调用 `_syncA11yContrastFromStore()`，实现从统计页返回时即时同步。
+- **Bundle / docs**：`chess.html` **34,254 LF / 2,105,333 B / SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`**（两次构建逐字节一致）；v11/v13 `source_archive.py`、v13 `source-gate.py` helper pin、目录台账、wiki 事实与 Manual 摘要同步；`docs/wiki/Accessibility.md` 增补 F3 闭环说明。
+- **Verification**：`verifier/v13/round182-a11y-contrast-test.js` 44/44（主页面 A01–A24、统计页 B01–B15、Java C01–C05），登记至 `round114-run-all.py`（16 脚本）与 `LIVE-MANIFEST.md`；完整门禁结果见交付日志。版本号保持 1.2.4 / 10204；无 workflow/APK 变更。

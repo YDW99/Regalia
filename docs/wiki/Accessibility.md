@@ -1,8 +1,8 @@
 # 无障碍（WCAG 2.1 AA）
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 round-180（2026-12-20，基线 `upload@a355101`）
-> **事实来源**：`src/main/assets/chess.src/`、`src/main/assets/stats.html`、`src/main/java/com/Regalia/`、`verifier/v13/round180-a11y-*`、`verifier/runs/round180-a11y-chromium.json`
-> **最后核对**：2026-12-20 · 核对方式：F01/F02 本地实跑 + 源码逐条核对
+> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 round-182（2026-12-20，基线 `upload@a4b2714`）
+> **事实来源**：`src/main/assets/chess.src/`、`src/main/assets/stats.html`、`src/main/java/com/Regalia/`、`verifier/v13/round182-a11y-contrast-test.js`、`verifier/v13/round180-a11y-contract-test.js`、`verifier/runs/round180-a11y-chromium.json`
+> **最后核对**：2026-12-20 · 核对方式：round-182 本地实跑 44/44 + 源码逐条核对
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
@@ -73,8 +73,11 @@ round-180 把 chess 主页面、统计页面与 Android WebView 外壳按 WCAG 2
 ## Token 与颜色变更登记表
 
 统一口径：只改明度，不改色相与用途；所有 chess token 都可通过
-`html[data-a11y-contrast="off"]` 回退到 round-179 取值。目标比值为 WCAG 相对亮度公式自算，
-落地后由本地 F02 axe 矩阵复测。
+`html[data-a11y-contrast="off"]` 回退到 round-179 取值。round-182（F3 闭环）在
+主页面顶栏和 `stats.html` 顶栏加入可见的「高对比度」开关（`id="btnContrast"`，
+`role="switch"` + `aria-checked`，默认开启）；开关读写共享偏好键
+`Regalia_a11y_contrast`（`on`/`off`），并同步 `documentElement.dataset.a11yContrast`。
+目标比值为 WCAG 相对亮度公式自算，落地后由本地 F02 axe 矩阵复测。
 
 ### chess（`index.html.tpl` / `ui.js` / `game-logic.js`）
 
@@ -90,7 +93,7 @@ round-180 把 chess 主页面、统计页面与 Android WebView 外壳按 WCAG 2
 | C08 | 棋盘白子描边 | 白子 on 浅格 1.14 | `-webkit-text-stroke:1px #3a2a10` + `paint-order:stroke fill` | 描边对浅格 9.92 |
 | C09 | 落点圆点 / 吃子环 / 上一步高亮 | 圆点 2.91 / 1.22；高亮 1.01 / 1.51 | 圆点不透明度 0.9 + `1.5px #1a0a0a` 描边；吃子环同步强化；高亮加 `::after` 小三角角标 | 非颜色线索 + 对比度强化 |
 | B07 | 焦点双环 | 无 `:focus-visible` | `--focus-outer:#ffd966` / `--focus-inner:#1a0a0a`；`.sq:focus-visible::after` 内嵌双环 | 外环/内环至少一环 ≥3:1 |
-| C11 | 回退块 | — | `html[data-a11y-contrast="off"]` 恢复上述原值 | 无脚本依赖；切换仅影响视觉 |
+| C11 | 回退块 + 可见开关（round-182） | — | `html[data-a11y-contrast="off"]` 恢复上述原值；顶栏「高对比度」`role="switch"` 在运行时切换 `on`/`off`，可见文本同步显示 `(开)/(关)` | 默认 `on`；`aria-checked` 与 `dataset.a11yContrast` 同步，偏好持久化并跨页同步 |
 
 ### stats（`stats.html`）
 
@@ -102,6 +105,25 @@ round-180 把 chess 主页面、统计页面与 Android WebView 外壳按 WCAG 2
 | D09 | PGN 棋子符号与热力图 | 暗底亮字；棋子符号复用棋盘色 | PGN 棋子 token 深 `#8a8aa0` / 浅 `#5c5c74`；热力图改亮底深字（`.heat-cell` + `--heat-fg/--heat-coord`）；保留 `html[data-a11y-contrast="off"]` 回退 | 64 格最小比值 ≥4.5；**本轮最大视觉变化**，见 [已知问题](Known-Issues) / PATCH-NOTES |
 
 ### 补充登记（D03 / F02 incomplete）
+
+#### round-182（F3 可见设置开关）
+
+- **入口**：主页面顶栏（`ui.js` `_renderHeader`）与 `stats.html` 顶栏均渲染
+  `#btnContrast`，`type="button"`、`role="switch"`、`aria-checked="true|false"`、
+  `aria-label` 本地化为「高对比度 / High contrast」，按钮可见文本含状态 `(开)/(关)`。
+- **运行时契约**：初始化与切换都会写 `document.documentElement.dataset.a11yContrast`
+  为 `"on"` 或 `"off"`；关闭时命中 round-180 的 `html[data-a11y-contrast="off"]` 回退块。
+  两种主题（`data-theme="dark"|"light"`）下回退块均保留。
+- **持久化 / 跨页同步**：键 `Regalia_a11y_contrast`，值仅接受 `on`/`off`（非法值按默认 `on`）。
+  主页面双写 `localStorage` 与 `AndroidBridge.persistentSetSync`（SharedPreferences
+  `RegaliaEngine` / `kv_` 前缀），`stats.html` 双写 `localStorage` 与
+  `AndroidBridge.setA11yContrastPref`；两页读取时优先原生 SharedPreferences，其次
+  `localStorage`，并回填 `localStorage`。`MainActivity.onResume` 调用页面
+  `_syncA11yContrastFromStore()`；两页同时监听 `visibilitychange`、`storage`、`focus`。
+- **回归断言**：`verifier/v13/round182-a11y-contrast-test.js`（44 条：主页面 A01–A24、
+  统计页 B01–B15、Java 桥接 C01–C05），覆盖默认 ON、切换 off/on、`aria-checked`、
+  `dataset.a11yContrast`、`localStorage`/SharedPreferences 双写、原生优先于陈旧
+  `localStorage`、跨页同步入口及 `StatsActivity` 的 `@JavascriptInterface` 方法。
 
 - **FEN 芯片语义**：`#fenChip` 位于 `.pgn-display[role=listbox]` 内，必须是 listbox 允许的子角色，因此实现为 `role="option"` + `aria-selected` + `data-move-idx="fen"`，与主线/变着共享 roving tabindex 与方向键模型（`aria-label` 同时包含可见 FEN 文本，满足 2.5.3 标签包含名称）。这样 `aria-required-children` 为 0，且 FEN 起始局面是走法列表的第一个键盘可达项。
 - **axe incomplete 登记**：`color-contrast` incomplete 全部来自棋盘格/棋子的 CSS 渐变背景（64 个坐标 + 当前局面 17 个棋子 + h1 + 4 个顶栏按钮 = 86）；深色 86 ≤ 审计基线 87，浅色 86 ≤ 基线 105；其余状态与数据变体的 incomplete 计数保存在 `verifier/runs/round180-a11y-chromium.json`，未将其误报为 violations=0 的通过项，而是逐项登记为“无法自动判定，需人工/真机复核”的残留。
@@ -144,7 +166,7 @@ round-180 把 chess 主页面、统计页面与 Android WebView 外壳按 WCAG 2
 | 1.3.5 输入目的 | **判不适用** | 无用户身份/地址/支付表单；文本输入仅用于 PGN/FEN/标签编辑，已有可见 label 与 aria-label。 |
 | `display:contents` 行在旧 WebView 无障碍树 | **待真机（H04）** | Chromium 84 是否保留 `role=row` 节点需旧设备验证；现代 Chromium 由 axe/AT 语义检查覆盖。 |
 | `inert` 在旧 WebView 退化 | **已写退化路径，待真机（H04）** | Chromium 84–101 使用 `aria-hidden` + 移除 tabindex + skip link 不输出的退化组合；真机确认读屏不进入被遮主界面。 |
-| D09 热力图亮底深字 | **已按默认取值实施** | 视觉变化最大；不接受时可在 `html[data-a11y-contrast="off"]` 回退，并在下次发布决策中单列。 |
+| D09 热力图亮底深字 | **已按默认取值实施** | 视觉变化最大；不接受时可用顶栏 round-182「高对比度」开关关闭（`html[data-a11y-contrast="off"]` 回退），并在下次发布决策中单列。 |
 | 真机 TalkBack / 200% 字号 / 硬件键盘 / 旧 WebView | **未验证（H01–H04）** | 本环境无 Android 真机/模拟器、TalkBack 或旧 WebView；不得用桌面 Chromium 结果替代。核实路径见下表。 |
 
 ## 真机验证记录（H 组）

@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-181，2026-12-20）**：`chess.html` SHA-256 `b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331`
-> / 2099554 B / 34150 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-182，2026-12-20）**：`chess.html` SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`
+> / 2105333 B / 34254 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -2176,3 +2176,4 @@ v1.2.4 round-179 (2026-12-19): chess.html rebuilt from updated chess.src modules
 
 v1.2.4 round-180 (2026-12-20): chess.html rebuilt from updated chess.src modules; stats.html accessibility/contrast changes; classifications UNCHANGED; chess.html pin ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3 / 2,089,660 B / 33,846 LF.
 v1.2.4 round-181 (2026-12-20): chess.html rebuilt from updated chess.src modules; stats.html dialog/paste updates; classifications UNCHANGED; chess.html pin b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331 / 2,099,554 B / 34,150 LF.
+v1.2.4 round-182 (2026-12-20): chess.html rebuilt from updated chess.src modules; stats.html visible high-contrast switch and persistence/sync JS added; classifications UNCHANGED; chess.html pin 25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b / 2,105,333 B / 34,254 LF.

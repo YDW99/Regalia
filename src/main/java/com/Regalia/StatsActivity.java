@@ -459,6 +459,34 @@ public class StatsActivity extends Activity {
                 return statsPayload;
             }
 
+            // v1.2.4 round-182 (F3): shared high-contrast preference bridge.
+            //   Mirrors StockfishNative's kv_ prefix/RegaliaEngine prefs so a
+            //   toggle on stats.html is read by chess.html on resume, and a
+            //   toggle on chess.html is seen here on the next stats visit.
+            @JavascriptInterface
+            public String getA11yContrastPref() {
+                try {
+                    String v = getSharedPreferences("RegaliaEngine", MODE_PRIVATE)
+                            .getString("kv_Regalia_a11y_contrast", null);
+                    return ("on".equals(v) || "off".equals(v)) ? v : null;
+                } catch (Throwable e) {
+                    Log.w(TAG, "getA11yContrastPref failed", e); // mobsf-ignore: android_logging
+                    return null;
+                }
+            }
+
+            @JavascriptInterface
+            public boolean setA11yContrastPref(String value) {
+                if (!"on".equals(value) && !"off".equals(value)) return false;
+                try {
+                    return getSharedPreferences("RegaliaEngine", MODE_PRIVATE)
+                            .edit().putString("kv_Regalia_a11y_contrast", value).commit();
+                } catch (Throwable e) {
+                    Log.w(TAG, "setA11yContrastPref failed", e); // mobsf-ignore: android_logging
+                    return false;
+                }
+            }
+
             // v1.0.8 PHASE 22 (bug fix): Expose system dark-mode state to stats.html.
             // Same implementation as StockfishNative.isSystemDarkMode() — reads
             // UiModeManager to reliably detect system dark/light mode on all
