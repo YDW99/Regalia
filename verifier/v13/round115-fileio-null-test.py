@@ -375,6 +375,29 @@ public final class @@CLASS@@ {
            !fileDirThrew && !fileDirResult,
            "result=" + fileDirResult + " threw=" + fileDirThrew);
 
+    // ---- v1.2.4 round-185 (C09): canonicalTarget refuses relative paths ----
+    File cwdProbe = new File("r185-relative-probe.txt");
+    if (cwdProbe.exists()) cwdProbe.delete();
+    boolean relativeResult = harness.writeTextFile("r185-relative-probe.txt", "relative-payload");
+    File relativeFallback = new File(new File(filesDir, "export"), "r185-relative-probe.txt");
+    report("a relative target path never writes into the process CWD",
+           !relativeResult && !cwdProbe.exists() && relativeFallback.isFile()
+           && "relative-payload".equals(read(relativeFallback)),
+           "result=" + relativeResult + " cwdExists=" + cwdProbe.exists()
+           + " fallback=" + relativeFallback.isFile());
+
+    // ---- canonicalTarget resolves dot segments before touching disk -------
+    File canonBase = new File(base, "canon");
+    canonBase.mkdirs();
+    File unresolved = new File(canonBase, "missing/../resolved.txt");
+    boolean resolved = harness.writeTextFile(unresolved.getAbsolutePath(), "canonized-payload");
+    File resolvedFile = new File(canonBase, "resolved.txt");
+    report("a path with a non-existent segment and .. resolves canonically",
+           resolved && resolvedFile.isFile() && "canonized-payload".equals(read(resolvedFile))
+           && !new File(canonBase, "missing").exists(),
+           "result=" + resolved + " file=" + resolvedFile.isFile()
+           + " strayDir=" + new File(canonBase, "missing").exists());
+
     System.out.println("@@CLASS@@: passed=" + passed + " failed=" + failed);
     if (failed != 0) throw new AssertionError("round115 FileIo contract failed");
   }
@@ -473,6 +496,7 @@ def main() -> int:
             results.append(subprocess.run(
                 [java, "-cp", str(classes), "com.Regalia." + class_name, str(run_dir)],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+                cwd=str(run_dir),
             ))
     for result in results:
         print(result.stdout, end="")

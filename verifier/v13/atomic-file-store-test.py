@@ -157,6 +157,20 @@ public final class AtomicFileStoreHarness {
     try{AtomicFileStore.writeUtf8(capFile,"",-1L);}catch(java.io.IOException expected){negativeRejected=true;}
     AtomicFileStore.writeUtf8(capFile,"",0L);
     check(negativeRejected&&read(capFile).equals(""),"a negative write cap is rejected while a zero cap still accepts an empty payload");
+    // v1.2.4 round-185 (B09): the target is canonicalized before temp paths are derived.
+    File canonDir=new File(dir,"canon"); canonDir.mkdirs();
+    File unresolvedTarget=new File(canonDir,"absent/../resolved.json");
+    AtomicFileStore.writeUtf8(unresolvedTarget,"resolved-payload");
+    File resolvedFile=new File(canonDir,"resolved.json");
+    check(!new File(canonDir,"absent").exists()&&resolvedFile.isFile()&&read(resolvedFile).equals("resolved-payload"),
+      "a canonical target with a missing .. segment writes the resolved file without creating the missing segment");
+    File realTarget=new File(dir,"real-target.txt");
+    Files.write(realTarget.toPath(),"old".getBytes(StandardCharsets.UTF_8));
+    File linkTarget=new File(dir,"link-target.txt");
+    Files.createSymbolicLink(linkTarget.toPath(),realTarget.toPath());
+    AtomicFileStore.writeUtf8(linkTarget,"through-link");
+    check(Files.isSymbolicLink(linkTarget.toPath())&&read(realTarget).equals("through-link"),
+      "a symlinked target keeps the link and replaces the canonical target bytes");
     System.out.println("atomic-checks passed="+passed+" total="+total+" concurrent_writes=96");
   }
 }

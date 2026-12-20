@@ -109,7 +109,7 @@ _(none)_
 | `verifier/v13/round179-fix-contract-test.js` | live | round-179 修复回归：23 条 JS/Java 断言（A-01/A-02/A-03/A-04/B-01/B-02/B-03/B-04/B-05/B-06/B-07/B-08/B-09/B-10/B-11/B-12），加载真实 bundle 并校验 Java 源码契约 |
 | `verifier/v13/round180-a11y-contract-test.js` | live | round-180 无障碍静态/行为契约：125 条断言（A/B/C/D/E/G），加载真实 bundle 与 stats.html，校验 Java/Manifest 文本 |
 | `verifier/v13/round181-fix-contract-test.js` | live | round-181: 质量修复批 A–E 组 64 条契约断言（无障碍、stats/Java 小修、设置数值、计时/SPID/导入、AI 走子/残局库、Java 健壮性） |
-| `verifier/v13/round182-a11y-contrast-test.js` | live | round-182: F3 可见高对比度开关 44 条契约断言（主页面与 stats.html 开关、dataset.a11yContrast、localStorage/SharedPreferences 双写、跨页同步、StatsActivity 桥接） |
+| `verifier/v13/round182-a11y-contrast-test.js` | live | round-182: F3 可见高对比度开关 47 条契约断言（主页面与 stats.html 开关、dataset.a11yContrast、localStorage/SharedPreferences 双写、跨页同步、StatsActivity 桥接；round-186 增补对比度 Toast 单例替换/双语/role=status 行为） |
 | `verifier/v13/round183-pgn-two-phase-test.py` | live | round-183: R2/P1/S2 PGN 两段式发布契约（源码结构断言 + host-Java 并发/oracle：prepare 锁外、commit 锁内、utf8ByteLength、孤儿标签/字节上限/并发覆盖/旧路径开关） |
 | `verifier/v13/round183-performance-baseline.md` | manual | round-183 R2/P1 性能证据合同：EVIDENCE_REQUIRED 基线、维护者设备 1/8/24 MB A/B 测量计划与预登记门槛（无设备样本，不写收益数字） |
 | `verifier/v13/round184-fix-contract-test.js` | live | round-184: A–F 组 42 条契约断言（autoConfig/难度持久化拒绝、start() 异常边界与 BOM、URL 日志脱敏与 getFilesDir null 防护、flush token 与服务锁域/通知序号、桥接面 6 方法移除与统计页加固、触觉缓存）；已接入 round114-run-all.py |

@@ -178,22 +178,48 @@ check(statsHtml.includes('html[data-a11y-contrast="off"]')&&statsHtml.includes('
   const code='const A11Y_CONTRAST_STORAGE_KEY="'+KEY+'";\n'+names.map(n=>extractFunction(statsHtml,n)).filter(Boolean).join('\n');
   const missing=names.filter(n=>!extractFunction(statsHtml,n));
   check(missing.length===0,'B04 stats.html defines all contrast switch helpers',missing);
-  function makeStatsCtx(opts){
+  function makeStatsCtx(opts,codeToRun){
     const o=opts||{};
     const store=Object.assign({},o.storage||{});
     const calls=[];
+    const children=[];
     const button={attrs:{},innerHTML:'',setAttribute(k,v){this.attrs[k]=String(v);},getAttribute(k){return this.attrs[k]||null;}};
+    function removeChild(el){const i=children.indexOf(el);if(i>=0)children.splice(i,1);}
     const ctx={
-      _lang:'zh',_a11yContrastOn:true,
+      _lang:o.lang||'zh',_a11yContrastOn:true,
       localStorage:{getItem(k){return Object.prototype.hasOwnProperty.call(store,k)?store[k]:null;},setItem(k,v){store[k]=String(v);},removeItem(k){delete store[k];}},
       AndroidBridge:o.bridge,
-      document:{documentElement:{dataset:{}},getElementById(id){return id==='btnContrast'?button:null;}},
-      T(k){const t={contrast:'高对比度',contrast_state_on:'开',contrast_state_off:'关'};return t[k]||k;},
+      document:{
+        documentElement:{dataset:{}},
+        getElementById(id){
+          if(id==='btnContrast')return button;
+          for(const el of children)if(el.id===id)return el;
+          return null;
+        },
+        createElement(tag){
+          const el={tagName:tag,id:'',attrs:{},style:{},textContent:'',removed:false,
+            setAttribute(k,v){this.attrs[k]=String(v);},
+            remove(){this.removed=true;removeChild(el);}};
+          return el;
+        },
+        body:{appendChild(el){children.push(el);return el;}}
+      },
+      T(k){
+        const t={contrast:'高对比度',contrast_state_on:'开',contrast_state_off:'关',
+                 contrast_on:{zh:'高对比度已开启',en:'High contrast on'},
+                 contrast_off:{zh:'高对比度已关闭',en:'High contrast off'}};
+        const v=t[k];
+        if(v==null)return k;
+        if(typeof v==='string')return v;
+        return v[ctx._lang]||v.zh;
+      },
       HapticManager:{fire(){}},showToast(){},
-      _store:store,_calls:calls,_button:button
+      setTimeout(fn,ms){ctx._lastTimerMs=ms;return 1;},
+      clearTimeout(){},
+      _store:store,_calls:calls,_button:button,_children:children
     };
     vm.createContext(ctx);
-    vm.runInContext(code,ctx);
+    vm.runInContext(codeToRun||code,ctx);
     return ctx;
   }
   if(missing.length===0){
@@ -222,8 +248,24 @@ check(statsHtml.includes('html[data-a11y-contrast="off"]')&&statsHtml.includes('
     check(vm.runInContext("_readA11yContrastPreference()",c4)===false,'B12 stats falls back to localStorage "off" when AndroidBridge is absent');
     const c5=makeStatsCtx({storage:{[KEY]:'bogus'}});
     check(vm.runInContext("_readA11yContrastPreference()",c5)===true,'B13 stats ignores invalid persisted values and defaults ON');
+
+    // v1.2.4 round-185 contrast Toast behavior (real _showStatsToast on a stub DOM)
+    const toastCode='let _statsToastTimer=0;\n'+code+'\n'+extractFunction(statsHtml,'_showStatsToast');
+    const c6=makeStatsCtx({},toastCode);
+    vm.runInContext("toggleA11yContrast()",c6);
+    const t6=JSON.parse(vm.runInContext("JSON.stringify({n:_children.length,id:_children[0]&&_children[0].id,text:_children[0]&&_children[0].textContent,role:_children[0]&&_children[0].attrs.role})",c6));
+    check(t6.n===1&&t6.id==='_statsToast'&&t6.text==='高对比度已关闭'&&t6.role==='status',
+      'B16 stats toggle-off shows a single bilingual status Toast',t6);
+    vm.runInContext("var __oldBanner=_children[0];toggleA11yContrast()",c6);
+    const t7=JSON.parse(vm.runInContext("JSON.stringify({n:_children.length,replaced:_children.length===1&&_children[0]!==__oldBanner,text:_children[0]&&_children[0].textContent})",c6));
+    check(t7.n===1&&t7.replaced&&t7.text==='高对比度已开启',
+      'B17 a second stats toggle replaces the previous Toast instead of stacking',t7);
+    vm.runInContext("_lang='en';toggleA11yContrast()",c6);
+    const t8=JSON.parse(vm.runInContext("JSON.stringify({n:_children.length,text:_children[0]&&_children[0].textContent})",c6));
+    check(t8.n===1&&t8.text==='High contrast off',
+      'B18 stats contrast Toast follows the active English locale',t8);
   }else{
-    for(const l of ['B05 stats defaults high contrast ON and applies dataset.a11yContrast="on"','B06 stats _applyA11yContrast(false) syncs dataset and switch aria-checked','B07 stats switch keeps visible label and OFF state text','B08 stats toggle off updates dataset and localStorage','B09 stats toggle off persists via AndroidBridge.setA11yContrastPref','B10 stats toggle back on syncs dataset/localStorage/bridge','B11 stats prefers SharedPreferences over stale localStorage and rehydrates localStorage','B12 stats falls back to localStorage "off" when AndroidBridge is absent','B13 stats ignores invalid persisted values and defaults ON'])check(false,l,'missing helpers');
+    for(const l of ['B05 stats defaults high contrast ON and applies dataset.a11yContrast="on"','B06 stats _applyA11yContrast(false) syncs dataset and switch aria-checked','B07 stats switch keeps visible label and OFF state text','B08 stats toggle off updates dataset and localStorage','B09 stats toggle off persists via AndroidBridge.setA11yContrastPref','B10 stats toggle back on syncs dataset/localStorage/bridge','B11 stats prefers SharedPreferences over stale localStorage and rehydrates localStorage','B12 stats falls back to localStorage "off" when AndroidBridge is absent','B13 stats ignores invalid persisted values and defaults ON','B16 stats toggle-off shows a single bilingual status Toast','B17 a second stats toggle replaces the previous Toast instead of stacking','B18 stats contrast Toast follows the active English locale'])check(false,l,'missing helpers');
   }
 }
 check(statsHtml.includes("addEventListener('visibilitychange'")&&statsHtml.includes('_syncA11yContrastFromStore'),'B14 stats page installs visibilitychange sync');
