@@ -106,6 +106,8 @@ round-180 把 chess 主页面、统计页面与 Android WebView 外壳按 WCAG 2
 - **FEN 芯片语义**：`#fenChip` 位于 `.pgn-display[role=listbox]` 内，必须是 listbox 允许的子角色，因此实现为 `role="option"` + `aria-selected` + `data-move-idx="fen"`，与主线/变着共享 roving tabindex 与方向键模型（`aria-label` 同时包含可见 FEN 文本，满足 2.5.3 标签包含名称）。这样 `aria-required-children` 为 0，且 FEN 起始局面是走法列表的第一个键盘可达项。
 - **axe incomplete 登记**：`color-contrast` incomplete 全部来自棋盘格/棋子的 CSS 渐变背景（64 个坐标 + 当前局面 17 个棋子 + h1 + 4 个顶栏按钮 = 86）；深色 86 ≤ 审计基线 87，浅色 86 ≤ 基线 105；其余状态与数据变体的 incomplete 计数保存在 `verifier/runs/round180-a11y-chromium.json`，未将其误报为 violations=0 的通过项，而是逐项登记为“无法自动判定，需人工/真机复核”的残留。
 
+- **round-181 补充**：棋盘格子键盘模型委托 `_a11yStep`（方向键、Home、End 统一处理）；走法列表 roving 跳过 `.mvar`、`aria-disabled` 与无点击处理项，`aria-selected` 始终只有一项为 `true`；`castle-ring` 改为 `aria-hidden="true"` 装饰节点，易位提示并入格子 `aria-label`。无障碍颜色与空/选中/合法/易位状态均本地化。
+
 ## B08 书面结论（快捷键 / 计时 / 动效 / 闪烁）
 
 - **2.1.4 字符快捷键**：全 bundle 无全局单字符快捷键。方向键 / Home / End 只在焦点位于

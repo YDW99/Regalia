@@ -77,6 +77,9 @@ option name Ponder type check default false
 
 ⚠️ 相关缺陷见 [已知问题](Known-Issues)。
 
+**round-181 数值契约**：Threads/Hash 共享上限由 `EngineConfigHelper.getThreadsCap()` / `getHashCapMB()` 提供，`getEngineSettings()` 同时返回 `threadsMax` / `hashMaxMB`；MoveOverhead、MultiPV、Skill、LimitElo 等 setter 返回持久化后的 int 值，失败返回 `-1` 由 JS 回滚并提示，越界值钳制后 Toast 显示实际值。
+
+
 ## 生命周期
 
 引擎的启停由 `StockfishNative` 管理，关键状态：
