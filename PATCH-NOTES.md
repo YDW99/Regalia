@@ -2623,6 +2623,14 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **实跑验证**：`round114-run-all.py` 19 scripts / 1151 PASS；`round115-run-all.py` 5 scripts / 194 PASS（同步将生产 `canonicalTarget()` 注入 `round115-fileio-null-test.py` 的 host harness，A/B baseline 保持历史对象 `5d2fdce4…`）；`round112-run-all.py` OK；`round116-run-all.py` 3 scripts / 37 PASS；v13/v11 source-gate 40/40 与 27/27；v13/v11 integration 20/20 与 19/19；source-checks 28/28、atomic 20/20、syntax OK、wiki-facts/wiki-links（19 页 / 140 链接）/wiki-ledger OK；其余 workflow 门禁全部 EXIT 0。
 
 
+## v1.2.4 round-187（2026-12-21）— Chess960 X-FEN 易位权解析修复（基于远端 f128785 适配合并，bundle 重建）
+
+- **适配说明**：原 round-187 补丁以 `aef310b` 为基线生成，直接应用会回退 round-186/186b（`◒` 高对比度按钮、`WebViewHardening.java`、PGN 线性缓存与 21 scripts/1220 断言台账）。本轮在远端 `upload@f128785` 上重新合并：仅合入 X-FEN 解析修复（`chess960.js:parseShredderCastling()`、`tablebase.js` FEN 注释、`stats.html` 独立 `fenToState()` 解析器），保留全部 round-186/186b 代码、UI 与文档/台账；`round114-run-all.py` 保留 round-186/186b 两条脚本并追加 round-187。
+- **根因与修复**：X-FEN 的 `K/Q/k/q` 表示王翼/后翼**最外侧车**，不是固定的 h/a 文件车。此前两处解析器都按固定 h/a 解析，远端基线 `f128785` 实测 `round187-xfen-castling-test.js` 为 9 PASS / 7 FAIL：852/960 个 Chess960 起始位置在 `KQkq` 下丢失易位权，真实 `O-O-O` PGN 导入被 `_parsePGN` 跳过。两处解析器现按王所在底线找最右/最左车并施加原有的王侧校验；显式文件字母（Shredder-FEN）仍精确指定该车（可指定内侧车）；无对应车或车在王的另一侧时不虚构权利。
+- **验证**：新增 `verifier/v13/round187-xfen-castling-test.js`（16 条断言：全部 960 起始位置在 `KQkq` 与 Shredder 两种写法下往返一致、混合 `KQhf`、多车时 `K/Q` 取最外侧与显式 `F` 取内侧、错误侧/缺车不造权、4 个真实 Chess960 PGN 的 `O-O`/`O-O-O` 导入、统计页解析器一致性）。适配后 16/16 PASS；`round186-pgn-linear-test.js` 26/26、`round186-fix-contract-test.js` 34/34（设置 JAVA_HOME=JDK17）等既有回归保持；接入 `round114-run-all.py` 后为 **22 scripts / 1236 assertions**，并登记 `LIVE-MANIFEST.md`（live）。
+- **Bundle / pins**：`chess.html` 两次重建逐字节一致，**34,311 LF / 2,108,123 B / SHA-256 `f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c`**；v11/v13 `source_archive.py`、v13 `source-gate.py` helper pin、9 处当前摘要头、`docs/wiki` bundle fact 与两本手册的当前摘要同步（手册新摘要：en 3544146 B / 0a825544eabc20f6236f40c31aad4988200ea57072cdea1ae88af4bf9f0196af；zh 3440170 B / addee58253015d70e9308a2d78373acce630ab6e5842ac3e7efab1840174f3bc）。
+- **文档与边界**：README/.github README 顶部与目录树、BUILDING、PRIVACY、Manual 中英文、PATCH-NOTES、worklog、许可台账、`verifier/README.md` 与 `LIVE-MANIFEST.md` 同步。版本号保持 1.2.4 / 10204；不产 APK、不改 workflow/`build.gradle`/版本属性。
+
 ## v1.2.4 round-186（2026-12-21）— 难度回执、PGN 线性化、共享 WebView 加固、UI/手册与台账同步
 
 - **F-01/F-02（`EngineConfigHelper.java`）**：`forceFullStrength()` 的两条 `sendUciCommand` 后在 `_engineOptionSendLock` 内调用 `invalidateDifficultyLocked()`；`setGameDifficulty()` 三处 `difficultyMatchesLocked(...)` 去重早退分别补发 `onGameDifficultyChanged` 回执（true/elo、storedLimit/storedElo、false/retainedEloBefore），持久化失败分支仍不发送回执，避免旧等级派发覆盖 custom Elo 2800。

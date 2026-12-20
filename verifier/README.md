@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（最近一次实际重建：round-186，2026-12-21）**：`chess.html` SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`
-> / 2106596 B / 34286 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（最近一次实际重建：round-187，2026-12-21）**：`chess.html` SHA-256 `f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c`
+> / 2108123 B / 34311 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行与 8 处许可/目录台账头（`LICENSES/README.md` 与 7 份 `README.license`）共用同一当前摘要 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -902,6 +902,14 @@ Round-179 security P1 + low-risk fixes; bundle rebuilt twice byte-identical
   - `round182-a11y-contrast-test.js` (44 → **47** checks; round114 19 scripts / **1154** assertions): drives the real `toggleA11yContrast` + `_showStatsToast` on a stub DOM: toggle-off shows one `#_statsToast[role=status]` with the zh OFF text, a second toggle replaces (never stacks) the banner with the ON text, and switching `_lang='en'` shows `High contrast off`. Removing the toast call or the old-banner removal makes B16–B18 fail.
 - **Counts / sync**: `round114-run-all.py` 19 scripts / 1154 (Chromium opt-in total 1312, not run locally); `round112-pgn-rename-test.py` 68/68; `atomic-file-store-test.py` 22/22; `round115-run-all.py` 5/196 (`round115-fileio-null-test.py` candidate harness 16 PASS); `docs/wiki/Verification.md`, `README.md`, `.github/README.md`, `BUILDING.md`, `LIVE-MANIFEST.md` synced. Bundle pin unchanged (34,254 LF / 2,104,905 B / `1663b4e6…`), so the 9 ledger heads and wiki gate-line facts need no change.
 - **Local evidence levels**: host-Java (JDK 17) for pgn-rename/atomic/fileio-candidate, Node sandbox for round182/round185 and round114-run-all; all green. `round112-run-all.py` and `round115-run-all.py` exit non-zero only because the fixed pre-round-112/115 baseline `5d2fdce4…` is unavailable in this shallow snapshot (SKIPPED, exit 78) — the new pgn-rename and fileio assertions were verified standalone plus the full round114 run; baseline-dependent sub-gates and Chromium/a11y suites are marked 未本地验证.
+
+## round-187 (2026-12-21) — Chess960 X-FEN castling rights: outermost rook, not literal h/a（基于远端 f128785 适配）
+
+- **基线适配**：原补丁基于 `aef310b`，直接覆盖会回退 round-186/186b。本轮在 `upload@f128785` 上只合并 X-FEN 解析修复，保留 `◒` 高对比度按钮、`WebViewHardening.java`、PGN 线性缓存与全部既有台账；`round114-run-all.py` 保留 round-186/186b 两条脚本并追加 round-187。
+- **Bug / evidence**：both `chess960.js:parseShredderCastling()` and the standalone parser in `stats.html` mapped X-FEN `K/Q/k/q` to a fixed h/a-file rook. X-FEN actually means the outermost rook on the h-side/a-side of the king. On clean `f128785`, `round187-xfen-castling-test.js` reproduced 9 PASS / 7 FAIL (852/960 starting positions lost castling rights; real `O-O-O` PGNs skipped) before the fix.
+- **Fix**：both parsers now select the rightmost/leftmost rook of the colour on its home rank and then apply the same king-side check; explicit Shredder file letters still select that exact rook (including an inner rook), and a missing or wrong-side rook never invents a right. `chess.html` rebuilt twice deterministically: **34,311 LF / 2,108,123 B / `f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c`**.
+- **Tests**：new `verifier/v13/round187-xfen-castling-test.js` (16 assertions: all 960 starts under KQkq and Shredder, mixed `KQhf`, outermost vs explicit inner rook, wrong-side/missing rook negatives, four real Chess960 `O-O`/`O-O-O` PGN imports, and main-page vs stats-page parity) registered in `round114-run-all.py` (now **22 scripts / 1236 assertions**) and `LIVE-MANIFEST.md` (live). `round186-pgn-linear-test.js` 26/26 and `round186-fix-contract-test.js` 34/34 remain green after adaptation.
+- **Sync**：v11/v13 source_archive pins, v13 source-gate helper pin, nine current ledger headers, both manuals' current digests, wiki bundle facts, README/.github README, BUILDING, PRIVACY, PATCH-NOTES, worklog and license ledgers updated. Version stays 1.2.4 / 10204; no APK, workflow or build.gradle change.
 
 ## round-186 (2026-12-21) — F-01/F-02、M-1、UI-1/UI-2、P3-1..4 实施（bundle 重建）
 

@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-186，2026-12-21）**：`chess.html` SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`
-> / 2106596 B / 34286 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-187，2026-12-21）**：`chess.html` SHA-256 `f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c`
+> / 2108123 B / 34311 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -691,3 +691,5 @@ v1.2.4 round-185 (2026-12-20): verifier updates (round185-fix-contract-test.js w
 v1.2.4 round-186 (2026-12-21): verifier updates — new round186-fix-contract-test.js (34 PASS) and round186-pgn-linear-test.js (19 PASS) registered in LIVE-MANIFEST; round114-run-all.py now 21 scripts / 1213 PASS assertions; round115-run-all.py 5 scripts / 199 PASS; round112-run-all.py OK (8 checks); round116-run-all.py manifest coverage updated; v11/v13 source_archive.py bundle pins, v13 source-gate.py helper pin/allowed set and wiki facts/ledgers synchronised; no new directory or classification change; chess.html pin 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7 / 2,106,596 B / 34,286 LF.
 
 v1.2.4 round-186b (2026-12-21): verifier updates — round186-pgn-linear-test.js extended 19→26 assertions for quoted malformed stats PGN tags (linear 12→96KB + quote-state differential/fuzz); LIVE-MANIFEST and verifier/README updated; round114-run-all.py 21 scripts / 1220 PASS assertions; no new directory or classification change; chess.html pin unchanged 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7 / 2,106,596 B / 34,286 LF.
+
+v1.2.4 round-187 (2026-12-21): new round187-xfen-castling-test.js (16 assertions) with LIVE-MANIFEST registration; round114-run-all.py now 22 scripts / 1236 assertions; v11/v13 source_archive pins and v13 source-gate helper pin advanced; no new directory or classification change; chess.html pin f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c / 2,108,123 B / 34,311 LF.

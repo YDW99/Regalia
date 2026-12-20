@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-186，2026-12-21）**：`chess.html` SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`
-> / 2106596 B / 34286 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-187，2026-12-21）**：`chess.html` SHA-256 `f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c`
+> / 2108123 B / 34311 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -5052,3 +5052,5 @@ v1.2.4 round-184 (2026-12-20): chess.src unchanged (bundle not rebuilt); classif
 v1.2.4 round-185 (2026-12-20): game-logic.js updated (Chess960 castling legality direct call; fallback branch removed); stats.html is outside chess.src but gained the contrast Toast; classifications UNCHANGED; chess.html pin 1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25.
 
 v1.2.4 round-186 (2026-12-21): tablebase.js (M-1 monotonic cache in _pgnGameResult), ui.js (UI-1 contrast button moved into hdr-top-actions left of language button), ui-interactions.js (◒ glyph, no inline font-size), index.html.tpl (.hdr-top-actions layout), game-logic.js (UI-2 setup castle/en-passant hint text) modified; stats.html (outside chess.src) icon synced and _slicePGNAtMove linear scan added; classifications UNCHANGED; chess.html pin 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7.
+
+v1.2.4 round-187 (2026-12-21): chess960.js (X-FEN K/Q/k/q selects the outermost rook instead of a literal h/a file) and tablebase.js (FEN documentation) updated; stats.html is outside chess.src but mirrors the corrected parser; classifications UNCHANGED; chess.html pin f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c.

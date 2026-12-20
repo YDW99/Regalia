@@ -35,3 +35,5 @@ and no security assertion was relaxed.)
 (v1.2.4 round-186 (2026-12-21): docs/wiki/ facts synchronised to 21 Java files / 22,558 Java lines / bundle 34,286 LF / 2,106,596 B / SHA-256 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7; Verification counts and Code-Map updated; no classification change.)
 
 (v1.2.4 round-186b (2026-12-21): docs/wiki/Verification.md counts synchronised to round186-pgn-linear-test.js 26 assertions / round114-run-all.py 1220 assertions; bundle pin unchanged; no classification change.)
+
+(v1.2.4 round-187 (2026-12-21): round-187 X-FEN castling-rights fix for main and stats parsers; bundle pin f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c (2,108,123 B / 34,311 LF); Verification counts synchronised to 22 scripts / 1236 assertions; no classification change.)

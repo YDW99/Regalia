@@ -1976,3 +1976,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 修复：首次带引号 EOF 失败时惰性构建 `Uint8Array` 引号前缀奇偶 + 按奇偶分组 `Int32Array` `]` 位置索引，后续标签按起点奇偶均摊 O(1) 查询，保留旧逐起点引号语义；未引号失败继续用 `noTagClose`。96KB 约 12ms、4MB 约 0.5s，12→192KB 近线性。
 - 测试：`round186-pgn-linear-test.js` 19→26 断言（源码标记、引号状态语料、1200 例 malformed fuzz 差分、两种带尾随空格引号变形 12→96KB 线性/阈值/旧新差分）；`round114-run-all.py` 21 scripts / 1220 PASS。其余既有门禁复跑。
 - Bundle / 文档：未改 `chess.src/`，`chess.html` 保持 34,286 LF / 2,106,596 B / SHA-256 `24e290f7…`；verifier README/LIVE-MANIFEST/README.license、README/.github README、BUILDING/PATCH-NOTES/worklog、wiki Verification 与许可台账同步；未构建 APK/未跑 Android 真机，未执行 git push（交付直推补丁包 + `upload.zip`）。
+
+## round-187 Chess960 X-FEN 易位权修复（2026-12-21，基于远端 f128785 适配合并）：bundle 重建
+
+- 适配：原 round-187 补丁基于 `aef310b`，直接应用会回退 round-186/186b；本轮在 `upload@f128785` 上仅合入 X-FEN 修复（`chess960.js:parseShredderCastling()`、`tablebase.js` 注释、`stats.html` 独立 `fenToState()`），保留 `◒` 高对比度按钮、`WebViewHardening.java`、PNG/PGN 线性缓存与 21 Java/22,558 行台账。
+- 复现：远端基线 `f128785` 运行 `round187-xfen-castling-test.js` 为 9 PASS / 7 FAIL（852/960 起始位置丢权，真实 `O-O-O` PGN 被跳过）；修复后 16/16 PASS。`K/Q/k/q` 现选王翼/后翼最外侧车，显式文件字母仍精确指定该车，无车/错误侧不造权。
+- 验证：`round186-pgn-linear-test.js` 26/26、`round186-fix-contract-test.js` 34/34 保持；接入 `round114-run-all.py` 后 **22 scripts / 1236 assertions**；`round187` 登记 `LIVE-MANIFEST.md`。
+- Bundle：`python3 build-chess.py` 两次重建逐字节一致：**34,311 LF / 2,108,123 B / SHA-256 f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c**；v11/v13 `source_archive.py`、v13 `source-gate.py` helper pin、9 处台账摘要头、wiki facts 与两本 Manual 当前摘要同步。
+- 文档：README/.github README、BUILDING、PRIVACY、PATCH-NOTES、worklog、LICENSES/各 README.license、verifier README/LIVE-MANIFEST、docs/wiki/Architecture+Known-Issues+Verification、Manual 中英文同步；手动手册冲突保留 round-186 布局/可访问性内容并叠加 round-187 更新日志。
+- 边界：未执行 Android Gradle/模拟器/真机、未构建 APK；未向 GitHub 写入（交付适配补丁包与 `upload.zip` 供用户决定上传）。

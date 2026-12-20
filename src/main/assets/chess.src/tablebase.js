@@ -3929,8 +3929,9 @@ const turn=parts[1]==='b'?'black':'white';
 const crStr=parts[2]||'-';
 // v1.0.7 PHASE 4: X-FEN castling rights parsing.
 // X-FEN (the FEN extension used by Chess960) supports TWO notations:
-//   1. Standard KQkq: K=White kingside (rook on h1), Q=White queenside (rook
-//      on a1), k/q = Black equivalent.
+//   1. Standard KQkq: K=White kingside, Q=White queenside, k/q = Black
+//      equivalent. These designate the OUTERMOST rook on that side of the
+//      king (not necessarily the h/a file) — see Chess960 starting positions.
 //   2. Shredder (file letters): the letter of the file where the castling
 //      rook sits, uppercase for White, lowercase for Black (e.g. "AHah" for
 //      standard position, "Bf" for White queenside rook on b1 + White kingside
@@ -3940,9 +3941,9 @@ const crStr=parts[2]||'-';
 //
 // The previous implementation used a brittle regex to distinguish Shredder
 // from standard, and could not handle mixed notation. The new
-// parseShredderCastling() (in chess960.js) handles ALL of these cases
-// uniformly by treating K/Q/k/q as file letters h/a respectively. We just
-// always call it (it returns all-false for "-").
+// parseShredderCastling() (in chess960.js) handles ALL of these cases: K/Q/k/q
+// select the outermost rook on the h/a side of the king, while file letters
+// select that exact rook. We just always call it (it returns all-false for "-").
 let castlingRights;
 if(typeof parseShredderCastling==='function'){
   castlingRights=parseShredderCastling(crStr,board);

@@ -2664,6 +2664,12 @@ function moveRookForCastling(state, kingFrom, kingTo) {
   </div>
 
 
+<h3>v1.2.4 round-187 (2026-12-21)</h3>
+<ul>
+<li><strong>Chess960 X-FEN import (round-187)</strong>: <code>K/Q/k/q</code> castling rights now select the outermost rook on the requested side of the king rather than a fixed h/a file. Legal X-FEN <code>KQkq</code> positions whose rooks are not on a/h no longer lose their castling rights, so imported <code>O-O</code>/<code>O-O-O</code> moves replay correctly. Explicit file letters still select that exact rook, including an inner rook.</li>
+<li><strong>Consistency</strong>: the main page and the Statistics page use the same corrected parser; a 16-assertion contract test covers all 960 starting positions, mixed notation, multiple rooks and real O-O/O-O-O PGNs.</li>
+<li><strong>Bundle</strong>: 34,311 LF / 2,108,123 bytes / SHA-256 <code>f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c</code>.</li>
+</ul>
 <h3>v1.2.4 round-186 (2026-12-21)</h3>
     <div class="changelog-content">
       <ul>

@@ -1735,22 +1735,24 @@ function fenToState(fen){
     //   uppercase letters = White rook files for castling, lowercase = Black.
     //   Map them to the standard whiteKingside/whiteQueenside/etc. flags
     //   by checking which side of the king each file is on.
-    // round-100 (T-34): the block below was rewritten to mirror the main
-    //   app's chess.src/chess960.js:parseShredderCastling() EXACTLY, so the
-    //   stats page and the main app derive the same castling state from the
-    //   same FEN:
+    // round-100 (T-34): the block below mirrors the main app's
+    //   chess.src/chess960.js:parseShredderCastling(), so the stats page and
+    //   the main app derive the same castling state from the same FEN:
     //     * the four *RookFile fields record the EXACT rook file designated
     //       by the castling field (the main app's round-20 fix) — they are
     //       what _statsToShredderCastling() re-emits;
-    //     * K/Q/k/q map to file h/a (fixed corner files), matching strict
-    //       X-FEN and chess960.js:353. A non-corner rook is NOT picked;
+    //     * K/Q/k/q select the OUTERMOST rook on the h-side/a-side of the
+    //       king. X-FEN "KQkq" is valid even when those rooks are not on
+    //       h/a (every Chess960 starting position);
     //     * a right whose designated file has no same-colour rook is DROPPED
     //       instead of producing an inconsistent state;
     //     * a file equal to the king's file is illegal and is dropped.
-    // v1.2.4 round-152 (R22): restored strict X-FEN (file 7/0) to stay
-    //   consistent with chess960.js. The old _outerRook() made stats.html
-    //   interpret K/Q more loosely than the main app, causing divergent
-    //   castling rights for the same FEN.
+    // v1.2.4 round-152 (R22): restored strict X-FEN to stay consistent with
+    //   chess960.js. The old _outerRook() made stats.html interpret K/Q more
+    //   loosely than the main app, causing divergent castling rights.
+    // v1.2.4 round-187: both pages now follow the X-FEN definition correctly
+    //   (outermost rook, not a literal h/a file), so the same KQkq Chess960
+    //   FEN no longer loses castling rights on one page only.
     const castlingRights={whiteKingside:false,whiteQueenside:false,blackKingside:false,blackQueenside:false,
       whiteKingsideRookFile:null,whiteQueensideRookFile:null,blackKingsideRookFile:null,blackQueensideRookFile:null};
     const crStr=parts[2]||'-';
@@ -1766,17 +1768,33 @@ function fenToState(fen){
         const p=board[row]&&board[row][file];
         return !!(p&&p.type==='rook'&&p.color===color);
       };
+      // X-FEN K/Q/k/q: the outermost rook on the home rank ("K" = rightmost,
+      // "Q" = leftmost); the side-of-king check below still decides whether
+      // that rook actually carries the requested right.
+      const _outermostRookFile=(color,rightmost)=>{
+        const row=color==='white'?7:0;
+        let found=-1;
+        for(let c=0;c<8;c++){
+          const p=board[row]&&board[row][c];
+          if(p&&p.type==='rook'&&p.color===color){
+            if(rightmost)found=c;
+            else if(found<0)found=c;
+          }
+        }
+        return found;
+      };
       for(const ch of crStr){
-        let file=-1,isWhite=false;
-        if(ch==='K'){file=7;isWhite=true;}
-        else if(ch==='Q'){file=0;isWhite=true;}
-        else if(ch==='k'){file=7;}
-        else if(ch==='q'){file=0;}
+        let file=-1,isWhite=false,outermost=false;
+        if(ch==='K'){file=_outermostRookFile('white',true);isWhite=true;outermost=true;}
+        else if(ch==='Q'){file=_outermostRookFile('white',false);isWhite=true;outermost=true;}
+        else if(ch==='k'){file=_outermostRookFile('black',true);outermost=true;}
+        else if(ch==='q'){file=_outermostRookFile('black',false);outermost=true;}
         else if(ch>='A'&&ch<='H'){file=ch.charCodeAt(0)-65;isWhite=true;}
         else if(ch>='a'&&ch<='h'){file=ch.charCodeAt(0)-97;}
         else continue; // ignore unknown chars (e.g. '-')
         // Defensive: drop the right if no same-color rook on the indicated file.
-        if(!_hasRookOn(isWhite?'white':'black',file))continue;
+        if(file<0)continue;
+        if(!outermost&&!_hasRookOn(isWhite?'white':'black',file))continue;
         if(isWhite){
           if(wkc<0)continue;
           if(file>wkc){castlingRights.whiteKingside=true;castlingRights.whiteKingsideRookFile=file;}

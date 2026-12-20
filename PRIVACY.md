@@ -33,6 +33,14 @@ still the optional Lichess tablebase lookup.
   Node/Chromium DOM checks and static gates; no Android device or release APK
   was produced locally in this round.
 
+- **Round-187 Chess960 X-FEN import fix.** `K/Q/k/q` castling rights are
+  resolved to the outermost rook on the requested side of the king instead of
+  a fixed h/a file, in both the main page and the local Statistics page; no
+  data-flow, permission, network or telemetry change.
+- **Round-187 bundle pin.** `chess.html` SHA-256 `f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c` / 2,108,123 bytes /
+  34,311 LF; documentation and manual digests were synchronised on top of the
+  round-186/186b fixes in the same adapted delivery.
+
 ## v1.2.4 round-180–185 (2026-12-20)
 
 **No new app permissions, network endpoints, data collection or telemetry were

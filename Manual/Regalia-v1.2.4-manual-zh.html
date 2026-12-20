@@ -2636,6 +2636,12 @@ function moveRookForCastling(state, kingFrom, kingTo) {
     <strong style="color:#e74c3c">⚠️ 版本号约定：</strong>曾在开发阶段使用版本号：<b>v18.x.x</b>，未来版本号超过<b>v17.x.x</b>以后，<span style="color:red; font-weight:bold;">应当跳过 v18.x.x</span>，从<b>v19.x.x</b>继续。
   </div>
 
+<h3>v1.2.4 round-187（2026-12-21）</h3>
+<ul>
+<li><strong>Chess960 X-FEN 导入（round-187）</strong>：<code>K/Q/k/q</code> 易位权改为选择王翼/后翼最外侧车，不再固定映射 h/a 文件。合法 X-FEN <code>KQkq</code> 局面即使车不在 a/h 上也不会再丢失易位权，导入的 <code>O-O</code>/<code>O-O-O</code> 可以正确重放；显式文件字母仍可指定该车（含内侧车）。</li>
+<li><strong>一致性</strong>：主页面与统计页使用同一套修正后的解析器；16 条契约测试覆盖全部 960 起始位置、混合记号、多车与真实 O-O/O-O-O PGN。</li>
+<li><strong>本版 bundle</strong>：34,311 行 / 2,108,123 字节 / SHA-256 <code>f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c</code>。</li>
+</ul>
 <h3>v1.2.4 round-186（2026-12-21）</h3>
     <div class="changelog-content">
       <ul>
